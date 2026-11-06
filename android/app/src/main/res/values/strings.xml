@@ -67,7 +67,14 @@
     <string name="action_reset_password">Reset to default</string>
     <string name="password_hint">Leave the current password empty if none has been set yet. The gateway accepts the default until one is.</string>
     <string name="password_mismatch">The new passwords do not match.</string>
-    <string name="password_too_short">Use at least 8 characters.</string>
+    <string name="password_empty">Enter the new password you want to use.</string>
+    <!-- Auto-login. The toggle lives in the password section because it is the
+         same credential: what it stores is the password the operator sets
+         above, and what it does with it is sign in to the dashboard so the
+         password is not typed on every open. -->
+    <string name="field_auto_login">Sign in to the dashboard automatically</string>
+    <string name="auto_login_hint">Stores the password on this device so the dashboard opens already signed in. The session cookie is unreadable by the app, so this is the only way it can sign in for you. It is stored in the app\'s own settings and is included in the device backup. Turn it off to type the password on every open instead.</string>
+    <string name="auto_login_cleared">The stored password was not accepted, so the dashboard will ask for it.</string>
     <string name="password_reset_confirm">This clears the stored password and returns the dashboard to the default. You will have to sign in with the default, and the gateway will ask you to change it before remote access. Continue?</string>
     <string name="password_reset_needs_gateway">Reset needs a running gateway: start it, then try again.</string>
     <string name="password_reset_failed">Reset failed: %1$s</string>

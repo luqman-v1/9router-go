@@ -55,6 +55,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var newPasswordInput: EditText
     private lateinit var confirmPasswordInput: EditText
     private lateinit var passwordStatus: TextView
+    private lateinit var autoLoginCheckbox: android.widget.CheckBox
+    private lateinit var passwordStore: DashboardPasswordStore
     private lateinit var updateStatus: TextView
     private lateinit var drawer: NavDrawer
     private lateinit var checkUpdateButton: Button
@@ -80,6 +82,16 @@ class SettingsActivity : AppCompatActivity() {
         newPasswordInput = findViewById(R.id.input_new_password)
         confirmPasswordInput = findViewById(R.id.input_confirm_password)
         passwordStatus = findViewById(R.id.password_status)
+        passwordStore = DashboardPasswordStore(this)
+        autoLoginCheckbox = findViewById(R.id.checkbox_auto_login)
+        // The checkbox shows what is stored, not what the app will do: the
+        // toggle can be on while no credential has been typed yet, which is the
+        // state a fresh install is in. isChecked is the toggle; hasCredential is
+        // the thing it toggles.
+        autoLoginCheckbox.isChecked = passwordStore.autoLogin
+        autoLoginCheckbox.setOnCheckedChangeListener { _, checked ->
+            passwordStore.autoLogin = checked
+        }
 
         val channels = arrayOf(
             UpdateConfig.CHANNEL_STABLE,
@@ -826,8 +838,15 @@ class SettingsActivity : AppCompatActivity() {
             passwordStatus.setText(R.string.password_mismatch)
             return
         }
-        if (newPassword.length < 8) {
-            passwordStatus.setText(R.string.password_too_short)
+        // No length floor. The gateway has none: changeDashboardPassword takes
+        // the new password straight to bcrypt, and the dashboard's own form
+        // enforces six. An eight-character minimum here was this app inventing a
+        // rule, and the effect was a password the gateway would accept being
+        // refused by the screen that was supposed to set it. An empty one is
+        // still refused, because the gateway rejects it and the error it
+        // returns would read like a wrong current password.
+        if (newPassword.isEmpty()) {
+            passwordStatus.setText(R.string.password_empty)
             return
         }
         passwordStatus.text = "Changing…"
@@ -835,6 +854,11 @@ class SettingsActivity : AppCompatActivity() {
             when (val result = DashboardAuthClient(this@SettingsActivity).changePassword(current, newPassword)) {
                 is DashboardAuthClient.Result.Done -> {
                     passwordStatus.text = "Password changed. The gateway is using it now."
+                    // The rotation is the only moment the app learns a password
+                    // that works, so it is the only moment it stores one. A
+                    // credential written from anywhere else would be one the
+                    // gateway has not confirmed.
+                    if (passwordStore.autoLogin) passwordStore.remember(newPassword)
                     currentPasswordInput.text.clear()
                     newPasswordInput.text.clear()
                     confirmPasswordInput.text.clear()
@@ -902,6 +926,12 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
             passwordStatus.text = outcome.getOrElse { "Reset failed: ${it.message}" }
+            // The reset drops the operator back to the default, so whatever was
+            // stored here is now a password the gateway will reject. Leaving it
+            // would make the next dashboard open spend one of the gateway's five
+            // login attempts discovering that, and a second one discovering it
+            // again.
+            if (outcome.isSuccess) passwordStore.clear()
         }
     }
 

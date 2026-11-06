@@ -41,6 +41,10 @@ class MainActivity : AppCompatActivity() {
     private val dashboardUrl: String
         get() = GatewayConfig(this).dashboardUrl()
 
+    private companion object {
+        const val TAG = "MainActivity"
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -172,6 +176,13 @@ class MainActivity : AppCompatActivity() {
         errorView.visibility = View.GONE
         Thread {
             val ready = waitForListener()
+            // The sign-in happens before the navigation, and only when there is
+            // a credential to send. The cookie the login sets is httpOnly, so
+            // the WebView cannot be handed one after the fact: it either goes
+            // out with a session already established, or it lands on the
+            // dashboard's own login form. Both are usable, but only the first
+            // is what the auto-login toggle promises.
+            if (ready) signInIfNeeded()
             runOnUiThread {
                 if (ready) {
                     progress.visibility = View.GONE
@@ -225,6 +236,45 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return false
+    }
+
+    /**
+     * Signs in with the stored password, if there is one to sign in with.
+     *
+     * Runs on the waiter thread, which is why it can block: [DashboardAuthClient]
+     * is suspending, and `runBlocking` on a thread this app owns is the cheap
+     * way to await it without moving the whole waiter into a coroutine scope
+     * the activity does not control.
+     *
+     * The sign-in happens before the navigation, because the cookie it sets is
+     * the WebView's: `android.webkit.CookieManager` and OkHttp's default
+     * `CookieJar` are the same store, so a dashboard that loads a moment later
+     * is already signed in and the operator never sees a login form. Doing it
+     * after the load would leave the dashboard on its own login screen, which
+     * is the one outcome this feature exists to prevent.
+     *
+     * A rejection clears the stored password rather than retrying it. A
+     * credential the gateway refuses is one the operator changed elsewhere, and
+     * an app that kept sending it would walk the lockout counter and lock the
+     * operator out of the dashboard they are trying to open. The next open
+     * shows the dashboard's own login form, which is the honest outcome.
+     */
+    private fun signInIfNeeded() {
+        val store = DashboardPasswordStore(this)
+        if (!store.hasCredential()) return
+        val client = DashboardAuthClient(this)
+        when (kotlinx.coroutines.runBlocking { client.login(store.password) }) {
+            is DashboardAuthClient.LoginResult.Done -> Unit
+            is DashboardAuthClient.LoginResult.Rejected -> {
+                AppLog.w(TAG, "auto-login rejected, dropping the stored password")
+                store.clear()
+            }
+            // The other two are not the password's fault. Forbidden is a state
+            // the dashboard reports on its own login form; an unreachable
+            // gateway shows the error page. Retrying either with the same
+            // credential would only spend lockout attempts.
+            else -> Unit
+        }
     }
 
     override fun onBackPressed() {

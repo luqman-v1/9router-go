@@ -46,6 +46,28 @@ class DashboardAuthClient(private val context: Context) {
         data class Unreachable(val reason: String) : Result()
     }
 
+    /** What a sign-in came back with. */
+    sealed class LoginResult {
+        /** Signed in. The cookie is set and the dashboard will accept it. */
+        data object Done : LoginResult()
+
+        /**
+         * The gateway refused the login for a reason the operator can act on.
+         *
+         * A default password that must be changed before remote access, a login
+         * gate closed to this transport, or an SSO-only dashboard. Carries the
+         * message, because each of those has a different fix and the operator
+         * cannot tell them apart from the status code.
+         */
+        data class Forbidden(val message: String) : LoginResult()
+
+        /** The password is wrong. Never retried automatically - see [login]. */
+        data class Rejected(val message: String) : LoginResult()
+
+        /** The gateway could not be reached at all. */
+        data class Unreachable(val reason: String) : LoginResult()
+    }
+
     /**
      * Replaces the dashboard password.
      *
@@ -85,6 +107,62 @@ class DashboardAuthClient(private val context: Context) {
                 Result.Unreachable(e.message ?: e.javaClass.simpleName)
             }
         }
+    /**
+     * Signs in with the stored password and leaves the session cookie set.
+     *
+     * The same route as [changePassword] with no `newPassword`, so this is an
+     * ordinary login that happens to be issued by the app rather than by the
+     * dashboard's own form.
+     *
+     * The cookie it sets is the WebView's, because both go through the same
+     * `CookieManager`: OkHttp's default `CookieJar` and the WebView's store are
+     * the same object once `android.webkit.CookieManager` has accepted a cookie
+     * for that host. So the dashboard that loads a moment later is already
+     * signed in, and the operator never sees a login form.
+     *
+     * [LoginResult.Rejected] is reported rather than retried. The gateway bans a
+     * client after five failed logins with an escalating delay
+     * (`maxLoginFailsBeforeLock`), so a caller that retried on 401 would lock
+     * the operator out of their own dashboard in five seconds.
+     */
+    suspend fun login(password: String): LoginResult =
+        withContext(Dispatchers.IO) {
+            val url = GatewayConfig(context).dashboardUrl() + "api/auth/login"
+            val body = JSONObject().put("password", password).toString()
+                .toRequestBody("application/json".toMediaType())
+            val request = Request.Builder().url(url).post(body).build()
+            try {
+                client.newCall(request).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    when {
+                        resp.isSuccessful -> LoginResult.Done
+                        // 403 carries the two states the operator has to act on:
+                        // a default password that must be changed before remote
+                        // access, and a login gate closed to this transport. The
+                        // message is passed through because it names which.
+                        resp.code == 403 -> LoginResult.Forbidden(
+                            message(text).ifBlank { "Rejected (HTTP ${resp.code})" },
+                        )
+                        else -> LoginResult.Rejected(
+                            message(text).ifBlank { "Rejected (HTTP ${resp.code})" },
+                        )
+                    }
+                }
+            } catch (e: IOException) {
+                AppLog.w(TAG, "login unreachable", e)
+                LoginResult.Unreachable(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    /**
+     * The `error` field, or the whole body when there is none.
+     *
+     * The gateway answers a rejected login with prose in `error`; a body that
+     * is not JSON at all is a proxy or a captive portal, and its text is more
+     * use to the operator than a status code.
+     */
+    private fun message(body: String): String = runCatching {
+        JSONObject(body).optString("error").ifEmpty { body }
+    }.getOrDefault(body)
 
     private companion object {
         const val TAG = "DashboardAuthClient"
