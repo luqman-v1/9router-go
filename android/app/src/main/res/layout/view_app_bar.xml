@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The app bar shared by the native screens.
+
+  Included rather than repeated so the three surfaces that need it - Settings,
+  the in-app browser, and the log viewer - cannot drift apart in title,
+  elevation, or what the back arrow does. `?attr/colorSurface` rather than a
+  hard colour is what lets it follow the day/night theme.
+
+  The back arrow is opt-in per screen: Settings has nothing behind it (the
+  dashboard is a separate activity it was opened from), while the browser and
+  the log viewer do. `app:navigationIcon` is left null so the default action is
+  absent rather than a visible arrow that does nothing.
+  The dashboard screen (MainActivity) does not include this bar: the
+  dashboard's own top bar sits at that position and owns the hamburger that
+  opens the dashboard's sidebar. Every other screen includes it, and
+  NavDrawer.attach sets the icon and the title on each of them.
+-->
+<com.google.android.material.appbar.MaterialToolbar
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/app_bar"
+    android:layout_width="match_parent"
+    android:layout_height="?attr/actionBarSize"
+    android:background="?attr/colorSurface"
+    android:elevation="2dp"
+    android:theme="@style/AppTheme"
+    app:navigationIcon="@null" />

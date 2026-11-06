@@ -1,0 +1,13 @@
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+    id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+}
+
+// Single source for the gateway version the APK embeds: the repository's
+// VERSION file. The Go binary embeds the same value through -ldflags, so reading
+// it here keeps the two from drifting without a second place to update.
+def gatewayVersion = new File(rootDir.parentFile, 'VERSION').text.trim()
+if (gatewayVersion.isEmpty()) {
+    gatewayVersion = '0.0.0-dev'
+}
+ext.gatewayVersion = gatewayVersion

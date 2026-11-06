@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The themed-icon variant of the launcher mark.
+
+  Android 13 and above asks each app for a single-colour version of its icon
+  and repaints it in the operator's wallpaper palette. Only the silhouette
+  survives that, so the satellites' colours are dropped and the hub becomes a
+  solid disc: a monochrome hub with four monochrome satellites reads as one
+  shape, and one shape is what a themed icon can be.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.5"
+        android:scaleY="1.5"
+        android:translateX="30"
+        android:translateY="30">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M31,17a7,7 0 1 0 0,14a7,7 0 1 0 0,-14z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M17.5,12.5a3.5,3.5 0 1 0 0,7a3.5,3.5 0 1 0 0,-7z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M37.5,12.5a3.5,3.5 0 1 0 0,7a3.5,3.5 0 1 0 0,-7z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M17.5,28.5a3.5,3.5 0 1 0 0,7a3.5,3.5 0 1 0 0,-7z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M37.5,28.5a3.5,3.5 0 1 0 0,7a3.5,3.5 0 1 0 0,-7z" />
+    </group>
+</vector>

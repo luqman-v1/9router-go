@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The log viewer's actions.
+
+  Three verbs, and the order is the one an operator needs: refresh first,
+  because reading the log again is the commonest thing done here and it must
+  not be buried; export and share next, because they are what the operator
+  reaches for when the log is going somewhere else - a bug report, a chat with
+  whoever set the gateway up.
+
+  Clear is last and given a title that says what it does. It is the one
+  irreversible action on this screen, so it sits at the bottom of the list
+  where a mis-tap lands on something harmless rather than on it.
+-->
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_log_refresh"
+        android:icon="@drawable/ic_action_refresh"
+        android:title="@string/log_refresh"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_log_export"
+        android:title="@string/log_export" />
+    <item
+        android:id="@+id/action_log_share"
+        android:title="@string/log_share" />
+    <item
+        android:id="@+id/action_log_clear"
+        android:title="@string/log_clear" />
+</menu>

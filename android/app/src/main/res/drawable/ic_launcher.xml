@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pre-adaptive-icon fallback for API < 26. The app's minSdk is 29, so this is
+  only referenced by the manifest and never actually used at runtime; it exists
+  so the resource resolves on every density the build touches.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FAF7F4"
+        android:pathData="M0,0 h108 v108 h-108 z" />
+    <path
+        android:fillColor="#E56A4A"
+        android:pathData="M54,26 C41.85,26 30.6,31.27 22.2,39.85 L27.4,45.05 C34.6,37.98 43.85,33.4 54,33.4 C64.15,33.4 73.4,37.98 80.6,45.05 L85.8,39.85 C77.4,31.27 66.15,26 54,26 Z" />
+    <path
+        android:fillColor="#E56A4A"
+        android:pathData="M54,46 C48.48,46 43.32,48.14 39.4,51.8 L44.6,57 C47.3,54.85 50.5,53.4 54,53.4 C57.5,53.4 60.7,54.85 63.4,57 L68.6,51.8 C64.68,48.14 59.52,46 54,46 Z" />
+    <path
+        android:fillColor="#2A1F1A"
+        android:pathData="M54,60 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+</vector>

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The light theme.
+
+  `AppTheme` is a DayNight theme, so this file is what an operator on the light
+  side sees and `values-night/themes.xml` is the dark side. Before this split
+  the app shipped one hardcoded dark palette under `AppTheme` and declared it
+  DayNight, which meant the "night" branch had nothing to resolve to and every
+  attribute fell back to the same dark values — the switcher could pick Light
+  and nothing would change.
+
+  Every attribute referenced from a layout has to be defined here, and not only
+  the ones that happen to exist on the Material parent theme. A layout that
+  references an attribute the theme does not carry fails at inflate time with
+  "Error inflating class" and takes the whole activity down - it is not a
+  warning, and the stack trace names the layout line rather than the missing
+  attribute, which makes it look like a view bug.
+-->
+<resources>
+    <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#E56A4A</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorError">#B3261E</item>
+        <item name="colorErrorContainer">#F9DEDC</item>
+        <item name="colorOnErrorContainer">#410E0B</item>
+        <!-- Surfaces. The dashboard's own light surfaces, so the settings screen
+             and the WebView it sits beside are the same colour. -->
+        <item name="backgroundColor">#FAF7F4</item>
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorSurfaceVariant">#F2EBE5</item>
+        <item name="colorOnSurface">#1C1512</item>
+        <item name="colorOnSurfaceVariant">#6B5D54</item>
+        <item name="colorOutline">#C9BFB7</item>
+        <!-- Text appearances. Material's own names, with sizes that match the
+             dashboard's body scale. -->
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.App.HeadlineSmall</item>
+        <item name="textAppearanceTitleSmall">@style/TextAppearance.App.TitleSmall</item>
+        <item name="textAppearanceBodyMedium">@style/TextAppearance.App.BodyMedium</item>
+        <item name="textAppearanceBodySmall">@style/TextAppearance.App.BodySmall</item>
+        <item name="android:statusBarColor">#E56A4A</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FAF7F4</item>
+    </style>
+    <style name="TextAppearance.App.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:textColor">#1C1512</item>
+        <item name="android:textSize">22sp</item>
+    </style>
+    <style name="TextAppearance.App.TitleSmall" parent="TextAppearance.Material3.TitleSmall">
+        <item name="android:textColor">#1C1512</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="TextAppearance.App.BodyMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textColor">#6B5D54</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="TextAppearance.App.BodySmall" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:textColor">#6B5D54</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+</resources>

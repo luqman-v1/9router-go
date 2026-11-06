@@ -1,0 +1,924 @@
+package go.ninerouter.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.google.android.material.color.MaterialColors
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+
+/**
+ * The native settings and control screen.
+ *
+ * This screen owns three things the dashboard cannot: where the gateway stores
+ * its data, which port it listens on, and the run/stop/restart controls. The
+ * dashboard is served *by* the gateway, so it cannot configure the gateway's own
+ * bind address — changing the port from inside a page that is being served on
+ * that port is a change that takes the page away with it. That is why this is a
+ * separate native surface rather than another tab in the WebView.
+ *
+ * The controls are deliberately blunt: Run starts the service, Stop drains the
+ * child through the shutdown endpoint and then destroys it, Restart does both in
+ * order. Each one says what it is about to do before doing it, because the
+ * effect of Restart on an in-flight stream is visible to whoever is using the
+ * gateway at that moment.
+ */
+class SettingsActivity : AppCompatActivity() {
+    private lateinit var config: GatewayConfig
+    private lateinit var updateConfig: UpdateConfig
+
+    private lateinit var statusText: TextView
+    private lateinit var statusDot: View
+    private lateinit var channelInput: AutoCompleteTextView
+    private lateinit var localAddressValue: TextView
+    private lateinit var dataDirStore: DataDirStore
+    private lateinit var dataDirList: LinearLayout
+    private lateinit var currentPasswordInput: EditText
+    private lateinit var newPasswordInput: EditText
+    private lateinit var confirmPasswordInput: EditText
+    private lateinit var passwordStatus: TextView
+    private lateinit var updateStatus: TextView
+    private lateinit var drawer: NavDrawer
+    private lateinit var checkUpdateButton: Button
+    private lateinit var themeController: ThemeController
+    private lateinit var themeGroup: android.widget.RadioGroup
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_settings)
+
+        config = GatewayConfig(this)
+        updateConfig = UpdateConfig(this)
+
+        statusText = findViewById(R.id.status_text)
+        statusDot = findViewById(R.id.status_dot)
+        channelInput = findViewById(R.id.input_channel)
+        updateStatus = findViewById(R.id.update_status)
+        checkUpdateButton = findViewById(R.id.button_check_update)
+        localAddressValue = findViewById(R.id.address_local_value)
+        dataDirStore = DataDirStore(this)
+        dataDirList = findViewById(R.id.data_dir_list)
+        currentPasswordInput = findViewById(R.id.input_current_password)
+        newPasswordInput = findViewById(R.id.input_new_password)
+        confirmPasswordInput = findViewById(R.id.input_confirm_password)
+        passwordStatus = findViewById(R.id.password_status)
+
+        val channels = arrayOf(
+            UpdateConfig.CHANNEL_STABLE,
+            UpdateConfig.CHANNEL_EXPERIMENTAL,
+        )
+        channelInput.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_list_item_1, channels),
+        )
+        channelInput.setText(updateConfig.channel, false)
+
+        checkUpdateButton.setOnClickListener { checkForUpdate() }
+        findViewById<Button>(R.id.button_change_password).setOnClickListener { changePassword() }
+        findViewById<Button>(R.id.button_add_data_dir).setOnClickListener { addDataDir() }
+        findViewById<Button>(R.id.button_backup_db).setOnClickListener { confirmBackup() }
+        findViewById<Button>(R.id.button_restore_db).setOnClickListener { confirmRestore() }
+        findViewById<Button>(R.id.button_reset_password).setOnClickListener { confirmResetPassword() }
+        // A tap anywhere on the row copies the address. selectableItemBackground
+        // gives the ripple; textIsSelectable already offers long-press selection,
+        // which is a second way to do the same thing.
+        findViewById<View>(R.id.address_local_row).setOnClickListener {
+            copyAddress(getString(R.string.address_local), localAddressValue.text.toString())
+        }
+
+        refreshAddresses()
+        refreshDataDirList()
+        drawer = NavDrawer(
+            host = this,
+            drawer = findViewById(R.id.drawer_layout),
+            toolbar = findViewById(R.id.app_bar),
+            navigation = findViewById(R.id.nav_view),
+            current = NavDrawer.Destination.Settings,
+        )
+        drawer.attach()
+        // The validation row was removed with the address fields: nothing on this
+        // screen can be invalid now.
+        refreshStatus()
+        themeController = ThemeController(this)
+        themeGroup = findViewById(R.id.theme_group)
+        when (themeController.mode) {
+            ThemeController.MODE_LIGHT -> themeGroup.check(R.id.theme_light)
+            ThemeController.MODE_DARK -> themeGroup.check(R.id.theme_dark)
+            else -> themeGroup.check(R.id.theme_system)
+        }
+        themeGroup.setOnCheckedChangeListener { _, checkedId ->
+            val mode = when (checkedId) {
+                R.id.theme_light -> ThemeController.MODE_LIGHT
+                R.id.theme_dark -> ThemeController.MODE_DARK
+                else -> ThemeController.MODE_SYSTEM
+            }
+            if (mode == themeController.mode) return@setOnCheckedChangeListener
+            themeController.mode = mode
+            // Applies the mode to this process, which recreates every resumed
+            // activity — the only way a theme change reaches surfaces already
+            // inflated with the old palette.
+            themeController.apply()
+            findViewById<TextView>(R.id.theme_note).text = themeController.dashboardThemeNote()
+        }
+        findViewById<TextView>(R.id.theme_note).text = themeController.dashboardThemeNote()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+        // The drawer header names the same gateway this screen controls, and
+        // that gateway can be stopped from the notification or from another
+        // screen, so the header is repainted on every resume.
+        drawer.refreshStatus()
+    }
+
+    private fun save() {
+        updateConfig.channel = channelInput.text.toString().trim()
+        Toast.makeText(this, "Saved.", Toast.LENGTH_SHORT).show()
+        refreshStatus()
+    }
+    /**
+     * Reveals the save bar only while there is something unsaved.
+     *
+     * Compared against the persisted configuration rather than a dirty flag,
+     * because a dirty flag would have to be set and cleared from every field
+     * and would go stale the moment a value was restored. This also stays correct
+     * when a field is edited back to what it already was: the bar disappears,
+     * which is the honest answer.
+     */
+    /**
+     * Confirms a backup before the gateway is stopped for it.
+     *
+     * The stop is the reason for the dialog: the operator is about to lose the
+     * gateway for the duration of the copy, and an unexpected pause on a button
+     * labelled "Back up database" reads as a hang.
+     */
+    private fun confirmBackup() {
+        val dbDir = activeDbDir()
+        if (dbDir == null || !java.io.File(dbDir, "data.sqlite").isFile) {
+            Toast.makeText(this, R.string.data_dir_no_db, Toast.LENGTH_LONG).show()
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.data_dir_backup_title)
+            .setMessage(R.string.data_dir_backup_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.data_dir_backup) { _, _ -> pickBackupTarget() }
+            .show()
+    }
+
+    /**
+     * Asks where to write the backup, then runs the export.
+     *
+     * `ACTION_CREATE_DOCUMENT` rather than a path field for the same reason the
+     * folder picker is used: the app has no permission to write an arbitrary
+     * absolute path on Android 11 and above, and the document picker is the way
+     * to reach one the operator chose.
+     */
+    private fun pickBackupTarget() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, DataDirBackup.suggestedName())
+        }
+        runCatching { startActivityForResult(intent, REQUEST_CREATE_BACKUP) }
+            .onFailure {
+                Toast.makeText(this, "No file picker on this device.", Toast.LENGTH_LONG).show()
+            }
+    }
+
+    /**
+     * Confirms a restore. This is the destructive one, so the dialog names what
+     * is lost rather than what is gained.
+     */
+    private fun confirmRestore() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.data_dir_restore_title)
+            .setMessage(R.string.data_dir_restore_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.data_dir_restore_confirm) { _, _ -> pickRestoreSource() }
+            .show()
+    }
+
+    private fun pickRestoreSource() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        runCatching { startActivityForResult(intent, REQUEST_OPEN_BACKUP) }
+            .onFailure {
+                Toast.makeText(this, "No file picker on this device.", Toast.LENGTH_LONG).show()
+            }
+    }
+
+    /** The active folder's database directory, or null when it cannot be resolved. */
+    private fun activeDbDir(): java.io.File? =
+        dataDirStore.active()?.resolveDir(this)?.let { java.io.File(it, "db") }
+
+    /**
+     * Handles the document picker results.
+     *
+     * Both halves stop the gateway first, and both restart it afterwards through
+     * [waitForGatewayStop] rather than immediately: a copy taken while SQLite is
+     * writing its WAL is an archive that opens and is corrupt.
+     */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            REQUEST_PICK_DIR -> handleFolderPicked(data)
+            REQUEST_CREATE_BACKUP -> {
+                val uri = data?.data ?: return
+                val wasRunning = GatewayService.isRunning.get()
+                if (wasRunning) stopService(Intent(this, GatewayService::class.java))
+                waitForGatewayStop { runExport(uri, wasRunning) }
+            }
+            REQUEST_OPEN_BACKUP -> {
+                val uri = data?.data ?: return
+                val wasRunning = GatewayService.isRunning.get()
+                if (wasRunning) stopService(Intent(this, GatewayService::class.java))
+                waitForGatewayStop { runRestore(uri, wasRunning) }
+            }
+        }
+    }
+
+    /**
+     * Writes the database into the document at [uri].
+     *
+     * The stream is opened by the content resolver and closed by it, not here:
+     * `DataDirBackup` closes the zip it writes, and the descriptor belongs to
+     * the document the operator picked.
+     */
+    private fun runExport(uri: android.net.Uri, wasRunning: Boolean) {
+        val dbDir = activeDbDir()
+        if (dbDir == null) {
+            reportBackupFailure("no active folder", wasRunning)
+            return
+        }
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        executor.execute {
+            val result = contentResolver.openOutputStream(uri)?.use { out ->
+                DataDirBackup.export(dbDir, out)
+            } ?: DataDirBackup.Result.Failed("could not open that file")
+            runOnUiThread {
+                when (result) {
+                    is DataDirBackup.Result.Exported -> {
+                        val size = android.text.format.Formatter.formatShortFileSize(this, result.bytes)
+                        Toast.makeText(
+                            this,
+                            getString(R.string.data_dir_backup_done, result.files, size),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    is DataDirBackup.Result.Failed -> reportBackupFailure(result.reason, wasRunning)
+                    DataDirBackup.Result.Restored -> Unit
+                }
+                restartIfNeeded(wasRunning)
+            }
+            executor.shutdown()
+        }
+    }
+
+    /** Replaces the active database with the archive at [uri]. */
+    private fun runRestore(uri: android.net.Uri, wasRunning: Boolean) {
+        val dbDir = activeDbDir()
+        if (dbDir == null) {
+            Toast.makeText(this, R.string.data_dir_unusable, Toast.LENGTH_LONG).show()
+            return
+        }
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        executor.execute {
+            val result = contentResolver.openInputStream(uri)?.use { input ->
+                DataDirBackup.restore(input, dbDir)
+            } ?: DataDirBackup.Result.Failed("could not open that file")
+            runOnUiThread {
+                when (result) {
+                    DataDirBackup.Result.Restored ->
+                        Toast.makeText(this, R.string.data_dir_restore_done, Toast.LENGTH_LONG).show()
+                    is DataDirBackup.Result.Failed ->
+                        Toast.makeText(
+                            this,
+                            getString(R.string.data_dir_move_failed, result.reason),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    is DataDirBackup.Result.Exported -> Unit
+                }
+                restartIfNeeded(wasRunning)
+            }
+            executor.shutdown()
+        }
+    }
+
+    private fun reportBackupFailure(reason: String, wasRunning: Boolean) {
+        Toast.makeText(
+            this,
+            getString(R.string.data_dir_move_failed, reason),
+            Toast.LENGTH_LONG,
+        ).show()
+        restartIfNeeded(wasRunning)
+    }
+
+    /**
+     * Starts the gateway again when it was running before the operation.
+     *
+     * Reading `isRunning` here would always be false - the stop above cleared it
+     * - so the pre-operation state is carried in and decided once, in the one
+     * place that still knows it.
+     */
+    private fun restartIfNeeded(wasRunning: Boolean) {
+        if (wasRunning) startService(Intent(this, GatewayService::class.java))
+    }
+
+    /**
+     * Opens the system folder picker to add another data folder.
+     *
+     * `ACTION_OPEN_DOCUMENT_TREE` rather than a path field, because the two are
+     * not interchangeable on Android 11 and above: the app has no permission to
+     * list or create arbitrary absolute paths outside its own sandbox, so a
+     * typed path can only name a location the app already owns. The picker is
+     * the way to reach anywhere else.
+     *
+     * The flags matter as much as the action. `FLAG_GRANT_PERSISTABLE_URI_PERMISSION`
+     * is what lets [onActivityResult] take the grant for longer than this
+     * activity's lifetime; without it the folder would be usable only while this
+     * screen is open, and the gateway would fail to open its database on the
+     * next start with nothing pointing at the cause.
+     */
+    private fun addDataDir() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+            )
+        }
+        runCatching { startActivityForResult(intent, REQUEST_PICK_DIR) }
+            .onFailure {
+                // Some OEM builds ship without a document provider. A silent
+                // no-op would leave the operator wondering why the button does
+                // nothing.
+                Toast.makeText(this, "No folder picker on this device.", Toast.LENGTH_LONG).show()
+            }
+    }
+
+    /**
+     * Stores the picked tree as another data folder, and makes it the active one.
+     *
+     * The grant is taken persistable so it outlives this activity; that call is
+     * what makes the chosen folder usable later, rather than only by this screen
+     * while it is open.
+     *
+     * What is stored is the tree's document id, not a filesystem path. The
+     * gateway process cannot call back into the content resolver, so a
+     * content-URI entry is resolved to the app's own external folder at launch
+     * ([DataDirEntry.resolveDir]) and the picked name is carried across. Stating
+     * that here rather than in the store is deliberate: it is the place an
+     * operator reading the code looks for what the picker actually did.
+     */
+    /**
+     * Stores a picked tree as another data folder, and makes it the active one.
+     *
+     * The grant is taken persistable so it outlives this activity; that call is
+     * what makes the chosen folder usable later, rather than only by this screen
+     * while it is open.
+     *
+     * What is stored is the tree's document id, not a filesystem path. The
+     * gateway process cannot call back into the content resolver, so a
+     * content-URI entry is resolved to the app's own external folder at launch
+     * ([DataDirEntry.resolveDir]) and the picked name is carried across. Stating
+     * that here rather than in the store is deliberate: it is the place an
+     * operator reading the code looks for what the picker actually did.
+     */
+    private fun handleFolderPicked(data: Intent?) {
+        val tree = data?.data ?: return
+        val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val persisted = runCatching {
+            contentResolver.takePersistableUriPermission(tree, takeFlags)
+        }.isSuccess
+        if (!persisted) {
+            Toast.makeText(this, "Could not keep access to that folder.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val docId = treeDocumentId(tree)
+        // The label is the folder's own name, not the document id: a SAF id is
+        // a grant identifier the operator never sees again, and storing it as
+        // the label makes every row read as a URI fragment.
+        val name = Uri.decode(tree.lastPathSegment ?: docId).substringAfterLast('/')
+            .substringAfterLast(':')
+            .ifBlank { docId }
+        val entry = dataDirStore.add(name, docId, isContentUri = true)
+        refreshDataDirList()
+        Toast.makeText(
+            this,
+            getString(R.string.data_dir_picked, entry.displayLabel()),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    /**
+     * Waits for the gateway process to exit, then runs [onStopped].
+     *
+     * The service exposes a flag, not a completion callback: `isRunning` is
+     * cleared by whichever path tears the process down, and there is no
+     * broadcast. Polling it is therefore the only signal available without
+     * adding one to the service.
+     *
+     * The timeout is the honest part. If the process has not exited by then the
+     * callback still runs - refusing to move would leave the operator stuck with
+     * a folder they cannot switch away from - and the copy proceeds against a
+     * gateway that may still be writing. That is the wrong trade in principle,
+     * and in practice the stop path drains its listener and its streams before
+     * it clears the flag, so the window is small. The alternative (no wait at
+     * all) is worse: it races the copy against every in-flight request.
+     */
+    private fun waitForGatewayStop(onStopped: () -> Unit) {
+        val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val poll = object : Runnable {
+            override fun run() {
+                if (!GatewayService.isRunning.get() ||
+                    System.currentTimeMillis() >= deadline
+                ) {
+                    onStopped()
+                } else {
+                    handler.postDelayed(this, STOP_POLL_MS)
+                }
+            }
+        }
+        handler.postDelayed(poll, STOP_POLL_MS)
+    }
+
+    /**
+     * Confirms a folder switch before anything is moved.
+     *
+     * The confirmation is not ceremony: switching carries the gateway's data -
+     * database, CLI secret, uploads - to the new folder, and the gateway has to
+     * be stopped for the copy to be safe. An operator who expected a pointer
+     * change would otherwise lose their connections to a folder they never
+     * opened, with no way back except re-picking it.
+     *
+     * The dialog says what will happen, not just "are you sure".
+     */
+    private fun confirmSwitchTo(entry: DataDirEntry) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.data_dir_switch_title)
+            .setMessage(
+                getString(
+                    R.string.data_dir_switch_message,
+                    entry.displayLabel(),
+                ),
+            )
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.data_dir_switch_confirm) { _, _ ->
+                switchToDataDir(entry)
+            }
+            .show()
+    }
+
+    /**
+     * Makes [entry] the active folder, moving the gateway's data into it.
+     *
+     * The order is the part that matters. The gateway is stopped first, because
+     * copying a live SQLite database produces a file that opens but is corrupt -
+     * the WAL sidecar is part of the database's current state and is only
+     * consistent while no writer is running. Then the data is moved, then the
+     * entry is made active, and the gateway is started again against it.
+     *
+     * If the move fails the gateway is still restarted, but on the *old* folder:
+     * the entry was never made active, so the service resolves the previous
+     * one. An operator whose switch failed ends up where they were, which is
+     * the only safe outcome.
+     */
+    private fun switchToDataDir(entry: DataDirEntry) {
+        val from = dataDirStore.effectiveDir(this)
+        val to = entry.resolveDir(this)
+        if (to == null) {
+            Toast.makeText(this, R.string.data_dir_unusable, Toast.LENGTH_LONG).show()
+            return
+        }
+        val wasRunning = GatewayService.isRunning.get()
+        if (wasRunning) {
+            stopService(Intent(this, GatewayService::class.java))
+            // The stop path drains its listener before it returns, but the
+            // service's own teardown is on a worker thread. A fixed wait is not
+            // a synchronization, and pretending otherwise would race the copy.
+            waitForGatewayStop {
+                runMove(entry, from, to, wasRunning)
+            }
+        } else {
+            runMove(entry, from, to, wasRunning)
+        }
+    }
+
+    /**
+     * Performs the move and reports it.
+     *
+     * Returns [Unit] and takes a callback rather than blocking: the copy is a
+     * file operation over the whole database directory, and doing it on the main
+     * thread would drop frames on a phone for the duration.
+     */
+    private fun runMove(
+        entry: DataDirEntry,
+        from: File,
+        to: File,
+        wasRunning: Boolean,
+    ) {
+        // The copy walks the whole database directory, which on a phone can be
+        // tens of megabytes. Doing it on the main thread would drop frames for
+        // the duration, so it runs on a worker and the result comes back on the
+        // main thread - the only place that may touch views or Toast.
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        executor.execute {
+            val result = DataDirMigrator.migrate(from, to)
+            runOnUiThread {
+                reportMove(entry, result, wasRunning)
+            }
+            executor.shutdown()
+        }
+    }
+
+    /** Shows the outcome of a folder switch and restarts the gateway if it was running. */
+    private fun reportMove(
+        entry: DataDirEntry,
+        result: DataDirMigrator.Result,
+        wasRunning: Boolean,
+    ) {
+        when (result) {
+            is DataDirMigrator.Result.Failed -> {
+                // The source is intact - the migrator rolls the destination
+                // back - so the operator is told it did not happen, not that
+                // data was lost.
+                Toast.makeText(
+                    this,
+                    getString(R.string.data_dir_move_failed, result.reason),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            DataDirMigrator.Result.NothingToMove -> {
+                // The old folder was never used. Switching is still correct:
+                // the new folder starts empty, which is what picking a new
+                // folder means.
+                dataDirStore.setActive(entry.id)
+            }
+            DataDirMigrator.Result.Moved -> {
+                dataDirStore.setActive(entry.id)
+                Toast.makeText(
+                    this,
+                    getString(R.string.data_dir_moved, entry.displayLabel()),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+        refreshDataDirList()
+        refreshStatus()
+        // Only restart when it *was* running. Reading isRunning here would always
+        // be false - the stop above cleared it - so a gateway the operator had
+        // running would silently stay down after the switch.
+        if (wasRunning) {
+            startService(Intent(this, GatewayService::class.java))
+        }
+    }
+
+    /**
+     * Rebuilds the data folder list from the store.
+     *
+     * Built in code rather than a RecyclerView, the same choice and reason as
+     * the tunnel list: the set is a handful of rows, and an adapter here would
+     * be more code than the list it adapts.
+     *
+     * The active row's control is a label rather than a button, so there is
+     * nothing to press on the folder that is already in use. Removing it hands
+     * the active slot to another entry rather than leaving the gateway with no
+     * folder at all.
+     */
+    private fun refreshDataDirList() {
+        dataDirList.removeAllViews()
+        val entries = dataDirStore.entries()
+        if (entries.isEmpty()) {
+            val empty = TextView(this).apply {
+                setText(R.string.data_dir_none)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            }
+            dataDirList.addView(empty)
+            return
+        }
+        entries.forEach { entry ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, 12, 0, 12)
+            }
+            val label = TextView(this).apply {
+                text = entry.displayLabel()
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            row.addView(label)
+            if (entry.active) {
+                val tag = TextView(this).apply {
+                    setText(R.string.data_dir_active)
+                    setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+                    setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.brand_terracotta))
+                }
+                row.addView(tag)
+            } else {
+                val use = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+                    setText(R.string.data_dir_use)
+                    setOnClickListener { confirmSwitchTo(entry) }
+                }
+                row.addView(use)
+            }
+            val remove = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+                setText(R.string.data_dir_remove)
+                setTextColor(
+                    MaterialColors.getColor(this@SettingsActivity, com.google.android.material.R.attr.colorError, 0),
+                )
+                setOnClickListener {
+                    dataDirStore.remove(entry.id)
+                    refreshDataDirList()
+                }
+            }
+            row.addView(remove)
+            dataDirList.addView(row)
+        }
+    }
+
+    /**
+     * Copies an address to the clipboard and says which one.
+     *
+     * The label names the row, not the value: "Cloudflare copied" tells the
+     * operator which of the three addresses just landed on the clipboard,
+     * which is the only ambiguity a tap can leave.
+     */
+    private fun copyAddress(label: String, value: String) {
+        if (value.isBlank() || value == getString(R.string.address_none)) return
+        val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as android.content.ClipboardManager
+        clipboard.setPrimaryClip(
+            android.content.ClipData.newPlainText(label, value),
+        )
+        Toast.makeText(this, getString(R.string.address_copied, label), Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * Fills the address row from what is actually reachable now.
+     *
+     * The local address is always shown, even with the gateway down: it is the
+     * address the operator configured, and hiding it would take away the one
+     * row that explains why nothing else is there.
+     *
+     * The local address is always shown, even with the gateway down: it is the
+     * address the operator configured, and hiding it would take away the one
+     * row that explains why the other two are empty.
+     */
+    private fun refreshAddresses() {
+        localAddressValue.text = config.dashboardUrl()
+    }
+
+
+    /**
+     * Reflects the real state of the child process, not the intent that was
+     * sent. The status dot is the only place the operator can tell a gateway
+     * that is starting from one that failed, so it reads the process rather
+     * than remembering what was requested.
+     */
+    private fun refreshStatus() {
+        val alive = GatewayService.isRunning.get()
+        val config_ = config
+        statusText.text = buildString {
+            append(if (alive) "Running" else "Stopped")
+            append(" · ")
+            append(config_.host)
+            append(":")
+            append(config_.portOrDefault())
+            append("\n")
+            append("Data: ")
+            append(dataDirStore.active()?.displayLabel() ?: "(app default)")
+        }
+        statusDot.setBackgroundResource(
+            if (alive) R.drawable.status_dot_running else R.drawable.status_dot_stopped,
+        )
+    }
+
+    /**
+     * Reports what the tunnel selection actually does on this device.
+     *
+     * The status is a sentence, not a toggle: Tailscale in particular has an
+     * account-side prerequisite (`tailscale funnel` must be enabled on the
+     * tailnet from the admin console) that no amount of app code can satisfy,
+     * and an operator deserves to read that here rather than discover it from a
+     * daemon that starts and then serves nothing.
+     */
+    /**
+     * Asks the release feed whether a newer build exists on the current channel.
+     *
+     * The version compared is the one baked into this APK at build time, not the
+     * package's `versionName`: the Go binary carries the `-exp` marker that
+     * decides which channel a build belongs to, and the two would otherwise
+     * disagree.
+     *
+     * The install itself is deliberately not automatic. A new APK replaces this
+     * one, which means the gateway restarts and every in-flight stream drops, so
+     * the operator is asked first with the release notes in front of them.
+     */
+    private fun checkForUpdate() {
+        checkUpdateButton.isEnabled = false
+        updateStatus.text = "Checking…"
+        val current = BuildConfig.GATEWAY_VERSION
+
+        lifecycleScope.launch {
+            val result = InAppUpdater(this@SettingsActivity).check(current)
+            checkUpdateButton.isEnabled = true
+            when (result) {
+                is UpdateCheck.UpToDate ->
+                    updateStatus.text = "Up to date ($current)."
+                is UpdateCheck.NoApkOnThisChannel ->
+                    updateStatus.text = buildString {
+                        append("The ")
+                        append(result.channel)
+                        append(" channel has no Android build. ")
+                        append("Newest on that channel: ")
+                        append(result.newestOnChannel)
+                        append(". Switch to experimental, or install the APK from the release page.")
+                    }
+                is UpdateCheck.Failed ->
+                    updateStatus.text = "Check failed: ${result.reason}"
+                is UpdateCheck.Available ->
+                    offerUpdate(result)
+            }
+        }
+    }
+
+    private fun offerUpdate(update: UpdateCheck.Available) {
+        val sizeMb = update.sizeBytes / 1_000_000.0
+        updateStatus.text = buildString {
+            append(update.version)
+            append(" is available")
+            if (update.sizeBytes > 0) append(" (%.1f MB)".format(sizeMb))
+            append(".\n")
+            if (update.sha256 == null) {
+                append("\nThis release publishes no checksum, so the install will be refused.")
+            }
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Install ${update.version}?")
+            .setMessage(
+                buildString {
+                    append(update.notes.take(1200))
+                    append("\n\n")
+                    append("The gateway restarts when the new version is installed.")
+                },
+            )
+            .setPositiveButton("Download and install") { _, _ ->
+                installUpdate(update)
+            }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    private fun installUpdate(update: UpdateCheck.Available) {
+        updateStatus.text = "Downloading ${update.version}…"
+        lifecycleScope.launch {
+            val outcome = InAppUpdater(this@SettingsActivity)
+                .downloadAndInstall(update.downloadUrl, update.sha256)
+            updateStatus.text = outcome.fold(
+                onSuccess = { "Installer opened. Confirm it to finish." },
+                onFailure = { "Install failed: ${it.message}" },
+            )
+        }
+    }
+
+
+
+    /**
+     * Rotates the dashboard password through the gateway's own login endpoint.
+     *
+     * There is no separate change-password route: `POST /api/auth/login` accepts
+     * a `newPassword` next to the current one and performs the rotation as part
+     * of the same successful login. Sending the current password is what makes
+     * this work whether or not one has been set - the server falls back to
+     * `INITIAL_PASSWORD` or the default when the stored hash is empty.
+     */
+    private fun changePassword() {
+        val current = currentPasswordInput.text.toString()
+        val newPassword = newPasswordInput.text.toString()
+        val confirm = confirmPasswordInput.text.toString()
+        if (newPassword != confirm) {
+            passwordStatus.setText(R.string.password_mismatch)
+            return
+        }
+        if (newPassword.length < 8) {
+            passwordStatus.setText(R.string.password_too_short)
+            return
+        }
+        passwordStatus.text = "Changing…"
+        lifecycleScope.launch {
+            when (val result = DashboardAuthClient(this@SettingsActivity).changePassword(current, newPassword)) {
+                is DashboardAuthClient.Result.Done -> {
+                    passwordStatus.text = "Password changed. The gateway is using it now."
+                    currentPasswordInput.text.clear()
+                    newPasswordInput.text.clear()
+                    confirmPasswordInput.text.clear()
+                }
+                is DashboardAuthClient.Result.Rejected ->
+                    passwordStatus.text = result.message
+                is DashboardAuthClient.Result.Unreachable ->
+                    passwordStatus.text = "Could not reach the gateway: ${result.reason}"
+            }
+        }
+    }
+
+    /**
+     * Asks before clearing the stored password.
+     *
+     * Reset is destructive in a way a typo is not: it drops the operator back to
+     * the well-known default, on a dashboard that then refuses remote access
+     * until the password is changed again. The dialog says all of that, because
+     * the consequence is not visible from the button.
+     */
+    private fun confirmResetPassword() {
+        if (!GatewayService.isRunning.get()) {
+            passwordStatus.setText(R.string.password_reset_needs_gateway)
+            return
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.action_reset_password)
+            .setMessage(R.string.password_reset_confirm)
+            .setPositiveButton(R.string.action_reset_password) { _, _ -> resetPassword() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /**
+     * Clears the stored password hash, returning the dashboard to the default.
+     *
+     * Done by writing an empty string to the `password` setting, which is what
+     * [internal/handlers/dashboard.verifyDashboardPassword] treats as "no
+     * password set" and falls back to `INITIAL_PASSWORD` or the default. It needs
+     * a running gateway because the settings row lives in the gateway's own
+     * database, and this app has no second copy of it to write to.
+     */
+    /**
+     * Clears the stored password hash, returning the dashboard to the default.
+     *
+     * The gateway refuses this from anywhere but this device: a caller arriving
+     * through a tunnel is exactly who must not be able to lock the operator out
+     * of their own dashboard. It needs a running gateway because the settings
+     * row lives in the gateway's own database, and this app has no second copy
+     * of it to write to.
+     */
+    private fun resetPassword() {
+        passwordStatus.text = "Resetting…"
+        lifecycleScope.launch {
+            val url = GatewayConfig(this@SettingsActivity).dashboardUrl() + "api/auth/reset-password"
+            val body = "{}".toRequestBody("application/json".toMediaType())
+            val request = Request.Builder().url(url).post(body).build()
+            val outcome = runCatching {
+                OkHttpClient().newCall(request).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        "Password reset. The dashboard is back to the default."
+                    } else {
+                        "Reset failed (HTTP ${resp.code})."
+                    }
+                }
+            }
+            passwordStatus.text = outcome.getOrElse { "Reset failed: ${it.message}" }
+        }
+    }
+
+    private fun afterTextChanged(block: () -> Unit): TextWatcher {
+        return object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = block()
+        }
+    }
+    companion object {
+        // Request code for the folder picker. Arbitrary but unique within this
+        // activity, which is the only scope that sees it.
+        private const val REQUEST_PICK_DIR = 4101
+        private const val REQUEST_CREATE_BACKUP = 4102
+        private const val REQUEST_OPEN_BACKUP = 4103
+        private const val STOP_TIMEOUT_MS = 10_000L
+        private const val STOP_POLL_MS = 100L
+    }
+}

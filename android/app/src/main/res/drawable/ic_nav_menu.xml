@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The drawer toggle. Three bars, drawn as three strokes rather than a filled
+  shape, so the weight matches the Material toolbar's other icons at 24dp.
+
+  Set by NavDrawer.attach rather than by view_app_bar.xml: the shared app bar
+  leaves navigationIcon null because the back arrow is opt-in per screen, and
+  this is the screen that honours it. A vector is used rather than a bitmap so
+  the tint NavDrawer applies reaches every bar. The dashboard screen does
+  not use it: it has no app bar, because the dashboard's own top bar owns
+  that position and the hamburger the dashboard renders there.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?attr/colorControlNormal">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M3,6h18v2.2H3z M3,10.9h18v2.2H3z M3,15.8h18v2.2H3z" />
+</vector>

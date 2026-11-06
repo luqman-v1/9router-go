@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The launcher icon, as an adaptive icon: a background layer, a foreground
+  layer, and a mask the launcher supplies.
+
+  The two layers replace a single bitmap because the launcher is what decides
+  the silhouette - a circle on one device, a squircle on another - and a
+  pre-composed icon can only be cropped to fit. See ic_launcher_background.xml
+  for why the rounded square is drawn into the background layer rather than
+  left to the mask.
+
+  `monochrome` is the same mark in a single colour, which is what Android 13
+  and above draws in the themed-icon palette. It is a separate layer rather
+  than a tinted copy of the foreground because the launcher applies its own
+  colour to it, and the foreground's brand colours must not follow.
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

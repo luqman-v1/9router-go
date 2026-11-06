@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Refresh, drawn as a near-closed arc with an arrowhead at its open end.
+
+  A vector rather than a bitmap so it tintes with the app bar's foreground at
+  one size: the log viewer puts it in the app bar as an icon-only item, where a
+  bitmap would need one asset per density and would still ignore the theme.
+  The path is the 24dp grid the Material Symbols outlined set uses, so it sits
+  at the same optical weight as the hamburger beside it.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?android:attr/textColorPrimary">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M12,6v3l4,-4 -4,-4v3c-4.42,0 -8,3.58 -8,8 0,1.57 0.46,3.03 1.24,4.26L6.7,14.8c-0.45,-0.83 -0.7,-1.79 -0.7,-2.8 0,-3.31 2.69,-6 6,-6zM18,12c0,1.57 -0.46,3.03 -1.24,4.26L17.3,14.8c0.45,-0.83 0.7,-1.79 0.7,-2.8 0,-3.31 -2.69,-6 -6,-6v3l-4,4 4,4v-3c1.68,0 3.17,0.83 4.1,2.11 0.38,-0.69 0.6,-1.47 0.6,-2.31z" />
+</vector>

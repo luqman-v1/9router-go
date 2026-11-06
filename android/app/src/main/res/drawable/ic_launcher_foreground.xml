@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The launcher icon's foreground layer: the hub-and-nodes mark from the
+  product's own favicon.
+
+  The mark is a filled hub with four satellites and four spokes, and it is the
+  one thing on this screen that says "9router" without a word. Drawn as a
+  vector at the adaptive-icon 108dp grid, scaled 1.5x from the 48dp favicon and
+  centred, so the safe zone (the inner 66dp the launcher never masks) holds the
+  whole mark.
+
+  The four satellites are the four colours the product uses for its own
+  categories, which is why they are hardcoded here: this is brand artwork, not
+  a themed control, and a launcher that tinted it would turn the mark into a
+  monochrome blob that no longer matches the dashboard.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Scaled 1.5x from the 48dp source and offset by 30dp to centre it. -->
+    <group
+        android:scaleX="1.5"
+        android:scaleY="1.5"
+        android:translateX="30"
+        android:translateY="30">
+        <!-- Spokes first, so the hub and the satellites sit on top of them. -->
+        <path
+            android:strokeColor="#94A3B8"
+            android:strokeWidth="1.75"
+            android:strokeLineCap="round"
+            android:pathData="M16.5 18L21 21.5M31.5 18L27 21.5M16.5 30L21 26.5M31.5 30L27 26.5" />
+        <path
+            android:fillColor="#FF5C35"
+            android:pathData="M31,17a7,7 0 1 0 0,14a7,7 0 1 0 0,-14z" />
+        <path
+            android:fillColor="#FF8469"
+            android:pathData="M17.5,12.5a3.5,3.5 0 1 0 0,7a3.5,3.5 0 1 0 0,-7z" />
+        <path
+            android:fillColor="#38BDF8"
+            android:pathData="M37.5,12.5a3.5,3.5 0 1 0 0,7a3.5,3.5 0 1 0 0,-7z" />
+        <path
+            android:fillColor="#34D399"
+            android:pathData="M17.5,28.5a3.5,3.5 0 1 0 0,7a3.5,3.5 0 1 0 0,-7z" />
+        <path
+            android:fillColor="#A78BFA"
+            android:pathData="M37.5,28.5a3.5,3.5 0 1 0 0,7a3.5,3.5 0 1 0 0,-7z" />
+    </group>
+</vector>

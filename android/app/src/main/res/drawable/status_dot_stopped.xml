@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The status dot. Shape plus colour, never colour alone: the dot is paired with
+  a "Running"/"Stopped" label in the layout, so the state survives a reader who
+  cannot distinguish the two fills.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="?attr/colorError" />
+</shape>

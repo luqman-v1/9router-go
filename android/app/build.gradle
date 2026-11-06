@@ -1,0 +1,111 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'go.ninerouter.app'
+    // androidx.core 1.12 requires compiling against API 34. The runtime floor
+    // stays at 29 because that is what the target device runs.
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "go.ninerouter.app"
+        // Android 10 (API 29) is the floor: the gateway needs no API newer
+        // than that, and the target device is a Redmi 4 on Android 10.
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        // Alpha numbering: every change to this app bumps the patch component,
+        // so `0.0.1-alpha` is the first build and `0.0.2-alpha` the next one.
+        // The `-alpha` suffix is what the release channel filters on - see
+        // InAppUpdater, which strips it before comparing base versions, so an
+        // experimental build and a stable one at the same base still order
+        // correctly.
+        versionName "0.0.1-alpha"
+
+        // The version the embedded gateway reports. Read from the repository's
+        // VERSION file rather than duplicated here: the Go binary embeds the
+        // same value, and an updater comparing a copy against its original is
+        // comparing a number to a number that may have drifted.
+        buildConfigField "String", "GATEWAY_VERSION", "\"${rootProject.ext.gatewayVersion}\""
+    }
+
+    testOptions {
+        // Robolectric needs the merged manifest and resources to inflate app
+        // layouts. Without this it falls back to the OS resources only, and
+        // every R.layout lookup fails with "No package ID 7f".
+        unitTests.includeAndroidResources = true
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    // The gateway is shipped as a native library, not a plain asset.
+    //
+    // Android 10 refuses to exec() a file in the app's home directory — a W^X
+    // violation, reported as EACCES at ProcessBuilder.start() after the file is
+    // extracted and chmod'ed. The installer extracts jniLibs/<abi>/ entries
+    // into nativeLibraryDir, which the app is allowed to execute, so that is
+    // where the binary goes.
+    //
+    // No abiFilters: the single arm64-v8a library makes the APK arm64-only,
+    // which is already the case because 32-bit ARM needs cgo.
+    sourceSets {
+        main {
+            jniLibs.srcDir("src/main/jniLibs")
+        }
+    }
+
+    // The gateway is executed, not dlopen()ed, so it has to exist as a real file
+    // on disk. Modern AGP defaults extractNativeLibs to false — the library is
+    // then mapped straight out of the APK and nativeLibraryDir stays empty,
+    // which is exactly the path this app resolves. Force the extraction.
+    packagingOptions {
+        jniLibs.useLegacyPackaging = true
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.12.0'
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.activity:activity-ktx:1.8.2'
+    implementation 'androidx.lifecycle:lifecycle-service:2.7.0'
+    implementation 'androidx.webkit:webkit:1.10.0'
+    implementation 'com.google.android.material:material:1.11.0'
+
+    // The updater's network path. OkHttp rather than HttpURLConnection because
+    // the download is a large stream with a digest computed over it, and the
+    // connection has to be closed on every failure branch.
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    // The update check runs off the main thread by construction — a network call
+    // on a click handler is an ANR.
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+    // lifecycleScope: the coroutine is cancelled with the activity, so a
+    // rotation during a download cannot leave it writing to a dead view.
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.7.0'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1'
+    // Layout inflation runs in a JVM Robolectric test rather than on a device:
+    // the two settings layouts are structural claims (the app bar is present,
+    // the save bar exists and starts hidden) that a compile check cannot see.
+    testImplementation 'org.robolectric:robolectric:4.13'
+    testImplementation 'androidx.test:core:1.6.1'
+}

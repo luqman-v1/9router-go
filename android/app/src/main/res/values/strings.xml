@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">9router-go</string>
+    <!-- Launcher / home screen. This is the first thing the operator sees; it
+         has to name what the app is and offer the gateway without opening the
+         dashboard, because the dashboard is the thing that needs a running
+         gateway behind it. -->
+    <string name="launcher_subtitle">AI gateway on this device</string>
+    <string name="launcher_status_running">Gateway running</string>
+    <string name="launcher_status_stopped">Gateway stopped</string>
+    <string name="launcher_open_dashboard">Open dashboard</string>
+    <string name="launcher_settings">Gateway settings</string>
+    <!-- Shown under the two actions. The address itself is in the status card
+         above, so this line says what to do with it rather than repeating it. -->
+    <string name="launcher_address_hint">Open the dashboard from another device on the same network with the address above.</string>
+    <!-- The same sentence with the address filled in, used once the gateway
+         config has been read - see LauncherActivity.applyStatus. -->
+    <string name="launcher_address_hint_value">Open the dashboard from another device on the same network at %1$s.</string>
+    <!-- The environment reference. The rows are parsed from the env.example
+         asset, so the wording here describes the section rather than naming a
+         variable - a variable renamed upstream renames the row, and this text
+         keeps saying what the section is for. -->
+    <string name="env_heading">Environment</string>
+    <string name="env_intro">The variables the gateway reads, as the Docker deployment sets them. Values shown are the defaults; secrets must be replaced.</string>
+    <string name="env_docker_heading">docker-compose.yml</string>
+    <string name="env_group_required">Required</string>
+    <string name="env_group_server">Server</string>
+    <string name="env_group_oauth">OAuth client credentials</string>
+    <string name="env_group_proxy">Outbound proxy</string>
+    <string name="env_group_routing">Routing</string>
+    <string name="env_group_other">Other</string>
+    <string name="env_copied">Copied to clipboard</string>
+    <!-- Two states a value can be in, said once so a row never has to explain
+         itself: the file ships the variable commented out (the operator sets it
+         only if they need it), or ships it with nothing after the `=`. -->
+    <string name="env_value_unset">not set</string>
+    <string name="env_value_empty">empty</string>
+    <string name="env_empty">No environment reference available.</string>
+    <string name="gateway_starting">Gateway starting…</string>
+    <string name="gateway_running">Gateway running</string>
+    <string name="gateway_stopped">Gateway stopped</string>
+    <string name="gateway_failed">Gateway failed to start</string>
+    <string name="open_dashboard">Open dashboard</string>
+    <string name="stop">Stop</string>
+    <string name="retry">Retry</string>
+
+    <!-- Settings -->
+    <string name="section_configuration">Configuration</string>
+    <string name="field_data_dir">Data directory</string>
+    <string name="field_host">Bind host</string>
+    <string name="field_port">Port</string>
+    <string name="action_run">Run</string>
+    <string name="action_restart">Restart</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_save">Save address</string>
+
+    <!-- Browser -->
+    <string name="browser_url_hint">http://127.0.0.1:20130</string>
+    <string name="browser_go">Go</string>
+
+    <!-- Password -->
+    <string name="section_password">Dashboard password</string>
+    <string name="field_current_password">Current password</string>
+    <string name="field_new_password">New password</string>
+    <string name="field_confirm_password">Confirm new password</string>
+    <string name="action_change_password">Change password</string>
+    <string name="action_reset_password">Reset to default</string>
+    <string name="password_hint">Leave the current password empty if none has been set yet. The gateway accepts the default until one is.</string>
+    <string name="password_mismatch">The new passwords do not match.</string>
+    <string name="password_too_short">Use at least 8 characters.</string>
+    <string name="password_reset_confirm">This clears the stored password and returns the dashboard to the default. You will have to sign in with the default, and the gateway will ask you to change it before remote access. Continue?</string>
+    <string name="password_reset_needs_gateway">Reset needs a running gateway: start it, then try again.</string>
+    <string name="password_reset_failed">Reset failed: %1$s</string>
+    <!-- About -->
+    <string name="about_app">9router for Android — AI gateway on this device.</string>
+    <string name="about_by">by helmiau</string>
+    <string name="about_gateway_version">Gateway version</string>
+    <string name="about_app_version">App version</string>
+    <!-- Access block. The local address is always shown, even with the gateway
+         down: it is the address the operator configured, and hiding it would
+         take away the one row that explains why the other is empty. The public
+         row is the tunnel's, and is blank until a tunnel reports a URL. -->
+    <string name="about_section_access">Access</string>
+    <string name="about_url_local">On this device</string>
+    <string name="about_url_public">Public tunnel</string>
+    <string name="about_url_none">No tunnel running.</string>
+    <string name="about_copy_url">Copy address</string>
+    <string name="about_share_url">Share address</string>
+    <string name="about_source">Source code</string>
+    <string name="about_source_url">https://github.com/luqman-v1/9router-go</string>
+    <string name="about_open_wiki">Documentation (wiki)</string>
+    <string name="about_share_subject">9router gateway address</string>
+    <string name="about_copied">Address copied</string>
+    <!-- Multi-tunnel -->
+    <string name="section_addresses">Addresses</string>
+    <string name="address_local">On this device</string>
+    <string name="address_none">Not running</string>
+    <string name="address_copied">%1$s copied</string>
+    <string name="section_data_dirs">Data folders</string>
+    <string name="data_dir_active">In use</string>
+    <string name="data_dir_use">Use</string>
+    <string name="data_dir_remove">Remove</string>
+    <string name="data_dir_none">No folder saved yet. The gateway uses the app\'s own folder until you add one.</string>
+    <string name="data_dir_add">Add folder</string>
+    <string name="data_dir_backup">Back up database</string>
+    <string name="data_dir_restore">Restore</string>
+    <string name="data_dir_backup_title">Save a backup</string>
+    <string name="data_dir_backup_message">The gateway will be stopped, the database written to the file you choose, and then started again.</string>
+    <string name="data_dir_restore_title">Restore from a backup?</string>
+    <string name="data_dir_restore_message">This replaces the current database with the one in the file you choose. The gateway will be stopped while it happens. Your current providers, API keys and usage history are lost unless they are in the backup.</string>
+    <string name="data_dir_restore_confirm">Replace database</string>
+    <string name="data_dir_backup_done">Backed up %1$d files (%2$s)</string>
+    <string name="data_dir_restore_done">Database restored</string>
+    <string name="data_dir_no_db">No database in the active folder yet. Start the gateway once first.</string>
+    <string name="data_dir_hint">Only one folder is in use at a time. Switching stops the gateway, moves its database and settings into the new folder, then starts it again.</string>
+    <string name="data_dir_picked">Now using %1$s</string>
+    <string name="data_dir_switch_title">Switch to this folder?</string>
+    <string name="data_dir_switch_message">The gateway will be stopped, its database and settings moved into %1$s, and then started again. Your providers, API keys and usage history stay available.</string>
+    <string name="data_dir_switch_confirm">Move and switch</string>
+    <string name="data_dir_moved">Moved data to %1$s</string>
+    <string name="data_dir_move_failed">Could not move the data: %1$s. Nothing was changed.</string>
+    <string name="data_dir_unusable">That folder cannot be used by the gateway.</string>
+    <string name="data_dir_external_note">Folders picked from storage are kept in the app\'s own external folder, which the gateway can reach without a permission grant.</string>
+    <string name="dir_picker_title">Choose where the gateway stores its data</string>
+    <!--
+      The tunnels screen. The strings are written for the three modes the
+      gateway's /api/tunnel/enable understands, and each mode's row says what
+      it costs: quick needs nothing, named needs a connector token the operator
+      already made, auto needs a Cloudflare API token that can create records.
+    -->
+    <string name="tunnel_enable">Start tunnel</string>
+    <string name="tunnel_disable">Stop tunnel</string>
+    <string name="tunnel_repair">Repair origin</string>
+    <string name="tunnel_state_off">Off — reachable only from this device</string>
+    <string name="tunnel_state_on">Running — the gateway is reachable from the internet</string>
+    <string name="tunnel_state_starting">Starting…</string>
+    <string name="tunnel_state_stopping">Stopping…</string>
+    <string name="tunnel_url_label">Public address</string>
+    <string name="tunnel_mode_title">How to be reachable</string>
+    <string name="tunnel_mode_quick">Quick tunnel — no account, random address</string>
+    <string name="tunnel_mode_named">Named tunnel — my own connector token</string>
+    <string name="tunnel_mode_auto">Auto-provisioned — Cloudflare API token</string>
+    <!--
+      Tailscale is a fourth way to be reachable, and unlike the three
+      Cloudflare ones it does not publish to the open internet: it publishes
+      to the operator's own tailnet. The row says so, because "no account" is
+      the opposite of the truth here - it needs a Tailscale account, and
+      needs Funnel switched on in its admin console.
+    -->
+    <string name="tunnel_mode_tailscale">Tailscale — reachable on my tailnet</string>
+    <string name="tunnel_field_tailscale_key">Tailscale auth key (optional)</string>
+    <string name="tunnel_hint_tailscale">Runs on the machine the gateway runs on, so the gateway host needs the Tailscale CLI and a logged-in node. Without a key the gateway gives a login link to open once; with one it authenticates itself, which is what a headless gateway needs. The address is a tailnet name, not a public one.</string>
+    <string name="tunnel_action_required">%1$s</string>
+    <string name="tunnel_field_token">Cloudflare tunnel token</string>
+    <string name="tunnel_field_shortid">Tunnel ID (shortId)</string>
+    <string name="tunnel_field_cfapi">Cloudflare API token</string>
+    <string name="tunnel_field_cfzone">Zone / domain (e.g. example.com)</string>
+    <string name="tunnel_field_domain">Custom hostname (optional)</string>
+    <string name="tunnel_hint_quick">Starts in seconds and needs no Cloudflare account. The address is random and changes every time, so it suits a link you send once, not one you publish.</string>
+    <string name="tunnel_hint_named">Uses a tunnel you already made in the Cloudflare dashboard, so the address stays the same across restarts. Paste the connector token from that tunnel\'s page.</string>
+    <string name="tunnel_hint_auto">The gateway creates the tunnel, its ingress rule and its DNS record from this token, so there is no Cloudflare dashboard step left. The token needs Zone:DNS:Edit and Account:Cloudflare Tunnel:Edit.</string>
+    <string name="tunnel_started">Tunnel started</string>
+    <string name="tunnel_stopped">Tunnel stopped</string>
+    <string name="tunnel_repaired">Ingress rule repointed at this gateway</string>
+    <string name="tunnel_failed">Could not start the tunnel: %1$s</string>
+    <string name="tunnel_unreachable">The gateway did not answer. Start it from the launcher first.</string>
+    <!-- Not a login prompt. The native screens authenticate with a token derived
+         from the gateway's data directory; a 401 means that directory changed,
+         so the fix is on the data-directory setting, not a password. -->
+    <string name="tunnel_unauthorized">The gateway no longer accepts this device\'s token. Open Settings and make sure the gateway is using the data directory this app selected.</string>
+    <string name="tunnel_token_required">A named tunnel needs its connector token. Paste it above.</string>
+    <string name="tunnel_cfapi_required">Auto-provisioning needs a Cloudflare API token. Paste it above.</string>
+    <string name="tunnel_copy">Copy address</string>
+    <string name="tunnel_copied">Address copied</string>
+    <!-- Updates -->
+    <string name="settings_title">Settings</string>
+    <string name="log_title">Gateway log</string>
+    <string name="log_empty">No log yet. Start the gateway and it will write here.</string>
+    <string name="log_refresh">Refresh</string>
+    <string name="log_export">Export as .txt</string>
+    <string name="log_share">Share</string>
+    <string name="log_clear">Clear log</string>
+    <string name="log_clear_title">Clear the gateway log?</string>
+    <string name="log_clear_message">The file is emptied. A log line that has not been exported or shared is gone for good — the gateway does not keep a copy.</string>
+    <string name="log_clear_confirm">Clear</string>
+    <string name="log_export_title">Save gateway log</string>
+    <string name="log_export_empty">The log is empty, so there is nothing to save.</string>
+    <string name="log_share_subject">9router-go gateway log</string>
+    <string name="log_share_empty">The log is empty, so there is nothing to share.</string>
+    <string name="log_export_failed">Could not write the file: %1$s</string>
+    <string name="action_view_log">Gateway log</string>
+    <string name="section_updates">Updates</string>
+    <string name="field_channel">Release channel</string>
+    <string name="action_check_update">Check for updates</string>
+    <!-- Side navigation. The drawer is the app's shared navigation, so its
+         labels name destinations rather than actions: "Logs" is a place,
+         "Refresh" is something done inside it. -->
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_logs">Logs</string>
+    <string name="system_heading">System</string>
+    <!-- System screen. The rows are label/value pairs; the two that come from
+         the gateway are absent until it answers, so a pending row says nothing
+         rather than showing a dash that reads as a zero. -->
+    <string name="system_gateway_version">Gateway version</string>
+    <string name="system_app_version">App version</string>
+    <string name="system_db_size">Database size</string>
+    <string name="system_usage_rows">Usage rows</string>
+    <string name="system_connections">Connections</string>
+    <string name="system_unreadable">System state unreadable</string>
+    <string name="system_unauthorized">The gateway rejected this device\'s token. Restart the gateway to re-derive it.</string>
+    <string name="system_row_format">%1$s: %2$s</string>
+    <string name="nodes_empty">No custom providers. The built-in catalog is served directly.</string>
+    <string name="nav_tunnels">Tunnels</string>
+    <string name="nav_about">About</string>
+    <!-- The drawer header\'s endpoint line. %1$s is the bind host, %2$d the
+         port, because "which address is it answering on" is the fact an
+         operator needs before opening the dashboard from another device. -->
+    <string name="nav_endpoint">%1$s:%2$d</string>
+    <!-- app %1$s, gateway binary %2$s. The gateway half carries the `-exp`
+         channel marker, which is why both are shown rather than one. -->
+    <string name="nav_brand_version">App %1$s · Gateway %2$s</string>
+    <!-- Appearance. The switcher changes this app only; the dashboard's own
+         theme is a separate setting on the profile page, and this app cannot
+         reach it because the dashboard session cookie is httpOnly. -->
+    <string name="section_appearance">Appearance</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_note">Changes this app. The dashboard keeps its own theme — set it in Dashboard \u2192 Settings.</string>
+    <!-- Native list screens (phase 2). One set of words for every list, so a
+         screen that could not reach the gateway reads the same wherever it is
+         opened from. -->
+    <string name="list_empty">Nothing here yet.</string>
+    <string name="list_more">%1$d more not shown — narrow the list from the dashboard.</string>
+    <string name="list_error_unreachable">The gateway did not answer. Start it from the launcher first.</string>
+    <string name="list_error_unauthorized">The gateway no longer accepts this device\'s token. Check that it is using the data directory this app selected.</string>
+    <string name="list_error_refused">The gateway refused this request: %1$s</string>
+    <string name="plans_heading">Plans</string>
+    <!-- Tunnels screen. Split out of Settings because it holds a list, a
+         dialog and a status sentence of its own, and a section that long is a
+         screen, not a row in a scroll view. -->
+    <string name="tunnels_title">Tunnels</string>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Card surface, dark side.
+
+  The light definition lives in `drawable/bg_card.xml` as a literal `#FFFFFF`
+  and this is its dark counterpart. A drawable cannot read `?attr/colorSurface`
+  reliably across the API levels this app supports, and an undefined theme
+  attribute in a drawable fails at inflate time with "Error inflating class"
+  which takes the whole activity down - so the two palettes are carried as two
+  files, the same way `values/themes.xml` and `values-night/themes.xml` carry
+  the rest of the theme.
+
+  The value matches `values-night/themes.xml`'s `colorSurface` (#221C19), so a
+  card and the surface it sits on are the same colour on both sides.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="14dp" />
+    <solid android:color="#221C19" />
+</shape>

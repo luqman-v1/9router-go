@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The app's first screen, and the one place a fresh install can be configured
+  from.
+
+  It is deliberately not the dashboard. The dashboard is a WebView pointed at a
+  server that has to be up before it can render anything useful, so opening it
+  first means the operator stares at a boot spinner - or at a connection error
+  they cannot act on - every single cold start. This screen names the app,
+  shows whether the gateway is actually up, and puts everything an operator
+  reaches for within one tap: the dashboard, the environment reference, and
+  the settings that decide whether the dashboard can load at all.
+
+  The content is a scrollable column rather than a centred block: it now
+  carries the environment reference, which is taller than a phone screen, and
+  a centred block would have made the top scroll out of view to reach the
+  buttons at the bottom. The gateway status stays first, above the fold, so a
+  cold start answers "is it up" before any scrolling happens.
+
+  The root is a DrawerLayout so this screen carries the same navigation as the
+  others; the app bar above the content is what opens it.
+-->
+<androidx.drawerlayout.widget.DrawerLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/drawer_layout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/backgroundColor"
+    android:fitsSystemWindows="true">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+        <include
+            android:id="@+id/app_bar"
+            layout="@layout/view_app_bar" />
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="20dp">
+                <!-- Brand block. The wordmark is the app name, not a logo:
+                     there is no artwork in the repo that survives a
+                     launcher-icon crop, and a text-only block is honest about
+                     what this app is. -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/app_name"
+                    android:textAppearance="?attr/textAppearanceHeadlineSmall"
+                    android:textColor="?android:attr/textColorPrimary" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/launcher_subtitle"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?android:attr/textColorSecondary" />
+                <!--
+                  Gateway status. Live, because the whole screen is arranged
+                  around it: a stopped gateway is why the dashboard button
+                  below is disabled, and an operator who reads "stopped" here
+                  knows to fix that first instead of opening a dashboard that
+                  cannot answer.
+                -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:background="@drawable/bg_card"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="16dp">
+                    <View
+                        android:id="@+id/status_dot"
+                        android:layout_width="10dp"
+                        android:layout_height="10dp"
+                        android:background="@drawable/status_dot_stopped" />
+                    <TextView
+                        android:id="@+id/status_text"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:text="@string/launcher_status_stopped"
+                        android:textAppearance="?attr/textAppearanceTitleSmall"
+                        android:textColor="?android:attr/textColorPrimary" />
+                    <TextView
+                        android:id="@+id/endpoint_text"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="?android:attr/textColorSecondary" />
+                </LinearLayout>
+                <!--
+                  System state, merged from the old standalone System screen.
+
+                  The five things the operator needs when the gateway misbehaves:
+                  which build of the gateway is running, which build of the app
+                  they are reporting from, and the three numbers behind "the
+                  database is growing". The three gateway numbers are filled at
+                  runtime by LauncherActivity.loadSystemStats(); they are absent
+                  until the gateway answers, so a pending row shows nothing
+                  rather than a dash that reads as a zero.
+
+                  On Home rather than behind its own menu row, because every one
+                  of these numbers is read while the gateway is being watched -
+                  the operator is already on this screen, and a second screen
+                  that shows the same four numbers is a second place for them to
+                  drift apart.
+                -->
+                <LinearLayout
+                    android:id="@+id/system_section"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/system_heading"
+                        android:textAppearance="?attr/textAppearanceTitleSmall"
+                        android:textColor="?android:attr/textColorPrimary" />
+                    <LinearLayout
+                        android:id="@+id/system_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
+                </LinearLayout>
+                <!--
+                  Where the gateway answers. Shown, not hidden behind a tap,
+                  because the port and host are the first thing an operator
+                  needs when the dashboard will not load from another device
+                  on the same network.
+                -->
+                <TextView
+                    android:id="@+id/address_hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/launcher_address_hint"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?android:attr/textColorSecondary" />
+                <!-- Primary action: the dashboard. Filled, because it is the
+                     reason the app exists. -->
+                <Button
+                    android:id="@+id/open_dashboard_button"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:text="@string/launcher_open_dashboard"
+                    android:textAppearance="?attr/textAppearanceTitleSmall" />
+                <!--
+                  Run and Stop. On Home because this is the screen that reports
+                  whether the gateway is up, and a status the operator cannot
+                  act on is a status they have to leave the screen to act on.
+                  Two verbs rather than one restart button: stopping is a
+                  deliberate act here, and a single button that decides for you
+                  is the one that drops an in-flight stream.
+                -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+                    <Button
+                        android:id="@+id/button_run"
+                        style="?android:attr/borderlessButtonStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/action_run"
+                        android:textAppearance="?attr/textAppearanceTitleSmall" />
+                    <Button
+                        android:id="@+id/button_stop"
+                        style="?android:attr/borderlessButtonStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/action_stop"
+                        android:textAppearance="?attr/textAppearanceTitleSmall" />
+                </LinearLayout>
+                <!--
+                  Where the gateway listens. Editable from Home because this is
+                  the screen an operator opens when the dashboard will not load:
+                  the host and port are the first two things to check, and
+                  sending them to another screen to change an address they can
+                  already see is a detour. The settings screen keeps only the
+                  preferences that are not about the address.
+                -->
+                <com.google.android.material.textfield.TextInputLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:hint="@string/field_host"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox">
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/input_host"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="text" />
+                </com.google.android.material.textfield.TextInputLayout>
+                <com.google.android.material.textfield.TextInputLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:hint="@string/field_port"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox">
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/input_port"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number" />
+                </com.google.android.material.textfield.TextInputLayout>
+                <LinearLayout
+                    android:id="@+id/validation_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+                    <TextView
+                        android:id="@+id/validation_text"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="?attr/colorError" />
+                </LinearLayout>
+                <Button
+                    android:id="@+id/button_save"
+                    style="?attr/borderlessButtonStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/action_save"
+                    android:textAppearance="?attr/textAppearanceTitleSmall"
+                    android:visibility="gone" />
+                <!-- Secondary action: the controls that decide whether the
+                     dashboard can load. Outlined rather than filled, so the
+                     two actions are not competing for the same tap. -->
+                <Button
+                    android:id="@+id/settings_button"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/launcher_settings"
+                    android:textAppearance="?attr/textAppearanceTitleSmall" />
+                <!--
+                  The environment reference: the same variables the Docker
+                  deployment reads, in one place, on the device that runs the
+                  gateway.
+
+                  Why here and not only in Settings: a fresh install has to
+                  answer "what do I have to set" before anything works, and the
+                  answer lives in .env.example at the repo root. Copying that
+                  file into the app as a second source of truth would drift the
+                  moment either side ships, so the rows below are read from the
+                  asset the repo already keeps and rendered at runtime.
+
+                  A monospace face and a horizontal scroll per row: a value
+                  that is 40 characters wide must not wrap to three lines
+                  inside a card, and the copy button puts the exact text on the
+                  clipboard instead of asking the operator to select it with a
+                  thumb.
+                -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="28dp"
+                    android:text="@string/env_heading"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textColor="?android:attr/textColorPrimary" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/env_intro"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?android:attr/textColorSecondary" />
+                <LinearLayout
+                    android:id="@+id/env_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical" />
+                <!--
+                  The Docker deployment the variables belong to, quoted so an
+                  operator on the phone can read what the container runs
+                  without cloning the repo first.
+                -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="28dp"
+                    android:text="@string/env_docker_heading"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textColor="?android:attr/textColorPrimary" />
+                <TextView
+                    android:id="@+id/docker_compose_view"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_card"
+                    android:fontFamily="monospace"
+                    android:padding="14dp"
+                    android:textIsSelectable="true"
+                    android:textSize="12sp"
+                    android:typeface="monospace" />
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+    <com.google.android.material.navigation.NavigationView
+        android:id="@+id/nav_view"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="?attr/colorSurface"
+        app:headerLayout="@layout/nav_header"
+        app:menu="@menu/drawer_menu" />
+</androidx.drawerlayout.widget.DrawerLayout>

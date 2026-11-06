@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Log destination. Ruled lines with a leading marker, the way a log file
+  reads: entries stacked, the newest at the top. A document outline rather
+  than a terminal prompt, because this app's log is a file, not a shell.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?attr/colorControlNormal">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M4,4h16v2H4z M4,8h12v2H4z M4,12h16v2H4z M4,16h12v2H4z M4,20h8v2H4z" />
+</vector>

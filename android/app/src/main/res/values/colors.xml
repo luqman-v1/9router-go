@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      The app's accent, as a plain colour.
+
+      The themes.xml value is a theme attribute, and a theme attribute cannot
+      be read from a `ContextCompat.getColor` call or a vector drawable's
+      `android:tint` at runtime on every API level this app supports. This is
+      the same #E56A4A the dashboard uses, kept as a literal so the drawer's
+      navigation icon and the item tint can reference it directly.
+    -->
+    <color name="ic_launcher_background">#FAF7F4</color>
+    <color name="brand_terracotta">#E56A4A</color>
+    <!-- Row separator in the native lists. Not `?attr/colorOutline`: that
+         resolves to the toolbar outline in the Material3 theme this app uses,
+         which is nearly invisible against the surface and would make the rows
+         read as one block. -->
+    <color name="divider">#1FE56A4A</color>
+</resources>
