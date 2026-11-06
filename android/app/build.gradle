@@ -89,6 +89,10 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-service:2.7.0'
     implementation 'androidx.webkit:webkit:1.10.0'
     implementation 'com.google.android.material:material:1.11.0'
+    // The Logs screen's two tabs. Material carries it transitively, but a
+    // screen that imports a class the manifest does not name is a screen that
+    // breaks on a dependency bump nobody meant to touch this app.
+    implementation 'androidx.viewpager2:viewpager2:1.0.0'
 
     // The updater's network path. OkHttp rather than HttpURLConnection because
     // the download is a large stream with a digest computed over it, and the

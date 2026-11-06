@@ -24,6 +24,9 @@ object LogReader {
     /** The file the gateway appends to. */
     fun logFile(filesDir: File): File = File(filesDir, "gateway.log")
 
+    /** The file the app itself appends to. */
+    fun appLogFile(filesDir: File): File = File(filesDir, "app.log")
+
     /** True when there is anything to show. */
     fun hasLog(filesDir: File): Boolean {
         val file = logFile(filesDir)
@@ -37,8 +40,7 @@ object LogReader {
      * gateway that has never been started has no log, and that is a state the
      * screen has to render, not a failure to report.
      */
-    fun tail(filesDir: File): List<String> {
-        val file = logFile(filesDir)
+    fun tail(file: File): List<String> {
         if (!file.isFile) return emptyList()
         val length = file.length()
         if (length == 0L) return emptyList()
@@ -75,8 +77,8 @@ object LogReader {
      * level. Kept as a separate function rather than folded into [tail] so the
      * raw text stays available for a future copy/share action.
      */
-    fun formatted(filesDir: File): List<LogLine> =
-        tail(filesDir).map { line ->
+    fun formatted(file: File): List<LogLine> =
+        tail(file).map { line ->
             val afterDate = line.substringAfter(' ', "")
             val afterTime = afterDate.substringAfter(' ', "")
             // A level is a short uppercase token; anything else is already the

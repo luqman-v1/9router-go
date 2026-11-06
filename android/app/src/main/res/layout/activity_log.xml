@@ -26,35 +26,31 @@
         <include
             android:id="@+id/app_bar"
             layout="@layout/view_app_bar" />
-        <TextView
-            android:id="@+id/log_empty"
+        <!--
+          Two logs, two tabs, one screen.
+          The gateway's own output and the app's output answer different
+          questions - "why did that request fail" against "why did the app
+          fail to reach the gateway" - and an operator diagnosing one needs the
+          other one out of the way. A ViewPager2 rather than a manual
+          ViewSwitcher: the swipe between them is the gesture an operator
+          expects from a pair of tabs, and the pager keeps each tab's scroll
+          position so switching back to the gateway log does not jump to the
+          top. The tab strip is fixed rather than scrollable because there are
+          exactly two tabs, and it sits below the app bar so the app bar keeps
+          its refresh action for whichever log is showing.
+        -->
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/log_tabs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_margin="16dp"
-            android:text="@string/log_empty"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
-            android:visibility="gone" />
-        <ScrollView
-            android:id="@+id/log_scroll"
+            android:background="?attr/colorSurface"
+            app:tabMode="fixed"
+            app:tabGravity="fill" />
+        <androidx.viewpager2.widget.ViewPager2
+            android:id="@+id/log_pager"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:padding="16dp">
-            <TextView
-                android:id="@+id/log_text"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:textIsSelectable="true"
-                android:textSize="12sp" />
-        </ScrollView>
-        <Button
-            android:id="@+id/log_refresh"
-            style="?attr/borderlessButtonStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_margin="8dp"
-            android:text="@string/log_refresh" />
+            android:layout_weight="1" />
     </LinearLayout>
     <com.google.android.material.navigation.NavigationView
         android:id="@+id/nav_view"

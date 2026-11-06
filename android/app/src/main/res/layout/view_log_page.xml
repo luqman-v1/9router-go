@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  One page of the Logs screen, inflated once per tab.
+  The ScrollView/TextView pair is the same shape the single-log screen used
+  before the tabs existed: the log is rendered once per refresh and never
+  scrolled programmatically past the top, so a RecyclerView adapter would be
+  one more class and one more place for rows to be recycled wrong.
+  `textIsSelectable` is what makes a line copyable - a log line is something an
+  operator pastes into a report, not just reads.
+  The empty state is a sibling rather than an overlay: a log that has never
+  been written says something different from an empty frame, and each tab has
+  its own message for that (the gateway is not running yet, against the app has
+  not logged anything yet).
+  The refresh button is a sibling of the scroll, not an overlay: a thumb
+  reaches the bottom of the screen while the log is being read, and a floating
+  button would cover the line it was pressed to re-read.
+-->
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <TextView
+        android:id="@+id/log_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_margin="16dp"
+        android:text="@string/log_empty"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:visibility="gone" />
+    <ScrollView
+        android:id="@+id/log_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:padding="16dp">
+        <TextView
+            android:id="@+id/log_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </ScrollView>
+    <Button
+        android:id="@+id/log_refresh"
+        style="?attr/borderlessButtonStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_margin="8dp"
+        android:text="@string/log_refresh" />
+</FrameLayout>

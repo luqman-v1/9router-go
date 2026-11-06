@@ -1,6 +1,6 @@
 package go.ninerouter.app
 
-import android.util.Log
+
 import java.io.File
 import java.security.MessageDigest
 import java.net.HttpURLConnection
@@ -42,7 +42,7 @@ object GatewayStop {
         val token = try {
             deriveToken(dataDir)
         } catch (e: Exception) {
-            Log.w(TAG, "cannot derive CLI token", e)
+            AppLog.w(TAG, "cannot derive CLI token", e)
             return false
         }
         if (token.isEmpty()) return false
@@ -60,10 +60,10 @@ object GatewayStop {
             }
             conn.outputStream.use { it.write("{}".toByteArray()) }
             val code = conn.responseCode
-            Log.i(TAG, "shutdown request answered $code")
+            AppLog.i(TAG, "shutdown request answered $code")
             code == 200
         } catch (e: Exception) {
-            Log.w(TAG, "shutdown request failed", e)
+            AppLog.w(TAG, "shutdown request failed", e)
             false
         } finally {
             conn?.disconnect()

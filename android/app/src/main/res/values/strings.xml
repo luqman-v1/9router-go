@@ -174,8 +174,15 @@
     <string name="tunnel_copied">Address copied</string>
     <!-- Updates -->
     <string name="settings_title">Settings</string>
-    <string name="log_title">Gateway log</string>
+    <string name="log_title">Logs</string>
+    <string name="log_tab_gateway">Gateway</string>
+    <string name="log_tab_app">App</string>
     <string name="log_empty">No log yet. Start the gateway and it will write here.</string>
+    <string name="log_app_empty">No app log yet. The app writes here as it runs.</string>
+    <string name="log_app_clear_title">Clear the app log?</string>
+    <string name="log_app_clear_message">The file is emptied. A line that has not been exported or shared is gone for good — the app does not keep a copy.</string>
+    <string name="log_app_export_title">Save app log</string>
+    <string name="log_app_share_subject">9router-go app log</string>
     <string name="log_refresh">Refresh</string>
     <string name="log_export">Export as .txt</string>
     <string name="log_share">Share</string>

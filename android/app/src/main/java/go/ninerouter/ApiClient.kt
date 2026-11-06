@@ -1,7 +1,7 @@
 package go.ninerouter.app
 
 import android.content.Context
-import android.util.Log
+
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -111,7 +111,7 @@ class ApiClient(context: Context) {
                     Result.Ok(JSONObject())
                 }
             } catch (e: IOException) {
-                Log.w(TAG, "download unreachable", e)
+                AppLog.w(TAG, "download unreachable", e)
                 Result.Unreachable(e.message ?: e.javaClass.simpleName)
             }
         }
@@ -137,7 +137,7 @@ class ApiClient(context: Context) {
                 }
             }
         } catch (e: IOException) {
-            Log.w(TAG, "array call unreachable", e)
+            AppLog.w(TAG, "array call unreachable", e)
             ArrayResult.Unreachable(e.message ?: e.javaClass.simpleName)
         }
     }
@@ -167,7 +167,7 @@ class ApiClient(context: Context) {
                 }
             }
         } catch (e: IOException) {
-            Log.w(TAG, "call unreachable", e)
+            AppLog.w(TAG, "call unreachable", e)
             Result.Unreachable(e.message ?: e.javaClass.simpleName)
         }
     }

@@ -82,6 +82,10 @@ class ThemeController(context: Context) {
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Before anything can log: a line written before the writer has a file
+        // is a line the operator never sees, and the first lines of a boot are
+        // the ones that explain why the boot went wrong.
+        AppLog.install(filesDir)
         ThemeController(this).apply()
     }
 }

@@ -1,7 +1,7 @@
 package go.ninerouter.app
 
 import android.content.Context
-import android.util.Log
+
 import java.io.File
 import java.io.IOException
 
@@ -83,7 +83,7 @@ object DataDirMigrator {
             if (moved.none { it == "db" }) return Result.NothingToMove
             return Result.Moved
         } catch (e: IOException) {
-            Log.e(TAG, "migrate $from -> $to failed after $moved", e)
+            AppLog.e(TAG, "migrate $from -> $to failed after $moved", e)
             // Best-effort rollback: the destination is an installation this run
             // created, and leaving a partial one behind would make the next
             // start open a database that is missing tables.

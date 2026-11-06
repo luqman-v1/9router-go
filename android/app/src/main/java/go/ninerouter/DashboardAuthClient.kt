@@ -1,7 +1,7 @@
 package go.ninerouter.app
 
 import android.content.Context
-import android.util.Log
+
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,7 +81,7 @@ class DashboardAuthClient(private val context: Context) {
                     }
                 }
             } catch (e: IOException) {
-                Log.w(TAG, "password change unreachable", e)
+                AppLog.w(TAG, "password change unreachable", e)
                 Result.Unreachable(e.message ?: e.javaClass.simpleName)
             }
         }

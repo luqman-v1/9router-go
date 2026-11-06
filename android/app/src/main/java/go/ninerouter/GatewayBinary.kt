@@ -1,7 +1,7 @@
 package go.ninerouter.app
 
 import android.content.Context
-import android.util.Log
+
 import java.io.File
 
 /**
@@ -45,7 +45,7 @@ object GatewayBinary {
             throw IllegalStateException("gateway library is not executable: ${file.absolutePath}")
         }
 
-        Log.i(TAG, "gateway library: ${file.absolutePath} (${file.length()} bytes)")
+        AppLog.i(TAG, "gateway library: ${file.absolutePath} (${file.length()} bytes)")
         return file
     }
 }

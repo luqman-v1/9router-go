@@ -7,7 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.IBinder
-import android.util.Log
+
 import androidx.core.app.ServiceCompat
 import java.io.File
 import java.io.IOException
@@ -207,7 +207,7 @@ class GatewayService : Service() {
                     val code = started.waitFor()
                     isRunning.set(false)
                     updateNotification(getString(R.string.gateway_stopped))
-                    Log.w("GatewayService", "gateway exited with code $code")
+                    AppLog.w("GatewayService", "gateway exited with code $code")
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
@@ -264,7 +264,7 @@ class GatewayService : Service() {
         }
 
         if (!acknowledged) {
-            Log.w("GatewayService", "gateway did not acknowledge the stop request; process destroyed")
+            AppLog.w("GatewayService", "gateway did not acknowledge the stop request; process destroyed")
         }
         // The tunnel outlives its purpose the moment the gateway is gone: a
         // published URL pointing at a closed port is worse than no URL.
@@ -303,7 +303,7 @@ class GatewayService : Service() {
         } catch (e: Exception) {
             // Not fatal: the gateway still runs, and a stop that cannot
             // authenticate falls back to destroying the process.
-            Log.w("GatewayService", "could not create token files", e)
+            AppLog.w("GatewayService", "could not create token files", e)
         }
     }
 
@@ -327,7 +327,7 @@ class GatewayService : Service() {
     private fun fail(message: String, cause: Exception) {
         isRunning.set(false)
         updateNotification(message)
-        Log.e("GatewayService", message, cause)
+        AppLog.e("GatewayService", message, cause)
     }
 
     override fun onDestroy() {

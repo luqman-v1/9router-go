@@ -4,21 +4,26 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Menu
+import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.tabs.TabLayout
+import com.google.android.material.tabs.TabLayoutMediator
 import java.io.File
 import java.io.IOException
+
 /**
- * Shows the gateway's log.
+ * Shows the two logs side by side, one tab each.
  *
  * This exists because the gateway's own output is the only diagnosis that is
  * always available: when a request fails and the dashboard gives no reason, the
@@ -26,26 +31,42 @@ import java.io.IOException
  * only over `adb run-as`, which means the operator cannot read the log of a
  * gateway they are trying to fix on the same phone.
  *
- * The log is read off the main thread and in full on each refresh, which is
+ * Two logs, not one. The gateway writes `gateway.log` through the JVM's own
+ * redirect; the app writes `app.log` through [AppLog]. They answer different
+ * questions - "why did that request fail" against "why did the app fail to
+ * reach the gateway" - and mixing them in one list means an operator reading
+ * the gateway's failure also reads a hundred lines of the app's own housekeeping.
+ * [LogTab] names which file a page reads, and everything else here is written
+ * against that enum rather than against the file, so a third log is a new enum
+ * entry and nothing else.
+ *
+ * Each page reads off the main thread and in full on each refresh, which is
  * bounded by [LogReader]: the read is capped at the last 128 KiB, so a phone
  * pays for one small read rather than a scan of a file that grows without
  * limit. Auto-refresh is deliberately absent - a poll here would be a background
  * wake on a device whose gateway is usually idle.
  *
- * Three actions live in the app bar rather than in the page. Export and share
+ * Four actions live in the app bar rather than in the page. Export and share
  * are what the log is *for*: a line an operator cannot get out of the phone is
  * a line that only helps the person holding the phone, and the person holding
  * the phone is the one who already read it. Clear is the destructive one, so it
- * is the last item in the menu and it confirms first - see [confirmClear].
+ * is the last item in the menu and it confirms first - see [confirmClear]. All
+ * four act on the tab the operator is looking at, because a clear that emptied
+ * the other file would be a surprise.
  */
 class LogActivity : AppCompatActivity() {
-    private lateinit var scrollView: ScrollView
-    private lateinit var logView: TextView
-    private lateinit var emptyView: TextView
-    private lateinit var refreshButton: Button
-    private lateinit var drawer: NavDrawer
     /** The main-thread hop every filesystem result comes back on. */
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private lateinit var drawer: NavDrawer
+    private lateinit var tabs: TabLayout
+    private lateinit var pager: ViewPager2
+    private lateinit var adapter: LogPagerAdapter
+
+    /** Which log the actions act on, read at the moment the action is taken. */
+    private val activeTab: LogTab
+        get() = LogTab.entries[pager.currentItem]
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_log)
@@ -67,21 +88,18 @@ class LogActivity : AppCompatActivity() {
             inflateMenu(R.menu.log_menu)
             setOnMenuItemClickListener { item -> onLogMenuItem(item) }
         }
-        scrollView = findViewById(R.id.log_scroll)
-        logView = findViewById(R.id.log_text)
-        emptyView = findViewById(R.id.log_empty)
-        refreshButton = findViewById(R.id.log_refresh)
-        // The log is a TextView inside a ScrollView, so the ScrollView owns the
-        // gesture. A ScrollingMovementMethod here would fight it: the TextView
-        // never takes focus, so its movement method never scrolls, and the
-        // screen reads as frozen even though the content is there.
-        // `textIsSelectable` is what makes a line copyable - a log line is
-        // something an operator pastes into a report, not just reads - and it
-        // is the reason the movement method is not simply dropped.
-        logView.setTextIsSelectable(true)
-        refreshButton.setOnClickListener { showLog() }
-        showLog()
+        tabs = findViewById(R.id.log_tabs)
+        pager = findViewById(R.id.log_pager)
+        adapter = LogPagerAdapter(this)
+        pager.adapter = adapter
+        // The mediator owns the tab strip's labels and the pager's selection in
+        // one place, so a swipe and a tap cannot disagree about which log is
+        // showing - which is what a hand-written listener pair eventually does.
+        TabLayoutMediator(tabs, pager) { tab, position ->
+            tab.setText(LogTab.entries[position].labelRes)
+        }.attach()
     }
+
     override fun onResume() {
         super.onResume()
         // The drawer header names the gateway this screen is reading, and that
@@ -89,79 +107,47 @@ class LogActivity : AppCompatActivity() {
         // so the header is repainted on every resume.
         drawer.refreshStatus()
     }
+
     /**
-     * The app bar's menu. Refresh is also the button at the bottom of the page,
-     * which is deliberate: the button is reachable with a thumb while the log
-     * is being read, and the icon is reachable when the operator has just
-     * arrived and the bottom of the page is off-screen.
+     * The app bar's menu. Every action reads [activeTab] first, so the verb
+     * applies to the log the operator is looking at.
      */
     private fun onLogMenuItem(item: MenuItem): Boolean =
         when (item.itemId) {
             R.id.action_log_refresh -> {
-                showLog()
+                refreshActivePage()
                 true
             }
             R.id.action_log_export -> {
-                exportLog()
+                exportLog(activeTab)
                 true
             }
             R.id.action_log_share -> {
-                shareLog()
+                shareLog(activeTab)
                 true
             }
             R.id.action_log_clear -> {
-                confirmClear()
+                confirmClear(activeTab)
                 true
             }
             else -> false
         }
+
     /**
-     * Reads the log and renders it.
+     * Re-reads the page that is showing.
      *
-     * The read is dispatched off the main thread even though it is bounded:
-     * [LogReader.tail] touches the filesystem, and the app's rule is that no
-     * view path does I/O. An empty log is a state to render, not an error, so
-     * the two views are swapped rather than a message being shown over the log.
+     * The holder is found rather than cached: a refresh asked for between two
+     * page changes would otherwise write into the page the operator just left.
+     * Finding nothing is not an error - the page may not be laid out yet on the
+     * first call - and the refresh button on the page itself covers that case.
      */
-    private fun showLog() {
-        val filesDir = filesDir
-        Thread {
-            val lines = LogReader.formatted(filesDir)
-            mainHandler.post {
-                // The activity can be finished while the read is in flight;
-                // posting back onto a dead activity would throw rather than
-                // paint.
-                if (isFinishing || isDestroyed) return@post
-                render(lines)
-            }
-        }.start()
+    private fun refreshActivePage() {
+        val position = pager.currentItem
+        val holder = (pager.getChildAt(0) as? RecyclerView)
+            ?.findViewHolderForAdapterPosition(position) as? LogPageHolder
+        holder?.showLog(filesDir)
     }
-    private fun render(lines: List<LogReader.LogLine>) {
-        val hasContent = lines.isNotEmpty()
-        emptyView.visibility = if (hasContent) View.GONE else View.VISIBLE
-        scrollView.visibility = if (hasContent) View.VISIBLE else View.GONE
-        if (hasContent) {
-            logView.text = lines.joinToString("\n") { line ->
-                // The level is prefixed as a bracket so a line that never had
-                // one still lines up with the lines that do.
-                if (line.level.isEmpty()) line.message else "[${line.level}] ${line.message}"
-            }
-            scrollToTop()
-        } else {
-            logView.text = ""
-        }
-    }
-    /**
-     * Shows the newest line, which is the first row.
-     *
-     * The gesture belongs to the ScrollView, not to the TextView, so this
-     * scrolls the ScrollView. Posting it waits for the new text to be laid
-     * out: scrolling before the measurement would land on the previous height
-     * and leave the view wherever it happened to be.
-     */
-    private fun scrollToTop() {
-        scrollView.post { scrollView.scrollTo(0, 0) }
-    }
+
     /**
      * Writes the raw log out to a file the operator can pick up.
      *
@@ -170,13 +156,13 @@ class LogActivity : AppCompatActivity() {
      * already shows. The file lands in the app's own cache directory, which
      * needs no permission and is where a share is supposed to read from.
      */
-    private fun exportLog() {
-        val source = LogReader.logFile(filesDir)
+    private fun exportLog(tab: LogTab) {
+        val source = tab.file(filesDir)
         if (!source.isFile || source.length() == 0L) {
-            Toast.makeText(this, R.string.log_export_empty, Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tab.exportEmptyRes, Toast.LENGTH_LONG).show()
             return
         }
-        val target = File(externalCacheDir ?: cacheDir, "gateway-log.txt")
+        val target = File(externalCacheDir ?: cacheDir, tab.exportName)
         Thread {
             val error = try {
                 source.copyTo(target, overwrite = true)
@@ -189,7 +175,7 @@ class LogActivity : AppCompatActivity() {
                 if (error == null) {
                     Toast.makeText(
                         this,
-                        getString(R.string.log_export_title) + ": " + target.absolutePath,
+                        getString(tab.exportTitleRes) + ": " + target.absolutePath,
                         Toast.LENGTH_LONG,
                     ).show()
                 } else {
@@ -202,6 +188,7 @@ class LogActivity : AppCompatActivity() {
             }
         }.start()
     }
+
     /**
      * Hands the log to another app as text.
      *
@@ -210,8 +197,8 @@ class LogActivity : AppCompatActivity() {
      * either is a way to lose the report. The whole file goes out through
      * [exportLog] for the case where the size is the point.
      */
-    private fun shareLog() {
-        val lines = LogReader.formatted(filesDir)
+    private fun shareLog(tab: LogTab) {
+        val lines = LogReader.formatted(tab.file(filesDir))
         if (lines.isEmpty()) {
             Toast.makeText(this, R.string.log_share_empty, Toast.LENGTH_LONG).show()
             return
@@ -221,39 +208,42 @@ class LogActivity : AppCompatActivity() {
         }
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.log_share_subject))
+            putExtra(Intent.EXTRA_SUBJECT, getString(tab.shareSubjectRes))
             putExtra(Intent.EXTRA_TEXT, body)
         }
-        startActivity(Intent.createChooser(send, getString(R.string.log_share_subject)))
+        startActivity(Intent.createChooser(send, getString(tab.shareSubjectRes)))
     }
+
     /**
      * Empties the log file, after asking.
      *
-     * The confirmation is not ceremony: the gateway appends and never keeps a
-     * copy, so a cleared line is gone unless it was exported or shared first.
-     * Saying that in the dialog is what lets the operator decide, rather than
-     * discovering it afterwards.
+     * The confirmation is not ceremony: both files are append-only and nothing
+     * keeps a copy, so a cleared line is gone unless it was exported or shared
+     * first. Saying that in the dialog is what lets the operator decide, rather
+     * than discovering it afterwards.
      */
-    private fun confirmClear() {
+    private fun confirmClear(tab: LogTab) {
         AlertDialog.Builder(this)
-            .setTitle(R.string.log_clear_title)
-            .setMessage(R.string.log_clear_message)
+            .setTitle(tab.clearTitleRes)
+            .setMessage(tab.clearMessageRes)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.log_clear_confirm) { _, _ -> clearLog() }
+            .setPositiveButton(R.string.log_clear_confirm) { _, _ -> clearLog(tab) }
             .show()
     }
+
     /**
      * Truncates the log and re-renders.
      *
      * The file is opened for write and closed immediately, which is what
-     * truncates it: nothing is written, so the length the gateway sees next is
-     * zero. Deleting the file instead would work for the reader, but the
-     * gateway holds its own handle and would keep appending to a file that no
-     * longer exists under that name - the log would silently stop being
-     * readable until the next restart.
+     * truncates it: nothing is written, so the length the writer sees next is
+     * zero. Deleting the file instead would work for the reader, but the writer
+     * holds its own handle and would keep appending to a file that no longer
+     * exists under that name - the log would silently stop being readable until
+     * the next restart. That is true of the gateway, which redirects its own
+     * output, and of the app, which holds the file open through [AppLog].
      */
-    private fun clearLog() {
-        val file = LogReader.logFile(filesDir)
+    private fun clearLog(tab: LogTab) {
+        val file = tab.file(filesDir)
         Thread {
             try {
                 file.outputStream().use { /* truncating by writing nothing */ }
@@ -270,8 +260,158 @@ class LogActivity : AppCompatActivity() {
             }
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
-                showLog()
+                refreshActivePage()
             }
         }.start()
+    }
+}
+
+/**
+ * The two logs the screen shows, and everything that differs between them.
+ *
+ * A log is a file, a label, and a set of strings for the four states a log can
+ * be in (empty, exported, shared, cleared). Folding those into one place is what
+ * keeps [LogActivity] from carrying an `if (isApp)` on every action: the action
+ * asks the enum, and the enum answers. Adding a third log is then a new entry
+ * and no new branch.
+ */
+enum class LogTab(
+    val labelRes: Int,
+    val emptyRes: Int,
+    val clearTitleRes: Int,
+    val clearMessageRes: Int,
+    val exportTitleRes: Int,
+    val exportEmptyRes: Int,
+    val shareSubjectRes: Int,
+    val exportName: String,
+    private val file: (File) -> File,
+) {
+    GATEWAY(
+        labelRes = R.string.log_tab_gateway,
+        emptyRes = R.string.log_empty,
+        clearTitleRes = R.string.log_clear_title,
+        clearMessageRes = R.string.log_clear_message,
+        exportTitleRes = R.string.log_export_title,
+        exportEmptyRes = R.string.log_export_empty,
+        shareSubjectRes = R.string.log_share_subject,
+        exportName = "gateway-log.txt",
+        file = { LogReader.logFile(it) },
+    ),
+    APP(
+        labelRes = R.string.log_tab_app,
+        emptyRes = R.string.log_app_empty,
+        clearTitleRes = R.string.log_app_clear_title,
+        clearMessageRes = R.string.log_app_clear_message,
+        exportTitleRes = R.string.log_app_export_title,
+        exportEmptyRes = R.string.log_app_empty,
+        shareSubjectRes = R.string.log_app_share_subject,
+        exportName = "app-log.txt",
+        file = { LogReader.appLogFile(it) },
+    ),
+    ;
+
+    /** The file this tab reads, resolved against the app's files directory. */
+    fun file(filesDir: File): File = file.invoke(filesDir)
+}
+
+/**
+ * Binds one [LogTab] per page.
+ *
+ * A [RecyclerView] adapter rather than a FragmentStateAdapter: the pages hold
+ * two views and no lifecycle of their own, so a fragment would be a lifecycle
+ * owner per tab for nothing. The holder id is the page position, which is what
+ * makes [LogActivity.refreshActivePage] able to find the page it wants.
+ */
+private class LogPagerAdapter(
+    host: LogActivity,
+) : RecyclerView.Adapter<LogPageHolder>() {
+    private val inflater = LayoutInflater.from(host)
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LogPageHolder =
+        LogPageHolder(inflater.inflate(R.layout.view_log_page, parent, false))
+
+    override fun onBindViewHolder(holder: LogPageHolder, position: Int) {
+        holder.bind(LogTab.entries[position])
+    }
+
+    override fun getItemCount(): Int = LogTab.entries.size
+}
+
+/**
+ * One page's views and its own read.
+ *
+ * The read is dispatched off the main thread even though it is bounded:
+ * [LogReader.tail] touches the filesystem, and the app's rule is that no view
+ * path does I/O. An empty log is a state to render, not an error, so the two
+ * views are swapped rather than a message being shown over the log.
+ */
+private class LogPageHolder(view: View) : RecyclerView.ViewHolder(view) {
+    private val scrollView: ScrollView = view.findViewById(R.id.log_scroll)
+    private val logView: TextView = view.findViewById(R.id.log_text)
+    private val emptyView: TextView = view.findViewById(R.id.log_empty)
+    private val refreshButton: Button = view.findViewById(R.id.log_refresh)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var tab: LogTab
+
+    fun bind(tab: LogTab) {
+        this.tab = tab
+        emptyView.setText(tab.emptyRes)
+        // The log is a TextView inside a ScrollView, so the ScrollView owns the
+        // gesture. A ScrollingMovementMethod here would fight it: the TextView
+        // never takes focus, so its movement method never scrolls, and the
+        // screen reads as frozen even though the content is there.
+        // `textIsSelectable` is what makes a line copyable - a log line is
+        // something an operator pastes into a report, not just reads - and it
+        // is the reason the movement method is not simply dropped.
+        logView.setTextIsSelectable(true)
+        refreshButton.setOnClickListener { showLog() }
+        showLog()
+    }
+
+    fun showLog(filesDir: File) {
+        val file = tab.file(filesDir)
+        val host = itemView.context as? AppCompatActivity
+        Thread {
+            val lines = LogReader.formatted(file)
+            mainHandler.post {
+                // The activity can be finished while the read is in flight;
+                // posting back onto a dead activity would throw rather than
+                // paint.
+                if (host == null || host.isFinishing || host.isDestroyed) return@post
+                render(lines)
+            }
+        }.start()
+    }
+
+    private fun showLog() {
+        val host = itemView.context as? AppCompatActivity ?: return
+        showLog(host.filesDir)
+    }
+
+    private fun render(lines: List<LogReader.LogLine>) {
+        val hasContent = lines.isNotEmpty()
+        emptyView.visibility = if (hasContent) View.GONE else View.VISIBLE
+        scrollView.visibility = if (hasContent) View.VISIBLE else View.GONE
+        if (hasContent) {
+            logView.text = lines.joinToString("\n") { line ->
+                // The level is prefixed as a bracket so a line that never had
+                // one still lines up with the lines that do.
+                if (line.level.isEmpty()) line.message else "[${line.level}] ${line.message}"
+            }
+            scrollToTop()
+        } else {
+            logView.text = ""
+        }
+    }
+
+    /**
+     * Shows the newest line, which is the first row.
+     *
+     * The gesture belongs to the ScrollView, not to the TextView, so this
+     * scrolls the ScrollView. Posting it waits for the new text to be laid
+     * out: scrolling before the measurement would land on the previous height
+     * and leave the view wherever it happened to be.
+     */
+    private fun scrollToTop() {
+        scrollView.post { scrollView.scrollTo(0, 0) }
     }
 }
