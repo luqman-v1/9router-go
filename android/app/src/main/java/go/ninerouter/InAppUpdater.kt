@@ -4,7 +4,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -50,7 +49,7 @@ class InAppUpdater(private val context: Context) {
         val releases = try {
             fetchReleases()
         } catch (e: Exception) {
-            Log.w(TAG, "release feed unreachable", e)
+            AppLog.w(TAG, "release feed unreachable", e)
             return@withContext UpdateCheck.Failed("Could not reach GitHub: ${e.message}")
         }
 
