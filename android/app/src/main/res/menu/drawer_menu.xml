@@ -24,10 +24,6 @@
             android:icon="@drawable/ic_nav_logs"
             android:title="@string/nav_logs" />
         <item
-            android:id="@+id/nav_tunnels"
-            android:icon="@drawable/ic_nav_tunnels"
-            android:title="@string/nav_tunnels" />
-        <item
             android:id="@+id/nav_settings"
             android:icon="@drawable/ic_nav_settings"
             android:title="@string/nav_settings" />

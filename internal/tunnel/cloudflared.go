@@ -31,6 +31,12 @@ import (
 const (
 	binDirName  = "bin"
 	binBaseName = "cloudflared"
+	// bundledCloudflaredName is the name the Android APK gives its bundled
+	// cloudflared. An Android native library must be named `lib<name>.so` for
+	// the installer to extract it to nativeLibraryDir, and must be a valid
+	// library name, so the plain `cloudflared` of every other platform cannot
+	// be reused here. The file it names is the same binary.
+	bundledCloudflaredName = "libcloudflared.so"
 
 	// minBinarySize is the floor for a plausible cloudflared. A truncated
 	// download or an HTML error page saved as the binary both fail here.
@@ -108,6 +114,19 @@ func assetName() (string, error) {
 		case "386":
 			return "cloudflared-linux-386", nil
 		}
+	// Android is not a platform Cloudflare ships for, so there is no
+	// `cloudflared-android-*` asset to name. The linux-arm64 asset is the
+	// closest thing that exists, and it is named here so a download attempt
+	// resolves a URL rather than failing with "unsupported platform" before
+	// any request is made. See the function doc for why it is not expected to
+	// execute under Bionic.
+	case "android":
+		switch goarch {
+		case "arm64":
+			return "cloudflared-linux-arm64", nil
+		case "arm":
+			return "cloudflared-linux-arm", nil
+		}
 	}
 	return "", fmt.Errorf("tunnel.assetName: unsupported platform %s/%s", goos, goarch)
 }
@@ -168,7 +187,53 @@ func FindCloudflared() string {
 	if p := BinPath(); isValidBinary(p) {
 		return p
 	}
+	// The APK ships its own cloudflared as `libcloudflared.so` in the app's
+	// native library directory. That directory is not on PATH and is not under
+	// the data dir, so neither of the two lookups above can see it; the app
+	// passes its location in NATIVE_LIB_DIR when it starts the gateway. It is
+	// checked last because an operator who downloaded their own binary, or the
+	// gateway who downloaded one into the data dir, is a version someone chose
+	// deliberately — while the bundled one is whatever the APK happened to
+	// carry, and is replaced by the updater the moment it has something newer.
+	for _, dir := range nativeLibDirs() {
+		p := filepath.Join(dir, bundledCloudflaredName)
+		if isValidBinary(p) {
+			return p
+		}
+	}
 	return ""
+}
+
+// nativeLibDirs returns the directories that may hold the APK's bundled
+// binaries, in the order they should be tried.
+//
+// NATIVE_LIB_DIR is what the Android app sets to `applicationInfo
+// .nativeLibraryDir`; it is absent everywhere else, which is why the fallback
+// is a scan of the platform's own native library directories. On Android the
+// installer may extract to more than one of them (an ABI split, or a
+// `extractNativeLibs` change between app versions), so a single hardcoded path
+// would miss a binary that is present.
+func nativeLibDirs() []string {
+	if dir := strings.TrimSpace(os.Getenv("NATIVE_LIB_DIR")); dir != "" {
+		return []string{dir}
+	}
+	var dirs []string
+	for _, root := range []string{
+		"/data/app",
+		"/system/lib64",
+		"/vendor/lib64",
+	} {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				dirs = append(dirs, filepath.Join(root, e.Name(), "lib", "arm64"))
+			}
+		}
+	}
+	return dirs
 }
 
 // downloadMu serialises downloads so two concurrent enables cannot write the

@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Reachability: the two connectors, their credentials, and the gateway's own
+  reason when it refuses. Included by the Home screen so the address of the
+  gateway and the thing that publishes it are one screen, not two that the
+  operator has to walk between.
+
+  Two connectors, one card each, because they are two connectors. Tailscale and
+  Cloudflared run at the same time on the same gateway and neither stops the
+  other: the gateway's own routes are separate (tunnel/disable stops
+  cloudflared, tunnel/tailscale-disable stops Funnel), so a single row and a
+  single button would report whichever connector the operator last touched as
+  "the tunnel".
+
+  The mode radios and their fields follow, because the next question after "is
+  it reachable" is "with what credentials". Quick needs nothing from Cloudflare
+  and is the default, because it is the only mode that can be made to work on a
+  first visit without an account.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+    <!-- Live state. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="16dp">
+    <!--
+      Two connectors, one card each, because they are two
+      connectors. Tailscale and Cloudflared run at the same time
+      on the same gateway and neither stops the other: the
+      gateway's own routes are separate (tunnel/disable stops
+      cloudflared, tunnel/tailscale-disable stops Funnel), so a
+      screen with one row and one button would report whichever
+      connector the operator last touched as "the tunnel".
+    -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/tunnel_connectors_title"
+        android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+    <!-- Cloudflare connector -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="16dp">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <View
+                android:id="@+id/cf_dot"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:background="@drawable/status_dot_stopped" />
+            <TextView
+                android:id="@+id/cf_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="@string/tunnel_connector_off"
+                android:textAppearance="?attr/textAppearanceTitleSmall" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/cf_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textIsSelectable="true"
+            android:visibility="gone" />
+        <Button
+            android:id="@+id/button_cf_toggle"
+            style="?attr/materialButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/tunnel_enable" />
+        <Button
+            android:id="@+id/button_tunnel_repair"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/tunnel_repair"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Tailscale connector -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="16dp">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <View
+                android:id="@+id/ts_dot"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:background="@drawable/status_dot_stopped" />
+            <TextView
+                android:id="@+id/ts_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="@string/tunnel_connector_off"
+                android:textAppearance="?attr/textAppearanceTitleSmall" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/ts_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textIsSelectable="true"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/ts_note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:visibility="gone" />
+        <Button
+            android:id="@+id/button_ts_toggle"
+            style="?attr/materialButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/tunnel_enable" />
+    </LinearLayout>
+
+    <!--
+      The gateway's own words when it refused. A tunnel that
+      will not start almost always has a reason on the server
+      side - login not required to be set, cloudflared not
+      downloaded yet - and that reason is the only part of this
+      screen that tells the operator what to do next.
+    -->
+    <TextView
+        android:id="@+id/tunnel_error"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="?attr/colorError"
+        android:visibility="gone" />
+
+    <!--
+      Shown when neither connector is up, so the gateway answers
+      only on loopback. Not a status line and not a warning about
+      the tunnel: it names the thing that is actually exposed when
+      the dashboard password is still the one the gateway shipped
+      with. The gateway refuses a remote login on a default
+      password (internal/handlers/dashboard/auth.go), so this is
+      the step that unblocks the tunnel as well as the hole.
+    -->
+    <TextView
+        android:id="@+id/tunnel_local_only_warning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_card"
+        android:padding="12dp"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="?attr/colorError"
+        android:visibility="gone" />
+
+    </LinearLayout>
+    <!-- Mode, and the credentials each mode needs. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="16dp">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/tunnel_mode_title"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
+        <RadioGroup
+            android:id="@+id/tunnel_mode_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical">
+            <RadioButton
+                android:id="@+id/tunnel_mode_quick"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tunnel_mode_quick" />
+            <RadioButton
+                android:id="@+id/tunnel_mode_named"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tunnel_mode_named" />
+            <RadioButton
+                android:id="@+id/tunnel_mode_auto"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tunnel_mode_auto" />
+            <!--
+              Fourth mode, and a different connector rather than
+              another Cloudflare shape: it serves the operator's
+              own tailnet instead of the open internet.
+            -->
+            <RadioButton
+                android:id="@+id/tunnel_mode_tailscale"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tunnel_mode_tailscale" />
+        </RadioGroup>
+
+        <!--
+          The connector token for a named tunnel. Optional for
+          quick, which needs no Cloudflare account at all.
+        -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/field_token_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/tunnel_field_token"
+            android:visibility="gone">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/field_token"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textPassword" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/field_shortid_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="@string/tunnel_field_shortid"
+            android:visibility="gone">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/field_shortid"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!--
+          The Cloudflare API token, which is what auto-provisioning
+          authenticates with. A different credential from the
+          connector token above, and the hint says which one it is:
+          pasting a connector token here fails with a Cloudflare
+          error that names neither field.
+        -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/field_cfapi_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="@string/tunnel_field_cfapi"
+            android:visibility="gone">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/field_cfapi"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textPassword" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/field_cfzone_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="@string/tunnel_field_cfzone"
+            android:visibility="gone">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/field_cfzone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/field_domain_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="@string/tunnel_field_domain"
+            android:visibility="gone">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/field_domain"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <!--
+          The Tailscale auth key. Optional - the gateway answers a
+          blank one with a login URL to open once - and the hint
+          says so, because a field that looks mandatory is one an
+          operator with an interactive login will hunt for a value
+          to put in.
+        -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/field_tailscale_key_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="@string/tunnel_field_tailscale_key"
+            android:visibility="gone">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/field_tailscale_key"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textPassword" />
+        </com.google.android.material.textfield.TextInputLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tunnel_hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="?android:attr/textColorSecondary" />
+</LinearLayout>

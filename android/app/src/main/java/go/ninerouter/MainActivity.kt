@@ -150,17 +150,6 @@ class MainActivity : AppCompatActivity() {
         drawer.attach()
     }
 
-    override fun onResume() {
-        super.onResume()
-        // This screen is a WebView, so it is created once and then simply
-        // resumed - which means a gateway started from Settings, or stopped
-        // from the notification, is invisible to the drawer header unless it
-        // is repainted here. The WebView itself is not reloaded: the dashboard
-        // reconnects on its own, and reloading it on every resume would throw
-        // away a page the operator was reading.
-        drawer.refreshStatus()
-    }
-
     /**
      * Loads the dashboard once the gateway is actually listening.
      *
@@ -216,7 +205,10 @@ class MainActivity : AppCompatActivity() {
         while (System.currentTimeMillis() < deadline) {
             var conn: java.net.HttpURLConnection? = null
             try {
-                val url = java.net.URL("http://${GatewayConfig(this).host}:${GatewayConfig(this).portOrDefault()}/health")
+                // Uses the same URL the WebView will load, so a wildcard bind
+                // resolves to loopback here too instead of failing to connect
+                // for the whole 20s budget and then reporting the gateway down.
+                val url = java.net.URL("${dashboardUrl}health")
                 conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 500
                     readTimeout = 500

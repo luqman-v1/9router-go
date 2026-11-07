@@ -60,8 +60,13 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var updateStatus: TextView
     private lateinit var drawer: NavDrawer
     private lateinit var checkUpdateButton: Button
+    private lateinit var gatewayBinaryStatus: TextView
+    private lateinit var updateGatewayButton: Button
+    private lateinit var bindHostGroup: android.widget.RadioGroup
+    private lateinit var bindHostStatus: TextView
     private lateinit var themeController: ThemeController
     private lateinit var themeGroup: android.widget.RadioGroup
+    private lateinit var dashboardSettings: DashboardSettingsSection
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +80,10 @@ class SettingsActivity : AppCompatActivity() {
         channelInput = findViewById(R.id.input_channel)
         updateStatus = findViewById(R.id.update_status)
         checkUpdateButton = findViewById(R.id.button_check_update)
+        gatewayBinaryStatus = findViewById(R.id.gateway_binary_status)
+        updateGatewayButton = findViewById(R.id.button_update_gateway)
+        bindHostGroup = findViewById(R.id.bind_host_group)
+        bindHostStatus = findViewById(R.id.bind_host_status)
         localAddressValue = findViewById(R.id.address_local_value)
         dataDirStore = DataDirStore(this)
         dataDirList = findViewById(R.id.data_dir_list)
@@ -103,6 +112,9 @@ class SettingsActivity : AppCompatActivity() {
         channelInput.setText(updateConfig.channel, false)
 
         checkUpdateButton.setOnClickListener { checkForUpdate() }
+        updateGatewayButton.setOnClickListener { checkGatewayBinaryUpdate() }
+        bindHostGroup.setOnCheckedChangeListener { _, _ -> applyBindHost() }
+        reflectBindHost()
         findViewById<Button>(R.id.button_change_password).setOnClickListener { changePassword() }
         findViewById<Button>(R.id.button_add_data_dir).setOnClickListener { addDataDir() }
         findViewById<Button>(R.id.button_backup_db).setOnClickListener { confirmBackup() }
@@ -150,20 +162,46 @@ class SettingsActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.theme_note).text = themeController.dashboardThemeNote()
         }
         findViewById<TextView>(R.id.theme_note).text = themeController.dashboardThemeNote()
+        attachDashboardSettings()
+    }
+    /**
+     * Adds the dashboard's own settings below the gateway's.
+     *
+     * The dashboard is the source of truth for these fields: the screen reads
+     * them over `GET /api/settings` and writes them with `PUT /api/settings`, so
+     * an edit made on a desktop dashboard and one made here land on the same
+     * row and the last write wins. Nothing is cached locally, which is what
+     * keeps the two surfaces from disagreeing — there is no second copy to fall
+     * out of date.
+     *
+     * Appended rather than inflated into its own screen because these are the
+     * gateway's settings, not a separate feature: the operator scrolling for
+     * the bind host should find the token savers in the same list.
+     */
+    private fun attachDashboardSettings() {
+        val host = findViewById<LinearLayout>(R.id.settings_container)
+        dashboardSettings = DashboardSettingsSection(
+            activity = this,
+            scope = lifecycleScope,
+            store = DashboardSettingsStore(ApiClient(this)),
+            onChange = { refreshStatus() }
+        )
+        host.addView(dashboardSettings.view)
+        dashboardSettings.start()
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatus()
-        // The drawer header names the same gateway this screen controls, and
-        // that gateway can be stopped from the notification or from another
-        // screen, so the header is repainted on every resume.
-        drawer.refreshStatus()
+        // Dashboard settings are read fresh on every resume: the dashboard on a
+        // desktop can have changed them while this screen was backgrounded, and
+        // a stale form saved back would overwrite that change.
+        if (::dashboardSettings.isInitialized) dashboardSettings.reload()
     }
 
     private fun save() {
         updateConfig.channel = channelInput.text.toString().trim()
-        Toast.makeText(this, "Saved.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show()
         refreshStatus()
     }
     /**
@@ -212,7 +250,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         runCatching { startActivityForResult(intent, REQUEST_CREATE_BACKUP) }
             .onFailure {
-                Toast.makeText(this, "No file picker on this device.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.settings_no_file_picker, Toast.LENGTH_LONG).show()
             }
     }
 
@@ -236,7 +274,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         runCatching { startActivityForResult(intent, REQUEST_OPEN_BACKUP) }
             .onFailure {
-                Toast.makeText(this, "No file picker on this device.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.settings_no_file_picker, Toast.LENGTH_LONG).show()
             }
     }
 
@@ -386,7 +424,7 @@ class SettingsActivity : AppCompatActivity() {
                 // Some OEM builds ship without a document provider. A silent
                 // no-op would leave the operator wondering why the button does
                 // nothing.
-                Toast.makeText(this, "No folder picker on this device.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.settings_no_folder_picker, Toast.LENGTH_LONG).show()
             }
     }
 
@@ -425,7 +463,7 @@ class SettingsActivity : AppCompatActivity() {
             contentResolver.takePersistableUriPermission(tree, takeFlags)
         }.isSuccess
         if (!persisted) {
-            Toast.makeText(this, "Could not keep access to that folder.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.settings_no_folder_access, Toast.LENGTH_LONG).show()
             return
         }
         val docId = treeDocumentId(tree)
@@ -754,7 +792,7 @@ class SettingsActivity : AppCompatActivity() {
      */
     private fun checkForUpdate() {
         checkUpdateButton.isEnabled = false
-        updateStatus.text = "Checking…"
+        updateStatus.text = getString(R.string.update_checking)
         val current = BuildConfig.GATEWAY_VERSION
 
         lifecycleScope.launch {
@@ -762,53 +800,211 @@ class SettingsActivity : AppCompatActivity() {
             checkUpdateButton.isEnabled = true
             when (result) {
                 is UpdateCheck.UpToDate ->
-                    updateStatus.text = "Up to date ($current)."
+                    updateStatus.text = getString(R.string.update_up_to_date, current)
                 is UpdateCheck.NoApkOnThisChannel ->
-                    updateStatus.text = buildString {
-                        append("The ")
-                        append(result.channel)
-                        append(" channel has no Android build. ")
-                        append("Newest on that channel: ")
-                        append(result.newestOnChannel)
-                        append(". Switch to experimental, or install the APK from the release page.")
-                    }
+                    updateStatus.text = getString(
+                        R.string.update_no_apk,
+                        result.channel,
+                        result.newestOnChannel,
+                    )
                 is UpdateCheck.Failed ->
-                    updateStatus.text = "Check failed: ${result.reason}"
+                    updateStatus.text = getString(R.string.update_check_failed, result.reason)
                 is UpdateCheck.Available ->
                     offerUpdate(result)
             }
         }
     }
 
-    private fun offerUpdate(update: UpdateCheck.Available) {
-        val sizeMb = update.sizeBytes / 1_000_000.0
-        updateStatus.text = buildString {
-            append(update.version)
-            append(" is available")
-            if (update.sizeBytes > 0) append(" (%.1f MB)".format(sizeMb))
-            append(".\n")
+    /**
+     * Shows which bind address is in force, and the address other devices can
+     * use when it is the shared one.
+     *
+     * The address shown is the device's own Wi-Fi address rather than a
+     * placeholder: an operator who is told to "open http://0.0.0.0:20130" has
+     * been told nothing, and the one thing they need to paste into another
+     * device is the real host.
+     */
+    private fun reflectBindHost() {
+        val config = GatewayConfig(this)
+        val all = config.host == "0.0.0.0"
+        findViewById<android.widget.RadioButton>(R.id.bind_host_all).isChecked = all
+        findViewById<android.widget.RadioButton>(R.id.bind_host_loopback).isChecked = !all
+        bindHostStatus.text = if (all) {
+            val ip = lanAddress()
+            if (ip != null) {
+                getString(R.string.bind_host_lan_url, "http://$ip:${config.portOrDefault()}/")
+            } else {
+                getString(R.string.bind_host_lan_warning)
+            }
+        } else {
+            ""
+        }
+    }
+
+    /**
+     * Persists the chosen bind address and restarts the gateway so it takes
+     * effect.
+     *
+     * The restart is not optional: the listen socket was bound with the old
+     * address, and nothing short of a new start makes the gateway answer on the
+     * new one. A gateway that is not running is left alone, because starting
+     * one here would be a side effect the operator did not ask for.
+     */
+    private fun applyBindHost() {
+        val config = GatewayConfig(this)
+        val all = findViewById<android.widget.RadioButton>(R.id.bind_host_all).isChecked
+        val next = if (all) "0.0.0.0" else GatewayConfig.DEFAULT_HOST
+        if (config.host == next) return
+        config.host = next
+        reflectBindHost()
+        if (GatewayService.isRunning.get()) {
+            GatewayService.restart(this)
+        }
+    }
+
+    /**
+     * This device's address on the Wi-Fi network, or null when there is none.
+     *
+     * The IPv4 one is preferred over IPv6 because a link-local `fe80::` address
+     * needs a scope id to be usable, and an operator pasting it into another
+     * device's browser gets a failure with nothing to indicate why.
+     */
+    private fun lanAddress(): String? {
+        try {
+            val interfaces = java.util.Collections.list(
+                java.net.NetworkInterface.getNetworkInterfaces(),
+            )
+            for (iface in interfaces) {
+                if (!iface.isUp || iface.isLoopback) continue
+                for (addr in java.util.Collections.list(iface.inetAddresses)) {
+                    if (addr is java.net.Inet4Address && !addr.isLoopbackAddress()) {
+                        return addr.hostAddress
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
+    /**
+     * Checks for a newer gateway binary and offers to install it in place.
+     *
+     * This is the second of the two update paths and the one that does not
+     * touch the APK: it replaces `<filesDir>/bin/lib9router.so`, which
+     * [GatewayBinary.resolve] prefers over the bundled library, so the new
+     * binary is what the next gateway start runs. The operator is still asked
+     * first, because the gateway restarts to pick it up and that drops every
+     * in-flight stream.
+     */
+    private fun checkGatewayBinaryUpdate() {
+        updateGatewayButton.isEnabled = false
+        gatewayBinaryStatus.text = getString(R.string.update_checking)
+        val current = BuildConfig.GATEWAY_VERSION
+        lifecycleScope.launch {
+            val updater = GatewayBinaryUpdater(this@SettingsActivity)
+            when (val result = updater.check(current)) {
+                is GatewayBinaryUpdater.Check.UpToDate ->
+                    gatewayBinaryStatus.text = getString(R.string.gateway_binary_up_to_date, current)
+                is GatewayBinaryUpdater.Check.Unsupported ->
+                    gatewayBinaryStatus.text = getString(
+                        R.string.gateway_binary_unsupported,
+                        result.channel,
+                        result.newestOnChannel,
+                    )
+                is GatewayBinaryUpdater.Check.Failed ->
+                    gatewayBinaryStatus.text = getString(R.string.gateway_binary_failed, result.reason)
+                is GatewayBinaryUpdater.Check.Available -> {
+                    val sizeMb = result.sizeBytes / 1_000_000.0
+                    gatewayBinaryStatus.text = getString(
+                        R.string.gateway_binary_available,
+                        result.version,
+                        "%.1f MB".format(sizeMb),
+                    )
+                    offerGatewayBinaryUpdate(updater, result)
+                }
+            }
+            updateGatewayButton.isEnabled = true
+        }
+    }
+
+    /**
+     * Confirms an in-place gateway update, then applies it.
+     *
+     * The confirmation states the consequence the operator cares about — the
+     * gateway restarts — and the digest situation up front, because a release
+     * without a checksum is refused and finding that out after a download is a
+     * wasted wait.
+     */
+    private fun offerGatewayBinaryUpdate(
+        updater: GatewayBinaryUpdater,
+        update: GatewayBinaryUpdater.Check.Available,
+    ) {
+        val message = buildString {
+            append(getString(R.string.update_gateway_body, update.version))
             if (update.sha256 == null) {
-                append("\nThis release publishes no checksum, so the install will be refused.")
+                append("\n\n")
+                append(getString(R.string.update_gateway_body_no_checksum))
             }
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Install ${update.version}?")
+            .setTitle(getString(R.string.update_gateway_title, update.version))
+            .setMessage(message)
+            .setPositiveButton(R.string.update_action_install) { _, _ ->
+                applyGatewayBinaryUpdate(updater, update)
+            }
+            .setNegativeButton(R.string.update_action_later, null)
+            .show()
+    }
+
+    private fun applyGatewayBinaryUpdate(
+        updater: GatewayBinaryUpdater,
+        update: GatewayBinaryUpdater.Check.Available,
+    ) {
+        gatewayBinaryStatus.text = getString(R.string.gateway_binary_downloading, update.version)
+        lifecycleScope.launch {
+            updater.apply(update).fold(
+                onSuccess = {
+                    gatewayBinaryStatus.text =
+                        getString(R.string.gateway_binary_installed, update.version)
+                },
+                onFailure = {
+                    gatewayBinaryStatus.text =
+                        getString(R.string.gateway_binary_failed, it.message ?: "unknown error")
+                },
+            )
+        }
+    }
+
+    private fun offerUpdate(update: UpdateCheck.Available) {
+        val sizeMb = update.sizeBytes / 1_000_000.0
+        updateStatus.text = buildString {
+            append(getString(R.string.update_apk_available, update.version))
+            if (update.sizeBytes > 0) append(" (%.1f MB)".format(sizeMb))
+            append(".\n")
+            if (update.sha256 == null) {
+                append("\n\n")
+                append(getString(R.string.update_apk_body_no_checksum))
+            }
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.update_apk_title, update.version))
             .setMessage(
                 buildString {
                     append(update.notes.take(1200))
                     append("\n\n")
-                    append("The gateway restarts when the new version is installed.")
+                    append(getString(R.string.update_apk_body_restart))
                 },
             )
-            .setPositiveButton("Download and install") { _, _ ->
+            .setPositiveButton(R.string.update_action_install) { _, _ ->
                 installUpdate(update)
             }
-            .setNegativeButton("Later", null)
+            .setNegativeButton(R.string.update_action_later, null)
             .show()
     }
 
     private fun installUpdate(update: UpdateCheck.Available) {
-        updateStatus.text = "Downloading ${update.version}…"
+        updateStatus.text = getString(R.string.update_downloading, update.version)
         lifecycleScope.launch {
             val outcome = InAppUpdater(this@SettingsActivity)
                 .downloadAndInstall(update.downloadUrl, update.sha256)
@@ -849,11 +1045,11 @@ class SettingsActivity : AppCompatActivity() {
             passwordStatus.setText(R.string.password_empty)
             return
         }
-        passwordStatus.text = "Changing…"
+        passwordStatus.text = getString(R.string.password_changing)
         lifecycleScope.launch {
             when (val result = DashboardAuthClient(this@SettingsActivity).changePassword(current, newPassword)) {
                 is DashboardAuthClient.Result.Done -> {
-                    passwordStatus.text = "Password changed. The gateway is using it now."
+                    passwordStatus.text = getString(R.string.password_changed)
                     // The rotation is the only moment the app learns a password
                     // that works, so it is the only moment it stores one. A
                     // credential written from anywhere else would be one the
@@ -866,7 +1062,7 @@ class SettingsActivity : AppCompatActivity() {
                 is DashboardAuthClient.Result.Rejected ->
                     passwordStatus.text = result.message
                 is DashboardAuthClient.Result.Unreachable ->
-                    passwordStatus.text = "Could not reach the gateway: ${result.reason}"
+                    passwordStatus.text = getString(R.string.password_unreachable, result.reason)
             }
         }
     }
@@ -911,7 +1107,7 @@ class SettingsActivity : AppCompatActivity() {
      * of it to write to.
      */
     private fun resetPassword() {
-        passwordStatus.text = "Resetting…"
+        passwordStatus.text = getString(R.string.password_resetting)
         lifecycleScope.launch {
             val url = GatewayConfig(this@SettingsActivity).dashboardUrl() + "api/auth/reset-password"
             val body = "{}".toRequestBody("application/json".toMediaType())

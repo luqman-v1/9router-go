@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 /**
@@ -44,6 +45,15 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var validationRow: View
     private lateinit var validationText: TextView
     private lateinit var drawer: NavDrawer
+    /**
+     * The reachability section, and the address list above it. Two fields
+     * rather than one because the address list is owned by this screen's own
+     * lifecycle: it is redrawn from the same status read that drives the
+     * connectors, and a section that owned it would have to be re-created to
+     * be re-pointed.
+     */
+    private lateinit var reachability: ReachabilitySection
+    private lateinit var addressList: LinearLayout
 
     /**
      * The status poller, kept as a field so [onPause] can interrupt it.
@@ -111,6 +121,9 @@ class LauncherActivity : AppCompatActivity() {
             current = NavDrawer.Destination.Home,
         )
         drawer.attach()
+        addressList = findViewById(R.id.address_list)
+        reachability = ReachabilitySection(this, lifecycleScope, findViewById(R.id.reachability))
+        reachability.attach()
         renderEnvironment()
         loadSystemStats()
     }
@@ -132,19 +145,30 @@ class LauncherActivity : AppCompatActivity() {
         addSystemRow(list, getString(R.string.system_app_version), BuildConfig.VERSION_NAME)
         val api = ApiClient(this)
         lifecycleScope.launch {
-            when (val stats = api.get("settings/database/stats")) {
+            when (val stats = api.get("api/settings/database/stats")) {
                 is ApiClient.Result.Ok -> {
                     val body = stats.body
-                    addSystemRow(list, getString(R.string.system_db_size), body.optString("sizeHuman", "-"))
+                    // The gateway reports the size in bytes, not as a
+                    // preformatted string; formatting it here keeps the row
+                    // readable without asking the operator to divide by 1024.
+                    val bytes = body.optLong("databaseSizeBytes", -1L)
+                    addSystemRow(
+                        list,
+                        getString(R.string.system_db_size),
+                        if (bytes >= 0) humanBytes(bytes) else "-",
+                    )
                     addSystemRow(
                         list,
                         getString(R.string.system_usage_rows),
                         body.opt("usageHistoryCount")?.toString() ?: "-",
                     )
+                    // "Connections" was reading a field this route never
+                    // returned, so the row was a permanent dash. The count the
+                    // route actually reports is the request-detail rows.
                     addSystemRow(
                         list,
-                        getString(R.string.system_connections),
-                        body.opt("connectionsCount")?.toString() ?: "-",
+                        getString(R.string.system_request_rows),
+                        body.opt("requestDetailsCount")?.toString() ?: "-",
                     )
                 }
                 // The gateway's own words are kept for a refusal: "the database
@@ -159,6 +183,24 @@ class LauncherActivity : AppCompatActivity() {
             }
         }
     }
+    /**
+     * Formats a byte count the way the dashboard does: binary units, one
+     * decimal below 10, none above. Written here rather than pulled from the
+     * gateway because the gateway's own route reports raw bytes.
+     */
+    private fun humanBytes(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        val units = listOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble() / 1024
+        var unit = 0
+        while (value >= 1024 && unit < units.lastIndex) {
+            value /= 1024
+            unit++
+        }
+        val rounded = if (value < 10) String.format(Locale.US, "%.1f", value) else String.format(Locale.US, "%.0f", value)
+        return "$rounded ${units[unit]}"
+    }
+
     /** One label/value pair, both plain text - no row here is actionable. */
     private fun addSystemRow(list: LinearLayout, label: String, value: String) {
         val row = TextView(this).apply {
@@ -251,11 +293,10 @@ class LauncherActivity : AppCompatActivity() {
         startPoller()
         refreshStatus()
         refreshValidation()
-        // The drawer header reports the same gateway this screen's own status
-        // card does, and the operator can stop that gateway from the
-        // notification or from another screen, so it is repainted on every
-        // resume rather than only when this activity is created.
-        drawer.refreshStatus()
+        // Re-read on every resume: the connector can be started or stopped from
+        // the dashboard, and an address that was published while this screen
+        // was in the background is the one thing here that must not be stale.
+        reachability.refresh()
     }
 
     override fun onPause() {
@@ -375,9 +416,42 @@ class LauncherActivity : AppCompatActivity() {
 
         val config = GatewayConfig(this)
         endpointText.text = config.dashboardUrl().removePrefix("http://")
-        // The hint names the actual address rather than "the address above",
-        // so a screenshot of this screen answers "what do I open?" on its own.
-        findViewById<TextView>(R.id.address_hint).text =
-            getString(R.string.launcher_address_hint_value, config.dashboardUrl())
+        renderAddresses(config)
+    }
+    /**
+     * Fills the address card: this device, the LAN, then whatever a connector
+     * publishes.
+     *
+     * The card answers "where do I open the dashboard", and the answer is more
+     * than one address the moment a connector is up. A single line could only
+     * show one of them, so the operator read an address that worked from this
+     * phone and then found the same address refused from another device.
+     *
+     * Rows are added in the order the operator needs them - the one that always
+     * works first, then the one that needs the same network, then the ones that
+     * work from anywhere - and a row whose address does not exist is simply not
+     * drawn, because a dash would read as a zero.
+     */
+    private fun renderAddresses(config: GatewayConfig) {
+        addressList.removeAllViews()
+        addAddressRow(addressList, R.string.address_row_local, config.dashboardUrl().bareHost())
+        addAddressRow(addressList, R.string.address_row_network, config.reachableFromNetwork().bareHost())
+        val status = reachability.lastStatus
+        addAddressRow(addressList, R.string.address_row_public, status.address.bareHost())
+        addAddressRow(addressList, R.string.address_row_tailnet, status.tailscaleUrl.bareHost())
+    }
+    /** Drops the scheme so a row stays one line and stays monospace. */
+    private fun String.bareHost(): String = removePrefix("https://").removePrefix("http://").removeSuffix("/")
+    /** One address, monospace so a 40-character value does not re-wrap. */
+    private fun addAddressRow(list: LinearLayout, labelRes: Int, address: String) {
+        if (address.isBlank()) return
+        val row = TextView(this).apply {
+            text = getString(labelRes, address)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+            typeface = android.graphics.Typeface.MONOSPACE
+            val pad = (12 * resources.displayMetrics.density).toInt()
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
+        list.addView(row)
     }
 }

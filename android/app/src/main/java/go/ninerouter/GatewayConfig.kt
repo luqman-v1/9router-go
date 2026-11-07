@@ -65,9 +65,56 @@ class GatewayConfig(context: Context) {
     }
 
 
-    /** The dashboard base URL implied by the current host and port. */
-    fun dashboardUrl(): String = "http://$host:${portOrDefault()}/"
+    /**
+     * The dashboard base URL implied by the current host and port.
+     *
+     * A wildcard bind (`0.0.0.0` or `::`) is not a destination: connecting to
+     * it either fails or, on some stacks, resolves to an arbitrary local
+     * address. The app always talks to its own gateway, so a wildcard is
+     * rewritten to loopback here rather than at every call site — the address
+     * shown to other devices still comes from [host] unchanged.
+     */
+    fun dashboardUrl(): String {
+        val reachable = if (host == "0.0.0.0" || host == "::" || host.isEmpty()) {
+            "127.0.0.1"
+        } else {
+            host
+        }
+        return "http://$reachable:${portOrDefault()}/"
+    }
 
+    /**
+     * The address to open the dashboard from another device on this network.
+     *
+     * Blank when the gateway is bound to loopback only: it is not listening on
+     * the LAN, so there is no such address and a row that says otherwise sends
+     * the operator to a connection that cannot succeed. This is the one case
+     * where the screen has to say nothing, and the tunnel rows below are what
+     * covers it.
+     *
+     * A wildcard bind still needs the device's own address rather than the
+     * `0.0.0.0` it was configured with, because connecting to a wildcard is not
+     * a destination - the same reason [dashboardUrl] rewrites it, applied in the
+     * other direction.
+     */
+    fun reachableFromNetwork(): String {
+        val bind = host.trim()
+        if (bind.isEmpty() || bind == "127.0.0.1" || bind == "localhost" || bind == "::1") return ""
+        if (bind != "0.0.0.0" && bind != "::" && bind != "*") return "http://$bind:${portOrDefault()}/"
+        val local = localAddress() ?: return ""
+        return "http://$local:${portOrDefault()}/"
+    }
+    /** This device's address on its current network, or null if it has none. */
+    private fun localAddress(): String? = try {
+        val interfaces = java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())
+        interfaces.asSequence()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { java.util.Collections.list(it.getInetAddresses()).asSequence() }
+            .firstOrNull { !it.isLoopbackAddress && it is java.net.Inet4Address }
+            ?.hostAddress
+    } catch (_: Exception) {
+        null
+    }
     fun reset(context: Context) {
         prefs.edit().clear().apply()
     }

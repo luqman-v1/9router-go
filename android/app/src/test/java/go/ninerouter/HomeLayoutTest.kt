@@ -39,12 +39,36 @@ class HomeLayoutTest {
         view.findViewById<View>(R.id.status_dot)
         view.findViewById<TextView>(R.id.status_text)
         view.findViewById<TextView>(R.id.endpoint_text)
-        view.findViewById<TextView>(R.id.address_hint)
+        view.findViewById<LinearLayout>(R.id.address_list)
         view.findViewById<Button>(R.id.open_dashboard_button)
         view.findViewById<Button>(R.id.settings_button)
         // The two views renderEnvironment() writes into.
         view.findViewById<LinearLayout>(R.id.env_container)
         view.findViewById<TextView>(R.id.docker_compose_view)
+        // The reachability section, included rather than built here: every
+        // view it fills must be present in the inflated home layout, or the
+        // section's own findViewById returns null the moment it attaches.
+        view.findViewById<View>(R.id.reachability)
+        view.findViewById<View>(R.id.cf_dot)
+        view.findViewById<TextView>(R.id.cf_state)
+        view.findViewById<TextView>(R.id.cf_url)
+        view.findViewById<Button>(R.id.button_cf_toggle)
+        view.findViewById<View>(R.id.ts_dot)
+        view.findViewById<TextView>(R.id.ts_state)
+        view.findViewById<TextView>(R.id.ts_url)
+        view.findViewById<TextView>(R.id.ts_note)
+        view.findViewById<Button>(R.id.button_ts_toggle)
+        view.findViewById<TextView>(R.id.tunnel_error)
+        view.findViewById<Button>(R.id.button_tunnel_repair)
+        view.findViewById<TextView>(R.id.tunnel_local_only_warning)
+        view.findViewById<android.widget.RadioGroup>(R.id.tunnel_mode_group)
+        view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_token)
+        view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_shortid)
+        view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_cfapi)
+        view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_cfzone)
+        view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_domain)
+        view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_tailscale_key)
+        view.findViewById<TextView>(R.id.tunnel_hint)
     }
 
     @Test

@@ -108,6 +108,23 @@ class TunnelApiClient(context: Context) {
      */
     suspend fun tailscaleCheck(): Result = call("api/tunnel/tailscale-check", JSONObject())
     /**
+     * Same question as [tailscaleCheck], with the gateway's own answer kept.
+     *
+     * The screen needs the fields, not the sentence: `installed` is what says
+     * whether pressing Enable can work at all, and `loggedIn` is what says
+     * whether the answer is a login link or an auth key. [Result.Ok] flattens
+     * the body to a message, so this reads the JSON underneath instead of
+     * guessing at a string that already means one of three things.
+     *
+     * A null result is "the gateway did not answer", which is the same state a
+     * screen that never called this is in, and draws the same thing: nothing.
+     */
+    suspend fun tailscaleProbe(): JSONObject? =
+        when (val r = api.get("api/tunnel/tailscale-check")) {
+            is ApiClient.Result.Ok -> r.body
+            else -> null
+        }
+    /**
      * Starts the gateway's Tailscale Funnel, or reports what is in the way.
      *
      * An [authKey] authenticates the node headlessly; without one the gateway

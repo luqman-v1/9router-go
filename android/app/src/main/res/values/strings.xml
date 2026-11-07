@@ -10,12 +10,16 @@
     <string name="launcher_status_stopped">Gateway stopped</string>
     <string name="launcher_open_dashboard">Open dashboard</string>
     <string name="launcher_settings">Gateway settings</string>
-    <!-- Shown under the two actions. The address itself is in the status card
-         above, so this line says what to do with it rather than repeating it. -->
-    <string name="launcher_address_hint">Open the dashboard from another device on the same network with the address above.</string>
-    <!-- The same sentence with the address filled in, used once the gateway
-         config has been read - see LauncherActivity.applyStatus. -->
-    <string name="launcher_address_hint_value">Open the dashboard from another device on the same network at %1$s.</string>
+    <!-- The address card. One row per address the gateway answers on, because
+         "where do I open the dashboard" has a different answer from this device
+         than it does from another one on the network, and a third once a
+         connector is up. A single line could only carry one of them.
+         The address is the monospace part; the label says which one it is. -->
+    <string name="address_heading">Addresses</string>
+    <string name="address_row_local">This device  %1$s</string>
+    <string name="address_row_network">Same network  %1$s</string>
+    <string name="address_row_public">Internet  %1$s</string>
+    <string name="address_row_tailnet">Tailnet  %1$s</string>
     <!-- The environment reference. The rows are parsed from the env.example
          asset, so the wording here describes the section rather than naming a
          variable - a variable renamed upstream renames the row, and this text
@@ -40,23 +44,17 @@
     <string name="gateway_running">Gateway running</string>
     <string name="gateway_stopped">Gateway stopped</string>
     <string name="gateway_failed">Gateway failed to start</string>
-    <string name="open_dashboard">Open dashboard</string>
     <string name="stop">Stop</string>
     <string name="retry">Retry</string>
 
     <!-- Settings -->
     <string name="section_configuration">Configuration</string>
-    <string name="field_data_dir">Data directory</string>
     <string name="field_host">Bind host</string>
     <string name="field_port">Port</string>
     <string name="action_run">Run</string>
     <string name="action_restart">Restart</string>
     <string name="action_stop">Stop</string>
     <string name="action_save">Save address</string>
-
-    <!-- Browser -->
-    <string name="browser_url_hint">http://127.0.0.1:20130</string>
-    <string name="browser_go">Go</string>
 
     <!-- Password -->
     <string name="section_password">Dashboard password</string>
@@ -74,10 +72,8 @@
          password is not typed on every open. -->
     <string name="field_auto_login">Sign in to the dashboard automatically</string>
     <string name="auto_login_hint">Stores the password on this device so the dashboard opens already signed in. The session cookie is unreadable by the app, so this is the only way it can sign in for you. It is stored in the app\'s own settings and is included in the device backup. Turn it off to type the password on every open instead.</string>
-    <string name="auto_login_cleared">The stored password was not accepted, so the dashboard will ask for it.</string>
     <string name="password_reset_confirm">This clears the stored password and returns the dashboard to the default. You will have to sign in with the default, and the gateway will ask you to change it before remote access. Continue?</string>
     <string name="password_reset_needs_gateway">Reset needs a running gateway: start it, then try again.</string>
-    <string name="password_reset_failed">Reset failed: %1$s</string>
     <!-- About -->
     <string name="about_app">9router for Android — AI gateway on this device.</string>
     <string name="about_by">by helmiau</string>
@@ -119,7 +115,6 @@
     <string name="data_dir_backup_done">Backed up %1$d files (%2$s)</string>
     <string name="data_dir_restore_done">Database restored</string>
     <string name="data_dir_no_db">No database in the active folder yet. Start the gateway once first.</string>
-    <string name="data_dir_hint">Only one folder is in use at a time. Switching stops the gateway, moves its database and settings into the new folder, then starts it again.</string>
     <string name="data_dir_picked">Now using %1$s</string>
     <string name="data_dir_switch_title">Switch to this folder?</string>
     <string name="data_dir_switch_message">The gateway will be stopped, its database and settings moved into %1$s, and then started again. Your providers, API keys and usage history stay available.</string>
@@ -127,8 +122,6 @@
     <string name="data_dir_moved">Moved data to %1$s</string>
     <string name="data_dir_move_failed">Could not move the data: %1$s. Nothing was changed.</string>
     <string name="data_dir_unusable">That folder cannot be used by the gateway.</string>
-    <string name="data_dir_external_note">Folders picked from storage are kept in the app\'s own external folder, which the gateway can reach without a permission grant.</string>
-    <string name="dir_picker_title">Choose where the gateway stores its data</string>
     <!--
       The tunnels screen. The strings are written for the three modes the
       gateway's /api/tunnel/enable understands, and each mode's row says what
@@ -140,9 +133,28 @@
     <string name="tunnel_repair">Repair origin</string>
     <string name="tunnel_state_off">Off — reachable only from this device</string>
     <string name="tunnel_state_on">Running — the gateway is reachable from the internet</string>
+    <!-- Two connectors, so two rows and two buttons. The gateway's routes are
+         separate - api/tunnel/disable stops cloudflared,
+         api/tunnel/tailscale-disable stops Funnel - and the screen now matches
+         that: neither connector's stop touches the other's. -->
+    <string name="tunnel_connectors_title">Tunnels</string>
+    <string name="tunnel_connector_cloudflare">Cloudflare</string>
+    <string name="tunnel_connector_tailscale">Tailscale</string>
+    <string name="tunnel_connector_running">running</string>
+    <string name="tunnel_connector_off">off</string>
+    <string name="tunnel_connector_starting">starting…</string>
+    <string name="tunnel_connector_stopping">stopping…</string>
+    <!--
+      Shown when neither connector is up, so the gateway answers only on
+      loopback, and only while the dashboard password is still the one the
+      gateway shipped with. The gateway refuses a remote login on a default
+      password (internal/handlers/dashboard/auth.go: mustChangeDefaultPassword),
+      so this is the step that unblocks the tunnel as well as the exposure.
+    -->
+    <string name="tunnel_local_only_default_password">This gateway is reachable only from this device, and the dashboard password is still the default one. Set your own password in Settings → Dashboard password before starting a tunnel: the gateway refuses a remote login until you do.</string>
+    <string name="tunnel_local_only_secured">This gateway is reachable only from this device. Start a tunnel to reach it from elsewhere.</string>
     <string name="tunnel_state_starting">Starting…</string>
     <string name="tunnel_state_stopping">Stopping…</string>
-    <string name="tunnel_url_label">Public address</string>
     <string name="tunnel_mode_title">How to be reachable</string>
     <string name="tunnel_mode_quick">Quick tunnel — no account, random address</string>
     <string name="tunnel_mode_named">Named tunnel — my own connector token</string>
@@ -157,6 +169,16 @@
     <string name="tunnel_mode_tailscale">Tailscale — reachable on my tailnet</string>
     <string name="tunnel_field_tailscale_key">Tailscale auth key (optional)</string>
     <string name="tunnel_hint_tailscale">Runs on the machine the gateway runs on, so the gateway host needs the Tailscale CLI and a logged-in node. Without a key the gateway gives a login link to open once; with one it authenticates itself, which is what a headless gateway needs. The address is a tailnet name, not a public one.</string>
+    <!--
+      Why the Tailscale card is off, from the gateway host's own check.
+      "Off" alone is ambiguous on this connector: unlike Cloudflare, where a
+      missing cloudflared is downloaded by the gateway, Tailscale is a binary
+      the host must already have, and a phone cannot install it. These three
+      are mutually exclusive and each names a different next step.
+    -->
+    <string name="tunnel_ts_note_no_cli">The gateway host has no Tailscale CLI, so Funnel cannot start there. Install Tailscale on that machine and restart the gateway.</string>
+    <string name="tunnel_ts_note_not_logged_in">The gateway host\'s Tailscale node is not logged in. Press Enable to get the login link, or paste an auth key above for a host you cannot reach a browser on.</string>
+    <string name="tunnel_ts_note_logged_in">The gateway host\'s Tailscale node is logged in. Press Enable to publish it on the tailnet; Funnel also has to be switched on in the Tailscale admin console.</string>
     <string name="tunnel_action_required">%1$s</string>
     <string name="tunnel_field_token">Cloudflare tunnel token</string>
     <string name="tunnel_field_shortid">Tunnel ID (shortId)</string>
@@ -177,8 +199,6 @@
     <string name="tunnel_unauthorized">The gateway no longer accepts this device\'s token. Open Settings and make sure the gateway is using the data directory this app selected.</string>
     <string name="tunnel_token_required">A named tunnel needs its connector token. Paste it above.</string>
     <string name="tunnel_cfapi_required">Auto-provisioning needs a Cloudflare API token. Paste it above.</string>
-    <string name="tunnel_copy">Copy address</string>
-    <string name="tunnel_copied">Address copied</string>
     <!-- Updates -->
     <string name="settings_title">Settings</string>
     <string name="log_title">Logs</string>
@@ -202,10 +222,27 @@
     <string name="log_share_subject">9router-go gateway log</string>
     <string name="log_share_empty">The log is empty, so there is nothing to share.</string>
     <string name="log_export_failed">Could not write the file: %1$s</string>
-    <string name="action_view_log">Gateway log</string>
+    <string name="section_network">Network access</string>
+    <string name="bind_host_loopback">This device only (127.0.0.1)</string>
+    <string name="bind_host_all">Any device on this network (0.0.0.0)</string>
+    <string name="bind_host_lan_url">Other devices can open %1$s</string>
+    <string name="bind_host_lan_warning">The dashboard is now reachable from this network. Keep the dashboard password set.</string>
     <string name="section_updates">Updates</string>
     <string name="field_channel">Release channel</string>
     <string name="action_check_update">Check for updates</string>
+    <!--
+        The in-place gateway update. It is named apart from the APK one on
+        purpose: "Check for updates" has always meant "a new APK", and an
+        operator who reads this button as the same thing would be surprised by
+        a dialog that does not open the system installer.
+    -->
+    <string name="action_update_gateway">Update gateway binary only</string>
+    <string name="gateway_binary_up_to_date">Gateway binary is up to date (%1$s).</string>
+    <string name="gateway_binary_available">Gateway %1$s is available (%2$s).</string>
+    <string name="gateway_binary_downloading">Downloading gateway %1$s…</string>
+    <string name="gateway_binary_installed">Gateway %1$s installed. Restart the gateway to use it.</string>
+    <string name="gateway_binary_failed">Gateway update failed: %1$s</string>
+    <string name="gateway_binary_unsupported">The %1$s channel has no Android gateway binary. Newest on it: %2$s.</string>
     <!-- Side navigation. The drawer is the app's shared navigation, so its
          labels name destinations rather than actions: "Logs" is a place,
          "Refresh" is something done inside it. -->
@@ -221,17 +258,11 @@
     <string name="system_app_version">App version</string>
     <string name="system_db_size">Database size</string>
     <string name="system_usage_rows">Usage rows</string>
-    <string name="system_connections">Connections</string>
+    <string name="system_request_rows">Request rows</string>
     <string name="system_unreadable">System state unreadable</string>
     <string name="system_unauthorized">The gateway rejected this device\'s token. Restart the gateway to re-derive it.</string>
     <string name="system_row_format">%1$s: %2$s</string>
-    <string name="nodes_empty">No custom providers. The built-in catalog is served directly.</string>
-    <string name="nav_tunnels">Tunnels</string>
     <string name="nav_about">About</string>
-    <!-- The drawer header\'s endpoint line. %1$s is the bind host, %2$d the
-         port, because "which address is it answering on" is the fact an
-         operator needs before opening the dashboard from another device. -->
-    <string name="nav_endpoint">%1$s:%2$d</string>
     <!-- app %1$s, gateway binary %2$s. The gateway half carries the `-exp`
          channel marker, which is why both are shown rather than one. -->
     <string name="nav_brand_version">App %1$s · Gateway %2$s</string>
@@ -243,17 +274,130 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_note">Changes this app. The dashboard keeps its own theme — set it in Dashboard \u2192 Settings.</string>
-    <!-- Native list screens (phase 2). One set of words for every list, so a
-         screen that could not reach the gateway reads the same wherever it is
-         opened from. -->
-    <string name="list_empty">Nothing here yet.</string>
-    <string name="list_more">%1$d more not shown — narrow the list from the dashboard.</string>
-    <string name="list_error_unreachable">The gateway did not answer. Start it from the launcher first.</string>
-    <string name="list_error_unauthorized">The gateway no longer accepts this device\'s token. Check that it is using the data directory this app selected.</string>
-    <string name="list_error_refused">The gateway refused this request: %1$s</string>
-    <string name="plans_heading">Plans</string>
-    <!-- Tunnels screen. Split out of Settings because it holds a list, a
-         dialog and a status sentence of its own, and a section that long is a
-         screen, not a row in a scroll view. -->
-    <string name="tunnels_title">Tunnels</string>
+    <!-- Dashboard settings screens. Two screens (Settings and Token Saver)
+         render the same rows from DashboardSettingsSection, so every label
+         lives here rather than inline: the row's key is the dashboard's own
+         setting name, and the label is what this app calls it. -->
+    <string name="ds_cat_security">Security and access</string>
+    <string name="ds_cat_security_sub">Who may reach the dashboard and the API.</string>
+    <string name="ds_cat_routing">Routing</string>
+    <string name="ds_cat_routing_sub">How a request picks its provider.</string>
+    <string name="ds_cat_data">Data and history</string>
+    <string name="ds_cat_data_sub">How much the gateway keeps.</string>
+    <string name="ds_cat_prompt">System prompt</string>
+    <string name="ds_cat_prompt_sub">Applied to every request.</string>
+    <string name="ds_cat_network">Network and tunnel</string>
+    <string name="ds_cat_network_sub">Reachability from other devices.</string>
+    <string name="ds_cat_branding">Branding</string>
+    <string name="ds_cat_branding_sub">Names the dashboard shows.</string>
+    <string name="ds_cat_updates">Updates</string>
+    <string name="ds_cat_updates_sub">Gateway self-update.</string>
+    <!-- Row titles, named after the dashboard setting key each row edits. -->
+    <string name="ds_require_login">Require login</string>
+    <string name="ds_hint_require_login">Dashboard asks for a password</string>
+    <string name="ds_require_api_key">Require API key</string>
+    <string name="ds_hint_require_api_key">Clients must send a Bearer token</string>
+    <string name="ds_auth_mode">Auth mode</string>
+    <string name="ds_sso_type">SSO type</string>
+    <string name="ds_oidc_issuer_url">OIDC issuer URL</string>
+    <string name="ds_oidc_client_id">OIDC client ID</string>
+    <string name="ds_oidc_scopes">OIDC scopes</string>
+    <string name="ds_oidc_login_label">OIDC button label</string>
+    <string name="ds_saml_entry_point">SAML entry point</string>
+    <string name="ds_saml_issuer">SAML issuer</string>
+    <string name="ds_saml_cert">SAML certificate</string>
+    <string name="ds_hint_saml_cert">PEM. A wrong value disables SAML login</string>
+    <string name="ds_saml_login_label">SAML button label</string>
+    <string name="ds_saml_attribute_email">SAML email attribute</string>
+    <string name="ds_saml_attribute_name">SAML name attribute</string>
+    <string name="ds_session_timeout">Session timeout</string>
+    <string name="ds_hint_session_timeout">For example 24h</string>
+    <string name="ds_fallback_strategy">Fallback strategy</string>
+    <string name="ds_combo_strategy">Combo strategy</string>
+    <string name="ds_sticky_limit">Sticky round-robin limit</string>
+    <string name="ds_combo_sticky_limit">Combo sticky limit</string>
+    <string name="ds_force_fallback">Force fallback</string>
+    <string name="ds_hint_force_fallback">Serve from whichever account frees first</string>
+    <string name="ds_observability">Observability</string>
+    <string name="ds_observability_mode">Observability mode</string>
+    <string name="ds_retention_days">Retention days</string>
+    <string name="ds_max_request_records">Max request records</string>
+    <string name="ds_usage_retention_days">Usage history retention days</string>
+    <string name="ds_system_prompt_enabled">Enable system prompt</string>
+    <string name="ds_system_prompt_prefix">Prefix</string>
+    <string name="ds_hint_system_prompt_prefix">Leads the system prompt</string>
+    <string name="ds_system_prompt_suffix">Suffix</string>
+    <string name="ds_hint_system_prompt_suffix">Ends the system prompt</string>
+    <string name="ds_tunnel_dashboard_access">Tunnel dashboard access</string>
+    <string name="ds_tunnel_watchdog">Tunnel watchdog</string>
+    <string name="ds_tailscale_watchdog">Tailscale watchdog</string>
+    <string name="ds_hide_unused_tunnel">Hide unused tunnel</string>
+    <string name="ds_tunnel_worker_url">Tunnel worker URL</string>
+    <string name="ds_outbound_proxy">Outbound proxy</string>
+    <string name="ds_outbound_proxy_url">Outbound proxy URL</string>
+    <string name="ds_outbound_no_proxy">No-proxy list</string>
+    <string name="ds_hint_outbound_no_proxy">Comma separated</string>
+    <string name="ds_app_name">App name</string>
+    <string name="ds_app_logo_url">Logo URL</string>
+    <string name="ds_hint_app_logo_url">Cleared by leaving blank</string>
+    <string name="ds_auto_update">Automatic update</string>
+    <!-- "Blank means unset" is said once rather than per row: the gateway
+         treats an empty numeric field as "no limit", so the sentence explains
+         every field that carries it. -->
+    <string name="ds_blank_unset">Blank means unset</string>
+    <!-- Password card. It cannot round-trip through the settings row, because
+         the GET response strips the value and answers with hasPassword. -->
+    <string name="ds_password_title">Dashboard password</string>
+    <string name="ds_password_set">A password is set.</string>
+    <string name="ds_password_unset">No password is set.</string>
+    <string name="ds_hint_current_password">Current password</string>
+    <string name="ds_hint_new_password">New password</string>
+    <string name="ds_hint_repeat_password">Repeat new password</string>
+    <string name="ds_action_change_password">Change password</string>
+    <string name="ds_password_required">New password is required.</string>
+    <string name="ds_password_mismatch">Passwords do not match.</string>
+    <string name="ds_password_changed">Password changed.</string>
+    <string name="ds_password_change_failed">Change failed: %1$s</string>
+    <!-- Save bar and the status lines both screens share. -->
+    <string name="ds_action_save">Save to dashboard</string>
+    <string name="ds_action_reload">Reload</string>
+    <string name="ds_load_failed">Could not read dashboard settings. Check the gateway is running.</string>
+    <string name="ds_save_nothing">Nothing to save.</string>
+    <string name="ds_save_done">Settings saved to dashboard.</string>
+    <string name="ds_save_failed">Save failed: %1$s</string>
+    <!-- Settings screen status lines and picker failures. The picker ones name
+         the device, not the app: some OEM builds ship without a document
+         provider, and a silent no-op would leave the operator wondering why
+         the button did nothing. -->
+    <string name="settings_saved">Saved.</string>
+    <string name="settings_no_file_picker">No file picker on this device.</string>
+    <string name="settings_no_folder_picker">No folder picker on this device.</string>
+    <string name="settings_no_folder_access">Could not keep access to that folder.</string>
+    <!-- Update and password status lines. These sit under the controls they
+         belong to, so the sentence carries the version or the reason rather
+         than a bare "done" - the operator cannot see the control's result. -->
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">Up to date (%1$s).</string>
+    <string name="update_check_failed">Check failed: %1$s</string>
+    <string name="update_downloading">Downloading %1$s…</string>
+    <string name="password_changing">Changing…</string>
+    <string name="password_changed">Password changed. The gateway is using it now.</string>
+    <string name="password_unreachable">Could not reach the gateway: %1$s</string>
+    <string name="password_resetting">Resetting…</string>
+    <!-- The updater's one long sentence. Three values are spliced because the
+         channel name, the newest version on it and what to do instead are
+         three separate facts, and a shorter form hid which channel was meant. -->
+    <string name="update_no_apk">The %1$s channel has no Android build. Newest on that channel: %2$s. Switch to experimental, or install the APK from the release page.</string>
+    <!-- Update confirmations. Each names the version it is about, because the
+         dialog sits under a control that already announced one and the
+         operator has to know which of the two they are agreeing to. -->
+    <string name="update_gateway_title">Update gateway to %1$s?</string>
+    <string name="update_gateway_body">Gateway %1$s will replace the binary this app runs.\n\nThe gateway restarts to pick it up, which drops any request in flight. The APK, your settings, and your database are not touched.</string>
+    <string name="update_gateway_body_no_checksum">This release publishes no checksum, so the update is refused.</string>
+    <string name="update_apk_title">Install %1$s?</string>
+    <string name="update_apk_available">%1$s is available</string>
+    <string name="update_apk_body_no_checksum">This release publishes no checksum, so the install will be refused.</string>
+    <string name="update_apk_body_restart">The gateway restarts when the new version is installed.</string>
+    <string name="update_action_install">Download and install</string>
+    <string name="update_action_later">Later</string>
 </resources>

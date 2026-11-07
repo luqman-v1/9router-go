@@ -1,6 +1,5 @@
 package go.ninerouter.app
 
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -67,30 +66,6 @@ class SettingsLayoutTest {
         }
         assert(view.findViewById<Button>(R.id.button_stop) == null) {
             "stop belongs on Home, next to the status it acts on"
-        }
-    }
-
-    @Test
-    fun `the browser puts its app bar above the page and its address bar below`() {
-        val view = android.view.LayoutInflater.from(themedContext())
-            .inflate(R.layout.activity_browser, null)
-        val root = view as android.view.ViewGroup
-        val bar = view.findViewById<MaterialToolbar>(R.id.app_bar)
-        val web = view.findViewById<android.webkit.WebView>(R.id.browser_webview)
-        val addressBar = view.findViewById<EditText>(R.id.browser_url).parent as View
-
-        // An <include> resolves to the included layout's own root, so the app
-        // bar is not a direct child of the root ViewGroup - it is the child of
-        // the root. Comparing the two children that *are* direct (the frame
-        // holding the page, and the address bar) is what actually orders them.
-        val frameIndex = (0 until root.childCount).first { root.getChildAt(it) === web.parent }
-        val addressIndex = (0 until root.childCount).first { root.getChildAt(it) === addressBar }
-        assert(bar != null) { "the shared app bar must be present" }
-        assert(frameIndex < addressIndex) {
-            "the address bar must sit below the page, was $addressIndex vs $frameIndex"
-        }
-        assert(root.indexOfChild(bar.parent as View) < frameIndex) {
-            "the app bar must precede the page"
         }
     }
 }

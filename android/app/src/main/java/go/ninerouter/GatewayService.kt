@@ -11,6 +11,7 @@ import android.os.IBinder
 import androidx.core.app.ServiceCompat
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -189,10 +190,25 @@ class GatewayService : Service() {
         env["HOST"] = config.host
         env["PORT"] = config.portOrDefault().toString()
         env["LOG_FILE"] = log.absolutePath
+        // The APK bundles cloudflared as `libcloudflared.so` beside the
+        // gateway binary in the same nativeLibraryDir. The gateway looks for
+        // it in NATIVE_LIB_DIR first, then in a scan of /data/app — but that
+        // scan is a fallback for a caller that does not know its own layout,
+        // and it costs a directory walk on every tunnel enable. Passing the
+        // directory the app already knows is both faster and exact: without
+        // it, a gateway whose scan failed would download its own copy from
+        // GitHub on a device whose Go resolver cannot reach a nameserver.
+        env["NATIVE_LIB_DIR"] = applicationInfo.nativeLibraryDir
+        // The gateway's Go runtime has no /etc/resolv.conf on Android, so
+        // without an explicit nameserver it dials [::1]:53 and every outbound
+        // call — provider request, catalog sync, tunnel enable — fails as a
+        // connection refusal. The framework knows the real servers; the
+        // gateway cannot ask. An empty value leaves the stdlib default in
+        // place rather than pointing it at something wrong.
+        activeDnsServers(this).takeIf { it.isNotEmpty() }?.let { env["DNS_SERVERS"] = it }
         // The vault warning at boot is noise on a phone; the master key is
         // either configured or the credentials are stored in the private DB.
         env["ROUTER_MASTER_KEY"] = ""
-        env["GODEBUG"] = "netdns=go"
 
         try {
             val started = builder.start()
@@ -238,19 +254,31 @@ class GatewayService : Service() {
             return
         }
 
-        // The portable stop path first: the endpoint lets the Go server drain
-        // its listener and its streams, which is what the CLI relies on for the
-        // same reason. destroy() would send SIGKILL and cut a SQLite write
-        // mid-transaction.
-        // The same resolution the start path uses. Reading a different directory
-        // here would make the stop request carry a token derived from a machine
-        // id the running process never had, and every stop would fail auth.
-        val dataDir = dataDirStore.effectiveDir(this)
-        val acknowledged = GatewayStop.request(
-            dataDir,
-            config.host,
-            config.portOrDefault(),
-        )
+        // The shutdown request is an HTTP call, and a service's onDestroy and
+        // its action handler both run on the main thread, where Android throws
+        // NetworkOnMainThreadException instead of letting the call through.
+        // The exception was caught and logged as a failed stop, so every stop
+        // fell back to destroy() and cut a SQLite write mid-transaction —
+        // exactly what the portable path exists to avoid. Do the network work
+        // on a worker and wait here, so callers keep their synchronous
+        // ordering without a network call on the main thread.
+        // The same data-dir resolution the start path uses: a different
+        // directory would carry a token derived from a machine id the running
+        // process never had, and every stop would fail auth.
+        val acknowledged = try {
+            CompletableFuture
+                .supplyAsync {
+                    GatewayStop.request(
+                        dataDirStore.effectiveDir(this),
+                        config.host,
+                        config.portOrDefault(),
+                    )
+                }
+                .get(8, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            AppLog.w("GatewayService", "stop request did not complete", e)
+            false
+        }
 
         try {
             // Bounded wait. A stream stuck mid-drain must not hold the app open.

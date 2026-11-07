@@ -59,11 +59,12 @@
             android:exported="false"
             android:label="@string/log_title"
             android:parentActivityName=".SettingsActivity" />
-        <activity
-            android:name=".TunnelsActivity"
-            android:exported="false"
-            android:label="@string/tunnels_title"
-            android:parentActivityName=".SettingsActivity" />
+        <!--
+          Token Saver: its own screen, reached from the drawer. The parent is
+          Settings because that is where these rows used to live, and an up
+          gesture from here should return to the screen the operator came from
+          rather than to the drawer's own ordering.
+        -->
         <activity
             android:name=".AboutActivity"
             android:exported="false"

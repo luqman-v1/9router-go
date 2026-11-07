@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"9router/proxy/internal/config"
 	"9router/proxy/internal/daemon"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/shutdown"
@@ -418,6 +419,86 @@ func matchReleaseAsset(assets []releaseAsset, targetOS, targetArch string) strin
 // the swap at a temp file instead of the live test binary.
 var selfExecutable = os.Executable
 
+// selfUpdateTarget is where PerformSelfUpdate writes the new image. It is a
+// seam for the same reason selfExecutable is, and it carries a real difference
+// on one platform: see resolveSelfUpdateTarget.
+var selfUpdateTarget = resolveSelfUpdateTarget
+
+// resolveSelfUpdateTarget decides which file an update replaces.
+//
+// On a desktop install it is the running binary, which is what selfExecutable
+// returns and what the swap below is written against. On Android it is not:
+// an app's own file lives under /data/app/... and is mounted read-only by the
+// system, so renaming over it fails with EROFS/EACCES no matter what the
+// process is entitled to do. There is nothing an update can do to the copy the
+// installer placed there.
+//
+// What it updates instead is the copy in the data dir, at
+// <DATA_DIR>/bin/<name>. That file is written by the app on first run (it
+// copies the bundled native library there), it is on a writable filesystem, and
+// it is the binary the app prefers to start when it exists. So an update
+// written here is not a swap of the running process — it is the next start.
+// The running process is left alone until the app restarts it, which is the
+// only honest outcome available: Android gives no way to replace the code a
+// process is executing.
+//
+// Returns the empty string when there is no writable target to update, which
+// makes the caller report "nothing to update" rather than attempt a swap that
+// cannot succeed.
+func resolveSelfUpdateTarget() string {
+	if runtime.GOOS != "android" {
+		return ""
+	}
+	execPath, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	name := filepath.Base(execPath)
+	dir := filepath.Join(config.ResolveDataDir(), "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Error("updater", "create bin dir for update failed", "dir", dir, "error", err)
+		return ""
+	}
+	target := filepath.Join(dir, name)
+	if _, err := os.Stat(target); err != nil {
+		// The data-dir copy does not exist yet, which means the app has not
+		// staged one. Staging it now is the same work the app does at start,
+		// and doing it here is what makes the very first update possible.
+		if err := stageFromBundled(execPath, target); err != nil {
+			log.Error("updater", "stage bundled binary for update failed", "target", target, "error", err)
+			return ""
+		}
+	}
+	return target
+}
+
+// stageFromBundled copies the installer-extracted binary into the data dir so
+// it can be replaced later. A rename would be the cheaper move, but the source
+// is on a read-only mount and the destination is not, so it has to be a copy.
+func stageFromBundled(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".stage-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := io.Copy(tmp, in); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
 // PerformSelfUpdate downloads, decompresses (tar.gz/zip if needed), verifies, and safely replaces the active binary.
 // The downloaded asset (after archive extraction) is verified against expectedSHA256 before the binary is written
 // to disk, and a mismatch aborts the update and keeps the running binary intact.
@@ -452,6 +533,15 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 	execPath, err = filepath.EvalSymlinks(execPath)
 	if err != nil {
 		return fmt.Errorf("resolve symlink path: %w", err)
+	}
+	// On Android the running binary is the installer's copy on a read-only
+	// mount, so the swap below cannot touch it. resolveSelfUpdateTarget returns
+	// the writable data-dir copy in that case, which is what the app starts
+	// from on the next run. An empty return means there is no writable target,
+	// which is reported rather than attempted: a swap against a read-only path
+	// fails at the first rename, after the download has already been paid for.
+	if target := selfUpdateTarget(); target != "" {
+		execPath = target
 	}
 
 	log.Info("updater", "downloading update asset", "url", downloadURL, "target", execPath)
@@ -817,6 +907,12 @@ func RestartSelf() {
 	if err != nil {
 		log.Error("updater", "restart self failed", "error", err)
 		return
+	}
+	// On Android the update landed in the data dir, not over the running
+	// binary, so restarting from os.Executable() would start the old image
+	// again and the update would never take effect. See resolveSelfUpdateTarget.
+	if target := selfUpdateTarget(); target != "" {
+		execPath = target
 	}
 
 	spawn := func() {

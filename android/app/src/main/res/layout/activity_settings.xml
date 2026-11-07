@@ -41,6 +41,7 @@
             android:fitsSystemWindows="true">
 
             <LinearLayout
+                android:id="@+id/settings_container"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
@@ -270,6 +271,46 @@
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?android:attr/textColorSecondary" />
 
+                <!--
+                    Network access. Loopback is the default and the one that
+                    needs nothing else: the gateway answers only on this
+                    device, and the WebView can reach it. Binding every
+                    interface is what lets another device on the same Wi-Fi
+                    reach the dashboard, and it is offered rather than assumed
+                    because it makes the gateway reachable from outside the
+                    phone.
+                -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="28dp"
+                    android:text="@string/section_network"
+                    android:textAppearance="?attr/textAppearanceTitleSmall"
+                    android:textColor="?android:attr/textColorPrimary" />
+                <RadioGroup
+                    android:id="@+id/bind_host_group"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical">
+                    <RadioButton
+                        android:id="@+id/bind_host_loopback"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/bind_host_loopback" />
+                    <RadioButton
+                        android:id="@+id/bind_host_all"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/bind_host_all" />
+                </RadioGroup>
+                <TextView
+                    android:id="@+id/bind_host_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?android:attr/textColorSecondary" />
                 <!-- Updates. -->
                 <TextView
                     android:layout_width="wrap_content"
@@ -306,6 +347,27 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="@string/action_check_update" />
+                <!--
+                    Updates the gateway binary on its own, without installing a
+                    new APK. The button sits below the APK one because the two
+                    are ordered by what they disturb: a new APK restarts the
+                    gateway and re-creates the WebView, while this replaces one
+                    file and takes effect on the next gateway start.
+                -->
+                <Button
+                    android:id="@+id/button_update_gateway"
+                    style="?attr/borderlessButtonStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/action_update_gateway" />
+                <TextView
+                    android:id="@+id/gateway_binary_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?android:attr/textColorSecondary" />
                 <!-- Appearance. -->
                 <TextView
                     android:layout_width="wrap_content"

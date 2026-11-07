@@ -49,7 +49,6 @@ class NavDrawerTest {
         val expected = listOf(
             activity.getString(R.string.nav_home),
             activity.getString(R.string.nav_logs),
-            activity.getString(R.string.nav_tunnels),
             activity.getString(R.string.nav_settings),
             activity.getString(R.string.nav_about),
             activity.getString(R.string.nav_dashboard),

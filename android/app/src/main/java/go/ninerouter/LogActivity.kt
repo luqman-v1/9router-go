@@ -100,14 +100,6 @@ class LogActivity : AppCompatActivity() {
         }.attach()
     }
 
-    override fun onResume() {
-        super.onResume()
-        // The drawer header names the gateway this screen is reading, and that
-        // gateway can be stopped from the notification or from another screen,
-        // so the header is repainted on every resume.
-        drawer.refreshStatus()
-    }
-
     /**
      * The app bar's menu. Every action reads [activeTab] first, so the verb
      * applies to the log the operator is looking at.

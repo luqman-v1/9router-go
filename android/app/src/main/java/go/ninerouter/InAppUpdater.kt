@@ -198,7 +198,7 @@ class InAppUpdater(private val context: Context) {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun fetchReleases(): List<Release> {
+    internal fun fetchReleases(): List<Release> {
         val request = Request.Builder()
             .url("https://api.github.com/repos/$REPO/releases?per_page=20")
             .header("Accept", "application/vnd.github+json")
@@ -276,10 +276,27 @@ internal data class Release(
     val tagName: String,
     val body: String?,
     val androidAsset: Asset?,
+    /** Every asset in the release, so a caller can find one by its own rule. */
+    val assets: List<Asset> = emptyList(),
     /** The raw text of the release's `SHA256SUMS.txt`, when it has one. */
-    val checksumsBody: String?,
+    val checksumsBody: String? = null,
 ) {
     data class Asset(val name: String, val url: String, val size: Long)
+    /**
+     * The Android gateway binary in this release, when it has one.
+     *
+     * Named `9router-go-android-arm64` by `make cross`, and matched on the stem
+     * rather than the whole name so a rename that keeps the platform in the
+     * name still resolves. The APK is excluded because the two share a prefix
+     * and are different things: one is the whole app, the other is the one
+     * binary the app runs.
+     */
+    val androidGatewayAsset: Asset? by lazy {
+        assets.firstOrNull { asset ->
+            val n = asset.name.lowercase()
+            n.startsWith("9router-go-android") && n.endsWith("arm64") && !n.endsWith(".apk")
+        }
+    }
 
     /**
      * The digest published for this asset, if the release carries one.
@@ -333,7 +350,7 @@ internal fun parseReleases(json: String): List<Release> {
         val android = assets.firstOrNull {
             it.name.contains("android", ignoreCase = true) && it.name.endsWith(".apk")
         }
-        Release(tag, body, android, checksumsBody = null)
+        Release(tag, body, android, assets = assets)
     }
 }
 

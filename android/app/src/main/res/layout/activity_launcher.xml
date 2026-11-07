@@ -134,19 +134,58 @@
                         android:orientation="vertical" />
                 </LinearLayout>
                 <!--
-                  Where the gateway answers. Shown, not hidden behind a tap,
-                  because the port and host are the first thing an operator
-                  needs when the dashboard will not load from another device
-                  on the same network.
+                  Every address the gateway answers on, one row each, and it
+                  comes before the connectors below because "where do I open
+                  the dashboard" is the question this screen answers first.
+                  The answer is one address on this device, a second on the
+                  LAN, and a third or fourth once a connector is up; a single
+                  line could only show one of them, so the operator read an
+                  address that worked from this phone and then found the same
+                  address refused from another device.
+                  Rows are added at runtime by LauncherActivity.renderAddresses():
+                  a row that is not there is a row whose address does not exist
+                  yet, and a dash would read as a zero.
                 -->
-                <TextView
-                    android:id="@+id/address_hint"
+                <LinearLayout
+                    android:id="@+id/address_card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="@string/launcher_address_hint"
-                    android:textAppearance="?attr/textAppearanceBodySmall"
-                    android:textColor="?android:attr/textColorSecondary" />
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/address_heading"
+                        android:textAppearance="?attr/textAppearanceTitleSmall"
+                        android:textColor="?android:attr/textColorPrimary" />
+                    <LinearLayout
+                        android:id="@+id/address_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
+                </LinearLayout>
+                <!--
+                  How the gateway gets published. The whole tunnel surface
+                  lives here rather than behind its own drawer row: the
+                  operator arrives on Home to find the gateway's address, and
+                  publishing it is the same job - a separate screen would have
+                  meant reading an address above and walking to another screen
+                  to change it.
+                  It follows the address card rather than leading it, because
+                  an operator who can already reach the gateway from this
+                  device and from the LAN has a different question left than
+                  one who cannot: not "what is the address" but "how do I make
+                  it public".
+                  A quick tunnel is started on open when nothing is running yet
+                  (LauncherActivity.maybeStartQuick), so a gateway that has
+                  never been tunnelled is reachable without a second tap.
+                -->
+                <include
+                    android:id="@+id/reachability"
+                    layout="@layout/view_reachability" />
                 <!-- Primary action: the dashboard. Filled, because it is the
                      reason the app exists. -->
                 <Button

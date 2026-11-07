@@ -68,7 +68,6 @@ class AboutActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        drawer.refreshStatus()
         // Reread on resume: the tunnel URL arrives asynchronously, so the row
         // is often still empty on the pass that runs while the screen opens.
         showAccess()

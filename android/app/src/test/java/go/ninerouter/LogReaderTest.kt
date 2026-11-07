@@ -24,8 +24,7 @@ class LogReaderTest {
     fun `a missing log reads as empty rather than failing`() {
         // A gateway that has never started has no log. That is a state the screen
         // renders, not an error to report.
-        assertTrue(LogReader.tail(dir("missing")).isEmpty())
-        assertFalse(LogReader.hasLog(dir("missing")))
+        assertTrue(LogReader.tail(LogReader.logFile(dir("missing"))).isEmpty())
     }
 
     @Test
@@ -33,8 +32,7 @@ class LogReaderTest {
         val files = dir("empty")
         LogReader.logFile(files).writeText("")
 
-        assertTrue(LogReader.tail(files).isEmpty())
-        assertFalse("an empty file is not a log to show", LogReader.hasLog(files))
+        assertTrue(LogReader.tail(LogReader.logFile(files)).isEmpty())
     }
 
     @Test
@@ -45,7 +43,7 @@ class LogReaderTest {
                 "2026/11/02 18:00:14 [autoping] scheduler started\n",
         )
 
-        val lines = LogReader.tail(files)
+        val lines = LogReader.tail(LogReader.logFile(files))
 
         assertEquals(2, lines.size)
         assertTrue(lines[0].endsWith("rtk=true"))
@@ -63,7 +61,7 @@ class LogReaderTest {
         sb.append("2026/11/02 19:00:00 ERR the last line an operator needs\n")
         LogReader.logFile(files).writeText(sb.toString())
 
-        val lines = LogReader.tail(files)
+        val lines = LogReader.tail(LogReader.logFile(files))
 
         assertTrue("a capped read must not return the whole file", lines.size < 20001)
         // The point of a tail: the newest line is what the operator wants.
@@ -83,7 +81,7 @@ class LogReaderTest {
         val long = "x".repeat(LogReader.TAIL_BYTES + 1000)
         file.writeText("short header line\n$long\nafter the cut\n")
 
-        val lines = LogReader.tail(files)
+        val lines = LogReader.tail(LogReader.logFile(files))
 
         assertTrue("the complete lines after the cut must survive", lines.any { it == "after the cut" })
         assertFalse(
@@ -100,7 +98,7 @@ class LogReaderTest {
                 "2026/11/02 18:00:13 [config] token savers — rtk=true\n",
         )
 
-        val formatted = LogReader.formatted(files)
+        val formatted = LogReader.formatted(LogReader.logFile(files))
 
         assertEquals("WRN", formatted[0].level)
         assertTrue(formatted[0].message.contains("no master key"))
@@ -115,7 +113,7 @@ class LogReaderTest {
         // the tag as the level.
         LogReader.logFile(files).writeText("2026/11/02 18:00:13 [config] token savers\n")
 
-        val formatted = LogReader.formatted(files)
+        val formatted = LogReader.formatted(LogReader.logFile(files))
 
         assertEquals("a [config] line has no level field", "", formatted[0].level)
         assertTrue(formatted[0].message.contains("[config]"))

@@ -33,6 +33,11 @@ object GatewayBinary {
      *   only turn that into a blank WebView with no explanation.
      */
     fun resolve(context: Context): File {
+        val staged = File(File(context.filesDir, "bin"), LIB_NAME)
+        if (staged.isFile && staged.canExecute()) {
+            AppLog.i(TAG, "gateway library: ${staged.absolutePath} (updated copy, ${staged.length()} bytes)")
+            return staged
+        }
         val dir = context.applicationInfo.nativeLibraryDir
         val file = File(dir, LIB_NAME)
 

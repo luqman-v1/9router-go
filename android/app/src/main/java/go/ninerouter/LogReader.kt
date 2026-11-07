@@ -27,11 +27,6 @@ object LogReader {
     /** The file the app itself appends to. */
     fun appLogFile(filesDir: File): File = File(filesDir, "app.log")
 
-    /** True when there is anything to show. */
-    fun hasLog(filesDir: File): Boolean {
-        val file = logFile(filesDir)
-        return file.isFile && file.length() > 0L
-    }
 
     /**
      * The last [TAIL_BYTES] of the log, as lines.

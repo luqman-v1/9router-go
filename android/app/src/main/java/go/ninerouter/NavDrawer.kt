@@ -1,7 +1,6 @@
 package go.ninerouter.app
 
 import android.content.Intent
-import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.navigation.NavigationView
@@ -17,12 +16,13 @@ import com.google.android.material.navigation.NavigationView
  * hierarchy again. Attaching a drawer to an existing activity is three lines
  * and keeps each screen's lifecycle its own.
  *
- * The drawer's state is deliberately global rather than per-screen:
- * [GatewayService.isRunning] is the same flag every screen reads, and a
- * header that reports a different gateway per screen would be a lie. It is
- * refreshed on every resume because the operator can stop the gateway from
- * the notification or from another screen, and the drawer is the one surface
- * that is visible across all of them.
+ * The drawer's state is deliberately global rather than per-screen, and it is
+ * deliberately narrow: which screen is selected, and which build of the app
+ * and gateway is running. The gateway's own status is not here - it lives on
+ * Home, which is one tap away and already draws the status card with the
+ * endpoint and the system state. A header that repeated it read the same
+ * value from a second place on every screen, so it was removed rather than
+ * kept in sync.
  *
  * @param host the activity that owns the drawer
  * @param drawer the [androidx.drawerlayout.widget.DrawerLayout] in the host's layout
@@ -45,7 +45,7 @@ class NavDrawer(
      * Where a drawer item goes.
      *
      * A sealed class rather than an enum so a future destination that carries
-     * data has a place to put it; the six today are all plain screens.
+     * data has a place to put it; the five today are all plain screens.
      */
     sealed class Destination {
         /** The launcher's own screen: environment, status, run/stop. */
@@ -56,7 +56,6 @@ class NavDrawer(
 
         data object Settings : Destination()
         data object Logs : Destination()
-        data object Tunnels : Destination()
         /** About, which carries the published wiki as a row of its own. */
         data object About : Destination()
     }
@@ -75,14 +74,17 @@ class NavDrawer(
             Destination.Dashboard -> R.string.nav_dashboard
             Destination.Settings -> R.string.nav_settings
             Destination.Logs -> R.string.nav_logs
-            Destination.Tunnels -> R.string.nav_tunnels
             Destination.About -> R.string.nav_about
         }
 
-    private val statusDot: View = navigation.getHeaderView(0).findViewById(R.id.status_dot)
-    private val statusText: TextView = navigation.getHeaderView(0).findViewById(R.id.status_text)
-    private val statusEndpoint: TextView =
-        navigation.getHeaderView(0).findViewById(R.id.status_endpoint)
+    /**
+     * The build the operator is looking at, read once per refresh rather than
+     * once per activity: the drawer is rebuilt on every attach, and a value
+     * that never changed would be a string resource wearing a TextView's
+     * clothes. `BuildConfig.GATEWAY_VERSION` carries the `-exp` marker the
+     * update channel filters on, so quoting it here means a report can be
+     * matched to a binary without asking which one.
+     */
     private val brandVersion: TextView =
         navigation.getHeaderView(0).findViewById(R.id.brand_version)
 
@@ -136,92 +138,23 @@ class NavDrawer(
             drawer.close()
             true
         }
-        refreshStatus()
+        refreshVersion()
     }
-
     /**
-     * Repaints the header from the live gateway flag, then corrects it against
-     * the gateway itself.
+     * Repaints the build the operator is looking at.
      *
-     * The flag alone is not the answer. It lives in this process, so a gateway
-     * started by a previous install of the app - or by a restart that outlived
-     * the service that launched it - is still serving while the flag says
-     * stopped, and the drawer then reports a dead gateway next to a dashboard
-     * that loads. The flag is drawn first because it costs nothing, and the
-     * probe runs after on a background thread with a short budget: one
-     * connection attempt to the public health endpoint, which is what tells
-     * the difference between "not up yet" and "not ours".
+     * The only per-attach work the header has left. The gateway's status is
+     * not drawn here: Home's status card is where it lives, and the drawer no
+     * longer probes the gateway to correct a value it does not show. A header
+     * that reported it from a second place could only ever disagree with the
+     * card, which is the failure the probe was added to fix.
      */
-    fun refreshStatus() {
-        val alive = GatewayService.isRunning.get()
-        statusText.setText(if (alive) R.string.gateway_running else R.string.gateway_stopped)
-        statusDot.setBackgroundResource(
-            if (alive) R.drawable.status_dot_running else R.drawable.status_dot_stopped,
-        )
-        val config = GatewayConfig(host)
-        statusEndpoint.text = host.getString(
-            R.string.nav_endpoint,
-            config.host,
-            config.portOrDefault(),
-        )
-        // The build the operator is looking at, read once per refresh rather
-        // than once per activity: the drawer is rebuilt on every attach, and a
-        // value that never changed would be a string resource wearing a
-        // TextView's clothes. `BuildConfig.GATEWAY_VERSION` carries the `-exp`
-        // marker the update channel filters on, so quoting it here means a
-        // report can be matched to a binary without asking which one.
+    fun refreshVersion() {
         brandVersion.text = host.getString(
             R.string.nav_brand_version,
             BuildConfig.VERSION_NAME,
             BuildConfig.GATEWAY_VERSION,
         )
-        probeAlive(alive)
-    }
-    /**
-     * Asks the gateway whether it is up, and repaints the status when the flag
-     * and the gateway disagree.
-     *
-     * The disagreement only ever goes one way in practice: a gateway the flag
-     * does not know about. So the probe is skipped when the flag already says
-     * running - there is nothing to correct - and it runs on a daemon thread
-     * because a 500 ms connect timeout on a cold port is 500 ms the operator
-     * would otherwise spend waiting for the drawer to finish drawing. The
-     * endpoint is `/health` rather than `/api/version`: it is the one route
-     * that answers before the router is ready to serve anything else, which is
-     * the same reason MainActivity polls it.
-     */
-    private fun probeAlive(flagAlive: Boolean) {
-        if (flagAlive) return
-        Thread {
-            val up = try {
-                val config = GatewayConfig(host)
-                val url = java.net.URL(
-                    "http://${config.host}:${config.portOrDefault()}/health",
-                )
-                (url.openConnection() as java.net.HttpURLConnection).run {
-                    connectTimeout = 500
-                    readTimeout = 500
-                    requestMethod = "GET"
-                    responseCode == 200
-                }
-            } catch (_: Exception) {
-                false
-            }
-            if (up != flagAlive) {
-                host.runOnUiThread {
-                    statusText.setText(
-                        if (up) R.string.gateway_running else R.string.gateway_stopped,
-                    )
-                    statusDot.setBackgroundResource(
-                        if (up) R.drawable.status_dot_running else R.drawable.status_dot_stopped,
-                    )
-                }
-            }
-        }.apply {
-            name = "nav-status-probe"
-            isDaemon = true
-            start()
-        }
     }
 
     /**
@@ -238,7 +171,6 @@ class NavDrawer(
             Destination.Dashboard -> start(MainActivity::class.java)
             Destination.Settings -> start(SettingsActivity::class.java)
             Destination.Logs -> start(LogActivity::class.java)
-            Destination.Tunnels -> start(TunnelsActivity::class.java)
             Destination.About -> start(AboutActivity::class.java)
         }
     }
@@ -254,7 +186,6 @@ class NavDrawer(
             Destination.Dashboard -> R.id.nav_dashboard
             Destination.Settings -> R.id.nav_settings
             Destination.Logs -> R.id.nav_logs
-            Destination.Tunnels -> R.id.nav_tunnels
             Destination.About -> R.id.nav_about
         }
     /**
@@ -263,7 +194,7 @@ class NavDrawer(
      * Explicit rather than positional: `MenuItem.getOrder` is the item's
      * position in the menu, and the two agree only for as long as nobody
      * reorders it. A mapping that silently follows a reorder is the kind of bug
-     * that surfaces as "Tunnels opened About" with nothing in the code to
+     * that surfaces as "Logs opened About" with nothing in the code to
      * explain it.
      */
     private fun destinationFor(itemId: Int): Destination? = when (itemId) {
@@ -271,10 +202,9 @@ class NavDrawer(
         R.id.nav_dashboard -> Destination.Dashboard
         R.id.nav_settings -> Destination.Settings
         R.id.nav_logs -> Destination.Logs
-        R.id.nav_tunnels -> Destination.Tunnels
         R.id.nav_about -> Destination.About
         // Nothing else is in the menu: the drawer holds the app's own rows and
-        // the one dashboard row, all six addressed above. An id that resolves
+        // the one dashboard row, all five addressed above. An id that resolves
         // to nothing is not a destination, and `null` is how the caller is told.
         else -> null
     }

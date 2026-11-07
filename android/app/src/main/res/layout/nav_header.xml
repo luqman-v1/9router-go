@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-  The drawer's header: which app this is, which build of it, and whether the
-  gateway is actually up. It deliberately does not repeat the screen name -
-  the app bar already says that, on the other side of the same drawer, and two
-  copies of those words in one view is a second thing to keep in sync for no
-  gain.
-  `status_dot` and `status_text` are the same ids the launcher and settings
-  screens use, and they are wired by `NavDrawer.attach`, which every host
-  activity calls with the same two ids. Reusing the ids is what makes one
-  helper able to serve every screen: the helper finds the views by id, not
-  by owner. `brand_version` is filled the same way, from `BuildConfig` and
-  the running gateway's own version read.
-  The dot is a shape plus a label, never colour alone - see
-  status_dot_running.xml.
+  The drawer's header: which app this is and which build of it. It
+  deliberately does not repeat the screen name - the app bar already says
+  that, on the other side of the same drawer, and two copies of those words
+  in one view is a second thing to keep in sync for no gain.
+  It does not carry the gateway's status either. Home is where that lives:
+  the launcher draws a status card with a dot, the endpoint and the system
+  state, and the drawer is reachable from Home in one tap. A header that
+  repeated it read the same value from a second place on every screen, and
+  the endpoint row was the address the operator is already looking at
+  behind the drawer.
+  `brand_version` is filled by `NavDrawer.attach` from `BuildConfig` and the
+  running gateway's own version read. A static string here would be a second
+  source of truth that goes stale the moment either side ships.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -65,60 +65,21 @@
                 android:textColor="?android:attr/textColorSecondary" />
         </LinearLayout>
     </LinearLayout>
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="14dp"
-        android:background="?attr/colorOutline" />
     <!--
-      No screen heading here on purpose. The app bar already names the screen
-      the operator is on, on the other side of the same drawer, and a second
-      copy of those words in the header said the same thing twice - once at
-      headline size, once at title size, four centimetres apart. The header now
-      carries only what the app bar cannot: which app and which build it is
-      (above), and whether the gateway is actually up (below). The row that is
-      tinted in the menu below is the screen indicator, and the app bar title
-      stays readable while the drawer is closed.
+      No screen heading here on purpose, and no gateway status either. The app
+      bar already names the screen the operator is on, on the other side of the
+      same drawer; the status card on Home already says whether the gateway is
+      up and on what address. Two copies of either in one view is a second
+      thing to keep in sync for no gain - the tinted row in the menu below is
+      the screen indicator, and the app bar title stays readable while the
+      drawer is closed.
     -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-        <View
-            android:id="@+id/status_dot"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
-            android:background="@drawable/status_dot_stopped" />
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-            <TextView
-                android:id="@+id/status_text"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/gateway_stopped"
-                android:textAppearance="?attr/textAppearanceTitleSmall" />
-            <TextView
-                android:id="@+id/status_endpoint"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textAppearance="?attr/textAppearanceBodySmall" />
-        </LinearLayout>
-    </LinearLayout>
     <!--
       The header's lower edge. Without it the first menu row sits flush against
-      the status text, and the drawer reads as one undivided block; with it, the
-      header is a labelled area and the rows are a list. A 1dp view tinted from
-      the theme is used rather than a drawable so the line follows day/night.
+      the version text, and the drawer reads as one undivided block; with it,
+      the header is a labelled area and the rows are a list. A 1dp view tinted
+      from the theme is used rather than a drawable so the line follows
+      day/night.
     -->
     <View
         android:layout_width="match_parent"
