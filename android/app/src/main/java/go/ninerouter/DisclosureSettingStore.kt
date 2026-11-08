@@ -1,8 +1,23 @@
 package go.ninerouter.app
-
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
+/**
+ * The two operations the Settings screen's disclosure row needs from the
+ * gateway's settings row.
+ *
+ * Narrow on purpose: the Display preference is one boolean among dozens of
+ * dashboard settings, and the decision this screen owns is *which* value wins
+ * (see [DashboardDisplayPrefs.migrateLocal]). Depending on the whole settings
+ * store would make that decision untestable without a live gateway; depending
+ * on two suspend functions makes it a decision about a value.
+ */
+interface DisclosureSettingStore {
+    /** The stored settings, or `null` when the gateway could not be reached. */
+    suspend fun load(): DashboardSettings?
+    /** Applies [changes] on top of the stored row. */
+    suspend fun save(changes: Map<String, Any?>): Result<DashboardSettings>
+}
 
 /**
  * Reads and writes the dashboard's settings from the native Settings screen.
@@ -18,9 +33,14 @@ import org.json.JSONObject
  * Everything goes over [ApiClient], which carries the CLI token the same way
  * the dashboard's own requests do. There is no second auth path and no second
  * wire shape: one endpoint, `api/settings`, for both directions.
+ *
+ * The two operations this needs are on [DisclosureSettingStore] rather than on
+ * this class directly, because the one setting the Settings screen owns — the
+ * dashboard's Display preference — has a load path that decides which value
+ * wins, and that decision has to be testable without a gateway. The
+ * read-modify-write is what keeps the rest of the dashboard's settings safe.
  */
-class DashboardSettingsStore(private val api: ApiClient) {
-
+class DashboardSettingsStore(private val api: ApiClient) : DisclosureSettingStore {
     /**
      * Loads the stored settings.
      *
@@ -28,7 +48,7 @@ class DashboardSettingsStore(private val api: ApiClient) {
      * not be reached or refused — the caller shows the error rather than an
      * empty form, because an empty form saved back would wipe settings.
      */
-    suspend fun load(): DashboardSettings? = withContext(Dispatchers.IO) {
+    override suspend fun load(): DashboardSettings? = withContext(Dispatchers.IO) {
         when (val result = api.get(DashboardSettings.PATH)) {
             is ApiClient.Result.Ok -> DashboardSettings.parse(result.body)
             is ApiClient.Result.Refused -> {
@@ -48,7 +68,6 @@ class DashboardSettingsStore(private val api: ApiClient) {
             }
         }
     }
-
     /**
      * Applies [changes] on top of what the dashboard currently stores.
      *
@@ -63,7 +82,7 @@ class DashboardSettingsStore(private val api: ApiClient) {
      * GET response, so they can only travel this direction. A `null` value is
      * dropped rather than sent as an explicit null.
      */
-    suspend fun save(changes: Map<String, Any?>): Result<DashboardSettings> =
+    override suspend fun save(changes: Map<String, Any?>): Result<DashboardSettings> =
         withContext(Dispatchers.IO) {
             // Protected keys are refused by the server with 400. Catching them
             // here saves the round trip and gives the operator a message that
@@ -100,7 +119,6 @@ class DashboardSettingsStore(private val api: ApiClient) {
                 }
             }
         }
-
     /**
      * Changes the dashboard password.
      *
@@ -126,7 +144,6 @@ class DashboardSettingsStore(private val api: ApiClient) {
                     Result.failure(IllegalStateException(result.reason))
             }
         }
-
     private companion object {
         const val TAG = "SettingsStore"
     }

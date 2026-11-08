@@ -16,11 +16,16 @@ import org.json.JSONObject
  * itself, which meant the dashboard could show a running tunnel while the app
  * showed a disabled one, and neither was wrong about its own world.
  *
- * Three modes, one route. `POST /api/tunnel/enable` takes an empty body for a
- * quick tunnel, a `token` for a named one, and a `cfApiToken` for
+ * Three Cloudflare modes, one route. `POST /api/tunnel/enable` takes an empty
+ * body for a quick tunnel, a `token` for a named one, and a `cfApiToken` for
  * auto-provisioning - see [enable]. The mode is inferred from which field is
  * filled, which is why the request is built field by field rather than sent as
  * a fixed shape.
+ *
+ * Tailscale is a second connector with its own routes: [tailscaleEnable] logs
+ * the gateway's node in and starts Funnel, and [tailscaleDisable] stops it
+ * without touching cloudflared. The two run at the same time, so neither
+ * request reaches the other's route.
  *
  * Every call is one of three outcomes. [Result.Ok] carries the server's own
  * text when it has any, because the gateway's reason for a refusal ("login is
@@ -83,6 +88,7 @@ class TunnelApiClient(context: Context) {
         cfApiToken: String = "",
         cfAccountId: String = "",
         cfZone: String = "",
+        workerUrl: String = "",
     ): Result = call(
         path = "api/tunnel/enable",
         body = JSONObject().apply {
@@ -92,6 +98,7 @@ class TunnelApiClient(context: Context) {
             if (cfApiToken.isNotBlank()) put("cfApiToken", cfApiToken)
             if (cfAccountId.isNotBlank()) put("cfAccountId", cfAccountId)
             if (cfZone.isNotBlank()) put("cfZone", cfZone)
+            if (workerUrl.isNotBlank()) put("tunnelWorkerUrl", workerUrl)
         },
     )
 
@@ -224,6 +231,9 @@ data class TunnelStatus(
     val workerUrl: String = "",
     val token: String = "",
     val cfApiToken: String = "",
+    /** The address this tunnel served before its latest rotation, if any. */
+    val previousUrl: String = "",
+    val rotatedAt: String = "",
     /** The gateway's Funnel is switched on and serving. */
     val tailscaleEnabled: Boolean = false,
     val tailscaleRunning: Boolean = false,
@@ -287,6 +297,8 @@ data class TunnelStatus(
                 shortId = tunnel.optString("shortId"),
                 customDomain = tunnel.optString("customDomain"),
                 workerUrl = tunnel.optString("workerUrl"),
+                previousUrl = tunnel.optString("previousUrl"),
+                rotatedAt = tunnel.optString("rotatedAt"),
                 token = tunnel.optString("token"),
                 cfApiToken = tunnel.optString("cfApiToken"),
                 tailscaleEnabled = tailscale.optBoolean("enabled"),

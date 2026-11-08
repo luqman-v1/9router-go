@@ -41,10 +41,21 @@ object GatewayNotification {
     /**
      * Builds the notification for the given state.
      *
-     * [contentIntent] opens the dashboard; [stopIntent] stops the service.
-     * Both are explicit so a stale broadcast cannot restart the gateway.
+     * [contentIntent] opens the dashboard; [stopIntent] stops the service;
+     * [copyUrlIntent] opens the copy-URL menu.
+     *
+     * Exactly three actions, which is the count SystemUI renders. A fourth is
+     * dropped silently, so the three addresses the operator copies cannot be
+     * inline buttons here - see [CopyUrlActivity] for why they are a menu
+     * instead.
      */
-    fun build(context: Context, text: String, contentIntent: PendingIntent, stopIntent: PendingIntent): Notification {
+    fun build(
+        context: Context,
+        text: String,
+        contentIntent: PendingIntent,
+        stopIntent: PendingIntent,
+        copyUrlIntent: PendingIntent = copyUrlIntent(context),
+    ): Notification {
         ensureChannel(context)
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setContentTitle(context.getString(R.string.app_name))
@@ -55,6 +66,7 @@ object GatewayNotification {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(contentIntent)
+            .addAction(0, context.getString(R.string.notif_copy_url), copyUrlIntent)
             .addAction(0, context.getString(R.string.stop), stopIntent)
             .build()
     }
@@ -68,7 +80,7 @@ object GatewayNotification {
         }
 
     fun contentIntent(context: Context): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = Intent(context, AppHostActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         return PendingIntent.getActivity(
@@ -86,6 +98,25 @@ object GatewayNotification {
         return PendingIntent.getService(
             context,
             1,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+    /**
+     * Opens the copy-URL menu.
+     *
+     * A distinct request code from [stopIntent]'s, because two
+     * `PendingIntent`s that differ only in their extras are the *same*
+     * intent as far as the system is concerned: the equality is on the
+     * component, action and request code, so reusing one code would leave
+     * the second call returning the first intent and the "Copy URL" action
+     * stopping the gateway.
+     */
+    fun copyUrlIntent(context: Context): PendingIntent {
+        val intent = CopyUrlActivity.intent(context)
+        return PendingIntent.getActivity(
+            context,
+            2,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

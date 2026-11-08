@@ -1,13 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!--
+<?xml version="1.0" encoding="utf-8"?><!--
   The dark theme, reached when the operator pins Dark or the system is on the
-  dark side.
-
-  These are the values that were `AppTheme`'s only definition before the light
-  split: dark by default, matching the dashboard the operator spends most of
-  their time in, with the same terracotta accent the web dashboard uses
-  (#E56A4A) so the two surfaces do not look like different products.
-
+  dark side. This is the side the design system targets: the Terracotta
+  Operator palette in docs/stitch_document_analysis_engine/terracotta_operator/
+  DESIGN.md is a dark-first console aesthetic - deep neutral canvas, tonal
+  surface layering, no drop shadows - and the reference screens in that folder
+  are all dark.
   Every attribute referenced from a layout has to be defined here, and not only
   the ones that happen to exist on the Material parent theme. A layout that
   references an attribute the theme does not carry fails at inflate time with
@@ -16,44 +13,123 @@
   attribute, which makes it look like a view bug.
 -->
 <resources>
+    <!--
+      The splash screen, dark side. Deliberately the same terracotta as the
+      light side rather than the dark theme's own background: the splash
+      screen draws the app icon, and the icon is one flat colour that does not
+      follow the theme. A dark splash with an orange icon would make the
+      launcher icon and the splash disagree.
+    -->
+    <style name="Theme.App.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#FF862A</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/AppTheme</item>
+    </style>
     <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Terracotta Operator dark palette. The design system's own dark
+             values: surface #121415 for the canvas, #1e2022 /
+             #282a2c / #333537 for the three raised layers, on-surface
+             #e2e2e5 and on-surface-variant #dec0b8 for text. -->
         <item name="colorPrimary">#E56A4A</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorError">#F87171</item>
-        <item name="colorErrorContainer">#3B1D1D</item>
-        <item name="colorOnErrorContainer">#FFD9D9</item>
-        <!-- Surfaces. The dashboard's own dark surfaces, so the settings screen
-             and the WebView it sits beside are the same colour. -->
-        <item name="backgroundColor">#17120F</item>
-        <item name="colorSurface">#221C19</item>
-        <item name="colorSurfaceVariant">#2E2620</item>
-        <item name="colorOnSurface">#F5EDE7</item>
-        <item name="colorOnSurfaceVariant">#A8998F</item>
-        <item name="colorOutline">#4A3F38</item>
-        <!-- Text appearances. Material's own names, with sizes that match the
-             dashboard's body scale. -->
+        <item name="colorPrimaryContainer">#A53B1F</item>
+        <item name="colorOnPrimaryContainer">#FFDBD2</item>
+        <!-- Semantic status signals from the design system's dark set. -->
+        <item name="colorSuccess">#4CAF50</item>
+        <item name="colorWarning">#FFB300</item>
+        <item name="colorError">#FFB4AB</item>
+        <item name="colorErrorContainer">#93000A</item>
+        <item name="colorOnErrorContainer">#FFDAD6</item>
+        <!-- Surfaces: three tonal layers, no drop shadows. Layer 0 canvas,
+             layer 1 cards, layer 2 nested groupings and field backgrounds. -->
+        <item name="backgroundColor">#121415</item>
+        <item name="colorSurface">#1E2022</item>
+        <item name="colorSurfaceVariant">#282A2C</item>
+        <item name="colorOnSurface">#E2E2E5</item>
+        <item name="colorOnSurfaceVariant">#DEC0B8</item>
+        <item name="colorOutline">#57423C</item>
+        <!-- Layer 1 cards and layer 2 nested groupings, per the design
+             system's dark layers: #1e2022 raised, #282a2c recessed. -->
+        <item name="surfaceCard">#1E2022</item>
+        <item name="surfaceCardSubtle">#282A2C</item>
+        <item name="outlineVariant">#1FFFFFFF</item>
+        <item name="colorTertiary">#FFB77A</item>
+        <item name="colorOnTertiary">#4C2700</item>
+        <!-- The 12% terracotta tint behind the Status Hero Card. -->
+        <item name="brandContainer">#33211C</item>
+        <item name="fontSans">@font/plus_jakarta_sans_regular</item>
+        <item name="fontSansMedium">@font/plus_jakarta_sans_medium</item>
+        <item name="fontSansSemibold">@font/plus_jakarta_sans_semibold</item>
+        <item name="fontSansBold">@font/plus_jakarta_sans_bold</item>
+        <item name="fontMono">@font/jetbrains_mono_regular</item>
         <item name="textAppearanceHeadlineSmall">@style/TextAppearance.App.HeadlineSmall</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.App.TitleMedium</item>
         <item name="textAppearanceTitleSmall">@style/TextAppearance.App.TitleSmall</item>
         <item name="textAppearanceBodyMedium">@style/TextAppearance.App.BodyMedium</item>
         <item name="textAppearanceBodySmall">@style/TextAppearance.App.BodySmall</item>
-        <item name="android:statusBarColor">#000000</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance.App.LabelMedium</item>
+        <item name="textAppearanceLabelSmall">@style/TextAppearance.App.LabelSmall</item>
+        <item name="textAppearanceMonoMedium">@style/TextAppearance.App.MonoMedium</item>
+        <item name="textAppearanceMonoSmall">@style/TextAppearance.App.MonoSmall</item>
+        <item name="android:statusBarColor">#121415</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:navigationBarColor">#121415</item>
     </style>
     <style name="TextAppearance.App.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
-        <item name="android:textColor">#F5EDE7</item>
-        <item name="android:textSize">22sp</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_semibold</item>
+        <item name="android:textColor">#E2E2E5</item>
+        <item name="android:textSize">24sp</item>
+        <item name="android:letterSpacing">-0.01</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="TextAppearance.App.TitleMedium" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_semibold</item>
+        <item name="android:textColor">#E2E2E5</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
     </style>
     <style name="TextAppearance.App.TitleSmall" parent="TextAppearance.Material3.TitleSmall">
-        <item name="android:textColor">#F5EDE7</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_semibold</item>
+        <item name="android:textColor">#E2E2E5</item>
         <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="TextAppearance.App.BodyLarge" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:textColor">#E2E2E5</item>
+        <item name="android:textSize">16sp</item>
     </style>
     <style name="TextAppearance.App.BodyMedium" parent="TextAppearance.Material3.BodyMedium">
-        <item name="android:textColor">#A8998F</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:textColor">#DEC0B8</item>
         <item name="android:textSize">14sp</item>
     </style>
     <style name="TextAppearance.App.BodySmall" parent="TextAppearance.Material3.BodySmall">
-        <item name="android:textColor">#A8998F</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:textColor">#DEC0B8</item>
         <item name="android:textSize">12sp</item>
+    </style>
+    <style name="TextAppearance.App.LabelMedium" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:textColor">#DEC0B8</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:letterSpacing">0.04</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="TextAppearance.App.LabelSmall" parent="TextAppearance.Material3.LabelSmall">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_medium</item>
+        <item name="android:textColor">#A68B84</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:letterSpacing">0.05</item>
+    </style>
+    <style name="TextAppearance.App.MonoMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:fontFamily">@font/jetbrains_mono_regular</item>
+        <item name="android:textColor">#E2E2E5</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <style name="TextAppearance.App.MonoSmall" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:fontFamily">@font/jetbrains_mono_regular</item>
+        <item name="android:textColor">#A68B84</item>
+        <item name="android:textSize">11sp</item>
     </style>
 </resources>

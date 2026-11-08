@@ -1,27 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The launcher icon's background layer.
+  The launcher icon's background layer: the rounded terracotta square from the
+  product's official app icon
+  (docs/stitch_document_analysis_engine/9router-go.svg), drawn full-bleed.
 
-  The flat near-black panel from the product's own favicon, kept as its own
-  layer because an adaptive icon composites two of them: the launcher masks the
-  pair to whatever shape the device wants, and a single combined bitmap would
-  be cropped instead of masked.
+  The artwork is already a rounded square, so a launcher that masks it to a
+  circle cuts its corners and a launcher that masks it to a squircle barely
+  touches it - which is what the shape is for.
 
-  The corner radius is drawn here rather than left to the mask so the icon
-  still reads as the product's rounded square on a launcher that uses a
-  circle: without it, the dark panel would be a circle on a circle and the
-  border ring would be lost.
+  The colour is the brand's own (#FF862A), not `brand_terracotta` (#E56A4A):
+  that token drives the dashboard's UI accents, and substituting it here would
+  make the launcher icon disagree with the app's own artwork.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#181D27"
-        android:pathData="M24,0h60a24,24 0 0 1 24,24v60a24,24 0 0 1 -24,24h-60a24,24 0 0 1 -24,-24v-60a24,24 0 0 1 24,-24z" />
-    <path
-        android:strokeColor="#2B3245"
-        android:strokeWidth="1"
-        android:pathData="M83.5,24.5a24,24 0 0 1 24,24v60a24,24 0 0 1 -24,24h-60a24,24 0 0 1 -24,-24v-60a24,24 0 0 1 24,-24h60z" />
+    android:viewportWidth="1554"
+    android:viewportHeight="1554">
+    <path android:fillColor="#FF862A" android:pathData="M1368.51,0c102.206,0 185.067,82.861 185.067,185.067l-0,1183.44c-0,102.209 -82.861,185.065 -185.067,185.065l-1183.44,-0c-102.209,-0 -185.065,-82.856 -185.065,-185.065l-0,-1183.44c-0,-102.206 82.856,-185.067 185.065,-185.067l1183.44,0Z" />
 </vector>

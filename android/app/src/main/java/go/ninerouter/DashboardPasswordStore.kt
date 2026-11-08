@@ -10,7 +10,7 @@ import android.content.SharedPreferences
  * way to present it. Signing in again from the app is the only route to a
  * session, and signing in again needs the password.
  *
- * So this stores the password the operator typed once, and [MainActivity] sends
+ * So this stores the password the operator typed once, and [DashboardFragment] sends
  * it to `POST /api/auth/login` on every dashboard open. The credential is kept
  * in the app's own SharedPreferences, which is what the operator chose when
  * asked where it should live: it is readable by anything running as this app's

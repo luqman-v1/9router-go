@@ -1,9 +1,10 @@
 package go.ninerouter.app
-
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -11,10 +12,10 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
-
+import androidx.fragment.app.Fragment
 /**
- * The whole UI: one WebView pointed at the dashboard the gateway serves.
+ * The other half of the app: one WebView pointed at the dashboard the gateway
+ * serves.
  *
  * There is no second interface to keep in sync. The dashboard is the same
  * Svelte bundle the desktop binary serves, so it inherits every feature and
@@ -29,33 +30,35 @@ import androidx.appcompat.app.AppCompatActivity
  *
  * Both surface as a load error here, so the retry button restarts the service
  * and the status line says which of the two is being retried.
+ *
+ * A fragment rather than an activity because it is one tab of the host, and a
+ * WebView that is its own activity is a WebView that reloads the gateway on
+ * every switch away and back. The host keeps it attached, so its history and
+ * scroll position survive.
  */
-class MainActivity : AppCompatActivity() {
+class DashboardFragment : Fragment() {
     private lateinit var webView: WebView
     private lateinit var progress: ProgressBar
     private lateinit var errorView: View
     private lateinit var errorText: TextView
     private lateinit var retryButton: Button
-    private lateinit var drawer: NavDrawer
-
     private val dashboardUrl: String
-        get() = GatewayConfig(this).dashboardUrl()
-
+        get() = GatewayConfig(requireContext()).dashboardUrl()
     private companion object {
-        const val TAG = "MainActivity"
+        const val TAG = "DashboardFragment"
     }
-
     @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-
-        webView = findViewById(R.id.webview)
-        progress = findViewById(R.id.progress)
-        errorView = findViewById(R.id.error_view)
-        errorText = findViewById(R.id.error_text)
-        retryButton = findViewById(R.id.retry_button)
-
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        val view = inflater.inflate(R.layout.fragment_dashboard, container, false)
+        webView = view.findViewById(R.id.webview)
+        progress = view.findViewById(R.id.progress)
+        errorView = view.findViewById(R.id.error_view)
+        errorText = view.findViewById(R.id.error_text)
+        retryButton = view.findViewById(R.id.retry_button)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -79,7 +82,6 @@ class MainActivity : AppCompatActivity() {
             // to tell it apart from a current one.
             cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         }
-
         // Every launch starts from the gateway's current bytes. The HTTP cache
         // is off (above) and this clears what an earlier build left behind,
         // including the service worker's own storage, which outlives the cache
@@ -96,7 +98,7 @@ class MainActivity : AppCompatActivity() {
         // Release builds keep it off so the shipped app exposes no inspection
         // surface.
         if (BuildConfig.DEBUG && android.provider.Settings.Global.getInt(
-                contentResolver,
+                requireContext().contentResolver,
                 android.provider.Settings.Global.ADB_ENABLED,
                 0,
             ) == 1
@@ -108,7 +110,6 @@ class MainActivity : AppCompatActivity() {
                 progress.visibility = View.VISIBLE
                 errorView.visibility = View.GONE
             }
-
             override fun onPageFinished(view: WebView?, url: String?) {
                 progress.visibility = View.GONE
             }
@@ -130,26 +131,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-
         retryButton.setOnClickListener {
-            GatewayService.start(this)
+            GatewayService.start(requireContext())
             errorView.visibility = View.GONE
             progress.visibility = View.VISIBLE
             loadDashboardWhenReady()
         }
-
-        GatewayService.start(this)
+        GatewayService.start(requireContext())
         loadDashboardWhenReady()
-        drawer = NavDrawer(
-            host = this,
-            drawer = findViewById(R.id.drawer_layout),
-            toolbar = null,
-            navigation = findViewById(R.id.nav_view),
-            current = NavDrawer.Destination.Dashboard,
-        )
-        drawer.attach()
+        return view
     }
-
     /**
      * Loads the dashboard once the gateway is actually listening.
      *
@@ -172,7 +163,7 @@ class MainActivity : AppCompatActivity() {
             // dashboard's own login form. Both are usable, but only the first
             // is what the auto-login toggle promises.
             if (ready) signInIfNeeded()
-            runOnUiThread {
+            view?.post {
                 if (ready) {
                     progress.visibility = View.GONE
                     webView.loadUrl(dashboardUrl)
@@ -193,7 +184,6 @@ class MainActivity : AppCompatActivity() {
             start()
         }
     }
-
     /**
      * Polls the gateway's public health endpoint until it answers or the budget
      * runs out. A plain TCP connect is not enough: the port can be bound a
@@ -229,14 +219,13 @@ class MainActivity : AppCompatActivity() {
         }
         return false
     }
-
     /**
      * Signs in with the stored password, if there is one to sign in with.
      *
      * Runs on the waiter thread, which is why it can block: [DashboardAuthClient]
      * is suspending, and `runBlocking` on a thread this app owns is the cheap
      * way to await it without moving the whole waiter into a coroutine scope
-     * the activity does not control.
+     * the fragment does not control.
      *
      * The sign-in happens before the navigation, because the cookie it sets is
      * the WebView's: `android.webkit.CookieManager` and OkHttp's default
@@ -252,9 +241,9 @@ class MainActivity : AppCompatActivity() {
      * shows the dashboard's own login form, which is the honest outcome.
      */
     private fun signInIfNeeded() {
-        val store = DashboardPasswordStore(this)
+        val store = DashboardPasswordStore(requireContext())
         if (!store.hasCredential()) return
-        val client = DashboardAuthClient(this)
+        val client = DashboardAuthClient(requireContext())
         when (kotlinx.coroutines.runBlocking { client.login(store.password) }) {
             is DashboardAuthClient.LoginResult.Done -> Unit
             is DashboardAuthClient.LoginResult.Rejected -> {
@@ -268,15 +257,12 @@ class MainActivity : AppCompatActivity() {
             else -> Unit
         }
     }
-
-    override fun onBackPressed() {
-        // Let the dashboard's own navigation win before leaving the app.
+    /** Lets the host ask the WebView to go back before the app leaves. */
+    fun goBack(): Boolean {
         if (webView.canGoBack()) {
             webView.goBack()
-            return
+            return true
         }
-        @Suppress("DEPRECATION")
-        super.onBackPressed()
+        return false
     }
-
 }

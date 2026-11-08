@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  Filled primary button, light side.
+  The Terracotta Operator design system's high-stakes single-state action
+  button: 56dp tall, 10dp radius (`rounded-md`), terracotta #E56A4A fill,
+  white bold label. On this screen that action is "Start gateway" /
+  "Stop gateway" - the one verb whose state the whole screen reports on.
+  A selector rather than a plain shape so the pressed state is visible: a
+  filled button that does not respond to a press reads as a broken one.
+  `stateListAnimator` is nulled in the style, not here - the shadow this
+  removes is applied by the Material button widget itself.
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <solid android:color="#C9522F" />
+        </shape>
+    </item>
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <solid android:color="#F1D9CF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <solid android:color="#E56A4A" />
+        </shape>
+    </item>
+</selector>

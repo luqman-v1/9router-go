@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  Theme attributes the Terracotta Operator design system needs that Material
+  does not already carry.
+
+  A `<style>` item whose name is `colorSuccess` or `textAppearanceMonoMedium`
+  is not automatically a theme attribute: without an `attr` declaration the
+  resource linker rejects the style with "style attribute 'attr/colorSuccess'
+  not found" and the build fails. Material's own `colorPrimary` works because
+  the Material library declares it; anything this app invents has to be
+  declared here once, and then both `values/themes.xml` and
+  `values-night/themes.xml` can set it.
+
+  `fontSans` and `fontMono` are declared as `reference` rather than `integer`:
+  the value in each theme is a `@font/...` resource, and a layout or style
+  reads it with `?attr/fontSans` to get the family itself.
+-->
+<resources>
+    <attr name="colorSuccess" format="color" />
+    <attr name="colorWarning" format="color" />
+    <attr name="colorTertiary" format="color" />
+    <attr name="colorOnTertiary" format="color" />
+    <attr name="brandContainer" format="color" />
+    <!-- Layer 1 / layer 2 surfaces. `colorSurface` is Material's and already
+         declared by the library; these two name the design system's card and
+         nested-grouping layers explicitly so a layout does not have to infer
+         which Material surface colour happens to be the card one. -->
+    <attr name="surfaceCard" format="color" />
+    <attr name="surfaceCardSubtle" format="color" />
+    <attr name="outlineVariant" format="color" />
+    <attr name="fontSans" format="reference" />
+    <attr name="fontSansMedium" format="reference" />
+    <attr name="fontSansSemibold" format="reference" />
+    <attr name="fontSansBold" format="reference" />
+    <attr name="fontMono" format="reference" />
+    <attr name="textAppearanceMonoMedium" format="reference" />
+    <attr name="textAppearanceMonoSmall" format="reference" />
+</resources>

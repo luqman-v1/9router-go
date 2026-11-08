@@ -16,30 +16,31 @@
          connector is up. A single line could only carry one of them.
          The address is the monospace part; the label says which one it is. -->
     <string name="address_heading">Addresses</string>
-    <string name="address_row_local">This device  %1$s</string>
-    <string name="address_row_network">Same network  %1$s</string>
-    <string name="address_row_public">Internet  %1$s</string>
-    <string name="address_row_tailnet">Tailnet  %1$s</string>
-    <!-- The environment reference. The rows are parsed from the env.example
-         asset, so the wording here describes the section rather than naming a
-         variable - a variable renamed upstream renames the row, and this text
-         keeps saying what the section is for. -->
-    <string name="env_heading">Environment</string>
-    <string name="env_intro">The variables the gateway reads, as the Docker deployment sets them. Values shown are the defaults; secrets must be replaced.</string>
-    <string name="env_docker_heading">docker-compose.yml</string>
-    <string name="env_group_required">Required</string>
-    <string name="env_group_server">Server</string>
-    <string name="env_group_oauth">OAuth client credentials</string>
-    <string name="env_group_proxy">Outbound proxy</string>
-    <string name="env_group_routing">Routing</string>
-    <string name="env_group_other">Other</string>
-    <string name="env_copied">Copied to clipboard</string>
-    <!-- Two states a value can be in, said once so a row never has to explain
-         itself: the file ships the variable commented out (the operator sets it
-         only if they need it), or ships it with nothing after the `=`. -->
-    <string name="env_value_unset">not set</string>
-    <string name="env_value_empty">empty</string>
-    <string name="env_empty">No environment reference available.</string>
+    <string name="address_tap_to_copy">Tap to copy</string>
+    <string name="address_kind_device">This device</string>
+    <string name="bind_heading">Bind address &amp; port</string>
+    <string name="action_copy">Copy address</string>
+    <string name="action_expand">Show bind fields</string>
+    <string name="action_collapse">Hide bind fields</string>
+    <!-- The hero card's uptime line, "Up 3h 42m - 0 err" in the reference
+         screen. The error count is not shown: this app has no per-session
+         error counter to read, and a permanent "0 err" would be a number the
+         operator cannot trust. -->
+    <string name="hero_uptime">Up %1$s</string>
+    <string name="hero_uptime_hours">%1$dh %2$dm</string>
+    <string name="hero_uptime_minutes">%1$dm</string>
+    <string name="hero_uptime_seconds">%1$ds</string>
+    <plurals name="address_active_count">
+        <item quantity="one">%1$d active</item>
+        <item quantity="other">%1$d active</item>
+    </plurals>
+    <!-- The endpoint rows split label and value into two lines: the label is
+         its own string, and the value below it is monospace so two addresses
+         of different lengths line up. -->
+    <string name="address_kind_this_device">This device</string>
+    <string name="address_kind_same_network">Same network</string>
+    <string name="address_kind_internet">Internet</string>
+    <string name="address_kind_tailnet">Tailnet</string>
     <string name="gateway_starting">Gateway starting…</string>
     <string name="gateway_running">Gateway running</string>
     <string name="gateway_stopped">Gateway stopped</string>
@@ -99,6 +100,20 @@
     <string name="address_local">On this device</string>
     <string name="address_none">Not running</string>
     <string name="address_copied">%1$s copied</string>
+    <!-- Notification copy-URL action. One action opens a menu of the three
+         addresses, because SystemUI renders at most three notification
+         actions and drops the rest silently: four inline buttons would lose
+         one with no way to know which. The URLs are resolved when a row is
+         tapped, not when the notification is posted, so a tunnel that started
+         after the gateway is not reported by an address nobody has. -->
+    <string name="notif_copy_url">Copy URL</string>
+    <string name="notif_copy_url_title">Copy gateway address</string>
+    <string name="notif_copy_local">Local</string>
+    <string name="notif_copy_tunnel">Cloudflare tunnel</string>
+    <string name="notif_copy_tailscale">Tailscale</string>
+    <string name="notif_copy_none">Not running</string>
+    <string name="notif_copy_copied">%1$s URL copied</string>
+    <string name="cancel">Cancel</string>
     <string name="section_data_dirs">Data folders</string>
     <string name="data_dir_active">In use</string>
     <string name="data_dir_use">Use</string>
@@ -123,10 +138,14 @@
     <string name="data_dir_move_failed">Could not move the data: %1$s. Nothing was changed.</string>
     <string name="data_dir_unusable">That folder cannot be used by the gateway.</string>
     <!--
-      The tunnels screen. The strings are written for the three modes the
-      gateway's /api/tunnel/enable understands, and each mode's row says what
-      it costs: quick needs nothing, named needs a connector token the operator
-      already made, auto needs a Cloudflare API token that can create records.
+      The tunnels screen. Two connectors, each with its own settings, because
+      the gateway runs both at once: api/tunnel/enable serves cloudflared and
+      api/tunnel/tailscale-enable serves Funnel, and neither route stops the
+      other. Cloudflare's strings cover the three modes its enable route
+      understands, and each mode's row says what it costs: quick needs
+      nothing, named needs a connector token the operator already made, auto
+      needs a Cloudflare API token that can create records. Tailscale's cover
+      how its node logs in, which is the only thing that varies there.
     -->
     <string name="tunnel_enable">Start tunnel</string>
     <string name="tunnel_disable">Stop tunnel</string>
@@ -137,9 +156,19 @@
          separate - api/tunnel/disable stops cloudflared,
          api/tunnel/tailscale-disable stops Funnel - and the screen now matches
          that: neither connector's stop touches the other's. -->
-    <string name="tunnel_connectors_title">Tunnels</string>
     <string name="tunnel_connector_cloudflare">Cloudflare</string>
     <string name="tunnel_connector_tailscale">Tailscale</string>
+    <!--
+      Two connector sections, each holding its own status, its own settings and
+      its own start button, because the two connectors are not one choice:
+      neither's stop route touches the other, so both are configured at once
+      and both may run at once. Holding the radios for both under one heading
+      made a Tailscale row read as a fourth Cloudflare mode.
+    -->
+    <string name="tunnel_section_cloudflare">Cloudflare</string>
+    <string name="tunnel_section_tailscale">Tailscale</string>
+    <string name="tunnel_cf_mode_title">How to be reachable</string>
+    <string name="tunnel_ts_login_title">How to log in</string>
     <string name="tunnel_connector_running">running</string>
     <string name="tunnel_connector_off">off</string>
     <string name="tunnel_connector_starting">starting…</string>
@@ -155,20 +184,21 @@
     <string name="tunnel_local_only_secured">This gateway is reachable only from this device. Start a tunnel to reach it from elsewhere.</string>
     <string name="tunnel_state_starting">Starting…</string>
     <string name="tunnel_state_stopping">Stopping…</string>
-    <string name="tunnel_mode_title">How to be reachable</string>
     <string name="tunnel_mode_quick">Quick tunnel — no account, random address</string>
     <string name="tunnel_mode_named">Named tunnel — my own connector token</string>
     <string name="tunnel_mode_auto">Auto-provisioned — Cloudflare API token</string>
     <!--
-      Tailscale is a fourth way to be reachable, and unlike the three
-      Cloudflare ones it does not publish to the open internet: it publishes
-      to the operator's own tailnet. The row says so, because "no account" is
-      the opposite of the truth here - it needs a Tailscale account, and
-      needs Funnel switched on in its admin console.
+      Tailscale is not a fourth Cloudflare mode, so it does not sit in that
+      radio group: it publishes to the operator's own tailnet rather than to
+      the open internet, and its gateway routes are separate from
+      /api/tunnel/enable. What varies between its two rows is only how the
+      node logs in - a link the gateway hands back to open once, or an auth
+      key that authenticates a headless host without a browser. The funnel
+      itself is the same either way.
     -->
-    <string name="tunnel_mode_tailscale">Tailscale — reachable on my tailnet</string>
+    <string name="tunnel_ts_login_link">Login link — open it once in a browser</string>
+    <string name="tunnel_ts_login_key">Auth key — for a host with no browser</string>
     <string name="tunnel_field_tailscale_key">Tailscale auth key (optional)</string>
-    <string name="tunnel_hint_tailscale">Runs on the machine the gateway runs on, so the gateway host needs the Tailscale CLI and a logged-in node. Without a key the gateway gives a login link to open once; with one it authenticates itself, which is what a headless gateway needs. The address is a tailnet name, not a public one.</string>
     <!--
       Why the Tailscale card is off, from the gateway host's own check.
       "Off" alone is ambiguous on this connector: unlike Cloudflare, where a
@@ -181,13 +211,17 @@
     <string name="tunnel_ts_note_logged_in">The gateway host\'s Tailscale node is logged in. Press Enable to publish it on the tailnet; Funnel also has to be switched on in the Tailscale admin console.</string>
     <string name="tunnel_action_required">%1$s</string>
     <string name="tunnel_field_token">Cloudflare tunnel token</string>
-    <string name="tunnel_field_shortid">Tunnel ID (shortId)</string>
+    <string name="tunnel_field_shortid">Stable ID (optional)</string>
+    <string name="tunnel_field_worker_url">Mapping service (optional)</string>
     <string name="tunnel_field_cfapi">Cloudflare API token</string>
     <string name="tunnel_field_cfzone">Zone / domain (e.g. example.com)</string>
     <string name="tunnel_field_domain">Custom hostname (optional)</string>
     <string name="tunnel_hint_quick">Starts in seconds and needs no Cloudflare account. The address is random and changes every time, so it suits a link you send once, not one you publish.</string>
     <string name="tunnel_hint_named">Uses a tunnel you already made in the Cloudflare dashboard, so the address stays the same across restarts. Paste the connector token from that tunnel\'s page.</string>
     <string name="tunnel_hint_auto">The gateway creates the tunnel, its ingress rule and its DNS record from this token, so there is no Cloudflare dashboard step left. The token needs Zone:DNS:Edit and Account:Cloudflare Tunnel:Edit.</string>
+    <string name="tunnel_stable_url_preview">Your stable URL will be %1$s once the tunnel is running.</string>
+    <string name="tunnel_worker_hint">A quick tunnel\'s *.trycloudflare.com address changes on every reconnect. This service records your stable ID against the current address, so one stable URL keeps working across reconnects. Leave empty for the default; only change it if you run your own.</string>
+    <string name="tunnel_rotated_notice">The tunnel address changed. Anything you pasted the old address into still points at the old one: %1$s</string>
     <string name="tunnel_started">Tunnel started</string>
     <string name="tunnel_stopped">Tunnel stopped</string>
     <string name="tunnel_repaired">Ingress rule repointed at this gateway</string>
@@ -227,6 +261,41 @@
     <string name="bind_host_all">Any device on this network (0.0.0.0)</string>
     <string name="bind_host_lan_url">Other devices can open %1$s</string>
     <string name="bind_host_lan_warning">The dashboard is now reachable from this network. Keep the dashboard password set.</string>
+    <!--
+        Startup. Two switches, because the two triggers are independent: the
+        app can start the gateway when it opens, and the device can start it
+        when it boots, and an operator who wants one without the other is the
+        normal case. Each carries the platform caveat it depends on - the boot
+        one only fires once the app has been opened after install - so the
+        switch does not read as broken when that is simply how Android works.
+    -->
+    <string name="section_startup">Startup</string>
+    <string name="field_start_on_open">Start the gateway when the app opens</string>
+    <string name="start_on_open_hint">The gateway is what every screen in this app serves, so it starts with the host instead of waiting for the dashboard tab or the Run button. Turn it off to start it by hand.</string>
+    <string name="field_start_on_boot">Start the gateway when the device starts</string>
+    <string name="start_on_boot_hint">Runs the gateway in the background after a restart, without opening the app. Android only delivers the boot broadcast to an app that has been opened at least once, so this takes effect from the first boot after you have opened the app.</string>
+    <!--
+        The notification permission's own copy. Asked on a cold open, before
+        anything depends on it, and the rationale is shown only after a first
+        denial - which is the only state where the platform reports that an
+        explanation is owed.
+    -->
+    <string name="notification_permission_title">Show that the gateway is running</string>
+    <string name="notification_permission_rationale">The gateway runs in the background, and its notification is the only place the phone shows it is up. Without it the gateway can be running with nothing on screen saying so, and a boot-time start is invisible. You can turn notifications off again in Settings.</string>
+    <string name="notification_permission_continue">Continue</string>
+    <!--
+        Battery optimization. The exemption is what the gateway's survival
+        after the screen goes off actually depends on, and the copy says what
+        the exemption is for rather than naming the setting: the operator's
+        problem is a gateway that stops answering, not a Doze policy.
+    -->
+    <string name="section_background">Keep running</string>
+    <string name="field_battery_exempt">Let the gateway keep running with the screen off</string>
+    <string name="battery_exempt_hint">The phone suspends background apps to save power, and a suspended gateway stops answering while it still looks like it is running. Exempting it keeps the listener up with the screen off.</string>
+    <string name="battery_exempt_granted">Exempt — the gateway keeps running with the screen off.</string>
+    <string name="battery_exempt_denied">Not exempt — the phone may stop the gateway while the screen is off.</string>
+    <string name="battery_exempt_action">Ask for exemption</string>
+    <string name="battery_exempt_settings">Open settings</string>
     <string name="section_updates">Updates</string>
     <string name="field_channel">Release channel</string>
     <string name="action_check_update">Check for updates</string>
@@ -250,6 +319,12 @@
     <string name="nav_home">Home</string>
     <string name="nav_settings">Settings</string>
     <string name="nav_logs">Logs</string>
+    <!-- Bottom navigation. Two tabs, not the drawer's five: the bar is the
+         app's top-level switch between its two halves - the native app, and
+         the gateway's own dashboard. A bar with five items would be the
+         drawer's contents in a place where the labels shrink to unreadable. -->
+    <string name="tab_app">App</string>
+    <string name="tab_dashboard">Dashboard</string>
     <string name="system_heading">System</string>
     <!-- System screen. The rows are label/value pairs; the two that come from
          the gateway are absent until it answers, so a pending row says nothing
@@ -262,6 +337,31 @@
     <string name="system_unreadable">System state unreadable</string>
     <string name="system_unauthorized">The gateway rejected this device\'s token. Restart the gateway to re-derive it.</string>
     <string name="system_row_format">%1$s: %2$s</string>
+    <!-- Host telemetry card. Every value is read from the child process this
+         app spawned, so each one is either the process's own number or a dash
+         while it is unreadable. -->
+    <string name="telemetry_heading">Host Diagnostics</string>
+    <string name="telemetry_rss">RSS Memory</string>
+    <string name="telemetry_cpu">CPU</string>
+    <string name="telemetry_pid">PID</string>
+    <string name="telemetry_go_runtime">Go Runtime</string>
+    <string name="telemetry_sqlite">SQLite Engine</string>
+    <string name="telemetry_abi">Architecture</string>
+    <string name="telemetry_wal">WAL mode (clean)</string>
+    <string name="telemetry_npu">NPU Acceleration</string>
+    <!-- RTK Optimization card, read from /api/analytics/compression. -->
+    <string name="rtk_heading">RTK Optimization</string>
+    <string name="rtk_tokens_saved">Tokens Saved</string>
+    <string name="rtk_hit_rate">Hit Rate</string>
+    <string name="rtk_workers">Workers</string>
+    <string name="rtk_dedup">Deduplication pipeline operational</string>
+    <string name="rtk_mode_aggressive">L3 Aggressive · Ready</string>
+    <string name="rtk_off">Optimization off</string>
+    <string name="rtk_unavailable">No compression data yet</string>
+    <!-- Edge Publishing card, read from /api/tunnel/status. -->
+    <string name="publishing_heading">Edge Publishing</string>
+    <string name="publishing_active">Active (%1$s)</string>
+    <string name="publishing_off">No tunnel published</string>
     <string name="nav_about">About</string>
     <!-- app %1$s, gateway binary %2$s. The gateway half carries the `-exp`
          channel marker, which is why both are shown rather than one. -->
@@ -274,6 +374,8 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_note">Changes this app. The dashboard keeps its own theme — set it in Dashboard \u2192 Settings.</string>
+    <string name="field_advanced_settings">Advanced settings</string>
+    <string name="advanced_settings_hint">Unfolds the currency rates, the Sidebar card and the per-panel Usage list in the dashboard\'s Settings. Folding them back changes nothing about what they do.</string>
     <!-- Dashboard settings screens. Two screens (Settings and Token Saver)
          render the same rows from DashboardSettingsSection, so every label
          lives here rather than inline: the row's key is the dashboard's own

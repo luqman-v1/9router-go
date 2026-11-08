@@ -84,6 +84,12 @@ android {
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'
+    // The Android 12+ splash screen. The platform API
+    // (`android.window.SplashScreen`) exists from API 31, but minSdk is 29, and
+    // the compat library backports the same call to API 23 so the app does not
+    // need a version check or a second code path - the same
+    // `installSplashScreen` call works on every device this app ships to.
+    implementation 'androidx.core:core-splashscreen:1.0.1'
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.activity:activity-ktx:1.8.2'
     implementation 'androidx.lifecycle:lifecycle-service:2.7.0'

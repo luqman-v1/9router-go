@@ -107,6 +107,15 @@ data class DashboardSettings(
     // --- Layout --------------------------------------------------------
     val navVisibility: JSONObject? = null,
     val displayCurrency: JSONObject? = null,
+    // --- Display -------------------------------------------------------
+    /**
+     * Whether the dashboard's heavy Settings blocks start unfolded: the
+     * currency rate grid, the per-panel Usage list, the sidebar
+     * feature-visibility row. A server setting now, so the native Display
+     * switch and the dashboard's own switch read and write one value instead
+     * of a browser `localStorage` copy that was lost on a new device.
+     */
+    val advancedSettingsVisible: Boolean? = null,
     // --- Updates -------------------------------------------------------
     val autoUpdate: Boolean? = null
 ) {
@@ -153,7 +162,7 @@ data class DashboardSettings(
             "tailscaleWatchdogEnabled", "hideUnusedTunnel", "tunnelWorkerUrl",
             "outboundProxyEnabled", "outboundProxyUrl", "outboundNoProxy",
             "appName", "appLogoUrl",
-            "navVisibility", "displayCurrency", "autoUpdate"
+            "navVisibility", "displayCurrency", "advancedSettingsVisible", "autoUpdate"
         )
 
         /** Numeric keys, so the UI can validate before the round trip. */
@@ -247,6 +256,7 @@ data class DashboardSettings(
                 appLogoUrl = str("appLogoUrl"),
                 navVisibility = obj("navVisibility"),
                 displayCurrency = obj("displayCurrency"),
+                advancedSettingsVisible = bool("advancedSettingsVisible"),
                 autoUpdate = bool("autoUpdate")
             )
         }

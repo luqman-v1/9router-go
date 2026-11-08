@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The host: one activity, two tabs, and a drawer inside the first.
+  The root is a DrawerLayout so the drawer belongs to the app half only. The
+  drawer is scoped by tab rather than removed from the dashboard: on the
+  dashboard tab there is no hamburger to open it, so the operator can never
+  reach it there - which is the same outcome a second root would buy at the
+  cost of a second NavigationView and a second menu reference.
+  The dashboard's own top bar is deliberately NOT drawn here. It sits at the
+  top of the WebView and owns the hamburger that opens the dashboard's
+  sidebar; a native bar over it stole that tap (see activity_main.xml, which
+  this layout replaces). The native app bar appears only on the app tab,
+  below, and its hamburger opens the drawer above.
+-->
+<androidx.drawerlayout.widget.DrawerLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/drawer_layout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!--
+          The app half's app bar. Hidden while the dashboard tab is selected
+          (see AppHostActivity.selectTab) because the dashboard's own top bar
+          occupies that position and a native bar over it covered the
+          hamburger that opens the dashboard's sidebar.
+        -->
+        <include layout="@layout/view_app_bar" />
+
+        <!--
+          The fragment container. Both tabs swap content in here: the app tab
+          hosts the four native screens, the dashboard tab hosts the WebView.
+          The WebView is a fragment like the others so switching tabs keeps
+          the dashboard's history and scroll position rather than reloading
+          the gateway on every switch.
+        -->
+        <FrameLayout
+            android:id="@+id/host_container"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <com.google.android.material.bottomnavigation.BottomNavigationView
+            android:id="@+id/bottom_nav"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/colorSurface"
+            app:menu="@menu/bottom_nav_menu" />
+    </LinearLayout>
+
+    <com.google.android.material.navigation.NavigationView
+        android:id="@+id/nav_view"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="?attr/colorSurface"
+        app:menu="@menu/drawer_menu" />
+</androidx.drawerlayout.widget.DrawerLayout>

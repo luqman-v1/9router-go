@@ -40,10 +40,31 @@ class GatewayConfig(context: Context) {
         get() = prefs.getString(KEY_PORT, DEFAULT_PORT.toString()) ?: DEFAULT_PORT.toString()
         set(value) = prefs.edit().putString(KEY_PORT, value).apply()
 
-    /** Whether the gateway should start automatically when the device boots. */
-    var autoStart: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_START, false)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_START, value).apply()
+    /**
+     * Whether the gateway starts as soon as the app's host activity opens.
+     *
+     * Default true: the gateway is what the whole app serves, and a cold open
+     * that leaves it down shows a dashboard that cannot connect and a System
+     * section full of dashes until the operator finds Run. An operator who
+     * wants to drive the gateway by hand turns this off, and then the app
+     * behaves exactly as it did before the setting existed.
+     */
+    var startOnAppOpen: Boolean
+        get() = prefs.getBoolean(KEY_START_ON_OPEN, true)
+        set(value) = prefs.edit().putBoolean(KEY_START_ON_OPEN, value).apply()
+    /**
+     * Whether the gateway starts when the device finishes booting.
+     *
+     * Default false, unlike [startOnAppOpen]: a boot-time start is a
+     * foreground service appearing on an operator who did not ask for it, and
+     * the BOOT_COMPLETED broadcast only reaches this app after it has been
+     * opened once, so the first boot after install would start nothing and
+     * read as a broken toggle. It is turned on deliberately, and the setting
+     * row says so.
+     */
+    var startOnBoot: Boolean
+        get() = prefs.getBoolean(KEY_START_ON_BOOT, false)
+        set(value) = prefs.edit().putBoolean(KEY_START_ON_BOOT, value).apply()
 
     /** Which tunnel daemon to run alongside the gateway, if any. */
     var tunnel: String
@@ -129,7 +150,8 @@ class GatewayConfig(context: Context) {
 
         private const val KEY_HOST = "host"
         private const val KEY_PORT = "port"
-        private const val KEY_AUTO_START = "auto_start"
+        private const val KEY_START_ON_OPEN = "start_on_open"
+        private const val KEY_START_ON_BOOT = "start_on_boot"
         private const val KEY_TUNNEL = "tunnel"
     }
 }

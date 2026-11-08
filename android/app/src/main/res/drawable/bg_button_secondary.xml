@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  Outlined secondary button, light side.
+  The Terracotta Operator design system's frequent non-destructive task
+  button: 56dp tall, 10dp radius, 1.5dp border, transparent background, and
+  the terracotta label. On this screen it is "Restart gateway" - an action an
+  operator performs often and that must never be mistaken for the primary
+  stop/start verb, which is why it is outlined rather than filled.
+  A selector rather than a plain shape so the pressed state is visible.
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <solid android:color="#F6E4DE" />
+            <stroke
+                android:width="1.5dp"
+                android:color="#E56A4A" />
+        </shape>
+    </item>
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <stroke
+                android:width="1.5dp"
+                android:color="#C9BFB7" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <stroke
+                android:width="1.5dp"
+                android:color="#E56A4A" />
+        </shape>
+    </item>
+</selector>

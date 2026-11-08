@@ -4,7 +4,6 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.appcompat.view.ContextThemeWrapper
-import com.google.android.material.appbar.MaterialToolbar
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -15,11 +14,13 @@ import go.ninerouter.app.R
 /**
  * Structural claims about the two settings surfaces, proven by inflation.
  *
- * These are the assertions a compile check cannot make: that the shared app bar
- * is actually in both layouts, that the save bar exists and starts hidden, and
- * that the fields each handler reaches are present. A layout that fails here
- * fails at runtime with a null findViewById, which is the failure this catches
- * before it reaches a device.
+ * These are the assertions a compile check cannot make: that the fields each
+ * handler reaches are present, and that the save bar exists and starts hidden.
+ * A layout that fails here fails at runtime with a null findViewById, which is
+ * the failure this catches before it reaches a device.
+ *
+ * The app bar is no longer asserted: it belongs to the host now, so it is not
+ * in this fragment's layout.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -32,14 +33,22 @@ class SettingsLayoutTest {
 
 
     @Test
-    fun `settings layout inflates with its app bar and every control it reaches`() {
+    fun `settings layout inflates with every control it reaches`() {
         val view = android.view.LayoutInflater.from(themedContext())
-            .inflate(R.layout.activity_settings, null)
-        view.findViewById<MaterialToolbar>(R.id.app_bar)
+            .inflate(R.layout.fragment_settings, null)
         view.findViewById<Button>(R.id.button_change_password)
         view.findViewById<Button>(R.id.button_reset_password)
         view.findViewById<Button>(R.id.button_add_data_dir)
         view.findViewById<LinearLayout>(R.id.data_dir_list)
+        // The two startup switches. The layout compiles with them missing,
+        // which is the failure this pins: a settings screen that renders with
+        // no way to turn the gateway's startup on or off.
+        view.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(
+            R.id.switch_start_on_open,
+        )
+        view.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(
+            R.id.switch_start_on_boot,
+        )
     }
 
 
@@ -54,7 +63,7 @@ class SettingsLayoutTest {
     @Test
     fun `settings no longer carries the address or the run stop pair`() {
         val view = android.view.LayoutInflater.from(themedContext())
-            .inflate(R.layout.activity_settings, null)
+            .inflate(R.layout.fragment_settings, null)
         assert(view.findViewById<EditText>(R.id.input_host) == null) {
             "the host field belongs on Home"
         }

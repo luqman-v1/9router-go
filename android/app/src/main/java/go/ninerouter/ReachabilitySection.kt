@@ -11,6 +11,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import androidx.core.widget.doAfterTextChanged
 /**
  * The reachability surface of Home: two connectors, their credentials, and the
  * gateway's own reason when it refuses.
@@ -29,13 +30,22 @@ import kotlinx.coroutines.launch
  * running tunnel while this screen showed a disabled one, and neither was wrong
  * about its own world.
  *
- * Three modes, one route each. Quick needs nothing from Cloudflare and is the
- * default, because it is the only mode that can be made to work on the first
- * visit without an account. Named reuses a connector token the operator already
- * made, which keeps the address stable across restarts. Auto hands the gateway
- * a Cloudflare API token and lets it create the tunnel, the ingress rule and
- * the DNS record, leaving no dashboard step. See [TunnelApiClient.enable] for
- * how the request picks between them.
+ * Three Cloudflare modes, one route each. Quick needs nothing from Cloudflare
+ * and is the default, because it is the only mode that can be made to work on
+ * the first visit without an account. Named reuses a connector token the
+ * operator already made, which keeps the address stable across restarts. Auto
+ * hands the gateway a Cloudflare API token and lets it create the tunnel, the
+ * ingress rule and the DNS record, leaving no dashboard step. See
+ * [TunnelApiClient.enable] for how the request picks between them.
+ *
+ * Tailscale is the second connector, and it is not a fourth Cloudflare mode. It
+ * publishes to the operator's own tailnet rather than the open internet, its
+ * routes are its own, and it runs at the same time as a Cloudflare tunnel:
+ * neither's stop touches the other. Its settings are therefore a separate
+ * radio group, so choosing a Cloudflare mode never hides the auth key a
+ * headless host needs and starting one connector never starts the other. What
+ * varies on this side is only how the node logs in - a link the gateway hands
+ * back to open once, or an auth key that authenticates without a browser.
  *
  * A quick tunnel is started on open when nothing is running yet - see
  * [refresh]. The screen is opened to make the gateway reachable, and making the
@@ -45,7 +55,7 @@ import kotlinx.coroutines.launch
 class ReachabilitySection(
     private val host: android.app.Activity,
     private val scope: CoroutineScope,
-    root: View,
+    private val root: View,
 ) {
     private val api = TunnelApiClient(host)
     private val cfDot: View = root.findViewById(R.id.cf_dot)
@@ -69,6 +79,19 @@ class ReachabilitySection(
     private val settingsStore = DashboardSettingsStore(ApiClient(host))
     private var settings: DashboardSettings? = null
     private val modeGroup: RadioGroup = root.findViewById(R.id.tunnel_mode_group)
+    /**
+     * Tailscale's own radio group: how the node logs in.
+     *
+     * Separate from [modeGroup] because the two groups answer different
+     * questions. Cloudflare's group picks a tunnel shape - quick, named, or
+     * auto-provisioned - and its fields are that shape's credentials.
+     * Tailscale's group picks an authentication method, and the funnel it
+     * serves through is the same either way. Holding both in one group made
+     * Tailscale a fourth Cloudflare shape, and the two connectors are not a
+     * choice between each other: neither's stop route touches the other, so
+     * both run at once and both are configured at once.
+     */
+    private val tailscaleLoginGroup: RadioGroup = root.findViewById(R.id.tunnel_tailscale_group)
     private val tokenField: TextInputEditText = root.findViewById(R.id.field_token)
     private val shortIdField: TextInputEditText = root.findViewById(R.id.field_shortid)
     private val cfApiField: TextInputEditText = root.findViewById(R.id.field_cfapi)
@@ -76,11 +99,10 @@ class ReachabilitySection(
     private val domainField: TextInputEditText = root.findViewById(R.id.field_domain)
     private val tailscaleKeyField: TextInputEditText = root.findViewById(R.id.field_tailscale_key)
     private val hintText: TextView = root.findViewById(R.id.tunnel_hint)
-    private val tokenLayout: TextInputLayout = root.findViewById(R.id.field_token_layout)
-    private val shortIdLayout: TextInputLayout = root.findViewById(R.id.field_shortid_layout)
-    private val cfApiLayout: TextInputLayout = root.findViewById(R.id.field_cfapi_layout)
-    private val cfZoneLayout: TextInputLayout = root.findViewById(R.id.field_cfzone_layout)
-    private val domainLayout: TextInputLayout = root.findViewById(R.id.field_domain_layout)
+    private val workerUrlField: TextInputEditText = root.findViewById(R.id.field_worker_url)
+    private val stableUrlPreview: TextView = root.findViewById(R.id.tunnel_stable_url_preview)
+    private val workerHintText: TextView = root.findViewById(R.id.tunnel_worker_hint)
+    private val rotatedNotice: TextView = root.findViewById(R.id.tunnel_rotated_notice)
     private val tailscaleKeyLayout: TextInputLayout = root.findViewById(R.id.field_tailscale_key_layout)
     /** True while a start/stop is in flight, so a second tap cannot race it. */
     private var busy = false
@@ -143,12 +165,20 @@ class ReachabilitySection(
     /** Wires the controls. Idempotent per instance; called once from `onCreate`. */
     fun attach() {
         modeGroup.setOnCheckedChangeListener { _, _ -> applyMode() }
+        tailscaleLoginGroup.setOnCheckedChangeListener { _, _ -> applyTailscaleLoginMode() }
         cfToggleButton.setOnClickListener { onCloudflareToggle() }
         tsToggleButton.setOnClickListener { onTailscaleToggle() }
         repairButton.setOnClickListener { repair() }
+        // The preview follows the two fields it is derived from, so typing in
+        // either one redraws it. Without this the line would describe the
+        // last value it saw and the operator would read an address the
+        // gateway is not about to serve.
+        shortIdField.doAfterTextChanged { renderStableUrlPreview() }
+        workerUrlField.doAfterTextChanged { renderStableUrlPreview() }
         render(TunnelStatus())
         hintText.setText(R.string.tunnel_hint_quick)
         modeGroup.check(R.id.tunnel_mode_quick)
+        tailscaleLoginGroup.check(R.id.tunnel_ts_login_link)
     }
     // ---------------------------------------------------------------- state
     /**
@@ -308,7 +338,7 @@ class ReachabilitySection(
             if (status.live) {
                 stopConnector(Connector.Cloudflare) { api.disable() }
             } else {
-                startFromForm()
+                startCloudflareFromForm()
             }
         }
     }
@@ -327,7 +357,7 @@ class ReachabilitySection(
             if (status.tailscaleLive) {
                 stopConnector(Connector.Tailscale) { api.tailscaleDisable() }
             } else {
-                startFromForm(forceTailscale = true)
+                startTailscaleFromForm()
             }
         }
     }
@@ -362,51 +392,39 @@ class ReachabilitySection(
         refresh(autoStart = false)
     }
     /**
-     * Starts the tunnel the form asks for.
+     * Starts the Cloudflare tunnel the form asks for.
      *
      * The mode is read from the radios and the matching fields are sent, so an
      * empty field is a validation error here rather than an empty string the
      * server has to guess about: the server treats a blank token as "quick
      * tunnel", which would silently start the wrong mode.
      */
-    private fun startFromForm(forceTailscale: Boolean = false) {
+    private fun startCloudflareFromForm() {
         val quick = modeGroup.checkedRadioButtonId == R.id.tunnel_mode_quick
         val token = tokenField.text?.toString()?.trim().orEmpty()
         val shortId = shortIdField.text?.toString()?.trim().orEmpty()
         val cfApi = cfApiField.text?.toString()?.trim().orEmpty()
         val cfZone = cfZoneField.text?.toString()?.trim().orEmpty()
         val domain = domainField.text?.toString()?.trim().orEmpty()
-        val tailscale = forceTailscale || modeGroup.checkedRadioButtonId == R.id.tunnel_mode_tailscale
-        if (!quick && !tailscale && token.isBlank() && cfApi.isBlank()) {
+        if (!quick && token.isBlank() && cfApi.isBlank()) {
             Toast.makeText(host, R.string.tunnel_token_required, Toast.LENGTH_LONG).show()
             return
         }
-        if (!tailscale && modeGroup.checkedRadioButtonId == R.id.tunnel_mode_auto && cfApi.isBlank()) {
+        if (modeGroup.checkedRadioButtonId == R.id.tunnel_mode_auto && cfApi.isBlank()) {
             Toast.makeText(host, R.string.tunnel_cfapi_required, Toast.LENGTH_LONG).show()
             return
         }
         busy = true
-        renderState(
-            R.string.tunnel_state_starting,
-            if (tailscale) Connector.Tailscale else Connector.Cloudflare,
-        )
+        renderState(R.string.tunnel_state_starting, Connector.Cloudflare)
         scope.launch {
-            // Tailscale is a different connector with its own routes, not a
-            // fourth shape of Cloudflare request: it runs on the gateway's
-            // host, logs in against Tailscale's own directory, and serves
-            // through Funnel. Sending its auth key to the Cloudflare enable
-            // route would start a tunnel nobody asked for.
-            val result = if (tailscale) {
-                api.tailscaleEnable(authKey = tailscaleKeyField.text?.toString()?.trim().orEmpty())
-            } else {
-                api.enable(
-                    token = token,
-                    shortId = shortId,
-                    customDomain = domain,
-                    cfApiToken = cfApi,
-                    cfZone = cfZone,
-                )
-            }
+            val result = api.enable(
+                token = token,
+                shortId = shortId,
+                customDomain = domain,
+                cfApiToken = cfApi,
+                cfZone = cfZone,
+                workerUrl = workerUrlField.text?.toString()?.trim().orEmpty(),
+            )
             when (result) {
                 is TunnelApiClient.Result.Ok -> {
                     Toast.makeText(host, R.string.tunnel_started, Toast.LENGTH_SHORT).show()
@@ -452,6 +470,59 @@ class ReachabilitySection(
             renderState(if (lastKnownLive) R.string.tunnel_state_on else R.string.tunnel_state_off)
             cfToggleButton.isEnabled = true
             tsToggleButton.isEnabled = true
+        }
+    }
+    /**
+     * Starts the gateway's Tailscale Funnel, using its own login group.
+     *
+     * A different connector, not a fourth Cloudflare shape: it runs on the
+     * gateway's host, authenticates against Tailscale's own directory, and
+     * serves through Funnel. Sending its auth key to the Cloudflare enable
+     * route would start a tunnel nobody asked for, which is why this is a
+     * separate call rather than a branch inside [startCloudflareFromForm].
+     *
+     * The key is optional and its absence is not an error: the gateway answers
+     * a blank one with the login URL to open once, which is the only path on a
+     * desktop operator's own machine.
+     */
+    private fun startTailscaleFromForm() {
+        busy = true
+        renderState(R.string.tunnel_state_starting, Connector.Tailscale)
+        scope.launch {
+            val result = api.tailscaleEnable(
+                authKey = tailscaleKeyField.text?.toString()?.trim().orEmpty(),
+            )
+            when (result) {
+                is TunnelApiClient.Result.Ok ->
+                    Toast.makeText(host, R.string.tunnel_started, Toast.LENGTH_SHORT).show()
+                is TunnelApiClient.Result.Refused -> {
+                    render(TunnelStatus(error = result.message))
+                    Toast.makeText(
+                        host,
+                        host.getString(R.string.tunnel_failed, result.message),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                is TunnelApiClient.Result.NeedsAction -> {
+                    render(TunnelStatus(error = result.message))
+                    offerAction(result)
+                }
+                is TunnelApiClient.Result.Unauthorized -> {
+                    val message = host.getString(R.string.tunnel_unauthorized)
+                    render(TunnelStatus(error = message))
+                    Toast.makeText(host, message, Toast.LENGTH_LONG).show()
+                }
+                is TunnelApiClient.Result.Unreachable ->
+                    render(TunnelStatus(error = host.getString(R.string.tunnel_unreachable)))
+            }
+            busy = false
+            renderState(
+                if (currentStatus.tailscaleLive) R.string.tunnel_state_on else R.string.tunnel_state_off,
+                Connector.Tailscale,
+            )
+            cfToggleButton.isEnabled = true
+            tsToggleButton.isEnabled = true
+            refresh(autoStart = false)
         }
     }
     /**
@@ -516,6 +587,20 @@ class ReachabilitySection(
      */
     private fun render(status: TunnelStatus) {
         currentStatus = status
+        // The gateway's own values, so a restart does not make the operator
+        // re-enter them. Each field is only filled when it is empty: the
+        // operator may be mid-edit, and overwriting what they typed with the
+        // same value from the gateway loses the caret and reads as the field
+        // fighting back.
+        //
+        // `workerUrl` comes back as the effective mapping service — the
+        // gateway applies `tunnelWorkerUrl` on enable and reports what it
+        // resolved to — so the field shows the address actually in use rather
+        // than a setting the operator cannot see.
+        fillIfEmpty(shortIdField, status.shortId)
+        fillIfEmpty(workerUrlField, status.workerUrl)
+        fillIfEmpty(tokenField, status.token)
+        fillIfEmpty(cfApiField, status.cfApiToken)
         errorText.text = status.friendlyError
         errorText.visibility = if (status.error.isBlank()) View.GONE else View.VISIBLE
         renderConnector(
@@ -540,6 +625,8 @@ class ReachabilitySection(
         // Only the Cloudflare connector has an ingress rule to repoint.
         repairButton.visibility = if (status.live) View.VISIBLE else View.GONE
         renderLocalOnlyWarning(status)
+        renderRotationNotice()
+        renderStableUrlPreview()
     }
     /**
      * Draws one connector's card.
@@ -693,58 +780,211 @@ class ReachabilitySection(
             !loggedIn -> R.string.tunnel_ts_note_not_logged_in
             else -> R.string.tunnel_ts_note_logged_in
         }
+        /**
+         * Whether the Tailscale auth key field is shown for the chosen login
+         * row, or `null` when the group has no selection yet.
+         *
+         * Pure, for the same reason [tailscaleNoteRes] is: the decision is
+         * "does this row need a key", which is a fact about the two rows and
+         * not about the screen. Kept out of the listener so the rule can be
+         * asserted without an Activity, a coroutine, or a gateway behind it.
+         *
+         * `null` for an unselected group rather than a guess: the layout pins
+         * no default and `attach()` sets one, so between inflation and
+         * `attach()` there is genuinely no answer, and rendering one would
+         * draw a field the operator did not ask for.
+         */
+        fun tailscaleKeyVisible(checkedId: Int): Boolean? = when (checkedId) {
+            R.id.tunnel_ts_login_key -> true
+            R.id.tunnel_ts_login_link -> false
+            else -> null
+        }
+        /**
+         * The stable URL the current stable ID and mapping service produce.
+         *
+         * The shape mirrors what the gateway serves: the mapping service
+         * records `r<shortId>` as a subdomain of its own host, so
+         * `https://abc-tunnel.us` with id `ajaja` becomes
+         * `https://rajaja.abc-tunnel.us`. Derived from the fields the
+         * operator is editing, so the preview follows what they type,
+         * including a self-hosted mapping service, instead of describing an
+         * address they have to assemble in their head.
+         *
+         * Pure, for the same reason as [tailscaleNoteRes]: the inputs are the
+         * two field values and the output is the address, which is a fact
+         * about them and not about the screen.
+         *
+         * An empty id returns `""` — the gateway then picks a random one, so
+         * there is no address to preview. A scheme is added when the operator
+         * typed a bare host, and trailing slashes are dropped, because
+         * `https://r<id>.host/` is not the address the mapping serves.
+         */
+        fun stableUrl(shortId: String, workerUrl: String): String {
+            val id = shortId.trim()
+            if (id.isEmpty()) return ""
+            val raw = workerUrl.trim().ifEmpty { "https://abc-tunnel.us" }
+            val withScheme = if (raw.contains("://")) raw else "https://$raw"
+            val host = withScheme
+                .replace(Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://"), "")
+                .trimEnd('/')
+            if (host.isEmpty()) return ""
+            return "https://r$id.$host"
+        }
+        /**
+         * The address the tunnel used to serve, when the gateway reports it
+         * changed, or `""` when it has not.
+         *
+         * A quick tunnel rotates its hostname on every reconnect and the
+         * stable alias absorbs it, so the only thing that breaks is an
+         * address the operator copied by hand earlier. Naming it is what
+         * makes that copy actionable instead of silently dead.
+         *
+         * The comparison is the live address against the previous one, both
+         * from the same status read: `previousUrl` is only populated when a
+         * rotation actually happened, and it is set to the URL the tunnel
+         * served before the change, so an equal pair means "no change".
+         */
+        fun rotatedPreviousUrl(previousUrl: String, currentUrl: String): String {
+            if (previousUrl.isBlank() || currentUrl.isBlank()) return ""
+            if (previousUrl == currentUrl) return ""
+            return previousUrl
+        }
+        /**
+         * Which fields the chosen Cloudflare mode shows.
+         *
+         * A named tunnel needs a connector token; auto-provisioning needs a
+         * Cloud API token and, to create the DNS record, the zone it lives in.
+         * Quick needs neither and is the only mode with a stable ID to type,
+         * because it is the only mode whose address rotates — the mapping
+         * service is what turns that ID into an address that survives the
+         * rotation.
+         *
+         * Pure, for the same reason as [tailscaleKeyVisible]: which field a
+         * mode shows is a fact about the three modes, and the old single
+         * radio group proved how easily it drifts when the rule lives in a
+         * listener that only an Activity can reach. Asserting it here is what
+         * keeps a field from being re-parented into the wrong mode.
+         *
+         * The Tailscale key is not a key of this map and never is: it belongs
+         * to Tailscale's own group, and no Cloudflare mode has a say in it.
+         */
+        fun modeFields(checkedId: Int): Set<Int> = when (checkedId) {
+            R.id.tunnel_mode_named -> setOf(
+                R.id.field_token_layout,
+                R.id.field_domain_layout,
+            )
+            R.id.tunnel_mode_auto -> setOf(
+                R.id.field_cfapi_layout,
+                R.id.field_cfzone_layout,
+                R.id.field_domain_layout,
+            )
+            // Quick is the default, so an unselected group resolves to it.
+            else -> setOf(
+                R.id.field_shortid_layout,
+                R.id.field_worker_url_layout,
+            )
+        }
+    }
+    /** Fills [field] with [value] only when the operator has not typed into it. */
+    private fun fillIfEmpty(field: TextInputEditText, value: String) {
+        if (value.isNotBlank() && field.text?.toString().orEmpty().isBlank()) {
+            field.setText(value)
+        }
     }
     /**
-     * Shows the fields the chosen mode needs, and its hint.
+     * The preview line, or hidden when there is nothing to preview.
+     *
+     * Hidden while the tunnel is running: the live address is already on the
+     * card above, and a second line describing an address that is not the one
+     * being served is worse than no line. Hidden in the two modes whose
+     * address is fixed — a named tunnel's hostname and an auto-provisioned
+     * DNS record are both set on the Cloudflare side, so there is no mapping
+     * service to preview from.
+     */
+    private fun renderStableUrlPreview() {
+        val quick = modeGroup.checkedRadioButtonId == R.id.tunnel_mode_quick
+        val url = stableUrl(
+            shortIdField.text?.toString().orEmpty(),
+            workerUrlField.text?.toString().orEmpty(),
+        )
+        val show = quick && url.isNotEmpty() && !currentStatus.live
+        stableUrlPreview.text =
+            if (show) host.getString(R.string.tunnel_stable_url_preview, url) else ""
+        stableUrlPreview.visibility = if (show) View.VISIBLE else View.GONE
+        workerHintText.visibility = if (quick) View.VISIBLE else View.GONE
+    }
+    /**
+     * The rotation notice, or hidden when the address has not changed.
+     *
+     * Only shown while the tunnel is actually running: a previous address on
+     * a stopped tunnel is a stale one from an earlier session, and pointing
+     * the operator at it would have them fix a client that is already gone.
+     */
+    private fun renderRotationNotice() {
+        val previous = rotatedPreviousUrl(currentStatus.previousUrl, currentStatus.address)
+        val show = currentStatus.live && previous.isNotEmpty()
+        rotatedNotice.text =
+            if (show) host.getString(R.string.tunnel_rotated_notice, previous) else ""
+        rotatedNotice.visibility = if (show) View.VISIBLE else View.GONE
+    }
+    /**
+     * Shows the Cloudflare fields the chosen mode needs, and its hint.
      *
      * A named tunnel needs a connector token; auto-provisioning needs a Cloud
      * API token and, to create the DNS record, the zone it lives in. Quick
      * needs neither, and hiding the fields is what makes that obvious rather
      * than a paragraph the operator has to read.
+     *
+     * The Tailscale key is never touched here: it belongs to Tailscale's own
+     * group ([applyTailscaleLoginMode]), and hiding it from a Cloudflare mode
+     * is what once made the two connectors one choice. Selecting Named used to
+     * blank the auth key a headless gateway needs.
      */
     private fun applyMode() {
-        when (modeGroup.checkedRadioButtonId) {
-            R.id.tunnel_mode_tailscale -> {
-                // The key is optional: without one the gateway answers with a
-                // login URL to open in a browser, which is the only path on a
-                // desktop operator's own machine. Showing the field anyway
-                // keeps the headless case - a gateway nobody can reach a
-                // browser on - reachable without hunting for it.
-                tokenLayout.visibility = View.GONE
-                shortIdLayout.visibility = View.GONE
-                cfApiLayout.visibility = View.GONE
-                cfZoneLayout.visibility = View.GONE
-                domainLayout.visibility = View.GONE
-                tailscaleKeyLayout.visibility = View.VISIBLE
-                hintText.setText(R.string.tunnel_hint_tailscale)
-            }
-            R.id.tunnel_mode_named -> {
-                tokenLayout.visibility = View.VISIBLE
-                shortIdLayout.visibility = View.VISIBLE
-                cfApiLayout.visibility = View.GONE
-                cfZoneLayout.visibility = View.GONE
-                domainLayout.visibility = View.VISIBLE
-                tailscaleKeyLayout.visibility = View.GONE
-                hintText.setText(R.string.tunnel_hint_named)
-            }
-            R.id.tunnel_mode_auto -> {
-                tokenLayout.visibility = View.GONE
-                shortIdLayout.visibility = View.GONE
-                cfApiLayout.visibility = View.VISIBLE
-                cfZoneLayout.visibility = View.VISIBLE
-                domainLayout.visibility = View.VISIBLE
-                tailscaleKeyLayout.visibility = View.GONE
-                hintText.setText(R.string.tunnel_hint_auto)
-            }
-            else -> {
-                tokenLayout.visibility = View.GONE
-                shortIdLayout.visibility = View.GONE
-                cfApiLayout.visibility = View.GONE
-                cfZoneLayout.visibility = View.GONE
-                domainLayout.visibility = View.GONE
-                tailscaleKeyLayout.visibility = View.GONE
-                hintText.setText(R.string.tunnel_hint_quick)
-            }
+        val checked = modeGroup.checkedRadioButtonId
+        val shown = modeFields(checked)
+        // Every mode-owned field is walked rather than only the ones this mode
+        // shows, so a field left visible by an earlier mode is hidden by this
+        // one. The Tailscale key is not in the list and is not touched: it
+        // belongs to Tailscale's own group, and hiding it from a Cloudflare
+        // mode is what once made the two connectors one choice.
+        for (id in modeFields(R.id.tunnel_mode_quick) +
+            modeFields(R.id.tunnel_mode_named) +
+            modeFields(R.id.tunnel_mode_auto)
+        ) {
+            val layout = root.findViewById<TextInputLayout>(id)
+            layout.visibility = if (id in shown) View.VISIBLE else View.GONE
         }
+        hintText.setText(
+            when (checked) {
+                R.id.tunnel_mode_named -> R.string.tunnel_hint_named
+                R.id.tunnel_mode_auto -> R.string.tunnel_hint_auto
+                else -> R.string.tunnel_hint_quick
+            },
+        )
+        renderStableUrlPreview()
+    }
+    /**
+     * Shows the Tailscale auth key only when the operator asked for a key.
+     *
+     * The key is optional in the other direction too, which is why the field is
+     * tied to this group rather than always shown: without one the gateway
+     * answers with the login URL to open in a browser, and a field that looks
+     * mandatory is one an operator with an interactive login will hunt for a
+     * value to put in. Choosing "auth key" shows it because that is the path
+     * that needs it.
+     *
+     * [hintText] is left alone: the hint describes the Cloudflare mode, and
+     * overwriting it from here would make the hint change when a Tailscale row
+     * is picked - the operator would see a Cloudflare hint vanish for a reason
+     * that has nothing to do with the Cloudflare tunnel.
+     */
+    private fun applyTailscaleLoginMode() {
+        tailscaleKeyLayout.visibility =
+            if (tailscaleKeyVisible(tailscaleLoginGroup.checkedRadioButtonId) == true) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
     }
 }

@@ -1,60 +1,259 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!--
+<?xml version="1.0" encoding="utf-8"?><!--
   The light theme.
-
   `AppTheme` is a DayNight theme, so this file is what an operator on the light
   side sees and `values-night/themes.xml` is the dark side. Before this split
   the app shipped one hardcoded dark palette under `AppTheme` and declared it
   DayNight, which meant the "night" branch had nothing to resolve to and every
   attribute fell back to the same dark values — the switcher could pick Light
   and nothing would change.
-
   Every attribute referenced from a layout has to be defined here, and not only
   the ones that happen to exist on the Material parent theme. A layout that
   references an attribute the theme does not carry fails at inflate time with
   "Error inflating class" and takes the whole activity down - it is not a
   warning, and the stack trace names the layout line rather than the missing
   attribute, which makes it look like a view bug.
+
+  Palette and type come from
+  docs/stitch_document_analysis_engine/terracotta_operator/DESIGN.md, the
+  design system this app's screens were built against. Light-mode surface
+  tokens are the design system's own light values (surface-bg-light
+  #F8F9FA, surface-card-light #FFFFFF, surface-card-subtle-light #F1F3F5),
+  not the earlier warm-tinted ones, so the native screens match the
+  dashboard's own light theme.
 -->
 <resources>
+    <!--
+      The splash screen. Android 12+ draws this itself, before the first
+      activity frame, so the operator never sees a blank window while the
+      gateway binary starts - the gap this replaces was a white flash on a cold
+      boot, which reads as a crash.
+      The brand's own terracotta (#FF862A) rather than `brand_terracotta`
+      (#E56A4A): that token drives the dashboard's UI accents, and this is the
+      app's own artwork, the same colour the launcher icon and the dashboard
+      favicon use. Substituting it here would make the splash screen disagree
+      with both.
+      `windowSplashScreenAnimatedIcon` is `ic_splash_logo`, the launcher
+      foreground's mark at 0.62 scale, baked into the path data. A transform
+      group is not used because the system inflates this drawable before the
+      app's own code runs and does not apply one.
+      `windowSplashScreenIconBackgroundColor` is deliberately not set. Setting
+      it is what makes Android mask the icon to a circle, and the mask is the
+      thing that clipped the mark. Leaving it off keeps the flat terracotta
+      behind the mark with no mask at all, which is what the artwork is.
+    -->
+    <style name="Theme.App.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#FF862A</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/AppTheme</item>
+    </style>
     <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Terracotta Operator palette. `primary` is the design system's
+             interactive accent: active gateway state, filled action buttons,
+             active tab indicators. -->
         <item name="colorPrimary">#E56A4A</item>
         <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#FFDBD2</item>
+        <item name="colorOnPrimaryContainer">#3C0800</item>
+        <!-- Semantic status signals, per the design system: running/loopback
+             and successful clipboard operations, restart-in-progress and
+             unsaved deltas, stopped/invalid input and destructive actions. -->
+        <item name="colorSuccess">#4CAF50</item>
+        <item name="colorWarning">#FFB300</item>
         <item name="colorError">#B3261E</item>
         <item name="colorErrorContainer">#F9DEDC</item>
         <item name="colorOnErrorContainer">#410E0B</item>
-        <!-- Surfaces. The dashboard's own light surfaces, so the settings screen
-             and the WebView it sits beside are the same colour. -->
-        <item name="backgroundColor">#FAF7F4</item>
+        <!-- Surfaces: three tonal layers, no drop shadows. Layer 0 canvas,
+             layer 1 cards, layer 2 nested groupings and field backgrounds. -->
+        <item name="backgroundColor">#F8F9FA</item>
         <item name="colorSurface">#FFFFFF</item>
-        <item name="colorSurfaceVariant">#F2EBE5</item>
+        <item name="colorSurfaceVariant">#F1F3F5</item>
         <item name="colorOnSurface">#1C1512</item>
         <item name="colorOnSurfaceVariant">#6B5D54</item>
         <item name="colorOutline">#C9BFB7</item>
-        <!-- Text appearances. Material's own names, with sizes that match the
-             dashboard's body scale. -->
+        <!-- Layer 1 (cards) and layer 2 (nested groupings, field backgrounds).
+             `colorSurface` is the card layer, `colorSurfaceVariant` the
+             nested one; `surfaceSubtle` is the explicit layer-2 name a layout
+             can use inside a card without reaching for a container colour. -->
+        <item name="surfaceCard">#FFFFFF</item>
+        <item name="surfaceCardSubtle">#F1F3F5</item>
+        <item name="outlineVariant">#0D000000</item>
+        <!-- Tertiary: the design system's warm accent for telemetry that is
+             neither a success nor a warning. -->
+        <item name="colorTertiary">#D17C25</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <!-- The 12% terracotta tint the design system puts behind the Status
+             Hero Card, so operational state reads without an elevation jump. -->
+        <item name="brandContainer">#F6E4DE</item>
+        <!-- Text appearances. Material's own names, with the design system's
+             type scale. `sans` is the structural family and `mono` the
+             telemetry family: addresses, ports, byte counts, versions. -->
+        <item name="fontSans">@font/plus_jakarta_sans_regular</item>
+        <item name="fontSansMedium">@font/plus_jakarta_sans_medium</item>
+        <item name="fontSansSemibold">@font/plus_jakarta_sans_semibold</item>
+        <item name="fontSansBold">@font/plus_jakarta_sans_bold</item>
+        <item name="fontMono">@font/jetbrains_mono_regular</item>
         <item name="textAppearanceHeadlineSmall">@style/TextAppearance.App.HeadlineSmall</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.App.TitleMedium</item>
         <item name="textAppearanceTitleSmall">@style/TextAppearance.App.TitleSmall</item>
         <item name="textAppearanceBodyMedium">@style/TextAppearance.App.BodyMedium</item>
         <item name="textAppearanceBodySmall">@style/TextAppearance.App.BodySmall</item>
-        <item name="android:statusBarColor">#E56A4A</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance.App.LabelMedium</item>
+        <item name="textAppearanceLabelSmall">@style/TextAppearance.App.LabelSmall</item>
+        <item name="textAppearanceMonoMedium">@style/TextAppearance.App.MonoMedium</item>
+        <item name="textAppearanceMonoSmall">@style/TextAppearance.App.MonoSmall</item>
+        <item name="android:statusBarColor">#F8F9FA</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#FAF7F4</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
     </style>
+    <!-- headline-sm: 24/32, weight 600, tracking -0.01em. -->
     <style name="TextAppearance.App.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_semibold</item>
         <item name="android:textColor">#1C1512</item>
-        <item name="android:textSize">22sp</item>
+        <item name="android:textSize">24sp</item>
+        <item name="android:letterSpacing">-0.01</item>
+        <item name="android:textStyle">bold</item>
     </style>
+    <!-- title-md: 16/24, weight 600. -->
+    <style name="TextAppearance.App.TitleMedium" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_semibold</item>
+        <item name="android:textColor">#1C1512</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <!-- title-sm: 14/20, weight 600. -->
     <style name="TextAppearance.App.TitleSmall" parent="TextAppearance.Material3.TitleSmall">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_semibold</item>
         <item name="android:textColor">#1C1512</item>
         <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
     </style>
+    <!-- body-lg: 16/24, weight 400. -->
+    <style name="TextAppearance.App.BodyLarge" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:textColor">#1C1512</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+    <!-- body-md: 14/20, weight 400. -->
     <style name="TextAppearance.App.BodyMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
         <item name="android:textColor">#6B5D54</item>
         <item name="android:textSize">14sp</item>
     </style>
+    <!-- body-sm: 12/16, weight 400. -->
     <style name="TextAppearance.App.BodySmall" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
         <item name="android:textColor">#6B5D54</item>
         <item name="android:textSize">12sp</item>
+    </style>
+    <!-- label-md: 12/16, weight 600, tracking 0.04em - section eyebrows. -->
+    <style name="TextAppearance.App.LabelMedium" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:textColor">#6B5D54</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:letterSpacing">0.04</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <!-- label-sm: 11/14, weight 500 - card meta and row captions. -->
+    <style name="TextAppearance.App.LabelSmall" parent="TextAppearance.Material3.LabelSmall">
+        <item name="android:fontFamily">@font/plus_jakarta_sans_medium</item>
+        <item name="android:textColor">#6B5D54</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:letterSpacing">0.05</item>
+    </style>
+    <!-- mono-md: 13/18, JetBrains Mono - addresses, ports, byte counts. -->
+    <style name="TextAppearance.App.MonoMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:fontFamily">@font/jetbrains_mono_regular</item>
+        <item name="android:textColor">#1C1512</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <!-- mono-sm: 11/16, JetBrains Mono - log lines and dense telemetry. -->
+    <style name="TextAppearance.App.MonoSmall" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:fontFamily">@font/jetbrains_mono_regular</item>
+        <item name="android:textColor">#6B5D54</item>
+        <item name="android:textSize">11sp</item>
+    </style>
+    <!--
+      The notification's copy-URL menu. A translucent theme so the panel stays
+      visible behind the list: this is opened from a notification action, and
+      an opaque background would hide the notification it was opened from,
+      leaving the operator guessing which gateway they are copying from.
+      It is not a Dialog theme because a dialog is dismissed by a tap outside,
+      and this list is opened from a notification action where the next tap is
+      the choice itself.
+    -->
+    <style name="AppTheme.Transparent" parent="AppTheme">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+    <!-- One row of the copy-URL menu: label above, the value it copies below. -->
+    <style name="Widget.App.CopyRow" parent="TextAppearance.App.BodyMedium">
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:paddingVertical">12dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+    <!--
+      Terracotta Operator button styles, from the design system's Components
+      section. Height 56dp, radius 10dp. The filled primary carries the
+      terracotta fill and a white bold label for the single high-stakes
+      state action (Start/Stop gateway); the outlined secondary carries a 1.5dp
+      border and a transparent background for frequent non-destructive tasks
+      (Restart).
+    -->
+    <style name="Widget.App.Button.Primary" parent="Widget.Material3.Button">
+        <item name="android:background">@drawable/bg_button_primary</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.01</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:paddingHorizontal">20dp</item>
+        <item name="cornerRadius">10dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+    <style name="Widget.App.Button.Secondary" parent="Widget.Material3.Button">
+        <!--
+          `backgroundTint` has to be cleared explicitly. Material's own
+          `Widget.Material3.Button` resolves `backgroundTint` from the theme's
+          `colorPrimary`, and `AppCompatDelegate`/`MaterialButton` applies that
+          tint *over* the background drawable - so an outlined button whose
+          `android:background` is a transparent 1.5dp border still renders as a
+          solid terracotta block, which is what the screenshot showed. Setting
+          it to a transparent tint lets the drawable's own stroke and fill
+          reach the screen.
+        -->
+        <item name="backgroundTint">@android:color/transparent</item>
+        <!--
+          `colorButtonNormal` too. The layout uses a plain `<Button>`, which
+          androidx inflates as `AppCompatButton`, and that widget tints its
+          background with the theme's `colorButtonNormal` - which this theme
+          leaves unset, so it inherits Material's own default of `colorPrimary`,
+          the terracotta. Clearing both attributes is what lets the outlined
+          drawable's own stroke and transparent fill reach the screen; setting
+          only `backgroundTint` left the widget's own tint in place and the
+          button still drew as a solid terracotta block.
+        -->
+        <item name="colorButtonNormal">@android:color/transparent</item>
+        <item name="android:background">@drawable/bg_button_secondary</item>
+        <item name="android:textColor">#E56A4A</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.01</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:paddingHorizontal">20dp</item>
+        <item name="cornerRadius">10dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+    <!-- Cards: 14dp radius, the design system's `rounded-lg`. -->
+    <style name="Widget.App.Card" parent="">
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">16dp</item>
     </style>
 </resources>

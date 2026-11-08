@@ -5,7 +5,7 @@ server-side proxy with a mobile client. The dashboard is the same Svelte
 bundle the desktop binary serves, so every feature lands on both without a
 second implementation.
 
-Verified on a Redmi 4 (`santoni`), Android 10 (API 29), **non-root**, 2026-11-02:
+Verified on a Redmi 4 (`santoni`), Android 10 (API 29), **non-root**, 2026-11-02.
 
 | Check | Result |
 | --- | --- |
@@ -41,7 +41,7 @@ would have been caught by an endpoint test:
    was listening. Measured on the device: the port is refused for about 3 s and
    answers from ~4 s. The activity now polls `/health` before navigating, with a
    20 s budget, instead of loading the URL immediately.
-3. **A dead dashboard after an endpoint stop** — `MainActivity` skipped
+3. **A dead dashboard after an endpoint stop** — the dashboard fragment skipped
    `GatewayService.start()` when a static `isRunning` flag was still true, so
    reopening the app showed an error page with no way back. The service is now
    always asked and checks its own child process.
@@ -59,20 +59,48 @@ android/
   local.properties                     sdk.dir (generated, gitignored)
   app/
     build.gradle                       minSdk 29, targetSdk 34, Kotlin
-    src/main/AndroidManifest.xml       permissions, service, activities
-    src/main/java/com/ninerouter/go/
-      GatewayBinary.kt                 resolves the binary in nativeLibraryDir
-      GatewayConfig.kt                 data dir, host, port, tunnel, autostart
-      GatewayService.kt                foreground service, owns the child process
-      GatewayStop.kt                   stop via endpoint + derived CLI token
-      GatewayNotification.kt           persistent notification + stop action
-      TunnelDaemon.kt                  runs cloudflared / tailscaled as children
-      MainActivity.kt                  the dashboard WebView + settings entry
-      SettingsActivity.kt              native config and run/restart/stop controls
-      BrowserActivity.kt               address bar + WebView for checking the dashboard
+    src/main/AndroidManifest.xml       permissions, service, host activity
+    src/main/java/go/ninerouter/
+      AppHostActivity.kt              one host: bottom nav (App + Dashboard), drawer
+      BootReceiver.kt                 BOOT_COMPLETED → gateway start (opt-in)
+      HomeFragment.kt                 address + run/restart/stop controls
+      SettingsFragment.kt             native config: DATA_DIR, HOST, PORT, tunnel, startup
+      LogsFragment.kt                 gateway log, two tabs (system + proxy)
+      AboutFragment.kt                version and credits
+      DashboardFragment.kt            the dashboard WebView
+      GatewayBinary.kt                resolves the binary in nativeLibraryDir
+      GatewayBinaryUpdater.kt         in-place binary replacement from Releases
+      GatewayConfig.kt                data dir, host, port, tunnel, startup switches
+      GatewayService.kt               foreground service, owns the child process
+      GatewayStop.kt                  stop via endpoint + derived CLI token
+      GatewayNotification.kt          persistent notification + stop action
+      TunnelDaemon.kt                 runs cloudflared / tailscaled as children
+      InAppUpdater.kt                 APK update from GitHub Releases
+      ApiClient.kt                    OkHttp + CLI token, dashboard REST calls
+      DashboardAuthClient.kt          sign-in, stored password
+      DashboardSettingsSection.kt     dashboard settings form
+      DashboardSettingsStore.kt       dashboard settings persistence
+      DataDirStore.kt                 data-dir entries (SAF + internal)
+      DataDirMigrator.kt              moves gateway data between dirs
+      DataDirBackup.kt                backup/restore of the gateway data dir
+      LogReader.kt                    reads and formats the gateway log
+      ReachabilitySection.kt          LAN / public / tailnet address rows
+      ThemeController.kt              light/dark, applied before first frame
+      CliToken.kt                     derives the gateway CLI token
+      AppLog.kt                       file-backed app log
     src/main/res/                      layout, strings, theme, vector icon
     src/main/jniLibs/arm64-v8a/        lib9router.so, libcloudflared.so (built, gitignored)
+    src/test/java/go/ninerouter/       16 Robolectric + JVM test suites
 ```
+
+## One host, two tabs
+The launcher activity is the app's host: one activity holding the bottom bar's
+two tabs — **App** is the native half (Home, Settings, Logs, About, reached with
+the drawer) and **Dashboard** is the gateway's own Svelte bundle in a WebView.
+Every screen used to be its own activity, which meant a tab switch was an
+activity switch: the WebView reloaded the gateway on every switch away and back.
+One host keeps both tabs attached, and the dashboard tab is created lazily so a
+cold start does not boot the gateway for an operator who asked for Home.
 
 ## Native screens
 
@@ -80,25 +108,52 @@ The dashboard is served *by* the gateway, so it cannot configure the gateway's
 own bind address — changing the port from a page that is being served on that
 port takes the page away with it. That is what the native screens are for.
 
-**Settings** (`SettingsActivity`) holds the values the Go side reads as
+**Settings** (`SettingsFragment`) holds the values the Go side reads as
 environment variables: `DATA_DIR`, `HOST`, `PORT`, plus the tunnel selection and
-an autostart switch. Each field carries its environment variable name as helper
+two startup switches. Each field carries its environment variable name as helper
 text so a misconfiguration can be traced without reading source. Validation is
 live — a port outside 1024..65535 is rejected before the press, because an app
 cannot bind a privileged port and the resulting `bind: permission denied` reads
 like a crash.
+## Startup: two switches, two triggers
+The gateway is what every native screen and the dashboard serve, so the host
+starts it when the app opens (`GatewayConfig.startOnAppOpen`, default on) rather
+than leaving a cold open showing a System section full of dashes until the
+operator finds Run. The boot trigger is separate and defaults off: a foreground
+service appearing after a reboot the operator never asked for is the worse
+surprise, and Android only delivers `BOOT_COMPLETED` to an app that has been
+opened at least once, so an on-by-default boot switch would read as broken on
+the first boot after install.
+
+Two details the platform forced:
+
+- The receiver must be `exported="true"` despite having no reason to talk to
+  other apps. On Android 12+ the system's own `BOOT_COMPLETED` is dropped for an
+  unexported receiver, so the gateway silently never starts and the switch reads
+  as broken. `BootReceiver` answers that one action and ignores the rest
+  (`LOCKED_BOOT_COMPLETED` arrives before the user is unlocked, where starting a
+  foreground service is refused).
+- A receiver registered with `registerReceiver()` only exists while the process
+  does, so the boot path has to be manifest-declared — which is also why the
+  setting is read from SharedPreferences at broadcast time rather than cached.
+
+## The notification is the "connected" indicator
+
+"Gateway connected" on this device is the foreground service's row in the
+notification panel: it is the only visible proof the gateway is up, and the
+service cannot run without it — Android kills a foreground service that stops
+posting. Android 13+ holds every notification until `POST_NOTIFICATIONS` is
+granted at runtime, and an OEM build (this one is XOS) defaults an app that has
+never been asked to `NONE`, so the manifest declaration alone measured four
+notifications posted and four blocked. The host therefore asks on open
+(`AppHostActivity.onCreate`), which is what makes both the running indicator and
+the boot start usable. `NotificationPermissionTest` pins the ask, the
+already-granted case, the pre-API-33 case, and the channel's own importance.
 
 **Run / Restart / Stop** act on the service. Restart is the only way to apply a
 changed host, port or data directory, and the settings screen says so. The
 status is read from the child process rather than from the intent that was sent,
 so a gateway that failed to start shows Stopped rather than Running.
-
-**Browser** (`BrowserActivity`) is opened from Settings on purpose. Its job is to
-check the dashboard from outside the app that serves it: the gateway can be up,
-`/health` can answer 200, and the dashboard can still be blank, because the
-embedded `web/dist` is compiled into the Go binary and a stale binary serves a
-stale dashboard. The address bar is always visible, and the error view names the
-exact URL and the exact error code rather than showing a blank rectangle.
 
 ## Tunnels
 
@@ -196,7 +251,7 @@ matching permission, so it is a hard error, not a warning.
 
 ```bash
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.ninerouter.go/.MainActivity
+adb shell am start -n go.ninerouter.app/.AppHostActivity
 scripts/verify-android.sh      # proves the child process and the HTTP listener
 ```
 
@@ -263,7 +318,14 @@ derivation so the two cannot drift.
 - **No self-update.** The updater looks for `android_arm64` release assets that
   the release workflow does not publish. Updates ship as a new APK.
 - **No systemd/cron autostart.** The `service install` subcommands have no
-  Android equivalent; the foreground service is the mechanism.
+  Android equivalent. What exists is the app's own two startup switches
+  (Settings ▸ Startup): the host starts the gateway when the app opens, and an
+  opt-in `BOOT_COMPLETED` receiver starts it after a device reboot. The boot
+  switch needs the app to have been opened at least once — Android only
+  delivers `BOOT_COMPLETED` to an app that has run — and some OEM builds
+  (this device is a Transsion/XOS) hold the broadcast back entirely until the
+  operator allows the app in their own auto-start manager, which is a platform
+  restriction the app cannot bypass.
 - **DNS is broken in an `adb shell`.** `/etc/resolv.conf` is absent there and
   lookups go to `[::1]:53` and fail. Upstream provider calls must therefore be
   tested from inside the app, not from `adb shell`. This is a shell-context

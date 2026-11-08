@@ -1,45 +1,33 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!--
-  The app's side navigation menu.
-  One order, and the line in it is what an operator can reach without the
-  gateway dashboard: Home first, then the screens that belong to this app
-  rather than to the gateway's data - Logs, Tunnels, Settings, About - and
-  "Dashboard" last, as a single row that opens the gateway's own dashboard.
-  The dashboard's own pages are not rows here. They are the dashboard's
-  sidebar rows, they live in the dashboard itself, and listing them here
-  duplicated the gateway's navigation in a place that could not keep up with
-  it: the dashboard hides and rearranges those rows from its own Sidebar
-  panel, and a copy of the list here would have gone stale the first time an
-  operator changed it. One row opens the dashboard; the sidebar inside it is
-  the dashboard's own, and it is the one the operator arranges.
+<?xml version="1.0" encoding="utf-8"?><!--
+  The drawer's rows, and only the app half's four screens.
+
+  The dashboard row is gone: it was the last row here, and it opened the same
+  WebView the bottom bar's Dashboard tab opens. Two ways to reach one surface
+  is one more than an operator can hold, and the one that survived is the one
+  that is visible from every screen in the app.
+
+  The dashboard's own pages are not here either. The drawer used to rebuild a
+  submenu of them on every attach, read from the gateway's navVisibility
+  setting, and it could not keep up: the dashboard hides and rearranges those
+  rows from its own Sidebar panel, so a row an operator hid still answered
+  here and a row they revealed was missing. The dashboard's sidebar is the
+  navigation for its own pages; this menu is the navigation for the app's.
 -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
-    <group android:checkableBehavior="single">
-        <item
-            android:id="@+id/nav_home"
-            android:icon="@drawable/ic_nav_home"
-            android:title="@string/nav_home" />
-        <item
-            android:id="@+id/nav_logs"
-            android:icon="@drawable/ic_nav_logs"
-            android:title="@string/nav_logs" />
-        <item
-            android:id="@+id/nav_settings"
-            android:icon="@drawable/ic_nav_settings"
-            android:title="@string/nav_settings" />
-        <item
-            android:id="@+id/nav_about"
-            android:icon="@drawable/ic_nav_about"
-            android:title="@string/nav_about" />
-        <!--
-          Opens the dashboard's own default page. There is no submenu: the
-          dashboard's sidebar is the navigation for its own pages, and it is
-          reachable from the dashboard's own top bar (the hamburger on narrow
-          screens). This row takes the operator to the dashboard, nothing more.
-        -->
-        <item
-            android:id="@+id/nav_dashboard"
-            android:icon="@drawable/ic_nav_dashboard"
-            android:title="@string/nav_dashboard" />
-    </group>
+    <item
+        android:id="@+id/nav_home"
+        android:icon="@drawable/ic_nav_home"
+        android:title="@string/nav_home" />
+    <item
+        android:id="@+id/nav_settings"
+        android:icon="@drawable/ic_nav_settings"
+        android:title="@string/nav_settings" />
+    <item
+        android:id="@+id/nav_logs"
+        android:icon="@drawable/ic_nav_logs"
+        android:title="@string/nav_logs" />
+    <item
+        android:id="@+id/nav_about"
+        android:icon="@drawable/ic_nav_about"
+        android:title="@string/nav_about" />
 </menu>

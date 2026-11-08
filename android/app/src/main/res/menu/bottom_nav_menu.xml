@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The bottom navigation: the app's two surfaces.
+  App is the native half - Home, Settings, Logs, About, reached with the
+  drawer inside that tab. Dashboard is the gateway's own Svelte bundle in a
+  WebView, which is the other half and has no native rows of its own to
+  list: the dashboard's sidebar is its navigation, and copying it here is
+  what the drawer comment has said since the beginning.
+  Two tabs rather than five because the bottom bar is the app's top-level
+  switch, not a list of every screen. A bar with five items is a menu
+  wearing a bottom bar's clothes, and on a phone the labels shrink to
+  unreadable.
+  Fixed rather than shifting: with two items there is nothing to shift for.
+-->
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/tab_app"
+        android:icon="@drawable/ic_nav_home"
+        android:title="@string/tab_app" />
+    <item
+        android:id="@+id/tab_dashboard"
+        android:icon="@drawable/ic_nav_dashboard"
+        android:title="@string/tab_dashboard" />
+</menu>

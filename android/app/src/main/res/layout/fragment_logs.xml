@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The gateway log screen, as a fragment.
+  The host owns the app bar, the bottom navigation and the drawer, so this
+  layout carries only the content: no DrawerLayout wrapper, no app bar
+  include, no NavigationView. The ids are unchanged, so the fragment code
+  finds the same views it always did.
+-->
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/backgroundColor">
+
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+        <!--
+          Two logs, two tabs, one screen.
+          The gateway's own output and the app's output answer different
+          questions - "why did that request fail" against "why did the app
+          fail to reach the gateway" - and an operator diagnosing one needs the
+          other one out of the way. A ViewPager2 rather than a manual
+          ViewSwitcher: the swipe between them is the gesture an operator
+          expects from a pair of tabs, and the pager keeps each tab's scroll
+          position so switching back to the gateway log does not jump to the
+          top. The tab strip is fixed rather than scrollable because there are
+          exactly two tabs, and it sits below the app bar so the app bar keeps
+          its refresh action for whichever log is showing.
+        -->
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/log_tabs"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/colorSurface"
+            app:tabMode="fixed"
+            app:tabGravity="fill" />
+        <androidx.viewpager2.widget.ViewPager2
+            android:id="@+id/log_pager"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+
+</FrameLayout>

@@ -14,6 +14,7 @@ import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Owns the gateway child process.
@@ -41,6 +42,32 @@ class GatewayService : Service() {
 
         /** Set once the gateway has answered on its listener. */
         val isRunning = AtomicBoolean(false)
+
+        /**
+         * When the gateway was last started, in `elapsedRealtime` terms.
+         *
+         * Written by the service at the moment [isRunning] turns true, and
+         * zeroed when it turns false, because the service owns the gateway's
+         * lifecycle and a screen that measures it locally would restart its own
+         * count on every configuration change - an operator who rotated the
+         * phone would watch a two-hour gateway report "Up 3s".
+         *
+         * `elapsedRealtime` rather than `currentTimeMillis`: it is monotonic,
+         * so a clock adjustment or a timezone change cannot make the uptime go
+         * backwards, and it is already the right basis for a duration.
+         */
+        val startedAt = AtomicLong(0L)
+        /**
+         * The live child process, for the host screen's telemetry read.
+         *
+         * Written by the instance at start and cleared at stop. It is a
+         * `@Volatile` reference rather than the instance's own field because
+         * the telemetry section is constructed by a fragment that has no
+         * handle on the service, and the read it makes is two small `/proc`
+         * files keyed by this process's pid.
+         */
+        @Volatile
+        var processRef: Process? = null
 
         fun start(context: Context) {
             val intent = Intent(context, GatewayService::class.java).apply {
@@ -161,8 +188,6 @@ class GatewayService : Service() {
         // default when nothing is saved, which is the location that survives an
         // app update without a backup agent.
         val dataDir = dataDirStore.effectiveDir(this)
-        val port = config.portOrDefault()
-        val host = config.host
         val log = File(filesDir, "gateway.log")
         logFile = log
 
@@ -213,6 +238,7 @@ class GatewayService : Service() {
         try {
             val started = builder.start()
             process = started
+            processRef = started
             // A child whose stdin is the inherited pipe would read EOF on the
             // menu; closing it is what makes the bare invocation boot the
             // server. See the class doc.
@@ -222,6 +248,7 @@ class GatewayService : Service() {
                 try {
                     val code = started.waitFor()
                     isRunning.set(false)
+                    startedAt.set(0L)
                     updateNotification(getString(R.string.gateway_stopped))
                     AppLog.w("GatewayService", "gateway exited with code $code")
                 } catch (_: InterruptedException) {
@@ -233,12 +260,13 @@ class GatewayService : Service() {
                 start()
             }
 
-            // The flag is what SettingsActivity reads to decide whether the
+            // The flag is what SettingsFragment reads to decide whether the
             // gateway is up, and it used to be written on the stop paths only:
             // a gateway that had started and was serving fine still reported
             // "Stopped" until it exited, so Run looked broken and the Restart
             // and Stop buttons stayed disabled.
             isRunning.set(true)
+            startedAt.set(android.os.SystemClock.elapsedRealtime())
             updateNotification(getString(R.string.gateway_running))
 
         } catch (e: IOException) {
@@ -250,6 +278,7 @@ class GatewayService : Service() {
         val current = process
         if (current == null || !current.isAlive) {
             isRunning.set(false)
+            startedAt.set(0L)
             stopSelf()
             return
         }
@@ -298,7 +327,9 @@ class GatewayService : Service() {
         // published URL pointing at a closed port is worse than no URL.
 
         isRunning.set(false)
+        startedAt.set(0L)
         process = null
+        processRef = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -354,6 +385,7 @@ class GatewayService : Service() {
 
     private fun fail(message: String, cause: Exception) {
         isRunning.set(false)
+        startedAt.set(0L)
         updateNotification(message)
         AppLog.e("GatewayService", message, cause)
     }

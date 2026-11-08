@@ -1,19 +1,19 @@
 package go.ninerouter.app
-
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.lifecycle.lifecycleScope
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.getSystemService
-import com.google.android.material.appbar.MaterialToolbar
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
-
 /**
  * The about screen: what this app is, who built it, and the two version
  * numbers an operator needs when reporting a problem.
@@ -31,16 +31,23 @@ import kotlinx.coroutines.launch
  * and shareable: an address that can only be read off a screen is one that
  * gets retyped, and retyping a hostname is where the typos come from.
  */
-class AboutActivity : AppCompatActivity() {
-    private lateinit var drawer: NavDrawer
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_about)
-        findViewById<MaterialToolbar>(R.id.app_bar).apply {
-            setNavigationOnClickListener { finish() }
-        }
-        findViewById<TextView>(R.id.about_versions).text = buildString {
+class AboutFragment : Fragment() {
+    /**
+     * The public address as the gateway last reported it.
+     *
+     * Kept rather than re-read on every copy because the share button is a
+     * synchronous callback and the API call is not: a copy that fired its own
+     * read would either block the click or race it. The value is refreshed
+     * whenever [showAccess] runs, which is on every resume.
+     */
+    private var lastKnownPublicUrl: String = ""
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        val view = inflater.inflate(R.layout.fragment_about, container, false)
+        view.findViewById<TextView>(R.id.about_versions).text = buildString {
             append(getString(R.string.about_gateway_version))
             append(": ")
             append(BuildConfig.GATEWAY_VERSION)
@@ -52,37 +59,28 @@ class AboutActivity : AppCompatActivity() {
             append(BuildConfig.VERSION_CODE)
             append(")")
         }
-        showAccess()
-        findViewById<Button>(R.id.about_button_copy).setOnClickListener { copyAddress() }
-        findViewById<Button>(R.id.about_button_share).setOnClickListener { shareAddress() }
-        findViewById<TextView>(R.id.about_wiki_row).setOnClickListener { openWiki() }
-        drawer = NavDrawer(
-            host = this,
-            drawer = findViewById(R.id.drawer_layout),
-            toolbar = findViewById(R.id.app_bar),
-            navigation = findViewById(R.id.nav_view),
-            current = NavDrawer.Destination.About,
-        )
-        drawer.attach()
+        view.findViewById<Button>(R.id.about_button_copy).setOnClickListener { copyAddress() }
+        view.findViewById<Button>(R.id.about_button_share).setOnClickListener { shareAddress() }
+        view.findViewById<TextView>(R.id.about_wiki_row).setOnClickListener { openWiki() }
+        return view
     }
 
+    /**
+     * Fills the address rows once the view exists.
+     *
+     * showAccess reaches its rows through requireView(), which throws before
+     * onCreateView has returned, so the first fill moves here.
+     */
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        showAccess()
+    }
     override fun onResume() {
         super.onResume()
         // Reread on resume: the tunnel URL arrives asynchronously, so the row
         // is often still empty on the pass that runs while the screen opens.
         showAccess()
     }
-
-    /**
-     * The public address as the gateway last reported it.
-     *
-     * Kept rather than re-read on every copy because the share button is a
-     * synchronous callback and the API call is not: a copy that fired its own
-     * read would either block the click or race it. The value is refreshed
-     * whenever [showAccess] runs, which is on every resume.
-     */
-    private var lastKnownPublicUrl: String = ""
-
     /**
      * Fills the two address rows.
      *
@@ -93,23 +91,21 @@ class AboutActivity : AppCompatActivity() {
      * operator waits for something that is never coming.
      */
     private fun showAccess() {
-        val config = GatewayConfig(this)
-        findViewById<TextView>(R.id.about_url_local_value).text = config.dashboardUrl()
+        val config = GatewayConfig(requireContext())
+        requireView().findViewById<TextView>(R.id.about_url_local_value).text = config.dashboardUrl()
         // The public address comes from the gateway's own tunnel API, not from
         // a local cache: the app stopped driving cloudflared, so it stopped
         // being the thing that knows the URL. The read is off the main thread
         // for the same reason every other read of it is.
-        val localValue = findViewById<TextView>(R.id.about_url_public_value)
+        val localValue = requireView().findViewById<TextView>(R.id.about_url_public_value)
         localValue.text = getString(R.string.about_url_none)
-        lifecycleScope.launch {
-            val status = TunnelApiClient(this@AboutActivity).status()
-            if (!isFinishing && !isDestroyed) {
-                lastKnownPublicUrl = status.address
-                localValue.text = status.address.ifBlank { getString(R.string.about_url_none) }
-            }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val status = TunnelApiClient(requireContext()).status()
+            if (view == null) return@launch
+            lastKnownPublicUrl = status.address
+            localValue.text = status.address.ifBlank { getString(R.string.about_url_none) }
         }
     }
-
     /**
      * The address worth handing to another device: the public one when a
      * tunnel is up, the local one otherwise.
@@ -118,10 +114,9 @@ class AboutActivity : AppCompatActivity() {
      * operator a URL that only works on the device they are already holding.
      */
     private fun addressToShare(): String =
-        lastKnownPublicUrl.ifBlank { GatewayConfig(this).dashboardUrl() }
-
+        lastKnownPublicUrl.ifBlank { GatewayConfig(requireContext()).dashboardUrl() }
     private fun copyAddress() {
-        val clipboard = getSystemService<ClipboardManager>() ?: return
+        val clipboard = requireContext().getSystemService<ClipboardManager>() ?: return
         clipboard.setPrimaryClip(
             ClipData.newPlainText(getString(R.string.about_share_subject), addressToShare()),
         )
@@ -130,10 +125,9 @@ class AboutActivity : AppCompatActivity() {
         // that there is no system feedback, so the toast is the only signal
         // that the copy worked.
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(this, R.string.about_copied, Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.about_copied, Toast.LENGTH_SHORT).show()
         }
     }
-
     private fun shareAddress() {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

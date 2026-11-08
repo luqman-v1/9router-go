@@ -4,56 +4,41 @@
   reason when it refuses. Included by the Home screen so the address of the
   gateway and the thing that publishes it are one screen, not two that the
   operator has to walk between.
-
-  Two connectors, one card each, because they are two connectors. Tailscale and
-  Cloudflared run at the same time on the same gateway and neither stops the
-  other: the gateway's own routes are separate (tunnel/disable stops
-  cloudflared, tunnel/tailscale-disable stops Funnel), so a single row and a
-  single button would report whichever connector the operator last touched as
-  "the tunnel".
-
-  The mode radios and their fields follow, because the next question after "is
-  it reachable" is "with what credentials". Quick needs nothing from Cloudflare
-  and is the default, because it is the only mode that can be made to work on a
-  first visit without an account.
+  One section per connector, not one card holding both. Tailscale and cloudflared
+  run at the same time on the same gateway and neither stops the other: the
+  gateway's own routes are separate (tunnel/disable stops cloudflared,
+  tunnel/tailscale-disable stops Funnel), so a shared card reported whichever
+  connector the operator last touched as "the tunnel". Each section below holds
+  that connector's live state, the credentials its modes need, and the button
+  that starts it - so a Cloudflare field can never be read as Tailscale's input
+  and a Tailscale login method can never be read as a fourth Cloudflare mode.
+  Quick needs nothing from Cloudflare and is the default, because it is the only
+  mode that can be made to work on a first visit without an account.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical">
-    <!-- Live state. -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@drawable/bg_card"
-        android:orientation="vertical"
-        android:padding="16dp">
     <!--
-      Two connectors, one card each, because they are two
-      connectors. Tailscale and Cloudflared run at the same time
-      on the same gateway and neither stops the other: the
-      gateway's own routes are separate (tunnel/disable stops
-      cloudflared, tunnel/tailscale-disable stops Funnel), so a
-      screen with one row and one button would report whichever
-      connector the operator last touched as "the tunnel".
+      Cloudflare: state, mode, credentials, start. One section because it is
+      one connector, and because a screen with one row and one button would
+      report whichever connector the operator last touched as "the tunnel".
     -->
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/tunnel_connectors_title"
-        android:textAppearance="?attr/textAppearanceTitleSmall" />
-
-    <!-- Cloudflare connector -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
         android:background="@drawable/bg_card"
         android:orientation="vertical"
         android:padding="16dp">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/tunnel_section_cloudflare"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
             <View
@@ -77,123 +62,14 @@
             android:textAppearance="?attr/textAppearanceBodySmall"
             android:textIsSelectable="true"
             android:visibility="gone" />
-        <Button
-            android:id="@+id/button_cf_toggle"
-            style="?attr/materialButtonStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="@string/tunnel_enable" />
-        <Button
-            android:id="@+id/button_tunnel_repair"
-            style="?attr/borderlessButtonStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/tunnel_repair"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <!-- Tailscale connector -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_card"
-        android:orientation="vertical"
-        android:padding="16dp">
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-            <View
-                android:id="@+id/ts_dot"
-                android:layout_width="10dp"
-                android:layout_height="10dp"
-                android:background="@drawable/status_dot_stopped" />
-            <TextView
-                android:id="@+id/ts_state"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:text="@string/tunnel_connector_off"
-                android:textAppearance="?attr/textAppearanceTitleSmall" />
-        </LinearLayout>
-        <TextView
-            android:id="@+id/ts_url"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:textAppearance="?attr/textAppearanceBodySmall"
-            android:textIsSelectable="true"
-            android:visibility="gone" />
-        <TextView
-            android:id="@+id/ts_note"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:textAppearance="?attr/textAppearanceBodySmall"
-            android:textColor="?attr/colorOnSurfaceVariant"
-            android:visibility="gone" />
-        <Button
-            android:id="@+id/button_ts_toggle"
-            style="?attr/materialButtonStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="@string/tunnel_enable" />
-    </LinearLayout>
-
-    <!--
-      The gateway's own words when it refused. A tunnel that
-      will not start almost always has a reason on the server
-      side - login not required to be set, cloudflared not
-      downloaded yet - and that reason is the only part of this
-      screen that tells the operator what to do next.
-    -->
-    <TextView
-        android:id="@+id/tunnel_error"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:textAppearance="?attr/textAppearanceBodySmall"
-        android:textColor="?attr/colorError"
-        android:visibility="gone" />
-
-    <!--
-      Shown when neither connector is up, so the gateway answers
-      only on loopback. Not a status line and not a warning about
-      the tunnel: it names the thing that is actually exposed when
-      the dashboard password is still the one the gateway shipped
-      with. The gateway refuses a remote login on a default
-      password (internal/handlers/dashboard/auth.go), so this is
-      the step that unblocks the tunnel as well as the hole.
-    -->
-    <TextView
-        android:id="@+id/tunnel_local_only_warning"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_card"
-        android:padding="12dp"
-        android:textAppearance="?attr/textAppearanceBodySmall"
-        android:textColor="?attr/colorError"
-        android:visibility="gone" />
-
-    </LinearLayout>
-    <!-- Mode, and the credentials each mode needs. -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:background="@drawable/bg_card"
-        android:orientation="vertical"
-        android:padding="16dp">
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/tunnel_mode_title"
-            android:textAppearance="?attr/textAppearanceTitleSmall" />
+        <!--
+          Cloudflare's three modes, and nothing else. Tailscale used to sit
+          in this group as a fourth row, which made it a shape of Cloudflare
+          request: picking it hid the Cloudflare fields, and picking Named hid
+          the auth key. The two connectors run at the same time - neither's
+          stop route touches the other - so a radio group that lets one
+          replace the other describes a choice this gateway does not make.
+        -->
         <RadioGroup
             android:id="@+id/tunnel_mode_group"
             android:layout_width="match_parent"
@@ -215,18 +91,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/tunnel_mode_auto" />
-            <!--
-              Fourth mode, and a different connector rather than
-              another Cloudflare shape: it serves the operator's
-              own tailnet instead of the open internet.
-            -->
-            <RadioButton
-                android:id="@+id/tunnel_mode_tailscale"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/tunnel_mode_tailscale" />
         </RadioGroup>
-
         <!--
           The connector token for a named tunnel. Optional for
           quick, which needs no Cloudflare account at all.
@@ -257,7 +122,64 @@
                 android:layout_height="wrap_content"
                 android:inputType="text" />
         </com.google.android.material.textfield.TextInputLayout>
-
+        <!--
+          The mapping service that turns a stable ID into an address that
+          survives a reconnect. Quick-tunnel only: the other two modes
+          already have a fixed address, so there is nothing to map. The
+          gateway persists it (settings key `tunnelWorkerUrl`) and applies
+          it on every enable, so a value typed once here keeps working
+          across restarts.
+        -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/field_worker_url_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="@string/tunnel_field_worker_url"
+            android:visibility="gone">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/field_worker_url"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textUri" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <!--
+          What the stable ID and mapping service will produce, before the
+          tunnel is running. Once it runs the address is already on the
+          card above; this covers the only case not answered there.
+        -->
+        <TextView
+            android:id="@+id/tunnel_stable_url_preview"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?android:attr/textColorSecondary"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/tunnel_worker_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?android:attr/textColorSecondary"
+            android:visibility="gone"
+            android:text="@string/tunnel_worker_hint" />
+        <!--
+          The address the tunnel used to serve, when the gateway reports it
+          changed. A quick tunnel rotates its hostname on reconnect and the
+          stable alias absorbs it, so the only thing that breaks is an
+          address the operator copied by hand. Naming it here is what makes
+          the old copy actionable instead of silently dead.
+        -->
+        <TextView
+            android:id="@+id/tunnel_rotated_notice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorError"
+            android:visibility="gone" />
         <!--
           The Cloudflare API token, which is what auto-provisioning
           authenticates with. A different credential from the
@@ -304,12 +226,119 @@
                 android:layout_height="wrap_content"
                 android:inputType="text" />
         </com.google.android.material.textfield.TextInputLayout>
+        <TextView
+            android:id="@+id/tunnel_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?android:attr/textColorSecondary" />
+        <Button
+            android:id="@+id/button_cf_toggle"
+            style="?attr/materialButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/tunnel_enable" />
+        <Button
+            android:id="@+id/button_tunnel_repair"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/tunnel_repair"
+            android:visibility="gone" />
+    </LinearLayout>
+    <!--
+      Tailscale: state, login method, key, start. Its own section, for the
+      same reason and in the same shape. What varies here is only how the
+      node logs in - a link the gateway hands back to open once, or an auth
+      key that authenticates without a browser - and the funnel it serves
+      through is the same either way.
+    -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="16dp">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/tunnel_section_tailscale"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <View
+                android:id="@+id/ts_dot"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:background="@drawable/status_dot_stopped" />
+            <TextView
+                android:id="@+id/ts_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="@string/tunnel_connector_off"
+                android:textAppearance="?attr/textAppearanceTitleSmall" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/ts_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textIsSelectable="true"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/ts_note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:visibility="gone" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/tunnel_ts_login_title"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
         <!--
-          The Tailscale auth key. Optional - the gateway answers a
-          blank one with a login URL to open once - and the hint
-          says so, because a field that looks mandatory is one an
-          operator with an interactive login will hunt for a value
-          to put in.
+          Tailscale's own group: how to log the node in. Not a tunnel shape
+          and not a fourth mode - the funnel is always on the node's own
+          port once it is up, and what varies is only whether the key is
+          supplied or a login link is opened. Two rows, because those are the
+          two things the gateway can act on without a browser of its own.
+        -->
+        <RadioGroup
+            android:id="@+id/tunnel_tailscale_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical">
+            <RadioButton
+                android:id="@+id/tunnel_ts_login_link"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tunnel_ts_login_link" />
+            <RadioButton
+                android:id="@+id/tunnel_ts_login_key"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tunnel_ts_login_key" />
+        </RadioGroup>
+        <!--
+          The Tailscale auth key, shown by the "auth key" row of Tailscale's
+          own group. Optional in both directions: without one the gateway
+          answers with a login URL to open once, which is the only path on a
+          desktop operator's own machine. The hint says so, because a field
+          that looks mandatory is one an operator with an interactive login
+          will hunt for a value to put in.
         -->
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/field_tailscale_key_layout"
@@ -324,13 +353,46 @@
                 android:layout_height="wrap_content"
                 android:inputType="textPassword" />
         </com.google.android.material.textfield.TextInputLayout>
+        <Button
+            android:id="@+id/button_ts_toggle"
+            style="?attr/materialButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/tunnel_enable" />
     </LinearLayout>
-
+    <!--
+      The gateway's own words when it refused. A tunnel that
+      will not start almost always has a reason on the server
+      side - login not required to be set, cloudflared not
+      downloaded yet - and that reason is the only part of this
+      screen that tells the operator what to do next.
+    -->
     <TextView
-        android:id="@+id/tunnel_hint"
+        android:id="@+id/tunnel_error"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="?attr/colorError"
+        android:visibility="gone" />
+    <!--
+      Shown when neither connector is up, so the gateway answers
+      only on loopback. Not a status line and not a warning about
+      the tunnel: it names the thing that is actually exposed when
+      the dashboard password is still the one the gateway shipped
+      with. The gateway refuses a remote login on a default
+      password (internal/handlers/dashboard/auth.go), so this is
+      the step that unblocks the tunnel as well as the hole.
+    -->
+    <TextView
+        android:id="@+id/tunnel_local_only_warning"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
+        android:background="@drawable/bg_card"
+        android:padding="12dp"
         android:textAppearance="?attr/textAppearanceBodySmall"
-        android:textColor="?android:attr/textColorSecondary" />
+        android:textColor="?attr/colorError"
+        android:visibility="gone" />
 </LinearLayout>

@@ -1,10 +1,11 @@
 package go.ninerouter.app
-
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
+import android.view.Menu
+import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
@@ -13,15 +14,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
-import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
 import java.io.File
 import java.io.IOException
-
 /**
  * Shows the two logs side by side, one tab each.
  *
@@ -46,50 +45,36 @@ import java.io.IOException
  * limit. Auto-refresh is deliberately absent - a poll here would be a background
  * wake on a device whose gateway is usually idle.
  *
- * Four actions live in the app bar rather than in the page. Export and share
- * are what the log is *for*: a line an operator cannot get out of the phone is
- * a line that only helps the person holding the phone, and the person holding
- * the phone is the one who already read it. Clear is the destructive one, so it
- * is the last item in the menu and it confirms first - see [confirmClear]. All
- * four act on the tab the operator is looking at, because a clear that emptied
- * the other file would be a surprise.
+ * Four actions live in the host's app bar rather than in the page. Export and
+ * share are what the log is *for*: a line an operator cannot get out of the
+ * phone is a line that only helps the person holding the phone, and the person
+ * holding the phone is the one who already read it. Clear is the destructive
+ * one, so it is the last item in the menu and it confirms first - see
+ * [confirmClear]. All four act on the tab the operator is looking at, because
+ * a clear that emptied the other file would be a surprise.
+ *
+ * The app bar belongs to the host now, so the menu is contributed from here
+ * with the fragment menu API: it appears while this fragment is the one
+ * showing and disappears with it, which is the same visibility the activity's
+ * own toolbar used to get by being created with it.
  */
-class LogActivity : AppCompatActivity() {
+class LogsFragment : Fragment() {
     /** The main-thread hop every filesystem result comes back on. */
     private val mainHandler = Handler(Looper.getMainLooper())
-
-    private lateinit var drawer: NavDrawer
     private lateinit var tabs: TabLayout
     private lateinit var pager: ViewPager2
     private lateinit var adapter: LogPagerAdapter
-
     /** Which log the actions act on, read at the moment the action is taken. */
     private val activeTab: LogTab
         get() = LogTab.entries[pager.currentItem]
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_log)
-        // The app bar title, the hamburger, and the drawer header all come from
-        // NavDrawer.attach - see the comment there for why the title is set in
-        // one place instead of per screen.
-        drawer = NavDrawer(
-            host = this,
-            drawer = findViewById(R.id.drawer_layout),
-            toolbar = findViewById(R.id.app_bar),
-            navigation = findViewById(R.id.nav_view),
-            current = NavDrawer.Destination.Logs,
-        )
-        drawer.attach()
-        // The refresh icon in the app bar. Set here rather than in the shared
-        // helper because it is the one screen that offers a refresh, and a
-        // helper that knew about it would be a helper shaped by one caller.
-        findViewById<MaterialToolbar>(R.id.app_bar).apply {
-            inflateMenu(R.menu.log_menu)
-            setOnMenuItemClickListener { item -> onLogMenuItem(item) }
-        }
-        tabs = findViewById(R.id.log_tabs)
-        pager = findViewById(R.id.log_pager)
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        val view = inflater.inflate(R.layout.fragment_logs, container, false)
+        tabs = view.findViewById(R.id.log_tabs)
+        pager = view.findViewById(R.id.log_pager)
         adapter = LogPagerAdapter(this)
         pager.adapter = adapter
         // The mediator owns the tab strip's labels and the pager's selection in
@@ -98,8 +83,8 @@ class LogActivity : AppCompatActivity() {
         TabLayoutMediator(tabs, pager) { tab, position ->
             tab.setText(LogTab.entries[position].labelRes)
         }.attach()
+        return view
     }
-
     /**
      * The app bar's menu. Every action reads [activeTab] first, so the verb
      * applies to the log the operator is looking at.
@@ -124,7 +109,14 @@ class LogActivity : AppCompatActivity() {
             }
             else -> false
         }
-
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setHasOptionsMenu(true)
+    }
+    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
+        inflater.inflate(R.menu.log_menu, menu)
+    }
+    override fun onOptionsItemSelected(item: MenuItem): Boolean = onLogMenuItem(item)
     /**
      * Re-reads the page that is showing.
      *
@@ -137,9 +129,8 @@ class LogActivity : AppCompatActivity() {
         val position = pager.currentItem
         val holder = (pager.getChildAt(0) as? RecyclerView)
             ?.findViewHolderForAdapterPosition(position) as? LogPageHolder
-        holder?.showLog(filesDir)
+        holder?.showLog(requireContext().filesDir)
     }
-
     /**
      * Writes the raw log out to a file the operator can pick up.
      *
@@ -149,12 +140,12 @@ class LogActivity : AppCompatActivity() {
      * needs no permission and is where a share is supposed to read from.
      */
     private fun exportLog(tab: LogTab) {
-        val source = tab.file(filesDir)
+        val source = tab.file(requireContext().filesDir)
         if (!source.isFile || source.length() == 0L) {
-            Toast.makeText(this, tab.exportEmptyRes, Toast.LENGTH_LONG).show()
+            Toast.makeText(requireContext(), tab.exportEmptyRes, Toast.LENGTH_LONG).show()
             return
         }
-        val target = File(externalCacheDir ?: cacheDir, tab.exportName)
+        val target = File(requireContext().externalCacheDir ?: requireContext().cacheDir, tab.exportName)
         Thread {
             val error = try {
                 source.copyTo(target, overwrite = true)
@@ -163,16 +154,16 @@ class LogActivity : AppCompatActivity() {
                 e.message ?: e.javaClass.simpleName
             }
             mainHandler.post {
-                if (isFinishing || isDestroyed) return@post
+                if (view == null) return@post
                 if (error == null) {
                     Toast.makeText(
-                        this,
+                        requireContext(),
                         getString(tab.exportTitleRes) + ": " + target.absolutePath,
                         Toast.LENGTH_LONG,
                     ).show()
                 } else {
                     Toast.makeText(
-                        this,
+                        requireContext(),
                         getString(R.string.log_export_failed, error),
                         Toast.LENGTH_LONG,
                     ).show()
@@ -180,7 +171,6 @@ class LogActivity : AppCompatActivity() {
             }
         }.start()
     }
-
     /**
      * Hands the log to another app as text.
      *
@@ -190,9 +180,9 @@ class LogActivity : AppCompatActivity() {
      * [exportLog] for the case where the size is the point.
      */
     private fun shareLog(tab: LogTab) {
-        val lines = LogReader.formatted(tab.file(filesDir))
+        val lines = LogReader.formatted(tab.file(requireContext().filesDir))
         if (lines.isEmpty()) {
-            Toast.makeText(this, R.string.log_share_empty, Toast.LENGTH_LONG).show()
+            Toast.makeText(requireContext(), R.string.log_share_empty, Toast.LENGTH_LONG).show()
             return
         }
         val body = lines.joinToString("\n") { line ->
@@ -205,7 +195,6 @@ class LogActivity : AppCompatActivity() {
         }
         startActivity(Intent.createChooser(send, getString(tab.shareSubjectRes)))
     }
-
     /**
      * Empties the log file, after asking.
      *
@@ -215,14 +204,13 @@ class LogActivity : AppCompatActivity() {
      * than discovering it afterwards.
      */
     private fun confirmClear(tab: LogTab) {
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(requireContext())
             .setTitle(tab.clearTitleRes)
             .setMessage(tab.clearMessageRes)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.log_clear_confirm) { _, _ -> clearLog(tab) }
             .show()
     }
-
     /**
      * Truncates the log and re-renders.
      *
@@ -235,15 +223,15 @@ class LogActivity : AppCompatActivity() {
      * output, and of the app, which holds the file open through [AppLog].
      */
     private fun clearLog(tab: LogTab) {
-        val file = tab.file(filesDir)
+        val file = tab.file(requireContext().filesDir)
         Thread {
             try {
                 file.outputStream().use { /* truncating by writing nothing */ }
             } catch (e: IOException) {
                 mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
+                    if (view == null) return@post
                     Toast.makeText(
-                        this,
+                        requireContext(),
                         getString(R.string.log_export_failed, e.message ?: e.javaClass.simpleName),
                         Toast.LENGTH_LONG,
                     ).show()
@@ -251,19 +239,18 @@ class LogActivity : AppCompatActivity() {
                 return@Thread
             }
             mainHandler.post {
-                if (isFinishing || isDestroyed) return@post
+                if (view == null) return@post
                 refreshActivePage()
             }
         }.start()
     }
 }
-
 /**
  * The two logs the screen shows, and everything that differs between them.
  *
  * A log is a file, a label, and a set of strings for the four states a log can
  * be in (empty, exported, shared, cleared). Folding those into one place is what
- * keeps [LogActivity] from carrying an `if (isApp)` on every action: the action
+ * keeps [LogsFragment] from carrying an `if (isApp)` on every action: the action
  * asks the enum, and the enum answers. Adding a third log is then a new entry
  * and no new branch.
  */
@@ -301,33 +288,28 @@ enum class LogTab(
         file = { LogReader.appLogFile(it) },
     ),
     ;
-
     /** The file this tab reads, resolved against the app's files directory. */
     fun file(filesDir: File): File = file.invoke(filesDir)
 }
-
 /**
  * Binds one [LogTab] per page.
  *
  * A [RecyclerView] adapter rather than a FragmentStateAdapter: the pages hold
  * two views and no lifecycle of their own, so a fragment would be a lifecycle
  * owner per tab for nothing. The holder id is the page position, which is what
- * makes [LogActivity.refreshActivePage] able to find the page it wants.
+ * makes [LogsFragment.refreshActivePage] able to find the page it wants.
  */
 private class LogPagerAdapter(
-    host: LogActivity,
+    host: Fragment,
 ) : RecyclerView.Adapter<LogPageHolder>() {
-    private val inflater = LayoutInflater.from(host)
+    private val inflater = LayoutInflater.from(host.requireContext())
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LogPageHolder =
         LogPageHolder(inflater.inflate(R.layout.view_log_page, parent, false))
-
     override fun onBindViewHolder(holder: LogPageHolder, position: Int) {
         holder.bind(LogTab.entries[position])
     }
-
     override fun getItemCount(): Int = LogTab.entries.size
 }
-
 /**
  * One page's views and its own read.
  *
@@ -343,7 +325,6 @@ private class LogPageHolder(view: View) : RecyclerView.ViewHolder(view) {
     private val refreshButton: Button = view.findViewById(R.id.log_refresh)
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var tab: LogTab
-
     fun bind(tab: LogTab) {
         this.tab = tab
         emptyView.setText(tab.emptyRes)
@@ -358,27 +339,26 @@ private class LogPageHolder(view: View) : RecyclerView.ViewHolder(view) {
         refreshButton.setOnClickListener { showLog() }
         showLog()
     }
-
     fun showLog(filesDir: File) {
         val file = tab.file(filesDir)
-        val host = itemView.context as? AppCompatActivity
+        val context = itemView.context
         Thread {
             val lines = LogReader.formatted(file)
             mainHandler.post {
-                // The activity can be finished while the read is in flight;
-                // posting back onto a dead activity would throw rather than
-                // paint.
-                if (host == null || host.isFinishing || host.isDestroyed) return@post
+                // The fragment's view can be gone while the read is in flight;
+                // posting back onto a dead view would throw rather than paint.
+                if (context is android.app.Activity &&
+                    (context.isFinishing || context.isDestroyed)
+                ) {
+                    return@post
+                }
                 render(lines)
             }
         }.start()
     }
-
     private fun showLog() {
-        val host = itemView.context as? AppCompatActivity ?: return
-        showLog(host.filesDir)
+        showLog(itemView.context.filesDir)
     }
-
     private fun render(lines: List<LogReader.LogLine>) {
         val hasContent = lines.isNotEmpty()
         emptyView.visibility = if (hasContent) View.GONE else View.VISIBLE
@@ -394,7 +374,6 @@ private class LogPageHolder(view: View) : RecyclerView.ViewHolder(view) {
             logView.text = ""
         }
     }
-
     /**
      * Shows the newest line, which is the first row.
      *

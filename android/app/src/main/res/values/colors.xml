@@ -10,4 +10,16 @@
       navigation icon and the item tint can reference it directly.
     -->
     <color name="brand_terracotta">#E56A4A</color>
+    <!--
+      The tint on the endpoint rows' interface and copy icons, as a literal.
+      The row icons are tinted from code rather than by a theme attribute, so
+      they need a plain colour here; this is the design system's
+      `on-surface-variant`, which is what the reference screens use for
+      interface icons.
+      Both themes use the same value on purpose: the dark theme's
+      `on-surface-variant` (#DEC0B8) is the one that reads on the light
+      canvas too, so a single literal serves both without a values-night
+      counterpart that could drift.
+    -->
+    <color name="icon_muted">#6B5D54</color>
 </resources>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The design system's spatial base, from
+  docs/stitch_document_analysis_engine/terracotta_operator/DESIGN.md.
+
+  A 4dp base grid with three named screen-level values and a component scale:
+
+  - `space_gutter` (12dp) is the vertical gap between stacked cards and
+    between field rows inside one card. It is the rhythm unit of every screen.
+  - `space_margin` (20dp) is the fixed left and right screen margin, keeping
+    content clear of edge gestures and display cutouts.
+  - `space_card_padding` (16dp) is the inner bound of every structural card.
+
+  Corner radii are mapped to component role rather than to a single value:
+  cards are 14dp, buttons and inputs 10dp, so an input nested inside a card
+  reads as optically distinct from its enclosure.
+-->
+<resources>
+    <!-- Screen margin: fixed left and right outer boundary. -->
+    <dimen name="space_margin">20dp</dimen>
+    <!-- Inter-element gap between cards and between field rows. -->
+    <dimen name="space_gutter">12dp</dimen>
+    <!-- Inner card bound across all structural blocks. -->
+    <dimen name="space_card_padding">16dp</dimen>
+    <dimen name="space_xs">4dp</dimen>
+    <dimen name="space_sm">8dp</dimen>
+    <dimen name="space_md">12dp</dimen>
+    <dimen name="space_lg">16dp</dimen>
+    <dimen name="space_xl">24dp</dimen>
+
+    <!-- Corner radii by component role. -->
+    <dimen name="radius_card">14dp</dimen>
+    <dimen name="radius_field">10dp</dimen>
+    <dimen name="radius_pill">999dp</dimen>
+
+    <!--
+      Component heights. The design system pins the primary and secondary
+      action buttons at 56dp so a start/stop pair is a single unambiguous
+      target; the top app bar is 64dp, the height that fits a 24dp title row
+      plus the system inset.
+    -->
+    <dimen name="button_height">56dp</dimen>
+    <dimen name="touch_target_min">48dp</dimen>
+    <dimen name="appbar_height">64dp</dimen>
+
+    <!-- Status indicator dot: 16dp per the design system's status hero card. -->
+    <dimen name="status_dot_size">16dp</dimen>
+
+    <!-- Bottom navigation row height, matching the app bar's visual weight. -->
+    <dimen name="bottom_nav_height">64dp</dimen>
+
+    <!-- Hairline border. Tonal layering, no drop shadows. -->
+    <dimen name="border_hairline">1dp</dimen>
+</resources>

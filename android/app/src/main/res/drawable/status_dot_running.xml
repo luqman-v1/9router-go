@@ -1,5 +1,15 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?><!--
+  The status dot: gateway running.
+  Shape plus colour, never colour alone: the dot is paired with a
+  "Running"/"Stopped" label in the layout, so the state survives a reader who
+  cannot distinguish the two fills.
+  The colour is the design system's `status-success` (#4CAF50), which the
+  reference screen uses for the running state and for an active loopback
+  connection. Terracotta is deliberately not used here: it is the interactive
+  accent, and using it for state as well would make a running gateway and a
+  primary button the same colour.
+-->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="oval">
-    <solid android:color="?attr/colorPrimary" />
+    <solid android:color="#4CAF50" />
 </shape>

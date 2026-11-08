@@ -1,0 +1,470 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The app's first screen, and the one place a fresh install can be configured
+  from.
+  A fragment rather than a screen of its own: the app's two halves - this one
+  and the dashboard's WebView - are tabs of one host, and the host owns the
+  app bar and the bottom navigation. So this layout carries only the content:
+  no DrawerLayout wrapper, no app bar include, no NavigationView.
+
+  The layout follows the Terracotta Operator design system
+  (docs/stitch_document_analysis_engine/terracotta_operator/DESIGN.md), whose
+  reference screen for this page is
+  docs/stitch_document_analysis_engine/gateway_home/screen.png. Order and
+  grouping are the design system's, not the older arrangement:
+
+    Status Hero Card   - state, endpoint, uptime, primary verbs
+    Network Endpoints  - one row per address, mono value, copy affordance
+    Bind address & port- host/port pair, collapsed by default
+    Publishing & Tunnels
+    System Diagnostics - key/value rows, mono values
+
+  The hero card leads because "is it up, and what do I do about it" is the
+  question this screen answers first; the design system's information-hierarchy
+  rule puts the hero card and the endpoints card above the fold on a 360x800dp
+  screen, which is why the diagnostics block sits last.
+
+  Telemetry values - addresses, ports, byte counts, versions - are set in the
+  mono type style, and labels in the sans scale. A proportional font on
+  "127.0.0.1:20130" makes two addresses of different lengths line up by
+  accident rather than by design.
+-->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/backgroundColor"
+    android:orientation="vertical">
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="20dp"
+            android:paddingBottom="20dp">
+
+            <!--
+              Status Hero Card. The design system's own component: a large
+              status dot, title-md status text, mono-sm endpoint subtitle, and
+              the two 56dp action triggers. The card carries the 12% terracotta
+              tint so operational state reads before any text is read.
+
+              The uptime and error-count line ("Up 3h 42m - 0 err") is the
+              reference screen's; it is absent until the gateway answers,
+              rather than showing a placeholder that reads as a real value.
+            -->
+            <LinearLayout
+                android:id="@+id/hero_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_hero_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <View
+                        android:id="@+id/status_dot"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:background="@drawable/status_dot_stopped" />
+
+                    <TextView
+                        android:id="@+id/status_text"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:text="@string/launcher_status_stopped"
+                        android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+                    <TextView
+                        android:id="@+id/status_uptime"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="?attr/textAppearanceMonoSmall" />
+                </LinearLayout>
+
+                <!--
+                  The endpoint the operator actually opens. Tappable, because
+                  the next thing they do with it is open it, and a row that
+                  copies is one tap further from the dashboard than a row that
+                  opens it. The copy affordance at the end is for when the
+                  address is going somewhere else - a laptop on the LAN.
+                -->
+                <LinearLayout
+                    android:id="@+id/endpoint_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:minHeight="40dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="4dp">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@string/address_kind_device"
+                        android:src="@drawable/ic_endpoint_device"
+                        app:tint="?attr/colorOnSurfaceVariant" />
+
+                    <TextView
+                        android:id="@+id/endpoint_text"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:textAppearance="?attr/textAppearanceMonoMedium"
+                        android:textIsSelectable="true" />
+
+                    <ImageView
+                        android:id="@+id/endpoint_copy"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:contentDescription="@string/action_copy"
+                        android:padding="2dp"
+                        android:src="@drawable/ic_copy" />
+                </LinearLayout>
+
+                <!--
+                  The primary verb. The design system's filled button: the
+                  one action whose state the whole card reports on, so it is
+                  the only filled control on the screen.
+                -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/button_run"
+                        style="@style/Widget.App.Button.Primary"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/action_run" />
+
+                    <Button
+                        android:id="@+id/button_stop"
+                        style="@style/Widget.App.Button.Primary"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:text="@string/action_stop" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/button_restart"
+                    style="@style/Widget.App.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/action_restart" />
+            </LinearLayout>
+
+            <!--
+              Network Endpoints. Every address the gateway answers on, one row
+              each: the loopback, the LAN address, and any tunnel address once
+              one is up. Each row is the design system's own - interface icon,
+              label-md title, mono-md value, copy affordance.
+              Rows are added at runtime by HomeFragment.renderAddresses(): a
+              row that is not there is a row whose address does not exist yet,
+              and a dash would read as a zero.
+            -->
+            <LinearLayout
+                android:id="@+id/address_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/address_heading"
+                        android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+                    <TextView
+                        android:id="@+id/address_count"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:textAppearance="?attr/textAppearanceLabelSmall" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/address_tap_to_copy"
+                        android:textAppearance="?attr/textAppearanceLabelSmall" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/address_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
+            <!--
+              Bind address & port. Collapsed to one summary row by default,
+              following the reference screen: the address in use is what the
+              operator reads, and the two fields only need to be visible when
+              they are changing it. Expanding is the header row's own tap.
+
+              The host and port pair sit in one row (60/40, per the design
+              system's input-field spec) because they are one value on the
+              wire, and stacking them would suggest they are independent
+              settings.
+            -->
+            <LinearLayout
+                android:id="@+id/bind_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/bind_header"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:minHeight="32dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/bind_heading"
+                        android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+                    <TextView
+                        android:id="@+id/bind_summary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="?attr/textAppearanceMonoSmall" />
+
+                    <ImageView
+                        android:id="@+id/bind_chevron"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="6dp"
+                        android:contentDescription="@string/action_expand"
+                        android:src="@drawable/ic_chevron_down" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/bind_fields"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="60"
+                        android:hint="@string/field_host"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/input_host"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="text" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="40"
+                        android:hint="@string/field_port"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/input_port"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="number" />
+                    </com.google.android.material.textfield.TextInputLayout>
+                </LinearLayout>
+
+                <!--
+                  Inline validation, directly under the fields it answers, per
+                  the design system's input spec. Dirty tracking: the Save row
+                  appears only when a field differs from the active config.
+                -->
+                <TextView
+                    android:id="@+id/validation_text"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorError"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/button_save"
+                    style="@style/Widget.App.Button.Primary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/action_save"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!--
+              Publishing & Tunnels.
+              How the gateway gets published. The whole tunnel surface lives
+              here rather than behind its own drawer row: the operator arrives
+              on Home to find the gateway's address, and publishing it is the
+              same job - a separate screen would have meant reading an address
+              above and walking to another screen to change it.
+            -->
+            <include
+                android:id="@+id/reachability"
+                layout="@layout/view_reachability" />
+
+            <!--
+              RTK Optimization. What the gateway's prompt compression is
+              actually saving, read from the dashboard's own analytics route.
+              It sits below the tunnel card because it is a report, not a
+              control: an operator who came to publish an address does not
+              need to read a token-savings number first.
+              The numbers are filled by HomeFragment.loadRtkStats(); they are
+              absent until the gateway answers.
+            -->
+            <LinearLayout
+                android:id="@+id/rtk_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/rtk_heading"
+                        android:textAppearance="?attr/textAppearanceTitleSmall" />
+                    <TextView
+                        android:id="@+id/rtk_mode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="?attr/textAppearanceLabelSmall" />
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/rtk_stats"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+                <TextView
+                    android:id="@+id/rtk_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorSuccess"
+                    android:visibility="gone" />
+            </LinearLayout>
+            <!--
+              Host Diagnostics - the numbers the dashboard has no route for.
+              RSS, CPU and PID are read from the child process this app
+              spawned (see TelemetrySection), so they are exact for the
+              process we own rather than inferred from a process list.
+              Refreshed by the screen's own poller while the gateway is up:
+              a poll here is two small /proc reads, and this card is the one
+              place on the screen whose value is a live measurement rather
+              than a stored one.
+            -->
+            <LinearLayout
+                android:id="@+id/telemetry_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/telemetry_heading"
+                    android:textAppearance="?attr/textAppearanceTitleSmall" />
+                <LinearLayout
+                    android:id="@+id/telemetry_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="vertical" />
+            </LinearLayout>
+            <!--
+              System Diagnostics. Last, because these numbers are read while
+              the gateway is being watched - the operator is already on this
+              screen - and the design system puts heavy secondary
+              configurations downstream of the fold.
+              The three gateway numbers are filled at runtime by
+              HomeFragment.loadSystemStats(); they are absent until the gateway
+              answers, so a pending row shows nothing rather than a dash that
+              reads as a zero.
+            -->
+            <LinearLayout
+                android:id="@+id/system_section"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/system_heading"
+                    android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+                <LinearLayout
+                    android:id="@+id/system_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

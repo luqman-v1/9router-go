@@ -1,10 +1,16 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!--
-  The status dot. Shape plus colour, never colour alone: the dot is paired with
-  a "Running"/"Stopped" label in the layout, so the state survives a reader who
+<?xml version="1.0" encoding="utf-8"?><!--
+  The status dot: gateway stopped.
+  Shape plus colour, never colour alone: the dot is paired with a
+  "Running"/"Stopped" label in the layout, so the state survives a reader who
   cannot distinguish the two fills.
+  The colour is the design system's neutral rather than the error red. A
+  stopped gateway on a device the operator owns is a normal state - it is what
+  the gateway is until they start it - and painting it with the same red the
+  destructive actions use makes a fresh install look like a fault. The red is
+  reserved for the things the design system marks as errors: an invalid bind
+  address, a failed start, an irreversible action.
 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="oval">
-    <solid android:color="?attr/colorError" />
+    <solid android:color="#6B5D54" />
 </shape>
