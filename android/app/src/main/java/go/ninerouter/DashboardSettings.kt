@@ -30,27 +30,6 @@ import org.json.JSONObject
  * server's check is the one that is authoritative.
  */
 data class DashboardSettings(
-    // --- Token savers -------------------------------------------------
-    val rtkEnabled: Boolean? = null,
-    val rtkMode: String? = null,
-    val rtkIntensity: String? = null,
-    val rtkMaxLines: Int? = null,
-    val rtkMaxChars: Int? = null,
-    val rtkDeduplicate: Boolean? = null,
-    val rtkCategories: JSONObject? = null,
-    val rtkFilters: JSONObject? = null,
-    val rtkRawRetention: String? = null,
-    val cavemanEnabled: Boolean? = null,
-    val cavemanMode: String? = null,
-    val cavemanLevel: String? = null,
-    val cavemanAutoClarity: Boolean? = null,
-    val cavemanLanguage: String? = null,
-    val cavemanInputMode: Boolean? = null,
-    val cavemanPreserveKeywords: String? = null,
-    val ponytailEnabled: Boolean? = null,
-    val ponytailLevel: String? = null,
-    val adhdEnabled: Boolean? = null,
-    val adhdLevel: String? = null,
     val headroomEnabled: Boolean? = null,
     val headroomUrl: String? = null,
     val headroomTimeoutMs: Int? = null,
@@ -95,8 +74,6 @@ data class DashboardSettings(
     // --- Network and tunnel --------------------------------------------
     val tunnelDashboardAccess: Boolean? = null,
     val tunnelWatchdogEnabled: Boolean? = null,
-    val tailscaleWatchdogEnabled: Boolean? = null,
-    val hideUnusedTunnel: Boolean? = null,
     val tunnelWorkerUrl: String? = null,
     val outboundProxyEnabled: Boolean? = null,
     val outboundProxyUrl: String? = null,
@@ -117,7 +94,12 @@ data class DashboardSettings(
      */
     val advancedSettingsVisible: Boolean? = null,
     // --- Updates -------------------------------------------------------
-    val autoUpdate: Boolean? = null
+    val autoUpdate: Boolean? = null,
+    // --- Tenant defaults ------------------------------------------------
+    /** Token budget the next sale inherits; 0 means unmetered. */
+    val tenantQuotaDefault: Long? = null,
+    /** Days of access the next sale inherits; 0 means no expiry. */
+    val tenantExpiryDays: Long? = null,
 ) {
     companion object {
         /** Endpoint both directions use, so there is one place to change it. */
@@ -141,11 +123,6 @@ data class DashboardSettings(
          * native-only name from reaching the settings row.
          */
         val writableKeys: List<String> = listOf(
-            "rtkEnabled", "rtkMode", "rtkIntensity", "rtkMaxLines", "rtkMaxChars",
-            "rtkDeduplicate", "rtkCategories", "rtkFilters", "rtkRawRetention",
-            "cavemanEnabled", "cavemanMode", "cavemanLevel", "cavemanAutoClarity",
-            "cavemanLanguage", "cavemanInputMode", "cavemanPreserveKeywords",
-            "ponytailEnabled", "ponytailLevel", "adhdEnabled", "adhdLevel",
             "headroomEnabled", "headroomUrl", "headroomTimeoutMs", "headroomKompress",
             "headroomCodeAware", "semanticCacheEnabled", "semanticCacheTTL",
             "semanticCacheMaxEntries",
@@ -159,15 +136,16 @@ data class DashboardSettings(
             "retentionDays", "maxRequestRecords", "usageHistoryRetentionDays",
             "systemPromptEnabled", "systemPromptPrefix", "systemPromptSuffix",
             "tunnelDashboardAccess", "tunnelWatchdogEnabled",
-            "tailscaleWatchdogEnabled", "hideUnusedTunnel", "tunnelWorkerUrl",
+            "tunnelWorkerUrl",
             "outboundProxyEnabled", "outboundProxyUrl", "outboundNoProxy",
             "appName", "appLogoUrl",
-            "navVisibility", "displayCurrency", "advancedSettingsVisible", "autoUpdate"
+            "navVisibility", "displayCurrency", "advancedSettingsVisible", "autoUpdate",
+            "tenantQuotaDefault", "tenantExpiryDays",
         )
 
         /** Numeric keys, so the UI can validate before the round trip. */
         val numericKeys: Set<String> = setOf(
-            "rtkMaxLines", "rtkMaxChars", "headroomTimeoutMs",
+            "headroomTimeoutMs",
             "semanticCacheTTL", "semanticCacheMaxEntries",
             "stickyRoundRobinLimit", "comboStickyRoundRobinLimit",
             "retentionDays", "maxRequestRecords", "usageHistoryRetentionDays"
@@ -187,26 +165,6 @@ data class DashboardSettings(
             fun str(k: String) = if (body.has(k) && !body.isNull(k)) body.optString(k) else null
             fun obj(k: String) = if (body.has(k) && !body.isNull(k)) body.optJSONObject(k) else null
             return DashboardSettings(
-                rtkEnabled = bool("rtkEnabled"),
-                rtkMode = str("rtkMode"),
-                rtkIntensity = str("rtkIntensity"),
-                rtkMaxLines = int("rtkMaxLines"),
-                rtkMaxChars = int("rtkMaxChars"),
-                rtkDeduplicate = bool("rtkDeduplicate"),
-                rtkCategories = obj("rtkCategories"),
-                rtkFilters = obj("rtkFilters"),
-                rtkRawRetention = str("rtkRawRetention"),
-                cavemanEnabled = bool("cavemanEnabled"),
-                cavemanMode = str("cavemanMode"),
-                cavemanLevel = str("cavemanLevel"),
-                cavemanAutoClarity = bool("cavemanAutoClarity"),
-                cavemanLanguage = str("cavemanLanguage"),
-                cavemanInputMode = bool("cavemanInputMode"),
-                cavemanPreserveKeywords = str("cavemanPreserveKeywords"),
-                ponytailEnabled = bool("ponytailEnabled"),
-                ponytailLevel = str("ponytailLevel"),
-                adhdEnabled = bool("adhdEnabled"),
-                adhdLevel = str("adhdLevel"),
                 headroomEnabled = bool("headroomEnabled"),
                 headroomUrl = str("headroomUrl"),
                 headroomTimeoutMs = int("headroomTimeoutMs"),
@@ -246,8 +204,6 @@ data class DashboardSettings(
                 systemPromptSuffix = str("systemPromptSuffix"),
                 tunnelDashboardAccess = bool("tunnelDashboardAccess"),
                 tunnelWatchdogEnabled = bool("tunnelWatchdogEnabled"),
-                tailscaleWatchdogEnabled = bool("tailscaleWatchdogEnabled"),
-                hideUnusedTunnel = bool("hideUnusedTunnel"),
                 tunnelWorkerUrl = str("tunnelWorkerUrl"),
                 outboundProxyEnabled = bool("outboundProxyEnabled"),
                 outboundProxyUrl = str("outboundProxyUrl"),
@@ -257,7 +213,9 @@ data class DashboardSettings(
                 navVisibility = obj("navVisibility"),
                 displayCurrency = obj("displayCurrency"),
                 advancedSettingsVisible = bool("advancedSettingsVisible"),
-                autoUpdate = bool("autoUpdate")
+                autoUpdate = bool("autoUpdate"),
+                tenantQuotaDefault = body.opt("tenantQuotaDefault")?.toString()?.toLongOrNull(),
+                tenantExpiryDays = body.opt("tenantExpiryDays")?.toString()?.toLongOrNull(),
             )
         }
     }
@@ -287,26 +245,6 @@ data class DashboardSettings(
      * renamed Kotlin property under the old wire name.
      */
     fun valueOf(key: String): Any? = when (key) {
-        "rtkEnabled" -> rtkEnabled
-        "rtkMode" -> rtkMode
-        "rtkIntensity" -> rtkIntensity
-        "rtkMaxLines" -> rtkMaxLines
-        "rtkMaxChars" -> rtkMaxChars
-        "rtkDeduplicate" -> rtkDeduplicate
-        "rtkCategories" -> rtkCategories
-        "rtkFilters" -> rtkFilters
-        "rtkRawRetention" -> rtkRawRetention
-        "cavemanEnabled" -> cavemanEnabled
-        "cavemanMode" -> cavemanMode
-        "cavemanLevel" -> cavemanLevel
-        "cavemanAutoClarity" -> cavemanAutoClarity
-        "cavemanLanguage" -> cavemanLanguage
-        "cavemanInputMode" -> cavemanInputMode
-        "cavemanPreserveKeywords" -> cavemanPreserveKeywords
-        "ponytailEnabled" -> ponytailEnabled
-        "ponytailLevel" -> ponytailLevel
-        "adhdEnabled" -> adhdEnabled
-        "adhdLevel" -> adhdLevel
         "headroomEnabled" -> headroomEnabled
         "headroomUrl" -> headroomUrl
         "headroomTimeoutMs" -> headroomTimeoutMs
@@ -345,8 +283,6 @@ data class DashboardSettings(
         "systemPromptSuffix" -> systemPromptSuffix
         "tunnelDashboardAccess" -> tunnelDashboardAccess
         "tunnelWatchdogEnabled" -> tunnelWatchdogEnabled
-        "tailscaleWatchdogEnabled" -> tailscaleWatchdogEnabled
-        "hideUnusedTunnel" -> hideUnusedTunnel
         "tunnelWorkerUrl" -> tunnelWorkerUrl
         "outboundProxyEnabled" -> outboundProxyEnabled
         "outboundProxyUrl" -> outboundProxyUrl
@@ -356,6 +292,8 @@ data class DashboardSettings(
         "navVisibility" -> navVisibility
         "displayCurrency" -> displayCurrency
         "autoUpdate" -> autoUpdate
+        "tenantQuotaDefault" -> tenantQuotaDefault
+        "tenantExpiryDays" -> tenantExpiryDays
         // Not a writable field: the server strips it from GET and refuses it on
         // write. Reading it back is how a caller notices a mistake, not a
         // supported way to carry it.
@@ -364,26 +302,6 @@ data class DashboardSettings(
 
     /** Copies [key] to [value], leaving every other field untouched. */
     fun with(key: String, value: Any?): DashboardSettings = when (key) {
-        "rtkEnabled" -> copy(rtkEnabled = value as? Boolean)
-        "rtkMode" -> copy(rtkMode = value as? String)
-        "rtkIntensity" -> copy(rtkIntensity = value as? String)
-        "rtkMaxLines" -> copy(rtkMaxLines = value as? Int)
-        "rtkMaxChars" -> copy(rtkMaxChars = value as? Int)
-        "rtkDeduplicate" -> copy(rtkDeduplicate = value as? Boolean)
-        "rtkCategories" -> copy(rtkCategories = value as? JSONObject)
-        "rtkFilters" -> copy(rtkFilters = value as? JSONObject)
-        "rtkRawRetention" -> copy(rtkRawRetention = value as? String)
-        "cavemanEnabled" -> copy(cavemanEnabled = value as? Boolean)
-        "cavemanMode" -> copy(cavemanMode = value as? String)
-        "cavemanLevel" -> copy(cavemanLevel = value as? String)
-        "cavemanAutoClarity" -> copy(cavemanAutoClarity = value as? Boolean)
-        "cavemanLanguage" -> copy(cavemanLanguage = value as? String)
-        "cavemanInputMode" -> copy(cavemanInputMode = value as? Boolean)
-        "cavemanPreserveKeywords" -> copy(cavemanPreserveKeywords = value as? String)
-        "ponytailEnabled" -> copy(ponytailEnabled = value as? Boolean)
-        "ponytailLevel" -> copy(ponytailLevel = value as? String)
-        "adhdEnabled" -> copy(adhdEnabled = value as? Boolean)
-        "adhdLevel" -> copy(adhdLevel = value as? String)
         "headroomEnabled" -> copy(headroomEnabled = value as? Boolean)
         "headroomUrl" -> copy(headroomUrl = value as? String)
         "headroomTimeoutMs" -> copy(headroomTimeoutMs = value as? Int)
@@ -422,8 +340,6 @@ data class DashboardSettings(
         "systemPromptSuffix" -> copy(systemPromptSuffix = value as? String)
         "tunnelDashboardAccess" -> copy(tunnelDashboardAccess = value as? Boolean)
         "tunnelWatchdogEnabled" -> copy(tunnelWatchdogEnabled = value as? Boolean)
-        "tailscaleWatchdogEnabled" -> copy(tailscaleWatchdogEnabled = value as? Boolean)
-        "hideUnusedTunnel" -> copy(hideUnusedTunnel = value as? Boolean)
         "tunnelWorkerUrl" -> copy(tunnelWorkerUrl = value as? String)
         "outboundProxyEnabled" -> copy(outboundProxyEnabled = value as? Boolean)
         "outboundProxyUrl" -> copy(outboundProxyUrl = value as? String)
@@ -433,6 +349,8 @@ data class DashboardSettings(
         "navVisibility" -> copy(navVisibility = value as? JSONObject)
         "displayCurrency" -> copy(displayCurrency = value as? JSONObject)
         "autoUpdate" -> copy(autoUpdate = value as? Boolean)
+        "tenantQuotaDefault" -> copy(tenantQuotaDefault = (value as? Number)?.toLong())
+        "tenantExpiryDays" -> copy(tenantExpiryDays = (value as? Number)?.toLong())
         else -> this
     }
 

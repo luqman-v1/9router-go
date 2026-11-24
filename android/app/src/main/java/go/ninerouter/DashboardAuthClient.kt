@@ -23,7 +23,10 @@ import org.json.JSONObject
  * the old password has been verified but not yet replaced.
  */
 class DashboardAuthClient(private val context: Context) {
+    // The WebView's cookie store, so a session this client signs in with is
+    // one the dashboard's WebView is already inside.
     private val client = OkHttpClient.Builder()
+        .cookieJar(WebCookieJar.shared)
         .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
@@ -77,8 +80,30 @@ class DashboardAuthClient(private val context: Context) {
      * whether or not a password has been set yet.
      */
     suspend fun changePassword(current: String, newPassword: String): Result =
+        rotate(GatewayConfig(context).dashboardUrl(), current, newPassword)
+
+    /**
+     * Replaces the dashboard password on one named gateway.
+     *
+     * The primary-facing overload above resolves the primary's base URL, which
+     * is the wrong destination when the gateway being changed is a second
+     * instance: a rotation is issued over the login route, so it has to reach
+     * the gateway whose password is meant to change. [baseUrl] is that
+     * gateway's own dashboard URL (`GatewayLaunch.baseUrl`).
+     */
+    suspend fun changePassword(
+        baseUrl: String,
+        current: String,
+        newPassword: String,
+    ): Result = rotate(baseUrl, current, newPassword)
+
+    private suspend fun rotate(
+        baseUrl: String,
+        current: String,
+        newPassword: String,
+    ): Result =
         withContext(Dispatchers.IO) {
-            val url = GatewayConfig(context).dashboardUrl() + "api/auth/login"
+            val url = baseUrl + "api/auth/login"
             val body = JSONObject()
                 .put("password", current)
                 .put("newPassword", newPassword)

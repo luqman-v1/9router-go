@@ -41,9 +41,25 @@ import org.json.JSONObject
  *  - **Requests are built per call, not per screen.** One timeout budget for
  *    every call, including the ones that stream a whole database export.
  */
-class ApiClient(context: Context) {
-
-    private val appContext = context.applicationContext
+class ApiClient private constructor(
+    /** The gateway this client talks to. Resolved once, never re-targeted. */
+    private val baseUrl: String,
+    /** The data directory the bound gateway derives its CLI token from. */
+    private val dataDir: java.io.File,
+    private val appContext: android.content.Context,
+) {
+    /**
+     * A client for the gateway this device runs.
+     *
+     * Both values come from [GatewayLaunch]: the address the child listens on
+     * and the data directory it derives its CLI token from, so a client cannot
+     * sign for one directory while calling another.
+     */
+    constructor(context: Context) : this(
+        GatewayLaunch.baseUrl(context),
+        GatewayLaunch.dataDir(context),
+        context,
+    )
 
     /**
      * 30s rather than the 15s the auth client used. The tunnel enable is not the
@@ -52,9 +68,19 @@ class ApiClient(context: Context) {
      * of traffic is a few hundred milliseconds but on a year-old database is
      * seconds. A timeout that fires on a legitimate slow read reports "the
      * gateway did not answer" about a gateway that was answering.
+     *
+     * The read timeout is set explicitly because OkHttp's default is 10s, and
+     * `POST /api/tunnel/enable` holds its response open for as long as
+     * `tunnel.WaitForHealth` keeps polling - a 60s budget, 2s apart. A 10s
+     * read deadline cancels the request while the tunnel is still
+     * provisioning: the gateway logs `tunnel.WaitForHealth: context canceled`
+     * and answers 500 for a tunnel that had already connected, and the screen
+     * shows a failure over a working URL. Callers that know they are slow ask
+     * for more with [call]'s timeout argument; the default covers the rest.
      */
     private val client = OkHttpClient.Builder()
-        .callTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(DEFAULT_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(DEFAULT_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
     /**
@@ -74,6 +100,16 @@ class ApiClient(context: Context) {
     suspend fun post(path: String, body: JSONObject): Result =
         call(Request.Builder().url(url(path)).post(jsonBody(body)))
 
+    /**
+     * POSTs [body] as JSON, waiting past [DEFAULT_TIMEOUT_SECONDS].
+     *
+     * For a route whose response is gated on a server-side budget rather than
+     * on query time - `api/tunnel/enable` waits out `tunnel.WaitForHealth`.
+     * See [LONG_TIMEOUT_SECONDS].
+     */
+    suspend fun postLong(path: String, body: JSONObject): Result =
+        call(Request.Builder().url(url(path)).post(jsonBody(body)), LONG_TIMEOUT_SECONDS)
+
     /** PUTs [body] as JSON. */
     suspend fun put(path: String, body: JSONObject): Result =
         call(Request.Builder().url(url(path)).put(jsonBody(body)))
@@ -81,6 +117,36 @@ class ApiClient(context: Context) {
     /** DELETEs [path]. */
     suspend fun delete(path: String): Result =
         call(Request.Builder().url(url(path)).delete())
+
+    /**
+     * GETs [path] and returns the body as text, or null when nothing usable
+     * came back.
+     *
+     * [path] is relative to the dashboard base like the other methods, or an
+     * absolute `http(s)://` URL for a fallback that lives outside the gateway
+     * — the changelog's GitHub raw file is that. Returns null on an
+     * unreachable host or a non-2xx answer rather than throwing, so a caller
+     * can fall through to its next source without a catch block per one.
+     *
+     * The CLI token is deliberately not attached to an absolute non-gateway
+     * URL: it authenticates this app to its own gateway, and sending it to a
+     * third-party host would publish a credential that host never needed.
+     */
+    suspend fun getText(path: String): String? = withContext(Dispatchers.IO) {
+        val absolute = path.startsWith("http://") || path.startsWith("https://")
+        val builder = Request.Builder().url(if (absolute) path else url(path)).get()
+        if (!absolute) builder.applyAuth()
+        val request = builder.build()
+        try {
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                resp.body?.string()?.takeIf { it.isNotBlank() }
+            }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "text call unreachable", e)
+            null
+        }
+    }
 
     /**
      * Downloads a file the gateway produces, writing it to [sink].
@@ -145,10 +211,24 @@ class ApiClient(context: Context) {
     /** DELETE with an id already folded into [path]. */
     suspend fun deleteAt(path: String): Result = delete(path)
 
-    private suspend fun call(builder: Request.Builder): Result = withContext(Dispatchers.IO) {
+    private suspend fun call(
+        builder: Request.Builder,
+        timeoutSeconds: Long = DEFAULT_TIMEOUT_SECONDS,
+    ): Result = withContext(Dispatchers.IO) {
         val request = builder.applyAuth().build()
+        // Derived per call rather than one shared client per timeout: OkHttp
+        // shares connection pools and dispatchers through newBuilder(), so this
+        // costs one small object and no extra sockets.
+        val callClient = if (timeoutSeconds == DEFAULT_TIMEOUT_SECONDS) {
+            client
+        } else {
+            client.newBuilder()
+                .callTimeout(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        }
         try {
-            client.newCall(request).execute().use { resp ->
+            callClient.newCall(request).execute().use { resp ->
                 // Read the body exactly once. OkHttp streams it: a second
                 // string() on the same response returns "", and every
                 // failure would then be reported as a bare status code
@@ -173,16 +253,12 @@ class ApiClient(context: Context) {
     }
 
     private fun Request.Builder.applyAuth(): Request.Builder {
-        val token = CliToken(appContext).token()
+        val token = CliToken(appContext).token(dataDir)
         if (token.isNotEmpty()) header(CLI_TOKEN_HEADER, token)
         return this
     }
 
-    private fun url(path: String): String {
-        val base = GatewayConfig(appContext).dashboardUrl()
-        val trimmed = path.removePrefix("/")
-        return base + trimmed
-    }
+    private fun url(path: String): String = baseUrl + path.removePrefix("/")
 
     private fun jsonBody(body: JSONObject): RequestBody =
         body.toString().toRequestBody(JSON_MEDIA_TYPE)
@@ -251,6 +327,26 @@ class ApiClient(context: Context) {
         const val CLI_TOKEN_HEADER = "x-9r-cli-token"
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         val EMPTY_BODY = "".toRequestBody(JSON_MEDIA_TYPE)
+
+        /**
+         * Covers every dashboard read: analytics aggregation, cache listings,
+         * settings. In the 30s range because a timeout that fires on a
+         * legitimately slow read reports "the gateway did not answer" about a
+         * gateway that was answering.
+         */
+        const val DEFAULT_TIMEOUT_SECONDS = 30L
+
+        /**
+         * For a route that blocks on a long server-side budget rather than on
+         * query time.
+         *
+         * `POST /api/tunnel/enable` is the only one today: it does not return
+         * until `tunnel.WaitForHealth` sees the address answer, and that budget
+         * is 60s. Sitting above it means the client waits for the gateway's
+         * verdict instead of inventing its own cancellation - which is exactly
+         * what turned an already-connected tunnel into a 500.
+         */
+        const val LONG_TIMEOUT_SECONDS = 90L
     }
 }
 

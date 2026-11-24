@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The browser-like bar at the bottom of the full-screen dashboard.
+  Layout: [Back] [Forward] [URL input (flex)] [App]
+  Back/Forward navigate WebView history; App exits the dashboard.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/colorSurface"
+    android:elevation="8dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="8dp"
+    android:paddingVertical="6dp">
+
+    <!-- Back -->
+    <ImageView
+        android:id="@+id/dash_back"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/dash_back"
+        android:padding="10dp"
+        android:src="@drawable/ic_arrow_back"
+        android:tint="?attr/colorOnSurfaceVariant" />
+
+    <!-- Forward -->
+    <ImageView
+        android:id="@+id/dash_forward"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/dash_forward"
+        android:padding="10dp"
+        android:rotation="180"
+        android:src="@drawable/ic_arrow_back"
+        android:tint="?attr/colorOnSurfaceVariant" />
+
+    <!-- URL input -->
+    <EditText
+        android:id="@+id/dash_url_input"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
+        android:layout_marginHorizontal="4dp"
+        android:background="@drawable/bg_secret_chip"
+        android:hint="@string/dash_url_hint"
+        android:imeOptions="actionGo"
+        android:importantForAutofill="no"
+        android:inputType="textUri"
+        android:maxLength="512"
+        android:paddingHorizontal="14dp"
+        android:singleLine="true"
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="13sp"
+        android:layout_weight="1" />
+
+    <!-- App (exit dashboard) -->
+    <TextView
+        android:id="@+id/dash_app_btn"
+        android:layout_width="wrap_content"
+        android:layout_height="44dp"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:paddingHorizontal="14dp"
+        android:text="@string/dash_app"
+        android:textColor="?attr/colorPrimary"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+</LinearLayout>

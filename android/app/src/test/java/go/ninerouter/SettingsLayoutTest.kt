@@ -38,8 +38,6 @@ class SettingsLayoutTest {
             .inflate(R.layout.fragment_settings, null)
         view.findViewById<Button>(R.id.button_change_password)
         view.findViewById<Button>(R.id.button_reset_password)
-        view.findViewById<Button>(R.id.button_add_data_dir)
-        view.findViewById<LinearLayout>(R.id.data_dir_list)
         // The two startup switches. The layout compiles with them missing,
         // which is the failure this pins: a settings screen that renders with
         // no way to turn the gateway's startup on or off.

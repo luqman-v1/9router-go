@@ -42,13 +42,24 @@ class CliToken(private val context: Context) {
      * including before the operator has picked one, so an empty result is only
      * ever a missing credential file and never a missing configuration.
      */
-    fun token(): String {
-        val dir = DataDirStore(context).effectiveDir(context)
-        return CliTokenDerive.tokenFrom(
-            machineId = readHex(File(dir, "machine-id")),
-            cliSecret = readHex(File(dir, File("auth", "cli-secret").path)),
-        )
-    }
+    fun token(): String = token(DataDirStore(context).effectiveDir(context))
+
+    /**
+     * The token for one specific data directory.
+     *
+     * The gateway derives its token from its own `DATA_DIR` (see
+     * `internal/auth/clitoken.go`), so a second instance holds a *different*
+     * token: this app runs one gateway per instance, each with its own
+     * directory. A client bound to a secondary instance that read the
+     * operator's global folder presented primary's credential to gw2's login
+     * gate and was refused - which surfaced as "the gateway did not return a
+     * key" rather than as a credential mismatch, because the 401 is reported
+     * up as an empty create response.
+     */
+    fun token(dataDir: File): String = CliTokenDerive.tokenFrom(
+        machineId = readHex(File(dataDir, "machine-id")),
+        cliSecret = readHex(File(dataDir, File("auth", "cli-secret").path)),
+    )
 
     private fun readHex(file: File): String =
         try {

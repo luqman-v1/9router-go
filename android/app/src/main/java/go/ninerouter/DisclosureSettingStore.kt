@@ -119,31 +119,6 @@ class DashboardSettingsStore(private val api: ApiClient) : DisclosureSettingStor
                 }
             }
         }
-    /**
-     * Changes the dashboard password.
-     *
-     * The plaintext never reaches the settings row: the endpoint hashes it, so
-     * the stored value is a hash and the plaintext is gone. This is the only
-     * way `password` can be written — a direct write is refused with 400.
-     */
-    suspend fun changePassword(current: String, newPassword: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            val body = JSONObject().apply {
-                put("currentPassword", current)
-                put("newPassword", newPassword)
-            }
-            when (val result = api.put(DashboardSettings.PATH, body)) {
-                is ApiClient.Result.Ok -> Result.success(Unit)
-                is ApiClient.Result.Refused -> {
-                    AppLog.w(TAG, "change password refused: ${result.code} ${result.message}")
-                    Result.failure(IllegalStateException(result.message))
-                }
-                is ApiClient.Result.Unauthorized ->
-                    Result.failure(IllegalStateException("CLI token no longer accepted; re-authenticate"))
-                is ApiClient.Result.Unreachable ->
-                    Result.failure(IllegalStateException(result.reason))
-            }
-        }
     private companion object {
         const val TAG = "SettingsStore"
     }
