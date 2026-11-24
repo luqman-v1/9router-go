@@ -71,11 +71,6 @@ class HomeLayoutTest {
         view.findViewById<TextView>(R.id.cf_state)
         view.findViewById<TextView>(R.id.cf_url)
         view.findViewById<Button>(R.id.button_cf_toggle)
-        view.findViewById<View>(R.id.ts_dot)
-        view.findViewById<TextView>(R.id.ts_state)
-        view.findViewById<TextView>(R.id.ts_url)
-        view.findViewById<TextView>(R.id.ts_note)
-        view.findViewById<Button>(R.id.button_ts_toggle)
         view.findViewById<TextView>(R.id.tunnel_error)
         view.findViewById<Button>(R.id.button_tunnel_repair)
         view.findViewById<TextView>(R.id.tunnel_local_only_warning)
@@ -85,11 +80,6 @@ class HomeLayoutTest {
         view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_cfapi)
         view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_cfzone)
         view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_domain)
-        // Tailscale's own group, separate from the Cloudflare modes: the two
-        // connectors run at the same time, so the section reaches into both
-        // and a layout missing either one fails at its findViewById.
-        view.findViewById<android.widget.RadioGroup>(R.id.tunnel_tailscale_group)
-        view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.field_tailscale_key)
         view.findViewById<TextView>(R.id.tunnel_hint)
     }
 

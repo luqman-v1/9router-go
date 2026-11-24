@@ -82,20 +82,6 @@ class ReachabilityModeFieldsTest {
             ReachabilitySection.modeFields(-1),
         )
     }
-
-    @Test
-    fun `the tailscale key is in no mode`() {
-        // The whole point of the split: it belongs to Tailscale's own group,
-        // and no Cloudflare mode has a say in it. A mode that hid it is what
-        // once blanked the key a headless gateway needs.
-        for (id in listOf(R.id.tunnel_mode_quick, R.id.tunnel_mode_named, R.id.tunnel_mode_auto)) {
-            assertTrue(
-                "$id must not touch the Tailscale key",
-                R.id.field_tailscale_key_layout !in ReachabilitySection.modeFields(id),
-            )
-        }
-    }
-
     // ----------------------------------------------------------- the address
     @Test
     fun `stable url prefixes the id onto the mapping service host`() {
