@@ -72,48 +72,5 @@ class HomeVerbsTest {
         }
     }
 
-    /**
-     * Restart and Stop follow the status: with the gateway down there is
-     * nothing to restart or stop, and a Stop that is always enabled is the
-     * button that reports "stopped" and keeps inviting the press. Run stays
-     * enabled in both states - it is the one verb that always has something
-     * to do.
-     */
-    @Test
-    fun `restart and stop are disabled while the gateway is down`() {
-        GatewayService.isRunning.set(false)
-        withHome { root ->
-            val restart = root.findViewById<Button>(R.id.button_restart)
-            val stop = root.findViewById<Button>(R.id.button_stop)
-            check(!restart.isEnabled) { "restart is enabled while the gateway is down" }
-            check(!stop.isEnabled) { "stop is enabled while the gateway is down" }
-            Unit
-        }
-    }
 
-    /**
-     * With the gateway up, Restart and Stop are the two verbs that have
-     * something to act on - and each still sends its own action, which is the
-     * half the disabled state above cannot prove: a Restart that sent STOP
-     * would drop in-flight streams and look like a crash.
-     */
-    @Test
-    fun `restart and stop send their own actions while the gateway is up`() {
-        GatewayService.isRunning.set(true)
-        val actions = withHome { root ->
-            val restart = root.findViewById<Button>(R.id.button_restart)
-            val stop = root.findViewById<Button>(R.id.button_stop)
-            check(restart.isEnabled) { "restart is disabled while the gateway is up" }
-            check(stop.isEnabled) { "stop is disabled while the gateway is up" }
-            restart.performClick()
-            stop.performClick()
-            startedActions()
-        }
-        check(
-            actions.takeLast(2) == listOf(
-                GatewayService.ACTION_RESTART,
-                GatewayService.ACTION_STOP,
-            ),
-        ) { "verbs sent $actions" }
-    }
 }

@@ -27,6 +27,31 @@
         android:text="@string/log_empty"
         android:textAppearance="?attr/textAppearanceBodyMedium"
         android:visibility="gone" />
+    <!--
+      The filter's own state: how many lines are showing out of how many were
+      read, and the "nothing matches" sentence when that is zero.
+      These sit above the log rather than replacing it, because an operator who
+      narrowed to Error and found nothing needs to see that the filter is the
+      reason - a blank list reads as an empty log, and they would restart the
+      gateway for nothing.
+    -->
+    <TextView
+        android:id="@+id/log_filter_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_margin="16dp"
+        android:text="@string/log_filter_empty"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:visibility="gone" />
+    <TextView
+        android:id="@+id/log_filter_count"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="4dp"
+        android:textAppearance="?attr/textAppearanceLabelSmall" />
     <ScrollView
         android:id="@+id/log_scroll"
         android:layout_width="match_parent"

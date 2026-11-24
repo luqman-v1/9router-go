@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?><!--
   The gateway log screen, as a fragment.
   The host owns the app bar, the bottom navigation and the drawer, so this
-  layout carries only the content: no DrawerLayout wrapper, no app bar
-  include, no NavigationView. The ids are unchanged, so the fragment code
-  finds the same views it always did.
+  layout carries only the content. The ids are unchanged, so the fragment
+  code finds the same views it always did.
 -->
 <FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
@@ -12,24 +11,12 @@
     android:layout_height="match_parent"
     android:background="?attr/backgroundColor">
 
-
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
-        <!--
-          Two logs, two tabs, one screen.
-          The gateway's own output and the app's output answer different
-          questions - "why did that request fail" against "why did the app
-          fail to reach the gateway" - and an operator diagnosing one needs the
-          other one out of the way. A ViewPager2 rather than a manual
-          ViewSwitcher: the swipe between them is the gesture an operator
-          expects from a pair of tabs, and the pager keeps each tab's scroll
-          position so switching back to the gateway log does not jump to the
-          top. The tab strip is fixed rather than scrollable because there are
-          exactly two tabs, and it sits below the app bar so the app bar keeps
-          its refresh action for whichever log is showing.
-        -->
+
+        <!-- Two logs, two tabs. -->
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/log_tabs"
             android:layout_width="match_parent"
@@ -37,11 +24,238 @@
             android:background="?attr/colorSurface"
             app:tabMode="fixed"
             app:tabGravity="fill" />
-        <androidx.viewpager2.widget.ViewPager2
-            android:id="@+id/log_pager"
+
+        <!-- Level filter: one chip per gateway token. -->
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/log_level_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="8dp"
+            app:selectionRequired="true"
+            app:singleLine="true"
+            app:singleSelection="true">
+            <com.google.android.material.chip.Chip
+                android:id="@+id/log_level_all"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="@string/log_filter_all" />
+            <com.google.android.material.chip.Chip
+                android:id="@+id/log_level_error"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/log_filter_error" />
+            <com.google.android.material.chip.Chip
+                android:id="@+id/log_level_warn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/log_filter_warn" />
+            <com.google.android.material.chip.Chip
+                android:id="@+id/log_level_info"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/log_filter_info" />
+            <com.google.android.material.chip.Chip
+                android:id="@+id/log_level_debug"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/log_filter_debug" />
+        </com.google.android.material.chip.ChipGroup>
+
+        <!-- Search box, above the list, not in the app bar. -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/log_search"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginTop="8dp"
+            android:hint="@string/log_search_hint"
+            app:endIconMode="clear_text"
+            app:startIconDrawable="@drawable/ic_search">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/log_search_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!--
+          The terminal card. Wraps the pager in a bordered box whose header
+          strip shows three traffic-light dots and the active tab's filename,
+          matching the terminal-window look the design shows. The pager sits
+          inside this card rather than loose, so the log body has a visible
+          frame on both themes.
+          The filename TextView is set from the fragment on tab change.
+        -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" />
-    </LinearLayout>
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:layout_weight="1">
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_terminal_header"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp">
+
+                <View
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:background="@drawable/dot_terminal_red" />
+
+                <View
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/dot_terminal_yellow" />
+
+                <View
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/dot_terminal_green" />
+
+                <TextView
+                    android:id="@+id/log_terminal_filename"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:ellipsize="middle"
+                    android:fontFamily="@font/jetbrains_mono_regular"
+                    android:singleLine="true"
+                    android:text="gateway.log"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jetbrains_mono_regular"
+                    android:letterSpacing="0.05"
+                    android:text="UTF-8 · LF"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <androidx.viewpager2.widget.ViewPager2
+                android:id="@+id/log_pager"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+
+        <!--
+          The bottom action bar: Export / Share / Clear. Previously the menu
+          lived in an overflow the host never rendered (there is no
+          setSupportActionBar in this app), so these three verbs were
+          unreachable on the Logs screen - a bug the redesign fixes by
+          putting them in a visible bar that the operator can tap.
+          Clear is destructive: red fill and white text, per the design
+          system's status-error token.
+        -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_bottom_bar"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="10dp">
+
+            <LinearLayout
+                android:id="@+id/log_action_export"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_download"
+                    app:tint="?attr/colorOnSurfaceVariant" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
+                    android:text="@string/log_export_short"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/log_action_share"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_share_node"
+                    app:tint="?attr/colorOnSurfaceVariant" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
+                    android:text="@string/log_share_short"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/log_action_clear"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_destructive_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_trash" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
+                    android:text="@string/log_clear_short"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
 </FrameLayout>

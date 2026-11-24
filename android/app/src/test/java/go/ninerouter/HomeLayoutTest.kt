@@ -62,7 +62,6 @@ class HomeLayoutTest {
             .inflate(R.layout.fragment_home, null)
         view.findViewById<View>(R.id.status_dot)
         view.findViewById<TextView>(R.id.status_text)
-        view.findViewById<TextView>(R.id.endpoint_text)
         view.findViewById<LinearLayout>(R.id.address_list)
         // The reachability section, included rather than built here: every
         // view it fills must be present in the inflated home layout, or the
@@ -125,17 +124,18 @@ class HomeLayoutTest {
         check(hero in 0 until addresses) { "the status card is below the addresses" }
         check(addresses in 0 until bind) { "the address card is below the bind card" }
         check(bind in 0 until reachability) { "the bind card is below the connectors" }
-        // Inside the hero: the endpoint is read before the verbs act on it.
-        // The verb row is an unlabelled wrapper, so the position is taken from
-        // the button itself rather than from its parent's id.
+        // Inside the hero: both verb buttons are present, Run before Stop, and the
+        // copy affordance that used to sit between the status and the verbs is
+        // gone - the operator copies an address from the address card below,
+        // where a tap lands on the row it belongs to.
         val heroCard = column.getChildAt(hero) as LinearLayout
-        val endpointPosition = positionOf(heroCard, R.id.endpoint_row)
-        val verbPosition = positionOf(heroCard, R.id.button_run)
-        check(endpointPosition >= 0 && verbPosition >= 0) {
-            "the hero card is missing its endpoint or its verbs"
+        val runPosition = positionOf(heroCard, R.id.button_run)
+        val stopPosition = positionOf(heroCard, R.id.button_stop)
+        check(runPosition >= 0 && stopPosition >= 0) {
+            "the hero card is missing its verb buttons"
         }
-        check(endpointPosition < verbPosition) {
-            "the verbs sit above the endpoint they act on"
+        check(runPosition < stopPosition) {
+            "Run sits above the Stop it is paired with"
         }
         // The bind card's own order: the summary the operator reads, then the
         // two fields it changes, then the row that answers them, then save.
@@ -156,6 +156,34 @@ class HomeLayoutTest {
         }
         check(bindCard.findViewById<View>(R.id.button_save) != null) {
             "the save button is missing from the bind card"
+        }
+    }
+    /**
+     * Every row that answers a tap is tall enough to be hit.
+     *
+     * A 32dp or 40dp row is a mis-tap on a phone, and the mis-tap lands on the
+     * card below it. Both rows here are the ones that look like a line of text
+     * rather than a button, which is exactly why they end up short. Asserted
+     * against the inflated layout so a later edit that shaves the padding back
+     * fails here instead of on a device.
+     */
+    @Test
+    fun `tappable rows meet the 48dp touch target`() {
+        val view = android.view.LayoutInflater.from(themedContext())
+            .inflate(R.layout.fragment_home, null)
+        val runButton = view.findViewById<Button>(R.id.button_run)
+        check(runButton.isClickable) {
+            "the Run button does not answer a tap"
+        }
+        check(runButton.minimumHeight >= 48) {
+            "Run is ${runButton.minimumHeight}px tall; a tap misses it"
+        }
+        val bindHeader = view.findViewById<LinearLayout>(R.id.bind_header)
+        check(bindHeader.isClickable) {
+            "the bind header does not answer a tap"
+        }
+        check(bindHeader.minimumHeight >= 48) {
+            "the bind header is ${bindHeader.minimumHeight}px tall; a tap misses it"
         }
     }
 }

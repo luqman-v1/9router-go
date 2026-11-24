@@ -94,53 +94,14 @@
                         android:textAppearance="?attr/textAppearanceMonoSmall" />
                 </LinearLayout>
 
-                <!--
-                  The endpoint the operator actually opens. Tappable, because
-                  the next thing they do with it is open it, and a row that
-                  copies is one tap further from the dashboard than a row that
-                  opens it. The copy affordance at the end is for when the
-                  address is going somewhere else - a laptop on the LAN.
-                -->
-                <LinearLayout
-                    android:id="@+id/endpoint_row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="?attr/selectableItemBackground"
-                    android:gravity="center_vertical"
-                    android:minHeight="40dp"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="4dp">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:contentDescription="@string/address_kind_device"
-                        android:src="@drawable/ic_endpoint_device"
-                        app:tint="?attr/colorOnSurfaceVariant" />
-
-                    <TextView
-                        android:id="@+id/endpoint_text"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="10dp"
-                        android:layout_weight="1"
-                        android:textAppearance="?attr/textAppearanceMonoMedium"
-                        android:textIsSelectable="true" />
-
-                    <ImageView
-                        android:id="@+id/endpoint_copy"
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:contentDescription="@string/action_copy"
-                        android:padding="2dp"
-                        android:src="@drawable/ic_copy" />
-                </LinearLayout>
-
-                <!--
-                  The primary verb. The design system's filled button: the
-                  one action whose state the whole card reports on, so it is
-                  the only filled control on the screen.
+<!--
+                  Gateway controls, kept small on purpose: on a phone this
+                  not the primary verb (the operator acts from the instance
+                  list). Two buttons, not three: Run becomes Restart once the
+                  gateway is up - the two are the same gesture at different
+                  states, and a separate Restart button spent screen height
+                  repeating a verb the primary button already names. Each
+                  carries an icon so the action reads without the label.
                 -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -150,29 +111,23 @@
 
                     <Button
                         android:id="@+id/button_run"
-                        style="@style/Widget.App.Button.Primary"
+                        style="@style/Widget.App.Button.Compact"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:drawableStart="@drawable/ic_play_arrow"
                         android:text="@string/action_run" />
 
                     <Button
                         android:id="@+id/button_stop"
-                        style="@style/Widget.App.Button.Primary"
+                        style="@style/Widget.App.Button.Compact.Stop"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="10dp"
+                        android:layout_marginStart="8dp"
                         android:layout_weight="1"
+                        android:drawableStart="@drawable/ic_stop"
                         android:text="@string/action_stop" />
                 </LinearLayout>
-
-                <Button
-                    android:id="@+id/button_restart"
-                    style="@style/Widget.App.Button.Secondary"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="@string/action_restart" />
             </LinearLayout>
 
             <!--
@@ -253,8 +208,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:gravity="center_vertical"
-                    android:minHeight="32dp"
+                    android:minHeight="@dimen/touch_target_min"
                     android:orientation="horizontal">
 
                     <TextView
@@ -352,56 +309,6 @@
             <include
                 android:id="@+id/reachability"
                 layout="@layout/view_reachability" />
-
-            <!--
-              RTK Optimization. What the gateway's prompt compression is
-              actually saving, read from the dashboard's own analytics route.
-              It sits below the tunnel card because it is a report, not a
-              control: an operator who came to publish an address does not
-              need to read a token-savings number first.
-              The numbers are filled by HomeFragment.loadRtkStats(); they are
-              absent until the gateway answers.
-            -->
-            <LinearLayout
-                android:id="@+id/rtk_card"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="16dp">
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/rtk_heading"
-                        android:textAppearance="?attr/textAppearanceTitleSmall" />
-                    <TextView
-                        android:id="@+id/rtk_mode"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:textAppearance="?attr/textAppearanceLabelSmall" />
-                </LinearLayout>
-                <LinearLayout
-                    android:id="@+id/rtk_stats"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="vertical" />
-                <TextView
-                    android:id="@+id/rtk_status"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:textAppearance="?attr/textAppearanceBodySmall"
-                    android:textColor="?attr/colorSuccess"
-                    android:visibility="gone" />
-            </LinearLayout>
             <!--
               Host Diagnostics - the numbers the dashboard has no route for.
               RSS, CPU and PID are read from the child process this app
@@ -442,6 +349,81 @@
               answers, so a pending row shows nothing rather than a dash that
               reads as a zero.
             -->
+            <!--
+              API Keys. The credentials the gateway issues to a caller, listed
+              with the one action a phone can do well: show a key once and let
+              the operator copy it before the screen leaves it. The gateway
+              returns a key's plaintext exactly once, so this card is the only
+              place it is still readable, and a copy button beats a re-render
+              that would ask a second read the gateway cannot answer.
+
+              Kept as a LinearLayout of rows rather than a RecyclerView: a
+              key list is short, and the row is a name, a masked secret and a
+              toggle — three views that cost less to inflate than the adapter
+              indirection costs to set up.
+            -->
+
+            <LinearLayout
+                android:id="@+id/api_keys_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/api_keys_heading"
+                        android:textAppearance="?attr/textAppearanceTitleSmall" />
+                    <TextView
+                        android:id="@+id/api_keys_count"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="?attr/textAppearanceLabelSmall" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/api_keys_hint"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <LinearLayout
+                    android:id="@+id/api_keys_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:id="@+id/api_keys_empty"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/api_keys_empty"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/api_keys_create"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/api_keys_create"
+                    app:icon="@drawable/ic_add" />
+            </LinearLayout>
+
             <LinearLayout
                 android:id="@+id/system_section"
                 android:layout_width="match_parent"

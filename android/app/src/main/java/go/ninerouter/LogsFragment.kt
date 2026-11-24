@@ -3,22 +3,29 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
+import androidx.core.widget.addTextChangedListener
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import com.google.android.material.chip.ChipGroup
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
+import com.google.android.material.textfield.TextInputEditText
 import java.io.File
 import java.io.IOException
 /**
@@ -64,6 +71,27 @@ class LogsFragment : Fragment() {
     private lateinit var tabs: TabLayout
     private lateinit var pager: ViewPager2
     private lateinit var adapter: LogPagerAdapter
+    private lateinit var levelGroup: ChipGroup
+    private lateinit var searchInput: TextInputEditText
+    /**
+     * The terminal card's filename strip, showing which log the visible page
+     * reads. Set from the tab listener so a swipe and a tap update it
+     * together with the pager.
+     */
+    private var terminalFilename: TextView? = null
+    /**
+     * The filter state, held by the fragment rather than by a page.
+     *
+     * The pager destroys and rebuilds its pages as it is swiped, so a filter
+     * kept on a page would be lost by the swipe that looks like nothing. The
+     * fragment lives across both pages, and [LogPageHolder.applyFilter] pushes
+     * the state into whichever page is showing when it changes.
+     */
+    private var level: LogLevel = LogLevel.ALL
+    private var query: String = ""
+    /** What the pager adapter reads on bind. Internal so [LogPagerAdapter] sees it. */
+    internal val filterLevel: LogLevel get() = level
+    internal val filterQuery: String get() = query
     /** Which log the actions act on, read at the moment the action is taken. */
     private val activeTab: LogTab
         get() = LogTab.entries[pager.currentItem]
@@ -75,6 +103,9 @@ class LogsFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_logs, container, false)
         tabs = view.findViewById(R.id.log_tabs)
         pager = view.findViewById(R.id.log_pager)
+        levelGroup = view.findViewById(R.id.log_level_group)
+        searchInput = view.findViewById(R.id.log_search_input)
+        terminalFilename = view.findViewById(R.id.log_terminal_filename)
         adapter = LogPagerAdapter(this)
         pager.adapter = adapter
         // The mediator owns the tab strip's labels and the pager's selection in
@@ -83,40 +114,119 @@ class LogsFragment : Fragment() {
         TabLayoutMediator(tabs, pager) { tab, position ->
             tab.setText(LogTab.entries[position].labelRes)
         }.attach()
+        // Updates the terminal card's filename strip whenever the pager
+        // lands on a page, so a swipe and a tap both update it.
+        pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                updateTerminalFilename(position)
+            }
+        })
+        updateTerminalFilename(pager.currentItem)
+        bindLevelFilter()
+        bindSearch()
+        bindActions(view)
         return view
     }
     /**
-     * The app bar's menu. Every action reads [activeTab] first, so the verb
-     * applies to the log the operator is looking at.
+     * The level chips.
+     *
+     * The listener is on the group, not on each chip: the group knows which
+     * chip changed and one callback covers all five. `setOnCheckedStateChange`
+     * rather than per-chip listeners also means the state is read from the
+     * group, which is the single source of truth the layout declared with
+     * `singleSelection`.
      */
-    private fun onLogMenuItem(item: MenuItem): Boolean =
-        when (item.itemId) {
-            R.id.action_log_refresh -> {
-                refreshActivePage()
-                true
+    private fun bindLevelFilter() {
+        levelGroup.setOnCheckedStateChangeListener { _, checkedIds ->
+            level = when (checkedIds.firstOrNull()) {
+                R.id.log_level_error -> LogLevel.ERROR
+                R.id.log_level_warn -> LogLevel.WARN
+                R.id.log_level_info -> LogLevel.INFO
+                R.id.log_level_debug -> LogLevel.DEBUG
+                // No chip, or "All". An empty checked set is transient while a
+                // selection moves, and treating it as "All" rather than as a
+                // state of its own keeps the log visible through the move.
+                else -> LogLevel.ALL
             }
-            R.id.action_log_export -> {
-                exportLog(activeTab)
-                true
-            }
-            R.id.action_log_share -> {
-                shareLog(activeTab)
-                true
-            }
-            R.id.action_log_clear -> {
-                confirmClear(activeTab)
-                true
-            }
-            else -> false
+            applyFilterToPages()
         }
+    }
+    /**
+     * The search box.
+     *
+     * Filtered on every text change rather than on the IME action: an operator
+     * looking for a word in 128 KiB of lines wants the list to narrow as they
+     * type, and the action key's Search label is for dismissing the keyboard,
+     * not for being the only thing that triggers the filter. The action is
+     * still handled so it does not insert a newline into a single-line field.
+     */
+    private fun bindSearch() {
+        searchInput.addTextChangedListener(afterTextChanged = { text ->
+            query = text?.toString().orEmpty()
+            applyFilterToPages()
+        })
+        searchInput.setOnEditorActionListener { _, actionId, _ ->
+            // Hide the keyboard on the action the field declared, so the log is
+            // not behind it when the operator reads the result.
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                searchInput.hideKeyboard()
+                true
+            } else {
+                false
+            }
+        }
+    }
+    /**
+     * Pushes the current filter into every page that is laid out.
+     *
+     * The pager's RecyclerView holds only the pages near the current one, so
+     * this reaches the visible page and the one the operator is swiping to -
+     * which is exactly the set that needs it. A page built later gets the same
+     * state from [LogPagerAdapter], which asks the fragment for it on bind.
+     */
+    private fun applyFilterToPages() {
+        pager.children()
+            .filterIsInstance<RecyclerView>()
+            .flatMap { it.children() }
+            .mapNotNull { it.tag as? LogPageHolder }
+            .forEach { it.applyFilter(level, query) }
+    }
+    /**
+     * The bottom action bar. Every action reads [activeTab] first, so the verb
+     * applies to the log the operator is looking at.
+     *
+     * These three buttons replace the overflow-menu route: the host never
+     * called `setSupportActionBar`, so the fragment's `setHasOptionsMenu(true)`
+     * was a no-op and the actions were unreachable. A visible bottom bar is
+     * what the design shows and it cannot be silently hidden by a missing
+     * support-action-bar call.
+     */
+    private fun bindActions(view: View) {
+        view.findViewById<View>(R.id.log_action_export).setOnClickListener {
+            exportLog(activeTab)
+        }
+        view.findViewById<View>(R.id.log_action_share).setOnClickListener {
+            shareLog(activeTab)
+        }
+        view.findViewById<View>(R.id.log_action_clear).setOnClickListener {
+            confirmClear(activeTab)
+        }
+    }
+    /**
+     * Sets the terminal card's filename strip to the active tab's file name.
+     * Called from the tab listener so a swipe updates the strip alongside the
+     * pager's selection.
+     */
+    private fun updateTerminalFilename(position: Int) {
+        val name = when (LogTab.entries[position]) {
+            LogTab.GATEWAY -> "gateway.log"
+            LogTab.APP -> "app.log"
+        }
+        terminalFilename?.text = name
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setHasOptionsMenu(true)
     }
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        inflater.inflate(R.menu.log_menu, menu)
-    }
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = onLogMenuItem(item)
     /**
      * Re-reads the page that is showing.
      *
@@ -300,14 +410,26 @@ enum class LogTab(
  * makes [LogsFragment.refreshActivePage] able to find the page it wants.
  */
 private class LogPagerAdapter(
-    host: Fragment,
+    private val host: LogsFragment,
 ) : RecyclerView.Adapter<LogPageHolder>() {
     private val inflater = LayoutInflater.from(host.requireContext())
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LogPageHolder =
-        LogPageHolder(inflater.inflate(R.layout.view_log_page, parent, false))
+        LogPageHolder(inflater.inflate(R.layout.view_log_page, parent, false)).apply {
+            // The fragment's filter state is pushed on bind, not on the next
+            // change: a page built while a filter is already set has to come up
+            // filtered, or the operator sees the unfiltered log and taps the
+            // chip they are already on to get back to where they were.
+            itemView.tag = this
+        }
+
     override fun onBindViewHolder(holder: LogPageHolder, position: Int) {
-        holder.bind(LogTab.entries[position])
+        holder.bind(
+            LogTab.entries[position],
+            host.filterLevel,
+            host.filterQuery,
+        )
     }
+
     override fun getItemCount(): Int = LogTab.entries.size
 }
 /**
@@ -322,11 +444,28 @@ private class LogPageHolder(view: View) : RecyclerView.ViewHolder(view) {
     private val scrollView: ScrollView = view.findViewById(R.id.log_scroll)
     private val logView: TextView = view.findViewById(R.id.log_text)
     private val emptyView: TextView = view.findViewById(R.id.log_empty)
+    private val filteredEmptyView: TextView = view.findViewById(R.id.log_filter_empty)
+    private val countView: TextView = view.findViewById(R.id.log_filter_count)
     private val refreshButton: Button = view.findViewById(R.id.log_refresh)
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var tab: LogTab
-    fun bind(tab: LogTab) {
+    /**
+     * What this page shows, as the fragment last set it.
+     *
+     * Held per page rather than read from the fragment at render time: a
+     * refresh lands on whichever page is laid out, and the filter that applies
+     * to it is the one it was bound with. Defaults to [LogLevel.ALL] so a page
+     * rendered before the operator touches a chip shows the whole log.
+     */
+    private var level: LogLevel = LogLevel.ALL
+    private var query: String = ""
+    /** Every line the last read produced, kept for re-filtering. */
+    private var allLines: List<LogReader.LogLine> = emptyList()
+
+    fun bind(tab: LogTab, level: LogLevel = LogLevel.ALL, query: String = "") {
         this.tab = tab
+        this.level = level
+        this.query = query
         emptyView.setText(tab.emptyRes)
         // The log is a TextView inside a ScrollView, so the ScrollView owns the
         // gesture. A ScrollingMovementMethod here would fight it: the TextView
@@ -352,23 +491,50 @@ private class LogPageHolder(view: View) : RecyclerView.ViewHolder(view) {
                 ) {
                     return@post
                 }
-                render(lines)
+                allLines = lines
+                render(lines.filterLogs(level, query))
             }
         }.start()
     }
     private fun showLog() {
         showLog(itemView.context.filesDir)
     }
+
+    /**
+     * Re-renders against the last read without touching the filesystem.
+     *
+     * A chip tap or a keystroke changes what is shown, not what was read, so
+     * the lines are already in hand and only the filter is applied again.
+     * Doing it this way is also what keeps a search from re-reading a 40 MB
+     * file per character.
+     */
+    fun applyFilter(level: LogLevel, query: String) {
+        this.level = level
+        this.query = query
+        render(allLines.filterLogs(level, query))
+    }
+
     private fun render(lines: List<LogReader.LogLine>) {
         val hasContent = lines.isNotEmpty()
-        emptyView.visibility = if (hasContent) View.GONE else View.VISIBLE
+        // Two different "nothing here" states, and telling them apart is the
+        // point. An empty log means the gateway has not written; a filtered
+        // log means the operator asked a question the log cannot answer. Both
+        // sentences name the next step, and neither is shown when the log
+        // simply has lines the filter let through.
+        emptyView.visibility = if (allLines.isEmpty()) View.VISIBLE else View.GONE
+        filteredEmptyView.visibility =
+            if (allLines.isNotEmpty() && !hasContent) View.VISIBLE else View.GONE
         scrollView.visibility = if (hasContent) View.VISIBLE else View.GONE
+        countView.visibility = if (allLines.isNotEmpty()) View.VISIBLE else View.GONE
+        if (allLines.isNotEmpty()) {
+            countView.text = itemView.context.getString(
+                R.string.log_filter_count,
+                lines.size,
+                allLines.size,
+            )
+        }
         if (hasContent) {
-            logView.text = lines.joinToString("\n") { line ->
-                // The level is prefixed as a bracket so a line that never had
-                // one still lines up with the lines that do.
-                if (line.level.isEmpty()) line.message else "[${line.level}] ${line.message}"
-            }
+            logView.text = lines.joinToString("\n") { line -> LogSearch.rendered(line) }
             scrollToTop()
         } else {
             logView.text = ""
@@ -385,4 +551,22 @@ private class LogPageHolder(view: View) : RecyclerView.ViewHolder(view) {
     private fun scrollToTop() {
         scrollView.post { scrollView.scrollTo(0, 0) }
     }
+}
+
+/**
+ * A [ViewGroup]'s direct children as a sequence.
+ *
+ * Used to walk into ViewPager2's RecyclerView, whose internals are not part of
+ * its contract: the pages are children of a RecyclerView, but nothing in the
+ * public API hands them over. Walking the children is the only way, and doing
+ * it here keeps the cast in one place rather than at each call site.
+ */
+private fun ViewGroup.children(): Sequence<View> = sequence {
+    for (i in 0 until childCount) yield(getChildAt(i))
+}
+
+/** Hides the soft keyboard from [this] view. */
+private fun View.hideKeyboard() {
+    val manager = ContextCompat.getSystemService(context, InputMethodManager::class.java) ?: return
+    manager.hideSoftInputFromWindow(windowToken, 0)
 }

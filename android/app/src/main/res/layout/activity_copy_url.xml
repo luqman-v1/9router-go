@@ -53,13 +53,6 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />
 
-        <!-- The Tailscale funnel, blank until the node is logged in. -->
-        <TextView
-            android:id="@+id/row_tailscale"
-            style="@style/Widget.App.CopyRow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-
         <TextView
             android:id="@+id/row_cancel"
             style="@style/Widget.App.CopyRow"

@@ -13,12 +13,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 /**
- * The notification's copy-URL menu: three addresses, one tap each.
+ * The notification's copy-URL menu: two addresses, one tap each.
  *
  * This exists because SystemUI renders at most three notification actions and
- * drops the rest silently. The gateway has three addresses worth copying -
- * local, Cloudflare tunnel, Tailscale - plus the Stop action the notification
- * already carries, and putting all four inline would lose one with no way to
+ * drops the rest silently. The gateway has two addresses worth copying -
+ * local, Cloudflare tunnel - plus the Stop action the notification
+ * already carries, and putting all three inline would lose one with no way to
  * know which. One action opens this list instead, and the list can hold as
  * many rows as the gateway has addresses.
  *
@@ -35,7 +35,6 @@ import kotlinx.coroutines.withContext
 class CopyUrlActivity : AppCompatActivity() {
     private lateinit var localRow: TextView
     private lateinit var tunnelRow: TextView
-    private lateinit var tailscaleRow: TextView
     private lateinit var cancelRow: TextView
     private val config by lazy { GatewayConfig(this) }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,7 +42,6 @@ class CopyUrlActivity : AppCompatActivity() {
         setContentView(R.layout.activity_copy_url)
         localRow = findViewById(R.id.row_local)
         tunnelRow = findViewById(R.id.row_tunnel)
-        tailscaleRow = findViewById(R.id.row_tailscale)
         cancelRow = findViewById(R.id.row_cancel)
         // The gateway may not be running. That is the common case for this
         // menu - it is opened to find out which address works - so the local
@@ -54,12 +52,12 @@ class CopyUrlActivity : AppCompatActivity() {
         findViewById<View>(android.R.id.content).setOnClickListener { finish() }
     }
     /**
-     * Reads the two connectors and fills their rows.
+     * Reads the tunnel and fills its row.
      *
      * A read that fails leaves the row as "Not running" rather than hiding it:
-     * the operator asked for the addresses, and a list that silently drops
-     * two of its three rows looks like the feature is broken rather than
-     * like the gateway is unreachable.
+     * the operator asked for the addresses, and a list that silently drops a
+     * row looks like the feature is broken rather than like the gateway is
+     * unreachable.
      */
     private fun readTunnels() {
         CoroutineScope(Dispatchers.Main).launch {
@@ -68,16 +66,9 @@ class CopyUrlActivity : AppCompatActivity() {
                     .getOrNull()
             } ?: TunnelStatus()
             if (isFinishing || isDestroyed) return@launch
-            // Cloudflare first, Tailscale second: the order matches the order
-            // the tunnels are started in on the reachability screen, so the
-            // row the operator reaches for is the one that is usually up.
             onRowReady(
                 tunnelRow,
                 CopyRow.address(this@CopyUrlActivity, R.string.notif_copy_tunnel, status.address),
-            )
-            onRowReady(
-                tailscaleRow,
-                CopyRow.address(this@CopyUrlActivity, R.string.notif_copy_tailscale, status.tailscaleUrl),
             )
         }
     }

@@ -1,193 +1,179 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-  The about screen, as a fragment.
-  The host owns the app bar, the bottom navigation and the drawer, so this
-  layout carries only the content: no DrawerLayout wrapper, no app bar
-  include, no NavigationView. The ids are unchanged, so the fragment code
-  finds the same views it always did.
+  The about screen, rebuilt to the design system's card style.
+  Each section — app/gateway versions, access, source, docs — sits in its own
+  card with a label header. The version rows use the mono type style because
+  versions, like addresses and ports, are telemetry the operator compares by
+  eye; a proportional font makes "v1.9.15" and "v1.9.16" hard to tell apart
+  at a glance.
 -->
-<FrameLayout
+<ScrollView
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?attr/backgroundColor">
 
-
-
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical">
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
 
+        <!-- App name at the top. -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:fontFamily="@font/plus_jakarta_sans_semibold"
+            android:letterSpacing="-0.01"
+            android:text="@string/app_name"
+            android:textColor="?attr/colorOnSurface"
+            android:textSize="24sp"
+            android:textStyle="bold" />
 
-        <ScrollView
+        <!-- Versions card. -->
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="?attr/backgroundColor">
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
 
-            <LinearLayout
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/plus_jakarta_sans_semibold"
+                android:letterSpacing="0.08"
+                android:text="@string/section_versions"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/about_app_version"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:fontFamily="@font/jetbrains_mono_regular"
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/about_gateway_version"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="@font/jetbrains_mono_regular"
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Access card: the addresses the gateway answers on. -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="8dp"
+            android:fontFamily="@font/plus_jakarta_sans_semibold"
+            android:letterSpacing="0.08"
+            android:text="@string/section_access"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/address_local"
+                android:textAppearance="?attr/textAppearanceLabelSmall"
+                android:textColor="?attr/colorOnSurfaceVariant" />
+
+            <TextView
+                android:id="@+id/about_url_local"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="20dp">
+                android:layout_marginTop="6dp"
+                android:fontFamily="@font/jetbrains_mono_regular"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:textIsSelectable="true"
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="13sp"
+                android:background="?attr/selectableItemBackground" />
 
-                <TextView
-                    android:id="@+id/about_app"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="@string/about_app"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:textColor="?android:attr/textColorSecondary" />
+        </LinearLayout>
 
-                <TextView
-                    android:id="@+id/about_by"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="@string/about_by"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:textColor="?android:attr/textColorSecondary" />
+        <!-- Source card: repo and docs. -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="8dp"
+            android:fontFamily="@font/plus_jakarta_sans_semibold"
+            android:letterSpacing="0.08"
+            android:text="@string/section_source"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
-                <!--
-                  The two versions, filled in code. They are labelled apart
-                  because they are not the same number: the gateway's carries
-                  the -exp marker the update channel filters on, the app's is
-                  the package version Android shows.
-                -->
-                <TextView
-                    android:id="@+id/about_versions"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:background="@drawable/bg_card"
-                    android:padding="14dp"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:textColor="?android:attr/textColorSecondary" />
-                <!--
-                  Access: the addresses the gateway answers on, and where the
-                  code lives. Filled in code - the local URL comes from the
-                  stored configuration and the public one from the running
-                  tunnel, so neither is a static string.
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
 
-                  The rows are clickable for the same reason the launcher's
-                  address row is: selectableItemBackground gives the ripple and
-                  textIsSelectable already offers long-press selection, so a tap
-                  is a second, faster way to do the same thing.
-                -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="24dp"
-                    android:text="@string/about_section_access"
-                    android:textAppearance="?attr/textAppearanceTitleSmall"
-                    android:textColor="?android:attr/textColorPrimary" />
-                <LinearLayout
-                    android:id="@+id/about_local_row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="14dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/about_url_local"
-                        android:textAppearance="?attr/textAppearanceLabelSmall"
-                        android:textColor="?android:attr/textColorSecondary" />
-                    <TextView
-                        android:id="@+id/about_url_local_value"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:textAppearance="?attr/textAppearanceBodyMedium"
-                        android:textColor="?android:attr/textColorPrimary" />
-                </LinearLayout>
-                <LinearLayout
-                    android:id="@+id/about_public_row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="14dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/about_url_public"
-                        android:textAppearance="?attr/textAppearanceLabelSmall"
-                        android:textColor="?android:attr/textColorSecondary" />
-                    <TextView
-                        android:id="@+id/about_url_public_value"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:textAppearance="?attr/textAppearanceBodyMedium"
-                        android:textColor="?android:attr/textColorPrimary" />
-                </LinearLayout>
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:orientation="horizontal">
-                    <Button
-                        android:id="@+id/about_button_copy"
-                        style="?attr/borderlessButtonStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/about_copy_url" />
-                    <Button
-                        android:id="@+id/about_button_share"
-                        style="?attr/borderlessButtonStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/about_share_url" />
-                </LinearLayout>
-                <!--
-                  The source. One URL, not a list: this app is a client for one
-                  gateway, and an operator reporting a problem needs the repo
-                  that holds both, not a choice of mirrors.
-                -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="24dp"
-                    android:text="@string/about_source"
-                    android:textAppearance="?attr/textAppearanceTitleSmall"
-                    android:textColor="?android:attr/textColorPrimary" />
-                <TextView
-                    android:id="@+id/about_source_value"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:autoLink="web"
-                    android:text="@string/about_source_url"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:textColor="?android:attr/textColorPrimary" />
-                <!--
-                  The published documentation. It used to be its own drawer row
-                  and its own WebView screen; the operator asked for it merged
-                  into About, so it is one row here that opens the same URL the
-                  row used to load. Kept as a row rather than an autoLink on
-                  the URL above, because the repo and the docs are two
-                  different destinations even though both are GitHub Pages.
-                -->
-                <TextView
-                    android:id="@+id/about_wiki_row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_card"
-                    android:foreground="?attr/selectableItemBackground"
-                    android:padding="14dp"
-                    android:text="@string/about_open_wiki"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:textColor="?android:attr/textColorPrimary" />
-            </LinearLayout>
-        </ScrollView>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/address_repo"
+                android:textAppearance="?attr/textAppearanceLabelSmall"
+                android:textColor="?attr/colorOnSurfaceVariant" />
+
+            <TextView
+                android:id="@+id/about_url_repo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:textColor="?attr/colorPrimary"
+                android:textIsSelectable="true"
+                android:textSize="13sp"
+                android:background="?attr/selectableItemBackground" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp"
+                android:background="?attr/colorOutline" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/address_docs"
+                android:textAppearance="?attr/textAppearanceLabelSmall"
+                android:textColor="?attr/colorOnSurfaceVariant" />
+
+            <TextView
+                android:id="@+id/about_url_docs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:textColor="?attr/colorPrimary"
+                android:textIsSelectable="true"
+                android:textSize="13sp"
+                android:background="?attr/selectableItemBackground" />
+        </LinearLayout>
     </LinearLayout>
-
-
-</FrameLayout>
+</ScrollView>

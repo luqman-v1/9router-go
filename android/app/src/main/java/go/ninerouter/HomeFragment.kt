@@ -1,5 +1,7 @@
 package go.ninerouter.app
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -9,9 +11,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.lifecycle.lifecycleScope
 import java.util.Locale
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 /**
  * The app's first screen.
  *
@@ -37,17 +41,13 @@ import kotlinx.coroutines.launch
 class HomeFragment : Fragment() {
     private lateinit var statusDot: View
     private lateinit var statusText: TextView
-    private lateinit var endpointText: TextView
     private lateinit var runButton: Button
-    private lateinit var restartButton: Button
     private lateinit var stopButton: Button
     private lateinit var saveButton: Button
     private lateinit var hostInput: com.google.android.material.textfield.TextInputEditText
     private lateinit var portInput: com.google.android.material.textfield.TextInputEditText
     private lateinit var validationText: TextView
     private lateinit var statusUptime: TextView
-    private lateinit var endpointRow: View
-    private lateinit var endpointCopy: android.widget.ImageView
     private lateinit var bindHeader: View
     private lateinit var bindFields: View
     private lateinit var bindSummary: TextView
@@ -62,9 +62,7 @@ class HomeFragment : Fragment() {
      */
     private lateinit var telemetry: TelemetrySection
     private lateinit var telemetryList: LinearLayout
-    private lateinit var rtkStats: LinearLayout
-    private lateinit var rtkMode: TextView
-    private lateinit var rtkStatus: TextView
+
     /**
      * Whether the hero card's bind block is expanded.
      *
@@ -90,6 +88,16 @@ class HomeFragment : Fragment() {
      * the time [onResume] runs again.
      */
     private var poller: Thread? = null
+    /**
+     * The running flag as of the last [applyStatus].
+     *
+     * Kept so the System rows can be re-read on the stopped→running edge. They
+     * are fetched from the gateway, and [onViewCreated] runs before the gateway
+     * has been started, so the first read always failed and painted "System
+     * state unreadable" - a message nothing later overwrote, because no other
+     * code path filled those rows again.
+     */
+    private var lastAlive: Boolean? = null
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -98,45 +106,33 @@ class HomeFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_home, container, false)
         statusDot = view.findViewById(R.id.status_dot)
         statusText = view.findViewById(R.id.status_text)
-        endpointText = view.findViewById(R.id.endpoint_text)
         runButton = view.findViewById(R.id.button_run)
-        restartButton = view.findViewById(R.id.button_restart)
         stopButton = view.findViewById(R.id.button_stop)
         saveButton = view.findViewById(R.id.button_save)
         hostInput = view.findViewById(R.id.input_host)
         portInput = view.findViewById(R.id.input_port)
         validationText = view.findViewById(R.id.validation_text)
         statusUptime = view.findViewById(R.id.status_uptime)
-        endpointRow = view.findViewById(R.id.endpoint_row)
-        endpointCopy = view.findViewById(R.id.endpoint_copy)
         bindHeader = view.findViewById(R.id.bind_header)
+        bindHeader.setOnClickListener { setBindExpanded(!bindExpanded) }
         bindFields = view.findViewById(R.id.bind_fields)
         bindSummary = view.findViewById(R.id.bind_summary)
         bindChevron = view.findViewById(R.id.bind_chevron)
         addressCount = view.findViewById(R.id.address_count)
-        // The endpoint row and its copy affordance do the same job as the
-        // address rows below it: get the gateway's address out of this screen.
-        // The row opens the dashboard in place - that is what a tap on an
-        // address is for - and the icon copies, for when the address is going
-        // to a laptop on the LAN instead.
-        endpointRow.setOnClickListener {
-            GatewayConfig(requireContext()).dashboardUrl().let { url ->
-                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-            }
-        }
-        endpointCopy.setOnClickListener { copyEndpoint() }
-        bindHeader.setOnClickListener { setBindExpanded(!bindExpanded) }
         // Run and Stop mirror the status card above them, so the operator never
-        // reads "running" next to a Run button that says otherwise. Restart is
-        // its own verb rather than Run's label flipping while the gateway is
-        // up: the three buttons answer "start", "restart" and "stop" without
-        // the operator reading a label that changes under their thumb, and a
-        // restart is the gesture that applies an edited host or port.
+        // reads "running" next to a Run button that says otherwise. One button
+        // carries both verbs: "Run" when the gateway is down, "Restart" once
+        // it is up. The label is what tells the two apart, which means the
+        // click has to read the same status the label was drawn from rather
+        // than assume - a stale label would stop the gateway when the operator
+        // read Restart, and restart is also the gesture that applies an edited
+        // host or port.
         runButton.setOnClickListener {
-            GatewayService.start(requireContext())
-        }
-        restartButton.setOnClickListener {
-            GatewayService.restart(requireContext())
+            if (GatewayService.isRunning()) {
+                GatewayService.restart(requireContext())
+            } else {
+                GatewayService.start(requireContext())
+            }
         }
         stopButton.setOnClickListener {
             GatewayService.stop(requireContext())
@@ -156,9 +152,6 @@ class HomeFragment : Fragment() {
         portInput.addTextChangedListener(watcher)
         addressList = view.findViewById(R.id.address_list)
         telemetryList = view.findViewById(R.id.telemetry_list)
-        rtkStats = view.findViewById(R.id.rtk_stats)
-        rtkMode = view.findViewById(R.id.rtk_mode)
-        rtkStatus = view.findViewById(R.id.rtk_status)
         // Telemetry is posted back to the main thread because it is read on
         // the poller's thread: the reads themselves are two small /proc
         // files, but the rows they fill are views.
@@ -188,9 +181,36 @@ class HomeFragment : Fragment() {
             requireActivity(),
             lifecycleScope,
             view.findViewById(R.id.reachability),
+            BackupLaunchers,
         )
         reachability.attach()
         return view
+    }
+    /**
+     * The document pickers the reachability section's export/import offer.
+     *
+     * Registered as fragment properties, not inside the view, because a
+     * launcher registered after the fragment is created throws; and held
+     * here rather than on the section because a fragment is the thing that
+     * gets its own answer back from a result-returning intent - an activity
+     * launch would answer the activity, which does not forward to this
+     * screen. The section holds the pickers' contract and nothing more.
+     */
+    private val BackupLaunchers = object : ReachabilitySection.BackupLaunchers {
+        private val createExport =
+            registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                (reachability as? ReachabilitySection)?.onExportPicked(uri)
+            }
+        private val openImport =
+            registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                (reachability as? ReachabilitySection)?.onImportPicked(uri)
+            }
+        override fun createExport(onResult: (Uri?) -> Unit) {
+            createExport.launch("9router-tunnel-backup.json")
+        }
+        override fun openImport(onResult: (Uri?) -> Unit) {
+            openImport.launch(arrayOf("application/json", "text/plain"))
+        }
     }
 
     /**
@@ -204,15 +224,43 @@ class HomeFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         loadSystemStats()
-        loadRtkStats()
+        loadApiKeys()
+        requireView().findViewById<com.google.android.material.button.MaterialButton>(
+            R.id.api_keys_create,
+        ).setOnClickListener { askCreateApiKey() }
     }
+
+    private fun humanBytes(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        val units = listOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble() / 1024
+        var unit = 0
+        while (value >= 1024 && unit < units.lastIndex) {
+            value /= 1024
+            unit++
+        }
+        val rounded = if (value < 10) String.format(Locale.US, "%.1f", value) else String.format(Locale.US, "%.0f", value)
+        return "$rounded ${units[unit]}"
+    }
+
+    /** One label/value pair, both plain text - no row here is actionable. */
+    private fun addSystemRow(list: LinearLayout, label: String, value: String) {
+        val row = TextView(requireContext()).apply {
+            text = getString(R.string.system_row_format, label, value)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+            val pad = (12 * resources.displayMetrics.density).toInt()
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
+        list.addView(row)
+    }
+
     /**
-     * Fills the System section: the two builds, and the gateway's own numbers.
+     * Fills the gateway's own numbers into the System card.
      *
      * The two version rows come from BuildConfig and are added synchronously -
      * they are the answer to "what am I reporting against" and must be on
      * screen before any network result, because that is the question asked
-     * when the network is what is broken. The three gateway numbers are absent
+     * when the network is what is broken. The three database numbers are absent
      * until the gateway answers: a dash for a database that has not been read
      * yet reads as a zero, and a row that is simply not there reads as a row
      * that is still loading.
@@ -262,132 +310,166 @@ class HomeFragment : Fragment() {
             }
         }
     }
-    /**
-     * Fills the RTK Optimization card from the gateway's compression
-     * analytics.
-     *
-     * The route is the dashboard's own (`/api/analytics/compression`), so
-     * these are the same numbers the dashboard's RTK panel shows - not a
-     * second implementation that could disagree with it. `period=24h` is
-     * fixed rather than offered as a filter: the card answers "what is this
-     * saving today", and a period picker on a card the operator glances at
-     * once is a control nobody touches.
-     *
-     * Every field is optional on the wire: a gateway that has compressed
-     * nothing yet returns a summary with zeroed totals rather than an
-     * error, and a route that has moved answers 404 - both render as "no
-     * compression data yet" rather than a row of zeroes that reads as a
-     * measurement.
-     */
-    private fun loadRtkStats() {
-        val api = ApiClient(requireContext())
+
+    private fun loadApiKeys() {
+        val api = DashboardApi(ApiClient(requireContext()))
         lifecycleScope.launch {
-            when (val result = api.get("api/analytics/compression?period=24h")) {
+            renderApiKeys(api.apiKeys())
+        }
+    }
+    /**
+     * Draws the key rows.
+     *
+     * A row is a name, the masked secret, and — only when the gateway handed
+     * back a real value rather than a mask — a copy button. The masked rows
+     * are the state the dashboard itself is in for every previously created
+     * key: the plaintext was hashed away at creation and cannot be read back,
+     * so offering copy there would copy a mask.
+     */
+    private fun renderApiKeys(keys: List<ApiKeyEntry>) {
+        val list = requireView().findViewById<LinearLayout>(R.id.api_keys_list)
+        val empty = requireView().findViewById<TextView>(R.id.api_keys_empty)
+        val count = requireView().findViewById<TextView>(R.id.api_keys_count)
+        list.removeAllViews()
+        count.text = getString(R.string.api_keys_count, keys.size)
+        empty.visibility = if (keys.isEmpty()) View.VISIBLE else View.GONE
+        val pad = (12 * resources.displayMetrics.density).toInt()
+        keys.forEach { key ->
+            val row = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, pad / 2, 0, pad / 2)
+            }
+            val label = TextView(requireContext()).apply {
+                text = key.name.ifEmpty { key.id }
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(label)
+            // A key the gateway can no longer show is drawn as its mask,
+            // which is what the dashboard shows too. An inactive key says so
+            // in words, because the row's own colour is the only other signal.
+            val shown = key.key.ifEmpty { key.keyDisplay }
+            val value = TextView(requireContext()).apply {
+                text = if (key.isActive) shown else getString(R.string.api_keys_row_inactive)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                setTextColor(
+                    com.google.android.material.color.MaterialColors.getColor(
+                        this,
+                        com.google.android.material.R.attr.colorOnSurfaceVariant,
+                    ),
+                )
+            }
+            row.addView(value)
+            if (key.key.isNotEmpty()) {
+                val copy = ImageView(requireContext()).apply {
+                    setImageResource(R.drawable.ic_content_copy)
+                    val p = (10 * resources.displayMetrics.density).toInt()
+                    setPadding(p, p, p, p)
+                    contentDescription = getString(R.string.api_keys_copied)
+                    setOnClickListener {
+                        val clip = requireContext().getSystemService(
+                            android.content.ClipboardManager::class.java,
+                        )
+                        clip.setPrimaryClip(
+                            android.content.ClipData.newPlainText(key.name, key.key),
+                        )
+                        Toast.makeText(
+                            requireContext(),
+                            R.string.api_keys_copied,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+                row.addView(copy)
+            }
+            list.addView(row)
+        }
+    }
+    /**
+     * Asks for a name, then creates the key.
+     *
+     * The dialog is a one-field form because the gateway mints the secret: the
+     * only thing the operator decides is what the key is called, and a blank
+     * name is refused rather than defaulted — the dashboard's own dialog
+     * disables Create until the name is non-empty.
+     *
+     * After a successful create the list is re-read from scratch. The new key's
+     * plaintext is still in the create response, which is the only time the
+     * gateway ever returns it, so the row is drawn from that response and the
+     * copy button it carries points at the real value rather than a mask.
+     */
+    private fun askCreateApiKey() {
+        val view = layoutInflater.inflate(R.layout.dialog_api_key_create, null)
+        val input = view.findViewById<com.google.android.material.textfield.TextInputEditText>(
+            R.id.api_key_name_input,
+        )
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.api_keys_create)
+            .setView(view)
+            .setPositiveButton(R.string.api_keys_create) { _, _ ->
+                createApiKey(input.text?.toString()?.trim().orEmpty())
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** Creates the key and re-reads the list, reporting the gateway's answer. */
+    private fun createApiKey(name: String) {
+        if (name.isEmpty()) {
+            Toast.makeText(requireContext(), R.string.api_key_form_name_required, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val api = DashboardApi(ApiClient(requireContext()))
+        lifecycleScope.launch {
+            when (val result = api.createApiKey(name)) {
                 is ApiClient.Result.Ok -> {
-                    val body = result.body
-                    val saved = body.opt("totalTokensSaved")?.toString()?.toDoubleOrNull()
-                    val requests = body.opt("totalRequests")?.toString()?.toDoubleOrNull()
-                    val avgPct = body.opt("avgSavingsPct")?.toString()?.toDoubleOrNull()
-                    rtkStats.removeAllViews()
-                    if (saved != null) {
-                        addSystemRow(
-                            rtkStats,
-                            getString(R.string.rtk_tokens_saved),
-                            formatCount(saved),
-                        )
-                    }
-                    if (avgPct != null) {
-                        addSystemRow(
-                            rtkStats,
-                            getString(R.string.rtk_hit_rate),
-                            String.format(Locale.US, "%.1f%%", avgPct),
-                        )
-                    }
-                    if (requests != null) {
-                        addSystemRow(
-                            rtkStats,
-                            getString(R.string.rtk_workers),
-                            formatCount(requests),
-                        )
-                    }
-                    val saving = saved != null && saved > 0
-                    rtkMode.text = if (saving) {
-                        getString(R.string.rtk_mode_aggressive)
-                    } else {
-                        getString(R.string.rtk_off)
-                    }
-                    rtkStatus.visibility = View.VISIBLE
-                    rtkStatus.text = if (saving) {
-                        getString(R.string.rtk_dedup)
-                    } else {
-                        getString(R.string.rtk_unavailable)
-                    }
-                    // The status line carries the design system's success
-                    // colour while there is a saving to report and the muted
-                    // text colour otherwise, so the card's own state reads
-                    // from colour as well as from words.
-                    rtkStatus.setTextColor(
-                        if (saving) {
-                            com.google.android.material.color.MaterialColors.getColor(
-                                rtkStatus,
-                                com.google.android.material.R.attr.colorPrimary,
-                            )
-                        } else {
-                            com.google.android.material.color.MaterialColors.getColor(
-                                rtkStatus,
-                                com.google.android.material.R.attr.colorOnSurfaceVariant,
-                            )
-                        },
-                    )
+                    // The gateway answers with the key itself, flat: the
+                    // dashboard reads `res.key` off the same body.
+                    // The create response carries the id and the key but not
+                    // the name (the dashboard's own client types it as
+                    // {success, id, key}), so the row is named from what the
+                    // operator asked for rather than from a field that is not
+                    // there.
+                    val body = JSONObject(result.body.toString()).put("name", name)
+                    val created = ApiKeyEntry.from(body)
+                    Toast.makeText(requireContext(), R.string.api_keys_created, Toast.LENGTH_SHORT).show()
+                    loadApiKeys()
+                    // The one response that still carries the plaintext.
+                    showCreatedKey(created)
                 }
-                // The dashboard's own wording is kept: "unauthorized" is the
-                // operator's next step (restart to re-derive the token).
-                is ApiClient.Result.Unauthorized,
-                is ApiClient.Result.Refused,
-                is ApiClient.Result.Unreachable,
-                -> {
-                    rtkStats.removeAllViews()
-                    rtkMode.text = getString(R.string.rtk_off)
-                    rtkStatus.visibility = View.VISIBLE
-                    rtkStatus.text = getString(R.string.rtk_unavailable)
-                }
+                else -> Toast.makeText(
+                    requireContext(),
+                    R.string.api_keys_create_failed,
+                    Toast.LENGTH_LONG,
+                ).show()
             }
         }
     }
 
-    /** "1.2M", "48.3k", "912" - token counts get past five digits fast. */
-    private fun formatCount(value: Double): String = when {
-        value >= 1_000_000 -> String.format(Locale.US, "%.1fM", value / 1_000_000.0)
-        value >= 1_000 -> String.format(Locale.US, "%.1fk", value / 1_000.0)
-        else -> String.format(Locale.US, "%.0f", value)
-    }
-
     /**
-     * Formats a byte count the way the dashboard does: binary units, one
-     * decimal below 10, none above. Written here rather than pulled from the
-     * gateway because the gateway's own route reports raw bytes.
+     * Shows the newly created key once, with a copy button.
+     *
+     * This is the only screen that can show it: the gateway stores a hash and
+     * returns the plaintext exactly once, so a list re-read afterwards shows
+     * the mask instead.
      */
-    private fun humanBytes(bytes: Long): String {
-        if (bytes < 1024) return "$bytes B"
-        val units = listOf("KB", "MB", "GB", "TB")
-        var value = bytes.toDouble() / 1024
-        var unit = 0
-        while (value >= 1024 && unit < units.lastIndex) {
-            value /= 1024
-            unit++
-        }
-        val rounded = if (value < 10) String.format(Locale.US, "%.1f", value) else String.format(Locale.US, "%.0f", value)
-        return "$rounded ${units[unit]}"
-    }
-    /** One label/value pair, both plain text - no row here is actionable. */
-    private fun addSystemRow(list: LinearLayout, label: String, value: String) {
-        val row = TextView(requireContext()).apply {
-            text = getString(R.string.system_row_format, label, value)
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
-            val pad = (12 * resources.displayMetrics.density).toInt()
-            setPadding(0, pad / 2, 0, pad / 2)
-        }
-        list.addView(row)
+    private fun showCreatedKey(key: ApiKeyEntry) {
+        val value = key.key.ifEmpty { key.keyDisplay }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(key.name)
+            .setMessage(value)
+            .setPositiveButton(R.string.api_keys_copied) { _, _ ->
+                val clip = requireContext().getSystemService(
+                    android.content.ClipboardManager::class.java,
+                )
+                clip.setPrimaryClip(
+                    android.content.ClipData.newPlainText(key.name, value),
+                )
+                Toast.makeText(requireContext(), R.string.api_keys_copied, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
     override fun onResume() {
         super.onResume()
@@ -398,7 +480,12 @@ class HomeFragment : Fragment() {
         // the dashboard, and an address that was published while this screen
         // was in the background is the one thing here that must not be stale.
         reachability.refresh()
+        // A key can be minted or revoked from the dashboard while this screen
+        // is in the background, so the list is re-read from the gateway rather
+        // than trusted from what this screen last drew.
+        loadApiKeys()
     }
+
     override fun onPause() {
         super.onPause()
         // The poller is a daemon thread, so it would otherwise outlive this
@@ -410,7 +497,7 @@ class HomeFragment : Fragment() {
         val next = Thread {
             try {
                 while (!Thread.currentThread().isInterrupted) {
-                    val alive = GatewayService.isRunning.get()
+                    val alive = GatewayService.isRunning()
                     view?.post { applyStatus(alive) }
                     // Telemetry only while the gateway is up: the child's
                     // /proc entries do not exist when it is stopped, so a
@@ -433,7 +520,7 @@ class HomeFragment : Fragment() {
      * it.
      */
     private fun refreshStatus() {
-        applyStatus(GatewayService.isRunning.get())
+        applyStatus(GatewayService.isRunning())
     }
     /**
      * Writes the address the operator typed, and restarts the gateway when it
@@ -452,7 +539,7 @@ class HomeFragment : Fragment() {
             return
         }
         val config = GatewayConfig(requireContext())
-        val wasRunning = GatewayService.isRunning.get()
+        val wasRunning = GatewayService.isRunning()
         config.host = hostInput.text.toString().trim()
         config.port = portInput.text.toString().trim()
         Toast.makeText(
@@ -494,23 +581,42 @@ class HomeFragment : Fragment() {
         saveButton.visibility = if (dirty && problem == null) View.VISIBLE else View.GONE
     }
     private fun applyStatus(alive: Boolean) {
+        // The System rows come from the gateway over HTTP, so they can only be
+        // read once it is listening. onViewCreated runs earlier than that on a
+        // cold start, which is why the first attempt is expected to fail; the
+        // stopped→running edge is where those rows become readable, and it is
+        // also where the stale failure text has to be replaced. Re-reading on
+        // every tick would cost a request per second for data that only
+        // changes when the operator restarts, so the edge is the trigger.
+        if (alive && lastAlive != true) {
+            loadSystemStats()
+            // Same edge, same cause: a cold start reads the tunnel status
+            // before the gateway listens, so the section renders "did not
+            // answer" and a stopped connector, and nothing overwrote it for as
+            // long as the screen stayed open. A tunnel that the dashboard or
+            // the auto-start had already brought up then showed as off over a
+            // live public URL. `autoStart = false` keeps this a read: the
+            // operator asked to see the state, not to have a tunnel created
+            // during a status poll.
+            reachability.refresh(autoStart = false)
+        }
+        lastAlive = alive
         statusDot.setBackgroundResource(
             if (alive) R.drawable.status_dot_running else R.drawable.status_dot_stopped,
         )
         statusText.text = getString(
             if (alive) R.string.launcher_status_running else R.string.launcher_status_stopped,
         )
-        // Each verb keeps its own label; only their enabled state follows the
-        // status. Run and Restart are always available - Run on a gateway that
-        // is already up is a no-op the service absorbs, and Restart is what
-        // applies an edited address - while Stop has nothing to stop when the
-        // gateway is down.
-        runButton.setText(R.string.action_run)
+        // One button, two verbs. The gateway's own state picks the label: "Run"
+        // when it is down, "Restart" once it is up. Drawing the verb the state
+        // rules out - a Run on a gateway that is already running - is what made
+        // the previous labels wrong, so the label is read from [alive] rather
+        // than assumed, and Stop is the only button that has nothing to do
+        // when the gateway is down.
+        runButton.setText(if (alive) R.string.action_restart else R.string.action_run)
         runButton.isEnabled = true
-        restartButton.isEnabled = alive
         stopButton.isEnabled = alive
         val config = GatewayConfig(requireContext())
-        endpointText.text = config.dashboardUrl().bareHost()
         bindSummary.text = config.dashboardUrl().bareHost()
         // The hero card's uptime line. The start time is the service's, not
         // this screen's: the gateway outlives the fragment, and a screen that
@@ -518,7 +624,7 @@ class HomeFragment : Fragment() {
         // "Up 0s" every time the operator came back to this tab - which is
         // exactly what the screenshot showed before this read the service.
         val now = android.os.SystemClock.elapsedRealtime()
-        val since = GatewayService.startedAt.get()
+        val since = GatewayService.startedAt()
         statusUptime.text = if (alive && since > 0L) {
             getString(R.string.hero_uptime, formatUptime(now - since))
         } else {
@@ -536,17 +642,6 @@ class HomeFragment : Fragment() {
             m > 0 -> getString(R.string.hero_uptime_minutes, m)
             else -> getString(R.string.hero_uptime_seconds, total)
         }
-    }
-    /** Copies the hero card's endpoint, with the toast the design system asks for. */
-    private fun copyEndpoint() {
-        val url = GatewayConfig(requireContext()).dashboardUrl()
-        val clipboard = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-            as android.content.ClipboardManager
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.action_copy), url))
-        // The design system requires "an immediate tactile feedback
-        // confirmation and Toast/Snackbar" on a copy: a clipboard write with no
-        // visible result is indistinguishable from a missed tap.
-        android.widget.Toast.makeText(requireContext(), getString(R.string.address_copied, getString(R.string.address_kind_device)), android.widget.Toast.LENGTH_SHORT).show()
     }
     /** Opens or closes the bind block, rotating the chevron to agree with it. */
     private fun setBindExpanded(expanded: Boolean) {
@@ -569,9 +664,9 @@ class HomeFragment : Fragment() {
      * phone and then found the same address refused from another device.
      *
      * Rows are added in the order the operator needs them - the one that always
-     * works first, then the one that needs the same network, then the ones that
-     * work from anywhere - and a row whose address does not exist is simply not
-     * drawn, because a dash would read as a zero.
+     * works first, then the one that needs the same network, then the one that
+     * works from anywhere - and a row whose address does not exist is simply
+     * not drawn, because a dash would read as a zero.
      */
     private fun renderAddresses(config: GatewayConfig) {
         addressList.removeAllViews()
@@ -579,7 +674,6 @@ class HomeFragment : Fragment() {
         addAddressRow(addressList, R.string.address_kind_same_network, config.reachableFromNetwork().bareHost())
         val status = reachability.lastStatus
         addAddressRow(addressList, R.string.address_kind_internet, status.address.bareHost())
-        addAddressRow(addressList, R.string.address_kind_tailnet, status.tailscaleUrl.bareHost())
         // The count in the card header answers "how many ways in are there"
         // without reading the rows, and a card with none says so rather than
         // showing an empty header.
