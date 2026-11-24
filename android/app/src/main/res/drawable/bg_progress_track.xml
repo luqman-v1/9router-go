@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Usage-meter track, the background the progress bar is drawn over.
+
+  Semi-transparent terracotta (10%) works on both themes — subtle on light,
+  visible on dark without being harsh.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="4dp" />
+    <solid android:color="#1AE56A4A" />
+    <stroke
+        android:width="1dp"
+        android:color="#33E56A4A" />
+</shape>

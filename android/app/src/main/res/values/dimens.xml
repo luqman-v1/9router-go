@@ -39,6 +39,7 @@
       plus the system inset.
     -->
     <dimen name="button_height">56dp</dimen>
+    <!-- Touch target. A row that answers a tap is at least this tall. -->
     <dimen name="touch_target_min">48dp</dimen>
     <dimen name="appbar_height">64dp</dimen>
 

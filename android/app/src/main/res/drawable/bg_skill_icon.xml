@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The Skills icon tile: a brand-tinted rounded square. The dashboard uses
+  `bg-brand-500/10` for every card's icon box and flips the entry skill's to
+  solid brand with white ink, so this tint serves the seven non-entry skills
+  and `bg_tile_primary` serves the entry.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="12dp" />
+    <solid android:color="#1AE56A4A" />
+</shape>

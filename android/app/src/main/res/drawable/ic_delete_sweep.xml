@@ -1,0 +1,20 @@
+<!--
+  Dashboard icon: Material Symbols "delete_sweep", tinted by the row via app:tint
+  rather than coloured here — same usage as the web dashboard's Material
+  Symbols glyphs.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group
+
+        android:translateY="960">
+
+        <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M600-230v-60h145v60H600Zm0-368v-60h280v60H600Zm0 184v-60h235v60H600ZM125-675H80v-60h170v-45h135v45h170v60h-45v415q0 24-18 42t-42 18H185q-24 0-42-18t-18-42v-415Zm60 0v415h265v-415H185Zm0 0v415-415Z" />
+
+    </group>
+</vector>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The drawer's sticky footer: the Dashboard shortcut, pinned below the
+  scrollable menu rather than listed with it. The dashboard is a full-screen
+  surface (WebView + browser bar), not one of the native screens, so it does
+  not belong in the Main group; a pinned footer keeps it one tap away without
+  competing with the day-to-day navigation above.
+-->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/drawer_footer_dashboard"
+    android:layout_width="match_parent"
+    android:layout_height="56dp"
+    android:background="?attr/colorSurface"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="16dp"
+    android:foreground="?attr/selectableItemBackground">
+    <View
+        android:layout_width="0dp"
+        android:layout_height="0dp" />
+    <ImageView
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_nav_dashboard"
+        app:tint="?attr/colorOnSurfaceVariant" />
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="32dp"
+        android:fontFamily="@font/plus_jakarta_sans_semibold"
+        android:text="@string/nav_dashboard"
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="14sp" />
+</LinearLayout>

@@ -1,53 +1,61 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-  The dashboard tab's content.
-  A fragment's layout now, so it carries only the WebView and the two states
-  that belong to it. No DrawerLayout wrapper, no NavigationView: the host owns
-  those, and the drawer is not reachable from this tab - the bottom bar is the
-  way out, and the dashboard's own sidebar is the navigation inside.
-  The dashboard's own top bar is deliberately NOT drawn here. It sits at the
-  top of the WebView and owns the hamburger that opens the dashboard's
-  sidebar; a native bar over it steals that tap (see activity_main.xml, which
-  this layout replaces). The host's native app bar is hidden on this tab too,
-  so the dashboard's bar is the only bar.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The dashboard's content, full-screen: the WebView fills the area above the
+  browser bar; the bar carries back / forward / URL input / the App-exit
+  button. The dashboard's own top bar is deliberately NOT drawn here: it
+  sits inside the WebView and owns the hamburger for the dashboard sidebar.
 -->
-<FrameLayout
+<LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
-    <WebView
-        android:id="@+id/webview"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
-    <ProgressBar
-        android:id="@+id/progress"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top"
-        android:indeterminate="true" />
-    <!--
-      Shown when the gateway does not answer. Vertical centring keeps the
-      message readable on the short screens the gateway targets.
-    -->
-    <LinearLayout
-        android:id="@+id/error_view"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="24dp"
-        android:visibility="gone">
-        <TextView
-            android:id="@+id/error_text"
-            android:layout_width="wrap_content"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+        <WebView
+            android:id="@+id/webview"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+        <ProgressBar
+            android:id="@+id/progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:indeterminate="true" />
+        <!--
+          Shown when the gateway does not answer. Vertical centring keeps the
+          message readable on the short screens the gateway targets.
+        -->
+        <LinearLayout
+            android:id="@+id/error_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:gravity="center"
-            android:textAppearance="?android:attr/textAppearanceMedium" />
-        <Button
-            android:id="@+id/retry_button"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/retry" />
-    </LinearLayout>
-</FrameLayout>
+            android:orientation="vertical"
+            android:padding="24dp"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/error_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:textAppearance="?android:attr/textAppearanceMedium" />
+            <Button
+                android:id="@+id/retry_button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="@string/retry" />
+        </LinearLayout>
+    </FrameLayout>
+    <!--
+      The bar is included rather than inlined so WebPageFragment can drop it
+      for an embedded page: the include's id is the handle that hides it.
+    -->
+    <include
+        android:id="@+id/dashboard_browser_bar"
+        layout="@layout/view_dashboard_browser_bar" />
+</LinearLayout>

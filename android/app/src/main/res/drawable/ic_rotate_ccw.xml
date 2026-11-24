@@ -1,0 +1,20 @@
+<!--
+  Dashboard icon: Material Symbols "rotate_left" (rotate ccw), tinted by the
+  caller via app:tint rather than coloured here — same usage as the web
+  dashboard's Material Symbols glyphs.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group
+
+        android:translateY="960">
+
+        <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M15.11 20.53 13.7 19.11C12.8 20.27 12.24 21.61 12.07 23h2.02c.14-.87.49-1.72 1.02-2.47zM14.09 25H12.07c.17 1.39.72 2.73 1.62 3.89l1.41-1.42c-.52-.75-.87-1.59-1.01-2.47zm1.01 5.32c1.16.9 2.51 1.44 3.9 1.61V29.9c-.87-.15-1.71-.49-2.46-1.03L15.1 30.32zM21 16.07V13l-4.55 4.55L21 22v-3.91c2.84.48 5 2.94 5 5.91s-2.16 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93s-3.05-7.44-7-7.93z" />
+
+    </group>
+</vector>

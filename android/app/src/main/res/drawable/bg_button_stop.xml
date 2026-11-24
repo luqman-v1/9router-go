@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  Filled stop button, light side.
+  Same shape contract as `bg_button_primary` - 10dp radius, a selector so the
+  pressed and disabled states are visible - but filled with the theme's error
+  red rather than terracotta. Stop is the half of the Run/Stop pair that takes
+  the gateway offline, and it must not wear the same colour as the verb that
+  keeps it running.
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <solid android:color="#8C1D18" />
+        </shape>
+    </item>
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <solid android:color="#E8D5D3" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp" />
+            <solid android:color="#B3261E" />
+        </shape>
+    </item>
+</selector>

@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Tenants · 9router-go</title>
+<style>
+  /* The panel's own tokens, matching the app's terracotta operator palette so
+     a phone and a laptop look like the same product. Dark is the default the
+     operator's own app is in, and light is the scheme the browser declares. */
+  :root {
+    --bg: #fdfaf6; --surface: #ffffff; --surface-2: #f4f4f5;
+    --border: #e7e2dc; --text: #1a1210; --muted: #6b5f57;
+    --brand: #c2502c; --brand-ink: #ffffff; --brand-tint: #fdeadf;
+    --ok: #1f7a4d; --warn: #a8620a; --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17110e; --surface: #211a16; --surface-2: #2a221d;
+      --border: #3a302a; --text: #f3ece7; --muted: #a8998f;
+      --brand: #e56a4a; --brand-ink: #1a1210; --brand-tint: #3a2620;
+      --ok: #5fd39a; --warn: #e0a45c; --err: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 16px; padding-top: max(16px, env(safe-area-inset-top));
+    padding-bottom: 48px;
+    -webkit-text-size-adjust: 100%;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; color: var(--muted); font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  button {
+    font: inherit; font-weight: 600; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    padding: 10px 14px; min-height: 44px;
+  }
+  button.primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+  button.ghost { background: transparent; }
+  button.danger { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, var(--border)); }
+  button:disabled { opacity: .5; cursor: default; }
+  /* 44px is the smallest touch target a thumb finds without aiming, and every
+     control here is meant to be pressed on a phone as well as clicked. */
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 14px; margin-bottom: 10px;
+  }
+  .row { display: flex; gap: 10px; align-items: flex-start; }
+  .grow { flex: 1; min-width: 0; }
+  .name { font-weight: 650; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .badge {
+    display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em;
+    text-transform: uppercase; padding: 3px 8px; border-radius: 999px;
+    background: var(--surface-2); color: var(--muted); white-space: nowrap;
+  }
+  .badge.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .badge.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .badge.err { background: color-mix(in srgb, var(--err) 18%, transparent); color: var(--err); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .actions button { min-height: 38px; padding: 8px 12px; font-size: 13px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  input, textarea, select {
+    width: 100%; font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px;
+    min-height: 44px;
+  }
+  textarea { min-height: 70px; resize: vertical; }
+  dialog {
+    border: 1px solid var(--border); border-radius: 16px; background: var(--surface);
+    color: var(--text); padding: 18px; width: min(520px, calc(100vw - 32px));
+  }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  .empty { color: var(--muted); text-align: center; padding: 32px 8px; }
+  .toast {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: max(20px, env(safe-area-inset-bottom)); z-index: 50;
+    background: var(--text); color: var(--bg); padding: 10px 16px;
+    border-radius: 999px; font-size: 13px; font-weight: 600;
+    max-width: calc(100vw - 32px);
+  }
+  /* Login: the one screen with nothing else on it, so it is centred. */
+  #login { display: grid; place-items: center; min-height: 70vh; }
+  #login .card { width: min(420px, 100%); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <form class="card" id="loginForm">
+    <h1>9router-go tenants</h1>
+    <p class="sub">Enter the credential you set on the phone.</p>
+    <label for="cred">Token or password</label>
+    <input id="cred" name="credential" type="password" autocomplete="current-password" required>
+    <div class="actions">
+      <button class="primary grow" type="submit">Sign in</button>
+    </div>
+    <p class="meta" id="loginErr"></p>
+  </form>
+</div>
+
+<main id="app" class="hidden">
+  <h1>Tenants</h1>
+  <p class="sub" id="where"></p>
+
+  <div class="bar">
+    <button class="primary" id="addTenant">Add tenant</button>
+    <button class="ghost" id="refresh">Refresh</button>
+    <span class="grow"></span>
+    <button class="ghost" id="signout">Sign out</button>
+  </div>
+
+  <div id="tenantList"></div>
+
+  <h2>Gateways</h2>
+  <div class="bar">
+    <button id="addInstance">Create gateway</button>
+  </div>
+  <div id="instanceList"></div>
+
+  <dialog id="tenantDialog">
+    <form method="dialog" id="tenantForm">
+      <h1 id="tenantDialogTitle">Add tenant</h1>
+      <label for="tName">Name</label>
+      <input id="tName" required>
+      <label for="tContact">Contact (Telegram, phone)</label>
+      <input id="tContact">
+      <label for="tPlan">Plan</label>
+      <input id="tPlan" placeholder="e.g. Basic monthly">
+      <label for="tQuota">Token quota (0 = unmetered)</label>
+      <input id="tQuota" type="number" min="0" value="0">
+      <label for="tExpires">Expires</label>
+      <input id="tExpires" type="date">
+      <label for="tNotes">Notes</label>
+      <textarea id="tNotes"></textarea>
+      <div class="actions">
+        <button class="primary grow" type="submit" id="tenantSave">Save</button>
+        <button class="ghost" id="tenantCancel" type="button">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast hidden" id="toast"></div>
+</main>
+
+<script>
+"use strict";
+/* The whole client, in one script block. It talks to the panel's own JSON API
+   and holds no tenant data of its own: every read is a request and every
+   change is a request, so the phone is the only place state lives. */
+
+const $ = (id) => document.getElementById(id);
+const state = { tenants: [], instances: [], editing: null };
+
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.remove("hidden");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.add("hidden"), 2600);
+}
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) {
+    $("login").classList.remove("hidden");
+    $("app").classList.add("hidden");
+    throw new Error("session ended");
+  }
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+  if (!res.ok) throw new Error((json && json.error) || res.statusText);
+  return json;
+}
+
+function fmtDate(millis) {
+  if (!millis) return "no expiry";
+  const d = new Date(millis);
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function dateInputValue(millis) {
+  if (!millis) return "";
+  const d = new Date(millis);
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return d.getFullYear() + "-" + m + "-" + day;
+}
+
+function tenantBadges(t) {
+  const out = [];
+  if (t.status === "suspended") out.push('<span class="badge err">Suspended</span>');
+  else if (t.expired) out.push('<span class="badge warn">Expired</span>');
+  else out.push('<span class="badge ok">Active</span>');
+  return out.join(" ");
+}
+
+function renderTenants() {
+  const host = $("tenantList");
+  if (!state.tenants.length) {
+    host.innerHTML = '<div class="empty">No tenants yet.</div>';
+    return;
+  }
+  host.innerHTML = "";
+  for (const t of state.tenants) {
+    const card = document.createElement("div");
+    card.className = "card";
+    const meta = [
+      t.plan ? esc(t.plan) : null,
+      t.quotaTokens ? Number(t.quotaTokens).toLocaleString() + " tokens" : null,
+      "expires " + fmtDate(t.expiresAt),
+      t.contact ? esc(t.contact) : null,
+    ].filter(Boolean).join(" · ");
+    const gateway = t.instanceId
+      ? '<div class="meta">Gateway: ' + esc(t.instanceName || t.instanceId) +
+        " · :" + t.instancePort + " · " +
+        (t.instanceRunning ? '<span class="badge ok">Running</span>' : '<span class="badge">Stopped</span>') +
+        "</div>"
+      : '<div class="meta">No gateway assigned</div>';
+    card.innerHTML =
+      '<div class="row"><div class="grow">' +
+      '<div class="name">' + esc(t.name) + " " + tenantBadges(t) + "</div>" +
+      '<div class="meta">' + meta + "</div>" + gateway +
+      (t.notes ? '<div class="meta">' + esc(t.notes) + "</div>" : "") +
+      '</div></div><div class="actions">' +
+      '<button data-act="edit">Edit</button>' +
+      (t.status === "suspended"
+        ? '<button data-act="resume">Resume</button>'
+        : '<button data-act="suspend">Suspend</button>') +
+      '<button data-act="renew">Renew 30d</button>' +
+      (t.instanceId ? '<button class="danger" data-act="release">Release gateway</button>' : "") +
+      '<button class="danger" data-act="delete">Delete</button>' +
+      "</div>";
+    card.addEventListener("click", (e) => {
+      const act = e.target && e.target.dataset && e.target.dataset.act;
+      if (!act) return;
+      tenantAction(t, act);
+    });
+    host.appendChild(card);
+  }
+}
+
+function renderInstances() {
+  const host = $("instanceList");
+  if (!state.instances.length) {
+    host.innerHTML = '<div class="empty">No gateways besides the primary.</div>';
+    return;
+  }
+  host.innerHTML = "";
+  for (const i of state.instances) {
+    const card = document.createElement("div");
+    card.className = "card";
+    const meta = [
+      "port :" + i.port,
+      i.storageMb + " MB",
+      i.tenantName ? "tenant " + esc(i.tenantName) : "no tenant",
+      i.publicUrl ? esc(i.publicUrl) : null,
+    ].filter(Boolean).join(" · ");
+    card.innerHTML =
+      '<div class="row"><div class="grow">' +
+      '<div class="name">' + esc(i.name) + " " +
+      (i.running ? '<span class="badge ok">Running</span>' : '<span class="badge">Stopped</span>') +
+      "</div>" +
+      '<div class="meta">' + esc(meta) + "</div>" +
+      '</div></div><div class="actions">' +
+      (i.running
+        ? '<button data-act="stop">Stop</button>'
+        : '<button data-act="start">Start</button>') +
+      '<button data-act="sell-key">Sell a key</button>' +
+      '<button data-act="sell-hosting">Sell hosting</button>' +
+      '<button class="danger" data-act="sell">Sell & release</button>' +
+      "</div>";
+    card.addEventListener("click", (e) => {
+      const act = e.target && e.target.dataset && e.target.dataset.act;
+      if (!act) return;
+      instanceAction(i, act);
+    });
+    host.appendChild(card);
+  }
+}
+
+function esc(text) {
+  /* Text nodes do the escaping themselves: a tenant name that contains
+     markup is shown as that markup, not run. */
+  const d = document.createElement("div");
+  d.textContent = text == null ? "" : text;
+  return d.innerHTML;
+}
+
+async function load() {
+  const [tenants, instances] = await Promise.all([
+    api("GET", "/api/tenants"),
+    api("GET", "/api/instances"),
+  ]);
+  state.tenants = tenants || [];
+  state.instances = instances || [];
+  renderTenants();
+  renderInstances();
+}
+
+async function tenantAction(t, act) {
+  try {
+    if (act === "edit") return openTenantDialog(t);
+    // Destructive actions confirm inline, because a laptop trackpad and a
+    // phone thumb are equally capable of hitting the wrong row.
+    if (act === "suspend") {
+      await api("POST", "/api/tenants/" + t.id + "/suspend");
+      toast(t.name + " suspended");
+    } else if (act === "resume") {
+      await api("POST", "/api/tenants/" + t.id + "/resume");
+      toast(t.name + " resumed");
+    } else if (act === "renew") {
+      await api("POST", "/api/tenants/" + t.id + "/renew", { days: 30 });
+      toast(t.name + " renewed 30 days");
+    } else if (act === "release") {
+      if (!confirm("Stop and release " + t.name + "'s gateway? Their record stays.")) return;
+      await api("POST", "/api/tenants/" + t.id + "/release");
+      toast(t.name + "'s gateway released");
+    } else if (act === "delete") {
+      if (!confirm("Delete " + t.name + "? Their gateway is released too.")) return;
+      await api("DELETE", "/api/tenants/" + t.id);
+      toast(t.name + " deleted");
+    }
+    await load();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function instanceAction(i, act) {
+  try {
+    if (act === "start") {
+      await api("POST", "/api/instances/" + i.id + "/start");
+    } else if (act === "stop") {
+      await api("POST", "/api/instances/" + i.id + "/stop");
+    } else if (act === "sell-key") {
+      const buyer = prompt("Buyer name for the key:", i.tenantName || i.name);
+      if (!buyer) return;
+      await api("POST", "/api/instances/" + i.id + "/sell-key", { buyer });
+      toast("Key created and sent to Telegram");
+    } else if (act === "sell-hosting") {
+      // The buyer gets the public base URL and the dashboard password, and
+      // nothing else - no key, no archive, no LAN address.
+      const buyer = prompt("Buyer name for hosting access:", i.tenantName || i.name);
+      if (!buyer) return;
+      await api("POST", "/api/instances/" + i.id + "/sell-hosting", { buyer });
+      toast("Hosting access sent to Telegram");
+    } else if (act === "sell") {
+      if (!confirm("Back up " + i.name + " to Telegram, then release it?")) return;
+      await api("POST", "/api/instances/" + i.id + "/sell");
+      toast(i.name + " sold and released");
+    }
+    await load();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function openTenantDialog(t) {
+  state.editing = t || null;
+  $("tenantDialogTitle").textContent = t ? "Edit tenant" : "Add tenant";
+  $("tName").value = t ? t.name : "";
+  $("tContact").value = t ? t.contact || "" : "";
+  $("tPlan").value = t ? t.plan || "" : "";
+  $("tQuota").value = t && t.quotaTokens ? String(t.quotaTokens) : "0";
+  $("tExpires").value = t ? dateInputValue(t.expiresAt) : "";
+  $("tNotes").value = t ? t.notes || "" : "";
+  $("tenantDialog").showModal();
+}
+
+async function saveTenant(e) {
+  e.preventDefault();
+  const body = {
+    name: $("tName").value.trim(),
+    contact: $("tContact").value.trim(),
+    plan: $("tPlan").value.trim(),
+    quotaTokens: Number($("tQuota").value || 0),
+    expiresAt: $("tExpires").value ? $("tExpires").value + "T23:59:59" : "",
+    notes: $("tNotes").value.trim(),
+  };
+  try {
+    if (state.editing) {
+      await api("PUT", "/api/tenants/" + state.editing.id, body);
+      toast(state.editing.name + " saved");
+    } else {
+      await api("POST", "/api/tenants", body);
+      toast(body.name + " added");
+    }
+    $("tenantDialog").close();
+    await load();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("loginErr").textContent = "";
+  try {
+    await api("POST", "/api/login", { credential: $("cred").value });
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    await load();
+  } catch (err) {
+    $("loginErr").textContent = err.message;
+  }
+});
+
+$("tenantForm").addEventListener("submit", saveTenant);
+$("tenantCancel").addEventListener("click", () => $("tenantDialog").close());
+$("addTenant").addEventListener("click", () => openTenantDialog(null));
+$("addInstance").addEventListener("click", async () => {
+  const name = prompt("Name for the new gateway:", "gw");
+  if (!name) return;
+  try {
+    await api("POST", "/api/instances", { name });
+    toast(name + " created");
+    await load();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+$("refresh").addEventListener("click", () => load().catch((e) => toast(e.message)));
+$("signout").addEventListener("click", async () => {
+  await api("POST", "/api/logout").catch(() => {});
+  $("login").classList.remove("hidden");
+  $("app").classList.add("hidden");
+});
+
+/* The panel answers from the phone, so a page that has been open while the
+   phone was asleep says nothing about what is running now. Refresh on return
+   rather than showing a stale list as if it were live. */
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !$("app").classList.contains("hidden")) {
+    load().catch(() => {});
+  }
+});
+
+/* Shows the host the operator actually reached, because a panel on the wrong
+   address looks identical to one that is down. */
+$("where").textContent = location.host;
+</script>
+</body>
+</html>

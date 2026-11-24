@@ -89,11 +89,12 @@ class TelemetrySection(
     }
 
     private fun read(): Telemetry {
-        val process: java.lang.Process = GatewayService.processRef ?: return Telemetry(null, null, null, null)
+        val process = InstanceRegistry.process
+            ?: return Telemetry(null, null, null, null)
         val pid = pidOf(process) ?: return Telemetry(null, null, null, null)
         val rss = readRss(pid)
         val cpu = readCpu(pid)
-        val since = GatewayService.startedAt.get()
+        val since = InstanceRegistry.startedAt
         val uptime = if (since > 0L) SystemClock.elapsedRealtime() - since else null
         return Telemetry(rss, cpu, pid, uptime)
     }
@@ -139,7 +140,7 @@ class TelemetrySection(
         if (fields.size < 13) return null
         val utime = fields[11].toLongOrNull() ?: return null
         val stime = fields[12].toLongOrNull() ?: return null
-        val startTicks = GatewayService.startedAt.get()
+        val startTicks = InstanceRegistry.startedAt
         if (startTicks <= 0L) return null
         val elapsedMs = SystemClock.elapsedRealtime() - startTicks
         if (elapsedMs <= 0L) return null

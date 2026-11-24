@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- send: Material Symbols Outlined, extracted from the same
+     vendored woff2 the dashboard renders, so the app and the
+     dashboard show one and the same glyph. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?attr/colorOnSurfaceVariant">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M3.0 20.0V4.0L22.0 12.0ZM5.0 17.0 16.85 12.0 5.0 7.0V10.5L11.0 12.0L5.0 13.5ZM5.0 17.0V12.0V7.0V10.5V13.5Z" />
+</vector>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The share glyph in the Logs bottom bar. Material's Android share icon.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#6B5D54"
+        android:pathData="M18,16.08c-0.76,0 -1.44,0.3 -1.96,0.77L8.91,12.7c0.05,-0.23 0.09,-0.46 0.09,-0.7s-0.04,-0.47 -0.09,-0.7L16.04,7.15c0.52,0.48 1.2,0.77 1.96,0.77 1.66,0 3,-1.34 3,-3s-1.34,-3 -3,-3 -3,1.34 -3,3c0,0.24 0.04,0.47 0.09,0.7L7.04,9.81C6.52,9.33 5.84,9.04 5.08,9.04c-1.66,0 -3,1.34 -3,3s1.34,3 3,3c0.76,0 1.44,-0.29 1.96,-0.77l7.11,4.16c-0.05,0.21 -0.08,0.43 -0.08,0.65 0,1.61 1.31,2.92 2.92,2.92s2.92,-1.31 2.92,-2.92 -1.31,-2.92 -2.92,-2.92z" />
+</vector>

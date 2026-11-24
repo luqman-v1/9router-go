@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The header dot's idle state: neutral, because the call has not started.
+  It is redrawn to the success or error colour when the run finishes, and
+  the dot carries that distinction on its own rather than relying on colour alone.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="?attr/colorOnSurfaceVariant" />
+</shape>

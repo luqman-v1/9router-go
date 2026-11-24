@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The usage-meter progress drawable: the rounded track is the design system's
+  `bg_progress_track` and the fill is the terracotta accent. When the spent
+  share reaches the ceiling the fill swaps to the quota error red in code by
+  replacing this layer's colour (the layer-list is mutated, never split).
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@android:id/background"
+        android:drawable="@drawable/bg_progress_track" />
+    <item android:id="@android:id/progress">
+        <clip>
+            <shape android:shape="rectangle">
+                <corners android:radius="4dp" />
+                <solid android:color="#E56A4A" />
+            </shape>
+        </clip>
+    </item>
+</layer-list>

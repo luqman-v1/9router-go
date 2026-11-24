@@ -1,0 +1,20 @@
+<!--
+  Dashboard icon: Material Symbols "tune", tinted by the row via app:tint
+  rather than coloured here — same usage as the web dashboard's Material
+  Symbols glyphs.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group
+
+        android:translateY="960">
+
+        <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M427-120v-225h60v83h353v60H487v82h-60Zm-307-82v-60h247v60H120Zm187-166v-82H120v-60h187v-84h60v226h-60Zm120-82v-60h413v60H427Zm166-165v-225h60v82h187v60H653v83h-60Zm-473-83v-60h413v60H120Z" />
+
+    </group>
+</vector>

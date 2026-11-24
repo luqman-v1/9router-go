@@ -22,4 +22,35 @@
       counterpart that could drift.
     -->
     <color name="icon_muted">#6B5D54</color>
+
+    <!--
+      The quota bar's three states. These are semantic state colours, not
+      theme accents, so both themes carry the same values: the design system's
+      status-success green, an amber that reads as "close to the limit" next to
+      the green, and the theme's error red. The threshold they map to
+      (remaining 30 / 70, matching the web dashboard's getStatusColor) lives in
+      QuotaFragment, not here.
+    -->
+    <color name="quota_state_ok">#4CAF50</color>
+    <color name="quota_state_warn">#E6A817</color>
+    <color name="quota_state_bad">#B3261E</color>
+
+    <!--
+      The Endpoint tab's warning banners: amber text on the 8%-amber banner
+      surface (`bg_warning_banner`). Both themes carry the same value on
+      purpose, the same way the quota state colours do — amber is a semantic
+      state colour, and the web dashboard's banner uses one amber on both
+      sides too (`text-amber-700 dark:text-amber-400` read close enough that
+      one token serves).
+    -->
+    <color name="endpoint_warning_text">#B26A00</color>
+    <!-- The three badge tones the Proxy Pools row uses for its latency bands
+         and its status variants, resolved against the theme rather than
+         hard-coded per screen.
+         These are the dashboard's own bands (green under 300ms, amber to 800,
+         red above) and both themes share each value on purpose: a band that
+         changed colour between themes would stop reading as the same band. -->
+    <color name="status_success">#16A34A</color>
+    <color name="status_warning">#D97706</color>
+    <color name="status_error">#DC2626</color>
 </resources>

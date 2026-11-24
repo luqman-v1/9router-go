@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The rounded square behind a filter icon in the page header. A brand-tinted
+  fill, matching the dashboard's icon tiles, so the control reads as the same
+  family as the cards below it.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="10dp" />
+    <solid android:color="#26E56A4A" />
+    <stroke
+        android:width="1dp"
+        android:color="#4DE56A4A" />
+</shape>

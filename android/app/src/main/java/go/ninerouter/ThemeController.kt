@@ -87,5 +87,17 @@ class App : Application() {
         // the ones that explain why the boot went wrong.
         AppLog.install(filesDir)
         ThemeController(this).apply()
+        // A crash with the default handler leaves the stack only on the
+        // device's own logcat ring buffer, which a phone OEM trims within
+        // minutes and which nobody can read after the fact. Writing every
+        // uncaught throwable to the app log file means the next report of
+        // "halaman X force close" arrives with the line that caused it.
+        // The chain is kept so the platform still does its own death — this
+        // records, it does not swallow.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            AppLog.e("Crash", "uncaught on ${thread.name}: ${error}", error)
+            previous?.uncaughtException(thread, error)
+        }
     }
 }

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The Proxy Pools page's top-bar menu, mirroring the dashboard's "Proxy pool
+  actions" menu (Test All / Add Proxy Pool / Batch Import) plus the four
+  Deploy Relay entries, so the page header carries the same controls the web
+  header does instead of hiding them behind a row the operator must find.
+
+  The two sets stay in one menu because the operator is choosing one action,
+  not two categories — the web's dropdown lists the relays and its menu lists
+  the actions, but on a phone two nested menus cost more taps than they save.
+-->
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/action_test_all"
+        android:icon="@drawable/ic_speed"
+        android:title="@string/proxy_test_all" />
+    <item
+        android:id="@+id/action_add_pool"
+        android:icon="@drawable/ic_add"
+        android:title="@string/proxy_add_pool" />
+    <item
+        android:id="@+id/action_batch_import"
+        android:icon="@drawable/ic_upload"
+        android:title="@string/proxy_batch_import" />
+    <item
+        android:id="@+id/action_deploy_cloudflare"
+        android:icon="@drawable/ic_cloud"
+        android:title="@string/proxy_deploy_cloudflare" />
+    <item
+        android:id="@+id/action_deploy_vercel"
+        android:icon="@drawable/ic_cloud_upload"
+        android:title="@string/proxy_deploy_vercel" />
+    <item
+        android:id="@+id/action_deploy_deno"
+        android:icon="@drawable/ic_terminal"
+        android:title="@string/proxy_deploy_deno" />
+    <item
+        android:id="@+id/action_deploy_netlify"
+        android:icon="@drawable/ic_deployed_code"
+        android:title="@string/proxy_deploy_netlify" />
+</menu>

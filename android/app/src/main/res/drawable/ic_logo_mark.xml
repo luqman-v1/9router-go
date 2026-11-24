@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The splash screen's icon: the same mark as the launcher icon, in one colour,
+  with the scale baked into the path data.
+
+  The scale is measured, not guessed. The mark's farthest corner sits 44.93
+  grid units from the centre of the 1554-unit viewport, and Android's splash
+  icon safe zone is a circle of radius 33 units - a third of the 108-unit
+  canvas. Drawn at 1:1 the mark overhangs that circle and its corners are
+  cut, so every absolute coordinate here is multiplied by 0.7344 around the
+  viewport centre (777, 777).
+
+  The transform is baked into the paths rather than expressed as a
+  `android:scaleX/scaleY` group. A vector drawable with a transform group
+  renders fine as a launcher icon, but `windowSplashScreenAnimatedIcon` is
+  inflated by the system splash screen before the app's own code runs, and on
+  this path the group transform is not applied - the icon draws at 1:1 or not
+  at all, depending on the OEM. Baking the numbers into the path data leaves
+  nothing for the inflater to interpret.
+
+  No background layer here, unlike the launcher icon. Android draws the
+  splash background itself (`windowSplashScreenBackground`), and the icon is
+  drawn on top of it; a second square behind the mark would show as a hard
+  rectangle on the flat terracotta.
+
+  `windowSplashScreenIconBackgroundColor` is deliberately not set in the
+  theme: setting it is what makes Android apply the circle mask, and the mask
+  is the thing that clipped the mark at 1:1.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1554"
+    android:viewportHeight="1554">
+    <path android:fillColor="#FFFFFF" android:pathData="M 645.47 870.728 l -26.193 42.453 c -16.88 27.148 -18.044 52.851 -3.492 77.111 c 12.223 20.216 30.267 30.324 54.131 30.324 c 9.895 0 16.589 -3.754 20.081 -11.263 l 97.785 -154.22 c 22.7 -35.812 38.561 -65.703 47.583 -89.673 c 9.022 -23.97 13.533 -47.796 13.533 -71.479 c 0 -54.872 -19.79 -98.481 -59.369 -130.827 c -34.923 -27.725 -78.868 -41.588 -131.835 -41.588 c -60.533 0 -108.553 19.639 -144.058 58.916 c -30.267 34.079 -45.4 76.533 -45.4 127.362 c 0 46.209 16.588 85.486 49.766 117.831 c 30.849 30.035 69.846 45.054 116.992 45.054 l 10.477 0 Z m 12.223 -98.77 c -22.118 0 -39.87 -6.787 -53.257 -20.361 c -13.388 -13.574 -20.081 -31.624 -20.081 -54.15 c 0 -21.371 6.694 -38.988 20.081 -52.851 c 13.387 -13.863 30.267 -20.794 50.639 -20.794 c 22.118 0 40.307 6.931 54.567 20.794 c 14.26 13.863 21.39 31.479 21.39 52.851 c 0 21.371 -7.13 39.133 -21.39 53.284 c -14.261 14.151 -31.577 21.227 -51.949 21.227 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M 969.38 689.84 c -12.805 -23.104 -37.543 -34.657 -74.212 -34.657 l -15.715 0 c -7.566 0 -11.35 3.755 -11.35 11.264 l 0 342.906 c 0 7.509 3.784 11.263 11.35 11.263 l 92.546 0 c 7.567 0 11.35 -3.754 11.35 -11.263 l 0 -167.026 c 0 -32.923 4.365 -54.584 13.096 -64.98 c 10.477 -10.975 29.975 -16.462 58.496 -16.462 l 20.954 0 c 6.403 0 9.604 -3.755 9.604 -11.264 l 0 -83.175 c 0 -7.509 -3.201 -11.264 -9.604 -11.264 l -23.573 0 c -22.7 0 -40.016 2.6 -51.949 7.798 c -11.932 5.199 -22.263 14.151 -30.994 26.859 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M 939.775 605.889 c -5.294 2.758 -10.853 4.137 -16.677 4.137 c -9.133 0 -16.015 -3.087 -20.647 -9.26 c -4.103 -5.385 -6.155 -12.61 -6.155 -21.672 c 0 -21.671 10.059 -32.507 30.177 -32.507 c 8.47 0 16.677 2.035 24.618 6.107 l 0.794 0.394 c 1.72 0.657 2.978 0.985 3.772 0.985 c 1.191 0 1.985 -0.788 2.383 -2.364 l 2.184 -8.669 c 2.25 -8.012 -0.463 -13.66 -8.14 -16.943 c -7.015 -3.021 -16.214 -4.532 -27.596 -4.532 c -18.662 0 -33.022 5.582 -43.081 16.746 c -8.868 9.851 -13.302 22.92 -13.302 39.206 c 0 21.146 6.221 36.579 18.663 46.298 c 9.397 7.356 21.64 11.033 36.728 11.033 c 7.809 0 14.526 -0.887 20.151 -2.66 c 5.625 -1.773 11.416 -4.892 17.372 -9.358 c 3.044 -2.101 4.566 -4.925 4.566 -8.471 l 0 -41.768 c 0 -2.233 -1.125 -3.349 -3.375 -3.349 l -43.28 0 c -1.985 0 -2.978 1.117 -2.978 3.349 l 0 8.077 c 0 8.8 4.566 13.2 13.699 13.2 l 10.125 0 l 0 12.018 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M 978.742 575.445 c 0.484 -15.006 4.57 -27.186 12.26 -36.541 c 9.263 -11.235 22.464 -17.01 39.606 -17.324 c -3.569 12.962 -10.45 24.907 -20.124 34.581 c -8.963 8.963 -19.877 15.529 -31.742 19.284 Z m 57.509 -53.769 c 13.698 0.733 24.821 5.163 33.37 13.288 c 9.833 9.514 15.099 22.709 15.801 39.585 c -10.833 -3.862 -20.787 -10.1 -29.074 -18.387 c -9.65 -9.65 -16.521 -21.56 -20.097 -34.486 Z m 49.112 61.985 c -0.777 13.911 -4.767 25.261 -11.97 34.05 c -8.573 10.424 -20.781 16.093 -36.623 17.008 c 3.701 -12.233 10.376 -23.49 19.578 -32.693 c 8.272 -8.272 18.205 -14.502 29.015 -18.365 Z m -55.269 51.166 c -14.816 -0.36 -26.722 -4.752 -35.718 -13.176 c -9.653 -9.215 -14.85 -22.18 -15.591 -38.895 c 11.849 3.758 22.746 10.318 31.698 19.27 c 9.229 9.229 15.917 20.526 19.611 32.8 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M 1033.413 538.328 c 0 10.698 4.249 20.958 11.814 28.522 c 7.564 7.565 17.824 11.815 28.522 11.815 c 0.001 0 0.002 0 0.002 0 l -0.002 0 c -10.698 0 -20.958 4.249 -28.522 11.814 c -7.565 7.565 -11.814 17.824 -11.814 28.522 c 0 8.277 0 14.524 0 14.524 l 0 -14.524 c 0 -10.698 -4.25 -20.957 -11.815 -28.522 c -7.564 -7.565 -17.824 -11.814 -28.522 -11.814 c -0.001 0 -0.002 0 -0.002 0 l 0.002 0 c 10.698 0 20.958 -4.25 28.522 -11.815 c 7.565 -7.564 11.815 -17.824 11.815 -28.522 c 0 -8.746 0 -15.436 0 -15.436 l 0 15.436 Z" />
+</vector>

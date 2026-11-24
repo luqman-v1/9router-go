@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- receipt_long: Material Symbols Outlined, extracted from the same
+     vendored woff2 the dashboard renders, so the app and the
+     dashboard show one and the same glyph. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?attr/colorOnSurfaceVariant">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M6.0 22.0Q4.75 22.0 3.87 21.12Q3.0 20.25 3.0 19.0V16.0H6.0V2.0L7.5 3.5L9.0 2.0L10.5 3.5L12.0 2.0L13.5 3.5L15.0 2.0L16.5 3.5L18.0 2.0L19.5 3.5L21.0 2.0V19.0Q21.0 20.25 20.12 21.12Q19.25 22.0 18.0 22.0ZM18.0 20.0Q18.42 20.0 18.71 19.71Q19.0 19.42 19.0 19.0V5.0H8.0V16.0H17.0V19.0Q17.0 19.42 17.28 19.71Q17.57 20.0 18.0 20.0ZM9.0 9.0V7.0H15.0V9.0ZM9.0 12.0V10.0H15.0V12.0ZM17.0 9.0Q16.57 9.0 16.28 8.71Q16.0 8.42 16.0 7.99Q16.0 7.57 16.28 7.28Q16.57 7.0 17.0 7.0Q17.42 7.0 17.71 7.28Q18.0 7.57 18.0 7.99Q18.0 8.42 17.71 8.71Q17.42 9.0 17.0 9.0ZM17.0 12.0Q16.57 12.0 16.28 11.71Q16.0 11.42 16.0 11.0Q16.0 10.57 16.28 10.28Q16.57 10.0 17.0 10.0Q17.42 10.0 17.71 10.28Q18.0 10.57 18.0 11.0Q18.0 11.42 17.71 11.71Q17.42 12.0 17.0 12.0ZM6.0 20.0H15.0V18.0H5.0V19.0Q5.0 19.42 5.28 19.71Q5.57 20.0 6.0 20.0ZM5.0 20.0Q5.0 20.0 5.0 19.71Q5.0 19.42 5.0 19.0V18.0V20.0Z" />
+</vector>

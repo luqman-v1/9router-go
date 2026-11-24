@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The drawer's header: the brand block only.
+  The operator-console cards (endpoint/TCP, gateway state, telemetry) were
+  removed - the endpoint, the gateway state and the usage figures all live
+  on Home, where the operator actually works, and a second copy in the
+  drawer was a second place for the two to drift.
+-->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/drawer_header"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+    <!-- Brand block. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <FrameLayout
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/bg_tile_primary">
+            <!-- Fills the tile: the mark's baked scale (0.62, measured) makes it
+                 span 40% of the tile — the same ratio the launcher icon shows,
+                 since the 32dp crop made it read 35% smaller than the app icon. -->
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_logo_mark"
+                app:tint="#FFFFFF" />
+        </FrameLayout>
+        <!-- The version badge is a chip the design system renders next to
+             the app name; the value comes from BuildConfig. -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/plus_jakarta_sans_semibold"
+                android:letterSpacing="-0.01"
+                android:text="@string/app_name"
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/plus_jakarta_sans_regular"
+                android:text="@string/drawer_subtitle"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <!-- The brand block's underline. It belongs to the header's own vertical
+         root, NOT inside the horizontal brand row: inside a horizontal
+         LinearLayout a `match_parent`-width View competes with the weighted
+         title block for the row's width and forces the header to measure
+         taller than its content, which is what pushed the menu out of the
+         drawer. Same colour and inset as the ItemDecoration draws, so the two
+         rules read as one system. -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="16dp"
+        android:background="#40757575" />
+</LinearLayout>

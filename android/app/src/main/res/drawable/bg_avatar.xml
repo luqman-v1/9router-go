@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The top bar's avatar: the brand tint at 16% rather than a full terracotta
+  fill. The full tile is the logo next to the title; a second full-terracotta
+  square at the right edge would make the bar read as two logos. At 16% the
+  avatar is a target with a person in it, not a second brand stamp.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#29E56A4A" />
+</shape>

@@ -1,27 +1,103 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-  The app bar shared by the native screens.
-
-  Included rather than repeated so the three surfaces that need it - Settings,
-  the in-app browser, and the log viewer - cannot drift apart in title,
-  elevation, or what the back arrow does. `?attr/colorSurface` rather than a
-  hard colour is what lets it follow the day/night theme.
-
-  The back arrow is opt-in per screen: Settings has nothing behind it (the
-  dashboard is a separate activity it was opened from), while the browser and
-  the log viewer do. `app:navigationIcon` is left null so the default action is
-  absent rather than a visible arrow that does nothing.
-  The dashboard screen (MainActivity) does not include this bar: the
-  dashboard's own top bar sits at that position and owns the hamburger that
-  opens the dashboard's sidebar. Every other screen includes it, and
-  NavDrawer.attach sets the icon and the title on each of them.
+  The app bar shared by the native screens, matching the dashboard's top bar.
+  Left: hamburger + brand tile + title + subtitle (page description).
+  Right: search button + account menu button.
+  The status pill and avatar from the earlier iteration are removed — the
+  design system's top bar has no state indicator and the account menu is the
+  rightmost element.
 -->
-<com.google.android.material.appbar.MaterialToolbar
+<LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/app_bar"
     android:layout_width="match_parent"
-    android:layout_height="?attr/actionBarSize"
+    android:layout_height="@dimen/appbar_height"
     android:background="?attr/colorSurface"
     android:elevation="2dp"
-    android:theme="@style/AppTheme"
-    app:navigationIcon="@null" />
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="8dp">
+
+    <ImageView
+        android:id="@+id/app_bar_menu"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:clickable="true"
+        android:contentDescription="@string/nav_home"
+        android:focusable="true"
+        android:padding="12dp"
+        android:src="@drawable/ic_nav_menu"
+        app:tint="?attr/colorOnSurface" />
+
+    <!-- Brand tile + title + subtitle. -->
+    <FrameLayout
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="@drawable/bg_tile_primary">
+
+        <!-- Fills the 32dp tile: the mark's baked 0.62 scale then spans 40% of
+             the tile — the launcher icon's own ratio (see view_drawer_header). -->
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_logo_mark"
+            app:tint="#FFFFFF" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/plus_jakarta_sans_semibold"
+            android:letterSpacing="-0.01"
+            android:text="@string/app_name"
+            android:textColor="?attr/colorOnSurface"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/app_bar_subtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/plus_jakarta_sans_medium"
+            android:text="@string/app_bar_subtitle"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Search button. -->
+    <ImageView
+        android:id="@+id/app_bar_search"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:clickable="true"
+        android:contentDescription="@string/action_search"
+        android:focusable="true"
+        android:padding="10dp"
+        android:src="@drawable/ic_search"
+        app:tint="?attr/colorOnSurfaceVariant" />
+
+    <!-- Account menu button. -->
+    <ImageView
+        android:id="@+id/app_bar_account"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="4dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:clickable="true"
+        android:contentDescription="@string/action_account"
+        android:focusable="true"
+        android:padding="10dp"
+        android:src="@drawable/ic_nav_person"
+        app:tint="?attr/colorOnSurfaceVariant" />
+</LinearLayout>

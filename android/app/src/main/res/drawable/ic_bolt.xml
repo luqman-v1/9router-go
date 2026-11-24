@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The auto-ping affordance on a quota row (Material Symbols' bolt). Tinted by
+  the row rather than coloured here, so the active state can turn it the
+  brand accent and the idle state leaves it muted.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M7,2v11h3v9l7,-12h-4l4,-8z" />
+</vector>

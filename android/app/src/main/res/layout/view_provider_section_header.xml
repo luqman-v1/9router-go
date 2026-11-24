@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  A section header in the Providers list: an eyebrow with the section title.
+-->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/section_title"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/space_lg"
+    android:layout_marginBottom="@dimen/space_sm"
+    android:fontFamily="@font/plus_jakarta_sans_semibold"
+    android:letterSpacing="0.08"
+    android:textColor="?attr/colorOnSurfaceVariant"
+    android:textSize="11sp"
+    android:textStyle="bold" />

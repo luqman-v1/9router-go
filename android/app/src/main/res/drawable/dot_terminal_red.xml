@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The red traffic-light dot in the terminal card's header strip. macOS
+  convention: the close button, not wired here because the log is a view
+  rather than a window.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#FF5F57" />
+</shape>

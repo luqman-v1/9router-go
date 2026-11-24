@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  The destructive Clear button: a red filled shape with the design system's
+  `status-error` (#B3261E). The dark counterpart carries the same token,
+  because a destructive action reads as destructive in both themes.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="10dp" />
+    <solid android:color="#B3261E" />
+</shape>

@@ -105,6 +105,45 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">#FFFFFF</item>
     </style>
+    <!--
+      Overlay for the drawer's NavigationView only. Material 1.11's presenter
+      draws each group boundary with a real 1dp separator item whose colour
+      comes from `?android:attr/listDivider`; `app:groupDivider` (the proper
+      knob) only exists from 1.12. Making that attribute transparent here lets
+      the drawer's own 2dp inset lines (AppHostActivity.installGroupSeparators)
+      be the only rule, instead of two nearly-touching lines per boundary.
+    -->
+    <style name="AppTheme.DrawerMenu" parent="AppTheme">
+        <item name="android:listDivider">@android:color/transparent</item>
+    </style>
+    <!--
+      Theme for the in-app modals (Change Log, Donate). The default dialog
+      theme is `windowIsFloating=true`, which makes the window wrap its
+      content: a root with a weighted child (the Change Log's WebView is
+      `layout_weight=1`) then measures at the height of its fixed rows, and
+      the WebView collapses to a sliver (measured: 181px of a 2225px screen).
+      `windowIsFloating=false` turns the window into a plain full-size frame,
+      so `match_parent` + weight resolve against the screen; the card's size
+      and margins come from the code that sets the window dimensions.
+    -->
+    <style name="AppTheme.Modal" parent="AppTheme">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+    <!-- The proxy pool row's badge: the dashboard's `Badge size="sm"` — 11sp,
+         tight horizontal padding, a neutral fill the fragment recolours per
+         variant. Tone is applied in code (see ProxyPoolsFragment.applyBadge)
+         because the tone comes from the pool's own state, not from the
+         layout. -->
+    <style name="ProxyBadge" parent="TextAppearance.Material3.LabelSmall">
+        <item name="android:background">@drawable/bg_chip_mono</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_medium</item>
+        <item name="android:paddingHorizontal">6dp</item>
+        <item name="android:paddingVertical">1dp</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+        <item name="android:textSize">11sp</item>
+    </style>
     <!-- headline-sm: 24/32, weight 600, tracking -0.01em. -->
     <style name="TextAppearance.App.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
         <item name="android:fontFamily">@font/plus_jakarta_sans_semibold</item>
@@ -217,6 +256,46 @@
         <item name="cornerRadius">10dp</item>
         <item name="android:stateListAnimator">@null</item>
     </style>
+    <!--
+      The same button scaled down for a phone: 48dp tall instead of 56dp,
+      14sp text instead of 16sp. Used where the action is present but not the
+      screen's primary verb - the Home gateway controls, whose real work
+      happens in the instance list. Keeps the terracotta fill and the 10dp
+      radius so it still reads as the same design system.
+      48dp is the floor, not a compromise: it is the touch target a thumb
+      needs, and a 36dp button beside a 48dp one is a mis-tap that lands on
+      the card below. `HomeLayoutTest` asserts the height, so shaving it
+      further fails there rather than on a device.
+    -->
+    <style name="Widget.App.Button.Compact" parent="Widget.Material3.Button">
+        <item name="android:background">@drawable/bg_button_primary</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <!--
+          The icon has to follow the label's colour. A `drawableStart` on a
+          filled button renders in the drawable's own fill - which these icons
+          do not have, so Android draws them in the theme's `colorControlNormal`,
+          dark grey, on a terracotta fill. Tinting it to the same white the
+          label wears is what makes the button read as one object.
+        -->
+        <item name="android:drawableTint">#FFFFFF</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_regular</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="cornerRadius">10dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+    <!--
+      Stop, the destructive half of the pair. Same compact shape as
+      [Widget.App.Button.Compact] but filled with the theme's error colour so
+      the one action that takes the gateway offline is never confused with the
+      terracotta Run next to it.
+    -->
+    <style name="Widget.App.Button.Compact.Stop" parent="Widget.App.Button.Compact">
+        <item name="android:background">@drawable/bg_button_stop</item>
+        <item name="android:drawableTint">#FFFFFF</item>
+    </style>
     <style name="Widget.App.Button.Secondary" parent="Widget.Material3.Button">
         <!--
           `backgroundTint` has to be cleared explicitly. Material's own
@@ -255,5 +334,20 @@
     <style name="Widget.App.Card" parent="">
         <item name="android:background">@drawable/bg_card</item>
         <item name="android:padding">16dp</item>
+    </style>
+    <!--
+      Usage period selector chips: a pill-shaped radio button for the
+      24h / 7d / 30d / All period filter on the Usage page.
+    -->
+    <style name="UsagePeriodChip" parent="Widget.Material3.CompoundButton.RadioButton">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">8dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:paddingHorizontal">14dp</item>
+        <item name="android:paddingVertical">8dp</item>
+        <item name="android:background">@drawable/bg_pill_status</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">@font/plus_jakarta_sans_semibold</item>
     </style>
 </resources>
