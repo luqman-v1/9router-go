@@ -1,0 +1,328 @@
+--- a/cmd/cloudflared/main.go
++++ b/cmd/cloudflared/main.go
+@@ -49,6 +49,12 @@
+ )
+ 
+ func main() {
++	// Before any lookup can run: Android has no /etc/resolv.conf, so the Go
++	// resolver sends every query to [::1]:53 and a quick tunnel dies at
++	// "lookup api.trycloudflare.com on [::1]:53: connection refused". See
++	// androiddns.go for why this is installed rather than configured.
++	installAndroidResolver()
++
+ 	// FIXME: TUN-8148: Disable QUIC_GO ECN due to bugs in proper detection if supported
+ 	os.Setenv("QUIC_GO_DISABLE_ECN", "1")
+ 	metrics.RegisterBuildInfo(BuildType, BuildTime, Version)
+--- a/features/selector.go
++++ b/features/selector.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++
+ 	"encoding/json"
+ 	"fmt"
+ 	"hash/fnv"
+@@ -10,6 +11,7 @@
+ 	"sync"
+ 	"time"
+ 
++	"github.com/cloudflare/cloudflared/andns"
+ 	"github.com/rs/zerolog"
+ )
+ 
+@@ -183,8 +185,19 @@
+ }
+ 
+ func newDNSResolver() *dnsResolver {
++	// A resolver over DoT rather than the system default: Android has no
++	// /etc/resolv.conf, so net.DefaultResolver sends every query to [::1]:53
++	// where nothing listens, and the feature lookup fails with "connection
++	// refused" on every connection. andns picks the nameserver — the app's
++	// DNS_SERVERS when it set one, DoT to an IP literal otherwise — so this
++	// agrees with the quick-tunnel and edge-discovery paths.
+ 	return &dnsResolver{
+-		resolver: net.DefaultResolver,
++		resolver: &net.Resolver{
++			PreferGo: true,
++			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
++				return andns.Dial(ctx, network)
++			},
++		},
+ 	}
+ }
+ 
+--- a/edgediscovery/allregions/discovery.go
++++ b/edgediscovery/allregions/discovery.go
+@@ -2,7 +2,6 @@
+ 
+ import (
+ 	"context"
+-	"crypto/tls"
+ 	"fmt"
+ 	"net"
+ 	"time"
+@@ -10,6 +9,7 @@
+ 	"github.com/pkg/errors"
+ 	"github.com/rs/zerolog"
+ 
++	"github.com/cloudflare/cloudflared/andns"
+ 	"github.com/cloudflare/cloudflared/management"
+ )
+ 
+@@ -34,6 +34,55 @@
+ 	netLookupIP  = net.LookupIP
+ )
+ 
++// androidLookupIP resolves a hostname over DNS-over-TLS instead of the host's
++// resolver.
++//
++// Android ships no /etc/resolv.conf, so Go's resolver — both the cgo one and
++// the pure-Go one — sends every query to [::1]:53, where nothing listens, and
++// every lookup fails with "connection refused". On a normal host `net.LookupIP`
++// is exactly right, which is why it is the default.
++//
++// The edge addresses a connector must dial are the one lookup that cannot be
++// skipped: the SRV lookup already has a DoT fallback, but the hostname inside
++// the SRV answer was resolved through the system resolver and failed there, so
++// the tunnel died after finding `region1.v2.argotunnel.com` and before dialing
++// it.
++//
++// It is installed from init() rather than assigned at the var, because the var
++// block above is what tests rebind; this only changes the production default.
++// andns carries the nameserver choice (the app's DNS_SERVERS when it set one,
++// DoT to an IP literal otherwise) so this, features/selector.go and the
++// quick-tunnel path all resolve through the same rule.
++func init() {
++	if andns.Address() == "" {
++		return
++	}
++	netLookupIP = func(host string) ([]net.IP, error) {
++		if ip := net.ParseIP(host); ip != nil {
++			return []net.IP{ip}, nil
++		}
++		resolver := &net.Resolver{
++			PreferGo: true,
++			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
++				return andns.Dial(ctx, network)
++			},
++		}
++		ctx, cancel := context.WithTimeout(context.Background(), dotTimeout)
++		defer cancel()
++		// LookupIPAddr answers []net.IPAddr; this function is the one whose
++		// signature netLookupIP already promises, which is []net.IP.
++		addrs, err := resolver.LookupIPAddr(ctx, host)
++		if err != nil {
++			return nil, err
++		}
++		ips := make([]net.IP, 0, len(addrs))
++		for _, addr := range addrs {
++			ips = append(ips, addr.IP)
++		}
++		return ips, nil
++	}
++}
++
+ // ConfigIPVersion is the selection of IP versions from config
+ type ConfigIPVersion int8
+ 
+@@ -154,14 +203,10 @@
+ 	// Inspiration: https://github.com/artyom/dot/blob/master/dot.go
+ 	r := &net.Resolver{
+ 		PreferGo: true,
+-		Dial: func(ctx context.Context, _ string, _ string) (net.Conn, error) {
+-			var dialer net.Dialer
+-			conn, err := dialer.DialContext(ctx, "tcp", dotServerAddr)
+-			if err != nil {
+-				return nil, err
+-			}
+-			tlsConfig := &tls.Config{ServerName: dotServerName}
+-			return tls.Client(conn, tlsConfig), nil
++		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
++			// andns picks the nameserver: DNS_SERVERS when the app supplied
++			// one, DoT to an IP literal otherwise.
++			return andns.Dial(ctx, network)
+ 		},
+ 	}
+ 	ctx, cancel := context.WithTimeout(context.Background(), dotTimeout)
+--- a/ingress/origins/dns.go
++++ b/ingress/origins/dns.go
+@@ -12,6 +12,7 @@
+ 
+ 	"github.com/rs/zerolog"
+ 
++	"github.com/cloudflare/cloudflared/andns"
+ 	"github.com/cloudflare/cloudflared/ingress"
+ )
+ 
+@@ -194,6 +195,18 @@
+ 		// Use the peekDial to inspect the results of the DNS resolver used during the LookupIPAddr call.
+ 		Dial: r.peekDial,
+ 	}
++	// On Android there is no /etc/resolv.conf: the pure-Go resolver falls back
++	// to [::1]:53, nothing answers, and peekDial would record a nameserver
++	// that cannot resolve. The origin DNS service would then forward every
++	// query there for the life of the tunnel. andns.Dial reaches a nameserver
++	// that does answer, and the peek records that address — which is the whole
++	// purpose of the peek.
++	if addr := andns.Address(); addr != "" {
++		resolver.Dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
++			r.network, r.address = network, addr
++			return andns.Dial(ctx, network)
++		}
++	}
+ 	return resolver.LookupNetIP(ctx, "ip", host)
+ }
+ 
+--- /dev/null
++++ b/andns/andns.go
+@@ -0,0 +1,101 @@
++// Package andns gives cloudflared a nameserver on Android, where there is no
++// /etc/resolv.conf.
++//
++// Go's resolver — the pure one and the cgo one — falls back to [::1]:53 when it
++// finds no resolv.conf, and nothing listens there on Android. Every hostname
++// lookup then fails with "connection refused", and the failure reads as a
++// network outage rather than a missing configuration file:
++//
++//	failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel":
++//	dial tcp: lookup api.trycloudflare.com on [::1]:53: connection refused
++//
++// On a host with a resolv.conf this package is inert: Address returns "" and
++// Dial defers to net.Dial, so the desktop build keeps its normal resolver.
++//
++// Two sources, in order:
++//
++//   - DNS_SERVERS, the comma-separated host:port list the Android app reads
++//     from the active network and hands to both the gateway and cloudflared.
++//     The network's own resolver is the one that works on a filtered or
++//     captive Wi-Fi.
++//   - DNS-over-TLS to 1.1.1.1:853 when DNS_SERVERS is unset. The address is an
++//     IP literal, so reaching it needs no resolver of its own — which is what
++//     makes it usable in exactly the situation where resolution is broken.
++package andns
++
++import (
++	"context"
++	"crypto/tls"
++	"net"
++	"os"
++	"strings"
++)
++
++// EnvServers is the variable holding the nameserver list.
++const EnvServers = "DNS_SERVERS"
++
++// The DoT fallback. Both are constants: an IP literal and a name carried in the
++// TLS handshake, never a lookup of their own.
++const (
++	dotAddr       = "1.1.1.1:853"
++	dotServerName = "cloudflare-dns.com"
++)
++
++// Address returns the nameserver cloudflared should use, or "" when the
++// platform's own resolver is fine.
++func Address() string {
++	if servers := EnvServersList(); len(servers) > 0 {
++		return servers[0]
++	}
++	if hasResolvConf() {
++		return ""
++	}
++	return dotAddr
++}
++
++// EnvServersList parses DNS_SERVERS into host:port addresses.
++func EnvServersList() []string {
++	raw := strings.TrimSpace(os.Getenv(EnvServers))
++	if raw == "" {
++		return nil
++	}
++	var out []string
++	for _, part := range strings.Split(raw, ",") {
++		part = strings.TrimSpace(part)
++		if part == "" {
++			continue
++		}
++		if _, _, err := net.SplitHostPort(part); err != nil {
++			part = net.JoinHostPort(part, "53")
++		}
++		out = append(out, part)
++	}
++	return out
++}
++
++// Dial connects to the nameserver Address reports, ignoring the address the
++// resolver asked for. The network argument is passed through: a UDP query stays
++// UDP, a TCP fallback stays TCP.
++func Dial(ctx context.Context, network string) (net.Conn, error) {
++	if servers := EnvServersList(); len(servers) > 0 {
++		var dialer net.Dialer
++		return dialer.DialContext(ctx, network, servers[0])
++	}
++	if hasResolvConf() {
++		var dialer net.Dialer
++		return dialer.DialContext(ctx, network, dotAddr)
++	}
++	var dialer net.Dialer
++	conn, err := dialer.DialContext(ctx, "tcp", dotAddr)
++	if err != nil {
++		return nil, err
++	}
++	// DoT carries DNS over TLS, so the connection handed back is already the
++	// encrypted stream: the resolver writes its query frames straight into it.
++	return tls.Client(conn, &tls.Config{ServerName: dotServerName, MinVersion: tls.VersionTLS12}), nil
++}
++
++func hasResolvConf() bool {
++	_, err := os.Stat("/etc/resolv.conf")
++	return err == nil
++}
+--- /dev/null
++++ b/cmd/cloudflared/androiddns.go
+@@ -0,0 +1,45 @@
++package main
++
++import (
++	"context"
++	"net"
++	"os"
++
++	"github.com/cloudflare/cloudflared/andns"
++)
++
++// Android ships no /etc/resolv.conf, so the Go runtime's resolver falls back to
++// [::1]:53, where nothing listens. Every hostname lookup then fails with
++// "connection refused" and the failure reads as a network outage: a quick
++// tunnel dies at "failed to request quick Tunnel: dial tcp: lookup
++// api.trycloudflare.com on [::1]:53".
++//
++// The gateway binary solves this from inside (internal/netx, fed by DNS_SERVERS
++// from the Android app). The bundled cloudflared is a separate process and had
++// no such wiring, so the parts of it that reach the network by hostname — the
++// quick-tunnel provisioning call, the edge discovery that follows it — never
++// left the device.
++//
++// See the andns package for the nameserver sources and why DoT is the fallback.
++const resolverBuildTag = "9router-android-resolver-v1"
++
++// installAndroidResolver replaces the process resolver. It is a no-op on a host
++// with a resolv.conf and no DNS_SERVERS, so a desktop build keeps the stdlib
++// behaviour.
++func installAndroidResolver() {
++	// Kept in the string table so a build can be identified after the fact:
++	// `strings libcloudflared.so | grep 9router-android-resolver`.
++	os.Setenv("CLOUDFLARED_RESOLVER_TAG", resolverBuildTag)
++
++	if andns.Address() == "" {
++		return
++	}
++	net.DefaultResolver = &net.Resolver{
++		PreferGo: true,
++		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
++			// The network is passed through so a truncated UDP answer can
++			// still be retried over TCP against DNS_SERVERS.
++			return andns.Dial(ctx, network)
++		},
++	}
++}

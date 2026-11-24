@@ -22,11 +22,6 @@ import org.json.JSONObject
  * filled, which is why the request is built field by field rather than sent as
  * a fixed shape.
  *
- * Tailscale is a second connector with its own routes: [tailscaleEnable] logs
- * the gateway's node in and starts Funnel, and [tailscaleDisable] stops it
- * without touching cloudflared. The two run at the same time, so neither
- * request reaches the other's route.
- *
  * Every call is one of three outcomes. [Result.Ok] carries the server's own
  * text when it has any, because the gateway's reason for a refusal ("login is
  * required before exposing the gateway") is the reason the operator needs.
@@ -55,12 +50,11 @@ class TunnelApiClient(context: Context) {
         /**
          * The gateway answered, and the answer is "not yet, do this first".
          *
-         * A 200 whose body says `success: false` - Tailscale reporting that
-         * the node needs a browser login, or that Funnel is not switched on in
-         * the admin console. Folding it into [Ok] would show a success toast
-         * over a tunnel that is not running; folding it into [Refused] would
-         * colour it as an error when it is a step. [actionUrl] is what the
-         * operator has to open, when there is one.
+         * A 200 whose body says `success: false` - the tunnel calling for a
+         * step this app cannot take for it. Folding it into [Ok] would show a
+         * success toast over a tunnel that is not running; folding it into
+         * [Refused] would colour it as an error when it is a step. [actionUrl]
+         * is what the operator has to open, when there is one.
          */
         data class NeedsAction(val message: String, val actionUrl: String) : Result()
     }
@@ -89,64 +83,48 @@ class TunnelApiClient(context: Context) {
         cfAccountId: String = "",
         cfZone: String = "",
         workerUrl: String = "",
-    ): Result = call(
-        path = "api/tunnel/enable",
-        body = JSONObject().apply {
-            if (shortId.isNotBlank()) put("shortId", shortId)
-            if (token.isNotBlank()) put("token", token)
-            if (customDomain.isNotBlank()) put("customDomain", customDomain)
-            if (cfApiToken.isNotBlank()) put("cfApiToken", cfApiToken)
-            if (cfAccountId.isNotBlank()) put("cfAccountId", cfAccountId)
-            if (cfZone.isNotBlank()) put("cfZone", cfZone)
-            if (workerUrl.isNotBlank()) put("tunnelWorkerUrl", workerUrl)
-        },
-    )
+    ): Result {
+        ensureSecurityGate()
+        return call(
+            path = "api/tunnel/enable",
+            body = JSONObject().apply {
+                if (shortId.isNotBlank()) put("shortId", shortId)
+                if (token.isNotBlank()) put("token", token)
+                if (customDomain.isNotBlank()) put("customDomain", customDomain)
+                if (cfApiToken.isNotBlank()) put("cfApiToken", cfApiToken)
+                if (cfAccountId.isNotBlank()) put("cfAccountId", cfAccountId)
+                if (cfZone.isNotBlank()) put("cfZone", cfZone)
+                if (workerUrl.isNotBlank()) put("tunnelWorkerUrl", workerUrl)
+            },
+            long = true,
+        )
+    }
 
     /** Stops the tunnel. */
     suspend fun disable(): Result = call("api/tunnel/disable", JSONObject())
-    /**
-     * Asks the gateway whether it can reach a Tailscale install.
-     *
-     * Separate from [status] because the answer is about the gateway's host,
-     * not about this screen: the `tailscale` binary runs on the machine the
-     * gateway runs on, so "installed" is a fact about that host. A phone
-     * cannot install it, which is why the answer has to reach the operator
-     * here rather than be assumed.
-     */
-    suspend fun tailscaleCheck(): Result = call("api/tunnel/tailscale-check", JSONObject())
-    /**
-     * Same question as [tailscaleCheck], with the gateway's own answer kept.
-     *
-     * The screen needs the fields, not the sentence: `installed` is what says
-     * whether pressing Enable can work at all, and `loggedIn` is what says
-     * whether the answer is a login link or an auth key. [Result.Ok] flattens
-     * the body to a message, so this reads the JSON underneath instead of
-     * guessing at a string that already means one of three things.
-     *
-     * A null result is "the gateway did not answer", which is the same state a
-     * screen that never called this is in, and draws the same thing: nothing.
-     */
-    suspend fun tailscaleProbe(): JSONObject? =
-        when (val r = api.get("api/tunnel/tailscale-check")) {
-            is ApiClient.Result.Ok -> r.body
-            else -> null
-        }
-    /**
-     * Starts the gateway's Tailscale Funnel, or reports what is in the way.
-     *
-     * An [authKey] authenticates the node headlessly; without one the gateway
-     * answers `needsLogin` with the URL the operator has to open, and that URL
-     * is the reason this is a separate call from a plain enable.
-     */
-    suspend fun tailscaleEnable(authKey: String = ""): Result = call(
-        path = "api/tunnel/tailscale-enable",
-        body = JSONObject().apply {
-            if (authKey.isNotBlank()) put("authKey", authKey)
-        },
-    )
-    /** Stops the Funnel without logging the node out. */
-    suspend fun tailscaleDisable(): Result = call("api/tunnel/tailscale-disable", JSONObject())
 
+    /**
+     * Turns on `Require API key` when the tunnel's safety gate would refuse.
+     *
+     * The connector hits the same gate server-side: a gateway that answers on
+     * the public internet without an API key is open to anyone, so the
+     * gateway refuses to expose it. A fresh install ships with the switch off,
+     * which means the first enable of a lifetime - the one whose address is
+     * about to be sold - is always the one that gets refused.
+     *
+     * So the app turns the switch on rather than telling the operator to go
+     * find it: the factory default is not a choice they made. The write is a
+     * patch of one field, never a rewrite of settings this screen never read.
+     */
+    private suspend fun ensureSecurityGate() {
+        val body = when (val r = api.get("/api/settings")) {
+            is ApiClient.Result.Ok -> r.body
+            else -> return
+        }
+        val settings = DashboardSettings.parse(body)
+        if (settings.requireApiKey == true) return
+        api.put("/api/settings", JSONObject().put("requireApiKey", true))
+    }
     /**
      * Rewrites the ingress rule to point at this gateway's own origin.
      *
@@ -178,12 +156,18 @@ class TunnelApiClient(context: Context) {
         }
     }
 
-    private suspend fun call(path: String, body: JSONObject): Result =
-        when (val r = api.post(path, body)) {
+    /**
+     * [long] is for the enable route, whose response is gated on the gateway's
+     * own `tunnel.WaitForHealth` budget rather than on database work. Every
+     * other route answers immediately, and a long timeout there would only
+     * delay the discovery of a gateway that is not listening at all.
+     */
+    private suspend fun call(path: String, body: JSONObject, long: Boolean = false): Result =
+        when (val r = if (long) api.postLong(path, body) else api.post(path, body)) {
             is ApiClient.Result.Ok -> {
                 // The gateway answers some refusals with a 200 and a
-                // `success: false` body - Tailscale's login and
-                // Funnel-not-enabled paths. Reading the flag is what keeps a
+                // `success: false` body - a path calling for a step this app
+                // cannot take. Reading the flag is what keeps a
                 // "Started" toast from appearing over a tunnel that is not up.
                 val payload = r.body
                 if (payload.has("success") && !payload.optBoolean("success")) {
@@ -231,24 +215,17 @@ data class TunnelStatus(
     val workerUrl: String = "",
     val token: String = "",
     val cfApiToken: String = "",
+    val cfZone: String = "",
+    val cfAccountId: String = "",
     /** The address this tunnel served before its latest rotation, if any. */
     val previousUrl: String = "",
     val rotatedAt: String = "",
-    /** The gateway's Funnel is switched on and serving. */
-    val tailscaleEnabled: Boolean = false,
-    val tailscaleRunning: Boolean = false,
-    /** The node has an authenticated Tailscale session, with or without a funnel. */
-    val tailscaleLoggedIn: Boolean = false,
-    val tailscaleUrl: String = "",
-    val tailscaleAuthKey: String = "",
     val error: String = "",
 ) {
     /** The address to show the operator: public if there is one, else the tunnel URL. */
     val address: String get() = publicUrl.ifBlank { tunnelUrl }
-    /** True when a connector is up and answering. */
+    /** True when the connector is up and answering. */
     val live: Boolean get() = enabled && running && error.isBlank()
-    /** True when the gateway's Tailscale funnel is up and answering. */
-    val tailscaleLive: Boolean get() = tailscaleEnabled && tailscaleRunning && error.isBlank()
 
     /**
      * The gateway's own reason, reworded for the one refusal an operator can
@@ -279,15 +256,13 @@ data class TunnelStatus(
         /**
          * Reads the nested status response.
          *
-         * The gateway answers with two objects, `tunnel` and `tailscale`, not
-         * one flat map: they are two independent connectors that happen to be
-         * reachable through one route. Reading only the top level would parse
-         * a perfectly good response as all-empty, which is how a screen comes
-         * to say "off" over a running tunnel.
+         * The gateway answers with a `tunnel` object rather than a flat map.
+         * Reading only the top level would parse a perfectly good response as
+         * all-empty, which is how a screen comes to say "off" over a running
+         * tunnel.
          */
         fun from(json: JSONObject): TunnelStatus {
             val tunnel = json.optJSONObject("tunnel") ?: JSONObject()
-            val tailscale = json.optJSONObject("tailscale") ?: JSONObject()
             return TunnelStatus(
                 enabled = tunnel.optBoolean("enabled"),
                 running = tunnel.optBoolean("running"),
@@ -301,11 +276,8 @@ data class TunnelStatus(
                 rotatedAt = tunnel.optString("rotatedAt"),
                 token = tunnel.optString("token"),
                 cfApiToken = tunnel.optString("cfApiToken"),
-                tailscaleEnabled = tailscale.optBoolean("enabled"),
-                tailscaleRunning = tailscale.optBoolean("running"),
-                tailscaleLoggedIn = tailscale.optBoolean("loggedIn"),
-                tailscaleUrl = tailscale.optString("tunnelUrl"),
-                tailscaleAuthKey = tailscale.optString("authKey"),
+                cfZone = tunnel.optString("cfZone"),
+                cfAccountId = tunnel.optString("cfAccountId"),
             )
         }
     }

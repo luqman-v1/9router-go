@@ -30,13 +30,20 @@ import org.robolectric.annotation.Config
 class ReachabilityModeFieldsTest {
     // ------------------------------------------------------------ per mode
     @Test
-    fun `quick shows the stable id and the mapping service`() {
+    fun `quick shows the stable id and nothing else`() {
         val shown = ReachabilitySection.modeFields(R.id.tunnel_mode_quick)
         assertTrue(
-            "the stable ID is quick-tunnel's identity, and the mapping service is what turns it into an address",
+            "the stable ID is quick-tunnel's identity - the domain is fixed upstream",
             R.id.field_shortid_layout in shown,
         )
-        assertTrue(R.id.field_worker_url_layout in shown)
+        // The mapping service is abc-tunnel.us, not a choice. Leaving the field
+        // on screen only offered a way to type a host the worker does not
+        // serve, and a typo there produces an address that resolves nowhere
+        // with no error to explain it.
+        assertTrue(
+            "quick has one fixed mapping service, so it offers no field for it",
+            R.id.field_worker_url_layout !in shown,
+        )
         assertTrue(
             "a quick tunnel needs no Cloudflare credential at all",
             R.id.field_token_layout !in shown,
