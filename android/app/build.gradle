@@ -14,7 +14,23 @@ android {
         // Android 10 (API 29) is the floor: the gateway needs no API newer
         // than that, and the target device is a Redmi 4 on Android 10.
         minSdk 29
-        targetSdk 34
+        // Deliberately below the runtime floor, and not a typo.
+        //
+        // Android 10 makes the app's data directory write-xor-execute for any
+        // app targeting 29 or later, so `exec()` of a file under filesDir fails
+        // with EACCES ("error=13, Permission denied") — measured on this app at
+        // targetSdk 34, while the identical binary at targetSdk 28 runs, with
+        // `avc: granted { execute }` in logcat. Targeting 28 keeps SELinux in
+        // the `untrusted_app_27` domain, which still permits it.
+        //
+        // The gateway binary must be replaceable without shipping a new APK
+        // (see GatewayBinaryUpdater), and the only writable place it can be
+        // executed from is the app's own data directory. So this value is load
+        // bearing: raising it to 29 or above silently breaks every gateway
+        // update, and GatewayBinary falls back to the bundled copy with a
+        // warning when it does. Termux keeps the same floor for the same
+        // reason.
+        targetSdk 28
         versionCode 1
         // Alpha numbering: every change to this app bumps the patch component,
         // so `0.0.1-alpha` is the first build and `0.0.2-alpha` the next one.

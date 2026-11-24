@@ -146,7 +146,6 @@ class GatewayConfig(context: Context) {
 
         const val TUNNEL_NONE = "none"
         const val TUNNEL_CLOUDFLARE = "cloudflare"
-        const val TUNNEL_TAILSCALE = "tailscale"
 
         private const val KEY_HOST = "host"
         private const val KEY_PORT = "port"

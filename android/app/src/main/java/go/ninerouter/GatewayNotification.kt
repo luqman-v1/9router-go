@@ -91,6 +91,12 @@ object GatewayNotification {
         )
     }
 
+    /**
+     * The notification's Stop action.
+     *
+     * A fixed request code: there is one gateway, so there is one Stop button,
+     * and no second PendingIntent can retarget this one.
+     */
     fun stopIntent(context: Context): PendingIntent {
         val intent = Intent(context, GatewayService::class.java).apply {
             action = GatewayService.ACTION_STOP

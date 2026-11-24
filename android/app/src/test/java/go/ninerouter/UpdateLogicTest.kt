@@ -83,6 +83,158 @@ class UpdateLogicTest {
     }
 
     @Test
+    fun `a later experimental build is newer than an earlier one on the same base`() {
+        // The regression this pins: the suffix used to be stripped before
+        // comparing, so every -exp.N on one base compared equal and an operator
+        // on the experimental channel was told they were up to date forever.
+        assertTrue(InAppUpdater.isNewer("1.9.16-exp.13", "1.9.16-exp.2"))
+        assertFalse(InAppUpdater.isNewer("1.9.16-exp.2", "1.9.16-exp.13"))
+        assertTrue(InAppUpdater.isNewer("1.9.17-exp.9", "1.9.17-exp.10").not())
+        assertTrue(InAppUpdater.isNewer("1.9.17-exp.10", "1.9.17-exp.9"))
+    }
+
+    @Test
+    fun `experimental numbering compares numerically, not as text`() {
+        // "exp.9" > "exp.13" as a string, which is the wrong answer.
+        assertTrue(InAppUpdater.compare("1.9.17-exp.13", "1.9.17-exp.9") > 0)
+        assertTrue(InAppUpdater.compare("1.9.17-exp.9", "1.9.17-exp.13") < 0)
+    }
+
+    @Test
+    fun `the stable build of a base outranks its experimental builds`() {
+        assertTrue(InAppUpdater.isNewer("1.9.15", "1.9.15-exp.16"))
+        assertFalse(InAppUpdater.isNewer("1.9.15-exp.16", "1.9.15"))
+    }
+
+    @Test
+    fun `a gateway binary asset is matched by name and ABI`() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.9.17-exp.13",
+                "assets": [
+                  {"name":"9router-go-linux-amd64","browser_download_url":"https://x/linux","size":10},
+                  {"name":"9router-go-android-arm64","browser_download_url":"https://x/arm64","size":44},
+                  {"name":"9router-go-android-arm64.apk","browser_download_url":"https://x/apk","size":67}
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val release = parseReleases(json).first()
+        assertEquals("https://x/arm64", release.gatewayBinaryAsset("arm64")?.url)
+        assertEquals(44L, release.gatewayBinaryAsset("arm64")?.size)
+        // The APK shares the stem and must never be resolved as the binary.
+        assertNull(release.gatewayBinaryAsset("amd64"))
+        assertEquals("https://x/arm64", release.gatewayBinaryAsset()?.url)
+    }
+
+    @Test
+    fun `a release with only desktop assets has no gateway binary`() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.9.17",
+                "assets": [
+                  {"name":"9router-go-linux-amd64","browser_download_url":"https://x/linux","size":10}
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val release = parseReleases(json).first()
+        assertNull(release.gatewayBinaryAsset("arm64"))
+        assertNull(release.gatewayBinaryAsset())
+    }
+
+    // ---- gateway-binary-only update path ----
+    //
+    // These cover the failure the whole change exists for: the in-place updater
+    // used to require a release that carried an APK, so a release shipping only
+    // `9router-go-android-arm64` was never offered.
+
+    /** Shorthand for a release carrying exactly [assets]. */
+    private fun release(tag: String, vararg assets: String) = Release(
+        tagName = tag,
+        body = null,
+        androidAsset = null,
+        assets = assets.map { Release.Asset(it, "https://x/$it", 1) },
+    )
+
+    private fun ordered(vararg releases: Release, channel: String) =
+        GatewayBinaryUpdater.orderedOnChannel(releases.toList(), channel)
+
+    @Test
+    fun `a release carrying only a gateway binary is a valid update`() {
+        val chosen = GatewayBinaryUpdater.selectGatewayRelease(
+            ordered(release("v1.9.17-exp.13", "9router-go-android-arm64"), channel = "experimental"),
+            "arm64",
+        )
+        assertEquals("v1.9.17-exp.13", chosen?.first?.tagName)
+        assertEquals("https://x/9router-go-android-arm64", chosen?.second?.url)
+    }
+
+    @Test
+    fun `ordering puts a later experimental build first`() {
+        val tags = ordered(
+            release("v1.9.16-exp.2", "9router-go-android-arm64"),
+            release("v1.9.16-exp.13", "9router-go-android-arm64"),
+            release("v1.9.16-exp.9", "9router-go-android-arm64"),
+            channel = "experimental",
+        ).map { it.tagName }
+
+        assertEquals(listOf("v1.9.16-exp.13", "v1.9.16-exp.9", "v1.9.16-exp.2"), tags)
+    }
+
+    @Test
+    fun `a newer tag without the binary does not hide an older one that has it`() {
+        val chosen = GatewayBinaryUpdater.selectGatewayRelease(
+            ordered(
+                release("v1.9.18", "9router-go-linux-amd64"),
+                release("v1.9.17", "9router-go-android-arm64"),
+                channel = "stable",
+            ),
+            "arm64",
+        )
+        assertEquals("v1.9.17", chosen?.first?.tagName)
+    }
+
+    @Test
+    fun `a channel whose every release lacks the binary yields nothing`() {
+        assertNull(
+            GatewayBinaryUpdater.selectGatewayRelease(
+                ordered(
+                    release("v1.9.17", "9router-go-linux-amd64"),
+                    release("v1.9.16", "9router-go-darwin-arm64"),
+                    channel = "stable",
+                ),
+                "arm64",
+            ),
+        )
+    }
+
+    @Test
+    fun `a device with no published ABI yields nothing rather than another arch`() {
+        // 32-bit ARM has no gateway build: `make cross` needs cgo for it.
+        assertNull(
+            GatewayBinaryUpdater.selectGatewayRelease(
+                ordered(release("v1.9.17", "9router-go-android-arm64"), channel = "stable"),
+                "armv7",
+            ),
+        )
+    }
+
+    @Test
+    fun `a stable install is not offered an experimental binary`() {
+        val stable = ordered(
+            release("v1.9.17-exp.13", "9router-go-android-arm64"),
+            release("v1.9.14", "9router-go-android-arm64"),
+            channel = "stable",
+        )
+        assertEquals("v1.9.14", stable.first().tagName)
+    }
+
+    @Test
     fun `the parser finds the android apk asset`() {
         val json = """
             [

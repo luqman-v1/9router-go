@@ -56,13 +56,22 @@ class InAppUpdater(private val context: Context) {
         // Every release this channel accepts, newest first. Filtered for an
         // installable APK only after the ordering, so that a channel whose
         // releases all lack an APK can still report what the newest one was.
+        //
+        // Ordered by [compare] rather than by tag string: `9router-go` publishes
+        // `1.9.15-exp.16` and `1.9.15-exp.9`, and a string sort puts the older
+        // `.9` first — which would offer a downgrade as an update.
         val onChannel = releases
             .filter { config.accepts(it.tagName) }
-            .sortedWith(compareByDescending { it.tagName })
+            .sortedWith { a, b -> compare(b.tagName, a.tagName) }
         val latest = onChannel.firstOrNull { it.androidAsset != null }
             ?: return@withContext UpdateCheck.NoApkOnThisChannel(
                 channel = config.channel,
                 newestOnChannel = onChannel.firstOrNull()?.tagName ?: "(none)",
+                // A release that carries a gateway binary but no APK is still
+                // an update this install can take, through the in-place path.
+                // Reporting it lets Settings point at the button that applies
+                // it instead of telling the operator to wait for an APK.
+                gatewayOnly = onChannel.firstOrNull { it.gatewayBinaryAsset() != null }?.tagName,
             )
 
         if (!isNewer(latest.tagName, currentVersion)) {
@@ -217,29 +226,85 @@ class InAppUpdater(private val context: Context) {
         const val REPO = "luqman-v1/9router-go"
 
         /**
-         * True when [candidate] is newer than [current].
+         * True when [candidate] is strictly newer than [current].
          *
-         * A dotted numeric compare, not a string compare: `1.9.10` is newer than
-         * `1.9.9`, and a lexicographic comparison gets that backwards. The
-         * `-exp.N` suffix is stripped before comparing, because an experimental
-         * build and a stable one are ordered by their base version and the
-         * suffix only distinguishes builds within the same base.
+         * See [compare] for the ordering. This exists as the boolean form
+         * because most callers only ask that question.
          */
-        fun isNewer(candidate: String, current: String): Boolean {
-            val a = baseVersion(candidate)
-            val b = baseVersion(current)
-            val pa = a.split(".")
-            val pb = b.split(".")
-            for (i in 0 until maxOf(pa.size, pb.size)) {
-                val na = pa.getOrNull(i)?.toIntOrNull() ?: 0
-                val nb = pb.getOrNull(i)?.toIntOrNull() ?: 0
-                if (na != nb) return na > nb
+        fun isNewer(candidate: String, current: String): Boolean =
+            compare(candidate, current) > 0
+
+        /**
+         * Orders two version strings: negative, zero, positive as [a] is older
+         * than, equal to, or newer than [b].
+         *
+         * The base is a dotted numeric compare, not a string compare: `1.9.10`
+         * is newer than `1.9.9`, and a lexicographic comparison gets that
+         * backwards. Everything after the first `-` is a prerelease identifier
+         * ordered the way semver orders it:
+         *
+         * - a version with no identifier (`1.9.15`) is newer than the same base
+         *   with one (`1.9.15-exp.16`), because the stable build is the one
+         *   published after it;
+         * - two identifiers are compared part by part, and numeric parts compare
+         *   numerically — `exp.13` is newer than `exp.9`, which a plain string
+         *   compare reverses.
+         *
+         * That second rule is what makes an experimental build updatable at all.
+         * The previous implementation stripped the suffix before comparing, so
+         * every `-exp.N` on one base compared equal and an operator on the
+         * experimental channel was told they were up to date no matter how many
+         * builds shipped.
+         */
+        fun compare(a: String, b: String): Int {
+            val (baseA, preA) = splitVersion(a)
+            val (baseB, preB) = splitVersion(b)
+
+            val partsA = baseA.split(".")
+            val partsB = baseB.split(".")
+            for (i in 0 until maxOf(partsA.size, partsB.size)) {
+                val na = partsA.getOrNull(i)?.toIntOrNull() ?: 0
+                val nb = partsB.getOrNull(i)?.toIntOrNull() ?: 0
+                if (na != nb) return if (na > nb) 1 else -1
             }
-            return false
+
+            if (preA.isEmpty() && preB.isEmpty()) return 0
+            if (preA.isEmpty()) return 1
+            if (preB.isEmpty()) return -1
+
+            val tokensA = preA.split('.', '-')
+            val tokensB = preB.split('.', '-')
+            for (i in 0 until maxOf(tokensA.size, tokensB.size)) {
+                val ta = tokensA.getOrNull(i)
+                val tb = tokensB.getOrNull(i)
+                // A shorter identifier that matches up to its end has lower
+                // precedence: `exp` < `exp.1`.
+                if (ta == null) return -1
+                if (tb == null) return 1
+                val numA = ta.toIntOrNull()
+                val numB = tb.toIntOrNull()
+                val order = when {
+                    numA != null && numB != null -> numA.compareTo(numB)
+                    // Numeric identifiers have lower precedence than
+                    // alphanumeric ones, per semver.
+                    numA != null -> -1
+                    numB != null -> 1
+                    else -> ta.compareTo(tb)
+                }
+                if (order != 0) return if (order > 0) 1 else -1
+            }
+            return 0
         }
 
-        private fun baseVersion(version: String): String =
-            version.trim().removePrefix("v").substringBefore("-")
+        private fun splitVersion(version: String): Pair<String, String> {
+            val trimmed = version.trim().removePrefix("v").removePrefix("V")
+            val dash = trimmed.indexOf('-')
+            return if (dash < 0) {
+                trimmed to ""
+            } else {
+                trimmed.substring(0, dash) to trimmed.substring(dash + 1)
+            }
+        }
     }
 }
 
@@ -267,6 +332,15 @@ sealed class UpdateCheck {
     data class NoApkOnThisChannel(
         val channel: String,
         val newestOnChannel: String,
+        /**
+         * The newest release on this channel that ships a gateway binary, when
+         * there is one.
+         *
+         * The app cannot be replaced, but the binary can, so this is not the
+         * dead end the message used to describe. Null means the channel really
+         * has nothing for this install.
+         */
+        val gatewayOnly: String? = null,
     ) : UpdateCheck()
     data class Failed(val reason: String) : UpdateCheck()
 }
@@ -283,19 +357,37 @@ internal data class Release(
 ) {
     data class Asset(val name: String, val url: String, val size: Long)
     /**
-     * The Android gateway binary in this release, when it has one.
+     * The gateway binary asset for [arch], when this release carries one.
      *
-     * Named `9router-go-android-arm64` by `make cross`, and matched on the stem
-     * rather than the whole name so a rename that keeps the platform in the
-     * name still resolves. The APK is excluded because the two share a prefix
-     * and are different things: one is the whole app, the other is the one
-     * binary the app runs.
+     * `make cross` names these `9router-go-android-arm64` and
+     * `9router-go-android-amd64`. The match is on the exact asset name rather
+     * than a prefix, because the APK upload shares the `9router-go-android`
+     * stem: a prefix match with a naive `.apk` exclusion still resolves the
+     * wrong file the day an asset is named `9router-go-android-arm64.apk.sha`.
+     *
+     * The release pipeline uploads `9router-go-android-arm64` from `make cross`
+     * (see `.github/workflows/release.yml`). Before that upload existed, no
+     * release had ever carried it, which is why the in-place updater always
+     * reported "no Android gateway binary" — the asset was built locally for
+     * the APK and never published.
      */
-    val androidGatewayAsset: Asset? by lazy {
-        assets.firstOrNull { asset ->
-            val n = asset.name.lowercase()
-            n.startsWith("9router-go-android") && n.endsWith("arm64") && !n.endsWith(".apk")
-        }
+    fun gatewayBinaryAsset(arch: String): Asset? =
+        assets.firstOrNull { it.name == "9router-go-android-$arch" }
+
+    /**
+     * The first gateway binary this release carries for any ABI, when it has
+     * one.
+     *
+     * Used only to answer "does this release have a binary-only update", so the
+     * ABI does not matter: a caller that is going to install one asks
+     * [gatewayBinaryAsset] with the device's own arch.
+     */
+    fun gatewayBinaryAsset(): Asset? =
+        ARCHS.firstNotNullOfOrNull { gatewayBinaryAsset(it) }
+
+    companion object {
+        /** Every ABI `make cross` (and so the release pipeline) publishes. */
+        val ARCHS = listOf("arm64", "amd64")
     }
 
     /**

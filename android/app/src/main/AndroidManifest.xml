@@ -85,6 +85,7 @@
             android:name=".GatewayService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
         <!--
           The boot-time start. Declared in the manifest rather than at
           runtime: a receiver registered with registerReceiver() only exists

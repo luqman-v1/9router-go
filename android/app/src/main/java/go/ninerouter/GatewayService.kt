@@ -4,7 +4,6 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.IBinder
 
@@ -13,23 +12,25 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Owns the gateway child process.
  *
  * The gateway is a stock arm64 build of the same Go binary that runs on the
  * server, launched as a child of this service with stdin closed. That last
- * detail matters: [go.ninerouter.app]'s entry point checks whether stdin is a
- * terminal and shows an interactive menu when it is, and a child whose stdin
- * is a pipe reads EOF on that menu and boots the server instead. Closing
- * stdin is what makes the Android launch behave like the service-unit launch.
+ * detail matters: the binary checks whether stdin is a terminal and shows an
+ * interactive menu when it is, and a child whose stdin is a pipe reads EOF on
+ * that menu and boots the server instead. Closing stdin is what makes the
+ * Android launch behave like the service-unit launch.
+ *
+ * One gateway runs on this device — the operator's own. Its files live in the
+ * data directory [GatewayLaunch] resolves, and a change to the port, the bind
+ * address or that directory takes effect on the next [restart].
  *
  * Lifecycle: the process is started once and left running. It is stopped only
- * by [ACTION_STOP] or by onDestroy, both of which send SIGTERM first so the
- * Go server can drain its SQLite writes and in-flight SSE streams, and only
- * then force-kill the leftovers.
+ * by [ACTION_STOP] or by onDestroy, both of which ask the gateway to shut down
+ * first so it can drain its SQLite writes and in-flight SSE streams, and only
+ * then force-kill what is left.
  */
 class GatewayService : Service() {
     companion object {
@@ -37,38 +38,13 @@ class GatewayService : Service() {
         const val ACTION_START = "go.ninerouter.app.action.START"
         const val ACTION_RESTART = "go.ninerouter.app.action.RESTART"
 
-        const val DEFAULT_PORT = 20130
-        private const val HOST = "127.0.0.1"
-
-        /** Set once the gateway has answered on its listener. */
-        val isRunning = AtomicBoolean(false)
-
         /**
-         * When the gateway was last started, in `elapsedRealtime` terms.
+         * Starts the gateway.
          *
-         * Written by the service at the moment [isRunning] turns true, and
-         * zeroed when it turns false, because the service owns the gateway's
-         * lifecycle and a screen that measures it locally would restart its own
-         * count on every configuration change - an operator who rotated the
-         * phone would watch a two-hour gateway report "Up 3s".
-         *
-         * `elapsedRealtime` rather than `currentTimeMillis`: it is monotonic,
-         * so a clock adjustment or a timezone change cannot make the uptime go
-         * backwards, and it is already the right basis for a duration.
+         * The service is a foreground service, so it has to be started through
+         * `startForegroundService` to get the five-second window it posts its
+         * notification in.
          */
-        val startedAt = AtomicLong(0L)
-        /**
-         * The live child process, for the host screen's telemetry read.
-         *
-         * Written by the instance at start and cleared at stop. It is a
-         * `@Volatile` reference rather than the instance's own field because
-         * the telemetry section is constructed by a fragment that has no
-         * handle on the service, and the read it makes is two small `/proc`
-         * files keyed by this process's pid.
-         */
-        @Volatile
-        var processRef: Process? = null
-
         fun start(context: Context) {
             val intent = Intent(context, GatewayService::class.java).apply {
                 action = ACTION_START
@@ -76,6 +52,7 @@ class GatewayService : Service() {
             context.startForegroundService(intent)
         }
 
+        /** Stops the gateway. A no-op when the service is already gone. */
         fun stop(context: Context) {
             val intent = Intent(context, GatewayService::class.java).apply {
                 action = ACTION_STOP
@@ -88,7 +65,7 @@ class GatewayService : Service() {
         }
 
         /**
-         * Asks the service to stop the current child and start a fresh one.
+         * Replaces the child for a configuration change.
          *
          * A restart is the only way to apply a changed port, host or data
          * directory: those values are read when the child's environment is
@@ -100,13 +77,15 @@ class GatewayService : Service() {
             }
             context.startService(intent)
         }
+
+        /** True when the gateway has a live child process. */
+        fun isRunning(): Boolean = InstanceRegistry.isRunning
+
+        /** The gateway's launch time, or 0 when it is not running. */
+        fun startedAt(): Long = InstanceRegistry.startedAt
     }
 
     private val binder = LocalBinder()
-    private var process: Process? = null
-    private var logFile: File? = null
-    private lateinit var config: GatewayConfig
-    private val dataDirStore by lazy { DataDirStore(this) }
 
     inner class LocalBinder : Binder() {
         fun service(): GatewayService = this@GatewayService
@@ -116,7 +95,6 @@ class GatewayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        config = GatewayConfig(this)
         GatewayNotification.ensureChannel(this)
     }
 
@@ -152,7 +130,6 @@ class GatewayService : Service() {
         return START_STICKY
     }
 
-
     /**
      * Stops the current child and starts a new one with the configuration as it
      * stands now.
@@ -168,34 +145,29 @@ class GatewayService : Service() {
         startGateway()
     }
 
+    /**
+     * Starts the gateway, if it is not already running.
+     *
+     * The working directory, `DATA_DIR`, `HOST` and `PORT` come from
+     * [GatewayLaunch], so the child's files and its listener are the ones the
+     * Settings screen shows.
+     */
     private fun startGateway() {
-        if (process?.isAlive == true) {
+        if (InstanceRegistry.isRunning) {
             updateNotification(getString(R.string.gateway_running))
             return
         }
 
-        val binary: File
-        try {
-            binary = GatewayBinary.resolve(this)
-        } catch (e: Exception) {
-            fail(getString(R.string.gateway_failed), e)
-            return
-        }
-
-        // The data directory comes from the store, not from filesDir directly:
-        // the operator may have picked a folder, and the gateway must be started
-        // against the one they are looking at. It falls back to the app-private
-        // default when nothing is saved, which is the location that survives an
-        // app update without a backup agent.
-        val dataDir = dataDirStore.effectiveDir(this)
-        val log = File(filesDir, "gateway.log")
-        logFile = log
+        val dataDir = GatewayLaunch.dataDir(this)
+        val log = GatewayLaunch.logFile(this)
+        val binary = GatewayBinary.resolve(this)
+        if (!dataDir.isDirectory) dataDir.mkdirs()
 
         // The CLI token is derived from two files the gateway itself writes, and
         // the only writer today is daemon.Stop — a path this app does not use.
-        // Without them, GatewayStop would derive an empty token and every stop
-        // would fall back to destroy(). Creating them here means the stop path
-        // is authenticated from the very first launch.
+        // Without them, the stop would derive an empty token and every stop
+        // would fall back to destroy(). Creating them on every launch means the
+        // stop path is authenticated from the very first start.
         ensureTokenFiles(dataDir)
 
         val builder = ProcessBuilder(
@@ -206,40 +178,17 @@ class GatewayService : Service() {
             .redirectErrorStream(true)
             .redirectOutput(ProcessBuilder.Redirect.appendTo(log))
 
-        // Environment. HTTP_PROXY/HTTPS_PROXY are deliberately left unset: a
-        // proxy set for the shell is not necessarily reachable from this app's
-        // network namespace, and a dead proxy turns every upstream call into a
-        // connection error that looks like a provider outage.
-        val env = builder.environment()
-        env["DATA_DIR"] = dataDir.absolutePath
-        env["HOST"] = config.host
-        env["PORT"] = config.portOrDefault().toString()
-        env["LOG_FILE"] = log.absolutePath
-        // The APK bundles cloudflared as `libcloudflared.so` beside the
-        // gateway binary in the same nativeLibraryDir. The gateway looks for
-        // it in NATIVE_LIB_DIR first, then in a scan of /data/app — but that
-        // scan is a fallback for a caller that does not know its own layout,
-        // and it costs a directory walk on every tunnel enable. Passing the
-        // directory the app already knows is both faster and exact: without
-        // it, a gateway whose scan failed would download its own copy from
-        // GitHub on a device whose Go resolver cannot reach a nameserver.
-        env["NATIVE_LIB_DIR"] = applicationInfo.nativeLibraryDir
-        // The gateway's Go runtime has no /etc/resolv.conf on Android, so
-        // without an explicit nameserver it dials [::1]:53 and every outbound
-        // call — provider request, catalog sync, tunnel enable — fails as a
-        // connection refusal. The framework knows the real servers; the
-        // gateway cannot ask. An empty value leaves the stdlib default in
-        // place rather than pointing it at something wrong.
-        activeDnsServers(this).takeIf { it.isNotEmpty() }?.let { env["DNS_SERVERS"] = it }
-        // The vault warning at boot is noise on a phone; the master key is
-        // either configured or the credentials are stored in the private DB.
-        env["ROUTER_MASTER_KEY"] = ""
+        builder.environment().apply {
+            putAll(GatewayLaunch.env(this@GatewayService))
+            // LOG_FILE is redundant with redirectOutput here, but the gateway
+            // reads it for the paths it opens itself.
+            put("LOG_FILE", log.absolutePath)
+        }
 
         try {
-            val started = builder.start()
-            process = started
-            processRef = started
-            // A child whose stdin is the inherited pipe would read EOF on the
+            val started = startProcess(binary, builder)
+            InstanceRegistry.put(started)
+            // A child whose stdin were the inherited pipe would read EOF on the
             // menu; closing it is what makes the bare invocation boot the
             // server. See the class doc.
             started.outputStream.close()
@@ -247,10 +196,10 @@ class GatewayService : Service() {
             Thread {
                 try {
                     val code = started.waitFor()
-                    isRunning.set(false)
-                    startedAt.set(0L)
+                    InstanceRegistry.remove()
                     updateNotification(getString(R.string.gateway_stopped))
                     AppLog.w("GatewayService", "gateway exited with code $code")
+                    stopSelf()
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
@@ -260,48 +209,72 @@ class GatewayService : Service() {
                 start()
             }
 
-            // The flag is what SettingsFragment reads to decide whether the
-            // gateway is up, and it used to be written on the stop paths only:
-            // a gateway that had started and was serving fine still reported
-            // "Stopped" until it exited, so Run looked broken and the Restart
-            // and Stop buttons stayed disabled.
-            isRunning.set(true)
-            startedAt.set(android.os.SystemClock.elapsedRealtime())
             updateNotification(getString(R.string.gateway_running))
-
         } catch (e: IOException) {
             fail(getString(R.string.gateway_failed), e)
         }
     }
 
+    /**
+     * Starts the gateway, falling back to the bundled binary when the writable
+     * one cannot be executed.
+     *
+     * The fallback exists because the failure is not detectable before the
+     * attempt: whether `exec()` of a file under `filesDir` is permitted is a
+     * property of the SELinux domain the whole app runs in, not of the file's
+     * mode, so `canExecute()` returns true on a binary that then fails with
+     * `EACCES` ("error=13"). Targeting API 28 keeps the permissive domain (see
+     * `build.gradle`), but a device that refuses anyway would otherwise leave an
+     * in-place gateway update as a permanently broken install: the updated copy
+     * is what [GatewayBinary.resolve] prefers, and nothing else would ever start.
+     *
+     * The stale copy is deleted rather than left in place, so the next resolve
+     * does not return it again, and so an operator who reads the log sees one
+     * warning instead of one per start.
+     */
+    private fun startProcess(binary: File, builder: ProcessBuilder): Process {
+        try {
+            return builder.start()
+        } catch (e: IOException) {
+            val bundled = runCatching { GatewayBinary.bundled(this) }.getOrNull() ?: throw e
+            if (binary.absolutePath == bundled.absolutePath) throw e
+            AppLog.w(
+                "GatewayService",
+                "updated gateway cannot be executed (${e.message}); falling back to the bundled one",
+            )
+            binary.delete()
+            // The recorded version described the file just deleted, so the
+            // update check must compare against the bundled version again.
+            GatewayBinaryUpdater(this).forgetInstalledVersion()
+            builder.command().let { command ->
+                command[0] = bundled.absolutePath
+            }
+            return builder.start()
+        }
+    }
+
+    /**
+     * Stops the gateway.
+     *
+     * The shutdown request runs off the main thread: a service's onDestroy and
+     * its action handler both run there, where Android throws
+     * NetworkOnMainThreadException instead of letting an HTTP call through.
+     * Caught and logged as a failed stop, that exception made every stop fall
+     * back to destroy() and cut a SQLite write mid-transaction.
+     */
     private fun stopGateway() {
-        val current = process
-        if (current == null || !current.isAlive) {
-            isRunning.set(false)
-            startedAt.set(0L)
+        val current = InstanceRegistry.process
+        if (current == null) {
             stopSelf()
             return
         }
 
-        // The shutdown request is an HTTP call, and a service's onDestroy and
-        // its action handler both run on the main thread, where Android throws
-        // NetworkOnMainThreadException instead of letting the call through.
-        // The exception was caught and logged as a failed stop, so every stop
-        // fell back to destroy() and cut a SQLite write mid-transaction —
-        // exactly what the portable path exists to avoid. Do the network work
-        // on a worker and wait here, so callers keep their synchronous
-        // ordering without a network call on the main thread.
-        // The same data-dir resolution the start path uses: a different
-        // directory would carry a token derived from a machine id the running
-        // process never had, and every stop would fail auth.
+        val port = GatewayConfig(this).portOrDefault()
+
         val acknowledged = try {
             CompletableFuture
                 .supplyAsync {
-                    GatewayStop.request(
-                        dataDirStore.effectiveDir(this),
-                        config.host,
-                        config.portOrDefault(),
-                    )
+                    GatewayStop.request(GatewayLaunch.dataDir(this), GatewayConfig(this).host, port)
                 }
                 .get(8, TimeUnit.SECONDS)
         } catch (e: Exception) {
@@ -310,7 +283,6 @@ class GatewayService : Service() {
         }
 
         try {
-            // Bounded wait. A stream stuck mid-drain must not hold the app open.
             if (!current.waitFor(10, TimeUnit.SECONDS)) {
                 current.destroy()
                 current.waitFor(2, TimeUnit.SECONDS)
@@ -321,15 +293,10 @@ class GatewayService : Service() {
         }
 
         if (!acknowledged) {
-            AppLog.w("GatewayService", "gateway did not acknowledge the stop request; process destroyed")
+            AppLog.w("GatewayService", "gateway did not acknowledge the stop; process destroyed")
         }
-        // The tunnel outlives its purpose the moment the gateway is gone: a
-        // published URL pointing at a closed port is worse than no URL.
 
-        isRunning.set(false)
-        startedAt.set(0L)
-        process = null
-        processRef = null
+        InstanceRegistry.remove()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -372,6 +339,7 @@ class GatewayService : Service() {
         return buf.joinToString("") { "%02x".format(it) }
     }
 
+    /** Replaces the single foreground notification's text. */
     private fun updateNotification(text: String) {
         val notification = GatewayNotification.build(
             this,
@@ -384,14 +352,17 @@ class GatewayService : Service() {
     }
 
     private fun fail(message: String, cause: Exception) {
-        isRunning.set(false)
-        startedAt.set(0L)
-        updateNotification(message)
+        InstanceRegistry.remove()
         AppLog.e("GatewayService", message, cause)
+        updateNotification(message)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
-        stopGateway()
+        // A foreground service dying while its gateway keeps running leaves a
+        // process nothing can reach, which is a leak that outlives the app.
+        if (InstanceRegistry.isRunning) stopGateway()
         super.onDestroy()
     }
 

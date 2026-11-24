@@ -2,6 +2,7 @@ package go.ninerouter.app
 import android.content.Intent
 import androidx.appcompat.view.ContextThemeWrapper
 import go.ninerouter.app.R
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric

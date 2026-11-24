@@ -38,6 +38,18 @@ object GatewayBinary {
             AppLog.i(TAG, "gateway library: ${staged.absolutePath} (updated copy, ${staged.length()} bytes)")
             return staged
         }
+        return bundled(context)
+    }
+
+    /**
+     * The copy the installer placed in `nativeLibraryDir`.
+     *
+     * Also the fallback [resolve] returns, and the one a start path retries with
+     * when the writable copy cannot be executed. That cannot be predicted from
+     * the file's mode: whether `exec()` is permitted is decided by SELinux for
+     * the whole directory, so the only way to find out is to try.
+     */
+    fun bundled(context: Context): File {
         val dir = context.applicationInfo.nativeLibraryDir
         val file = File(dir, LIB_NAME)
 
@@ -52,5 +64,32 @@ object GatewayBinary {
 
         AppLog.i(TAG, "gateway library: ${file.absolutePath} (${file.length()} bytes)")
         return file
+    }
+
+    /**
+     * The Android ABI this install can run, as the release assets are named.
+     *
+     * `arm64-v8a` → `arm64`, `x86_64` → `amd64`. Read from the first supported
+     * ABI the device reports rather than from `Build.SUPPORTED_ABIS[0]` alone,
+     * because a device lists the ABIs it can run in preference order and the
+     * APK's own primary ABI is the one the installer chose.
+     *
+     * Returns null for an ABI with no published gateway build: the assets are
+     * built by `make cross`, which has no 32-bit ARM target because the gateway
+     * needs cgo there. A caller must treat null as "this device cannot take a
+     * gateway update" rather than pick a neighbouring architecture.
+     */
+    fun assetArch(): String? {
+        // `Build.SUPPORTED_ABIS` is the ordered list of ABIs this device can
+        // run, best first. The first entry with a published gateway build is the
+        // one the APK's own library was extracted for, because the installer
+        // picks from the same list.
+        for (abi in android.os.Build.SUPPORTED_ABIS.orEmpty()) {
+            when (abi.lowercase()) {
+                "arm64-v8a", "arm64" -> return "arm64"
+                "x86_64", "amd64" -> return "amd64"
+            }
+        }
+        return null
     }
 }

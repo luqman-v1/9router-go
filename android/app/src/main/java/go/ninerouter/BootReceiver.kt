@@ -32,9 +32,12 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        val config = GatewayConfig(context)
-        if (!config.startOnBoot) return
-        AppLog.i("BootReceiver", "starting the gateway after device boot")
+
+        // One gateway, one switch. The default is false because a boot-time
+        // start is a foreground service appearing on someone who did not ask
+        // for it; the Settings row says so and turns it on deliberately.
+        if (!GatewayConfig(context).startOnBoot) return
+        AppLog.i("BootReceiver", "boot: starting the gateway")
         GatewayService.start(context)
     }
 }

@@ -74,43 +74,118 @@ class GatewayBinaryUpdater(private val context: Context) {
 
     private val client = OkHttpClient()
 
+    private val updateConfig = UpdateConfig(context)
+
+    /** ABI of the binary this install can run, or null when there is none. */
+    private val arch: String? = GatewayBinary.assetArch()
+
     /**
-     * The newest Android gateway binary for this channel, if there is one.
+     * The newest gateway binary for this channel and ABI, if there is one.
      *
-     * [currentVersion] is compared against the release tag rather than against
-     * the bundled binary, because the bundled binary and the running one can
-     * differ: an operator who applied an in-place update is running something
-     * newer than the APK they installed. Comparing against the tag is the only
-     * comparison that means "is there something newer than what I have".
+     * ## Why this does not need a release with an APK
+     *
+     * The point of this path is to ship a new gateway between APK releases, so
+     * it must not depend on the APK feed at all:
+     *
+     * - candidates are filtered by the operator's channel only, and a release
+     *   that ships no APK is a perfectly good candidate as long as it carries
+     *   `9router-go-android-<abi>`;
+     * - ordering is by version ([InAppUpdater.compare]), newest first, so an
+     *   experimental `.13` on one base is newer than `.9`;
+     * - the version compared against is the one actually installed
+     *   ([installedVersion]), not the one baked into the APK — otherwise an
+     *   operator who already updated would be offered the same build forever.
+     *
+     * ## When no release carries this ABI's binary
+     *
+     * That is a gap in the release pipeline, not a property of this device, so
+     * it is reported as [Check.Unsupported] naming the newest tag on the
+     * channel. The pipeline uploads the asset from `make cross` (see
+     * `.github/workflows/release.yml`); before that upload existed no release
+     * had ever carried it, which is why this check always reported "no Android
+     * gateway binary" — the file was built locally for the APK and never
+     * published.
      */
     suspend fun check(currentVersion: String): Check = withContext(Dispatchers.IO) {
-        try {
-            val releases = InAppUpdater(context).fetchReleases()
-            val channel = channelOf(currentVersion)
-            val matching = releases.filter { channelOf(it.tagName) == channel }
-            if (matching.isEmpty()) {
-                return@withContext Check.Failed("no releases on the $channel channel")
-            }
-            val newest = matching.first()
-            val asset = newest.androidGatewayAsset
-                ?: return@withContext Check.Unsupported(channel, newest.tagName)
-            if (!InAppUpdater.isNewer(newest.tagName, currentVersion)) {
-                return@withContext Check.UpToDate
-            }
-            // The digest is a separate download from the feed, fetched only
-            // when an update is actually on offer: it is one request per check
-            // that would otherwise be spent on every device that is already up
-            // to date.
-            val checksums = fetchChecksums(newest.tagName)
-            Check.Available(
-                version = newest.tagName,
-                downloadUrl = asset.url,
-                sha256 = checksums?.sha256For(asset.name),
-                sizeBytes = asset.size,
+        val installed = installedVersion(currentVersion)
+        val channel = updateConfig.channel
+        val abi = arch
+            ?: return@withContext Check.Unsupported(
+                channel,
+                "no gateway build is published for this device's ABI",
             )
+        try {
+            checkReleaseFeed(installed, channel, abi)
         } catch (e: Exception) {
             Check.Failed(e.message ?: e::class.java.simpleName)
         }
+    }
+
+    /**
+     * The newest release on [channel] that ships this ABI's binary.
+     *
+     * The candidate filter deliberately does **not** require an APK: the whole
+     * point of this path is to take a gateway build that shipped without one.
+     * Ordering is by [InAppUpdater.compare], and the first release that actually
+     * has the asset wins — an older release with a binary beats a newer one
+     * without, because the newer one cannot be installed.
+     */
+    private fun checkReleaseFeed(installed: String, channel: String, abi: String): Check {
+        val candidates = orderedOnChannel(InAppUpdater(context).fetchReleases(), channel)
+        if (candidates.isEmpty()) return Check.Failed("no releases on the $channel channel")
+
+        val chosen = selectGatewayRelease(candidates, abi)
+            ?: return Check.Unsupported(channel, candidates.first().tagName)
+        val (newest, asset) = chosen
+        if (!InAppUpdater.isNewer(newest.tagName, installed)) return Check.UpToDate
+
+        // The digest is a separate download from the feed, fetched only when an
+        // update is actually on offer. A release without SHA256SUMS.txt yields
+        // null here, and `apply` refuses to install it.
+        val checksums = fetchChecksums(newest.tagName)
+        return Check.Available(
+            version = newest.tagName,
+            downloadUrl = asset.url,
+            sha256 = checksums?.sha256For(asset.name),
+            sizeBytes = asset.size,
+        )
+    }
+
+    /**
+     * The gateway version installed right now.
+     *
+     * The APK's build-time version is the starting point, because that is what
+     * the bundled library is. An in-place update replaces the library, so the
+     * answer changes without the APK being reinstalled — and the replacement
+     * records itself at apply time, which is what keeps an already-updated
+     * device from being offered the same build on every check.
+     *
+     * The recorded value is used only while the file it describes still exists;
+     * deleting the updated copy (the fallback in the service does exactly that,
+     * and calls [forgetInstalledVersion]) restores the bundled version.
+     */
+    fun installedVersion(bundledVersion: String): String {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val recorded = prefs.getString(KEY_INSTALLED_VERSION, null)
+        if (recorded.isNullOrBlank()) return bundledVersion
+        val file = binaryFile()
+        if (!file.isFile) return bundledVersion
+        return recorded
+    }
+
+    private fun recordInstalledVersion(version: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_INSTALLED_VERSION, version)
+            .apply()
+    }
+
+    /** Records that the updated binary is gone, so the bundled version is current again. */
+    fun forgetInstalledVersion() {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_INSTALLED_VERSION)
+            .apply()
     }
 
     /**
@@ -151,6 +226,7 @@ class GatewayBinaryUpdater(private val context: Context) {
                 error("could not install the new binary")
             }
             previous.delete()
+            recordInstalledVersion(update.version)
             target
         }
     }
@@ -203,18 +279,6 @@ class GatewayBinaryUpdater(private val context: Context) {
     }
 
     /**
-     * The release channel a version belongs to.
-     *
-     * Read off the `-exp` suffix rather than from a setting, because the
-     * suffix is what the release feed itself is filtered on and what
-     * `BuildConfig.GATEWAY_VERSION` carries: a version without it is stable,
-     * and treating it as anything else would offer an experimental binary to a
-     * device running a stable one.
-     */
-    private fun channelOf(version: String): String =
-        if (version.contains("-exp", ignoreCase = true)) "experimental" else "stable"
-
-    /**
      * Downloads a release's `SHA256SUMS.txt`.
      *
      * Returns null when the release publishes none, which the caller turns into
@@ -233,5 +297,58 @@ class GatewayBinaryUpdater(private val context: Context) {
 
     companion object {
         private const val DEFAULT_BUFFER_SIZE = 64 * 1024
+
+        /** Where the installed-and-updated gateway version is recorded. */
+        private const val PREFS = "gateway_binary"
+        private const val KEY_INSTALLED_VERSION = "installed_version"
+
+        /**
+         * The releases on [channel], newest first.
+         *
+         * Split out from [check] so the ordering is testable without a network:
+         * the feed's own order is by publish time, which is not version order
+         * once an experimental rebuild of an older base is published late.
+         */
+        internal fun orderedOnChannel(releases: List<Release>, channel: String): List<Release> =
+            releases
+                .filter { channelOf(it.tagName) == channel }
+                .sortedWith { a, b -> InAppUpdater.compare(b.tagName, a.tagName) }
+
+        /**
+         * The newest release on this channel that can actually be installed on
+         * [abi], with the asset to install.
+         *
+         * No APK is required. That is the whole point of the in-place path: a
+         * release carrying only `9router-go-android-<abi>` is a complete update
+         * for the gateway, and requiring an APK beside it would make every
+         * binary-only release invisible — which is exactly the bug this
+         * replaced.
+         *
+         * The scan is for the *newest* usable release rather than the newest
+         * release overall: a newer tag that forgot to attach the binary must not
+         * hide an older tag that has one.
+         */
+        internal fun selectGatewayRelease(
+            orderedNewestFirst: List<Release>,
+            abi: String,
+        ): Pair<Release, Release.Asset>? {
+            for (release in orderedNewestFirst) {
+                val asset = release.gatewayBinaryAsset(abi) ?: continue
+                return release to asset
+            }
+            return null
+        }
+
+        /**
+         * The release channel a version belongs to.
+         *
+         * Read off the `-exp` suffix rather than from a setting, because the
+         * suffix is what the release feed itself is filtered on and what
+         * `BuildConfig.GATEWAY_VERSION` carries: a version without it is stable,
+         * and treating it as anything else would offer an experimental binary to
+         * a device running a stable one.
+         */
+        internal fun channelOf(version: String): String =
+            if (version.contains("-exp", ignoreCase = true)) "experimental" else "stable"
     }
 }
