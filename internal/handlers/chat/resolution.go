@@ -101,6 +101,49 @@ func (h *ChatHandler) ResolveModel(modelStr string) (*ModelInfo, error) {
 	return h.resolveModel(modelStr)
 }
 
+// resolveModelWithPrefs is resolveModel plus the request-level provider
+// preferences (the OpenRouter-style "provider" object): a combo's member
+// list is filtered and reordered by the caller's steer, and a single-model
+// request is rejected when its one provider is excluded. The zero-value
+// preferences are a no-op wrapper, so the dispatch paths that carry none
+// behave exactly as resolveModel does.
+func (h *ChatHandler) resolveModelWithPrefs(modelStr string, prefs providerPreferences) (*ModelInfo, error) {
+	info, err := h.resolveModel(modelStr)
+	if err != nil || info == nil || !prefs.active() {
+		return info, err
+	}
+	prefixToNode, nerr := h.nodePrefixToIDMap()
+	if nerr != nil {
+		return nil, fmt.Errorf("provider preferences cannot be enforced: %w", nerr)
+	}
+	if len(info.ComboModels) > 0 {
+		kept, ferr := prefs.filterCandidates(info.ComboModels, prefixToNode)
+		if ferr != nil {
+			return nil, ferr
+		}
+		// The combo's primary fields describe what a client sees first —
+		// the context-window lookup and the usage row read Provider/Model —
+		// so they must describe the first surviving member as resolution
+		// resolves it, not as the entry string spells it: a surviving
+		// "bn/model" member carries the node's id and a connection, and a
+		// textual split would hand the Messages/Responses setup the prefix
+		// instead. Resolve it; fall back to the split only when the entry
+		// no longer resolves (no active connection behind the node).
+		if first := h.resolveModelEntry(kept[0]); first != nil {
+			info.Provider, info.Model, info.ConnectionID = first.Provider, first.Model, first.ConnectionID
+		} else {
+			info.Provider, info.Model = splitProviderModel(kept[0])
+			info.ConnectionID = ""
+		}
+		info.ComboModels = kept
+		return info, nil
+	}
+	if serr := prefs.allowsSingle(info.Provider, prefixToNode); serr != nil {
+		return nil, serr
+	}
+	return info, nil
+}
+
 // resolveProviderAlias resolves a provider alias to its canonical ID.
 func resolveProviderAlias(alias string) string {
 	if canonical, ok := providers.ProviderAliasMap[alias]; ok {
