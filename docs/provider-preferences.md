@@ -45,6 +45,9 @@ messages and responses lanes:
 - The steer applies to the capacity-adapter pool too: a pool model injected
   because no member could serve the request's modality still faces the
   same filter, so an excluded provider cannot be reached through it.
+- The steer applies to fallback combos too: a fallback combo's members are
+  filtered the same way before its recursion, so an excluded provider
+  cannot be reached after the primary combo fails.
 - On a combo, the request's `order` is reapplied after the operator's own
   routing strategy has ranked the members — the client's steer is the
   highest-priority ordering rule.

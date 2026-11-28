@@ -368,4 +368,23 @@ func TestProviderPreferencesReorder(t *testing.T) {
 			t.Errorf("reorder() = %v, want the single candidate unchanged", got)
 		}
 	})
+	// A prefix that is also a registry alias is not the registry provider:
+	// ranking must not fold it, or the custom node would be ranked as the
+	// provider it merely shares a spelling with.
+	t.Run("a node prefix is not alias-folded into the registry provider's rank", func(t *testing.T) {
+		aliasNodes := map[string]string{"oa": "oa-node"}
+		got := providerPreferences{Order: []string{"openai", "deepseek"}}.reorder(
+			[]string{"oa/some-model", "deepseek/deepseek-chat"}, aliasNodes)
+		if strings.Join(got, ",") != "deepseek/deepseek-chat,oa/some-model" {
+			t.Errorf("reorder() = %v, want deepseek ranked first and the oa node unranked", got)
+		}
+	})
+	t.Run("the literal prefix spelling still ranks the node", func(t *testing.T) {
+		aliasNodes := map[string]string{"oa": "oa-node"}
+		got := providerPreferences{Order: []string{"oa", "deepseek"}}.reorder(
+			[]string{"deepseek/deepseek-chat", "oa/some-model"}, aliasNodes)
+		if strings.Join(got, ",") != "oa/some-model,deepseek/deepseek-chat" {
+			t.Errorf("reorder() = %v, want the oa node ranked first", got)
+		}
+	})
 }

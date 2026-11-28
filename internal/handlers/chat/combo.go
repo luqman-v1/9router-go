@@ -1600,6 +1600,25 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				if err != nil || len(flattened) == 0 {
 					continue
 				}
+				// The fallback combo's members are fresh entries that never
+				// passed the request's steer, so they face the same filter
+				// here — an excluded provider must not become reachable
+				// through a fallback combo after the primary one failed. A
+				// survivor-empty set skips this fallback rather than
+				// dispatching to an excluded provider.
+				if prefs := providerPreferencesFromContext(ctx); prefs.active() {
+					prefixToNode, nerr := h.nodePrefixToIDMap()
+					if nerr != nil {
+						log.Warn("combo", "fallback combo skipped, provider preferences cannot be enforced", "combo", fbComboName, "error", nerr)
+						continue
+					}
+					kept, ferr := prefs.filterCandidates(flattened, prefixToNode)
+					if ferr != nil {
+						log.Info("combo", "fallback combo excluded by provider preferences", "combo", fbComboName, "reason", ferr)
+						continue
+					}
+					flattened = kept
+				}
 				strat, sticky, _ := h.resolveComboRouting(combo.Name, combo.Strategy)
 
 				nextVisited := make(map[string]bool, len(visited)+1)
@@ -2153,6 +2172,25 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				flattened, err := h.flattenComboModels(fbModels)
 				if err != nil || len(flattened) == 0 {
 					continue
+				}
+				// The fallback combo's members are fresh entries that never
+				// passed the request's steer, so they face the same filter
+				// here — an excluded provider must not become reachable
+				// through a fallback combo after the primary one failed. A
+				// survivor-empty set skips this fallback rather than
+				// dispatching to an excluded provider.
+				if prefs := providerPreferencesFromContext(ctx); prefs.active() {
+					prefixToNode, nerr := h.nodePrefixToIDMap()
+					if nerr != nil {
+						log.Warn("combo", "fallback combo skipped, provider preferences cannot be enforced", "combo", fbComboName, "error", nerr)
+						continue
+					}
+					kept, ferr := prefs.filterCandidates(flattened, prefixToNode)
+					if ferr != nil {
+						log.Info("combo", "fallback combo excluded by provider preferences", "combo", fbComboName, "reason", ferr)
+						continue
+					}
+					flattened = kept
 				}
 				strat, sticky, _ := h.resolveComboRouting(combo.Name, combo.Strategy)
 

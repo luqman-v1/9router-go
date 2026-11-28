@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	json "encoding/json/v2"
+
+	"9router/proxy/internal/db"
 )
 
 // imageBody is a chat request whose current turn carries an image, which is
@@ -167,4 +169,51 @@ func TestProviderPreferencesOnTheResponsesLane(t *testing.T) {
 func withPrefs(body map[string]any, prefs map[string]any) map[string]any {
 	body["provider"] = prefs
 	return body
+}
+
+// TestProviderPreferencesCoverFallbackCombos pins the last escape hatch: a
+// configured fallback combo runs after the primary exhausts, and its
+// freshly flattened members never passed the request's steer. An excluded
+// provider must not become reachable through that recursion.
+func TestProviderPreferencesCoverFallbackCombos(t *testing.T) {
+	env := newEnv(t)
+
+	primary := env.NewUpstream(t, JSONResponder(http.StatusServiceUnavailable,
+		`{"error":{"message":"primary down","type":"server_error"}}`))
+	fallback := env.NewUpstream(t, chatCompletionResponder())
+
+	env.AddConnection(t, "conn-deepseek", "deepseek", "Primary Account", primary, "sk-deepseek")
+	env.AddConnection(t, "conn-openai", "openai", "Fallback Account", fallback, "sk-openai")
+	env.AddCombo(t, "combo-p", "primary-combo", []string{"deepseek/deepseek-chat"})
+	env.AddCombo(t, "combo-f", "fallback-combo", []string{"openai/gpt-4o"})
+	if err := env.Repo.SetComboStrategy("primary-combo", db.ComboStrategy{
+		Strategy:       "fallback",
+		FallbackCombos: []string{"fallback-combo"},
+	}); err != nil {
+		t.Fatalf("set combo strategy: %v", err)
+	}
+
+	// Control: unsteered, the primary fails and the fallback serves.
+	res := env.Post(t, "/v1/chat/completions", ChatBody("primary-combo", false))
+	if res.Status != http.StatusOK {
+		t.Fatalf("unsteered request = %d, want 200 from the fallback combo (body: %s)", res.Status, truncate(res.Body))
+	}
+	if got := fallback.Count(); got != 1 {
+		t.Fatalf("fallback upstream received %d requests, want 1", got)
+	}
+
+	// Steered: the fallback's only provider is excluded, so the fallback
+	// combo is skipped and the request ends in the primary's failure —
+	// never served by the excluded provider. The terminal status is the
+	// combo's failure mapping (the primary's 503 can surface as 429 once
+	// the loop marks its provider unavailable); the invariant is that it
+	// is a failure, not the excluded provider's answer.
+	res = env.Post(t, "/v1/chat/completions", providerPrefsBody("primary-combo",
+		map[string]any{"ignore": []string{"openai"}}))
+	if res.Status == http.StatusOK {
+		t.Fatalf("steered request was served (200) — the fallback combo bypassed the steer (body: %s)", truncate(res.Body))
+	}
+	if got := fallback.Count(); got != 1 {
+		t.Errorf("excluded fallback upstream received %d requests total, want 1 — the fallback combo bypassed the steer", got)
+	}
 }

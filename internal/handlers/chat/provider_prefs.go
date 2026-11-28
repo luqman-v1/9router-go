@@ -116,7 +116,7 @@ func takeProviderPreferences(body []byte) (providerPreferences, []byte) {
 	// are a hint, and a typo in one must not take a working request down.
 	prefs := providerPreferences{}
 	_ = json.Unmarshal(raw, &prefs)
-	return prefs, stripProviderPreferencesField(body)
+	return prefs, spliceWithoutProvider(body)
 }
 
 // parseProviderPreferences reads the provider object off a request body.
@@ -132,22 +132,21 @@ func parseProviderPreferences(body []byte) providerPreferences {
 // provider, where a strict OpenAI-compatible endpoint would reject an
 // unknown top-level field. Returns the original slice untouched when there
 // is nothing to remove.
-//
-// The removal is a token-level splice, not a map round-trip: a body decoded
-// into map[string]any turns every number into float64 (9007199254740993
-// comes back as 9007199254740992), and a re-marshal is free to reorder
-// keys, so byte-stable prefix caching fails on exactly the bodies this
-// feature touches. Streaming copy keeps every other token verbatim, and
-// dropping one member never touches its neighbours.
 func stripProviderPreferencesField(body []byte) []byte {
-	presence, err := providerMemberValue(body)
-	if err != nil || len(presence) == 0 {
+	raw, err := providerMemberValue(body)
+	if err != nil || len(raw) == 0 {
 		// No top-level provider member: the body is returned untouched, so
 		// a steer-less request is byte-identical before and after this call
 		// — the exact-prompt cache keys on that identity.
 		return body
 	}
+	return spliceWithoutProvider(body)
+}
 
+// spliceWithoutProvider removes the top-level provider member from a body
+// already known to carry one. Presence was established by the caller's scan,
+// so this is the only pass over the body on a steered request.
+func spliceWithoutProvider(body []byte) []byte {
 	dec := jsontext.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '{' {
@@ -202,6 +201,13 @@ func stripProviderPreferencesField(body []byte) []byte {
 // unescaped, which is what lets an escaped key spelling ("prov\u0069der")
 // be recognised as the member.
 func providerMemberValue(body []byte) (jsontext.Value, error) {
+	// Fast path: a body with neither the literal key nor an escape sequence
+	// cannot name the member. Every escaped spelling of "provider" contains
+	// a \u escape ("prov\u0069der"), so this gate never has a false negative,
+	// and the common steer-less body returns without a token walk.
+	if !bytes.Contains(body, []byte(`"`+providerPreferencesKey+`"`)) && !bytes.Contains(body, []byte(`\u`)) {
+		return nil, nil
+	}
 	dec := jsontext.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '{' {
@@ -426,8 +432,12 @@ func orderCandidates(entries, order []string, prefixToNode map[string]string) []
 		if i := lo.IndexOf(order, entryProviderID(entry, prefixToNode)); i >= 0 {
 			return i
 		}
+		// The prefix spelling is matched literally, never alias-folded: a
+		// prefix that is a registered custom node is not the registry
+		// provider that shares its spelling, so folding it here would rank
+		// the custom node as that provider.
 		prefix, _ := splitProviderModel(entry)
-		if i := lo.IndexOf(order, normalizeProviderToken(prefix)); i >= 0 {
+		if i := lo.IndexOf(order, strings.ToLower(strings.TrimSpace(prefix))); i >= 0 {
 			return i
 		}
 		return len(order)

@@ -111,6 +111,33 @@ and `govulncheck` reports nothing.
   documented environmental failures (identical on a pristine `origin/main`
   worktree: host-DNS resolver, live daemon on port 20130, and a stale
   `web/dist`). All six `CROSS_TARGETS` build with `CGO_ENABLED=0`;
-  `govulncheck` reports nothing. The adapter-byppass and Responses-lane
+  `govulncheck` reports nothing. The adapter-bypass and Responses-lane
   cases were each proven failing on the pre-fix behaviour by reverting the
   fix in place; the order case is unit-covered through `prefs.reorder`.
+
+## Third review round (Copilot + owner re-review, all fixed)
+
+- **Fallback combos face the steer.** A configured fallback combo runs
+  after the primary exhausts, and its freshly flattened members never
+  passed the request's preferences — an `ignore`d provider was reachable
+  through that recursion. Both fallback sites (chat and messages loops)
+  now filter the flattened members with the same `filterCandidates` and
+  skip the fallback on an empty survivor set (or on a prefix-map lookup
+  error, which fails closed). Pinned by
+  `TestProviderPreferencesCoverFallbackCombos` through the production
+  router; proven failing-on-prefix by removing the filter.
+- **The order rank no longer alias-folds a node prefix.** `orderCandidates`
+  ranked `oa/...` as OpenAI when a node was registered under the prefix
+  `oa`. The prefix spelling in the rank fallback is now literal, matching
+  the filter; pinned by two unit cases (not folded / still ranks when
+  spelled literally).
+- **The absent case no longer walks the body.** `providerMemberValue` gates
+  on the literal key OR any `\u` escape — an escaped spelling always
+  contains one, so the gate has no false negative — and a steered request
+  now scans once (presence) and splices once (`spliceWithoutProvider`),
+  instead of scanning twice and splicing a third time.
+- Already fixed at the previous head and re-confirmed here: the
+  capacity-adapter gate at all six augmentation sites, the token-level
+  parse, the node-prefix error fail-closed, the resolved primary member,
+  the combo-loop order reapplication, and the Responses-lane routing and
+  strip test.
