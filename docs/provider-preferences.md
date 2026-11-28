@@ -42,15 +42,24 @@ messages and responses lanes:
   of the same steer still hits.
 - An absent object costs nothing: the field is only parsed when the body
   actually carries one.
+- The steer applies to the capacity-adapter pool too: a pool model injected
+  because no member could serve the request's modality still faces the
+  same filter, so an excluded provider cannot be reached through it.
+- On a combo, the request's `order` is reapplied after the operator's own
+  routing strategy has ranked the members — the client's steer is the
+  highest-priority ordering rule.
 
 ## What `only` / `ignore` / `order` match
 
 Provider ids as the gateway spells them: `deepseek`, `groq`, `openai`,
-`anthropic`, and the alias spellings (`oa` → `openai`) — a match is against
-the canonical id either way. A combo member on a custom provider node
-(`myprefix/model`) matches by that node's id and by its prefix; a
-single-model request on a node matches the same way, even though it
-resolves to the node's id before the check runs.
+`anthropic`, and the alias spellings (`oa` → `openai`) — a steer token
+matches both its literal spelling and its alias. A combo member on a custom
+provider node (`myprefix/model`) matches by that node's id and by its
+prefix; a single-model request on a node matches the same way, even though
+it resolves to the node's id before the check runs. A prefix that is also a
+registry alias (`oa` with an OpenAI node behind it) is matched literally:
+the node is not the registry provider, and a steer naming `openai` does not
+exclude it.
 
 ## Not in v1
 

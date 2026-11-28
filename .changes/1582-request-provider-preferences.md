@@ -70,3 +70,47 @@ and `govulncheck` reports nothing.
   armed, excluded upstream must receive nothing, and an identical repeat
   still hits) and the node-prefix single-model exclusion. Each fix was also
   proven failing-on-prefix by reverting it in place and re-running the case.
+
+## Second review round (Copilot — 8 findings, all fixed)
+
+- **Capacity adapters now face the steer.** The adapter pool prepends a
+  capable model from another provider when no combo member can serve the
+  request's modality; that injection was an escape hatch around the filter.
+  Every augmentation site on all three lanes now runs the same
+  `enforcePrefs` gate, and an empty survivor set is a 400 before dispatch.
+- **A node-prefix lookup error fails closed.** `nodePrefixToIDMap` returned
+  an empty map on a query error, which silently dropped the node namespace
+  from matching. The error now propagates and the steered request is
+  rejected rather than possibly routed to an excluded node.
+- **The parse is token-level, not a byte precheck.** A key written with
+  escapes (`"prov\u0069der"`) defeated `bytes.Contains`, so the steer was
+  neither applied nor stripped and the field leaked upstream. One scan
+  (`providerMemberValue`) finds the member by its unescaped name; the strip
+  splices only when it is present, so a steer-less body stays byte-identical.
+- **Custom prefixes are no longer alias-folded in matching.** A node
+  registered under `oa` is not OpenAI, and folding the prefix through the
+  alias table excluded it as if it were. The prefix spelling is now matched
+  literally, while a steer token matches both its literal and alias
+  spellings — a token that is both can never exclude less than either
+  reading.
+- **The surviving combo member is resolved, not split.** `splitProviderModel`
+  handed the Messages/Responses setup the prefix (`bn`) instead of the node
+  id and connection, so the primary could be translated with the wrong
+  provider format and limits. `kept[0]` now goes through `resolveModelEntry`.
+- **The request order outranks the strategy.** The combo fallback loop runs
+  the operator's strategy (smart, tokenmaxxing, cascade, rotation) after
+  resolution, and any of them can reorder again. The client's order is
+  reapplied after the strategy, before the capability and bench passes, so
+  its first choice is tried first.
+- **The Responses lane is covered.** A new integration case steers
+  `/v1/responses` with the provider object, asserts routing, and asserts
+  the forwarded body carries no `provider` field; a second case pins the
+  400 on an excluded single provider.
+- Verification: `go test ./internal/handlers/chat/` (unit), the full
+  integration suite, and `go test ./...` pass locally except this host's
+  documented environmental failures (identical on a pristine `origin/main`
+  worktree: host-DNS resolver, live daemon on port 20130, and a stale
+  `web/dist`). All six `CROSS_TARGETS` build with `CGO_ENABLED=0`;
+  `govulncheck` reports nothing. The adapter-byppass and Responses-lane
+  cases were each proven failing on the pre-fix behaviour by reverting the
+  fix in place; the order case is unit-covered through `prefs.reorder`.

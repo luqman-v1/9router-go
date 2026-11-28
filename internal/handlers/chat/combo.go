@@ -1143,6 +1143,15 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		}
 		// A model that recently timed out sits out its grace period.
 		models = h.withoutBenchedModels(comboName, models, timeoutGrace)
+		// A request-level provider.order outranks every ranking above: the
+		// strategies reorder by their own logic (smart evaluation, cascade
+		// price, rotation), so the client's steer is reapplied last. Its
+		// first choice is tried first; everything else keeps the strategy's
+		// relative order behind it.
+		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
+			prefixToNode, _ := h.nodePrefixToIDMap()
+			models = prefs.reorder(models, prefixToNode)
+		}
 	}
 
 	// If every model fails, retry the whole pass once after a bounded
@@ -1728,6 +1737,15 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 		}
 		// A model that recently timed out sits out its grace period.
 		models = h.withoutBenchedModels(comboName, models, timeoutGrace)
+		// A request-level provider.order outranks every ranking above: the
+		// strategies reorder by their own logic (smart evaluation, cascade
+		// price, rotation), so the client's steer is reapplied last. Its
+		// first choice is tried first; everything else keeps the strategy's
+		// relative order behind it.
+		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
+			prefixToNode, _ := h.nodePrefixToIDMap()
+			models = prefs.reorder(models, prefixToNode)
+		}
 	}
 
 	// If every model fails, retry the whole pass once after a bounded

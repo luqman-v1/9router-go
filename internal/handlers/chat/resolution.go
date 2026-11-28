@@ -112,22 +112,33 @@ func (h *ChatHandler) resolveModelWithPrefs(modelStr string, prefs providerPrefe
 	if err != nil || info == nil || !prefs.active() {
 		return info, err
 	}
+	prefixToNode, nerr := h.nodePrefixToIDMap()
+	if nerr != nil {
+		return nil, fmt.Errorf("provider preferences cannot be enforced: %w", nerr)
+	}
 	if len(info.ComboModels) > 0 {
-		kept, ferr := prefs.filterCandidates(info.ComboModels, h.nodePrefixToIDMap())
+		kept, ferr := prefs.filterCandidates(info.ComboModels, prefixToNode)
 		if ferr != nil {
 			return nil, ferr
 		}
 		// The combo's primary fields describe what a client sees first —
 		// the context-window lookup and the usage row read Provider/Model —
-		// so they must follow the first surviving member, not the one the
-		// preferences removed. The connection is picked per attempt from
-		// the member list, so the stale id is cleared rather than reused.
-		info.Provider, info.Model = splitProviderModel(kept[0])
-		info.ConnectionID = ""
+		// so they must describe the first surviving member as resolution
+		// resolves it, not as the entry string spells it: a surviving
+		// "bn/model" member carries the node's id and a connection, and a
+		// textual split would hand the Messages/Responses setup the prefix
+		// instead. Resolve it; fall back to the split only when the entry
+		// no longer resolves (no active connection behind the node).
+		if first := h.resolveModelEntry(kept[0]); first != nil {
+			info.Provider, info.Model, info.ConnectionID = first.Provider, first.Model, first.ConnectionID
+		} else {
+			info.Provider, info.Model = splitProviderModel(kept[0])
+			info.ConnectionID = ""
+		}
 		info.ComboModels = kept
 		return info, nil
 	}
-	if serr := prefs.allowsSingle(info.Provider, h.nodePrefixToIDMap()); serr != nil {
+	if serr := prefs.allowsSingle(info.Provider, prefixToNode); serr != nil {
 		return nil, serr
 	}
 	return info, nil

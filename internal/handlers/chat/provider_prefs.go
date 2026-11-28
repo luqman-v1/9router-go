@@ -2,7 +2,9 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -10,6 +12,8 @@ import (
 	json "encoding/json/v2"
 
 	"github.com/samber/lo"
+
+	"9router/proxy/internal/handlerutil"
 )
 
 // providerPreferences is the request-level provider routing object, the
@@ -42,10 +46,21 @@ const providerPreferencesKey = "provider"
 // into the prefix → node id shape the preferences filter matches on. One
 // query per request that carries preferences; a caller without custom
 // nodes gets nil and the static alias path answers every lookup.
-func (h *ChatHandler) nodePrefixToIDMap() map[string]string {
-	byID := h.providerNodePrefixMap()
+//
+// A lookup error is returned, not swallowed: an empty map would silently
+// drop the node namespace from matching, and a preference that excludes a
+// node by its client-facing prefix would then fail open — the exact
+// opposite of what the steer promised. Callers fail closed on it.
+func (h *ChatHandler) nodePrefixToIDMap() (map[string]string, error) {
+	if h.Repo == nil {
+		return nil, nil
+	}
+	byID, err := h.Repo.GetProviderNodePrefixMap()
+	if err != nil {
+		return nil, fmt.Errorf("read provider node prefixes: %w", err)
+	}
 	if len(byID) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make(map[string]string, len(byID))
 	for id, prefix := range byID {
@@ -54,26 +69,62 @@ func (h *ChatHandler) nodePrefixToIDMap() map[string]string {
 			out[prefix] = strings.ToLower(strings.TrimSpace(id))
 		}
 	}
-	return out
+	return out, nil
+}
+
+// enforcePrefs filters a candidate list — a combo's members, or a
+// capacity-adapter-augmented list — against the request's preferences and
+// writes the 400 when nothing survives. It returns the filtered list and
+// whether the handler must return.
+//
+// The adapter path matters: the capacity pool can prepend a capable model
+// from another provider, and an injected entry that the client excluded
+// would otherwise reach the fallback loop untouched.
+func (h *ChatHandler) enforcePrefs(w http.ResponseWriter, prefs providerPreferences, candidates []string) ([]string, bool) {
+	if !prefs.active() || len(candidates) == 0 {
+		return candidates, false
+	}
+	prefixToNode, err := h.nodePrefixToIDMap()
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest,
+			"provider preferences cannot be enforced: "+err.Error())
+		return nil, true
+	}
+	kept, ferr := prefs.filterCandidates(candidates, prefixToNode)
+	if ferr != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, ferr.Error())
+		return nil, true
+	}
+	return kept, false
+}
+
+// takeProviderPreferences reads the provider object off a request body and
+// returns the body with that member removed, in one pass.
+//
+// The scan is token-level rather than a literal-byte precheck: a JSON key
+// may be written with escapes ("prov\u0069der") and still be the provider
+// member, and a byte precheck silently skips both the steer and the strip
+// for those bodies. jsontext name tokens compare unescaped, so the escaped
+// spelling is found. A body without the member is returned untouched — the
+// scan allocates nothing beyond the tokens it reads.
+func takeProviderPreferences(body []byte) (providerPreferences, []byte) {
+	raw, err := providerMemberValue(body)
+	if err != nil || len(raw) == 0 {
+		return providerPreferences{}, body
+	}
+	// A malformed object decodes to the inert default: routing preferences
+	// are a hint, and a typo in one must not take a working request down.
+	prefs := providerPreferences{}
+	_ = json.Unmarshal(raw, &prefs)
+	return prefs, stripProviderPreferencesField(body)
 }
 
 // parseProviderPreferences reads the provider object off a request body.
-// The bytes pre-check comes first: a body that never mentions the field is
-// not re-parsed, which keeps the common path at zero cost. A malformed
-// object decodes to the inert default rather than failing the request —
-// routing preferences are a hint, and a typo in one must not take a
-// working request down.
+// Thin wrapper over takeProviderPreferences for callers that only need the
+// steer; see there for why the precheck is token-level.
 func parseProviderPreferences(body []byte) providerPreferences {
-	if !bytes.Contains(body, []byte(`"`+providerPreferencesKey+`"`)) {
-		return providerPreferences{}
-	}
-	var envelope struct {
-		Provider providerPreferences `json:"provider"`
-	}
-	if json.Unmarshal(body, &envelope) != nil {
-		return providerPreferences{}
-	}
-	return envelope.Provider
+	prefs, _ := takeProviderPreferences(body)
+	return prefs
 }
 
 // stripProviderPreferencesField removes the client-side provider object
@@ -82,17 +133,21 @@ func parseProviderPreferences(body []byte) providerPreferences {
 // unknown top-level field. Returns the original slice untouched when there
 // is nothing to remove.
 //
-// The removal is a token-level splice through jsontext, not a map
-// round-trip: a body decoded into map[string]any turns every number into
-// float64 (9007199254740993 comes back as 9007199254740992), and a
-// re-marshal is free to reorder keys, so byte-stable prefix caching fails
-// on exactly the bodies this feature touches. Streaming copy keeps every
-// other token verbatim, and dropping one member never touches its
-// neighbours.
+// The removal is a token-level splice, not a map round-trip: a body decoded
+// into map[string]any turns every number into float64 (9007199254740993
+// comes back as 9007199254740992), and a re-marshal is free to reorder
+// keys, so byte-stable prefix caching fails on exactly the bodies this
+// feature touches. Streaming copy keeps every other token verbatim, and
+// dropping one member never touches its neighbours.
 func stripProviderPreferencesField(body []byte) []byte {
-	if !bytes.Contains(body, []byte(`"`+providerPreferencesKey+`"`)) {
+	presence, err := providerMemberValue(body)
+	if err != nil || len(presence) == 0 {
+		// No top-level provider member: the body is returned untouched, so
+		// a steer-less request is byte-identical before and after this call
+		// — the exact-prompt cache keys on that identity.
 		return body
 	}
+
 	dec := jsontext.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '{' {
@@ -114,11 +169,11 @@ func stripProviderPreferencesField(body []byte) []byte {
 			}
 			break
 		}
-		// At the top level of an object, a string token is a member name.
 		// The provider member is dropped whole — name and value — and every
 		// other member is copied with its value read as one raw value, so
 		// nested content is never token-walked.
-		if tok.Kind() == '"' && tok.String() == providerPreferencesKey {
+		name := tok.String()
+		if name == providerPreferencesKey {
 			if _, err := dec.ReadValue(); err != nil {
 				return body
 			}
@@ -135,7 +190,45 @@ func stripProviderPreferencesField(body []byte) []byte {
 			return body
 		}
 	}
-	return out.Bytes()
+	// The encoder terminates a top-level value with a newline; the splice
+	// must not add one byte the client did not send.
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+}
+
+// providerMemberValue scans a body's top-level members and returns the raw
+// bytes of the provider member's value, or nil when the body has no such
+// member. The scan writes nothing, so it is the cheap presence gate the
+// splice and the parse both run before doing any work. Name tokens compare
+// unescaped, which is what lets an escaped key spelling ("prov\u0069der")
+// be recognised as the member.
+func providerMemberValue(body []byte) (jsontext.Value, error) {
+	dec := jsontext.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return nil, nil
+	}
+	var raw jsontext.Value
+	for dec.PeekKind() != 0 {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		if tok.Kind() == '}' {
+			break
+		}
+		name := tok.String()
+		value, err := dec.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		if name == providerPreferencesKey {
+			// The decoder owns ReadValue's buffer and reuses it on the next
+			// call, so the captured value must be copied out — an aliased
+			// slice decodes as garbage once the loop continues.
+			raw = append(jsontext.Value(nil), value...)
+		}
+	}
+	return raw, nil
 }
 
 // canonical renders the preferences as deterministic bytes for the cache
@@ -241,9 +334,17 @@ func normalizeProviderToken(token string) string {
 }
 
 func providerIDSet(tokens []string) map[string]bool {
-	set := make(map[string]bool, len(tokens))
+	set := make(map[string]bool, len(tokens)*2)
 	for _, token := range tokens {
-		if id := normalizeProviderToken(token); id != "" {
+		raw := strings.ToLower(strings.TrimSpace(token))
+		if raw != "" {
+			set[raw] = true
+		}
+		// Alias resolution is additive, never replacing: a spelling that is
+		// both a registry alias and a registered node prefix ("oa") must
+		// match either reading, so a steer written that way can never
+		// silently exclude less than the client asked for.
+		if id := resolveProviderAlias(raw); id != "" {
 			set[id] = true
 		}
 	}
@@ -251,10 +352,18 @@ func providerIDSet(tokens []string) map[string]bool {
 }
 
 func providerIDList(tokens []string) []string {
-	return lo.Uniq(lo.FilterMap(tokens, func(token string, _ int) (string, bool) {
-		id := normalizeProviderToken(token)
-		return id, id != ""
-	}))
+	var out []string
+	for _, token := range tokens {
+		raw := strings.ToLower(strings.TrimSpace(token))
+		if raw == "" {
+			continue
+		}
+		out = append(out, raw)
+		if id := resolveProviderAlias(raw); id != "" && id != raw {
+			out = append(out, id)
+		}
+	}
+	return lo.Uniq(out)
 }
 
 // entryProviderID reports the provider id a "provider/model" entry
@@ -273,9 +382,11 @@ func entryProviderID(entry string, prefixToNode map[string]string) string {
 
 // entryMatchesAny reports whether a candidate entry is named by the token
 // set, under either of its spellings: the provider id it dispatches to, or
-// the literal prefix the client wrote. The prefix spelling matters for a
-// custom provider node, whose client-facing prefix ("bn/model") is not its
-// node id — an exclude that only knew the id would fail open.
+// the literal prefix the client wrote. The prefix spelling is taken
+// literally — a prefix that is also a registry alias ("oa" with an OpenAI
+// node behind it) must not be alias-folded, because custom prefixes shadow
+// aliases in resolution and folding it would exclude the custom node as if
+// it were the registry provider.
 func entryMatchesAny(set map[string]bool, entry string, prefixToNode map[string]string) bool {
 	if len(set) == 0 {
 		return false
@@ -284,7 +395,7 @@ func entryMatchesAny(set map[string]bool, entry string, prefixToNode map[string]
 		return true
 	}
 	prefix, _ := splitProviderModel(entry)
-	return set[normalizeProviderToken(prefix)]
+	return set[strings.ToLower(strings.TrimSpace(prefix))]
 }
 
 // spellingMatches is entryMatchesAny for the single-model path, where the
@@ -296,7 +407,7 @@ func spellingMatches(tokens []string, id string, prefixToNode map[string]string)
 		return true
 	}
 	for prefix, node := range prefixToNode {
-		if node == id && set[normalizeProviderToken(prefix)] {
+		if node == id && set[strings.ToLower(strings.TrimSpace(prefix))] {
 			return true
 		}
 	}
@@ -325,6 +436,39 @@ func orderCandidates(entries, order []string, prefixToNode map[string]string) []
 	copy(out, entries)
 	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) < rank(out[j]) })
 	return out
+}
+
+// providerPreferencesFromContext returns the request's preferences, set by
+// withProviderPreferences. The combo fallback loop reads it so the client's
+// order outranks the strategy's ranking.
+func providerPreferencesFromContext(ctx context.Context) providerPreferences {
+	if prefs, ok := ctx.Value(providerPrefsKey{}).(providerPreferences); ok {
+		return prefs
+	}
+	return providerPreferences{}
+}
+
+type providerPrefsKey struct{}
+
+func withProviderPreferences(ctx context.Context, prefs providerPreferences) context.Context {
+	if !prefs.active() {
+		return ctx
+	}
+	return context.WithValue(ctx, providerPrefsKey{}, prefs)
+}
+
+// reorder applies just the ordering half of the preferences to an already
+// filtered candidate list. The combo fallback loop runs the operator's
+// strategy (smart, tokenmaxxing, cascade, rotation) after resolution, and
+// any of them can reorder again — the client's order is the
+// highest-priority rule, so it is reapplied last. A prefix-map failure
+// degrades to the strategy's order: ordering is a preference, not a
+// safety property, and the exclusion checks already ran fail-closed.
+func (p providerPreferences) reorder(candidates []string, prefixToNode map[string]string) []string {
+	if !p.active() || len(p.Order) == 0 || len(candidates) < 2 {
+		return candidates
+	}
+	return orderCandidates(candidates, providerIDList(p.Order), prefixToNode)
 }
 
 // splitProviderModel splits a "provider/model" entry into its two parts.

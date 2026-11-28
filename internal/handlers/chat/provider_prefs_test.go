@@ -90,6 +90,25 @@ func TestStripProviderPreferencesField(t *testing.T) {
 			t.Errorf("stripped body lost request fields: %s", got)
 		}
 	})
+	t.Run("an escaped key spelling is still the object", func(t *testing.T) {
+		// "prov\u0069der" is the same member name once JSON escapes are
+		// decoded; a literal-byte precheck skips both the steer and the
+		// strip for these bodies.
+		body := []byte(`{"model":"m","messages":[],"prov\u0069der":{"only":["deepseek"]}}`)
+		prefs, stripped := takeProviderPreferences(body)
+		if !prefs.active() {
+			t.Error("escaped key spelling did not parse the preferences")
+		}
+		if strings.Contains(string(stripped), "der") && strings.Contains(string(stripped), "only") {
+			t.Errorf("escaped key spelling was not stripped: %s", stripped)
+		}
+		if strings.Contains(strings.ToLower(string(stripped)), "provider") {
+			t.Errorf("stripped body still names the provider member: %s", stripped)
+		}
+		if !strings.Contains(string(stripped), `"model"`) {
+			t.Errorf("stripped body lost the model member: %s", stripped)
+		}
+	})
 	t.Run("body without the object is returned untouched", func(t *testing.T) {
 		body := []byte(`{"model":"deepseek/deepseek-chat"}`)
 		if got := stripProviderPreferencesField(body); string(got) != string(body) {
@@ -126,7 +145,9 @@ func TestStripProviderPreferencesField(t *testing.T) {
 }
 
 func TestProviderPreferencesFilterCandidates(t *testing.T) {
-	nodes := map[string]string{"myprefix": "my-custom-node"}
+	// "oa" is both a registry alias (→ openai) and, here, a custom node
+	// prefix — the shadowing rule the filter must respect.
+	nodes := map[string]string{"myprefix": "my-custom-node", "oa": "oa-node"}
 	tests := []struct {
 		name       string
 		prefs      providerPreferences
@@ -199,6 +220,22 @@ func TestProviderPreferencesFilterCandidates(t *testing.T) {
 			prefs:      providerPreferences{Only: []string{"anthropic"}},
 			candidates: nil,
 			want:       nil,
+		},
+		{
+			// A custom prefix shadows the registry alias table: a node
+			// registered under "oa" is not OpenAI, so a steer naming
+			// "openai" must not exclude it — and folding the prefix through
+			// the alias table is exactly what would do that.
+			name:       "an alias-named node prefix is not matched by the registry id",
+			prefs:      providerPreferences{Ignore: []string{"openai"}},
+			candidates: []string{"oa/some-model", "deepseek/deepseek-chat"},
+			want:       []string{"oa/some-model", "deepseek/deepseek-chat"},
+		},
+		{
+			name:       "the literal prefix spelling still excludes the node",
+			prefs:      providerPreferences{Ignore: []string{"oa"}},
+			candidates: []string{"oa/some-model", "deepseek/deepseek-chat"},
+			want:       []string{"deepseek/deepseek-chat"},
 		},
 	}
 	for _, tt := range tests {
@@ -308,3 +345,27 @@ func TestSplitProviderModel(t *testing.T) {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+func TestProviderPreferencesReorder(t *testing.T) {
+	nodes := map[string]string{"myprefix": "my-custom-node"}
+	candidates := []string{"deepseek/deepseek-chat", "groq/llama-3.3-70b-versatile"}
+
+	t.Run("order moves its provider first, stably", func(t *testing.T) {
+		got := providerPreferences{Order: []string{"groq"}}.reorder(candidates, nodes)
+		if strings.Join(got, ",") != "groq/llama-3.3-70b-versatile,deepseek/deepseek-chat" {
+			t.Errorf("reorder() = %v, want the ordered provider first", got)
+		}
+	})
+	t.Run("no order leaves the strategy's ranking untouched", func(t *testing.T) {
+		got := providerPreferences{Ignore: []string{"x"}}.reorder(candidates, nodes)
+		if strings.Join(got, ",") != strings.Join(candidates, ",") {
+			t.Errorf("reorder() = %v, want the input order unchanged", got)
+		}
+	})
+	t.Run("a single candidate is returned as-is", func(t *testing.T) {
+		got := providerPreferences{Order: []string{"groq"}}.reorder(candidates[:1], nodes)
+		if len(got) != 1 || got[0] != candidates[0] {
+			t.Errorf("reorder() = %v, want the single candidate unchanged", got)
+		}
+	})
+}

@@ -69,8 +69,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// object). Parsed and stripped here, once, so every later stage — cache
 	// keys, resolution, translation, upstream dispatch — sees one body that
 	// no longer carries the client-only field.
-	prefs := parseProviderPreferences(body)
-	body = stripProviderPreferencesField(body)
+	prefs, body := takeProviderPreferences(body)
 	// The steer's canonical bytes: both cache keys fold them in, so a
 	// request steered away from a provider can never be answered by an
 	// entry that provider produced.
@@ -156,10 +155,13 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	//
 	// The steer rides ctx so both keys below separate steers: a request
 	// steered away from a provider must never be answered by an entry that
-	// provider produced.
+	// provider produced. The parsed preferences ride the same context so
+	// the combo fallback loop can reapply the client's order after the
+	// operator's strategy has ranked.
 	if len(steer) > 0 {
 		ctx = semanticcache.WithSteer(ctx, steer)
 	}
+	ctx = withProviderPreferences(ctx, prefs)
 	if !reqBody.Stream && h.SemanticCache != nil && h.SemanticCache.Enabled() {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {
@@ -243,6 +245,14 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 
 	if len(modelInfo.ComboModels) > 0 {
 		augmented, comboStrategy, injected := h.applyCapacityAdapter(modelInfo.ComboModels, requiredCaps, modelInfo.Strategy, reqBody.Model, requestKeyID(r))
+		// The capacity pool can prepend a capable model from a provider the
+		// client excluded, so the augmented list faces the same preference
+		// filter the combo's own members already passed.
+		filtered, stop := h.enforcePrefs(w, prefs, augmented)
+		if stop {
+			return
+		}
+		augmented = filtered
 		if modelInfo.Strategy == "fusion" {
 			// Upstream hands the fusion panel the combo's own models, never the
 			// augmented list: a capacity-adapter model is a serial fallback, and
@@ -277,6 +287,14 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		targetEntry = modelInfo.Provider + "/" + modelInfo.Model
 	}
 	augmented, strat := h.AugmentModelsWithCapacityAdapter([]string{targetEntry}, requiredCaps, requestKeyID(r))
+	// The capacity pool can prepend a capable model from a provider the
+	// client excluded, so the augmented list faces the same preference
+	// filter the target already passed.
+	filtered, stop := h.enforcePrefs(w, prefs, augmented)
+	if stop {
+		return
+	}
+	augmented = filtered
 	body = maybeStripLegacyMediaBytes(body, augmented)
 	if len(augmented) > 1 {
 		injected := augmented[:len(augmented)-1]
@@ -385,8 +403,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// Request-level provider preferences, same contract as the chat lane:
 	// parsed and stripped before translation so the client-only field never
 	// rides the translated body upstream.
-	prefs := parseProviderPreferences(body)
-	body = stripProviderPreferencesField(body)
+	prefs, body := takeProviderPreferences(body)
 
 	// A "(level)" suffix is a request override, not part of the model id: it
 	// comes off the name before the name is resolved against the aliases and
@@ -511,6 +528,9 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// policy scoped to it. A keyless caller leaves it unset and the tap stays
 	// inert.
 	ctx = withGuardrailKey(ctx, requestKeyID(r))
+	// The parsed provider preferences ride ctx so the combo fallback loop
+	// can reapply the client's order after the operator's strategy ranked.
+	ctx = withProviderPreferences(ctx, prefs)
 	// Body-size input estimate for streams whose upstream ignores
 	// include_usage: the translator falls back to it in the terminal usage
 	// block so the client's meter still moves. Inline base64 media makes the
@@ -539,6 +559,14 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 
 	if len(modelInfo.ComboModels) > 0 {
 		augmented, comboStrategy, injected := h.applyCapacityAdapter(modelInfo.ComboModels, requiredCaps, modelInfo.Strategy, reqBody.Model, requestKeyID(r))
+		// The capacity pool can prepend a capable model from a provider the
+		// client excluded, so the augmented list faces the same preference
+		// filter the combo's own members already passed.
+		filtered, stop := h.enforcePrefs(w, prefs, augmented)
+		if stop {
+			return
+		}
+		augmented = filtered
 		if modelInfo.Strategy == "fusion" {
 			bodyJSON, err := json.Marshal(workingBody)
 			if err != nil {
@@ -575,6 +603,14 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		targetEntry = modelInfo.Provider + "/" + modelInfo.Model
 	}
 	augmented, strat := h.AugmentModelsWithCapacityAdapter([]string{targetEntry}, requiredCaps, requestKeyID(r))
+	// The capacity pool can prepend a capable model from a provider the
+	// client excluded, so the augmented list faces the same preference
+	// filter the target already passed.
+	filtered, stop := h.enforcePrefs(w, prefs, augmented)
+	if stop {
+		return
+	}
+	augmented = filtered
 	if cleaned, changed := maybeStripLegacyMedia(workingBody, augmented); changed {
 		workingBody = cleaned
 	}
