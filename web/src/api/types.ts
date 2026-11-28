@@ -340,6 +340,8 @@ export interface Settings {
   rtkCategories?: Record<string, boolean>
   rtkFilters?: Record<string, boolean>
   rtkRawRetention?: 'never' | 'failures' | 'always' | string
+  /** Folds a tool result that repeats an identical earlier one in the same conversation. */
+  toolDedupEnabled?: boolean
   cavemanEnabled?: boolean
   cavemanMode?: 'simple' | 'advance' | string
   cavemanLevel?: string

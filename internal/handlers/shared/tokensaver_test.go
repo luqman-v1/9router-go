@@ -149,3 +149,28 @@ func TestClaudeCacheTTL_DefaultsTo5m(t *testing.T) {
 		t.Errorf("unknown value: got %q, want 5m", got)
 	}
 }
+
+// TestDedupToggle pins the default and the settings round-trip: the stage
+// rewrites request content, so it must start off and follow the stored row.
+func TestDedupToggle(t *testing.T) {
+	c := NewTokenSaverConfig(false, false, false)
+	if c.DedupEnabled() {
+		t.Error("tool dedup must default to off")
+	}
+	c.SetDedup(true)
+	if !c.DedupEnabled() {
+		t.Error("expected true after SetDedup(true)")
+	}
+	c.SetDedup(false)
+	if c.DedupEnabled() {
+		t.Error("expected false after SetDedup(false)")
+	}
+	c.UpdateFromSettings(&db.SettingsData{ToolDedupEnabled: true})
+	if !c.DedupEnabled() {
+		t.Error("UpdateFromSettings must read toolDedupEnabled")
+	}
+	c.UpdateFromSettings(&db.SettingsData{})
+	if c.DedupEnabled() {
+		t.Error("UpdateFromSettings with the field absent must turn it off")
+	}
+}

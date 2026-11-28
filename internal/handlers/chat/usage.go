@@ -881,6 +881,7 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	hasPonytail := false
 	hasADHD := false
 	hasHeadroom := false
+	hasDedup := false
 
 	if ts != nil {
 		hasRTK = ts.RTKEnabled()
@@ -888,6 +889,7 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 		hasPonytail = ts.PonytailEnabled()
 		hasADHD = ts.ADHDEnabled()
 		hasHeadroom = ts.HeadroomEnabled()
+		hasDedup = ts.DedupEnabled()
 	}
 
 	personaCount := 0
@@ -902,9 +904,12 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	}
 
 	// "stacked" means more than one distinct stage acted on the same request:
-	// RTK, headroom and the style prompts are all separate stages.
+	// RTK, dedup, headroom and the style prompts are all separate stages.
 	stageCount := personaCount
 	if hasRTK {
+		stageCount++
+	}
+	if hasDedup {
 		stageCount++
 	}
 	if hasHeadroom {
@@ -918,6 +923,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	}
 	if hasRTK {
 		return "rtk"
+	}
+	if hasDedup {
+		return "dedup"
 	}
 	if hasCaveman {
 		return "caveman"

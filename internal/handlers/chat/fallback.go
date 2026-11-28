@@ -1797,6 +1797,35 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 			out = next
 		}
 	}
+	if h.TokenSaver.DedupEnabled() {
+		if next, did := tokensaver.DedupToolOutputs(out); did {
+			nextOrig := len(out) / 4
+			nextCompressed := len(next) / 4
+			nextSaved := nextOrig - nextCompressed
+			if nextSaved > 0 {
+				// Dedup runs after RTK, so its saving stacks on the one
+				// already measured — cumulative, matching what the provider
+				// is about to be billed for (the headroom block below does
+				// the same).
+				if nextOrig > origTokens {
+					origTokens = nextOrig
+				}
+				savedTokens += nextSaved
+				if origTokens > 0 {
+					savedPct = (savedTokens * 100) / origTokens
+				}
+				log.Info(
+					"token_saver", "dedup folded repeated tool output",
+					"orig_est", nextOrig,
+					"compressed_est", nextCompressed,
+					"saved_est", nextSaved,
+					"total_saved_est", savedTokens,
+					"saved_pct", fmt.Sprintf("%d%%", savedPct),
+				)
+			}
+			out = next
+		}
+	}
 	if h.TokenSaver.CavemanInputMode() {
 		if next, did := tokensaver.CompressInputMessages(out, h.TokenSaver.CavemanPreserveKeywords()); did {
 			out = next

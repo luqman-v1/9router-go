@@ -42,6 +42,9 @@
   >([])
   let rtkFiltersLoading = $state(false)
   let rtkRawRetention = $state<'never' | 'failures' | 'always'>('never')
+  // Cross-turn tool-output dedup: a tool result identical to an earlier one in
+  // the same conversation is replaced by a short reference to it.
+  let toolDedupEnabled = $state(false)
 
   // RTK Test Bench State
   let rtkTestInput = $state('')
@@ -267,6 +270,7 @@
       if (settings.rtkCategories && typeof settings.rtkCategories === 'object') rtkCategories = { ...rtkCategories, ...settings.rtkCategories }
       if (settings.rtkFilters && typeof settings.rtkFilters === 'object') rtkFilters = { ...settings.rtkFilters }
       if (settings.rtkRawRetention === 'never' || settings.rtkRawRetention === 'failures' || settings.rtkRawRetention === 'always') rtkRawRetention = settings.rtkRawRetention
+      if (typeof settings.toolDedupEnabled === 'boolean') toolDedupEnabled = settings.toolDedupEnabled
 
       if (typeof settings.headroomEnabled === 'boolean') headroomEnabled = settings.headroomEnabled
       if (typeof settings.headroomAutostart === 'boolean') headroomAutostart = settings.headroomAutostart
@@ -382,6 +386,11 @@
   function handleSelectRtkRetention(retention: 'never' | 'failures' | 'always') {
     rtkRawRetention = retention
     patchSetting({ rtkRawRetention: retention })
+  }
+
+  async function handleToggleToolDedup(value: boolean) {
+    toolDedupEnabled = value
+    await patchSetting({ toolDedupEnabled: value })
   }
 
   function handleSetRtkPreset(type: 'git' | 'test' | 'docker') {
@@ -1360,6 +1369,26 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         {/if}
       </div>
     {/if}
+
+    <!-- 1b. Deduplicate repeated tool output -->
+    <div class="flex items-center justify-between py-4 border-t border-border gap-4 flex-wrap">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2 flex-wrap">
+          <p class="font-medium">Deduplicate repeated tool output</p>
+          <span class="text-xs px-2 py-0.5 rounded font-medium {toolDedupEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+            {toolDedupEnabled ? 'Active' : 'Disabled'}
+          </span>
+        </div>
+        <p class="text-sm text-text-muted mt-1">
+          A tool result identical to an earlier one in the same conversation is replaced by a short reference to it — re-sent history stops being billed twice
+        </p>
+      </div>
+      <Toggle
+        checked={toolDedupEnabled}
+        label="Deduplicate repeated tool output"
+        onChange={() => handleToggleToolDedup(!toolDedupEnabled)}
+      />
+    </div>
 
     <!-- 2. Compress context (Headroom) -->
     <div class="py-4 border-t border-border">
