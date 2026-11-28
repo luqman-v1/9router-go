@@ -1,2 +1,0 @@
-kind: fixed
-summary: "Chat completions and responses now read the settings row and resolve the requested model once per request instead of 5 row reads and 2 full provider-node scans; jailbreak lookups are memoized per request across combo legs. Measured with a counting sqlite driver: 28 -> 23 SQL statements per request."
