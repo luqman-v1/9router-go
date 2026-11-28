@@ -1915,7 +1915,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 					targetWriter = streamPeeker
 				}
 				var providerCfg *providers.ProviderConfig
-				if cfg, err := h.GetProviderConfig(modelInfo.Provider, nil); err == nil {
+				if cfg, err := h.getProviderConfigCtx(candidateCtx, modelInfo.Provider, nil); err == nil {
 					providerCfg = cfg
 				}
 				upstreamClaude := modelInfo.Provider == "claude" || modelInfo.Provider == "anthropic" || servesClaudeMessages(modelInfo.Provider, providerCfg)

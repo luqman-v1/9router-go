@@ -852,10 +852,20 @@ func (h *ChatHandler) getSessionAffinity() *SessionAffinityStore {
 
 // GetProviderConfig returns the upstream configuration for a provider.
 func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
-	return h.getProviderConfig(provider, connData)
+	return h.getProviderConfigCtx(context.Background(), provider, connData)
 }
 
+// getProviderConfig is the context-less twin kept for callers outside the
+// request path (and the package's tests); it resolves without a request
+// holder, exactly as before.
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
+	return h.getProviderConfigCtx(context.Background(), provider, connData)
+}
+
+// getProviderConfigCtx is getProviderConfig with the request context, so the
+// provider-override merge reads the settings row through the request's holder
+// instead of paying its own row read.
+func (h *ChatHandler) getProviderConfigCtx(ctx context.Context, provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	var baseCfg *providers.ProviderConfig
 
 	if connData != nil && connData.BaseURL != "" {
@@ -975,7 +985,7 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 		cloned.ProxyPoolID = connData.ProxyPoolID
 		baseCfg = &cloned
 	}
-	return h.applyProviderOverrides(provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg))), nil
+	return h.applyProviderOverrides(ctx, provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg))), nil
 }
 
 // resolveEdgeRelay returns the edge relay an assigned pool puts in front of a
@@ -1263,11 +1273,11 @@ func isDigits(s string) bool {
 // its own values, which is the order upstream uses
 // (open-sse/executors/base.js:132). Without the second copy such an executor
 // silently replaces an override the dashboard accepted.
-func (h *ChatHandler) applyProviderOverrides(provider string, cfg *providers.ProviderConfig) *providers.ProviderConfig {
+func (h *ChatHandler) applyProviderOverrides(ctx context.Context, provider string, cfg *providers.ProviderConfig) *providers.ProviderConfig {
 	if cfg == nil || h.Repo == nil {
 		return cfg
 	}
-	stored, err := h.Repo.GetProviderOverride(ProviderOverrideKey(provider))
+	stored, err := h.Repo.GetProviderOverrideForRequest(ctx, ProviderOverrideKey(provider))
 	if err != nil || stored == nil || len(stored.Headers) == 0 {
 		return cfg
 	}
