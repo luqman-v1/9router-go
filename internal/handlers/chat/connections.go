@@ -778,12 +778,13 @@ func filterConnectionsByEnabledModels(provider string, conns []*models.ProviderC
 	return kept
 }
 
-// filterExpiredQoderConnections drops qoder/qoder-cn connections whose persisted
-// token expiry has passed. Qoder device tokens carry no refresh grant, so an
-// expired credential is terminal and must not be selected for a request. Rows
-// with no expiry (legacy logins) are kept; every other provider is untouched.
+// filterExpiredQoderConnections drops qoder/qoder-cn/qoder-team connections
+// whose persisted token expiry has passed. Qoder device tokens carry no
+// refresh grant, so an expired credential is terminal and must not be selected
+// for a request. Rows with no expiry (legacy logins) are kept; every other
+// provider is untouched.
 func filterExpiredQoderConnections(provider string, conns []*models.ProviderConnection) []*models.ProviderConnection {
-	if provider != "qoder" && provider != "qoder-cn" {
+	if provider != "qoder" && provider != "qoder-cn" && provider != "qoder-team" {
 		return conns
 	}
 	kept := make([]*models.ProviderConnection, 0, len(conns))

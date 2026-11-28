@@ -1061,3 +1061,28 @@ func TestHandleValidateProvider_DeepRelayInvalidKey(t *testing.T) {
 		t.Errorf("expected 'Invalid API key', got %v", out["error"])
 	}
 }
+
+// --- qoder-team (Teams) ---
+
+// A Teams PAT must run the same chain as qoder-cn but against the CN hosts:
+// exchange on openapi.qoder.com.cn, then the CN gateway's model list.
+func TestHandleValidateProvider_QoderTeamUsesCNHosts(t *testing.T) {
+	calls := qoderProbeStub(t, http.StatusOK, `{"chat":[{"key":"auto","enable":true}]}`)
+
+	rec, out := postValidate(t, `{"provider":"qoder-team","apiKey":"pt-team-token"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if out["valid"] != true {
+		t.Fatalf("expected valid=true, got %v (%v)", out["valid"], out["error"])
+	}
+	if len(*calls) != 3 {
+		t.Fatalf("expected exchange + userinfo + model list, got %d: %+v", len(*calls), *calls)
+	}
+	if got := (*calls)[0].url; got != "https://openapi.qoder.com.cn/api/v1/jobToken/exchange" {
+		t.Errorf("exchange url = %q", got)
+	}
+	if got := (*calls)[2].url; got != "https://gateway.qoder.com.cn/algo/api/v2/model/list" {
+		t.Errorf("model list url = %q", got)
+	}
+}

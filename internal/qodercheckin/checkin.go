@@ -29,10 +29,13 @@ import (
 // among them (actionType CLAIM_BENEFIT), and claims one (POST …/{id}/claim).
 const campaignsPath = "/sash/api/v1/me/campaigns"
 
-// campaignURLs are the two sites' campaign pages, keyed by provider id.
+// campaignURLs are the sites' campaign pages, keyed by provider id. Qoder CN
+// and Qoder Teams share the CN openapi host but keep separate credentials, so
+// each has its own entry (AGENTS.md section 3.A).
 var campaignURLs = map[string]string{
-	"qoder":    "https://openapi.qoder.sh" + campaignsPath,
-	"qoder-cn": "https://openapi.qoder.com.cn" + campaignsPath,
+	"qoder":      "https://openapi.qoder.sh" + campaignsPath,
+	"qoder-cn":   "https://openapi.qoder.com.cn" + campaignsPath,
+	"qoder-team": "https://openapi.qoder.com.cn" + campaignsPath,
 }
 
 // Outcome is the result of one account's check-in attempt. The names match

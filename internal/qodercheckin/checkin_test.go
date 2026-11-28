@@ -198,3 +198,34 @@ func TestQoderCheckinLedgerSurvivesRestart(t *testing.T) {
 		t.Errorf("ledger mode = %v", info.Mode().Perm())
 	}
 }
+
+// Qoder Teams is a third check-in site: it shares the CN openapi host with
+// qoder-cn but keeps its own campaign entry, so a Teams account is checked in
+// against the CN host and never against the intl one.
+func TestQoderTeamCampaignURL(t *testing.T) {
+	got, ok := campaignURLs["qoder-team"]
+	if !ok {
+		t.Fatal("qoder-team has no campaign URL; its accounts would be skipped")
+	}
+	if want := "https://openapi.qoder.com.cn" + campaignsPath; got != want {
+		t.Errorf("campaignURLs[qoder-team] = %q, want %q", got, want)
+	}
+	if campaignURLs["qoder-team"] == campaignURLs["qoder"] {
+		t.Error("qoder-team must not share the intl campaign host")
+	}
+}
+
+// An unknown provider stays unsupported rather than silently claiming against
+// another site's host.
+func TestQoderCheckinRejectsUnknownProvider(t *testing.T) {
+	c, _ := newTestChecker(t, claimHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("no request expected for an unsupported provider")
+	}))
+	res := c.Check(context.Background(), Account{Provider: "qoder-unknown", ID: "x", Token: "t"})
+	if res.Outcome != OutcomeFailed {
+		t.Errorf("outcome = %q, want %q", res.Outcome, OutcomeFailed)
+	}
+	if res.Message != "missing token or account id" && res.Message != "unknown Qoder site" {
+		t.Errorf("message = %q", res.Message)
+	}
+}

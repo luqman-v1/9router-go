@@ -35,7 +35,7 @@ func refreshQoderCatalogAfterDeviceLogin(ctx context.Context, provider string, t
 // refreshQoderCatalogWithDoer is the testable core: the transport is a seam
 // so tests never reach the network.
 func refreshQoderCatalogWithDoer(ctx context.Context, provider string, t deviceTokens, do executor.QoderDoer) {
-	if provider != "qoder" && provider != "qoder-cn" {
+	if provider != "qoder" && provider != "qoder-cn" && provider != "qoder-team" {
 		return
 	}
 	token := t.access

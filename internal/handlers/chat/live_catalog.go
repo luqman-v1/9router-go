@@ -213,7 +213,7 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 		fetch = func(ctx context.Context, token string) []LiveModel {
 			return h.fetchAnthropicLiveCatalog(ctx, conn, connData, token)
 		}
-	case providerID == "qoder" || providerID == "qoder-cn":
+	case providerID == "qoder" || providerID == "qoder-cn" || providerID == "qoder-team":
 		// Qoder signs its model list per account (COSY), so there is no
 		// anonymous /v1/models feed. Fetch the account's own list the same way
 		// the dashboard does, then publish every key — including enable:false
@@ -879,8 +879,8 @@ func (h *ChatHandler) fetchQoderLiveCatalog(ctx context.Context, conn *models.Pr
 	machineID := qoderLivePSDString(psd, "machineId", "machine_id")
 
 	alias := conn.Provider
-	if providers.ResolveAlias(alias) == "qoder-cn" {
-		alias = "qoder-cn"
+	if resolved := providers.ResolveAlias(alias); resolved == "qoder-cn" || resolved == "qoder-team" {
+		alias = resolved
 	}
 	endpoints := executor.QoderEndpointsFor(alias)
 	do := qoderLiveDoer()
@@ -994,7 +994,7 @@ func qoderLiveIntOr(v any, fallback int) int {
 	return fallback
 }
 
-func qoderLiveDoer() executor.QoderDoer {
+var qoderLiveDoer = func() executor.QoderDoer {
 	return func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 		reqCtx, cancel := context.WithTimeout(ctx, liveCatalogFastHTTP)
 		defer cancel()
