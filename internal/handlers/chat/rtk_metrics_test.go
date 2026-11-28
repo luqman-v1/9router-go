@@ -386,6 +386,21 @@ func TestResolveCompressionMode(t *testing.T) {
 			},
 			wantMode: "stacked",
 		},
+		{
+			name: "Dedup only",
+			setupConfig: func(ts *shared.TokenSaverConfig) {
+				ts.SetDedup(true)
+			},
+			wantMode: "dedup",
+		},
+		{
+			name: "Dedup + RTK -> stacked",
+			setupConfig: func(ts *shared.TokenSaverConfig) {
+				ts.SetRTK(true)
+				ts.SetDedup(true)
+			},
+			wantMode: "stacked",
+		},
 	}
 
 	for _, tt := range tests {

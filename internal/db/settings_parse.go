@@ -191,6 +191,9 @@ func applyPromptSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["reaAllowEnabled"].(bool); ok {
 		s.ReaAllowEnabled = v
 	}
+	if v, ok := raw["toolDedupEnabled"].(bool); ok {
+		s.ToolDedupEnabled = v
+	}
 }
 
 func applyHeadroomSettings(s *SettingsData, raw map[string]any) {

@@ -38,6 +38,7 @@ type TokenSaverConfig struct {
 	systemPromptSuffix      string
 	injectionGuardEnabled   bool
 	reaAllowEnabled         bool
+	toolDedupEnabled        bool
 	semanticCacheEnabled    bool
 	semanticCacheTTL        int
 	semanticCacheMaxEntries int
@@ -88,6 +89,10 @@ func NewTokenSaverConfig(rtk, caveman, ponytail bool) *TokenSaverConfig {
 		systemPromptPrefix:      "",
 		systemPromptSuffix:      "",
 		injectionGuardEnabled:   true, // on by default; toggle via settings
+		// Off by default: replacing a repeated tool result with a reference
+		// rewrites request content, so it waits for the operator to switch it on,
+		// like headroom and the semantic cache.
+		toolDedupEnabled: false,
 		// Off by default. The URL is a default the panel fills in, not a
 		// decision, so it starts "not configured" and stays that way until an
 		// operator turns headroomEnabled on.
@@ -399,6 +404,7 @@ func (c *TokenSaverConfig) UpdateFromSettings(s *db.SettingsData) {
 	c.systemPromptPrefix = s.SystemPromptPrefix
 	c.systemPromptSuffix = s.SystemPromptSuffix
 	c.reaAllowEnabled = s.ReaAllowEnabled
+	c.toolDedupEnabled = s.ToolDedupEnabled
 	c.semanticCacheEnabled = s.SemanticCacheEnabled
 	if s.SemanticCacheTTL > 0 {
 		c.semanticCacheTTL = s.SemanticCacheTTL
@@ -429,6 +435,20 @@ func (c *TokenSaverConfig) SetReaAllow(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reaAllowEnabled = v
+}
+
+// DedupEnabled reports whether cross-turn tool-output deduplication is on.
+func (c *TokenSaverConfig) DedupEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.toolDedupEnabled
+}
+
+// SetDedup toggles cross-turn tool-output deduplication.
+func (c *TokenSaverConfig) SetDedup(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.toolDedupEnabled = v
 }
 
 // ClaudeCacheTTL returns the head-anchor prompt-cache window for Claude
