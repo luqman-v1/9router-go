@@ -5,12 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"9router/proxy/internal/proxy"
 )
 
 func TestParseQoderQueueInfo(t *testing.T) {
@@ -339,3 +343,113 @@ func qoderDecodeBodyForTest(b []byte) []byte {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// silentWatchdogServer answers with 200 headers and then holds the body open
+// without writing a first event, recording (under a mutex, because the
+// watchdog closes the body from its own goroutine) whether the handler saw the
+// connection end.
+func silentWatchdogServer(t *testing.T, closeAfter time.Duration) (*httptest.Server, func() bool) {
+	t.Helper()
+	var mu sync.Mutex
+	closed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(closeAfter):
+		}
+		mu.Lock()
+		closed = true
+		mu.Unlock()
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return closed
+	}
+}
+
+func TestQoderSilentWatchdogHeadersHang(t *testing.T) {
+	old := qoderSilentTimeout
+	qoderSilentTimeout = 50 * time.Millisecond
+	defer func() { qoderSilentTimeout = old }()
+
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Drain the request body so the transport does not see a truncated
+		// write and replay; then hang before any response header.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-block
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(block) })
+
+	rec := httptest.NewRecorder()
+	err := ForwardQoder(rec, qoderRequest(t, srv))
+	if err == nil {
+		t.Fatal("want a timeout error, got nil")
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("error = %T, want *proxy.UpstreamError", err)
+	}
+	if ue.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, want 504", ue.StatusCode)
+	}
+}
+
+func TestQoderSilentWatchdogSilentBodyCloses(t *testing.T) {
+	old := qoderSilentTimeout
+	qoderSilentTimeout = 50 * time.Millisecond
+	defer func() { qoderSilentTimeout = old }()
+
+	srv, closed := silentWatchdogServer(t, 500*time.Millisecond)
+	rec := httptest.NewRecorder()
+	err := ForwardQoder(rec, qoderRequest(t, srv))
+	if err == nil {
+		t.Fatal("want a timeout error, got nil")
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("error = %T, want *proxy.UpstreamError", err)
+	}
+	if ue.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, want 504", ue.StatusCode)
+	}
+	if !closed() {
+		t.Fatal("watchdog did not close the silent response body")
+	}
+}
+
+func TestQoderSilentWatchdogDisarmedAfterFirstFrame(t *testing.T) {
+	old := qoderSilentTimeout
+	qoderSilentTimeout = 50 * time.Millisecond
+	defer func() { qoderSilentTimeout = old }()
+
+	sse := qoderSSE(qoderChunk(`{"content":"hi"}`, `"stop"`), "[DONE]")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(sse))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		// Pause longer than the watchdog window after the first frame: the
+		// watchdog must already be disarmed, so this must not fail the call.
+		time.Sleep(150 * time.Millisecond)
+	}))
+	t.Cleanup(srv.Close)
+
+	rec := httptest.NewRecorder()
+	if err := ForwardQoder(rec, qoderRequest(t, srv)); err != nil {
+		t.Fatalf("ForwardQoder: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+}

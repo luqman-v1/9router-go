@@ -15,9 +15,12 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -240,6 +243,18 @@ func qoderCosyCreds(psd map[string]any, token string) QoderCosyCreds {
 	return creds
 }
 
+// qoderSilentTimeoutDefault bounds how long an attempt may go without its
+// first SSE event. Qoder answers its queue signals on the first frame, so a
+// call that sends headers (or nothing at all) and then holds the body open is
+// parked, not slow: without this the pending first read waits forever and the
+// 504 never reaches the caller. Port of upstream's QUEUE.silent watchdog
+// (magpie-community/plugins packages/qoder 0.2.76, commit 9e507465e).
+const qoderSilentTimeoutDefault = 120 * time.Second
+
+// qoderSilentTimeout is the package-level seam tests shorten so a silent-call
+// case does not have to wait two minutes.
+var qoderSilentTimeout = qoderSilentTimeoutDefault
+
 // ForwardQoder handles requests for Qoder using COSY signing. The chat
 // endpoint comes from the provider's own registry config, so Qoder and
 // Qoder CN each talk to their own gateway (upstream registry transport.baseUrl)
@@ -276,7 +291,10 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 
 	// COSY signs the encoded body, so every attempt needs a fresh signature —
 	// replaying one reuses its requestId and upstream answers 403/code 103.
-	sendAttempt := func() (*http.Response, error) {
+	// The attempt context is the watchdog's cancel handle: it lets the silent
+	// timer abort a call parked before its first event without touching the
+	// parent request context.
+	sendAttempt := func(attemptCtx context.Context) (*http.Response, error) {
 		plain, err := json.Marshal(built.Payload)
 		if err != nil {
 			return nil, fmt.Errorf("ForwardQoder marshal payload: %w", err)
@@ -287,7 +305,7 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 			return nil, fmt.Errorf("build Qoder COSY headers: %w", err)
 		}
 		qoderApplyChatHeaders(headers, built)
-		resp, err := proxy.DoRequest(ctx, req.Client, http.MethodPost, targetURL, headers, encoded)
+		resp, err := proxy.DoRequest(attemptCtx, req.Client, http.MethodPost, targetURL, headers, encoded)
 		if err != nil {
 			return nil, fmt.Errorf("ForwardQoder: %w", err)
 		}
@@ -311,13 +329,53 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 				qoderPayloadString(built.Payload, "request_set_id"), built.QoderKey, queueWaitStart)
 		}
 	}()
+	siteName := "Qoder"
+	if region == QoderRegionCN {
+		siteName = "Qoder CN"
+	}
 	for {
-		resp, err := sendAttempt()
-		if err != nil {
-			return err
+		attemptCtx, cancelAttempt := context.WithCancel(ctx)
+		var silentTimedOut atomic.Bool
+		// resp is shared with the watchdog goroutine, so every access is
+		// under respMu.
+		var respMu sync.Mutex
+		var resp *http.Response
+		var sendErr error
+		// The watchdog covers the whole first-event window: a call that hangs
+		// on headers and one that sends headers then holds the body open both
+		// look the same from here, so the timer is armed before the attempt
+		// is sent. It is stopped the moment the first frame is read, so a
+		// normal long stream after its first event is never killed.
+		timer := time.AfterFunc(qoderSilentTimeout, func() {
+			silentTimedOut.Store(true)
+			respMu.Lock()
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			respMu.Unlock()
+			cancelAttempt()
+		})
+		resp, sendErr = sendAttempt(attemptCtx)
+		respMu.Lock()
+		var peek qoderPeekResult
+		var peekErr error
+		if sendErr == nil {
+			peek, peekErr = qoderPeekFirstFrame(resp.Body)
 		}
-
-		peek, peekErr := qoderPeekFirstFrame(resp.Body)
+		respMu.Unlock()
+		timer.Stop()
+		if silentTimedOut.Load() && ctx.Err() == nil {
+			cancelAttempt()
+			return &proxy.UpstreamError{
+				StatusCode: http.StatusGatewayTimeout,
+				Body: qoderErrorBody(fmt.Sprintf("%s sent nothing for %ds after the request (no first event); the call was dropped", siteName, int(math.Round(qoderSilentTimeout.Seconds()))), http.StatusGatewayTimeout),
+			}
+		}
+		if sendErr != nil {
+			cancelAttempt()
+			return sendErr
+		}
+		cancelAttempt()
 		var queueInfo *qoderQueueInfo
 		if peekErr == nil && peek.parsed && peek.envelope.StatusCodeValue != 200 {
 			queueInfo = qoderQueueInfoFromEnvelope(peek.envelope.Body)
