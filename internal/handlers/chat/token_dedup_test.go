@@ -57,7 +57,7 @@ func TestApplyTokenSavers_DedupFoldsRepeats(t *testing.T) {
 	defer stdlog.SetOutput(os.Stderr)
 
 	body := dedupStageBody(t)
-	got, origTokens, savedTokens, savedPct := h.applyTokenSavers(context.Background(), body, false)
+	got, origTokens, savedTokens, savedPct := h.applyTokenSavers(context.Background(), body, false, "", "")
 	if string(got) == string(body) {
 		t.Fatal("expected dedup to rewrite the body")
 	}
@@ -87,7 +87,7 @@ func TestApplyTokenSavers_DedupOffLeavesRepeats(t *testing.T) {
 	defer cleanup()
 
 	body := dedupStageBody(t)
-	got, orig, saved, pct := h.applyTokenSavers(context.Background(), body, false)
+	got, orig, saved, pct := h.applyTokenSavers(context.Background(), body, false, "", "")
 	if string(got) != string(body) {
 		t.Fatalf("dedup must be off by default; the body was rewritten: %.120s", got)
 	}

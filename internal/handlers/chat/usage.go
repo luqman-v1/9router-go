@@ -882,6 +882,7 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	hasADHD := false
 	hasHeadroom := false
 	hasDedup := false
+	hasCompact := false
 
 	if ts != nil {
 		hasRTK = ts.RTKEnabled()
@@ -890,6 +891,7 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 		hasADHD = ts.ADHDEnabled()
 		hasHeadroom = ts.HeadroomEnabled()
 		hasDedup = ts.DedupEnabled()
+		hasCompact = ts.CompactEnabled()
 	}
 
 	personaCount := 0
@@ -912,6 +914,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	if hasDedup {
 		stageCount++
 	}
+	if hasCompact {
+		stageCount++
+	}
 	if hasHeadroom {
 		stageCount++
 	}
@@ -926,6 +931,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	}
 	if hasDedup {
 		return "dedup"
+	}
+	if hasCompact {
+		return "compact"
 	}
 	if hasCaveman {
 		return "caveman"

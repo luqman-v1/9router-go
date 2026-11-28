@@ -855,7 +855,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// beta query, the OAuth cloaking and the beta-flag merge below.
 	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg)
 	compressStart := time.Now()
-	pipedBody, origTokens, savedTokens, savedPct := h.applyTokenSavers(ctx, body, claudeNative)
+	pipedBody, origTokens, savedTokens, savedPct := h.applyTokenSavers(ctx, body, claudeNative, provider, model)
 	compressDurMs := int(time.Since(compressStart).Milliseconds())
 	if compressDurMs <= 0 {
 		compressDurMs = 1
@@ -1709,10 +1709,12 @@ func isClientCanceled(ctx context.Context, err error) bool {
 	return false
 }
 
-// applyTokenSavers runs RTK compression and prompt injection on the request body.
-// claudeNative indicates the body is in Claude Messages format (endpoint
-// /v1/messages): system prompts must go to the top-level "system" field —
-// a role:"system" message is rejected by the Anthropic API.
+// applyTokenSavers runs RTK compression, cross-turn dedup, context
+// compaction and prompt injection on the request body. claudeNative indicates
+// the body is in Claude Messages format (endpoint /v1/messages): system
+// prompts must go to the top-level "system" field — a role:"system" message
+// is rejected by the Anthropic API. provider/model name the upstream that
+// will serve the request, which is what sizes the compaction budget.
 // false from compress/inject means nothing changed (or unparseable) — keep original, not a failure.
 // recordPersonaInjection books a persona prompt injection into the running
 // token totals.
@@ -1751,7 +1753,7 @@ func (h *ChatHandler) claudeCacheTTL() string {
 	return h.TokenSaver.ClaudeCacheTTL()
 }
 
-func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeNative bool) ([]byte, int, int, int) {
+func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeNative bool, provider, model string) ([]byte, int, int, int) {
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver — RTK, Caveman, Ponytail, ADHD, Headroom, system prompt
 	// prefix/suffix — and the body is forwarded untouched with 0 tokens saved.
@@ -1828,6 +1830,42 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	}
 	if h.TokenSaver.CavemanInputMode() {
 		if next, did := tokensaver.CompressInputMessages(out, h.TokenSaver.CavemanPreserveKeywords()); did {
+			out = next
+		}
+	}
+	// Context compaction ages the conversation: once the request outgrows the
+	// serving model's budget, tool outputs behind the protected head and tail
+	// fold into head/tail stubs. It runs after RTK and dedup, so what it
+	// stubs is the already-folded output, and before the persona prompts,
+	// which only append. An unknown window resolves to no budget and the pass
+	// is a no-op, so a model the catalogue does not size is never compacted.
+	if h.TokenSaver.CompactEnabled() {
+		window, _ := modelContextLimits(provider, model)
+		if next, res := tokensaver.CompactContextByBudget(out, tokensaver.CompactContextOptions{ModelContextWindow: window}); res.Compacted {
+			nextOrig := res.EstimatedBefore
+			nextSaved := nextOrig - res.EstimatedAfter
+			if nextSaved > 0 {
+				// Same cumulative accounting as RTK, dedup and headroom:
+				// the totals describe the body the provider is about to be
+				// billed for, not one stage's slice of it.
+				if nextOrig > origTokens {
+					origTokens = nextOrig
+				}
+				savedTokens += nextSaved
+				if origTokens > 0 {
+					savedPct = (savedTokens * 100) / origTokens
+				}
+				log.Info(
+					"token_saver", "compact aged old tool output",
+					"context_window", window,
+					"est_before", nextOrig,
+					"est_after", res.EstimatedAfter,
+					"outputs_stubbed", res.CompactedOutputs,
+					"saved_est", nextSaved,
+					"total_saved_est", savedTokens,
+					"saved_pct", fmt.Sprintf("%d%%", savedPct),
+				)
+			}
 			out = next
 		}
 	}

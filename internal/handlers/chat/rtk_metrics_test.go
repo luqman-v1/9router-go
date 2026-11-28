@@ -42,7 +42,7 @@ func TestRTKCompressionMetricsCalculationAndLog(t *testing.T) {
 		t.Fatalf("marshal body: %v", err)
 	}
 
-	got, origTokens, savedTokens, savedPct := h.applyTokenSavers(context.Background(), body, false)
+	got, origTokens, savedTokens, savedPct := h.applyTokenSavers(context.Background(), body, false, "", "")
 	if string(got) == string(body) {
 		t.Fatal("expected RTK to modify body")
 	}
@@ -398,6 +398,21 @@ func TestResolveCompressionMode(t *testing.T) {
 			setupConfig: func(ts *shared.TokenSaverConfig) {
 				ts.SetRTK(true)
 				ts.SetDedup(true)
+			},
+			wantMode: "stacked",
+		},
+		{
+			name: "Compact only",
+			setupConfig: func(ts *shared.TokenSaverConfig) {
+				ts.SetCompact(true)
+			},
+			wantMode: "compact",
+		},
+		{
+			name: "Compact + RTK -> stacked",
+			setupConfig: func(ts *shared.TokenSaverConfig) {
+				ts.SetRTK(true)
+				ts.SetCompact(true)
 			},
 			wantMode: "stacked",
 		},

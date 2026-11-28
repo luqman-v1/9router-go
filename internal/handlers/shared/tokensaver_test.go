@@ -174,3 +174,61 @@ func TestDedupToggle(t *testing.T) {
 		t.Error("UpdateFromSettings with the field absent must turn it off")
 	}
 }
+
+// TestCompactToggle pins the default and the settings round-trip for the
+// context-compaction stage. The stage shipped without a switch once; a saver
+// with no reachable setting is a saver that never runs.
+func TestCompactToggle(t *testing.T) {
+	c := NewTokenSaverConfig(false, false, false)
+	if c.CompactEnabled() {
+		t.Error("context compaction must default to off")
+	}
+	c.SetCompact(true)
+	if !c.CompactEnabled() {
+		t.Error("expected true after SetCompact(true)")
+	}
+	c.SetCompact(false)
+	if c.CompactEnabled() {
+		t.Error("expected false after SetCompact(false)")
+	}
+	c.UpdateFromSettings(&db.SettingsData{CompactEnabled: true})
+	if !c.CompactEnabled() {
+		t.Error("UpdateFromSettings must read compactEnabled")
+	}
+	c.UpdateFromSettings(&db.SettingsData{})
+	if c.CompactEnabled() {
+		t.Error("UpdateFromSettings with the field absent must turn it off")
+	}
+}
+
+// TestPromptCacheToggleIndependentOfSemantic pins the reachability fix: the
+// exact-match cache has its own switch and no longer rides on the semantic
+// one, in either direction.
+func TestPromptCacheToggleIndependentOfSemantic(t *testing.T) {
+	c := NewTokenSaverConfig(false, false, false)
+	if c.PromptCacheEnabled() {
+		t.Error("the exact-match cache must default to off")
+	}
+	c.UpdateFromSettings(&db.SettingsData{PromptCacheEnabled: true})
+	if !c.PromptCacheEnabled() {
+		t.Error("UpdateFromSettings must read promptCacheEnabled")
+	}
+	if c.SemanticCacheEnabled() {
+		t.Error("arming the exact cache must not arm the semantic one")
+	}
+	// The reverse direction: semantic on, exact off. UpdateFromSettings is a
+	// full-state refresh, the same contract every other flag has — the two
+	// are independent columns, not one shared switch.
+	c.UpdateFromSettings(&db.SettingsData{SemanticCacheEnabled: true})
+	if !c.SemanticCacheEnabled() || c.PromptCacheEnabled() {
+		t.Error("the semantic flag must not carry the exact flag with it")
+	}
+	c.UpdateFromSettings(&db.SettingsData{SemanticCacheEnabled: true, PromptCacheEnabled: true})
+	if !c.SemanticCacheEnabled() || !c.PromptCacheEnabled() {
+		t.Error("both flags must be settable together")
+	}
+	c.SetPromptCache(false)
+	if c.PromptCacheEnabled() {
+		t.Error("expected false after SetPromptCache(false)")
+	}
+}
