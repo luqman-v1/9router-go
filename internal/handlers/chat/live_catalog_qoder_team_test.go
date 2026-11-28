@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
+	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/proxy/executor"
-	"9router/proxy/internal/handlers/shared"
 )
 
 // withQoderLiveDoer swaps the live-catalog transport for the duration of a test
