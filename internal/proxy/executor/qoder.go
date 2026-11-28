@@ -368,7 +368,7 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 			cancelAttempt()
 			return &proxy.UpstreamError{
 				StatusCode: http.StatusGatewayTimeout,
-				Body: qoderErrorBody(fmt.Sprintf("%s sent nothing for %ds after the request (no first event); the call was dropped", siteName, int(math.Round(qoderSilentTimeout.Seconds()))), http.StatusGatewayTimeout),
+				Body:       qoderErrorBody(fmt.Sprintf("%s sent nothing for %ds after the request (no first event); the call was dropped", siteName, int(math.Round(qoderSilentTimeout.Seconds()))), http.StatusGatewayTimeout),
 			}
 		}
 		if sendErr != nil {
