@@ -264,3 +264,48 @@ func TestNoResponseCacheByDefault(t *testing.T) {
 		t.Errorf("upstream saw %d requests, want 2 with caching off", n)
 	}
 }
+
+// TestExactPromptCacheActivatesFromDashboardWithoutRestart is the review-round
+// regression: the exact-cache switch has to take effect the moment the
+// operator saves it, not on the next gateway restart. NewChatHandler builds
+// the cache unconditionally now, so flipping the live flag through the
+// dashboard's own settings path arms a cache the running process can already
+// see. A cache built only when the flag was true at construction times fails
+// this: the update lands on the shared TokenSaverConfig, but h.PromptCache is
+// nil and the gate cannot fire until the process restarts.
+func TestExactPromptCacheActivatesFromDashboardWithoutRestart(t *testing.T) {
+	env := newEnv(t)
+	upstream := env.NewUpstream(t, chatCompletionResponder())
+	env.AddConnection(t, "conn-deepseek", "deepseek", "DeepSeek Integration", upstream, "sk-upstream")
+
+	res := env.Put(t, "/api/settings", map[string]any{"promptCacheEnabled": true})
+	if res.Status != http.StatusOK {
+		t.Fatalf("PUT /api/settings = %d, want 200 (body: %s)", res.Status, truncate(res.Body))
+	}
+
+	encoded, err := json.Marshal(map[string]any{
+		"model":  "deepseek/deepseek-chat",
+		"stream": false,
+		"messages": []any{
+			map[string]any{"role": "user", "content": "toggle me on, then repeat me"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+
+	first := env.Post(t, "/v1/chat/completions", encoded)
+	if first.Status != http.StatusOK {
+		t.Fatalf("first POST = %d, want 200 (body: %s)", first.Status, truncate(first.Body))
+	}
+	second := env.Post(t, "/v1/chat/completions", encoded)
+	if second.Status != http.StatusOK {
+		t.Fatalf("second POST = %d, want 200 (body: %s)", second.Status, truncate(second.Body))
+	}
+	if got := second.Header.Get("X-Prompt-Cache"); got != "exact" {
+		t.Errorf("X-Prompt-Cache = %q, want %q — the switch flipped through the dashboard must arm the cache in the running process", got, "exact")
+	}
+	if n := upstream.Count(); n != 1 {
+		t.Errorf("upstream saw %d requests, want 1 — the identical repeat was not served from the cache", n)
+	}
+}

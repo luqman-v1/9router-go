@@ -53,13 +53,14 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 	}
 	// Exact-prompt cache: keyed on an identical request body, bounded in BYTES
 	// rather than entries so its footprint stays predictable on the small host
-	// this gateway runs on. Armed on its own switch, not the semantic cache's:
-	// an operator who wants identical requests replayed without a provider
-	// call should not have to accept similarity matching to get it, and every
-	// reference router (OpenRouter, Cloudflare AI Gateway, LiteLLM) ships
-	// exact matching as its own setting.
+	// this gateway runs on. Constructed unconditionally, like the semantic
+	// cache above: the arm condition lives in the request path
+	// (PromptCacheEnabled), so an operator flipping the dashboard switch gets
+	// a live cache instead of one that only appears after a restart. A cache
+	// built only when the flag was already true at construction times made the
+	// exact layer the one response cache a dashboard toggle could not reach.
 	var pc *promptcache.Cache
-	if cfg != nil && cfg.PromptCacheEnabled() {
+	if cfg != nil {
 		pc = promptcache.NewWithConfig(promptcache.Config{
 			Capacity:      cfg.SemanticCacheMaxEntries(),
 			TTL:           time.Duration(cfg.SemanticCacheTTL()) * time.Minute,
