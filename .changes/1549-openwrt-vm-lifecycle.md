@@ -56,10 +56,33 @@ gets and then reinstalls from the fetched file, which runs the same `postinst` �
 so the upgrade in place, the cron entry, the JWT secret and `open_lan` are still
 covered. A signed feed would let this become a real `opkg upgrade` assertion.
 
-**What the 23.05.5 run covers now:** boot to a shell, LAN on slirp, package
-fetch and install, service status, `/health`, the generated `uci` config, backup,
-the feed helper, the LuCI package and its Lua controller, the postinst log line,
+**18.06 exposed three more, all fixed.**
+
+- **The package would not install at all.** `Depends: ca-bundle` is unsatisfiable
+  there — 18.06 calls the trust store `ca-certificates` — and 18.06's opkg
+  predates the `a | b` alternative syntax (it reads the whole expression as one
+  package name and refuses it), so no dependency line can name both. The
+  dependency is gone and `postinst` checks for a CA bundle and warns instead,
+  naming the package to install for that release.
+- **`/etc/init.d/9router-go status` did not exist.** 18.06's `rc.common` has no
+  status verb and only dispatches commands listed in `EXTRA_COMMANDS`, so it
+  answered with the usage text and rc=2 — a monitoring script could not tell a
+  stopped gateway from an old release. The init script now declares and
+  implements `status`, answering `running`/`not running` from the process table
+  on every supported release.
+- **The gateway was alive but served nothing for minutes.** A guest with no
+  entropy source seeds its CSPRNG late — 18.06 logged `random: crng init done` at
+  263 s — and Go's `crypto/rand` blocks until it does, so `/health` did not
+  answer and `data.sqlite` was never created. QEMU is now given a `virtio-rng-pci`
+  device, and the health check polls for its answer with a bounded 180-second
+  wait instead of spending ten quick retries, so a slow guest fails with the time
+  it waited rather than with an empty last attempt.
+
+**What both releases cover now:** boot to a shell, LAN on slirp, package fetch
+and install, service status, `/health`, the generated `uci` config, backup, the
+feed helper, the LuCI package and its Lua controller, the postinst log line,
 feed registration and `opkg update`, a reinstall through `postinst`, cron
 idempotency, JWT-secret preservation, the service after a reinstall, `open_lan`
 on and off across restarts, and removal (no listener, no cron line, no firewall
-rule, database intact).
+rule, database intact). 29 checks pass on 23.05.5 and 29 on 18.06.9, locally
+under QEMU/TCG and in CI.

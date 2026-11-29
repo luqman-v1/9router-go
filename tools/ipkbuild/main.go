@@ -342,12 +342,11 @@ func buildMainPackage(version, ipkArch string, bin []byte, a assets, maintainer,
 		Priority:   "optional",
 		Maintainer: maintainer,
 		License:    license,
-		// 19.07 and later ship the trust store as `ca-bundle`; 18.06 still calls
-		// the same package `ca-certificates`. Naming only `ca-bundle` makes the
-		// dependency unsatisfiable on 18.06, where opkg then refuses the install
-		// outright ("Cannot satisfy the following dependencies") instead of
-		// installing a gateway that cannot reach an https upstream.
-		Depends:       "ca-bundle | ca-certificates",
+		// No trust-store dependency: 18.06 ships it as `ca-certificates`,
+		// 19.07+ as `ca-bundle`, and 18.06's opkg predates the `a | b`
+		// alternative syntax — it reads the whole expression as one package
+		// name and refuses the install. postinst checks for a CA bundle instead
+		// and warns, which is the only form that works on both releases.
 		InstalledSize: size,
 		Description: "AI API proxy gateway (Go port of 9router) with token savers.\n" +
 			"Routes OpenAI, Anthropic and Gemini compatible traffic to 120+ providers\n" +

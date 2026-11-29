@@ -108,6 +108,18 @@ want=1
 /etc/init.d/9router-go start >/dev/null 2>&1 || true
 
 port=$(uci -q get 9router-go.main.port)
+# The package cannot declare a hard dependency on the trust store: 18.06 ships
+# it as `ca-certificates`, 19.07 and later as `ca-bundle`, and 18.06's opkg predates
+# the `a | b` alternative syntax, so either name alone makes the install
+# unsatisfiable on the release that uses the other. Check at install time
+# instead, where the answer is unambiguous.
+if [ ! -s /etc/ssl/certs/ca-certificates.crt ] &&
+	[ ! -s /etc/ssl/cert.pem ] &&
+	[ ! -s /etc/pki/tls/certs/ca-bundle.crt ]; then
+	logger -t 9router-go "no CA bundle found; https upstreams will fail: install ca-bundle (19.07+) or ca-certificates (18.06)"
+	echo "9router-go: warning: no CA bundle found. https upstreams will fail" >&2
+	echo "  install ca-bundle (19.07+) or ca-certificates (18.06)." >&2
+fi
 logger -t 9router-go "installed $PKG_VERSION (data: $data_dir)"
 
 cat <<EOF

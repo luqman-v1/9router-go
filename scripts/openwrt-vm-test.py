@@ -253,6 +253,13 @@ def main():
             "-no-reboot",
             "-machine", f"accel={accel}",
             "-smp", "2",
+            # A guest with no entropy source takes minutes to seed its CSPRNG,
+            # and Go's crypto/rand blocks until it does: on 18.06 the kernel only
+            # logged "crng init done" ~4½ minutes in, so the gateway was alive
+            # but served nothing for that long. A virtio RNG seeds it at boot.
+            # Not fatal if the image lacks the driver: the readiness poll below
+            # still bounds the wait.
+            "-device", "virtio-rng-pci",
         ]
         # stderr is teed to a file rather than a dropped PIPE: if QEMU dies or
         # produces no serial output the reason only exists there, and a PIPE
@@ -437,10 +444,17 @@ def main():
             "/etc/init.d/9router-go status", r"(?m)^\s*running\s*$", 8)
         check("init.d status reports running", ok, out)
 
-        ok, out = ser.command_retry(
-            f"wget -qO- http://127.0.0.1:{args.port}/health",
-            r'"status":"ok"', 10)
-        check("gateway answers /health", ok, out)
+        # The process is up before the listener is: Go's crypto/rand blocks until
+        # the kernel CSPRNG is seeded, which a guest with no entropy source only
+        # reaches minutes into boot (18.06 logged "crng init done" at 263 s).
+        # Poll for the answer instead of spending a fixed handful of retries on
+        # it, and report the wait when it never arrives.
+        ok, out = ser.command(
+            f"i=0; while [ $i -lt 60 ]; do "
+            f"wget -qO- http://127.0.0.1:{args.port}/health 2>/dev/null "
+            f"| grep -q '\"status\":\"ok\"' && break; "
+            f"i=$((i+1)); sleep 3; done; echo WAITED=$((i*3))s", "#", 300)
+        check("gateway answers /health", ok and "WAITED=" in out, out)
 
         # --- UCI config was created by postinst ---
         ok, out = ser.command("uci get 9router-go.main.port", "#")

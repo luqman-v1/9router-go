@@ -236,17 +236,20 @@ func TestIpkArchiveLayout(t *testing.T) {
 		}
 	}
 	ctl := string(control["control"])
-	for _, field := range []string{"Package: 9router-go", "Version: 1.9.14", "Architecture: aarch64_generic", "Depends: "} {
+	for _, field := range []string{"Package: 9router-go", "Version: 1.9.14", "Architecture: aarch64_generic", "Installed-Size: "} {
 		if !strings.Contains(ctl, field) {
 			t.Errorf("control lacks %q", field)
 		}
 	}
-	// 18.06 names the trust store `ca-certificates`, 19.07+ names it
-	// `ca-bundle`. A single name makes the dependency unsatisfiable on the
-	// release that uses the other, and opkg then refuses the install rather
-	// than installing a gateway that cannot reach an https upstream.
-	if !strings.Contains(ctl, "Depends: ca-bundle | ca-certificates") {
-		t.Errorf("control does not accept both trust-store packages: %q", ctl)
+	// The trust store has two names across the supported releases and 18.06's
+	// opkg cannot express "either", so a hard dependency would make the package
+	// uninstallable on one of them. postinst warns instead.
+	if strings.Contains(ctl, "Depends: ca-") {
+		t.Errorf("control depends on a trust-store name that only exists on some releases: %q", ctl)
+	}
+	postinst := string(control["postinst"])
+	if !strings.Contains(postinst, "no CA bundle found") {
+		t.Error("postinst does not warn when no CA bundle is present")
 	}
 	if strings.Contains(ctl, "TODO") || strings.Contains(ctl, "example.com") {
 		t.Errorf("control contains a placeholder:\n%s", ctl)

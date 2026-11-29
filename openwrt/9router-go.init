@@ -23,8 +23,9 @@ RULE_NAME=9router-go-allow-lan
 # first and skipped the flash write when nothing changed. Declaring it in
 # EXTRA_COMMANDS is what makes `9router-go sync_cron <0|1>` dispatch here
 # (rc.common: ALL_COMMANDS="${ALL_COMMANDS} ${EXTRA_COMMANDS}").
-EXTRA_COMMANDS="sync_cron"
-EXTRA_HELP="	sync_cron <0|1>	Install or remove the health-check cron entry"
+EXTRA_COMMANDS="sync_cron status"
+EXTRA_HELP="	sync_cron <0|1>	Install or remove the health-check cron entry
+	status	Print running or not running"
 
 start_service() {
 	local enabled port host data_dir auto_update jwt_secret log_level healthcheck open_lan
@@ -168,6 +169,19 @@ stop_service() {
 	# so a `stop; start` cycle keeps the rule and a boot with open_lan=0
 	# removes it on the next start.
 	return 0
+}
+# status answers `running` / `not running`. procd provides it from 19.07 on, but
+# 18.06's rc.common has no such command at all: it prints the list of available
+# ones and returns 1, so a monitoring script or the VM suite cannot tell a
+# stopped gateway from a release that lacks the verb. Answering from the process
+# table gives every supported release the same contract.
+status() {
+	if pidof "$NAME" >/dev/null 2>&1; then
+		echo running
+		return 0
+	fi
+	echo "not running"
+	return 1
 }
 
 # sync_cron is the rc.common entry point. rc.common does
