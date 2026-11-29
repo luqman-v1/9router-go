@@ -43,6 +43,18 @@ type providerPreferences struct {
 	// the ceiling fails rather than routes to a provider the client
 	// declared too expensive.
 	MaxPrice *maxPriceCeiling `json:"max_price"`
+	// RequireParameters, when true, drops every candidate whose declared
+	// capabilities do not cover the parameters this request actually
+	// carries — the tools it sent, the modalities in its trailing turn.
+	// Without it a candidate can be dispatched a parameter it does not
+	// support, which surfaces upstream as a 400 or as a silently dropped
+	// field. Left false, every candidate is eligible exactly as before.
+	RequireParameters bool `json:"require_parameters,omitempty"`
+	// Requirements is the capability set read off this request's body,
+	// carried here so the filter and both cache keys see one requirement.
+	// It is omitempty so a steer without the filter renders the cache key it
+	// always did.
+	Requirements map[string]bool `json:"requirements,omitempty"`
 }
 
 // maxPriceCeiling is OpenRouter's provider.max_price shape: a hard price
@@ -163,6 +175,14 @@ func (h *ChatHandler) enforcePrefs(w http.ResponseWriter, prefs providerPreferen
 // takeProviderPreferences reads the provider object off a request body and
 // returns the body with that member removed, in one pass.
 //
+// An armed require_parameters also resolves the capability set the request
+// body carries, here rather than at each lane's own detection call: the
+// filter runs inside resolution and inside the combo fallback recursion,
+// neither of which holds the body, and the requirement has to reach both
+// cache keys as part of the steer. It is the only extra decode the feature
+// costs, and it is paid only by a request that asked for the filter — a
+// steer-less body still does no work beyond the presence scan it always did.
+//
 // The scan is token-level rather than a literal-byte precheck: a JSON key
 // may be written with escapes ("prov\u0069der") and still be the provider
 // member, and a byte precheck silently skips both the steer and the strip
@@ -178,6 +198,9 @@ func takeProviderPreferences(body []byte) (providerPreferences, []byte) {
 	// are a hint, and a typo in one must not take a working request down.
 	prefs := providerPreferences{}
 	_ = json.Unmarshal(raw, &prefs)
+	if prefs.RequireParameters {
+		prefs.Requirements = DetectRequiredCapabilities(body)
+	}
 	return prefs, spliceWithoutProvider(body)
 }
 
@@ -318,12 +341,13 @@ func (p providerPreferences) canonical() []byte {
 // active reports whether any preference was set, so a caller that did not
 // ask for steering skips every later step.
 //
-// An armed price ceiling counts as active on its own: it removes candidates
-// and moves the request onto the steer's cache key, so a request that
-// capped its spend cannot be served a response cached for one that did not.
+// An armed filter counts as active on its own — the price ceiling and the
+// parameter requirement both remove candidates and both move the request
+// onto the steer's cache key, so a request that capped its spend or pinned
+// its parameters cannot be served a response cached for one that did not.
 func (p providerPreferences) active() bool {
 	return len(p.Order) > 0 || len(p.Only) > 0 || len(p.Ignore) > 0 ||
-		p.AllowFallbacks != nil || p.MaxPrice.armed()
+		p.AllowFallbacks != nil || p.MaxPrice.armed() || p.RequireParameters
 }
 
 // filterCandidates applies the preferences to a resolved candidate list —
@@ -356,6 +380,11 @@ func (p providerPreferences) filterCandidates(candidates []string, prefixToNode 
 	// so the error a client sees names the preference that emptied the set.
 	kept = p.MaxPrice.filterCandidates(kept, prefixToNode)
 
+	// The parameter requirement runs last, over what price and membership
+	// left: a candidate that cannot serve a parameter the request carries is
+	// not a candidate, for the same reason an excluded provider is not.
+	kept = p.filterByRequirements(kept, prefixToNode)
+
 	kept = orderCandidates(kept, order, prefixToNode)
 	if len(kept) == 0 {
 		return nil, fmt.Errorf("no provider left to route to: the request's provider preferences (%s) exclude every candidate", p.summary())
@@ -375,6 +404,44 @@ func (c *maxPriceCeiling) filterCandidates(candidates []string, prefixToNode map
 		_, model := splitProviderModel(entry)
 		return c.permits(entryProviderID(entry, prefixToNode), model)
 	})
+}
+
+// filterByRequirements removes the candidates that cannot serve every
+// parameter the request carries. It reuses the satisfaction check the
+// capacity adapter already runs, so one capability question is answered one
+// way everywhere in the gateway.
+//
+// A request that detected nothing to require passes every candidate: with an
+// empty requirement set the check is vacuous, and the steer then costs
+// nothing but its cache-key bytes. A candidate the capability table cannot
+// price a verdict for — a bare entry with no model part — does not satisfy,
+// which is the same fail-closed shape the ceiling uses.
+func (p providerPreferences) filterByRequirements(candidates []string, prefixToNode map[string]string) []string {
+	if !p.RequireParameters || len(candidates) == 0 {
+		return candidates
+	}
+	required := requiredCapabilityKeys(p.Requirements)
+	if len(required) == 0 {
+		return candidates
+	}
+	return lo.Filter(candidates, func(entry string, _ int) bool {
+		return modelSatisfiesHard(entry, required)
+	})
+}
+
+// requiredCapabilityKeys renders a requirement map as the ordered key slice
+// the satisfaction check consumes. A nil or empty map yields no keys.
+func requiredCapabilityKeys(required map[string]bool) []string {
+	if len(required) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(required))
+	for k, on := range required {
+		if on {
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 // allowsSingle reports the error a single-model request carries when its
@@ -403,6 +470,14 @@ func (p providerPreferences) allowsSingle(providerID, model string, prefixToNode
 		return fmt.Errorf("provider %q (model %q) is over the request's price ceiling (%s)",
 			id, model, p.MaxPrice.summary())
 	}
+	// The parameter requirement is checked the same way, against the model
+	// that is about to be dispatched a parameter it may not support.
+	if keys := requiredCapabilityKeys(p.Requirements); len(keys) > 0 {
+		if !modelSatisfiesHard(id+"/"+model, keys) {
+			return fmt.Errorf("provider %q (model %q) does not support every parameter the request carries (%s)",
+				id, model, strings.Join(keys, ","))
+		}
+	}
 	return nil
 }
 
@@ -424,6 +499,9 @@ func (p providerPreferences) summary() string {
 	}
 	if p.MaxPrice.armed() {
 		parts = append(parts, p.MaxPrice.summary())
+	}
+	if p.RequireParameters {
+		parts = append(parts, "require_parameters")
 	}
 	return strings.Join(parts, " ")
 }
