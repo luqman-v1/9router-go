@@ -722,6 +722,34 @@ func (s *streamNoteWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// resolveExecutor returns the executor that owns a provider, falling back to
+// the Responses lane forwarder for a custom openai-compatible node.
+//
+// executorFor is an exact lookup, and a custom node's id is dynamic
+// ("openai-compatible-responses-<suffix>"), so no registered executor can
+// claim it. A node whose stored apiType is "responses" therefore reached the
+// generic chat forwarder, which posts messages[] and nested tools to an
+// endpoint that accepts only input[] and flat tools ("function tool name is
+// required"). The fallback is consulted only when no executor matched, so
+// codex, grok-cli, muse, opencode* and custom-JSON nodes keep their own.
+func resolveExecutor(
+	provider, wireModel string,
+	cfg *providers.ProviderConfig,
+	claudeNative, upstreamClaude bool,
+	connData *ConnectionData,
+) executor.Executor {
+	if exec := executorFor(provider, connData); exec != nil {
+		return exec
+	}
+	if claudeNative || upstreamClaude {
+		return nil
+	}
+	if executor.UpstreamSpeaksResponses(provider, wireModel, cfg) {
+		return executor.ForwardCompatibleResponses
+	}
+	return nil
+}
+
 func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	ctx, w := f.Ctx, f.W
 	provider, model := f.Provider, f.Model
@@ -1298,7 +1326,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// can see how much of the window this turn used.
 	injectContextHeaders(w, resolveContextBudget(ctx, provider, model, pipedBody))
 
-	if exec := executorFor(provider, connData); exec != nil {
+	if exec := resolveExecutor(provider, wireModel, providerCfg, claudeNative, upstreamClaude, connData); exec != nil {
 		execReq := &executor.Request{
 			Ctx:          ctx,
 			Client:       httpClient,
@@ -1375,7 +1403,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		if rErr == nil && refreshedKey != "" && refreshedKey != apiKey {
 			log.Info("fallback", "reactive 401 token refresh success, retrying request", "conn", connectionID)
 			apiKey = NormalizeProviderToken(provider, refreshedKey)
-			if exec := executorFor(provider, connData); exec != nil {
+			if exec := resolveExecutor(provider, wireModel, providerCfg, claudeNative, upstreamClaude, connData); exec != nil {
 				retryReq := &executor.Request{
 					Ctx:           ctx,
 					Client:        httpClient,
