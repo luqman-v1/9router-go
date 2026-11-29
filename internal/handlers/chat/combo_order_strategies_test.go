@@ -1,8 +1,11 @@
 package chat
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // heads schedules a strategy n times and returns the member that led each
@@ -120,5 +123,50 @@ func TestComboOrderStrategies_SingleMemberCombosUntouched(t *testing.T) {
 		if !slices.Equal(got, []string{"p/only"}) {
 			t.Fatalf("%s single member: got %v, want [p/only]", strategy, got)
 		}
+	}
+}
+
+// TestComboOrderStrategies_PruneDropsIdleState asserts the TTL bound the
+// order-state constants promise: once the map reaches the cap, an entry idle
+// past orderStateTTL is evicted while a live one is kept. Without this the
+// 30-minute bound in the comment is dead code a lint run rejects.
+func TestComboOrderStrategies_PruneDropsIdleState(t *testing.T) {
+	h := NewChatHandler(nil)
+	h.strategyMu.Lock()
+	h.strategyState = make(map[string]*comboOrderState, orderStateMax+8)
+	for i := 0; i < orderStateMax+4; i++ {
+		h.strategyState[fmt.Sprintf("c-%d", i)] = &comboOrderState{Uses: make(map[string]int)}
+	}
+	h.strategyState["idle"] = &comboOrderState{
+		Uses:     make(map[string]int),
+		LastUsed: time.Now().Add(-orderStateTTL - time.Minute),
+	}
+	h.pruneOrderStateLocked()
+	_, idleGone := h.strategyState["idle"]
+	h.strategyMu.Unlock()
+	if idleGone {
+		t.Fatal("prune kept an entry idle past orderStateTTL")
+	}
+	if len(h.strategyState) == 0 {
+		t.Fatal("prune evicted everything, including live entries")
+	}
+}
+
+// BenchmarkApplyComboStrategy prices the opt-in ordering path the perf gate
+// asks about: one ApplyComboStrategy call per request for every stateful
+// strategy over a comma-joined 20-member chain. It exists to answer AGENTS.md
+// §4.G with a number, not to detect a regression.
+func BenchmarkApplyComboStrategy(b *testing.B) {
+	h := NewChatHandler(nil)
+	models := make([]string, 20)
+	for i := range models {
+		models[i] = "p/m" + strconv.Itoa(i)
+	}
+	for _, strategy := range []string{"lkgp", "least-used", "random", "strict-random"} {
+		b.Run(strategy, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				h.ApplyComboStrategy(strategy, models, "bench-combo", 1)
+			}
+		})
 	}
 }

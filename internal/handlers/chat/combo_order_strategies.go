@@ -74,10 +74,21 @@ func (h *ChatHandler) orderStateForLocked(key string) *comboOrderState {
 	return s
 }
 
-// pruneOrderStateLocked evicts the oldest quarter of idle entries once the map
-// reaches orderStateMax. Deleting a quarter rather than one entry keeps the
-// cost amortised instead of a prune on every request.
+// pruneOrderStateLocked evicts idle order state. The caller holds
+// strategyMu. The shape mirrors pruneComboStickyLocked: a combo's ordering is
+// only needed while the combo is live, idle entries drop at the TTL once the
+// map reaches the cap, and deleting the oldest quarter keeps the cost amortised
+// instead of a prune on every request.
 func (h *ChatHandler) pruneOrderStateLocked() {
+	if len(h.strategyState) < orderStateMax {
+		return
+	}
+	now := time.Now()
+	for k, v := range h.strategyState {
+		if !v.LastUsed.IsZero() && now.Sub(v.LastUsed) > orderStateTTL {
+			delete(h.strategyState, k)
+		}
+	}
 	if len(h.strategyState) < orderStateMax {
 		return
 	}
