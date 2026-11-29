@@ -657,7 +657,9 @@ func qoderFirstNonEmpty(vals ...string) string {
 
 // applyQoderTeamIdentity suffixes a Teams connection's name and email with the
 // organization label. Without it a user's Teams account and their personal
-// qoder-cn account render as the same "user@example.com" row.
+// qoder-cn account render as the same "user@example.com" row. Both the poll
+// path and saveDeviceConnection call it, so it is idempotent: a second pass
+// must not append the label twice ("dev@example.com (Acme) (Acme)").
 func applyQoderTeamIdentity(provider string, t *deviceTokens) {
 	if provider != "qoder-team" {
 		return
@@ -666,11 +668,11 @@ func applyQoderTeamIdentity(provider string, t *deviceTokens) {
 	if orgLabel == "" {
 		return
 	}
-	if t.email != "" {
-		t.email = fmt.Sprintf("%s (%s)", t.email, orgLabel)
+	if emailSuffix := " (" + orgLabel + ")"; t.email != "" && !strings.HasSuffix(t.email, emailSuffix) {
+		t.email += emailSuffix
 	}
-	if t.name != "" {
-		t.name += " · " + orgLabel
+	if nameSuffix := " · " + orgLabel; t.name != "" && !strings.HasSuffix(t.name, nameSuffix) {
+		t.name += nameSuffix
 	}
 }
 

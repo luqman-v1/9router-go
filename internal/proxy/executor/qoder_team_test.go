@@ -71,14 +71,23 @@ func TestQoderModelKeyAcceptsTeamPrefix(t *testing.T) {
 }
 
 // Capability parity (AGENTS.md section 3.E): Teams serves the same catalog as
-// qoder-cn, so a known model must resolve the same window on both.
+// qoder-cn, so every catalog model must resolve the same window, output cap and
+// capability set on both.
 func TestQoderTeamCapabilitiesMatchQoderCN(t *testing.T) {
-	for _, model := range []string{"qmodel_38max", "qfmodel", "smodel"} {
+	teamModels := providers.ProviderModels["qoder-team"]
+	if len(teamModels) != 18 {
+		t.Fatalf("qoder-team catalog = %d models, want 18", len(teamModels))
+	}
+	for _, model := range teamModels {
 		team := providers.GetCapabilitiesDetailForModel("qoder-team", model)
 		cn := providers.GetCapabilitiesDetailForModel("qoder-cn", model)
 		if team.ContextWindow != cn.ContextWindow || team.MaxOutput != cn.MaxOutput {
 			t.Errorf("%s: team (%d/%d) != cn (%d/%d)", model,
 				team.ContextWindow, team.MaxOutput, cn.ContextWindow, cn.MaxOutput)
+		}
+		if team.Vision != cn.Vision || team.Reasoning != cn.Reasoning || team.Tools != cn.Tools ||
+			team.ThinkingFormat != cn.ThinkingFormat || team.ThinkingCanDisable != cn.ThinkingCanDisable {
+			t.Errorf("%s: team capabilities %+v != cn %+v", model, team, cn)
 		}
 		if team.ContextWindow <= 128000 && team.ContextWindow != 0 {
 			t.Errorf("%s resolved to the floor %d", model, team.ContextWindow)

@@ -58,9 +58,13 @@ func TestQoderTeamPollUsesCNOpenAPIAndStoresOrg(t *testing.T) {
 	if got := psdStr(psd, "orgName"); got != "Acme" {
 		t.Errorf("orgName = %q, want Acme", got)
 	}
-	// The row must be distinguishable from the personal qoder-cn account.
-	if email, _ := data["email"].(string); !strings.Contains(email, "Acme") {
-		t.Errorf("email = %q, want the organization label appended", email)
+	// Exact strings, not a substring: a doubled suffix would still contain
+	// "Acme" while rendering "dev@example.com (Acme) (Acme)".
+	if email, _ := data["email"].(string); email != "dev@example.com (Acme)" {
+		t.Errorf("email = %q, want %q", email, "dev@example.com (Acme)")
+	}
+	if out["name"] != "dev@example.com (Acme)" {
+		t.Errorf("response name = %v, want %q", out["name"], "dev@example.com (Acme)")
 	}
 }
 
@@ -129,8 +133,8 @@ func TestQoderTeamDoesNotCollideWithPersonalQoderCN(t *testing.T) {
 	if teamsEmail == personalEmail {
 		t.Errorf("teams and personal rows share email %q", teamsEmail)
 	}
-	if !strings.Contains(teamsEmail, "Acme") {
-		t.Errorf("teams email = %q, want the organization label", teamsEmail)
+	if teamsEmail != "dev@example.com (Acme)" {
+		t.Errorf("teams email = %q, want %q", teamsEmail, "dev@example.com (Acme)")
 	}
 }
 
@@ -159,6 +163,21 @@ func TestQoderOrgIdentityShapes(t *testing.T) {
 	}
 }
 
+// Both the poll path (qoderPoll) and saveDeviceConnection apply the identity
+// suffix, so a second pass must be a no-op — otherwise the row renders
+// "dev@example.com (Acme) (Acme)".
+func TestApplyQoderTeamIdentityIsIdempotent(t *testing.T) {
+	tok := deviceTokens{email: "dev@example.com", name: "Dev", extra: map[string]any{"orgName": "Acme"}}
+	applyQoderTeamIdentity("qoder-team", &tok)
+	applyQoderTeamIdentity("qoder-team", &tok)
+	if tok.email != "dev@example.com (Acme)" {
+		t.Errorf("email = %q, want %q", tok.email, "dev@example.com (Acme)")
+	}
+	if tok.name != "Dev · Acme" {
+		t.Errorf("name = %q, want %q", tok.name, "Dev · Acme")
+	}
+}
+
 // applyQoderTeamIdentity is a no-op for every other provider, so a qoder-cn
 // login can never gain a Teams suffix.
 func TestApplyQoderTeamIdentityOnlyTouchesTeams(t *testing.T) {
@@ -168,8 +187,8 @@ func TestApplyQoderTeamIdentityOnlyTouchesTeams(t *testing.T) {
 		t.Errorf("qoder-cn identity mutated: %+v", tok)
 	}
 	applyQoderTeamIdentity("qoder-team", &tok)
-	if !strings.Contains(tok.email, "Acme") || !strings.Contains(tok.name, "Acme") {
-		t.Errorf("qoder-team identity not suffixed: %+v", tok)
+	if tok.email != "dev@example.com (Acme)" || tok.name != "Dev · Acme" {
+		t.Errorf("qoder-team identity not suffixed once: %+v", tok)
 	}
 }
 
