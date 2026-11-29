@@ -196,7 +196,7 @@ func (s *skillsSearcher) search(ctx context.Context, q string) ([]SkillSearchRes
 	if err != nil {
 		return nil, fmt.Errorf("skills search: github unreachable: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusForbidden {
 		// The anonymous search quota is ten a minute; say so instead of
 		// reporting an empty catalog the operator cannot distinguish from
