@@ -80,6 +80,12 @@ func cloneModelInfo(info *ModelInfo) *ModelInfo {
 		return nil
 	}
 	cp := *info
+	// ComboModels is the one slice a caller is known to replace; copy it so an
+	// in-place element edit can never poison the memo for the rest of the
+	// request.
+	if info.ComboModels != nil {
+		cp.ComboModels = append([]string(nil), info.ComboModels...)
+	}
 	return &cp
 }
 

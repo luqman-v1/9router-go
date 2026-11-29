@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 
 	json "encoding/json/v2"
 )
@@ -18,7 +19,14 @@ type requestSettingsKey struct{}
 // derive from it, so one request pays exactly one row read no matter which
 // helpers ask. The holder is stored as a pointer so the first reader fills it
 // for everyone downstream in the same request.
+//
+// mu guards every field: one request's context is shared across goroutines
+// (the fusion panels each run on the request ctx), so two helpers can land
+// here at once. The lock is held across the lazy row read and parse, not just
+// the field writes — the second reader must wait for the first to finish
+// filling, not race it.
 type requestSettingsHolder struct {
+	mu     sync.Mutex
 	rawStr string
 	// loaded records that rawStr holds the row (or "" for a fresh install);
 	// failed records a read that could not answer, so a broken row is not
@@ -47,10 +55,11 @@ func WithRequestSettings(ctx context.Context) context.Context {
 	return context.WithValue(ctx, requestSettingsKey{}, &requestSettingsHolder{})
 }
 
-// loadRawStr reads the settings row's raw string into the holder, at most once
-// per request. A missing row is a fresh install, recorded as "" — not a
-// failure. Any other read error marks the holder failed.
-func (r *Repo) loadRawStr(holder *requestSettingsHolder) {
+// loadRawStrLocked reads the settings row's raw string into the holder, at most
+// once per request. The caller must hold holder.mu. A missing row is a fresh
+// install, recorded as "" — not a failure. Any other read error marks the
+// holder failed.
+func (r *Repo) loadRawStrLocked(holder *requestSettingsHolder) {
 	if holder.loaded || holder.failed {
 		return
 	}
@@ -91,7 +100,9 @@ func (r *Repo) SettingsForRequest(ctx context.Context) *SettingsData {
 		}
 		return nil
 	}
-	r.loadRawStr(holder)
+	holder.mu.Lock()
+	defer holder.mu.Unlock()
+	r.loadRawStrLocked(holder)
 	if holder.failed {
 		// A row that cannot be read is not a row of defaults: a transient
 		// database failure must not silently switch the operator's settings
@@ -130,7 +141,9 @@ func (r *Repo) SettingsRawForRequest(ctx context.Context) (map[string]any, error
 	if !ok || holder == nil {
 		return r.GetSettingsRaw()
 	}
-	r.loadRawStr(holder)
+	holder.mu.Lock()
+	defer holder.mu.Unlock()
+	r.loadRawStrLocked(holder)
 	if holder.failed {
 		return nil, errors.New("get settings raw: the stored settings row is not readable")
 	}
