@@ -2,7 +2,6 @@ package schedule
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 )
@@ -45,7 +44,9 @@ type ReactiveObservationPruner interface {
 type ReactiveState struct {
 	LastPingAt  string `json:"lastPingAt,omitempty"`
 	LastResetAt string `json:"lastResetAt,omitempty"`
-	FailedAt    string `json:"failedAt,omitempty"`
+	// FailedAt is the earliest instant the connection may be retried after a
+	// failure (now + the house cooldown, or a longer 429 Retry-After).
+	FailedAt string `json:"failedAt,omitempty"`
 }
 
 type manualClock struct {
@@ -148,22 +149,6 @@ func NormalizeReactiveResetKey(resetAt string) string {
 // the percentage left; a non-positive value means exhausted.
 func ReactiveExhausted(remaining float64) bool { return remaining <= 0 }
 
-// ReactiveBlockingExhausted reports whether any non-session window is spent.
-// names are the quota window names the provider reported; exhausted marks which
-// of them are spent; sessionName is the window the reactive decision is made
-// against (upstream quotaKey). Mirrors upstream hasExhaustedBlockingQuota.
-func ReactiveBlockingExhausted(names []string, exhausted map[string]bool, sessionName string) bool {
-	for _, name := range names {
-		if name == sessionName || strings.Contains(strings.ToLower(name), "session") {
-			continue
-		}
-		if exhausted[name] {
-			return true
-		}
-	}
-	return false
-}
-
 // ReactiveRefreshAhead reports whether a Claude tick is close enough to the
 // cached deadline to be worth a usage refetch (upstream refreshAheadMs). The
 // adapter uses it so a tick far from reset reuses the cached window instead of
@@ -173,6 +158,18 @@ func ReactiveRefreshAhead(cachedReset string, now time.Time) bool {
 		return true
 	}
 	return now.After(parseReactiveTime(cachedReset).Add(-reactiveRefreshAhead))
+}
+
+// ReactiveCooldownEnd returns the earliest instant a connection may be tried
+// again after a failure recorded at failedAt. requested is the provider's own
+// delay (a 429 Retry-After); the house floor always applies, and the later of
+// the two wins. A zero requested means "no provider delay".
+func ReactiveCooldownEnd(failedAt time.Time, requested time.Duration) time.Time {
+	end := failedAt.Add(ReactiveFailureCooldown)
+	if requested > 0 && failedAt.Add(requested).After(end) {
+		end = failedAt.Add(requested)
+	}
+	return end
 }
 
 // ShouldReactivePing reports whether one connection is due a reactive ping
@@ -186,28 +183,30 @@ func ReactiveRefreshAhead(cachedReset string, now time.Time) bool {
 // The first observation of a connection only seeds the cache: with no observed
 // deadline to compare against there is nothing to decide, so no ping fires.
 func ShouldReactivePing(provider string, state ReactiveState, cachedReset, resetAt string, now time.Time) (bool, string) {
-	if resetAt == "" {
+	if !validReactiveTime(resetAt) {
 		return false, ""
 	}
-	// A connection that failed recently is left alone for the whole cooldown,
-	// whatever the window says.
-	if state.FailedAt != "" && now.Sub(parseReactiveTime(state.FailedAt)) < ReactiveFailureCooldown {
+	// A connection that failed recently is left alone until its cooldown ends.
+	// FailedAt holds the earliest instant the connection may be retried.
+	if state.FailedAt != "" && now.Before(parseReactiveTime(state.FailedAt)) {
 		return false, ""
 	}
+	cachedOK := validReactiveTime(cachedReset)
 	lastPingedKey := NormalizeReactiveResetKey(state.LastResetAt)
 	resetKey := NormalizeReactiveResetKey(resetAt)
 
 	if provider == "codex" {
 		// First observation: cache only, never ping.
-		if cachedReset == "" {
+		if !cachedOK {
 			return false, ""
 		}
 		// Codex pings only when the deadline slides: an idle window's deadline
 		// moves forward every read, and that slide is the new window. The slide
 		// is measured against the previously observed deadline, not the last
 		// pinged one, so a window that drifted while a ping was suppressed still
-		// counts as new. The minute-normalized key dedupes a sub-minute jitter.
-		if lastPingedKey == resetKey && cachedReset == state.LastResetAt {
+		// counts as new. A deadline already pinged in the same normalized minute
+		// is never pinged twice, whatever the cache holds.
+		if lastPingedKey == resetKey {
 			return false, ""
 		}
 		if parseReactiveTime(resetAt).Sub(parseReactiveTime(cachedReset)) < reactiveCodexDrift {
@@ -219,7 +218,7 @@ func ShouldReactivePing(provider string, state ReactiveState, cachedReset, reset
 	// Claude: catch up a cached deadline that came due and was never pinged,
 	// even when this tick already reports the next window. The fresh deadline
 	// stays cached for later ticks; the caught-up one is what gets marked.
-	if cachedReset != "" && lastPingedKey != NormalizeReactiveResetKey(cachedReset) &&
+	if cachedOK && lastPingedKey != NormalizeReactiveResetKey(cachedReset) &&
 		!now.Before(parseReactiveTime(cachedReset).Add(-reactiveClaudeLead)) {
 		return sPing(cachedReset, state, now, false)
 	}
@@ -242,3 +241,14 @@ func sPing(resetAt string, state ReactiveState, now time.Time, minInterval bool)
 }
 
 func parseReactiveTime(v string) time.Time { t, _ := time.Parse(time.RFC3339Nano, v); return t }
+
+// validReactiveTime reports whether v is a non-empty, parseable timestamp. An
+// unparseable deadline is never a window: it must not match a normalized key or
+// produce a negative drift that suppresses a real ping.
+func validReactiveTime(v string) bool {
+	if v == "" {
+		return false
+	}
+	_, err := time.Parse(time.RFC3339Nano, v)
+	return err == nil
+}

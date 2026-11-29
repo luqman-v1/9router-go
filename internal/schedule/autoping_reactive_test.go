@@ -38,7 +38,7 @@ func (f *fakeReactiveDeps) ReactiveTick(ctx context.Context, provider, connID st
 	if !cfg.Connections[connID] {
 		return last, false, nil
 	}
-	if last.FailedAt != "" && now.Sub(parseTestTime(last.FailedAt)) < ReactiveFailureCooldown {
+	if last.FailedAt != "" && now.Before(parseTestTime(last.FailedAt)) {
 		return last, false, nil
 	}
 	obs := f.observations[provider+":"+connID]
@@ -56,7 +56,7 @@ func (f *fakeReactiveDeps) ReactiveTick(ctx context.Context, provider, connID st
 	}
 	*f.probes = append(*f.probes, reactiveProbe{provider, connID})
 	if err := ping(ctx, provider, connID); err != nil {
-		last.FailedAt = now.UTC().Format(time.RFC3339Nano)
+		last.FailedAt = ReactiveCooldownEnd(now, 0).UTC().Format(time.RFC3339Nano)
 		return last, false, err
 	}
 	last.LastPingAt = now.UTC().Format(time.RFC3339Nano)
@@ -377,6 +377,36 @@ func TestNormalizeReactiveResetKey(t *testing.T) {
 	for _, c := range cases {
 		if got := NormalizeReactiveResetKey(c.in); got != c.want {
 			t.Errorf("NormalizeReactiveResetKey(%q)=%q want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// A deadline already pinged in the same normalized minute is never pinged
+// twice, whatever the cached baseline says.
+func TestShouldReactivePingCodexDedupeIsUnconditional(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	reset := "2026-01-01T17:00:00Z"
+	state := ReactiveState{LastResetAt: reset}
+	// Same minute, different cached baseline: still no ping.
+	if ok, _ := ShouldReactivePing("codex", state, "2026-01-01T15:00:00Z", reset, now); ok {
+		t.Fatal("pinged a deadline already pinged in the same minute")
+	}
+	// A different minute with a real slide does ping.
+	next := "2026-01-01T17:01:00Z"
+	if ok, got := ShouldReactivePing("codex", state, reset, next, now); !ok || got != next {
+		t.Fatalf("slide into a new minute must ping: ok=%v got=%q", ok, got)
+	}
+}
+
+// An unparseable observed deadline is never a window.
+func TestShouldReactivePingRejectsInvalidTimestamps(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, bad := range []string{"not-a-time", "2026-13-99T99:99:99Z"} {
+		if ok, _ := ShouldReactivePing("claude", ReactiveState{}, "", bad, now); ok {
+			t.Errorf("invalid observed deadline %q pinged", bad)
+		}
+		if ok, _ := ShouldReactivePing("codex", ReactiveState{LastResetAt: "2026-01-01T12:00:00Z"}, "2026-01-01T12:00:00Z", bad, now); ok {
+			t.Errorf("invalid codex deadline %q pinged", bad)
 		}
 	}
 }

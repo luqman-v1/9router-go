@@ -27,16 +27,28 @@ type reactiveRateLimited struct{ retryAfter time.Duration }
 func (e *reactiveRateLimited) Error() string { return "reactive usage rate limited" }
 
 // parseRetryAfter reads a Retry-After header (delta-seconds or HTTP-date). A
-// missing or unparseable value yields 0, so the house cooldown still applies.
+// missing, negative or unparseable value yields 0, so the house cooldown still
+// applies; an overflowing delta is capped at maxRetryAfter.
+const maxRetryAfter = 24 * time.Hour
+
 func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && secs >= 0 {
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs < 0 {
+			return 0
+		}
+		if secs > int64(maxRetryAfter/time.Second) {
+			return maxRetryAfter
+		}
 		return time.Duration(secs) * time.Second
 	}
 	if t, err := http.ParseTime(v); err == nil {
-		if d := t.Sub(now); d > 0 {
+		if d := t.Sub(now); d > maxRetryAfter {
+			return maxRetryAfter
+		} else if d > 0 {
 			return d
 		}
 	}
@@ -104,7 +116,7 @@ func (d *DashboardReactiveDeps) ReactiveTick(ctx context.Context, provider, conn
 	// Pruning is the scheduler's job, once per pass, against the full enabled
 	// set (see PruneReactiveObservations). A per-connection prune here would
 	// delete the peer baselines the other connections need.
-	if last.FailedAt != "" && now.Sub(parseReactiveTime(last.FailedAt)) < schedule.ReactiveFailureCooldown {
+	if last.FailedAt != "" && now.Before(parseReactiveTime(last.FailedAt)) {
 		return last, false, nil
 	}
 	token, client, err := d.reactiveCredentials(ctx, provider, connID)
@@ -127,39 +139,48 @@ func (d *DashboardReactiveDeps) ReactiveTick(ctx context.Context, provider, conn
 		// extends the cooldown to the provider's Retry-After when it is longer.
 		return failedReactiveState(last, now, err), false, err
 	}
-	reactiveObsMu.Lock()
-	reactiveObs[key] = obs
-	reactiveObsMu.Unlock()
 	if schedule.ReactiveExhausted(obs.remaining) || obs.blockingDead {
+		d.storeObservation(key, obs)
 		return last, false, nil
 	}
 	shouldPing, resetAt := schedule.ShouldReactivePing(provider, last, cached.resetAt, obs.resetAt, now)
 	if !shouldPing {
+		d.storeObservation(key, obs)
 		return last, false, nil
 	}
 	state := last
 	if err := ping(ctx, provider, connID); err != nil {
-		state.FailedAt = now.UTC().Format(time.RFC3339Nano)
-		return state, false, err
+		// The ping failed, so nothing was consumed: the deadline that was due
+		// stays unmarked and cached, so the catch-up fires again after the
+		// cooldown. The fresh reading is dropped for now.
+		return failedReactiveState(last, now, err), false, err
 	}
+	// The ping succeeded: the fresh reading becomes both the cache baseline and
+	// the marked window.
+	d.storeObservation(key, obs)
 	state.LastPingAt = now.UTC().Format(time.RFC3339Nano)
 	state.LastResetAt = resetAt
 	state.FailedAt = ""
 	return state, true, nil
 }
 
+// storeObservation records one reading as the connection's cache baseline.
+func (d *DashboardReactiveDeps) storeObservation(key string, obs reactiveObservation) {
+	reactiveObsMu.Lock()
+	reactiveObs[key] = obs
+	reactiveObsMu.Unlock()
+}
+
 // failedReactiveState records a failure marker so the cooldown applies. A 429
-// extends the marker forward by the provider's Retry-After when that is longer
-// than the house cooldown, so the next tick waits at least that long.
+// extends the marker to the provider's Retry-After when that is longer than the
+// house cooldown, so the next tick waits until ReactiveCooldownEnd.
 func failedReactiveState(last schedule.ReactiveState, now time.Time, cause error) schedule.ReactiveState {
-	failedAt := now
+	var requested time.Duration
 	var rl *reactiveRateLimited
 	if errors.As(cause, &rl) {
-		if wake := now.Add(rl.retryAfter); wake.After(failedAt) {
-			failedAt = wake
-		}
+		requested = rl.retryAfter
 	}
-	last.FailedAt = failedAt.UTC().Format(time.RFC3339Nano)
+	last.FailedAt = schedule.ReactiveCooldownEnd(now, requested).UTC().Format(time.RFC3339Nano)
 	return last
 }
 
@@ -255,28 +276,15 @@ func (d *DashboardReactiveDeps) observe(ctx context.Context, provider, connID, t
 		remaining, _ := row["remainingPercentage"].(float64)
 		resetAt, _ := row["resetAt"].(string)
 		return reactiveObservation{
-			remaining:    remaining,
-			resetAt:      resetAt,
-			blockingDead: claudeBlockingExhausted(res.quotas),
+			remaining: remaining,
+			resetAt:   resetAt,
+			// Claude eligibility is the session window only. The pinned upstream
+			// config gives the blocking-window rule to Codex alone, so a spent
+			// Claude weekly window must not suppress a session ping.
 		}, nil
 	default:
 		return cached, nil
 	}
-}
-
-// claudeBlockingExhausted reports whether any non-session Claude window is
-// spent. Claude reports weekly and model-scoped weekly windows beside the 5h
-// session window; a spent one blocks a ping the same way it does upstream.
-func claudeBlockingExhausted(quotas map[string]any) bool {
-	names := make([]string, 0, len(quotas))
-	exhausted := map[string]bool{}
-	for name, raw := range quotas {
-		names = append(names, name)
-		row, _ := raw.(map[string]any)
-		remaining, _ := row["remainingPercentage"].(float64)
-		exhausted[name] = schedule.ReactiveExhausted(remaining)
-	}
-	return schedule.ReactiveBlockingExhausted(names, exhausted, "session (5h)")
 }
 
 func quotaResetAt(t time.Time) string {
