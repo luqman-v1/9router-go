@@ -12,3 +12,10 @@ The boot failure had a real cause, not a runner problem: these images run the se
 Verified locally under QEMU/TCG with a real `.ipk`: `boot to root shell`, `guest moves its LAN onto the slirp network` and `fetch gateway ipk over slirp` pass. The install path still fails, and it is not yet understood: `opkg install` reports `Malformed package file` (RC=255) on a package whose bytes match the host byte-for-byte and whose `ar` archive parses cleanly into `debian-binary`, `control.tar.gz` and `data.tar.gz`. That is the next thing to chase; the assertions after the install are therefore still unexecuted.
 
 Stacked on #1548, so the VM now boots a package that carries the backup, health-probe, cron-owner and feed-preflight fixes.
+
+### OpenWrt CI skips itself on changes that cannot affect it
+`openwrt-vm-test.yml` ran on every pull request — roughly 25 runner minutes booting two OpenWrt images — for changes that never touched the package. The job now diffs the branch against its base first and skips every other step unless the diff matches `openwrt/`, `docs/OPENWRT.md`, `scripts/openwrt-*`, `tools/ipkbuild/`, `VERSION`, `Makefile`, or the workflow file itself.
+
+`on: paths:` is deliberately not used: this job's name is a required status check, and a workflow filtered out before it starts never reports, which leaves every unrelated PR stuck on "Expected" and unmergeable. The job still starts, decides in seconds, and reports success when it skips — so the check stays green. `workflow_dispatch` always runs, and an uncomputable diff (force-push, unknown base commit) fails open to running, because silently skipping a real OpenWrt regression costs more than one wasted run.
+
+Trade-off, stated rather than hidden: a pure Go change no longer boots a real image, so a package that builds but does not install would now be caught by the release job instead. The Go unit and integration suites still gate the binary itself.
