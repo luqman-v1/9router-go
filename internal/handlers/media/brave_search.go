@@ -20,6 +20,10 @@ import (
 
 // braveSearchEndpoint swaps the web search path for the news path, matching
 // upstream's endpoint switch on search_type=news.
+// shortcut: the switch only fires on a path ending in /web/search, so a
+// per-connection baseUrl override that points somewhere else keeps its own
+// path and always serves web results. Upgrade only if a custom Brave base
+// ever needs news.
 func braveSearchEndpoint(path, searchType string) string {
 	if searchType != "news" {
 		return path
@@ -45,12 +49,15 @@ func braveSearchParams(targetURL string, body []byte) (string, error) {
 	if err := json.Unmarshal(body, &req); err != nil {
 		return "", fmt.Errorf("invalid search request: %w", err)
 	}
-	q := strings.TrimSpace(req.Query)
+	// The sanitizer the other search lanes already use, so a query carrying
+	// control characters is refused here with the same 400 instead of being
+	// sent upstream (upstream sanitizeQuery rejects it the same way).
+	q := sanitizeSearchQuery(req.Query)
 	if q == "" {
-		q = strings.TrimSpace(req.Prompt)
+		q = sanitizeSearchQuery(req.Prompt)
 	}
 	if q == "" {
-		return "", fmt.Errorf("query is required")
+		return "", fmt.Errorf("missing query in search request")
 	}
 	count := req.MaxResults
 	if count <= 0 {

@@ -245,6 +245,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				braveURL, err := braveSearchParams(targetURL, body)
 				if err != nil {
 					lastErr = err.Error()
+					lastStatus = http.StatusBadRequest
 					continue
 				}
 				targetURL = braveURL
