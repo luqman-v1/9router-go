@@ -24,8 +24,14 @@ exactly the account-scoped cooldown:
   field), the sanitized payload exposes it, and the edit modal renders the
   checkbox with an explanation.
 
+Re-land of the closed #1304 by @luqmannul-hakim, rebased onto current main
+(ctx threading on the lock/record calls, errcheck-clean fallback lock).
+
 Verified: db round-trip (`TestConnectionIgnoresRateLimit_RoundTrip`), selector
 bypass (`TestGetBestConnection_IgnoreRateLimitBypassesAccountCooldown`), write
 side (`TestComboLockRetryable_IgnoreRateLimitSkipsAccountPark`,
 `TestComboLockRetryable_FlaggedStaysSelectableNextRequest`), and PUT
-persistence (`TestHandleUpdateConnection_IgnoreRateLimitToggle`).
+persistence (`TestHandleUpdateConnection_IgnoreRateLimitToggle`), and the live gate
+`web/e2e/connectionIgnoreRateLimit.test.ts` — the checkbox round-trips through
+the server, survives a reload, and the test fails if the modal's payload write
+is disabled.
