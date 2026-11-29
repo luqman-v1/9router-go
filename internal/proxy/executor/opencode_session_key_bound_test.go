@@ -95,10 +95,20 @@ func TestStableSessionRotationFlowWithHashedKey(t *testing.T) {
 
 // TestStableSessionCacheHeapRetainedBounded is the fix-side counterpart of the
 // #1559 probe: after driving the cache to its 1024-entry limit with
-// worst-case header-sized client ids, the retained heap must stay in the
-// sub-MiB range because keys collapse to fixed 64-byte digests. On base this
-// measured 270,362 KiB retained (~264 MiB).
+// worst-case header-sized client ids, the retained heap must stay tiny
+// because keys collapse to fixed 64-byte digests. On base this measured
+// 270,462 KiB retained (~264 MiB).
+//
+// The measurement is a GC-bracketed HeapAlloc delta, which is only exact in a
+// quiet process. The executor package's other tests leave background
+// goroutines (rotation timers, relay clients) that allocate and free
+// concurrently, so the delta carries noise in both directions: a negative
+// delta means the ambient process freed more than this test retained and the
+// bound holds trivially; a positive one can include ambient live bytes. The
+// bound therefore tolerates 16 MiB of noise while still failing on base by
+// more than 16x — the deterministic key-length test above is the precise pin.
 func TestStableSessionCacheHeapRetainedBounded(t *testing.T) {
+	runtime.GC()
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -116,12 +126,16 @@ func TestStableSessionCacheHeapRetainedBounded(t *testing.T) {
 	}
 
 	runtime.GC()
+	runtime.GC()
 	runtime.ReadMemStats(&after)
-	deltaKiB := (after.HeapAlloc - before.HeapAlloc) / 1024
-	// 1024 entries × (80-byte key + ~30-byte minted session + entry struct +
-	// map overhead) stays well under 1 MiB; base retained ~270,000 KiB.
-	if deltaKiB > 1024 {
-		t.Fatalf("retained heap %d KiB exceeds the 1024 KiB bound — cache keys are not bounded", deltaKiB)
+	delta := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	if delta < 0 {
+		delta = 0
 	}
-	t.Logf("retained=%d KiB entries=%d", deltaKiB, stableSessionLimit)
+	deltaKiB := delta / 1024
+	const noiseTolerantBoundKiB = 16 * 1024 // quiet-machine retention is ~180 KiB; base is ~270,000
+	if deltaKiB > noiseTolerantBoundKiB {
+		t.Fatalf("retained heap %d KiB exceeds the %d KiB bound — cache keys are not bounded", deltaKiB, noiseTolerantBoundKiB)
+	}
+	t.Logf("retained=%d KiB entries=%d (quiet-machine reference: ~180 KiB fixed, 270,462 KiB on base)", deltaKiB, stableSessionLimit)
 }
