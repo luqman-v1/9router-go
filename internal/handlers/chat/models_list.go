@@ -724,11 +724,14 @@ func (h *ChatHandler) appendConnectionModels(
 	// Upstream strips the outputAlias/staticAlias/providerId qualifier from
 	// operator-entered ids (enabledModels, alias targets) and from custom rows
 	// it does not — that is why `openrouter/openrouter/free` stays
-	// double-prefixed upstream. Ids that come from the provider's own catalog
-	// (the live /models feed, or the static registry) are the upstream's own
-	// spelling and pass through verbatim: NVIDIA serves
+	// double-prefixed upstream. Upstream runs catalog ids through that same
+	// strip: its rawModelIds are built from the static registry and the live
+	// /models feed alike, then every entry loses the qualifier
+	// (src/app/api/v1/models/route.js, `rawModelIds` → qualifier strip). This
+	// path deliberately diverges and publishes catalog ids verbatim, because
+	// they are the upstream provider's own spelling: NVIDIA serves
 	// `nvidia/nemotron-3-ultra-550b-a55b` beside `stepfun-ai/step-5-preview`,
-	// so stripping the provider qualifier here published
+	// so the upstream-style strip published
 	// `nvidia/nemotron-3-ultra-550b-a55b` — an id no provider answers.
 	// Resolution splits a client id at the first slash, so that spelling
 	// forwarded the bare `nemotron-3-…` and drew a 404. appendStaticModel and
