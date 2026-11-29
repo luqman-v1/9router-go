@@ -330,7 +330,7 @@ IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64' make ipk   # one target only
 ```
 
 Output: `dist/ipk/<openwrt-arch>/`, each holding both packages plus `Packages`
-and `Packages.gz`. `tools/ipkbuild` writes the ar archives and the index;
+and `Packages.gz`. `tools/ipkbuild` writes the `.ipk` tarballs and the index;
 `go test ./tools/ipkbuild/` checks the archive layout, the index/file agreement,
 the architecture aliasing, the Lua LuCI tree and the absence of CRLF in shipped
 scripts.
