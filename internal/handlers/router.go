@@ -193,6 +193,15 @@ func SetupRoutes(r interface {
 	// OAuth & Import Tokens Domain
 	mountOAuthRoutes(r, oauthH)
 
+	// Self-service status & session reads for the authenticated key
+	// (OmniRoute@v3.8.54 parity). Registered in both spellings for the
+	// reason every engine route is: RequestLogger strips a leading /v1/
+	// before routing, and the explicit /v1 form keeps the documented path
+	// reachable through routers that do not mount that middleware.
+	r.Get("/me/status", chatH.HandleMeStatus)
+	r.Get("/v1/me/status", chatH.HandleMeStatus)
+	r.Get("/me/sessions", chatH.HandleMeSessions)
+	r.Get("/v1/me/sessions", chatH.HandleMeSessions)
 	// Usage Real-time SSE Stream & Stats Domain (dashboard topology animation + recent requests)
 	r.Get("/usage/stream", HandleUsageStream(repo))
 	r.Get("/api/usage/stream", HandleUsageStream(repo))

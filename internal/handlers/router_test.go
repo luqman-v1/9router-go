@@ -699,3 +699,27 @@ func TestSetupRoutes_AudioTranslationsRegistered(t *testing.T) {
 		}
 	}
 }
+
+// TestSetupRoutes_MeSelfServiceRegistered pins both spellings of the
+// self-service reads. The bare /v1 form is the documented path; RequestLogger
+// strips the prefix before routing, so a router without that middleware (this
+// one) only reaches the handler through the explicit /v1 registration.
+func TestSetupRoutes_MeSelfServiceRegistered(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := db.NewRepo(database)
+	r := chi.NewRouter()
+	SetupRoutes(r, repo, nil)
+
+	for _, path := range []string{
+		"/me/status", "/v1/me/status", "/me/sessions", "/v1/me/sessions",
+	} {
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code == http.StatusMethodNotAllowed || w.Code == http.StatusNotFound {
+			t.Errorf("expected %s to be registered, got status %d", path, w.Code)
+		}
+	}
+}
