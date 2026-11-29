@@ -3,8 +3,12 @@
 **Status:** proposed — awaiting maintainer scope approval.
 **Surface:** routing / connection rotation, dashboard UI (proposal only).
 **Issue:** see the linked feature request issue.
-**References (not parity ports):** decolua/9router `5ae63d228` (manual connection
-priority), OmniRoute `v3.8.54` (`open-sse/services/codexPlanEligibility.ts`,
+**References (not parity ports):** decolua/9router manual connection priority at
+`src/app/(dashboard)/dashboard/providers/page.js:128-129` and
+`src/app/api/providers/client/route.js:71-72` (both read at the pinned snapshot
+`5ae63d228`, which is the v0.5.123 release commit and carries no priority logic
+of its own), and OmniRoute `v3.8.54`
+(`open-sse/services/codexPlanEligibility.ts`,
 `open-sse/services/combo/accountPreferences.ts`).
 
 This is an original 9router-go proposal. It is not a port of an upstream feature,
@@ -23,10 +27,17 @@ is per provider — it says nothing about which tier a seat is on.
 
 The tier is already known. A Codex connection stores `chatgptPlanType` in
 `providerSpecificData`, written at OAuth/import time and refreshed from live usage
-(`internal/handlers/dashboard/usage_codex_plan_sync.go:33`), and the request path
-already resolves a plan per connection (`internal/handlers/media/codex_image.go:161`,
-`codexPlanType`: token claim first, stored value second). Nothing reads it for
-ordering.
+(`internal/handlers/dashboard/usage_codex_plan_sync.go:33`).
+
+It is not yet known to chat rotation. The only resolver today is
+`codexPlanType` (`internal/handlers/media/codex_image.go:161`), which is
+package-private and has exactly one caller: image generation
+(`internal/handlers/media/codex_image.go:139`). `git grep 'codexPlanType('
+origin/main` finds no caller under `internal/handlers/chat/`. So plan order needs
+a real cross-package change — move or export that resolver into a shared package
+(a plan reader beside `internal/codexquota` is the shape this RFC assumes) and
+call it from chat candidate rotation — not a read of a value the request path
+already computed. Scope must cover that move.
 
 ## Proposal
 
@@ -48,10 +59,12 @@ that list, ahead of connections whose tier is not listed.
 
 Candidates are ranked by `(tier rank, priority)`. `priority` is the existing DB
 column and the existing tie-break, so two Plus seats keep the order the operator
-set by hand. This mirrors what decolua `5ae63d228` already guarantees — manual
-priority is the operator's order, and an absent priority sorts last
-(`(a.priority || 999) - (b.priority || 999)`), which is what
-`connectionSortOrder` does with `999999`.
+set by hand. That is the rule decolua already applies to manual connection
+priority — `(a.priority ?? 999) - (b.priority ?? 999)`, then a stable
+connected-first tie-break (`providers/page.js:128-129`; the client route uses
+`Number.MAX_SAFE_INTEGER` for the absent case, `route.js:71-72`) — and it is what
+`connectionSortOrder` does with `999999`
+(`internal/db/connections.go:20`).
 
 Ranking is a stable sort over the candidate slice the rotation already produced.
 It does not reorder the stored rows and does not write `priority`.
@@ -64,9 +77,9 @@ It does not reorder the stored rows and does not write `priority`.
 - **Unlisted but known** (a tier the operator left out of the list): same bucket
   as unknown.
 - **Stale**: the stored `chatgptPlanType` goes stale when an account changes tier,
-  which is exactly why `syncCodexPlanFromUsage` exists. Ordering reads the same
-  resolution the request path reads (claim first, stored second), so a stale row
-  cannot outrank a live claim.
+  which is exactly why `syncCodexPlanFromUsage` exists. Both selection paths read
+  the shared resolver — token claim first, stored value second — so a stale row
+  cannot outrank a live claim on either path.
 - **Workspace mismatch**: a token that resolves to a different workspace than the
   row was created for is *unknown* for ordering. The gateway must not borrow
   another seat's entitlement to place a connection; `codexquota.ParseSubscription`
@@ -80,23 +93,28 @@ where they run today (`internal/handlers/chat/connections.go:479-540`). Plan ord
 only changes the order of the slice those filters hand to the strategy, and only
 for Codex.
 
-### Direct and combo requests
+### Both selection paths
 
-- **Direct** Codex requests: the candidate list for `provider == "codex"` is
-  ranked before the rotation strategy runs.
+- **Direct** Codex requests: the candidate slice in
+  `internal/handlers/chat/connections.go:479-540` — the one
+  `filterCodexQuotaExhausted` and `applyConnectionStrategy` already reorder — is
+  ranked by tier before the rotation strategy runs.
 - **Combo-backed** Codex requests: the combo's member order is untouched. Plan
-  order applies inside the Codex member's own candidate list, the same place
-  `filterCodexQuotaExhausted` applies.
-- **Non-Codex providers**: untouched. No shared code path changes behaviour for
-  another provider.
+  order applies inside the Codex member's own candidate list, at the same call
+  site and through the same shared resolver, so both paths rank identically.
+- **Non-Codex providers**: untouched. The ranking is gated on
+  `provider == "codex"`, the same guard `filterCodexQuotaExhausted` uses.
 
 ### Dashboard
 
 - The Codex connection row shows the resolved plan as a badge, reusing
   `web/src/lib/ui/Badge.svelte` and the existing row layout. No new asset, no new
   component family.
-- The tier list and the on/off toggle live with the other provider settings,
-  persisted through the existing settings store.
+- The tier list and the on/off toggle are new fields on the typed settings struct
+  `SettingsData` (`internal/db/settings.go:166`), stored as JSON in the existing
+  `settings` table. They reach the dashboard through the existing `GET`/`PUT
+  /api/settings` handlers (`internal/handlers/dashboard/settings.go:59,70`): no
+  `ALTER TABLE`, no SQL migration, no new endpoint.
 - The badge is display-only. It never gates a request and never guesses: no plan,
   no badge.
 
@@ -106,6 +124,23 @@ for Codex.
 - No change to combo model order, quota windows, or the Quota Tracker's own sort.
 - No plan inference from quota windows, token counts or model ids.
 - No change to live accounts, no screenshots of real accounts.
+
+## Compatibility impact
+
+Not "none". Three surfaces change shape, none of them a migration:
+
+- **Settings shape**: two new keys on `SettingsData` (`internal/db/settings.go:166`)
+  plus their JSON names. The row stays a JSON blob in `settings`; an older binary
+  reading a newer row ignores the unknown keys, and a newer binary reading an
+  older row sees the zero value (order off), which is today's behaviour.
+- **API payload**: `GET /api/settings` returns the two keys and `PUT/PATCH
+  /api/settings` accepts them, through the handlers that already exist
+  (`internal/handlers/dashboard/settings.go:59,70`). No new endpoint, no version
+  bump.
+- **Dashboard settings form**: the tier list editor and the toggle are a new
+  block in the existing settings view, persisted by the existing store.
+
+Routing behaviour changes only when the operator turns the setting on.
 
 ## Acceptance (after scope approval)
 
