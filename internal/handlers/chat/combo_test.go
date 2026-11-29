@@ -505,6 +505,41 @@ func TestDetectRequiredCapabilities(t *testing.T) {
 			t.Errorf("expected videoInput to be true")
 		}
 	})
+
+	// The Anthropic Messages API declares a tool as name + input_schema. A
+	// detector that only recognises the OpenAI shape leaves the whole
+	// require_parameters guarantee unarmed on that surface: a client that
+	// declared a tool requirement passes every candidate on /v1/messages.
+	t.Run("native Anthropic tool shape", func(t *testing.T) {
+		body := []byte(`{
+			"messages": [{"role": "user", "content": "Summarize the Go memory model."}],
+			"tools": [
+				{"name": "lookup", "description": "Look up a doc",
+				 "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}}}
+			]
+		}`)
+
+		caps := DetectRequiredCapabilities(body)
+
+		if !caps["tools"] {
+			t.Error("expected tools to be true from the native Anthropic tool shape")
+		}
+	})
+
+	// A server-side tool carries only a type and a name — still a tool the
+	// request depends on, so the requirement must be armed there too.
+	t.Run("Anthropic server tool type", func(t *testing.T) {
+		body := []byte(`{
+			"messages": [{"role": "user", "content": "hi"}],
+			"tools": [{"type": "web_search_20250305", "name": "web_search"}]
+		}`)
+
+		caps := DetectRequiredCapabilities(body)
+
+		if !caps["tools"] {
+			t.Error("expected tools to be true from an Anthropic server tool")
+		}
+	})
 }
 
 func TestReorderByCapabilities(t *testing.T) {

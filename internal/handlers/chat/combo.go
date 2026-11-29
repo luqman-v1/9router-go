@@ -218,7 +218,17 @@ func DetectRequiredCapabilities(body []byte) map[string]bool {
 			if !ok {
 				continue
 			}
-			if tm["type"] == "function" || tm["function"] != nil || tm["functionDeclarations"] != nil {
+			// Three spellings of one tool declaration, because three
+			// surfaces reach this loop: the OpenAI wrapper
+			// ({"type":"function","function":{...}}), Gemini's
+			// functionDeclarations, and the native Anthropic Messages
+			// shape ({"name":...,"input_schema":{...}}) Claude Code
+			// sends on /v1/messages. A detector that only knew the first
+			// left the whole requirement unarmed on that surface, so a
+			// steered request passed every candidate there.
+			if tm["type"] == "function" || tm["function"] != nil ||
+				tm["functionDeclarations"] != nil || tm["name"] != nil ||
+				tm["input_schema"] != nil {
 				required["tools"] = true
 				break
 			}
