@@ -644,6 +644,51 @@ func newSettingsRepoForBudgetTest(t *testing.T, settingsJSON string) *Repo {
 	return NewRepo(database)
 }
 
+// TestParseSettings_CompactAndPromptCacheFlags pins the two new saver
+// switches: each parses on its own, and neither implies the other.
+func TestParseSettings_CompactAndPromptCacheFlags(t *testing.T) {
+	for _, tc := range []struct {
+		raw          string
+		wantCompact  bool
+		wantPrompt   bool
+		wantSemantic bool
+	}{
+		{`{}`, false, false, false},
+		{`{"compactEnabled":true}`, true, false, false},
+		{`{"promptCacheEnabled":true}`, false, true, false},
+		{`{"compactEnabled":true,"promptCacheEnabled":true}`, true, true, false},
+		{`{"compactEnabled":"yes"}`, false, false, false},
+		{`{"semanticCacheEnabled":true}`, false, false, true},
+	} {
+		s, ok := parseSettings(tc.raw)
+		if !ok {
+			t.Fatalf("parse failed for %s", tc.raw)
+		}
+		if s.CompactEnabled != tc.wantCompact {
+			t.Errorf("%s: CompactEnabled = %v, want %v", tc.raw, s.CompactEnabled, tc.wantCompact)
+		}
+		if s.PromptCacheEnabled != tc.wantPrompt {
+			t.Errorf("%s: PromptCacheEnabled = %v, want %v", tc.raw, s.PromptCacheEnabled, tc.wantPrompt)
+		}
+		if s.SemanticCacheEnabled != tc.wantSemantic {
+			t.Errorf("%s: SemanticCacheEnabled = %v, want %v", tc.raw, s.SemanticCacheEnabled, tc.wantSemantic)
+		}
+	}
+}
+
+// TestDefaultSettings_NewSaversStartOff pins the default: both the compaction
+// stage and the exact-match cache ship disabled, like every other lossy or
+// response-caching saver before it.
+func TestDefaultSettings_NewSaversStartOff(t *testing.T) {
+	s := DefaultSettings()
+	if s.CompactEnabled {
+		t.Error("CompactEnabled must default to false")
+	}
+	if s.PromptCacheEnabled {
+		t.Error("PromptCacheEnabled must default to false")
+	}
+}
+
 // TestBudgetCallsCappedAtParse pins that a ceiling above the accepted maximum is
 // refused rather than stored as a wrapped negative.
 //

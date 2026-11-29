@@ -342,6 +342,12 @@ export interface Settings {
   rtkRawRetention?: 'never' | 'failures' | 'always' | string
   /** Folds a tool result that repeats an identical earlier one in the same conversation. */
   toolDedupEnabled?: boolean
+  /**
+   * Context compaction: folds tool outputs behind the protected head and tail
+   * of the conversation into head/tail stubs once the request outgrows the
+   * serving model's context budget.
+   */
+  compactEnabled?: boolean
   cavemanEnabled?: boolean
   cavemanMode?: 'simple' | 'advance' | string
   cavemanLevel?: string
@@ -364,6 +370,12 @@ export interface Settings {
   /** MiniMax Code daily check-in (每日签到). */
   minimaxCheckin?: boolean
   semanticCacheEnabled?: boolean
+  /**
+   * Exact-match response cache: a byte-identical request is answered from the
+   * gateway without a provider call. Independent of the semantic cache — no
+   * similarity matching, only identity.
+   */
+  promptCacheEnabled?: boolean
   semanticCacheTTL?: number
   // Prompt-cache window 9router pins on Claude head anchors: "5m" (default) or "1h".
   claudeCacheTtl?: '5m' | '1h'
