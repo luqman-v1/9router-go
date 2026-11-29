@@ -18,6 +18,7 @@ import (
 	"9router/proxy/internal/observ"
 	"9router/proxy/internal/usagetracker"
 	"9router/proxy/web"
+	"context"
 	json "encoding/json/v2"
 	"github.com/go-chi/chi/v5"
 	"net/http"
@@ -848,9 +849,10 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	rateLimiter.SetBudgetReader(repo)
 	// The fallback itself is read per request, so an operator can raise or drop
 	// a global default without a restart. Only the window, which the live
-	// windows already depend on, is pinned at boot.
-	defaults := func() middleware.Limits {
-		d := repo.GetRateLimitDefaults()
+	// windows already depend on, is pinned at boot. The read goes through the
+	// request's settings holder, so the whole /v1 chain shares one row read.
+	defaults := func(ctx context.Context) middleware.Limits {
+		d := repo.RateLimitDefaultsForRequest(ctx)
 		// The per-IP ceiling is read on the same call, so the limiter and the
 		// key defaults can never be resolved from two different settings
 		// snapshots. It is pushed even when the master switch is off: the IP
@@ -868,12 +870,25 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		return middleware.Limits{RPM: d.RPM, TPM: d.TPM, Concurrency: d.Concurrency}
 	}
 	guardrailStore := guardrails.NewStore(repo.RawDB())
-	// One switch for both taps. It reads the settings row per request, which is
-	// a single indexed read on an already-loaded connection, and buys an
-	// operator an off switch that does not require deleting their policies.
-	guardrailSwitch := guardrails.Switch(func() bool { return repo.GetGuardrailsEnabled() })
+	// One switch for both taps. It reads the settings row through the request's
+	// holder — one read per request shared with every other settings reader —
+	// and buys an operator an off switch that does not require deleting their
+	// policies.
+	guardrailSwitch := guardrails.Switch(func(ctx context.Context) bool { return repo.GuardrailsEnabledForRequest(ctx) })
 	var engineChatH *chat.ChatHandler
 	r.Group(func(r chi.Router) {
+		// Install the per-request holders before any middleware that reads:
+		// one settings-row read and one guardrail policy resolution per request,
+		// shared by the auth, rate-limit and guardrail middleware and every
+		// failover attempt downstream. Both installs are idempotent, so the
+		// chat handler's own install is a no-op.
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := db.WithRequestSettings(r.Context())
+				ctx = guardrails.WithResolveMemo(ctx)
+				next.ServeHTTP(w, r.WithContext(ctx))
+			})
+		})
 		r.Use(middleware.RequireApiKey(repo))
 		r.Use(middleware.RequireRateLimit(rateLimiter, defaults, repo))
 		r.Use(guardrails.Inbound(guardrailStore, guardrailAudit(repo), guardrailSwitch))

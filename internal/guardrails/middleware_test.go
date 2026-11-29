@@ -2,6 +2,7 @@ package guardrails
 
 import (
 	"bytes"
+	"context"
 	json "encoding/json/v2"
 	"io"
 	"net/http"
@@ -272,7 +273,7 @@ func TestInboundKillSwitchStopsEnforcement(t *testing.T) {
 	store := jsonStore(`{"detectors":["pii"],"action":"block"}`)
 	body := chatBody("my email is bob@corp.io")
 
-	status, seen, audits := runMiddlewareWithSwitch(t, store, body, func() bool { return false })
+	status, seen, audits := runMiddlewareWithSwitch(t, store, body, func(context.Context) bool { return false })
 	if status != http.StatusOK {
 		t.Errorf("status = %d, want 200: a disabled switch must not block", status)
 	}
@@ -324,13 +325,13 @@ func runMiddlewareWithSwitch(t *testing.T, store PolicyStore, body string, sw Sw
 // TestSwitchDefaultsOn covers the Switch contract itself: a nil switch is on,
 // and a reading error never disables enforcement.
 func TestSwitchDefaultsOn(t *testing.T) {
-	if !Switch(nil).Enabled() {
+	if !Switch(nil).Enabled(context.Background()) {
 		t.Error("a nil switch must read as enabled")
 	}
-	if !Switch(func() bool { return true }).Enabled() {
+	if !Switch(func(context.Context) bool { return true }).Enabled(context.Background()) {
 		t.Error("a switch returning true must read as enabled")
 	}
-	if Switch(func() bool { return false }).Enabled() {
+	if Switch(func(context.Context) bool { return false }).Enabled(context.Background()) {
 		t.Error("a switch returning false must read as disabled")
 	}
 }

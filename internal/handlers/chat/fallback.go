@@ -1254,7 +1254,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		clientKey := requestKeyFromContext(ctx)
 		ctx = middleware.WithTokenSettler(ctx, func(actual int) {
 			if keyReserved && clientKey != nil {
-				if limit := h.RateLimiter.EffectiveTPM(h.rateLimitDefaults(), clientKey); limit > 0 {
+				if limit := h.RateLimiter.EffectiveTPM(ctx, h.rateLimitDefaults(), clientKey); limit > 0 {
 					h.RateLimiter.SettleTokenUsage(clientKey.ID, limit, reserved, actual)
 				}
 			}
