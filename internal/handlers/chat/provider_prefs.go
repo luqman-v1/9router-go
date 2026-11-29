@@ -54,7 +54,23 @@ type providerPreferences struct {
 	// carried here so the filter and both cache keys see one requirement.
 	// It is omitempty so a steer without the filter renders the cache key it
 	// always did.
-	Requirements map[string]bool `json:"requirements,omitempty"`
+	Requirements requirementSet `json:"requirements,omitempty"`
+}
+
+// requirementSet is the capability map a steered request resolved to. It
+// carries a deterministic MarshalJSON: encoding/json/v2 does not sort map
+// keys and canonical() feeds both cache keys, so a literal struct marshal
+// gave two byte-identical requests two keys whenever more than one
+// capability was detected — an identical request then missed the caches and
+// could be answered twice by different providers.
+type requirementSet map[string]bool
+
+// MarshalJSON renders the set as the sorted capability list. An array, not
+// a re-marshaled object: the list is the only order the encoder cannot
+// invent, and every consumer already reduces the set to that same list
+// through requiredCapabilityKeys.
+func (r requirementSet) MarshalJSON() ([]byte, error) {
+	return json.Marshal(requiredCapabilityKeys(r))
 }
 
 // maxPriceCeiling is OpenRouter's provider.max_price shape: a hard price
@@ -429,8 +445,12 @@ func (p providerPreferences) filterByRequirements(candidates []string, prefixToN
 	})
 }
 
-// requiredCapabilityKeys renders a requirement map as the ordered key slice
+// requiredCapabilityKeys renders a requirement map as the sorted key slice
 // the satisfaction check consumes. A nil or empty map yields no keys.
+//
+// Sorted, not map-ordered: the same set feeds the canonical cache key and
+// the error message that names a model's missing parameter, and both have
+// to read the same for the same request.
 func requiredCapabilityKeys(required map[string]bool) []string {
 	if len(required) == 0 {
 		return nil
@@ -441,6 +461,7 @@ func requiredCapabilityKeys(required map[string]bool) []string {
 			keys = append(keys, k)
 		}
 	}
+	sort.Strings(keys)
 	return keys
 }
 

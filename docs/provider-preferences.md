@@ -116,6 +116,11 @@ is the one the capacity adapter already computes, answered by the same
 satisfaction check, so one capability question has one answer in the
 gateway.
 
+- **A tool is a tool on every wire shape**: the OpenAI wrapper
+  (`{"type":"function","function":{...}}`), Gemini's `functionDeclarations`,
+  and the native Anthropic Messages shape
+  (`{"name":"lookup","input_schema":{...}}`) Claude Code sends on
+  `/v1/messages` all arm the same requirement.
 - **The detected set is what gets required**, not every capability in
   catalogue: a text-only request requires nothing and passes every candidate.
   A request that arms the field and sends nothing to require pays nothing
