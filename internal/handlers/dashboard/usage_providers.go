@@ -2065,10 +2065,9 @@ func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID 
 	if pid == "" {
 		pid = sub.projectID
 	}
+	// An absent tier stays absent: the dashboard has to tell "the provider
+	// reported no plan" apart from a plan literally named "Unknown".
 	plan := sub.plan
-	if plan == "" {
-		plan = "Unknown"
-	}
 	headers := antigravityDashboardHeaders(accessToken)
 	reqBody := map[string]any{}
 	if pid != "" {

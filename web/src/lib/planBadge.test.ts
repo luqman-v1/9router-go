@@ -70,3 +70,24 @@ describe('getPlanBadge', () => {
     expect(getPlanBadge(undefined)).toBeNull()
   })
 })
+
+// Antigravity reports its tier as the top-level `plan` string and never an end
+// date; an older server sent the literal "Unknown" when the provider reported
+// nothing, and that must not reach the screen as a plan called Unknown.
+describe('getPlanBadge for a top-level plan', () => {
+  it('reads the tier Antigravity reports', () => {
+    expect(getPlanBadge({ plan: 'Ultra', quotas: {} })).toEqual({ plan: 'Ultra', expiresAt: null })
+  })
+
+  it('treats the Unknown placeholder as no tier', () => {
+    expect(getPlanBadge({ plan: 'Unknown', quotas: {} })).toBeNull()
+    expect(getPlanBadge({ plan: ' unknown ', quotas: {} })).toBeNull()
+  })
+
+  it('prefers the subscription block when both are present', () => {
+    expect(getPlanBadge({ plan: 'Ultra', subscription: { plan: 'Max 20x' } })).toEqual({
+      plan: 'Max 20x',
+      expiresAt: null,
+    })
+  })
+})

@@ -237,7 +237,10 @@
                 </div>
               {/if}
             {:else}
-              <div class="{resetPrimary} text-text-muted italic">N/A</div>
+              <!-- No timestamp and no countdown: the provider did not say when
+                   this window resets. "N/A" read as "not applicable", which is
+                   a different claim from "the reset time is missing". -->
+              <div class="{resetPrimary} text-text-muted italic">Reset time unknown</div>
             {/if}
           </div>
 
