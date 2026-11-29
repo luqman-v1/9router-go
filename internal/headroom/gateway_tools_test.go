@@ -2,7 +2,6 @@ package headroom
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -184,7 +183,7 @@ func TestGatewayToolsNilRepo(t *testing.T) {
 		if !ok {
 			t.Fatalf("tool %s: expected error, got %#v", name, out)
 		}
-		if msg, _ := e["message"].(string); !strings.Contains(msg, fmt.Sprint("not configured")) {
+		if msg, _ := e["message"].(string); !strings.Contains(msg, "not configured") {
 			t.Errorf("tool %s: error message %q does not mention not configured", name, msg)
 		}
 	}
