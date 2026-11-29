@@ -69,6 +69,51 @@ FROM usageHistory WHERE ` + selfServiceAttribution
 	return out, nil
 }
 
+// GetApiKeyUsageWindows sums one key's requests, tokens and cost across four
+// windows (dayStart, weekStart, monthStart, and lifetime when an arg is "")
+// in a single database read using SUM(CASE WHEN ...) aggregates (AGENTS.md §4.A).
+func (r *Repo) GetApiKeyUsageWindows(ctx context.Context, apiKeyID, plaintextKey, dayStart, weekStart, monthStart string) (today, thisWeek, thisMonth, lifetime UsageWindowTotals, err error) {
+	if r == nil || r.db == nil || plaintextKey == "" {
+		return UsageWindowTotals{}, UsageWindowTotals{}, UsageWindowTotals{}, UsageWindowTotals{}, nil
+	}
+	// One scan, one attribution predicate: each window is a SUM(CASE WHEN
+	// timestamp >= ? ...) over the same rows (AGENTS.md §4.A). Lifetime has no
+	// floor, so it is the unconditioned aggregate and comes last.
+	// Each window is 5 SUM(CASE WHEN timestamp >= ? ...) aggregates; lifetime
+	// is the unconditioned aggregate. One scan, one attribution predicate.
+	const windowCols = `COALESCE(SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN timestamp >= ? THEN COALESCE(promptTokens, 0) ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN timestamp >= ? THEN COALESCE(completionTokens, 0) ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN timestamp >= ? THEN COALESCE(promptTokens, 0) + COALESCE(completionTokens, 0) ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN timestamp >= ? THEN COALESCE(cost, 0.0) ELSE 0 END), 0.0)`
+	const lifetimeCols = `COUNT(*), COALESCE(SUM(COALESCE(promptTokens, 0)), 0),
+  COALESCE(SUM(COALESCE(completionTokens, 0)), 0),
+  COALESCE(SUM(COALESCE(promptTokens, 0) + COALESCE(completionTokens, 0)), 0),
+  COALESCE(SUM(COALESCE(cost, 0.0)), 0.0)`
+	// Placeholders bind in SELECT order: today, thisWeek, thisMonth, then the
+	// attribution predicate.
+	query := `SELECT ` + windowCols + `, ` + windowCols + `, ` + windowCols + `, ` + lifetimeCols +
+		` FROM usageHistory WHERE ` + selfServiceAttribution
+	masked := handlerutil.MaskAPIKey(plaintextKey)
+	args := []any{
+		dayStart, dayStart, dayStart, dayStart, dayStart,
+		weekStart, weekStart, weekStart, weekStart, weekStart,
+		monthStart, monthStart, monthStart, monthStart, monthStart,
+		masked, plaintextKey, masked,
+	}
+	scanDest := []any{
+		&today.Requests, &today.PromptTokens, &today.CompletionTokens, &today.TotalTokens, &today.CostUSD,
+		&thisWeek.Requests, &thisWeek.PromptTokens, &thisWeek.CompletionTokens, &thisWeek.TotalTokens, &thisWeek.CostUSD,
+		&thisMonth.Requests, &thisMonth.PromptTokens, &thisMonth.CompletionTokens, &thisMonth.TotalTokens, &thisMonth.CostUSD,
+		&lifetime.Requests, &lifetime.PromptTokens, &lifetime.CompletionTokens, &lifetime.TotalTokens, &lifetime.CostUSD,
+	}
+	err = r.db.QueryRowContext(ctx, query, args...).Scan(scanDest...)
+	if err != nil {
+		return UsageWindowTotals{}, UsageWindowTotals{}, UsageWindowTotals{}, UsageWindowTotals{}, fmt.Errorf("api key %s usage windows: %w", apiKeyID, err)
+	}
+	return today, thisWeek, thisMonth, lifetime, nil
+}
+
 // SelfServiceSessionQuery is the validated filter of GET /v1/me/sessions.
 type SelfServiceSessionQuery struct {
 	From   string
@@ -170,7 +215,7 @@ LIMIT ? OFFSET ?`,
 	if err != nil {
 		return nil, 0, fmt.Errorf("api key %s sessions: %w", apiKeyID, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := make([]SelfServiceSessionRow, 0, 16)
 	for rows.Next() {

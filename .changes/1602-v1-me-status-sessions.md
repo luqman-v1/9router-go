@@ -12,7 +12,9 @@
   since it stores no session id. `from`/`to` are RFC3339 bounds, `sort` is
   `lastSeen|firstSeen|requests|tokens|cost`, `order` is `asc|desc`, `limit` is
   1..100 (default 50) and `offset` is `>= 0`; the response carries `sessions`,
-  the pre-pagination `total`, `limit` and `offset`.
+  the pre-pagination `total`, `limit` and `offset`. `model` / `provider` query
+  filters are omitted to match `OmniRoute@v3.8.54` `sessionsQuerySchema`
+  (`project/client/clientSessionId/from/to/sort/order/limit/offset`).
 - **Attribution is the ledger's own three-way match** (`clientKey` masked, plus
   the raw and masked spellings in `apiKey`), the same predicate the token quota
   and the per-period budget already read, so rows the upstream Next.js dashboard

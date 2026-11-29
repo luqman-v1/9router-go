@@ -114,23 +114,21 @@ func (h *ChatHandler) HandleMeStatus(w http.ResponseWriter, r *http.Request) {
 	thisWeek := today.AddDate(0, 0, -int((today.Weekday()+6)%7))
 	thisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 
-	windows := []struct {
-		name  string
-		since string
-	}{
-		{"today", today.Format(time.RFC3339)},
-		{"thisWeek", thisWeek.Format(time.RFC3339)},
-		{"thisMonth", thisMonth.Format(time.RFC3339)},
-		{"lifetime", ""},
+	todayTotals, weekTotals, monthTotals, lifetimeTotals, err := repo.GetApiKeyUsageWindows(
+		ctx, key.ID, key.Key,
+		today.Format(time.RFC3339),
+		thisWeek.Format(time.RFC3339),
+		thisMonth.Format(time.RFC3339),
+	)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to build API key status")
+		return
 	}
-	usage := make(map[string]db.UsageWindowTotals, len(windows))
-	for _, win := range windows {
-		totals, err := repo.GetApiKeyUsageWindow(ctx, key.ID, key.Key, win.since)
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to build API key status")
-			return
-		}
-		usage[win.name] = totals
+	usage := map[string]db.UsageWindowTotals{
+		"today":     todayTotals,
+		"thisWeek":  weekTotals,
+		"thisMonth": monthTotals,
+		"lifetime":  lifetimeTotals,
 	}
 
 	allowedModels, err := repo.GetAllowedModels(key.ID)
@@ -194,15 +192,20 @@ func parseMeSessionsQuery(q map[string][]string) (db.SelfServiceSessionQuery, st
 
 	// RFC3339 with an explicit offset, the shape z.string().datetime({offset:
 	// true}) accepts upstream: a bare date or a zone-less stamp is a 400, not a
-	// silently local-time read.
-	for _, bound := range []struct{ name, value string }{{"from", out.From}, {"to", out.To}} {
-		if bound.value == "" {
+	// silently local-time read. Normalize to UTC second-precision Z-form so
+	// stored RFC3339 timestamps compare lexicographically on SQLite and PostgreSQL.
+	for _, bound := range []struct {
+		name string
+		dst  *string
+	}{{"from", &out.From}, {"to", &out.To}} {
+		if *bound.dst == "" {
 			continue
 		}
-		ts, err := time.Parse(time.RFC3339, bound.value)
-		if err != nil || ts.Format(time.RFC3339) != bound.value {
+		ts, err := time.Parse(time.RFC3339, *bound.dst)
+		if err != nil {
 			return out, bound.name + " must be an RFC3339 timestamp with an offset"
 		}
+		*bound.dst = ts.UTC().Format(time.RFC3339)
 	}
 	if out.From != "" && out.To != "" && out.From > out.To {
 		return out, "from must not be after to"

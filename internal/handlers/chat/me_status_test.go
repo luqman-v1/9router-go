@@ -229,6 +229,30 @@ func TestHandleMeSessionsValidation(t *testing.T) {
 	})
 }
 
+func TestHandleMeSessionsRFC3339Bounds(t *testing.T) {
+	repo := openMeTestRepo(t)
+	h := NewChatHandler(repo)
+	key := newMeSelfServiceKey(t, repo, "kbounds", "sk-me-sessions-00000003")
+	seedMeUsage(t, repo, key, "2026-10-31T22:30:00Z", "openai", "gpt-4o", "/v1/chat/completions", 10, 5, 0.1)
+
+	for _, tc := range []struct {
+		name   string
+		target string
+	}{
+		{"offset spelling", "/v1/me/sessions?from=2026-11-01T05:00:00%2B07:00&to=2026-11-01T04:00:00Z"},
+		{"fractional seconds", "/v1/me/sessions?from=2026-11-01T00:00:00.123Z&to=2026-11-02T00:00:00Z"},
+		{"mixed offset range", "/v1/me/sessions?from=2026-11-01T05:00:00%2B07:00&to=2026-11-01T04:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.HandleMeSessions(rec, meRequest(&key.APIKey, tc.target))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestHandleMeSessionsPagination(t *testing.T) {
 	repo := openMeTestRepo(t)
 	h := NewChatHandler(repo)

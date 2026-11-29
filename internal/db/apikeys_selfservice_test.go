@@ -89,6 +89,36 @@ func TestGetApiKeyUsageWindow(t *testing.T) {
 	})
 }
 
+func TestGetApiKeyUsageWindows(t *testing.T) {
+	r := openEphemeralSchemaDB(t)
+	key := newSelfServiceKey(t, r, "k4win", "sk-self-4win-00000000001")
+	other := newSelfServiceKey(t, r, "ko4win", "sk-self-4win-00000000002")
+
+	seedSelfServiceRow(t, r, key, "2026-11-01T10:00:00Z", "openai", "gpt-4o", "/v1/chat/completions", 100, 50, 0.5)
+	seedSelfServiceRow(t, r, key, "2026-11-20T10:00:00Z", "openai", "gpt-4o", "/v1/chat/completions", 200, 25, 1.25)
+	seedSelfServiceRow(t, r, other, "2026-11-21T10:00:00Z", "openai", "gpt-4o", "/v1/chat/completions", 999, 999, 99.0)
+
+	today, week, month, lifetime, err := r.GetApiKeyUsageWindows(
+		context.Background(), key.id, key.raw,
+		"2026-11-20T00:00:00Z", "2026-11-15T00:00:00Z", "2026-11-01T00:00:00Z",
+	)
+	if err != nil {
+		t.Fatalf("GetApiKeyUsageWindows: %v", err)
+	}
+	if today.Requests != 1 || today.TotalTokens != 225 || today.CostUSD != 1.25 {
+		t.Errorf("today = %+v, want 1 req / 225 tok / 1.25", today)
+	}
+	if week.Requests != 1 || week.TotalTokens != 225 {
+		t.Errorf("week = %+v, want 1 req / 225 tok", week)
+	}
+	if month.Requests != 2 || month.TotalTokens != 375 {
+		t.Errorf("month = %+v, want 2 req / 375 tok", month)
+	}
+	if lifetime.Requests != 2 || lifetime.TotalTokens != 375 {
+		t.Errorf("lifetime = %+v, want 2 req / 375 tok", lifetime)
+	}
+}
+
 func TestGetApiKeySessions(t *testing.T) {
 	r := openEphemeralSchemaDB(t)
 	key := newSelfServiceKey(t, r, "ks", "sk-self-sessions-000001")
