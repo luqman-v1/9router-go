@@ -908,6 +908,17 @@ func (h *ChatHandler) applyComboStrategyForConversation(strategy string, models 
 		// only to start that walk at the cheapest member. See
 		// OrderModelsByCascade.
 		return OrderModelsByCascade(models)
+	case "lkgp":
+		// Last-known-good: the member that led the previous order tries first.
+		return h.orderLkgp(orderStateKey(comboName, convKey), models)
+	case "least-used":
+		// Spread the chain: the least scheduled member leads.
+		return h.orderLeastUsed(orderStateKey(comboName, convKey), models)
+	case "random":
+		return orderRandom(models)
+	case "strict-random":
+		// Deal from a shuffled deck: every member leads once before repeats.
+		return h.orderStrictRandom(orderStateKey(comboName, convKey), models)
 	case "capacity":
 		fallthrough
 	default:
