@@ -1112,6 +1112,17 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		// after every rewrite above so none of them can drop it.
 		pipedBody = h.applyCustomExtraBody(pipedBody, provider, wireModel)
 	}
+	// Hydrogen thinks by default and a small client max_tokens is consumed
+	// before any output — the OpenAI-compat endpoint answers empty with
+	// finish_reason=length. Floor it to the native lane's output floor (see
+	// EnsureOpenAIHydrogenOutputFloor). Gated on the wire the upstream speaks,
+	// not the client endpoint: a /v1/messages body was already converted to
+	// Chat above (claudeBodyForNonClaudeUpstream) and hits the same endpoint.
+	if providerCfg.IsGeminiOpenAICompat() {
+		if floored := translator.EnsureOpenAIHydrogenOutputFloor(pipedBody); floored != nil {
+			pipedBody = floored
+		}
+	}
 
 	// Strict pattern validation: strip regex lookarounds and malformed patterns
 	// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
