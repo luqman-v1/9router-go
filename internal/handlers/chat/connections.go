@@ -496,8 +496,12 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 				if boundConn != nil && !excludeSet[boundConn.ID] && codexAccountServesModel(boundConn, model) {
 					if serviceKind == "" || boundConn.IsMediaActive(serviceKind) {
 						if !h.connectionModelBlocked(boundConn, provider, model) {
-							if until, ok := accountParkBlocked(boundConn, now); !ok || !until.After(now) {
-								conn = boundConn
+							// A rejected grant or a banned account is never bypassed, even
+							// flagged: waiting the park out cannot repair either one.
+							if _, binding := bindingParkBlocked(boundConn, now); !binding {
+								if until, ok := accountParkBlocked(boundConn, now); !ok || !until.After(now) {
+									conn = boundConn
+								}
 							}
 						}
 					}
@@ -567,8 +571,17 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 					// ignoreRateLimit shortens exactly the quota half of that park:
 					// a flagged account is handed out while rateLimitedUntil is
 					// still in the future, and the ride-out window is logged so an
-					// operator can see the bypass working. The OAuth half of
-					// ConnectionBlockedUntil stays binding above.
+					// operator can see the bypass working.
+					// The reauth and ban parks the bypass must not lift: a dead
+					// grant answers 401 and a banned account answers 403, so
+					// waiting either out cannot make the connection usable.
+					if until, ok := bindingParkBlocked(c, now); ok {
+						inCooldown = append(inCooldown, c)
+						if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
+							cooldownUntil = until
+						}
+						continue
+					}
 					if until, ok := accountParkBlocked(c, now); ok && until.After(now) {
 						if ride := ignoredAccountPark(c, now); !ride.IsZero() {
 							log.Info("connections", "ignoring rate-limit cooldown on flagged connection",
@@ -731,7 +744,14 @@ func (h *ChatHandler) pinnedConnectionIneligible(ctx context.Context, conn *mode
 			return true, "media disabled for " + kind
 		}
 	}
-	if until, ok := accountParkBlocked(conn, time.Now()); ok && until.After(time.Now()) {
+	now := time.Now()
+	// The reauth and ban parks stay binding even for a flagged
+	// connection: neither is repaired by waiting it out.
+	if until, ok := bindingParkBlocked(conn, now); ok && until.After(now) {
+		return true, "account cooldown until " + until.UTC().Format(time.RFC3339)
+	}
+	// The quota park is the one ignoreRateLimit lifts.
+	if until, ok := accountParkBlocked(conn, now); ok && until.After(now) {
 		return true, "account cooldown until " + until.UTC().Format(time.RFC3339)
 	}
 	if model == "" {

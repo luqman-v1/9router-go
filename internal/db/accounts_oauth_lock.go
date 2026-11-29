@@ -100,10 +100,11 @@ func ConnectionRequiresReauth(rawData string) bool {
 
 // ConnectionIgnoresRateLimit reports whether the operator flagged this
 // connection to keep serving while it is rate limited (the dashboard
-// "ignore rate limit" toggle). Only the account-scoped parks read through
-// ConnectionBlockedUntil honour it: a model lock, an OAuth reauth park and a
-// quota cache stay binding, because waiting those out cannot help — the
-// upstream answer is already known.
+// "ignore rate limit" toggle). It is honoured on exactly one park: the
+// account-scoped quota cooldown the selector reads through
+// ConnectionAccountCooldownUntil. A model lock, an OAuth reauth park, an
+// account-ban lockout and a quota cache stay binding, because waiting those
+// out cannot help — the upstream answer is already known.
 func ConnectionIgnoresRateLimit(rawData string) bool {
 	raw, ok := parseConnData(rawData)
 	if !ok {
@@ -129,20 +130,15 @@ func ConnectionAccountCooldownUntil(rawData string) (time.Time, bool) {
 // selectable again across the account-scoped cooldowns, so the selector can
 // ask one question instead of one per park.
 //
-// A connection carrying ignoreRateLimit reports "not blocked": the operator
-// asked for this account to keep serving while it is rate limited. The OAuth
-// park is read directly by callers that must stay binding (the forced-fallback
-// sweep and the pinned-probe check), and those callers consult
-// ConnectionIgnoresRateLimit themselves only for the quota cooldown.
+// Every park it folds in is answered by waiting it out — the quota window, a
+// rejected grant's backoff, an account-ban lockout — so this helper carries no
+// operator bypass. A caller that must bypass one of them reads that park's own
+// helper instead (ConnectionAccountCooldownUntil for the quota cooldown the
+// operator can flag through ignoreRateLimit), which keeps the bypass from
+// leaking into callers nobody wrote it for.
 func ConnectionBlockedUntil(rawData string) (time.Time, bool) {
 	raw, ok := parseConnData(rawData)
 	if !ok {
-		return time.Time{}, false
-	}
-	// The operator's bypass: a flagged connection is never reported blocked by
-	// the account cooldowns below. Callers that need the underlying park read
-	// ConnectionAccountCooldownUntil / ConnectionOAuthLockUntil directly.
-	if v, ok := raw["ignoreRateLimit"].(bool); ok && v {
 		return time.Time{}, false
 	}
 	earliest, found := readTimestampField(raw, "rateLimitedUntil")

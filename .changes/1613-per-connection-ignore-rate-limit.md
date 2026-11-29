@@ -18,8 +18,12 @@ exactly the account-scoped cooldown:
   it again. Within one failing request the connection is still excluded, so a
   turn never hammers the same exhausted account.
 - Deliberately untouched: per-model locks (a dead model fails on every
-  connection), the OAuth re-login park, provider node limits, and combo
-  Retry-After pass waits.
+  connection), the OAuth re-login park, the account-ban lockout, provider node
+  limits, and combo Retry-After pass waits. `accountParkBlocked` reads
+  `ConnectionAccountCooldownUntil` (the quota field only) and every caller also
+  asks `bindingParkBlocked`, so a flagged connection with a dead grant or a
+  banned account stays out of the pinned, affinity and rotation paths.
+  `db.ConnectionBlockedUntil` itself carries no bypass.
 - `PUT /api/connections/{id}` accepts `ignoreRateLimit` (false removes the
   field), the sanitized payload exposes it, and the edit modal renders the
   checkbox with an explanation.
@@ -27,11 +31,14 @@ exactly the account-scoped cooldown:
 Re-land of the closed #1304 by @luqmannul-hakim, rebased onto current main
 (ctx threading on the lock/record calls, errcheck-clean fallback lock).
 
-Verified: db round-trip (`TestConnectionIgnoresRateLimit_RoundTrip`), selector
-bypass (`TestGetBestConnection_IgnoreRateLimitBypassesAccountCooldown`), write
-side (`TestComboLockRetryable_IgnoreRateLimitSkipsAccountPark`,
+Verified: db round-trip (`TestConnectionIgnoresRateLimit_RoundTrip`,
+`TestConnectionBlockedUntil_KeepsReauthAndBanParksForAFlaggedBlob`), selector
+bypass (`TestGetBestConnection_IgnoreRateLimitBypassesAccountCooldown`), the
+binding-park fixture
+(`TestPinnedConnectionIneligible_FlaggedKeepsReauthAndBanParks`), write side
+(`TestComboLockRetryable_IgnoreRateLimitSkipsAccountPark`,
 `TestComboLockRetryable_FlaggedStaysSelectableNextRequest`), and PUT
-persistence (`TestHandleUpdateConnection_IgnoreRateLimitToggle`), and the live gate
-`web/e2e/connectionIgnoreRateLimit.test.ts` — the checkbox round-trips through
-the server, survives a reload, and the test fails if the modal's payload write
-is disabled.
+persistence (`TestHandleUpdateConnection_IgnoreRateLimitToggle`), and the live
+gate `web/e2e/connectionIgnoreRateLimit.test.ts` — the checkbox round-trips
+through the server, survives a reload, and the test fails if the modal's
+payload write is disabled.

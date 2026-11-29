@@ -17,14 +17,17 @@ import (
 // of parking for the full announced wait.
 //
 // The bypass is deliberately narrow. It covers exactly the two behaviours the
-// operator wants gone for a custom endpoint: the account park the selector
-// reads through ConnectionBlockedUntil, and the park the failure loops write
-// through LockConnectionRateLimit. It does NOT touch:
+// operator wants gone for a custom endpoint: the account-scoped quota cooldown
+// the selector reads through accountParkBlocked (rateLimitedUntil, the field
+// LockConnectionRateLimit writes), and the park the failure loops write through
+// LockConnectionRateLimit. It does NOT touch:
 //
 //   - per-model locks (modelLock_<model>) — a model that 404s or is declared
 //     dead fails on every connection; retrying it can only deepen the failure;
 //   - the OAuth reauth park (oauthLockedUntil) — a dead grant answers 401
 //     until re-logged, so forcing it wastes the account and a token refresh;
+//   - the account-ban lockout (accountLockedUntil) — a banned account answers
+//     403, and waiting the ladder out cannot repair it;
 //   - provider node limits (RPM/TPM/concurrency) — a contract the operator
 //     set themselves on the node editor;
 //   - combo Retry-After pass waits — request-scoped pacing, not an account
@@ -46,14 +49,33 @@ func ctxConnIgnoresRateLimit(connData *ConnectionData) bool {
 }
 
 // accountParkBlocked is the selector's account-cooldown question with the
-// bypass applied: a flagged connection is never parked by rateLimitedUntil.
-// OAuth reauth parks are checked by the caller before this helper and stay
-// binding.
+// bypass applied: a flagged connection is never parked by the account-scoped
+// quota cooldown (rateLimitedUntil).
+//
+// The bypass covers that one park and nothing else. Every caller also asks
+// bindingParkBlocked, which reports the parks the toggle must not lift.
 func accountParkBlocked(c *models.ProviderConnection, now time.Time) (time.Time, bool) {
 	if ignoresRateLimit(c) {
 		return time.Time{}, false
 	}
-	return db.ConnectionBlockedUntil(c.Data)
+	return db.ConnectionAccountCooldownUntil(c.Data)
+}
+
+// bindingParkBlocked reports the earliest park the bypass must not lift: a
+// rejected OAuth grant (oauthLockedUntil) and an account-ban lockout
+// (accountLockedUntil). Neither is repaired by waiting it out — a dead grant
+// answers 401 until the operator re-logs in, a banned account answers 403 —
+// so dialling a flagged connection for one only burns a token refresh. Zero
+// and false when nothing is binding.
+func bindingParkBlocked(c *models.ProviderConnection, now time.Time) (time.Time, bool) {
+	earliest, found := time.Time{}, false
+	if until, ok := db.ConnectionOAuthLockUntil(c.Data); ok && until.After(now) && (!found || until.Before(earliest)) {
+		earliest, found = until, true
+	}
+	if until, ok := db.ConnectionAccountLockUntil(c.Data); ok && until.After(now) && (!found || until.Before(earliest)) {
+		earliest, found = until, true
+	}
+	return earliest, found
 }
 
 // ignoredAccountPark returns the park a bypassed connection carries, for the

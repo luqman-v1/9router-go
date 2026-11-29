@@ -1,12 +1,14 @@
 package chat
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"testing"
 	"time"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/models"
 )
 
 // bypassData builds a connection data blob with the operator's
@@ -98,5 +100,66 @@ func TestIgnoredAccountPark_ReportsTheRiddenOutWindow(t *testing.T) {
 	}
 	if !ride.After(time.Now()) {
 		t.Errorf("ignoredAccountPark = %s, want a future instant", ride.UTC())
+	}
+}
+
+// A flagged connection carrying a live OAuth reauth park or an account-ban
+// lockout must stay ineligible on the pinned path. Neither park is repaired by
+// waiting it out — a dead grant answers 401 until the operator re-logs in, a
+// banned account answers 403 — so the toggle must not hand a pinned request
+// to one. The control rows prove the same fixture is selectable once only the
+// quota cooldown is left, and that the flag itself does not cause the refusal.
+func TestPinnedConnectionIneligible_FlaggedKeepsReauthAndBanParks(t *testing.T) {
+	quota := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	reauth := time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339)
+	ban := time.Now().UTC().Add(3 * time.Hour).Format(time.RFC3339)
+
+	tests := []struct {
+		name           string
+		data           string
+		wantIneligible bool
+	}{
+		{
+			name:           "flagged with a live reauth park",
+			data:           `{"apiKey":"sk-x","rateLimitedUntil":"` + quota + `","oauthLockedUntil":"` + reauth + `","ignoreRateLimit":true}`,
+			wantIneligible: true,
+		},
+		{
+			name:           "flagged with a live account-ban lockout",
+			data:           `{"apiKey":"sk-x","rateLimitedUntil":"` + quota + `","accountLockedUntil":"` + ban + `","ignoreRateLimit":true}`,
+			wantIneligible: true,
+		},
+		{
+			name:           "unflagged with a live reauth park",
+			data:           `{"apiKey":"sk-x","rateLimitedUntil":"` + quota + `","oauthLockedUntil":"` + reauth + `"}`,
+			wantIneligible: true,
+		},
+		{
+			name:           "flagged with only the quota cooldown",
+			data:           `{"apiKey":"sk-x","rateLimitedUntil":"` + quota + `","ignoreRateLimit":true}`,
+			wantIneligible: false,
+		},
+		{
+			name:           "unflagged with only the quota cooldown",
+			data:           `{"apiKey":"sk-x","rateLimitedUntil":"` + quota + `"}`,
+			wantIneligible: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler, cleanup := setupHandlerForForward(t)
+			defer cleanup()
+
+			conn := &models.ProviderConnection{
+				ID:       "conn-flagged",
+				Provider: "deepseek",
+				IsActive: 1,
+				Data:     tt.data,
+			}
+			ineligible, reason := handler.pinnedConnectionIneligible(context.Background(), conn, nil, "deepseek-chat")
+			if ineligible != tt.wantIneligible {
+				t.Fatalf("ineligible = %v (%s), want %v", ineligible, reason, tt.wantIneligible)
+			}
+		})
 	}
 }

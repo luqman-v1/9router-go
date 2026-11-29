@@ -1043,6 +1043,10 @@ func (h *ChatHandler) comboEntrySendable(modelInfo *ModelInfo, excludeIDs []stri
 		if h.connectionModelBlocked(c, modelInfo.Provider, modelInfo.Model) {
 			continue
 		}
+		// A reauth park or an account ban is never bypassed, even flagged.
+		if _, binding := bindingParkBlocked(c, now); binding {
+			continue
+		}
 		if until, ok := accountParkBlocked(c, now); ok && until.After(now) {
 			continue
 		}
