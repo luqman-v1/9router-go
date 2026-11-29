@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,30 @@ import (
 var (
 	errReactiveAuthExpired = errors.New("reactive usage authentication expired")
 )
+
+// reactiveRateLimited marks a 429 from the usage endpoint. retryAfter is the
+// provider's requested delay; the cooldown applied is max(retryAfter, house
+// floor) so a 429 can never shorten the failure cooldown.
+type reactiveRateLimited struct{ retryAfter time.Duration }
+
+func (e *reactiveRateLimited) Error() string { return "reactive usage rate limited" }
+
+// parseRetryAfter reads a Retry-After header (delta-seconds or HTTP-date). A
+// missing or unparseable value yields 0, so the house cooldown still applies.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && secs >= 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := t.Sub(now); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
 
 // reactiveObservation is one quota reading: the session window's remaining
 // fraction and reset deadline, plus whether any blocking (non-session) window
@@ -51,7 +76,10 @@ var (
 )
 
 // pruneReactiveObs drops cache entries for connections that are no longer
-// configured, so a removed connection cannot leave state behind.
+// enabled, so a removed or opted-out connection cannot leave state behind. It
+// takes the full keep set (every enabled provider:connection this pass) — a
+// per-connection keep set would delete the peer baselines the other
+// connections need for Codex drift and Claude catch-up.
 func pruneReactiveObs(keep map[string]struct{}) {
 	reactiveObsMu.Lock()
 	defer reactiveObsMu.Unlock()
@@ -62,15 +90,20 @@ func pruneReactiveObs(keep map[string]struct{}) {
 	}
 }
 
+// PruneReactiveObservations drops cached observations for connections that are
+// no longer enabled. The scheduler calls it once per pass with the full enabled
+// set; keep is keyed by "provider:connID".
+func PruneReactiveObservations(keep map[string]struct{}) { pruneReactiveObs(keep) }
+
 // ReactiveTick implements schedule.ReactiveDeps.
 func (d *DashboardReactiveDeps) ReactiveTick(ctx context.Context, provider, connID string, cfg schedule.Config, last schedule.ReactiveState, ping schedule.PingFunc) (schedule.ReactiveState, bool, error) {
 	if d == nil || d.chatH == nil || ping == nil || !cfg.Connections[connID] {
 		return last, false, nil
 	}
 	now := time.Now().UTC()
-	// Keep only this connection's cache entry: a connection removed from the
-	// settings map must not leave state behind for the process life.
-	pruneReactiveObs(map[string]struct{}{provider + ":" + connID: {}})
+	// Pruning is the scheduler's job, once per pass, against the full enabled
+	// set (see PruneReactiveObservations). A per-connection prune here would
+	// delete the peer baselines the other connections need.
 	if last.FailedAt != "" && now.Sub(parseReactiveTime(last.FailedAt)) < schedule.ReactiveFailureCooldown {
 		return last, false, nil
 	}
@@ -78,7 +111,7 @@ func (d *DashboardReactiveDeps) ReactiveTick(ctx context.Context, provider, conn
 	if err != nil {
 		// An OAuth refresh failure is a connection failure: cool down, do not
 		// retry the refresh every tick.
-		return failedReactiveState(last, now), false, err
+		return failedReactiveState(last, now, err), false, err
 	}
 	if token == "" || client == nil {
 		return last, false, nil
@@ -90,8 +123,9 @@ func (d *DashboardReactiveDeps) ReactiveTick(ctx context.Context, provider, conn
 	obs, err := d.observe(ctx, provider, connID, token, client, cached, last, now)
 	if err != nil {
 		// A usage read failure (unreachable provider, 5xx) is a connection
-		// failure too: cool down rather than hammering the endpoint.
-		return failedReactiveState(last, now), false, err
+		// failure too: cool down rather than hammering the endpoint. A 429
+		// extends the cooldown to the provider's Retry-After when it is longer.
+		return failedReactiveState(last, now, err), false, err
 	}
 	reactiveObsMu.Lock()
 	reactiveObs[key] = obs
@@ -114,9 +148,18 @@ func (d *DashboardReactiveDeps) ReactiveTick(ctx context.Context, provider, conn
 	return state, true, nil
 }
 
-// failedReactiveState records a failure marker so the cooldown applies.
-func failedReactiveState(last schedule.ReactiveState, now time.Time) schedule.ReactiveState {
-	last.FailedAt = now.UTC().Format(time.RFC3339Nano)
+// failedReactiveState records a failure marker so the cooldown applies. A 429
+// extends the marker forward by the provider's Retry-After when that is longer
+// than the house cooldown, so the next tick waits at least that long.
+func failedReactiveState(last schedule.ReactiveState, now time.Time, cause error) schedule.ReactiveState {
+	failedAt := now
+	var rl *reactiveRateLimited
+	if errors.As(cause, &rl) {
+		if wake := now.Add(rl.retryAfter); wake.After(failedAt) {
+			failedAt = wake
+		}
+	}
+	last.FailedAt = failedAt.UTC().Format(time.RFC3339Nano)
 	return last
 }
 
@@ -170,12 +213,13 @@ func (d *DashboardReactiveDeps) observe(ctx context.Context, provider, connID, t
 		return reactiveObservation{
 			remaining:    quota.Session.RemainingPercentage,
 			resetAt:      quotaResetAt(quota.Session.ResetAt),
-			blockingDead: schedule.ReactiveExhausted(quota.Weekly.RemainingPercentage),
+			blockingDead: quota.HasWeekly && schedule.ReactiveExhausted(quota.Weekly.RemainingPercentage),
 		}, nil
 	case "claude":
-		// Far from reset and nothing pinged yet: reuse the cached window
-		// instead of asking the provider every minute (upstream refreshAheadMs).
-		if last.LastResetAt == "" && !schedule.ReactiveRefreshAhead(cached.resetAt, now) {
+		// Reuse the cached window while it is far from reset (upstream
+		// refreshAheadMs), whatever the ping history: the 5m gate is about
+		// how close the deadline is, not whether a ping already fired.
+		if !schedule.ReactiveRefreshAhead(cached.resetAt, now) {
 			return cached, nil
 		}
 		headers := map[string]string{
@@ -191,12 +235,17 @@ func (d *DashboardReactiveDeps) observe(ctx context.Context, provider, connID, t
 		} else {
 			fetchURL += "&"
 		}
-		status, _, body, err := usageDoWithClient(ctx, client, http.MethodGet, fetchURL+"cedar_ember=1&skip_spend=1", headers, nil)
+		status, hdr, body, err := usageDoWithClient(ctx, client, http.MethodGet, fetchURL+"cedar_ember=1&skip_spend=1", headers, nil)
 		if err != nil {
 			return cached, err
 		}
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
 			return cached, errReactiveAuthExpired
+		}
+		if status == http.StatusTooManyRequests {
+			// Respect the provider's Retry-After, but never retry sooner than
+			// the house failure cooldown.
+			return cached, &reactiveRateLimited{retryAfter: parseRetryAfter(hdr.Get("Retry-After"), now)}
 		}
 		if status < 200 || status >= 300 {
 			return cached, errors.New("claude reactive usage unavailable")

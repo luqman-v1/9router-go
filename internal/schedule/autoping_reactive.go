@@ -33,6 +33,14 @@ type ReactiveDeps interface {
 	ReactiveTick(ctx context.Context, provider, connID string, cfg Config, last ReactiveState, ping PingFunc) (ReactiveState, bool, error)
 }
 
+// ReactiveObservationPruner is an optional seam: a ReactiveDeps that caches
+// per-connection observations implements it so the scheduler can drop entries
+// for connections that are no longer enabled, once per pass, against the full
+// enabled set. Without it the cache is simply never pruned.
+type ReactiveObservationPruner interface {
+	PruneReactiveObservations(keep map[string]struct{})
+}
+
 // ReactiveState is the per-connection marker kept bounded in memory.
 type ReactiveState struct {
 	LastPingAt  string `json:"lastPingAt,omitempty"`
@@ -57,6 +65,7 @@ func (s *Scheduler) reactiveTick(ctx context.Context) []error {
 	if s.Reactive == nil || s.Ping == nil {
 		return nil
 	}
+	keep := map[string]struct{}{}
 	var errs []error
 	for _, provider := range reactiveProviders {
 		cfg := Config{}
@@ -67,6 +76,7 @@ func (s *Scheduler) reactiveTick(ctx context.Context) []error {
 			if !on {
 				continue
 			}
+			keep[provider+":"+connID] = struct{}{}
 			last := s.reactiveState(provider, connID)
 			state, pinged, err := s.Reactive.ReactiveTick(ctx, provider, connID, cfg, last, s.Ping)
 			if err != nil {
@@ -76,6 +86,9 @@ func (s *Scheduler) reactiveTick(ctx context.Context) []error {
 				s.setReactiveState(provider, connID, state)
 			}
 		}
+	}
+	if p, ok := s.Reactive.(ReactiveObservationPruner); ok {
+		p.PruneReactiveObservations(keep)
 	}
 	s.pruneReactiveState()
 	return errs

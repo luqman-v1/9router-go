@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -293,5 +294,158 @@ func TestReactiveAdapterCodexFirstObservationThenSlide(t *testing.T) {
 		t.Fatalf("tick 3: %v", err)
 	} else if !did || pinged != 1 {
 		t.Fatalf("slide after interval: did=%v pings=%d want true/1", did, pinged)
+	}
+}
+
+// Two enabled Codex connections must keep their own observation baselines: a
+// tick for one must not prune the other's cache entry. A removed connection's
+// entry is dropped on the next pass.
+func TestReactiveAdapterKeepsPeerBaselinesAndPrunesRemoved(t *testing.T) {
+	h, repo, cleanup := newReactiveAdapterEnv(t)
+	defer cleanup()
+	addOAuthConn(t, repo, "codex-1", "codex", "tok1")
+	addOAuthConn(t, repo, "codex-2", "codex", "tok2")
+	reactiveObsMu.Lock()
+	delete(reactiveObs, "codex:codex-1")
+	delete(reactiveObs, "codex:codex-2")
+	reactiveObsMu.Unlock()
+
+	seed := time.Now().UTC().Add(3 * time.Hour).Unix()
+	body := `{"rate_limit":{"primary_window":{"used_percent":10,"reset_at":` +
+		strconv.FormatInt(seed, 10) +
+		`},"secondary_window":{"used_percent":10,"reset_at":` +
+		strconv.FormatInt(seed, 10) + `}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	old := codexquota.UsageURL
+	codexquota.UsageURL = srv.URL
+	defer func() { codexquota.UsageURL = old }()
+	chat.ClearCodexQuotaCache()
+	defer chat.ClearCodexQuotaCache()
+
+	d := NewDashboardReactiveDeps(h)
+	ping := func(ctx context.Context, provider, id string) error { return nil }
+	cfg := schedule.Config{Connections: map[string]bool{"codex-1": true, "codex-2": true}}
+
+	// First tick for codex-1 seeds its baseline.
+	if _, _, err := d.ReactiveTick(context.Background(), "codex", "codex-1", cfg, schedule.ReactiveState{}, ping); err != nil {
+		t.Fatalf("tick codex-1: %v", err)
+	}
+	// First tick for codex-2 seeds its baseline.
+	if _, _, err := d.ReactiveTick(context.Background(), "codex", "codex-2", cfg, schedule.ReactiveState{}, ping); err != nil {
+		t.Fatalf("tick codex-2: %v", err)
+	}
+	reactiveObsMu.RLock()
+	_, ok1 := reactiveObs["codex:codex-1"]
+	_, ok2 := reactiveObs["codex:codex-2"]
+	reactiveObsMu.RUnlock()
+	if !ok1 || !ok2 {
+		t.Fatalf("peer baseline lost: codex-1=%v codex-2=%v", ok1, ok2)
+	}
+
+	// A pass with only codex-1 enabled prunes codex-2's entry.
+	PruneReactiveObservations(map[string]struct{}{"codex:codex-1": {}})
+	reactiveObsMu.RLock()
+	_, ok1 = reactiveObs["codex:codex-1"]
+	_, ok2 = reactiveObs["codex:codex-2"]
+	reactiveObsMu.RUnlock()
+	if !ok1 || ok2 {
+		t.Fatalf("prune wrong: codex-1=%v codex-2=%v want true/false", ok1, ok2)
+	}
+}
+
+// A Claude caught-up deadline survives a failed ping: the failure marker is set
+// but LastResetAt is not consumed, so once the cooldown passes the catch-up
+// still fires.
+func TestReactiveAdapterClaudeCatchUpSurvivesFailedPing(t *testing.T) {
+	h, repo, cleanup := newReactiveAdapterEnv(t)
+	defer cleanup()
+	addOAuthConn(t, repo, "claude-1", "claude", "tok")
+	reactiveObsMu.Lock()
+	delete(reactiveObs, "claude:claude-1")
+	reactiveObsMu.Unlock()
+
+	// Deadline already passed: the tick is inside the catch-up window.
+	past := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"five_hour":{"utilization":10,"resets_at":"` + past + `"}}`))
+	}))
+	defer srv.Close()
+	old := claudeUsageURL
+	claudeUsageURL = srv.URL
+	defer func() { claudeUsageURL = old }()
+
+	d := NewDashboardReactiveDeps(h)
+	pingErr := errors.New("ping boom")
+	cfg := schedule.Config{Connections: map[string]bool{"claude-1": true}}
+
+	// First tick reads the window and seeds the cache; a no-op ping keeps the
+	// deadline unconsumed so the next tick can exercise the failure path.
+	noop := func(ctx context.Context, provider, id string) error { return nil }
+	if _, _, err := d.ReactiveTick(context.Background(), "claude", "claude-1", cfg, schedule.ReactiveState{}, noop); err != nil {
+		t.Fatalf("tick 1: %v", err)
+	}
+	ping := func(ctx context.Context, provider, id string) error { return pingErr }
+	// Second tick: the deadline is due, the ping fails, the failure marker is
+	// set and LastResetAt is untouched.
+	state, did, err := d.ReactiveTick(context.Background(), "claude", "claude-1", cfg, schedule.ReactiveState{}, ping)
+	if err == nil {
+		t.Fatal("want ping error")
+	}
+	if did {
+		t.Fatal("failed ping reported success")
+	}
+	if state.FailedAt == "" {
+		t.Fatal("failed ping did not set the cooldown marker")
+	}
+	if state.LastResetAt != "" {
+		t.Fatalf("failed ping consumed the deadline: %q", state.LastResetAt)
+	}
+
+	// After the cooldown, the same due deadline catches up.
+	state.FailedAt = time.Now().UTC().Add(-20 * time.Minute).Format(time.RFC3339Nano)
+	ok := false
+	ping = func(ctx context.Context, provider, id string) error { ok = true; return nil }
+	if _, did, err := d.ReactiveTick(context.Background(), "claude", "claude-1", cfg, state, ping); err != nil {
+		t.Fatalf("tick 3: %v", err)
+	} else if !did || !ok {
+		t.Fatalf("catch-up after cooldown: did=%v ok=%v want true/true", did, ok)
+	}
+}
+
+// A 429 with Retry-After extends the cooldown beyond the house floor.
+func TestReactiveAdapterClaudeRetryAfterExtendsCooldown(t *testing.T) {
+	h, repo, cleanup := newReactiveAdapterEnv(t)
+	defer cleanup()
+	addOAuthConn(t, repo, "claude-1", "claude", "tok")
+	reactiveObsMu.Lock()
+	delete(reactiveObs, "claude:claude-1")
+	reactiveObsMu.Unlock()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	old := claudeUsageURL
+	claudeUsageURL = srv.URL
+	defer func() { claudeUsageURL = old }()
+
+	d := NewDashboardReactiveDeps(h)
+	ping := func(ctx context.Context, provider, id string) error { return nil }
+	cfg := schedule.Config{Connections: map[string]bool{"claude-1": true}}
+
+	state, _, err := d.ReactiveTick(context.Background(), "claude", "claude-1", cfg, schedule.ReactiveState{}, ping)
+	if err == nil {
+		t.Fatal("want rate-limit error")
+	}
+	failedAt := parseReactiveTime(state.FailedAt)
+	// The marker is an hour out, well past the 15m house floor.
+	if d := time.Until(failedAt); d < 50*time.Minute {
+		t.Fatalf("Retry-After not honoured: cooldown=%v", d)
 	}
 }
