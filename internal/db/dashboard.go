@@ -627,6 +627,12 @@ func (r *Repo) invalidateKVScope(scope string) {
 // GetSettingsRaw reads settings row id=1 data JSON into map[string]any.
 // Returns an empty map if no settings row exists.
 func (r *Repo) GetSettingsRaw() (map[string]any, error) {
+	return r.readSettingsRawRow()
+}
+
+// readSettingsRawRow is GetSettingsRaw's body, split out so the per-request
+// raw memo (SettingsRawForRequest) and the plain reader share one code path.
+func (r *Repo) readSettingsRawRow() (map[string]any, error) {
 	var rawData string
 	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
 	if err != nil {

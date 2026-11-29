@@ -147,15 +147,30 @@ func (r *Repo) GetProviderOverride(provider string) (*ProviderOverrides, error) 
 	if err != nil {
 		return nil, err
 	}
+	return providerOverrideFromRaw(raw, provider), nil
+}
+
+// GetProviderOverrideForRequest is the per-request twin: same answer, but the
+// settings row is read at most once per request through the request holder, so
+// the forward path's header-override merge does not pay a row read of its own.
+func (r *Repo) GetProviderOverrideForRequest(ctx context.Context, provider string) (*ProviderOverrides, error) {
+	raw, err := r.SettingsRawForRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return providerOverrideFromRaw(raw, provider), nil
+}
+
+func providerOverrideFromRaw(raw map[string]any, provider string) *ProviderOverrides {
 	all, ok := raw["providerOverrides"].(map[string]any)
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	entry, ok := all[provider].(map[string]any)
 	if !ok {
-		return nil, nil
+		return nil
 	}
-	return &ProviderOverrides{Headers: stringMap(entry["headers"])}, nil
+	return &ProviderOverrides{Headers: stringMap(entry["headers"])}
 }
 
 // SetProviderOverride stores or clears one provider's override. A nil override
@@ -194,6 +209,22 @@ func (r *Repo) GetGuardrailsEnabled() bool {
 	if err != nil || raw == nil {
 		return true
 	}
+	return guardrailsEnabledFromRaw(raw)
+}
+
+// GuardrailsEnabledForRequest is the per-request twin: same answer and same
+// default-on failure, but the settings row is read at most once per request
+// through the request holder — the outbound tap used to pay a row read of its
+// own on top of the inbound one.
+func (r *Repo) GuardrailsEnabledForRequest(ctx context.Context) bool {
+	raw, err := r.SettingsRawForRequest(ctx)
+	if err != nil || raw == nil {
+		return true
+	}
+	return guardrailsEnabledFromRaw(raw)
+}
+
+func guardrailsEnabledFromRaw(raw map[string]any) bool {
 	switch v := raw["guardrailsEnabled"].(type) {
 	case bool:
 		return v

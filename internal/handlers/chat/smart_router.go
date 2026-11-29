@@ -418,7 +418,7 @@ func (h *ChatHandler) querySystemOneRouter(ctx context.Context, targetModel, sta
 	if refreshed, _, rErr := h.RefreshOAuthTokenIfExpired(connID, apiKey); rErr == nil && refreshed != "" {
 		apiKey = refreshed
 	}
-	providerCfg, err := h.GetProviderConfig(modelInfo.Provider, connData)
+	providerCfg, err := h.getProviderConfigCtx(ctx, modelInfo.Provider, connData)
 	if err != nil || providerCfg == nil {
 		return nil, fmt.Errorf("router provider config: %w", err)
 	}

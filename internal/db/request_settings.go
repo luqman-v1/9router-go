@@ -5,30 +5,77 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
+
+	json "encoding/json/v2"
 )
 
 // requestSettingsKey types the context key that carries this request's settings
 // holder.
 type requestSettingsKey struct{}
 
-// requestSettingsHolder carries what one request read from the settings row:
-// the parsed value it resolved. It is stored as a pointer so the first reader
-// fills it for everyone downstream in the same request.
+// requestSettingsHolder carries what one request read from the settings row.
+// The row's raw string is the single read: both the typed parse and the raw map
+// derive from it, so one request pays exactly one row read no matter which
+// helpers ask. The holder is stored as a pointer so the first reader fills it
+// for everyone downstream in the same request.
+//
+// mu guards every field: one request's context is shared across goroutines
+// (the fusion panels each run on the request ctx), so two helpers can land
+// here at once. The lock is held across the lazy row read and parse, not just
+// the field writes — the second reader must wait for the first to finish
+// filling, not race it.
 type requestSettingsHolder struct {
-	settings *SettingsData
+	mu     sync.Mutex
+	rawStr string
+	// loaded records that rawStr holds the row (or "" for a fresh install);
 	// failed records a read that could not answer, so a broken row is not
 	// retried once per helper inside one request.
-	failed bool
+	loaded   bool
+	failed   bool
+	settings *SettingsData
+	raw      map[string]any
 }
 
 // WithRequestSettings returns ctx carrying an empty settings holder: the one
 // read every request-path settings lookup goes through.
 //
-// The request entry points install it once. A context that never went through
-// one still answers correctly — the lookup just pays a row read per call,
-// exactly as it did before this holder existed.
+// The request entry points install it once. Installing it twice is a no-op —
+// the second install keeps the holder the first one created, so a nested helper
+// that re-installs cannot throw away what earlier helpers already memoized.
+// A context that never went through one still answers correctly — the lookup
+// just pays a row read per call, exactly as it did before this holder existed.
 func WithRequestSettings(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Value(requestSettingsKey{}).(*requestSettingsHolder); ok {
+		return ctx
+	}
 	return context.WithValue(ctx, requestSettingsKey{}, &requestSettingsHolder{})
+}
+
+// loadRawStrLocked reads the settings row's raw string into the holder, at most
+// once per request. The caller must hold holder.mu. A missing row is a fresh
+// install, recorded as "" — not a failure. Any other read error marks the
+// holder failed.
+func (r *Repo) loadRawStrLocked(holder *requestSettingsHolder) {
+	if holder.loaded || holder.failed {
+		return
+	}
+	var rawData string
+	err := r.db.QueryRowContext(context.Background(), `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			holder.rawStr = ""
+			holder.loaded = true
+			return
+		}
+		holder.failed = true
+		return
+	}
+	holder.rawStr = rawData
+	holder.loaded = true
 }
 
 // SettingsForRequest returns the typed settings row for this request, reading
@@ -53,13 +100,9 @@ func (r *Repo) SettingsForRequest(ctx context.Context) *SettingsData {
 		}
 		return nil
 	}
-	if holder.settings == nil && !holder.failed {
-		if settings, err := r.readSettingsRow(); err == nil {
-			holder.settings = settings
-		} else {
-			holder.failed = true
-		}
-	}
+	holder.mu.Lock()
+	defer holder.mu.Unlock()
+	r.loadRawStrLocked(holder)
 	if holder.failed {
 		// A row that cannot be read is not a row of defaults: a transient
 		// database failure must not silently switch the operator's settings
@@ -67,7 +110,57 @@ func (r *Repo) SettingsForRequest(ctx context.Context) *SettingsData {
 		// "unset", and one failed read costs one query, not six.
 		return nil
 	}
+	if holder.settings == nil {
+		if holder.rawStr == "" {
+			holder.settings = DefaultSettings()
+		} else if c := r.settingsCache.Load(); c != nil && c.raw == holder.rawStr {
+			holder.settings = c.value
+		} else if settings, ok := parseSettings(holder.rawStr); ok {
+			r.settingsCache.Store(&cachedSettings{raw: holder.rawStr, value: settings})
+			holder.settings = settings
+		} else {
+			holder.failed = true
+			return nil
+		}
+	}
 	return cloneSettings(holder.settings)
+}
+
+// SettingsRawForRequest returns the raw settings blob for this request, reading
+// the row at most once — the same single read SettingsForRequest pays, so the
+// typed and raw views of the row never cost two queries. It serves the
+// request-path helpers that need one key (the guardrail kill-switch, a
+// provider's header overrides) rather than the whole parsed struct; each of
+// those used to pay its own row read per request.
+//
+// The returned map is a shallow copy per caller; the nested values are shared
+// with the memo, so callers must read, not write. With no holder installed it
+// behaves like GetSettingsRaw for this one call.
+func (r *Repo) SettingsRawForRequest(ctx context.Context) (map[string]any, error) {
+	holder, ok := ctx.Value(requestSettingsKey{}).(*requestSettingsHolder)
+	if !ok || holder == nil {
+		return r.GetSettingsRaw()
+	}
+	holder.mu.Lock()
+	defer holder.mu.Unlock()
+	r.loadRawStrLocked(holder)
+	if holder.failed {
+		return nil, errors.New("get settings raw: the stored settings row is not readable")
+	}
+	if holder.raw == nil {
+		if holder.rawStr == "" {
+			holder.raw = map[string]any{}
+		} else if err := json.Unmarshal([]byte(holder.rawStr), &holder.raw); err != nil {
+			return nil, fmt.Errorf("unmarshal settings data: %w", err)
+		} else if holder.raw == nil {
+			holder.raw = map[string]any{}
+		}
+	}
+	out := make(map[string]any, len(holder.raw))
+	for k, v := range holder.raw {
+		out[k] = v
+	}
+	return out, nil
 }
 
 // readSettingsRow is GetSettings' body: read row 1, parse it, and hand back a

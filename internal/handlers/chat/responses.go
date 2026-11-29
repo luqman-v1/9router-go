@@ -105,11 +105,14 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Per-key model policy: 403 before the responses bridge or any connection
-	// selection.
+	// Same holders as the chat path: one settings row read, one model
+	// resolution, and one jailbreak lookup per request — installed on the
+	// request context so the gate sees them.
+	r = r.WithContext(withRequestMemos(r.Context()))
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}
-	modelInfo, err := h.resolveModelWithPrefs(modelName, prefs)
+	modelInfo, err := h.resolveModelForRequest(r.Context(), prefs, modelName)
 	if err != nil {
 		log.Error("chat", "resolve model failed", "error", err, "model", reqBody.Model)
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
@@ -242,7 +245,7 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 		ctx = jsonfence.With(ctx)
 	}
 
-	providerCfg, err := h.getProviderConfig(modelInfo.Provider, nil)
+	providerCfg, err := h.getProviderConfigCtx(ctx, modelInfo.Provider, nil)
 	if err == nil && executor.UpstreamSpeaksResponses(modelInfo.Provider, modelInfo.Model, providerCfg) {
 		log.Debug("chat", "responses passthrough", "provider", modelInfo.Provider, "model", modelInfo.Model)
 		return ctx

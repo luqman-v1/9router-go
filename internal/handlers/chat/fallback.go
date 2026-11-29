@@ -205,11 +205,12 @@ func (h *ChatHandler) handleAccountFallback(
 
 	var strat db.ProviderStrategy
 	affinityEligible := false
-	if h.Repo != nil {
-		if settings, sErr := h.Repo.GetSettings(); sErr == nil && settings != nil {
-			strat = connRotationStrategy(settings, provider)
-			affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
-		}
+	// The request's settings holder, not a fresh row read: the rotation
+	// strategy is one of the many consumers of the one settings read per
+	// request.
+	if settings := h.settingsForRequest(ctx); settings != nil {
+		strat = connRotationStrategy(settings, provider)
+		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
 	}
 	// The rotation below stamps whichever row it reaches (selectByRecency) and
 	// persists that stamp, so an account parked until its Codex quota resets
@@ -251,13 +252,11 @@ func (h *ChatHandler) handleAccountFallback(
 	}
 
 	var seatBudgetMs int
-	if h.Repo != nil {
-		if settings, err := h.Repo.GetSettings(); err == nil && settings != nil {
-			seatBudgetMs = settings.SeatAttemptBudgetMs
-			if settings.ProviderOverrides != nil {
-				if ov, ok := settings.ProviderOverrides[provider]; ok && ov.SeatBudgetMs > 0 {
-					seatBudgetMs = ov.SeatBudgetMs
-				}
+	if settings := h.settingsForRequest(ctx); settings != nil {
+		seatBudgetMs = settings.SeatAttemptBudgetMs
+		if settings.ProviderOverrides != nil {
+			if ov, ok := settings.ProviderOverrides[provider]; ok && ov.SeatBudgetMs > 0 {
+				seatBudgetMs = ov.SeatBudgetMs
 			}
 		}
 	}
@@ -288,7 +287,7 @@ func (h *ChatHandler) handleAccountFallback(
 		// apiKey on the connection is valid.
 		acpOptional := provider == "agy-acp" && connData != nil
 		if apiKey == "" && !customJSONKeyOptional(connData) && !acpOptional {
-			providerCfg, pErr := h.getProviderConfig(provider, connData)
+			providerCfg, pErr := h.getProviderConfigCtx(ctx, provider, connData)
 			if pErr == nil && providerCfg.DefaultAPIKey != "" {
 				apiKey = providerCfg.DefaultAPIKey
 			} else {
@@ -755,7 +754,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	body, wireModel, thinkingIntent := h.prepareInboundThinking(ctx, provider, model, body, f.Endpoint == "/v1/v1/messages" || f.Endpoint == "/v1/messages")
 	ctx = translator.WithUsageCapture(ctx)
 
-	providerCfg, err := h.getProviderConfig(provider, connData)
+	providerCfg, err := h.getProviderConfigCtx(ctx, provider, connData)
 	if err != nil {
 		return fmt.Errorf("get config for %s/%s: %w", provider, model, err)
 	}
