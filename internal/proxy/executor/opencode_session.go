@@ -1,6 +1,11 @@
 package executor
 
-import "9router/proxy/internal/proxy"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+
+	"9router/proxy/internal/proxy"
+)
 
 // opencodeSessionHint resolves the upstream session a free-lane request
 // travels with.
@@ -40,6 +45,12 @@ func opencodeSessionHint(req *Request, free bool) string {
 //
 // Proxy scope keeps egress IPs independent: hundreds of distinct proxy IPs
 // must not share one upstream session.
+//
+// The client-supplied branch is bounded by boundClientSessionKey: the id is a
+// raw header value, and the key is retained in the stable-session cache for
+// the full TTL, so an unbounded id would let one request pin arbitrary heap
+// (issue #1559, ~264 MiB probe). Hashing mirrors hashSessionID in the session
+// affinity store — the cache only needs equality, not the id itself.
 func opencodeStableSessionKey(req *Request, free bool) string {
 	if !free {
 		return ""
@@ -54,12 +65,31 @@ func opencodeStableSessionKey(req *Request, free bool) string {
 	case proxy.IsCanonicalOpenCodeSession(req.SessionID):
 		return ""
 	default:
-		key = "opencode:client:" + req.SessionID
+		key = "opencode:client:" + boundClientSessionKey(req.SessionID)
 	}
 	if proxyURL := opencodeProxyFrom(req.Client); proxyURL != "" {
 		key += ":proxy:" + proxyURL
 	}
 	return key
+}
+
+// maxClientSessionKeyBytes is the longest client-supplied session id kept
+// verbatim in a stable-session cache key. Real client ids are UUIDs (36
+// bytes); anything past this bound is hashed to a fixed 64-byte hex digest,
+// so one request can retain at most a constant-size key for the cache TTL.
+const maxClientSessionKeyBytes = 64
+
+// boundClientSessionKey maps a client session id to the bounded form used in
+// stable-session cache keys: ids up to maxClientSessionKeyBytes pass through
+// unchanged, longer ones collapse to their sha256 hex digest. The hash only
+// has to be collision-resistant within the live cache (1024 entries), which
+// 256 bits covers with room to spare.
+func boundClientSessionKey(sessionID string) string {
+	if len(sessionID) <= maxClientSessionKeyBytes {
+		return sessionID
+	}
+	sum := sha256.Sum256([]byte(sessionID))
+	return hex.EncodeToString(sum[:])
 }
 
 // opencodeSessionRotation returns the spent-session rotation hook when the
