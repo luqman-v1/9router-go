@@ -292,3 +292,87 @@ func TestSecretsDetectorIsIsolated(t *testing.T) {
 		t.Errorf("combined policy did not mask the key: %q", d.Mutated)
 	}
 }
+
+// TestMalformedProviderKeysStillMatchGenericKey: the provider-specific
+// exclusivity gate must test the provider's own shape, not its prefix. A
+// token that merely starts like an OpenRouter or Anthropic key but has a
+// short or non-hex body matches neither the provider rule nor — under a
+// prefix gate — the generic sk- rule, and went out with no finding at all
+// where the pre-fix code blocked it as a generic key.
+func TestMalformedProviderKeysStillMatchGenericKey(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+	}{
+		{"short openrouter body", "sk-or-" + "v1-" + strings.Repeat("a", 24)},
+		{"non-hex openrouter body", "sk-or-" + "v1-" + strings.Repeat("z", 40)},
+		{"short anthropic body", "sk-ant-" + strings.Repeat("x", 16)},
+	}
+	engine := NewEngine([]string{"secrets"}, ActionBlock)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := engine.Scan(tt.text)
+			if len(d.Findings) != 1 || d.Findings[0].Detector != "openai_key" {
+				t.Fatalf("findings = %+v, want exactly one openai_key", d.Findings)
+			}
+			if d.Action != ActionBlock {
+				t.Errorf("action = %q, want block", d.Action)
+			}
+		})
+	}
+}
+
+// TestScanJSONMasksValueWhenKeyMatchesADetector is the regression for a
+// remotely reachable panic: the value used to be sliced out of the mutated
+// "key: value" join at the key's original length, so a detector that fired
+// inside the key shortened the join and the slice ran past its end. The key's
+// own matches are audited, the value is masked from its own findings, and
+// nothing panics.
+func TestScanJSONMasksValueWhenKeyMatchesADetector(t *testing.T) {
+	engine := NewEngine([]string{"pii", "secrets"}, ActionMask)
+	key := "alice@example.com bob@example.com carol@example.com"
+	value := "api_key: " + "s3cr3tvalue12345"
+	payload := map[string]any{key: value}
+
+	scanned, d := engine.ScanJSON(payload) // must not panic
+	if d.Action != ActionMask {
+		t.Fatalf("action = %q, want mask", d.Action)
+	}
+	out, ok := scanned.(map[string]any)
+	if !ok {
+		t.Fatalf("scanned payload changed shape: %T", scanned)
+	}
+	if want := "api_key: " + redactMask; out[key] != want {
+		t.Errorf("value = %q, want %q", out[key], want)
+	}
+	var emails int
+	for _, f := range d.Findings {
+		if f.Detector == "email" {
+			emails++
+		}
+	}
+	if emails != 3 {
+		t.Errorf("audited %d email findings, want 3: %+v", emails, d.Findings)
+	}
+}
+
+// TestScanJSONSurvivesSecretBearingKey: a JSON key that is itself a
+// credential must not break the rewrite of the value beside it, and must be
+// recorded rather than silently dropped.
+func TestScanJSONSurvivesSecretBearingKey(t *testing.T) {
+	engine := NewEngine([]string{"secrets"}, ActionMask)
+	key := "sk-" + "proj1234567890abcdefghijklmnop"
+	payload := map[string]any{key: "nothing to see here"}
+
+	scanned, d := engine.ScanJSON(payload) // must not panic
+	out, ok := scanned.(map[string]any)
+	if !ok {
+		t.Fatalf("scanned payload changed shape: %T", scanned)
+	}
+	if out[key] != "nothing to see here" {
+		t.Errorf("value beside a secret-bearing key was rewritten: %q", out[key])
+	}
+	if len(d.Findings) != 1 || d.Findings[0].Detector != "openai_key" {
+		t.Fatalf("findings = %+v, want exactly one openai_key", d.Findings)
+	}
+}

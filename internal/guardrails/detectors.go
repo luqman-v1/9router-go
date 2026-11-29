@@ -97,8 +97,14 @@ var secretDetectors = []detector{
 		// and without this gate one key yields two findings with the
 		// generic one claiming the audit attribution — the provider-specific
 		// rule then reads as dead weight.
+		//
+		// The gate tests the provider's own shape, not its prefix: a token
+		// that merely starts like an OpenRouter key but has a short or
+		// non-hex body matches neither rule, and a prefix test would drop
+		// it with no finding at all where the pre-fix code blocked it as a
+		// generic sk- key.
 		validate: func(match string) bool {
-			return !strings.HasPrefix(match, "sk-ant-") && !strings.HasPrefix(match, "sk-or-v1-")
+			return !anthropicKeyRe.MatchString(match) && !openRouterKeyRe.MatchString(match)
 		},
 	},
 	{name: "anthropic_key", re: anthropicKeyRe, entity: "ANTHROPIC_API_KEY", severity: SeverityHigh},
