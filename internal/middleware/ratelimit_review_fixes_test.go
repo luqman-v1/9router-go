@@ -416,17 +416,17 @@ func TestRefundTPMThenSettleIsConsistent(t *testing.T) {
 // defaults) yields no queue: no concurrency from the fallback means nothing to
 // wait for regardless of the key's own columns.
 func TestLimitsForGlobalDefaultDisabled(t *testing.T) {
-	disabled := func() Limits { return Limits{} }
+	disabled := func(context.Context) Limits { return Limits{} }
 
 	// A key with no columns of its own: nothing applies.
-	l := limitsFor(&models.APIKey{ID: "k"}, disabled, nil)
+	l := limitsFor(context.Background(), &models.APIKey{ID: "k"}, disabled, nil)
 	if l.Concurrency != 0 || l.QueueTimeout != 0 {
 		t.Errorf("disabled defaults produced %+v, want zero limits", l)
 	}
 
 	// A key with its own concurrency cap still gets the documented default even
 	// with global defaults off.
-	perKey := limitsFor(&models.APIKey{ID: "k", RateLimitConcurrency: new(2)}, disabled, nil)
+	perKey := limitsFor(context.Background(), &models.APIKey{ID: "k", RateLimitConcurrency: new(2)}, disabled, nil)
 	if perKey.QueueTimeout != DefaultQueueTimeout {
 		t.Errorf("per-key capped QueueTimeout = %v, want %v", perKey.QueueTimeout, DefaultQueueTimeout)
 	}
@@ -436,10 +436,10 @@ func TestLimitsForGlobalDefaultDisabled(t *testing.T) {
 // the global fallback, including the queue timeout: a global default cannot
 // raise a per-key cap, and a per-key cap cannot be lowered by a global one.
 func TestLimitsForPerKeyOverridesGlobal(t *testing.T) {
-	global := func() Limits { return Limits{RPM: 10, TPM: 100, Concurrency: 2} }
+	global := func(context.Context) Limits { return Limits{RPM: 10, TPM: 100, Concurrency: 2} }
 
 	// Key raises every axis and sets its own queue timeout.
-	l := limitsFor(&models.APIKey{
+	l := limitsFor(context.Background(), &models.APIKey{
 		ID:                   "k",
 		RateLimitRPM:         new(50),
 		RateLimitTPM:         new(500),

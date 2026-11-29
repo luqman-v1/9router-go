@@ -86,7 +86,7 @@ func (p *Policy) AuditDecision(d *Decision) {
 // so a block here is still able to become a real status code. It returns the
 // body to relay, unchanged when no policy applies.
 func ApplyBuffered(ctx context.Context, body []byte) ([]byte, error) {
-	if !SwitchFrom(ctx).Enabled() {
+	if !SwitchFrom(ctx).Enabled(ctx) {
 		return body, nil
 	}
 	p := PolicyFrom(ctx)
@@ -112,7 +112,7 @@ func ApplyBuffered(ctx context.Context, body []byte) ([]byte, error) {
 // un-sent. So the stream is filtered frame by frame, with a window of context
 // held back so a value straddling a frame boundary is still caught.
 func ApplyOutbound(ctx context.Context, w http.ResponseWriter, format StreamFormat) *Outbound {
-	if !SwitchFrom(ctx).Enabled() {
+	if !SwitchFrom(ctx).Enabled(ctx) {
 		return nil
 	}
 	p := PolicyFrom(ctx)

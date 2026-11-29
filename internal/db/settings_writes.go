@@ -280,12 +280,31 @@ const DefaultRateLimitSeconds = 60
 // than through GetSettings: a failed read must not stop a key's own limits from
 // being enforced, so every field falls back to the zero value rather than
 // erroring.
+// GetRateLimitDefaults reads the operator's global fallback. The rate-limit
+// middleware consults it once per request, so the request path uses
+// RateLimitDefaultsForRequest and rides the request's settings holder instead.
 func (r *Repo) GetRateLimitDefaults() RateLimitDefaults {
 	out := RateLimitDefaults{WindowSeconds: DefaultRateLimitSeconds}
 	raw, err := r.GetSettingsRaw()
 	if err != nil || raw == nil {
 		return out
 	}
+	return rateLimitDefaultsFromRaw(raw, out)
+}
+
+// RateLimitDefaultsForRequest is GetRateLimitDefaults on the request's settings
+// holder, so the per-request fallback lookup shares the one row read the rest of
+// the chain already paid for.
+func (r *Repo) RateLimitDefaultsForRequest(ctx context.Context) RateLimitDefaults {
+	out := RateLimitDefaults{WindowSeconds: DefaultRateLimitSeconds}
+	raw, err := r.SettingsRawForRequest(ctx)
+	if err != nil || raw == nil {
+		return out
+	}
+	return rateLimitDefaultsFromRaw(raw, out)
+}
+
+func rateLimitDefaultsFromRaw(raw map[string]any, out RateLimitDefaults) RateLimitDefaults {
 	if v, ok := raw["rateLimitEnabled"].(bool); ok {
 		out.Enabled = v
 	}

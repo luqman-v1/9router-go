@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,7 +45,7 @@ func setupFullStackDB(t *testing.T) (*db.Repo, func()) {
 func newFullStackRouter(repo *db.Repo) http.Handler {
 	window := time.Duration(repo.GetRateLimitDefaults().WindowSeconds) * time.Second
 	rl := middleware.NewRateLimiter(window)
-	defaults := func() middleware.Limits {
+	defaults := func(context.Context) middleware.Limits {
 		d := repo.GetRateLimitDefaults()
 		if !d.Enabled {
 			return middleware.Limits{}

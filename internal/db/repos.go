@@ -59,7 +59,24 @@ type Repo struct {
 	extraBody      atomic.Pointer[extraBodySnapshot]
 	extraBodyGen   atomic.Uint64
 	extraBodyBuild sync.Mutex
+	// keyUsage accumulates per-key request counts in memory and flushes them
+	// to apiKeys as one delta at most once per flush interval, instead of one
+	// UPDATE per request on the auth hot path. usedCount/lastUsedAt are
+	// dashboard bookkeeping, so a crash loses at most one interval of counts.
+	keyUsageMu sync.Mutex
+	keyUsage   map[string]*keyUsageDelta
 }
+
+// keyUsageDelta is the not-yet-persisted usage of one API key.
+type keyUsageDelta struct {
+	count      int
+	lastUsedAt string
+	lastFlush  time.Time
+}
+
+// apiKeyUsageFlushInterval bounds how long request counts sit in memory
+// before they are written. A var so tests can shorten it.
+var apiKeyUsageFlushInterval = 5 * time.Second
 
 // cachedSettings is one parsed settings row and the row content it was
 // parsed from.
