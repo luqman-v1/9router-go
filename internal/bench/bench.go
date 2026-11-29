@@ -168,7 +168,9 @@ func one(ctx context.Context, client *http.Client, method string, cfg Config) (t
 	if err != nil {
 		return 0, 0, err
 	}
-	defer resp.Body.Close()
+	// The close error is a drained-body read from a connection we are already
+	// releasing; the repo's accepted form for deferring it is the wrapper.
+	defer func() { _ = resp.Body.Close() }()
 	// Drain fully so the connection returns to the pool reusable; a partial
 	// read leaves the rest of the body unread and forces a close per request,
 	// which measures connection churn instead of the server.
