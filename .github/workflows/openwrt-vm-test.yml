@@ -85,10 +85,15 @@ jobs:
               ;;
           esac
           if [ -n "$range" ]; then
-            changed="$(git diff --name-only "$range" || true)"
             # Fail open: an unreadable diff leaves run=true, because silently
             # skipping a real OpenWrt regression is worse than one wasted run.
-            if ! printf '%s\n' "$changed" | grep -Eq \
+            # The status has to be checked explicitly: `git diff ... || true`
+            # leaves $changed empty on failure, the negative grep below then
+            # matches nothing and would set run=false — the opposite of the
+            # contract, and invisible because the skipped job reports success.
+            if ! changed="$(git diff --name-only "$range")"; then
+              run=true
+            elif ! printf '%s\n' "$changed" | grep -Eq \
                  '^(openwrt/|docs/OPENWRT\.md$|scripts/openwrt-|tools/ipkbuild/|VERSION$|Makefile$|\.github/workflows/openwrt-vm-test\.yml$)'; then
               run=false
             fi
