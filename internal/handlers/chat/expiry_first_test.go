@@ -184,14 +184,20 @@ func TestApplyExpiryFirstRouting_SoonestResetFirst(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 
+	// Relative to now: a fixed calendar date silently stops ordering anything
+	// once it passes (both windows become "past reset" and drop out).
+	now := time.Now().UTC()
+	oaReset := now.Add(192 * time.Hour).Format(time.RFC3339)
+	dsReset := now.Add(48 * time.Hour).Format(time.RFC3339)
+
 	if _, err := database.Exec(`
 		DELETE FROM providerConnections;
 		INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt)
 		VALUES
 		('conn-oa', 'openai', 'apikey', 'OA far reset', 1, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z'),
 		('conn-ds', 'deepseek', 'apikey', 'DS near reset', 1, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')
-	`, `{"quotas":{"weekly":{"remainingPercentage":50,"resetAt":"2026-12-08T00:00:00Z"}}}`,
-		`{"quotas":{"weekly":{"remainingPercentage":50,"resetAt":"2026-12-02T00:00:00Z"}}}`); err != nil {
+	`, `{"quotas":{"weekly":{"remainingPercentage":50,"resetAt":"`+oaReset+`"}}}`,
+		`{"quotas":{"weekly":{"remainingPercentage":50,"resetAt":"`+dsReset+`"}}}`); err != nil {
 		t.Fatalf("seed connections: %v", err)
 	}
 
@@ -238,13 +244,16 @@ func TestComboExpiryFirst_DrivesWiringEndToEnd(t *testing.T) {
 
 	p1 := 1
 	p2 := 2
-	// Equal leftover; openai's weekly cap resets a week after deepseek's.
+	// Equal leftover; openai's weekly cap resets 8 days out, deepseek's 2 days.
+	now := time.Now().UTC()
+	oaReset := now.Add(192 * time.Hour).Format(time.RFC3339)
+	dsReset := now.Add(48 * time.Hour).Format(time.RFC3339)
 	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-oa", "openai", "apikey", "OA far reset", &p1,
-		`{"apiKey":"sk-oa","baseUrl":"`+oaServer.URL+`","quotas":{"weekly":{"remainingPercentage":50,"resetAt":"2026-12-08T00:00:00Z"}}}`); err != nil {
+		`{"apiKey":"sk-oa","baseUrl":"`+oaServer.URL+`","quotas":{"weekly":{"remainingPercentage":50,"resetAt":"`+oaReset+`"}}}`); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.CreateProviderConnectionFull(context.Background(), "conn-ds", "deepseek", "apikey", "DS near reset", &p2,
-		`{"apiKey":"sk-ds","baseUrl":"`+dsServer.URL+`","quotas":{"weekly":{"remainingPercentage":50,"resetAt":"2026-12-02T00:00:00Z"}}}`); err != nil {
+		`{"apiKey":"sk-ds","baseUrl":"`+dsServer.URL+`","quotas":{"weekly":{"remainingPercentage":50,"resetAt":"`+dsReset+`"}}}`); err != nil {
 		t.Fatal(err)
 	}
 

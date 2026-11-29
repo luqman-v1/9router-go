@@ -6,3 +6,21 @@
 ### Changed
 
 - The connection → `[]QuotaWindow` collection in `tokenmaxxing.go` moved into `resolveProviderTokenmaxxingQuotas`, now shared by the tokenmaxxing and expiry-first scorers so the two strategies cannot drift apart on how a window is read. No behaviour change to `tokenmaxxing`.
+
+### Divergences from OmniRoute@v3.8.54
+
+Deliberate departures from `scoreExpiryFirstQuota`, recorded per AGENTS.md §1
+("OmniRoute is secondary") and §7.6:
+
+- **Past resets are dropped.** OmniRoute scores a window whose `resetAt <= now`
+  with a negative `msLeft` clamped by the 0.25h floor; here that window is
+  discarded, since a reset already behind us says nothing about what is about to
+  be thrown away.
+- **Stable descending sort, no 5% tie band, no LRU rotation.** OmniRoute
+  shuffles near-equal scores and rotates the winner; here equal scores keep the
+  stored model order.
+- **Legacy `usable / hours` branch only.** The gateway persists no burn
+  telemetry, so OmniRoute's burn-aware branch has no input and is not ported.
+
+A `nil` score (no usable window) ranks neutral `0.5`, matching
+`OrderByTokenmaxxingScores`.
