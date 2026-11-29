@@ -846,11 +846,11 @@ func antigravityBuildRequestID(sessionID, model, requestType string, contentCoun
 	return fmt.Sprintf("agent/%s/%d/%s/%d", conversationID, time.Now().UnixMilli(), trajectoryID, step)
 }
 
-// isHydrogenModel reports whether modelName identifies a Gemini 4 Hydrogen
+// IsHydrogenModel reports whether modelName identifies a Gemini 4 Hydrogen
 // model. Hydrogen models have a 1M unified context window and can produce
 // completions well beyond the Antigravity cap, so they get a lifted
 // output-token ceiling and long-decode continuation hops.
-func isHydrogenModel(modelName string) bool {
+func IsHydrogenModel(modelName string) bool {
 	return strings.Contains(strings.ToLower(modelName), "hydrogen")
 }
 
@@ -886,7 +886,7 @@ func hardenAntigravityRequest(geminiBody []byte, modelName string) []byte {
 	// the Antigravity cap for Hydrogen models prevents truncation of long
 	// decode responses.
 	maxCap := maxAntigravityOutputTokens
-	if isHydrogenModel(modelName) {
+	if IsHydrogenModel(modelName) {
 		maxCap = maxHydrogenOutputTokens
 	}
 
