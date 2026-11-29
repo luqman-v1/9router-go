@@ -1354,3 +1354,62 @@ func isGeminiPartEmpty(p GeminiPart) bool {
 		p.InlineData == nil &&
 		p.FileData == nil
 }
+
+// EnsureOpenAIHydrogenOutputFloor raises a small client max_tokens on the
+// OpenAI-compat wire for Gemini 4 Hydrogen models to the per-level output
+// floor the native lane already applies. The `gemini` provider is forwarded
+// to /v1beta/openai/chat/completions with max_tokens passed through unchanged,
+// and Hydrogen's always-on thinking burns a small budget before any output:
+// the completion comes back empty with finish_reason=length (~0 TPS) while the
+// antigravity lane (tiered backend id + lifted output cap) answers normally.
+// Verified live: max_tokens 300 → 3 completion tokens, empty; 65535 → full
+// answer. The floor mirrors the native path (thinking.GeminiLevelOutputFloor,
+// capped by the model's maxOutput). Returns nil when nothing needs changing so
+// untouched bodies keep their byte identity (the prompt cache keys on it).
+func EnsureOpenAIHydrogenOutputFloor(body []byte) []byte {
+	var m map[string]any
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil
+	}
+	model, _ := m["model"].(string)
+	if !isHydrogenModel(model) {
+		return nil
+	}
+	_, maxOut := providers.GetModelTokenLimits(model)
+	level, _ := m["reasoning_effort"].(string)
+	floor := thinking.GeminiLevelOutputFloor(level) // unknown/absent level falls back to high
+	if maxOut > 0 && maxOut < floor {
+		floor = maxOut
+	}
+	changed := false
+	sawField := false
+	for _, key := range []string{"max_tokens", "max_completion_tokens"} {
+		// encoding/json/v2 decodes integer JSON numbers as int64, fractional
+		// ones as float64 — accept both spellings and emit int64.
+		cur, ok := m[key].(float64)
+		if !ok {
+			if i, isInt := m[key].(int64); isInt {
+				cur, ok = float64(i), true
+			}
+		}
+		if ok {
+			sawField = true
+			if cur < float64(floor) {
+				m[key] = int64(floor)
+				changed = true
+			}
+		}
+	}
+	if !sawField {
+		m["max_tokens"] = int64(floor)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	out, err := json.Marshal(m, json.Deterministic(true))
+	if err != nil {
+		return nil
+	}
+	return out
+}
