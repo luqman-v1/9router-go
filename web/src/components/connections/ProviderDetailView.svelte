@@ -176,7 +176,7 @@
           : 'API Key'
   )
   let isDeviceOAuth = $derived(
-    providerId === 'qoder' || providerId === 'kilocode' || providerId === 'grok-cli' ||
+    providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'kilocode' || providerId === 'grok-cli' ||
     providerId === 'github' || providerId === 'kiro' || providerId === 'kimi' ||
     providerId === 'kimi-coding' || providerId === 'codebuddy-cn' || providerId === 'codebuddy-intl' ||
     providerId === 'minimax-code' || providerId === 'minimax-code-global' || providerId === 'muse' ||
