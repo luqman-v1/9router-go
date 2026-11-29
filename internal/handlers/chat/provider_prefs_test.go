@@ -228,6 +228,35 @@ func TestProviderPreferencesRequireParametersReachesTheCacheKey(t *testing.T) {
 	}
 }
 
+// TestProviderPreferencesCanonicalKeyIsDeterministic pins the map-order
+// hazard: the requirement set is a map, encoding/json/v2 does not sort map
+// keys, and canonical() feeds both cache keys. A multi-capability request
+// must render one key on every parse — two keys mean an identical request
+// misses the semantic cache and can be served twice by different providers,
+// which is exactly what the steer exists to prevent.
+func TestProviderPreferencesCanonicalKeyIsDeterministic(t *testing.T) {
+	body := []byte(`{"provider":{"require_parameters":true},` +
+		`"messages":[{"role":"user","content":[` +
+		`{"type":"text","text":"Summarize the Go memory model."},` +
+		`{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}],` +
+		`"tools":[{"type":"function","function":{"name":"lookup"}}]}`)
+
+	prefs := parseProviderPreferences(body)
+	if len(prefs.Requirements) < 2 {
+		t.Fatalf("probe body detected %v, want at least two capabilities to exercise map order", prefs.Requirements)
+	}
+	first := string(prefs.canonical())
+	if first == "" {
+		t.Fatal("an armed require_parameters rendered no canonical key bytes")
+	}
+	for i := 0; i < 40; i++ {
+		repeat := parseProviderPreferences(body)
+		if got := string(repeat.canonical()); got != first {
+			t.Fatalf("canonical key is non-deterministic: parse %d rendered %s, first parse rendered %s", i, got, first)
+		}
+	}
+}
+
 func TestStripProviderPreferencesField(t *testing.T) {
 	t.Run("removes the object and keeps everything else", func(t *testing.T) {
 		body := []byte(`{"model":"deepseek/deepseek-chat","messages":[{"role":"user","content":"hi"}],"provider":{"only":["deepseek"]}}`)
