@@ -65,7 +65,7 @@ func mcpFirstText(t *testing.T, out map[string]any) string {
 }
 
 func TestMCPToolsList(t *testing.T) {
-	srv := NewMCPServer(NewBuiltinEngine())
+	srv := NewMCPServer(NewBuiltinEngine(), nil)
 	out := mcpRoundTrip(t, srv, http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 
 	if id := out["id"]; id != float64(1) {
@@ -76,12 +76,16 @@ func TestMCPToolsList(t *testing.T) {
 		t.Fatalf("expected a result, got %#v", out)
 	}
 	tools, ok := result["tools"].([]any)
-	if !ok || len(tools) != 2 {
-		t.Fatalf("expected 2 tools, got %#v", result["tools"])
+	if !ok || len(tools) != 6 {
+		t.Fatalf("expected 6 tools (2 headroom + 4 gateway), got %#v", result["tools"])
 	}
 	want := map[string]bool{
-		"headroom_compress": false,
-		"headroom_stats":    false,
+		"headroom_compress":      false,
+		"headroom_stats":         false,
+		"gateway_list_combos":    false,
+		"gateway_list_providers": false,
+		"gateway_usage_summary":  false,
+		"gateway_health":         false,
 	}
 	for _, raw := range tools {
 		tool, ok := raw.(map[string]any)
@@ -106,7 +110,7 @@ func TestMCPToolsList(t *testing.T) {
 }
 
 func TestMCPCompress(t *testing.T) {
-	srv := NewMCPServer(NewBuiltinEngine())
+	srv := NewMCPServer(NewBuiltinEngine(), nil)
 
 	// Build a compressible request body exactly as the client would, then pass
 	// its messages array to the tool.
@@ -148,7 +152,7 @@ func TestMCPCompress(t *testing.T) {
 func TestMCPCompressFailOpen(t *testing.T) {
 	// A conversation with nothing foldable must not fail the call; it answers
 	// compressed=false with the original messages.
-	srv := NewMCPServer(NewBuiltinEngine())
+	srv := NewMCPServer(NewBuiltinEngine(), nil)
 	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"headroom_compress","arguments":{"session_id":"s1","messages":[{"role":"user","content":"short"}]}}}`
 	out := mcpRoundTrip(t, srv, http.MethodPost, call)
 	if _, hasErr := out["error"]; hasErr {
@@ -165,7 +169,7 @@ func TestMCPCompressFailOpen(t *testing.T) {
 }
 
 func TestMCPStats(t *testing.T) {
-	srv := NewMCPServer(NewBuiltinEngine())
+	srv := NewMCPServer(NewBuiltinEngine(), nil)
 
 	// One successful compression first, so the counters are non-zero.
 	var reqBody struct {
@@ -214,7 +218,7 @@ func TestMCPStats(t *testing.T) {
 }
 
 func TestMCPParseError(t *testing.T) {
-	srv := NewMCPServer(NewBuiltinEngine())
+	srv := NewMCPServer(NewBuiltinEngine(), nil)
 	out := mcpRoundTrip(t, srv, http.MethodPost, `{"jsonrpc":"2.0","id":10,"method":`)
 
 	err := mcpError(t, out)
@@ -230,7 +234,7 @@ func TestMCPParseError(t *testing.T) {
 }
 
 func TestMCPErrors(t *testing.T) {
-	srv := NewMCPServer(NewBuiltinEngine())
+	srv := NewMCPServer(NewBuiltinEngine(), nil)
 
 	// Unknown method.
 	out := mcpRoundTrip(t, srv, http.MethodPost, `{"jsonrpc":"2.0","id":11,"method":"bogus"}`)
@@ -276,7 +280,7 @@ func TestMCPErrors(t *testing.T) {
 }
 
 func TestMCPInitialize(t *testing.T) {
-	srv := NewMCPServer(NewBuiltinEngine())
+	srv := NewMCPServer(NewBuiltinEngine(), nil)
 	out := mcpRoundTrip(t, srv, http.MethodPost, `{"jsonrpc":"2.0","id":19,"method":"initialize","params":{}}`)
 	result, ok := out["result"].(map[string]any)
 	if !ok {

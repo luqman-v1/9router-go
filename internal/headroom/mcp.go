@@ -20,9 +20,12 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"time"
 
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+
+	"9router/proxy/internal/db"
 )
 
 // mcpProtocolVersion is the protocol revision this server answers with. Clients
@@ -91,14 +94,17 @@ type mcpStatsResult struct {
 // 2.0. It is safe for concurrent use.
 type MCPServer struct {
 	engine *BuiltinEngine
+	repo   *db.Repo
 
-	mu    sync.Mutex
-	stats MCPStats
+	startedAt time.Time
+	mu        sync.Mutex
+	stats     MCPStats
 }
 
-// NewMCPServer returns an MCPServer backed by the given engine.
-func NewMCPServer(engine *BuiltinEngine) *MCPServer {
-	return &MCPServer{engine: engine}
+// NewMCPServer returns an MCPServer backed by the given engine. If repo is
+// non-nil, the gateway-level tools (list combos, usage, health) are live.
+func NewMCPServer(engine *BuiltinEngine, repo *db.Repo) *MCPServer {
+	return &MCPServer{engine: engine, repo: repo, startedAt: time.Now()}
 }
 
 // mcpTools is the fixed tools/list answer; a tool added here appears on the
@@ -273,6 +279,14 @@ func (s *MCPServer) handleToolsCall(ctx context.Context, rawParams jsontext.Valu
 		return s.toolCompress(params.Arguments)
 	case "headroom_stats":
 		return s.toolStats()
+	case "gateway_list_combos":
+		return s.toolListCombos(ctx)
+	case "gateway_list_providers":
+		return s.toolListProviders(ctx)
+	case "gateway_usage_summary":
+		return s.toolUsageSummary(params.Arguments)
+	case "gateway_health":
+		return s.toolGatewayHealth(ctx)
 	case "":
 		return nil, rpcError(mcpErrInvalidParams, "missing tool name")
 	default:
