@@ -39,6 +39,19 @@ func DetectInbandSSEError(line []byte) (code int, message string, found bool) {
 	return parseInbandError(payload)
 }
 
+// InbandErrorFailure converts a provider-injected error payload — a `data:`
+// line, a bare JSON document such as a 200 error envelope, or the data line
+// of an `event: error` frame — into the upstream failure the fallback layer
+// acts on. It returns nil when the payload carries no error, so a call site
+// can guard a conversion that would otherwise destroy the provider's reason.
+func InbandErrorFailure(line []byte) error {
+	code, msg, ok := DetectInbandSSEError(line)
+	if !ok {
+		return nil
+	}
+	return UpstreamFailure(code, msg)
+}
+
 // isEventErrorLine reports a standalone `event: error` label line. The label
 // carries no payload itself; the following data line holds the error object
 // DetectInbandSSEError reads. Swallowing the label alongside its data line
