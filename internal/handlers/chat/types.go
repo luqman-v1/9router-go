@@ -72,6 +72,11 @@ type ChatHandler struct {
 	stickyMu    sync.Mutex
 	stickyState map[string]*comboStickyState
 
+	// strategyMu guards strategyState, the per-combo order state behind the
+	// lkgp, least-used and strict-random orderings (combo_order_strategies.go).
+	strategyMu    sync.Mutex
+	strategyState map[string]*comboOrderState
+
 	// deprecationCache throttles kv writes when a provider retires a model:
 	// every request at a dead combo entry arrives as a fresh 410, and each
 	// one would otherwise upsert the same row.
