@@ -10,6 +10,8 @@ package headroom
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"time"
 
 	"encoding/json/jsontext"
@@ -33,8 +35,8 @@ var gatewayToolDefs = []mcpTool{
 	},
 	{
 		Name: "gateway_list_providers",
-		Description: "List connected providers. Returns each provider name " +
-			"with its active connection count.",
+		Description: "List connected providers. Returns each connected " +
+			"provider as `{provider, active: true}`.",
 		InputSchema: jsontext.Value(`{
   "type": "object",
   "properties": {}
@@ -54,8 +56,8 @@ var gatewayToolDefs = []mcpTool{
 	},
 	{
 		Name: "gateway_health",
-		Description: "Gateway health check. Returns the server version, " +
-			"uptime, connected provider count, combo count and compression stats.",
+		Description: "Gateway health check. Returns status, uptime, " +
+			"connected provider count, combo count and compression stats.",
 		InputSchema: jsontext.Value(`{
   "type": "object",
   "properties": {}
@@ -86,7 +88,9 @@ func (s *MCPServer) toolListCombos(ctx context.Context) (any, *mcpRPCError) {
 	}
 	out := make([]comboEntry, 0, len(combos))
 	for _, c := range combos {
-		members, err := s.repo.GetComboModels(c.Name)
+		// GetCombos already loaded each combo's models JSON; parse it in place
+		// instead of issuing a query per row (AGENTS.md §4.A).
+		members, err := db.ParseComboModels(c.Models)
 		if err != nil {
 			continue
 		}
@@ -120,6 +124,8 @@ func (s *MCPServer) toolListProviders(ctx context.Context) (any, *mcpRPCError) {
 	for p := range connected {
 		out = append(out, provEntry{Provider: p, Active: true})
 	}
+	// The entries come from a map; sort so clients see stable output order.
+	sort.Slice(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })
 	text, err := json.Marshal(out, json.Deterministic(true))
 	if err != nil {
 		return nil, rpcError(mcpErrInternal, "encode providers: %v", err)
@@ -142,6 +148,12 @@ func (s *MCPServer) toolUsageSummary(args jsontext.Value) (any, *mcpRPCError) {
 	}
 	if a.Since == "" {
 		a.Since = time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339)
+	} else {
+		normalized, err := normalizeSince(a.Since)
+		if err != nil {
+			return nil, rpcError(mcpErrInvalidParams, "invalid since: %v", err)
+		}
+		a.Since = normalized
 	}
 	rows, err := s.repo.GetUsageGroupByProviderSince(a.Since)
 	if err != nil {
@@ -202,6 +214,21 @@ func (s *MCPServer) toolGatewayHealth(ctx context.Context) (any, *mcpRPCError) {
 		return nil, rpcError(mcpErrInternal, "encode health: %v", err)
 	}
 	return mcpToolsCallResult{Content: []mcpTextContent{{Type: "text", Text: string(text)}}}, nil
+}
+
+// normalizeSince parses an ISO-8601 date or datetime and returns it as UTC
+// RFC3339. usageHistory timestamps are stored as UTC RFC3339 TEXT and SQLite
+// compares them lexicographically, so a local-offset cutoff like
+// "2026-11-29T17:00:00+07:00" would silently compare wrong against
+// "2026-11-29T10:00:00Z" and drop every row.
+func normalizeSince(s string) (string, error) {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC().Format(time.RFC3339), nil
+	}
+	if d, err := time.Parse("2006-01-02", s); err == nil {
+		return d.UTC().Format(time.RFC3339), nil
+	}
+	return "", fmt.Errorf("not an ISO-8601 date or datetime: %q", s)
 }
 
 // repoFor is a compile-time anchor that ties gateway_tools.go to the db
