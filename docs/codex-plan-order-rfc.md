@@ -4,10 +4,12 @@
 **Surface:** routing / connection rotation, dashboard UI (proposal only).
 **Issue:** see the linked feature request issue.
 **References (not parity ports):** decolua/9router manual connection priority at
-`src/app/(dashboard)/dashboard/providers/page.js:128-129` and
-`src/app/api/providers/client/route.js:71-72` (both read at the pinned snapshot
-`5ae63d228`, which is the v0.5.123 release commit and carries no priority logic
-of its own), and OmniRoute `v3.8.54`
+`src/app/(dashboard)/dashboard/providers/page.js:128-129` (`sortByPriority`:
+absent priority sorts as `999`, tie-break is connection health) and
+`src/app/api/providers/client/route.js:71-72` (absent priority sorts as
+`Number.MAX_SAFE_INTEGER`, tie-break is provider name). Both lines were read at
+the pinned snapshot `5ae63d228`, which is the v0.5.123 release commit and
+carries no priority logic of its own. Also OmniRoute `v3.8.54`
 (`open-sse/services/codexPlanEligibility.ts`,
 `open-sse/services/combo/accountPreferences.ts`).
 
@@ -60,14 +62,13 @@ that list, ahead of connections whose tier is not listed.
 Candidates are ranked by `(tier rank, priority)`. `priority` is the existing DB
 column and the existing tie-break, so two Plus seats keep the order the operator
 set by hand. That is the rule decolua already applies to manual connection
-priority — `(a.priority ?? 999) - (b.priority ?? 999)`, then a stable
-connected-first tie-break (`providers/page.js:128-129`; the client route uses
-`Number.MAX_SAFE_INTEGER` for the absent case, `route.js:71-72`) — and it is what
-`connectionSortOrder` does with `999999`
-(`internal/db/connections.go:20`).
+priority — `(a.priority ?? 999) - (b.priority ?? 999)` in `sortByPriority`
+(`providers/page.js:128-129`; the client route uses `Number.MAX_SAFE_INTEGER`
+for the absent case, `route.js:71-72`) — and it is what `connectionSortOrder`
+does with `999999` (`internal/db/connections.go:20`).
 
-Ranking is a stable sort over the candidate slice the rotation already produced.
-It does not reorder the stored rows and does not write `priority`.
+Ranking is a stable sort over the candidate slice, and it never rewrites the
+stored rows: `priority` is read, not written.
 
 ### Unknown, stale and mismatched plans
 
@@ -78,8 +79,14 @@ It does not reorder the stored rows and does not write `priority`.
   as unknown.
 - **Stale**: the stored `chatgptPlanType` goes stale when an account changes tier,
   which is exactly why `syncCodexPlanFromUsage` exists. Both selection paths read
-  the shared resolver — token claim first, stored value second — so a stale row
-  cannot outrank a live claim on either path.
+  the same resolver (claim first, stored second), so a stale row cannot outrank a
+  connection whose token carries a live claim.
+- **Claim freshness is not a guarantee.** The claim is read off the access token
+  the row holds (`codexPlanType` → `decodeOpenAIAuthClaims`, no signature check),
+  so a token that was minted before a tier change keeps asserting the old tier
+  until the token is refreshed or `syncCodexPlanFromUsage` rewrites the stored
+  value. Ordering is best-effort on claims; a wrong order is a routing
+  preference miss, never an entitlement grant.
 - **Workspace mismatch**: a token that resolves to a different workspace than the
   row was created for is *unknown* for ordering. The gateway must not borrow
   another seat's entitlement to place a connection; `codexquota.ParseSubscription`
@@ -89,21 +96,52 @@ It does not reorder the stored rows and does not write `priority`.
 
 Explicit pins, eligible session affinity, cooldowns, per-model locks, quota
 exhaustion filters, model allowlists and service-kind filters all run exactly
-where they run today (`internal/handlers/chat/connections.go:479-540`). Plan order
-only changes the order of the slice those filters hand to the strategy, and only
-for Codex.
+where they run today (`internal/handlers/chat/connections.go:479-540`). Plan
+order only changes the order of the slice those filters hand to the rotation, and
+only for Codex.
 
-### Both selection paths
+### Two ordering sites, one helper
 
-- **Direct** Codex requests: the candidate slice in
-  `internal/handlers/chat/connections.go:479-540` — the one
-  `filterCodexQuotaExhausted` and `applyConnectionStrategy` already reorder — is
-  ranked by tier before the rotation strategy runs.
-- **Combo-backed** Codex requests: the combo's member order is untouched. Plan
-  order applies inside the Codex member's own candidate list, at the same call
-  site and through the same shared resolver, so both paths rank identically.
-- **Non-Codex providers**: untouched. The ranking is gated on
-  `provider == "codex"`, the same guard `filterCodexQuotaExhausted` uses.
+Codex candidates are ordered in two places, and they are not the same code:
+
+- **Direct** requests: `internal/handlers/chat/connections.go:479-540`
+  (`filterCodexQuotaExhausted`, then `applyConnectionStrategy`, then the pick
+  loop).
+- **429 failover / fallback**: `internal/handlers/chat/fallback.go:221-250` (the
+  same `filterCodexQuotaExhausted`, its own affinity hoist, then
+  `applyConnectionStrategy` on `allConns`).
+
+Both call one new helper — `rankCodexCandidatesByPlan(provider, conns,
+settings)` — placed at the same point in each list: after
+`filterCodexQuotaExhausted`, before the strategy. Behaviour then cannot drift
+between the first attempt and the failover pass.
+
+The helper is a no-op unless the setting is on and `provider == "codex"`, the
+same guard `filterCodexQuotaExhausted` uses, so no other provider's path changes.
+
+### What opt-in mode replaces
+
+Ranking *before* a strategy does not guarantee tier-first: round-robin
+(`selectByRecency`), random and least-busy all reorder across the whole slice,
+including across tiers. So when Codex plan order is **on**, it replaces that
+reordering for Codex: the strategy sweep is skipped and the ranked slice is the
+final candidate order. The operator's opt-in is exactly that trade — tier order
+instead of rotation spread — and it is stated here so the setting is not read as
+an additive tweak.
+
+Inside a tier the manual order is untouched: `priority` still decides, and the
+sort is stable, so equal `(tier, priority)` pairs keep the order the DB read
+produced. Pins and session affinity still win: an explicit pin is excluded from
+the ranking (it is not a candidate), and an affinity-bound connection is still
+hoisted ahead of the ranked list, as both sites do today. Cooldowns, per-model
+locks and quota filters are unaffected — they run before the helper and after it.
+
+With the setting **off**, nothing changes: both sites keep
+`applyConnectionStrategy` exactly as they are now.
+
+Combo-backed Codex requests keep the combo's member order; the helper runs inside
+the Codex member's own candidate list at whichever of the two sites the request
+reaches.
 
 ### Dashboard
 
@@ -146,7 +184,9 @@ Routing behaviour changes only when the operator turns the setting on.
 
 1. Fake-upstream routing tests: preferred tier wins; equal tiers keep manual
    order; unknown/unlisted tier ranks last but stays eligible; disabled mode is a
-   no-op; explicit pin wins over tier; non-Codex providers unchanged.
+   no-op; explicit pin wins over tier; non-Codex providers unchanged. Each case
+   runs through both ordering sites — the direct pick loop and the 429 failover
+   pass — so a drift between them fails the suite.
 2. Dashboard E2E: tier list persists across reload; badge renders for a known
    plan and is absent for an unknown one.
 3. Sanitized before/after screenshots from the E2E run.
