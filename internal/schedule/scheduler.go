@@ -101,7 +101,7 @@ func (s *Scheduler) Tick(ctx context.Context) []error {
 			}
 		}
 	}
-	errs = append(errs, s.reactiveTick(ctx, now)...)
+	errs = append(errs, s.reactiveTick(ctx)...)
 	return errs
 }
 

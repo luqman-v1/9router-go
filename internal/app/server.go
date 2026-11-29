@@ -243,7 +243,7 @@ func startAutoPingScheduler(ctx context.Context, repo *db.Repo, chatH *chat.Chat
 	// Opt-in reactive auto-ping ("On reset"): the scheduler decides when a
 	// connection is due from the quota window it observes; the adapter reads
 	// that window through the connection's own scoped client.
-	sched.Reactive = dashboard.NewDashboardReactiveDeps(chatH, nil)
+	sched.Reactive = dashboard.NewDashboardReactiveDeps(chatH)
 
 	go sched.Run(ctx)
 	log.Println("[autoping] scheduler started")

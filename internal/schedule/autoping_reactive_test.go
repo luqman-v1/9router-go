@@ -2,14 +2,17 @@ package schedule
 
 import (
 	"context"
-	"errors"
+
 	"testing"
 	"time"
 )
 
+// reactiveObservation is the test's stand-in for the adapter's cached reading.
 type reactiveObservation struct {
-	remaining float64
-	resetAt   string
+	remaining    float64
+	resetAt      string
+	cachedReset  string
+	blockingDead bool
 }
 
 type reactiveProbe struct{ provider, id string }
@@ -21,6 +24,8 @@ type reactiveFixture struct {
 	sched  *Scheduler
 }
 
+// fakeReactiveDeps mirrors the production adapter's use of the shared decision
+// function, so the scheduler tests exercise the same contract the adapter does.
 type fakeReactiveDeps struct {
 	now          func() time.Time
 	observations map[string]reactiveObservation
@@ -37,23 +42,27 @@ func (f *fakeReactiveDeps) ReactiveTick(ctx context.Context, provider, connID st
 		return last, false, nil
 	}
 	obs := f.observations[provider+":"+connID]
-	state := last
-	if obs.remaining <= 0 {
-		return state, false, nil
+	if ReactiveExhausted(obs.remaining) || obs.blockingDead {
+		return last, false, nil
 	}
-	shouldPing, resetAt := ShouldReactivePing(provider, state, obs.resetAt, now)
+	// The cached deadline is the previously observed one; this tick's
+	// observation is stored back, so the next tick compares against it.
+	cachedReset := obs.cachedReset
+	obs.cachedReset = obs.resetAt
+	f.observations[provider+":"+connID] = obs
+	shouldPing, resetAt := ShouldReactivePing(provider, last, cachedReset, obs.resetAt, now)
 	if !shouldPing {
-		return state, false, nil
+		return last, false, nil
 	}
 	*f.probes = append(*f.probes, reactiveProbe{provider, connID})
 	if err := ping(ctx, provider, connID); err != nil {
-		state.FailedAt = now.UTC().Format(time.RFC3339Nano)
-		return state, false, err
+		last.FailedAt = now.UTC().Format(time.RFC3339Nano)
+		return last, false, err
 	}
-	state.LastPingAt = now.UTC().Format(time.RFC3339Nano)
-	state.LastResetAt = resetAt
-	state.FailedAt = ""
-	return state, true, nil
+	last.LastPingAt = now.UTC().Format(time.RFC3339Nano)
+	last.LastResetAt = resetAt
+	last.FailedAt = ""
+	return last, true, nil
 }
 
 func newReactiveFixture(t *testing.T, observations map[string]reactiveObservation, pingErrs map[string]error) *reactiveFixture {
@@ -102,70 +111,110 @@ func (f *reactiveFixture) assertNoErrs(errs []error) {
 
 func parseTestTime(v string) time.Time { t, _ := time.Parse(time.RFC3339Nano, v); return t }
 
+func codexOnly() Config {
+	return Config{Connections: map[string]bool{"codex-1": true}}
+}
+
+func claudeOnly() Config {
+	return Config{Connections: map[string]bool{"claude-1": true}}
+}
+
 func TestReactiveNoOpWhenOff(t *testing.T) {
-	f := newReactiveFixture(t, map[string]reactiveObservation{"codex:codex-1": {100, "2026-01-01T17:00:00Z"}}, nil)
+	f := newReactiveFixture(t, map[string]reactiveObservation{"codex:codex-1": {remaining: 100, resetAt: "2026-01-01T17:00:00Z"}}, nil)
 	f.assertNoErrs(f.tick())
 	f.assertNoProbe()
 }
 
-func TestReactiveCodexIdleWindowSlidesAndPingsOnce(t *testing.T) {
-	obs := map[string]reactiveObservation{"codex:codex-1": {100, "2026-01-01T12:00:00Z"}}
+// The first observation only seeds the cache. The second ping fires only when
+// the deadline slides by at least the 30s drift threshold, and never inside the
+// 10m minimum interval.
+func TestReactiveCodexDriftThresholdAndMinInterval(t *testing.T) {
+	obs := map[string]reactiveObservation{"codex:codex-1": {remaining: 100, resetAt: "2026-01-01T12:00:00Z"}}
 	f := newReactiveFixture(t, obs, nil)
-	f.sched.Source = func(provider string) Config {
-		return Config{Connections: map[string]bool{"codex-1": true}}
-	}
+	f.sched.Source = func(provider string) Config { return codexOnly() }
+
+	// First observation: cache only, no ping.
+	f.assertNoErrs(f.tick())
+	f.assertNoProbe()
+
+	// Same deadline one minute later: dedupe, still no ping.
+	f.advance(time.Minute)
+	f.assertNoErrs(f.tick())
+	f.assertNoProbe()
+
+	// Deadline slides 5h: a new window opened, ping (first ping).
+	obs["codex:codex-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T17:00:00Z", cachedReset: "2026-01-01T12:00:00Z"}
 	f.assertNoErrs(f.tick())
 	f.assertProbes(reactiveProbe{"codex", "codex-1"})
 
-	// Same reset instant, one minute later: minimum interval blocks the ping.
+	// Same new window one minute later: the 10m minimum interval blocks.
 	f.advance(time.Minute)
 	f.assertNoErrs(f.tick())
 	f.assertProbes(reactiveProbe{"codex", "codex-1"})
 
-	// Reset drifted 5h: a new window opened, ping again.
-	obs["codex:codex-1"] = reactiveObservation{100, "2026-01-01T17:00:00Z"}
-	f.assertNoErrs(f.tick())
-	f.assertProbes(reactiveProbe{"codex", "codex-1"}, reactiveProbe{"codex", "codex-1"})
-
-	// Same new window: dedupe, no third ping.
-	f.advance(time.Minute)
+	// 10m after the first ping, deadline slides again: ping.
+	f.advance(10 * time.Minute)
+	obs["codex:codex-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T22:00:00Z", cachedReset: "2026-01-01T17:00:00Z"}
 	f.assertNoErrs(f.tick())
 	f.assertProbes(reactiveProbe{"codex", "codex-1"}, reactiveProbe{"codex", "codex-1"})
 }
 
-func TestReactiveCodexExhaustedAndMinimumInterval(t *testing.T) {
-	obs := map[string]reactiveObservation{"codex:codex-1": {100, "2026-01-01T12:00:00Z"}}
+// The drift threshold is exact, against the previously observed deadline: a
+// 17:00 → 17:00:29 slide is below it, 17:00 → 17:01 is at/over it. This pins
+// upstream resetAtDriftMs = 30000 and the 17:00→17:01 upstream case.
+func TestReactiveCodexDriftBoundary(t *testing.T) {
+	obs := map[string]reactiveObservation{"codex:codex-1": {remaining: 100, resetAt: "2026-01-01T17:00:00Z"}}
 	f := newReactiveFixture(t, obs, nil)
-	f.sched.Source = func(provider string) Config {
-		return Config{Connections: map[string]bool{"codex-1": true}}
-	}
+	f.sched.Source = func(provider string) Config { return codexOnly() }
 	f.assertNoErrs(f.tick())
-	f.assertProbes(reactiveProbe{"codex", "codex-1"})
+	f.assertNoProbe()
 
-	// Reset drifted but only 30s elapsed: minimum interval blocks.
-	f.advance(30 * time.Second)
-	obs["codex:codex-1"] = reactiveObservation{100, "2026-01-01T17:00:00Z"}
+	// 11m later, slide by 29s: below the threshold, no ping.
+	f.advance(11 * time.Minute)
+	obs["codex:codex-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T17:00:29Z", cachedReset: "2026-01-01T17:00:00Z"}
 	f.assertNoErrs(f.tick())
-	f.assertProbes(reactiveProbe{"codex", "codex-1"})
+	f.assertNoProbe()
 
-	// Quota exhausted (remaining 0): never ping.
-	f.advance(time.Minute)
-	obs["codex:codex-1"] = reactiveObservation{0, "2026-01-01T22:00:00Z"}
+	// 17:00 → 17:01 is a 60s slide: over the threshold, ping.
+	obs["codex:codex-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T17:01:00Z", cachedReset: "2026-01-01T17:00:29Z"}
 	f.assertNoErrs(f.tick())
 	f.assertProbes(reactiveProbe{"codex", "codex-1"})
 }
 
-func TestReactiveClaudeLeadCatchupDedupeAndBackoff(t *testing.T) {
+// A spent session window or a spent blocking (weekly/monthly) window never
+// pings, whatever the deadline says.
+func TestReactiveCodexExhaustionBlocks(t *testing.T) {
+	obs := map[string]reactiveObservation{"codex:codex-1": {remaining: 100, resetAt: "2026-01-01T12:00:00Z"}}
+	f := newReactiveFixture(t, obs, nil)
+	f.sched.Source = func(provider string) Config { return codexOnly() }
+	// First observation: cache only.
+	f.assertNoErrs(f.tick())
+	f.assertNoProbe()
+
+	// Session exhausted on the next observation: never ping.
+	f.advance(11 * time.Minute)
+	obs["codex:codex-1"] = reactiveObservation{remaining: 0, resetAt: "2026-01-01T17:00:00Z", cachedReset: "2026-01-01T12:00:00Z"}
+	f.assertNoErrs(f.tick())
+	f.assertNoProbe()
+
+	// Session healthy again but the weekly window is spent: still no ping.
+	obs["codex:codex-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T22:00:00Z", cachedReset: "2026-01-01T17:00:00Z", blockingDead: true}
+	f.assertNoErrs(f.tick())
+	f.assertNoProbe()
+}
+
+// Claude has no minimum interval: it fires inside the 5s lead, dedupes per
+// reset, and catches up a deadline missed between ticks. The first observation
+// only seeds the cache.
+func TestReactiveClaudeLeadCatchupDedupe(t *testing.T) {
 	obs := map[string]reactiveObservation{}
-	errs := map[string]error{}
-	f := newReactiveFixture(t, obs, errs)
-	f.sched.Source = func(provider string) Config {
-		return Config{Connections: map[string]bool{"claude-1": true}}
-	}
+	f := newReactiveFixture(t, obs, nil)
+	f.sched.Source = func(provider string) Config { return claudeOnly() }
 
-	// 3s before reset: inside the 5s lead, ping once.
+	// First observation, 3s before reset: inside the lead, ping once. Claude
+	// has no minimum interval and no cache-only first tick.
 	f.advance(-3 * time.Second)
-	obs["claude:claude-1"] = reactiveObservation{100, "2026-01-01T12:00:00Z"}
+	obs["claude:claude-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T12:00:00Z"}
 	f.assertNoErrs(f.tick())
 	f.assertProbes(reactiveProbe{"claude", "claude-1"})
 
@@ -174,42 +223,70 @@ func TestReactiveClaudeLeadCatchupDedupeAndBackoff(t *testing.T) {
 	f.assertNoErrs(f.tick())
 	f.assertProbes(reactiveProbe{"claude", "claude-1"})
 
+	// Same window again: dedupe.
+	f.advance(time.Minute)
+	f.assertNoErrs(f.tick())
+	f.assertProbes(reactiveProbe{"claude", "claude-1"})
+
 	// Next window: ping again.
 	f.advance(5 * time.Hour)
-	obs["claude:claude-1"] = reactiveObservation{100, "2026-01-01T17:00:00Z"}
+	obs["claude:claude-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T17:00:00Z", cachedReset: "2026-01-01T12:00:00Z"}
 	f.assertNoErrs(f.tick())
 	f.assertProbes(reactiveProbe{"claude", "claude-1"}, reactiveProbe{"claude", "claude-1"})
-
-	// Ping fails; full 15m cooldown must elapse before the next ping.
-	errs["claude:claude-1"] = errors.New("boom")
-	f.advance(time.Minute)
-	obs["claude:claude-1"] = reactiveObservation{100, "2026-01-01T22:00:00Z"}
-	_ = f.tick()
-	f.advance(14 * time.Minute)
-	_ = f.tick()
-	f.advance(2 * time.Minute)
-	delete(errs, "claude:claude-1")
-	obs["claude:claude-1"] = reactiveObservation{100, "2026-01-02T03:00:00Z"}
-	f.assertNoErrs(f.tick())
 }
 
-func TestReactiveAmbiguousFailureWaitsFullCooldown(t *testing.T) {
-	obs := map[string]reactiveObservation{"claude:claude-1": {100, "2026-01-01T12:00:00Z"}}
+// A tick that lands after Claude's short lead observes the next window; the
+// cached deadline that came due unpinged is caught up, and the fresh deadline
+// is not marked pinged.
+func TestReactiveClaudeLateTickCatchesUpCachedDeadline(t *testing.T) {
+	obs := map[string]reactiveObservation{}
+	f := newReactiveFixture(t, obs, nil)
+	f.sched.Source = func(provider string) Config { return claudeOnly() }
+
+	// First observation: window A at 13:00, an hour out. Not due, cached.
+	obs["claude:claude-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T13:00:00Z"}
+	f.assertNoErrs(f.tick())
+	f.assertNoProbe()
+
+	// Tick lands 1h late (now 13:00): the provider already reports window B at
+	// 17:00. Window A came due unpinged, so it is caught up — decision is
+	// against A, and B is not marked pinged.
+	f.advance(time.Hour)
+	obs["claude:claude-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T17:00:00Z", cachedReset: "2026-01-01T13:00:00Z"}
+	f.assertNoErrs(f.tick())
+	f.assertProbes(reactiveProbe{"claude", "claude-1"})
+
+	// Window B is not yet due and was not marked pinged: no second ping. The
+	// catch-up marked window A, so the next tick's cached deadline is B and A
+	// no longer matches the pinged key — but B is hours away, so nothing fires.
+	f.advance(time.Minute)
+	f.assertNoErrs(f.tick())
+	f.assertProbes(reactiveProbe{"claude", "claude-1"})
+}
+
+// Any failure — ping, usage read or OAuth refresh — enters the full 15m
+// cooldown before the connection is tried again.
+func TestReactiveFailureCooldownApplies(t *testing.T) {
+	obs := map[string]reactiveObservation{"claude:claude-1": {remaining: 100, resetAt: "2026-01-01T12:00:00Z"}}
 	errs := map[string]error{"claude:claude-1": context.DeadlineExceeded}
 	f := newReactiveFixture(t, obs, errs)
-	f.sched.Source = func(provider string) Config {
-		return Config{Connections: map[string]bool{"claude-1": true}}
-	}
+	f.sched.Source = func(provider string) Config { return claudeOnly() }
+
+	// First observation seeds the cache; the second, inside the lead, pings
+	// and fails — that failure starts the cooldown.
 	f.advance(-3 * time.Second)
 	_ = f.tick()
-
-	// 14m after failure: still cooling down, no ping.
-	f.advance(14 * time.Minute)
-	obs["claude:claude-1"] = reactiveObservation{100, "2026-01-01T17:00:00Z"}
+	obs["claude:claude-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T12:00:00Z", cachedReset: "2026-01-01T12:00:00Z"}
 	_ = f.tick()
 
-	// 16m after failure: cooldown over, ping fires.
+	// 14m after the failure: still cooling down, no ping.
+	f.advance(14 * time.Minute)
+	obs["claude:claude-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T17:00:00Z", cachedReset: "2026-01-01T12:00:00Z"}
+	_ = f.tick()
+
+	// 16m after the failure: cooldown over, ping fires.
 	f.advance(2 * time.Minute)
+	delete(errs, "claude:claude-1")
 	f.assertNoErrs(f.tick())
 }
 
@@ -244,19 +321,62 @@ func TestReactiveScheduledModeStillFires(t *testing.T) {
 
 func TestReactiveProviderIsolationAndOAuthOnly(t *testing.T) {
 	obs := map[string]reactiveObservation{
-		"codex:codex-1":       {100, "2026-01-01T12:00:00Z"},
-		"claude:claude-oauth": {100, "2026-01-01T12:00:00Z"},
+		"codex:codex-1":       {remaining: 100, resetAt: "2026-01-01T12:00:00Z"},
+		"claude:claude-oauth": {remaining: 100, resetAt: "2026-01-01T12:00:00Z"},
 	}
 	f := newReactiveFixture(t, obs, nil)
 	f.sched.Source = func(provider string) Config {
 		if provider == "codex" {
-			return Config{Connections: map[string]bool{"codex-1": true}}
+			return codexOnly()
 		}
 		return Config{Connections: map[string]bool{"claude-key": true, "claude-oauth": true}}
 	}
+	// First tick: Claude is inside the lead and pings; Codex only seeds its
+	// cache. The key-based Claude connection is filtered by the production
+	// adapter, simulated here by the fake not observing it.
 	f.assertNoErrs(f.tick())
-	// Codex pings; among Claude conns only the oauth one is eligible — the
-	// key-based one is filtered by the production adapter, simulated here by
-	// the fake not observing it.
+	f.assertProbes(reactiveProbe{"claude", "claude-oauth"})
+
+	// Second tick: Codex's deadline slid, so it pings too.
+	obs["codex:codex-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T17:00:00Z", cachedReset: "2026-01-01T12:00:00Z"}
+	f.assertNoErrs(f.tick())
 	f.assertProbes(reactiveProbe{"claude", "claude-oauth"}, reactiveProbe{"codex", "codex-1"})
+}
+
+// A connection switched off (or removed) must have its marker pruned, so the
+// map cannot grow for the life of the process.
+func TestReactivePrunesDisabledConnections(t *testing.T) {
+	obs := map[string]reactiveObservation{"codex:codex-1": {remaining: 100, resetAt: "2026-01-01T12:00:00Z"}}
+	f := newReactiveFixture(t, obs, nil)
+	f.sched.Source = func(provider string) Config { return codexOnly() }
+	f.assertNoErrs(f.tick())
+	// Second tick pings, which writes the marker.
+	obs["codex:codex-1"] = reactiveObservation{remaining: 100, resetAt: "2026-01-01T17:00:00Z", cachedReset: "2026-01-01T12:00:00Z"}
+	f.assertNoErrs(f.tick())
+	f.assertProbes(reactiveProbe{"codex", "codex-1"})
+
+	// Disable the connection: the marker is pruned on the next tick.
+	f.sched.Source = func(provider string) Config { return Config{} }
+	f.assertNoErrs(f.tick())
+	f.sched.mu.Lock()
+	_, kept := f.sched.reactive["codex:codex-1"]
+	f.sched.mu.Unlock()
+	if kept {
+		t.Fatalf("marker for disabled connection survived prune")
+	}
+}
+
+// The minute normalization is exact: sub-minute jitter is one window.
+func TestNormalizeReactiveResetKey(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"2026-01-01T12:00:00Z", "2026-01-01T12:00:00Z"},
+		{"2026-01-01T12:00:59.999Z", "2026-01-01T12:00:00Z"},
+		{"2026-01-01T12:01:00Z", "2026-01-01T12:01:00Z"},
+		{"not-a-time", "not-a-time"},
+	}
+	for _, c := range cases {
+		if got := NormalizeReactiveResetKey(c.in); got != c.want {
+			t.Errorf("NormalizeReactiveResetKey(%q)=%q want %q", c.in, got, c.want)
+		}
+	}
 }
