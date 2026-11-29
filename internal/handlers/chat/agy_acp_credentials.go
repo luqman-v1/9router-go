@@ -58,18 +58,79 @@ func (h *ChatHandler) resolveACPCredentials(ctx context.Context, connData map[st
 	if oauth == nil || oauth.RefreshToken == "" {
 		return "", "", time.Time{}, fmt.Errorf("agy-acp: source connection has no refresh token; re-login antigravity")
 	}
+	return h.refreshACPConnectionOAuth(source, "source", data, oauth)
+}
 
+// ownACPCredentials resolves the connection's own token pair. It returns an
+// unexpired inline copy immediately when present, otherwise reads the stored
+// row by id and refreshes expired tokens so rotated grants reach the CLI.
+func (h *ChatHandler) ownACPCredentials(connData map[string]any, connectionID string) (string, string, time.Time, error) {
+	inline := providers.ParseOAuthConnection(connData)
+	hasInline := inline != nil && inline.AccessToken != "" && inline.RefreshToken != ""
+	if hasInline && (!inline.IsExpired() || connectionID == "" || h.Repo == nil || h.Repo.RawDB() == nil) {
+		expiry, _ := time.Parse(time.RFC3339, inline.ExpiresAt)
+		return inline.AccessToken, inline.RefreshToken, expiry, nil
+	}
+	if connectionID == "" || h.Repo == nil || h.Repo.RawDB() == nil {
+		return "", "", time.Time{}, fmt.Errorf("%w", errNoACPCredentials)
+	}
+	conn, err := h.Repo.GetProviderConnectionByID(connectionID)
+	if err != nil || conn == nil {
+		if hasInline {
+			expiry, _ := time.Parse(time.RFC3339, inline.ExpiresAt)
+			return inline.AccessToken, inline.RefreshToken, expiry, nil
+		}
+		return "", "", time.Time{}, fmt.Errorf("%w", errNoACPCredentials)
+	}
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(conn.Data), &stored); err != nil {
+		return "", "", time.Time{}, fmt.Errorf("agy-acp: decode own connection data: %w", err)
+	}
+	oauth := providers.ParseOAuthConnection(stored)
+	if oauth == nil || oauth.RefreshToken == "" {
+		return "", "", time.Time{}, fmt.Errorf("%w", errNoACPCredentials)
+	}
+	access, refresh, expiry, err := h.refreshACPConnectionOAuth(connectionID, "own", stored, oauth)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	if access == "" {
+		return "", "", time.Time{}, fmt.Errorf("%w", errNoACPCredentials)
+	}
+	return access, refresh, expiry, nil
+}
+
+func (h *ChatHandler) refreshACPConnectionOAuth(connID, role string, data map[string]any, oauth *providers.OAuthConnectionData) (string, string, time.Time, error) {
 	access := oauth.AccessToken
 	if oauth.IsExpired() || access == "" {
 		// The shared refresh helper rotates the single-use grant under the
-		// per-connection lock and writes the new token back to the source row.
-		refreshed, _, rerr := h.forceRefreshOAuthToken(source)
+		// per-connection lock and writes the new token back to the row.
+		refreshed, _, rerr := h.forceRefreshOAuthToken(connID)
 		if rerr != nil {
-			log.Warn("agy-acp", "source token refresh failed", "conn", source, "error", rerr)
-			return "", "", time.Time{}, fmt.Errorf("agy-acp: refresh source token: %w", rerr)
+			log.Warn("agy-acp", role+" token refresh failed", "conn", connID, "error", rerr)
+			return "", "", time.Time{}, fmt.Errorf("agy-acp: refresh %s token: %w", role, rerr)
 		}
 		if refreshed != "" {
 			access = refreshed
+		}
+		// Re-read the row so single-use refreshToken rotation and updated
+		// expiresAt written by forceRefreshOAuthToken are returned to the CLI.
+		if updated, uerr := h.Repo.GetProviderConnectionByID(connID); uerr == nil && updated != nil {
+			var freshData map[string]any
+			if jerr := json.Unmarshal([]byte(updated.Data), &freshData); jerr == nil {
+				data = freshData
+				if freshOAuth := providers.ParseOAuthConnection(freshData); freshOAuth != nil {
+					if freshOAuth.RefreshToken != "" {
+						oauth.RefreshToken = freshOAuth.RefreshToken
+					}
+					if freshOAuth.ExpiresAt != "" {
+						oauth.ExpiresAt = freshOAuth.ExpiresAt
+					}
+					if freshOAuth.AccessToken != "" {
+						access = freshOAuth.AccessToken
+					}
+				}
+			}
 		}
 	}
 	if access == "" {
@@ -77,37 +138,6 @@ func (h *ChatHandler) resolveACPCredentials(ctx context.Context, connData map[st
 	}
 	expiry, _ := time.Parse(time.RFC3339, oauth.ExpiresAt)
 	return access, oauth.RefreshToken, expiry, nil
-}
-
-func localACPCredentials(connData map[string]any) (string, string, time.Time, error) {
-	oauth := providers.ParseOAuthConnection(connData)
-	if oauth == nil || oauth.AccessToken == "" || oauth.RefreshToken == "" {
-		return "", "", time.Time{}, fmt.Errorf("%w", errNoACPCredentials)
-	}
-	expiry, _ := time.Parse(time.RFC3339, oauth.ExpiresAt)
-	return oauth.AccessToken, oauth.RefreshToken, expiry, nil
-}
-
-// ownACPCredentials resolves the connection's own token pair. It first tries
-// the map handed down the request path, then falls back to the stored row:
-// ConnectionData drops refreshToken, so a Google-login connection would
-// otherwise always fail copy mode with errNoACPCredentials.
-func (h *ChatHandler) ownACPCredentials(connData map[string]any, connectionID string) (string, string, time.Time, error) {
-	if access, refresh, expiry, err := localACPCredentials(connData); err == nil {
-		return access, refresh, expiry, nil
-	}
-	if connectionID == "" || h.Repo == nil || h.Repo.RawDB() == nil {
-		return "", "", time.Time{}, fmt.Errorf("%w", errNoACPCredentials)
-	}
-	conn, err := h.Repo.GetProviderConnectionByID(connectionID)
-	if err != nil || conn == nil {
-		return "", "", time.Time{}, fmt.Errorf("%w", errNoACPCredentials)
-	}
-	var stored map[string]any
-	if err := json.Unmarshal([]byte(conn.Data), &stored); err != nil {
-		return "", "", time.Time{}, fmt.Errorf("agy-acp: decode own connection data: %w", err)
-	}
-	return localACPCredentials(stored)
 }
 
 var errNoACPCredentials = fmt.Errorf("agy-acp: connection carries no accessToken/refreshToken and no sourceConnection")
