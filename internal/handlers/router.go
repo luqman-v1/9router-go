@@ -356,6 +356,10 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// 404s on the real server — the same trap as the per-node limits pair.
 	r.Get("/api/jailbreak", dashH.HandleGetJailbreak)
 	r.Put("/api/jailbreak", dashH.HandlePutJailbreak)
+	// Agent-skills discovery: live GitHub search over the topic:agent-skills
+	// ecosystem, plus a curated featured list for the cold-start case.
+	r.Get("/api/skills/search", dashH.HandleSkillsSearch)
+	r.Get("/api/skills/featured", dashH.HandleSkillsFeatured)
 	r.Get("/api/jailbreak/presets", dashH.HandleListJailbreakPresets)
 	r.Put("/api/jailbreak/presets", dashH.HandlePutJailbreakPreset)
 	r.Delete("/api/jailbreak/presets/{id}", dashH.HandleDeleteJailbreakPreset)

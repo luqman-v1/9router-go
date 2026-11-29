@@ -232,6 +232,9 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Jailbreak: agent prompt presets library; per-model preset binding.
 		r.Get("/jailbreak", h.HandleGetJailbreak)
 		r.Put("/jailbreak", h.HandlePutJailbreak)
+		// Agent-skills discovery: live GitHub search plus a curated list.
+		r.Get("/skills/search", h.HandleSkillsSearch)
+		r.Get("/skills/featured", h.HandleSkillsFeatured)
 		r.Get("/jailbreak/presets", h.HandleListJailbreakPresets)
 		r.Put("/jailbreak/presets", h.HandlePutJailbreakPreset)
 		r.Delete("/jailbreak/presets/{id}", h.HandleDeleteJailbreakPreset)
