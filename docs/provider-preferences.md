@@ -22,6 +22,7 @@ messages and responses lanes:
 | `only` | Restrict candidates to these providers. Nothing else may serve the request. |
 | `ignore` | Exclude these providers. |
 | `allow_fallbacks` | Default `true`. Set `false` to turn `order` into a hard allowlist — no provider outside it may serve the request. |
+| `max_price` | A hard price ceiling, in USD per million tokens, per axis. A candidate over the cap is dropped, exactly as `ignore` drops one. Optional; both axes are optional inside it. |
 
 ## Semantics
 
@@ -52,6 +53,45 @@ messages and responses lanes:
   routing strategy has ranked the members — the client's steer is the
   highest-priority ordering rule.
 
+## `max_price` — a hard price ceiling
+
+```json
+{
+  "model": "my-combo",
+  "messages": [{"role": "user", "content": "hello"}],
+  "provider": {
+    "order": ["groq"],
+    "max_price": { "prompt": 1, "completion": 2 }
+  }
+}
+```
+
+The cap is a **removal rule, not a ranking**: a member whose list price is
+over the ceiling never receives a request at all, exactly as `ignore` removes
+one. It never reorders the survivors and never substitutes a cheaper model
+that is not in the combo.
+
+- **Both axes are optional.** `{"prompt": 1}` caps input only and says
+  nothing about output; `{"completion": 2}` caps output only.
+- **The boundary is inclusive.** A model priced exactly at the cap survives.
+- **A model the gateway cannot price is refused.** The ceiling is a promise
+  the client relies on, so it cannot be checked on a model with no price row
+  — that candidate is dropped. (OpenRouter documents the same behaviour:
+  `max_price` "will prevent your request from running if the price is not
+  available".) Free models price at zero and always pass.
+- **A ceiling every candidate fails is a 400**, naming the cap, never a
+  silent route to the cheapest provider available.
+- **It applies on a single-model request too.** The one model the request
+  resolves to is checked against the ceiling before it is dispatched.
+- **On a combo it applies to the fallback combos' members as well**, for the
+  same reason `ignore` does: an expensive provider must not become reachable
+  after the primary combo fails.
+- **It is part of both cache keys.** A cached answer to an uncapped request
+  is never served to a request that capped its spend.
+- **An empty object arms nothing.** `{"max_price":{}}` leaves the request on
+  exactly its historical path, and a malformed value (`"max_price":5`)
+  leaves the whole steer inert rather than failing the request.
+
 ## What `only` / `ignore` / `order` match
 
 Provider ids as the gateway spells them: `deepseek`, `groq`, `openai`,
@@ -66,12 +106,12 @@ exclude it.
 
 ## Not in v1
 
-`sort` (price / throughput / latency), `zdr`, `max_price` and
-`data_collection` are deliberately out: the combo strategies and the
-breaker/health stacks already own load selection here, and those fields
-would duplicate them without adding a decision the operator cannot already
-configure. The parse is fail-open — an object carrying only those fields
-changes nothing today — so adding them later is additive.
+`sort` (price / throughput / latency), `zdr`, `require_parameters`,
+`quantizations` and `data_collection` are deliberately out: the combo
+strategies and the breaker/health stacks already own load selection here,
+and those fields would duplicate them without adding a decision the operator
+cannot already configure. The parse is fail-open — an object carrying only
+those fields changes nothing today — so adding them later is additive.
 
 ## Provenance
 

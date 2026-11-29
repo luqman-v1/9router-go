@@ -14,6 +14,7 @@ import (
 	"github.com/samber/lo"
 
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/pricing"
 )
 
 // providerPreferences is the request-level provider routing object, the
@@ -35,6 +36,67 @@ type providerPreferences struct {
 	// defaults to true, which keeps Order a preference rather than a
 	// restriction.
 	AllowFallbacks *bool `json:"allow_fallbacks"`
+	// MaxPrice caps what a candidate may cost, in USD per million tokens,
+	// on each axis independently. It is a client-side budget guard, not a
+	// ranking: a candidate over the ceiling is removed from the set exactly
+	// as Ignore removes one, and a request whose every candidate is over
+	// the ceiling fails rather than routes to a provider the client
+	// declared too expensive.
+	MaxPrice *maxPriceCeiling `json:"max_price"`
+}
+
+// maxPriceCeiling is OpenRouter's provider.max_price shape: a hard price
+// ceiling expressed per axis, in USD per million tokens.
+//
+// Both fields are pointers so that {"max_price":{}} — an object with no
+// cap in it — is inert. A non-pointer float64 would read that as a zero
+// ceiling, which excludes every priced candidate and 400s a request that
+// asked for nothing.
+type maxPriceCeiling struct {
+	Prompt     *float64 `json:"prompt"`
+	Completion *float64 `json:"completion"`
+}
+
+// armed reports whether the ceiling states a real cap. An absent, nil, or
+// empty object arms nothing: the request's price filtering is skipped
+// entirely and candidates are left as the other preferences left them.
+func (c *maxPriceCeiling) armed() bool {
+	return c != nil && (c.Prompt != nil || c.Completion != nil)
+}
+
+// permits reports whether one candidate's list price sits at or below the
+// ceiling, on every axis the client capped.
+//
+// A candidate with no price row is refused rather than waved through:
+// OpenRouter documents the same behaviour ("max_price ... will prevent your
+// request from running if the price is not available"), and a ceiling that
+// cannot be checked on a candidate is not a ceiling. Free models price at
+// zero and pass.
+func (c *maxPriceCeiling) permits(provider, model string) bool {
+	rates, ok := pricing.GetPricingForModel(provider, model)
+	if !ok {
+		return false
+	}
+	if c.Prompt != nil && rates.InputPer1M > *c.Prompt {
+		return false
+	}
+	if c.Completion != nil && rates.OutputPer1M > *c.Completion {
+		return false
+	}
+	return true
+}
+
+// summary renders the ceiling for an error message, so the client sees the
+// cap it set and the axis that was exceeded.
+func (c *maxPriceCeiling) summary() string {
+	var parts []string
+	if c.Prompt != nil {
+		parts = append(parts, fmt.Sprintf("prompt<=%g", *c.Prompt))
+	}
+	if c.Completion != nil {
+		parts = append(parts, fmt.Sprintf("completion<=%g", *c.Completion))
+	}
+	return "max_price=" + strings.Join(parts, ",")
 }
 
 // providerPreferencesKey is the body field the object arrives under. It is
@@ -255,8 +317,13 @@ func (p providerPreferences) canonical() []byte {
 
 // active reports whether any preference was set, so a caller that did not
 // ask for steering skips every later step.
+//
+// An armed price ceiling counts as active on its own: it removes candidates
+// and moves the request onto the steer's cache key, so a request that
+// capped its spend cannot be served a response cached for one that did not.
 func (p providerPreferences) active() bool {
-	return len(p.Order) > 0 || len(p.Only) > 0 || len(p.Ignore) > 0 || p.AllowFallbacks != nil
+	return len(p.Order) > 0 || len(p.Only) > 0 || len(p.Ignore) > 0 ||
+		p.AllowFallbacks != nil || p.MaxPrice.armed()
 }
 
 // filterCandidates applies the preferences to a resolved candidate list —
@@ -285,6 +352,10 @@ func (p providerPreferences) filterCandidates(candidates []string, prefixToNode 
 		return !hardOrder || entryMatchesAny(orderSet, entry, prefixToNode)
 	})
 
+	// The price ceiling runs over the survivors, after the membership rules,
+	// so the error a client sees names the preference that emptied the set.
+	kept = p.MaxPrice.filterCandidates(kept, prefixToNode)
+
 	kept = orderCandidates(kept, order, prefixToNode)
 	if len(kept) == 0 {
 		return nil, fmt.Errorf("no provider left to route to: the request's provider preferences (%s) exclude every candidate", p.summary())
@@ -292,10 +363,25 @@ func (p providerPreferences) filterCandidates(candidates []string, prefixToNode 
 	return kept, nil
 }
 
+// filterCandidates removes the candidates a ceiling refuses from a list the
+// membership rules have already filtered. A nil or unarmed ceiling returns
+// the slice untouched, so a request without a price cap walks the same code
+// path it always did.
+func (c *maxPriceCeiling) filterCandidates(candidates []string, prefixToNode map[string]string) []string {
+	if !c.armed() || len(candidates) == 0 {
+		return candidates
+	}
+	return lo.Filter(candidates, func(entry string, _ int) bool {
+		_, model := splitProviderModel(entry)
+		return c.permits(entryProviderID(entry, prefixToNode), model)
+	})
+}
+
 // allowsSingle reports the error a single-model request carries when its
-// one resolved provider is excluded, and nil when it is permitted. Order
-// alone never excludes a single-model request: there is nothing to reorder.
-func (p providerPreferences) allowsSingle(providerID string, prefixToNode map[string]string) error {
+// one resolved provider is excluded or over its price ceiling, and nil when
+// it is permitted. Order alone never excludes a single-model request: there
+// is nothing to reorder.
+func (p providerPreferences) allowsSingle(providerID, model string, prefixToNode map[string]string) error {
 	if !p.active() {
 		return nil
 	}
@@ -308,6 +394,14 @@ func (p providerPreferences) allowsSingle(providerID string, prefixToNode map[st
 	}
 	if p.AllowFallbacks != nil && !*p.AllowFallbacks && len(p.Order) > 0 && !spellingMatches(p.Order, id, prefixToNode) {
 		return fmt.Errorf("provider %q is outside the request's provider order with fallbacks disabled (%s)", id, p.summary())
+	}
+	// The ceiling is checked against the provider the request actually
+	// resolved to, not the spelling the client wrote: a node id and its
+	// registry prefix can price differently, and only the resolved one is
+	// about to be charged.
+	if p.MaxPrice.armed() && !p.MaxPrice.permits(id, model) {
+		return fmt.Errorf("provider %q (model %q) is over the request's price ceiling (%s)",
+			id, model, p.MaxPrice.summary())
 	}
 	return nil
 }
@@ -327,6 +421,9 @@ func (p providerPreferences) summary() string {
 	}
 	if p.AllowFallbacks != nil && !*p.AllowFallbacks {
 		parts = append(parts, "allow_fallbacks=false")
+	}
+	if p.MaxPrice.armed() {
+		parts = append(parts, p.MaxPrice.summary())
 	}
 	return strings.Join(parts, " ")
 }
