@@ -346,12 +346,13 @@ func boolPtr(b bool) *bool { return &b }
 
 // silentWatchdogServer answers with 200 headers and then blocks until the
 // client hangs up — it never closes the body itself, so only the watchdog can
-// end the call. The handler records (under a mutex, because the watchdog
-// closes the body from its own goroutine) whether it saw the connection end.
-func silentWatchdogServer(t *testing.T) (*httptest.Server, func() bool) {
+// end the call. The handler closes closedCh (via sync.Once, because the
+// watchdog closes the body from its own goroutine) when it sees the
+// connection end.
+func silentWatchdogServer(t *testing.T) (*httptest.Server, <-chan struct{}) {
 	t.Helper()
-	var mu sync.Mutex
-	closed := false
+	closedCh := make(chan struct{})
+	var once sync.Once
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -359,16 +360,10 @@ func silentWatchdogServer(t *testing.T) (*httptest.Server, func() bool) {
 			fl.Flush()
 		}
 		<-r.Context().Done()
-		mu.Lock()
-		closed = true
-		mu.Unlock()
+		once.Do(func() { close(closedCh) })
 	}))
 	t.Cleanup(srv.Close)
-	return srv, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return closed
-	}
+	return srv, closedCh
 }
 
 func TestQoderSilentWatchdogHeadersHang(t *testing.T) {
@@ -405,7 +400,7 @@ func TestQoderSilentWatchdogSilentBodyCloses(t *testing.T) {
 	qoderSilentTimeout = 50 * time.Millisecond
 	defer func() { qoderSilentTimeout = old }()
 
-	srv, closed := silentWatchdogServer(t)
+	srv, closedCh := silentWatchdogServer(t)
 	rec := httptest.NewRecorder()
 	start := time.Now()
 	err := ForwardQoder(rec, qoderRequest(t, srv))
@@ -422,7 +417,9 @@ func TestQoderSilentWatchdogSilentBodyCloses(t *testing.T) {
 	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
 		t.Fatalf("watchdog took %v, want <500ms", elapsed)
 	}
-	if !closed() {
+	select {
+	case <-closedCh:
+	case <-time.After(500 * time.Millisecond):
 		t.Fatal("watchdog did not close the silent response body")
 	}
 }
