@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
+	"9router/proxy/internal/codexquota"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/dbtest"
 	"9router/proxy/internal/handlers/chat"
@@ -50,8 +52,20 @@ func TestReactiveAdapterSkipsInactiveConnection(t *testing.T) {
 	defer cleanup()
 	addOAuthConn(t, repo, "claude-1", "claude", "tok")
 
+	// The endpoint counts every request; an inactive row must produce zero.
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"five_hour":{"utilization":10,"resets_at":"2026-01-01T17:00:00Z"}}`))
+	}))
+	defer srv.Close()
+	old := claudeUsageURL
+	claudeUsageURL = srv.URL
+	defer func() { claudeUsageURL = old }()
+
 	// Flip the row inactive: the adapter must refuse to ping it, whatever the
-	// settings map says.
+	// settings map says, and must not touch the usage endpoint at all.
 	if _, err := repo.RawDB().ExecContext(context.Background(),
 		`UPDATE providerConnections SET isActive = 0 WHERE id = ?`, "claude-1"); err != nil {
 		t.Fatalf("deactivate: %v", err)
@@ -67,6 +81,9 @@ func TestReactiveAdapterSkipsInactiveConnection(t *testing.T) {
 	}
 	if did || pinged {
 		t.Fatalf("inactive connection pinged: did=%v pinged=%v", did, pinged)
+	}
+	if hits != 0 {
+		t.Fatalf("inactive connection hit the usage endpoint %d times, want 0", hits)
 	}
 }
 
@@ -190,5 +207,91 @@ func TestClaudeBlockingExhausted(t *testing.T) {
 	quotas["session (5h)"] = map[string]any{"remainingPercentage": 0.0}
 	if claudeBlockingExhausted(quotas) {
 		t.Fatal("session window is not a blocking window")
+	}
+}
+
+// A Codex first tick reads the quota endpoint exactly once and never pings;
+// the next tick pings only when the reset deadline slid by at least 30s and
+// the 10m minimum interval has elapsed.
+func TestReactiveAdapterCodexFirstObservationThenSlide(t *testing.T) {
+	h, repo, cleanup := newReactiveAdapterEnv(t)
+	defer cleanup()
+	addOAuthConn(t, repo, "codex-1", "codex", "tok")
+
+	// The cached deadline is far in the future, so the first read seeds it.
+	seed := time.Now().UTC().Add(3 * time.Hour).Unix()
+	body := func(reset int64) string {
+		return `{"rate_limit":{"primary_window":{"used_percent":10,"reset_at":` +
+			strconv.FormatInt(reset, 10) +
+			`},"secondary_window":{"used_percent":10,"reset_at":` +
+			strconv.FormatInt(reset, 10) + `}}}`
+	}
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body(seed)))
+	}))
+	defer srv.Close()
+	old := codexquota.UsageURL
+	codexquota.UsageURL = srv.URL
+	defer func() { codexquota.UsageURL = old }()
+	chat.ClearCodexQuotaCache()
+	defer chat.ClearCodexQuotaCache()
+
+	d := NewDashboardReactiveDeps(h)
+	pinged := 0
+	ping := func(ctx context.Context, provider, id string) error { pinged++; return nil }
+	cfg := schedule.Config{Connections: map[string]bool{"codex-1": true}}
+
+	// First tick: exactly one quota read, zero pings (cache-only).
+	if _, did, err := d.ReactiveTick(context.Background(), "codex", "codex-1", cfg, schedule.ReactiveState{}, ping); err != nil {
+		t.Fatalf("tick 1: %v", err)
+	} else if did {
+		t.Fatal("first observation pinged")
+	}
+	if hits != 1 {
+		t.Fatalf("first tick reads=%d want 1", hits)
+	}
+	if pinged != 0 {
+		t.Fatalf("first tick pings=%d want 0", pinged)
+	}
+
+	// The 30s minimum refresh interval inside RefreshCodexQuota would serve the
+	// cached window; clear it so the next tick performs a real read.
+	chat.ClearCodexQuotaCache()
+	// Deadline slides 60s (over the 30s drift) but only 1m elapsed: the 10m
+	// minimum interval blocks the ping.
+	slide := time.Now().UTC().Add(3*time.Hour + time.Minute).Unix()
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body(slide)))
+	})
+	state2, _, err := d.ReactiveTick(context.Background(), "codex", "codex-1", cfg, schedule.ReactiveState{LastPingAt: time.Now().UTC().Format(time.RFC3339Nano)}, ping)
+	if err != nil {
+		t.Fatalf("tick 2: %v", err)
+	}
+	_ = state2
+	if pinged != 0 {
+		t.Fatalf("ping inside 10m interval: pings=%d want 0", pinged)
+	}
+
+	// A pinged marker 11m ago plus a fresh slide: the ping fires.
+	chat.ClearCodexQuotaCache()
+	slide2 := time.Now().UTC().Add(5 * time.Hour).Unix()
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body(slide2)))
+	})
+	state := schedule.ReactiveState{
+		LastPingAt:  time.Now().UTC().Add(-11 * time.Minute).Format(time.RFC3339Nano),
+		LastResetAt: time.Now().UTC().Add(3 * time.Hour).Format(time.RFC3339),
+	}
+	if _, did, err := d.ReactiveTick(context.Background(), "codex", "codex-1", cfg, state, ping); err != nil {
+		t.Fatalf("tick 3: %v", err)
+	} else if !did || pinged != 1 {
+		t.Fatalf("slide after interval: did=%v pings=%d want true/1", did, pinged)
 	}
 }
