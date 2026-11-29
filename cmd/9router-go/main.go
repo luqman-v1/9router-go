@@ -238,6 +238,7 @@ func buildApp(self string) *cli.App {
 				Action: statusDetached,
 			},
 			doctorCommand(),
+			benchCommand(),
 			{
 				Name:  "logs",
 				Usage: "Print the tail of the background run log",
