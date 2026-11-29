@@ -44,12 +44,26 @@ func DetectInbandSSEError(line []byte) (code int, message string, found bool) {
 // of an `event: error` frame — into the upstream failure the fallback layer
 // acts on. It returns nil when the payload carries no error, so a call site
 // can guard a conversion that would otherwise destroy the provider's reason.
+//
+// The status follows errorEnvelopeStatus, not inbandStatusCode: the payload
+// is a 200 body's error envelope, where a numeric `code` is an application
+// code (`"code":404` for a model_not_found refusal), not an HTTP status —
+// reading it as one would strip the failure of its fallback eligibility,
+// which EmptyUpstreamError deliberately preserves.
 func InbandErrorFailure(line []byte) error {
-	code, msg, ok := DetectInbandSSEError(line)
+	payload := inbandPayload(line)
+	if payload == nil {
+		return nil
+	}
+	_, msg, ok := parseInbandError(payload)
 	if !ok {
 		return nil
 	}
-	return UpstreamFailure(code, msg)
+	var env inbandEnvelope
+	if err := json.Unmarshal(payload, &env, handlerutil.UpstreamBody); err != nil {
+		return nil
+	}
+	return UpstreamFailure(errorEnvelopeStatus(bytes.TrimSpace(env.Error)), msg)
 }
 
 // isEventErrorLine reports a standalone `event: error` label line. The label

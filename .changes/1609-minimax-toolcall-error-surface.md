@@ -13,4 +13,9 @@ The translation lane now swallows the error frame and reports it exactly like
 the passthrough lane already did: an OpenAI in-band error frame carrying the
 provider's own message, plus the upstream failure the fallback layer classifies.
 The non-streaming envelope is read before translation for the same reason. New
-`proxy.InbandErrorFailure` is the shared detection both paths use.
+`proxy.InbandErrorFailure` is the shared detection both paths use. Two
+refinements from review: a stream that recovers past the error and still
+delivers a terminal frame serves its answer (the completed-turn rule the
+passthrough already follows), and a 200 envelope reports the status it carries
+(`status`), never an application `code`, so the failure keeps its fallback
+eligibility.

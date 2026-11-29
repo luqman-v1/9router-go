@@ -213,8 +213,12 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 	// network_error finish_reason — and as the upstream error the fallback
 	// layer classifies (#1505). A Responses client speaks its own event
 	// vocabulary, so it keeps the close the bridge already wrote; the failure
-	// return is what tells the router the turn did not serve.
-	if sawInbandError {
+	// return is what tells the router the turn did not serve. A stream that
+	// recovered past the error and still delivered a terminal frame is not a
+	// failure: the answer stands (sseCopier.inbandFailure's !hasTerminal
+	// rule), and failing it would both retry a served answer and append an
+	// error frame after the [DONE] a strict client already stopped at.
+	if sawInbandError && !sawTerminal {
 		if bridge == nil {
 			if _, werr := hw.Write(proxy.BuildStreamErrorBytes(inbandCode, inbandMsg, proxy.SSEFormatOpenAI)); werr == nil && flusher != nil {
 				flusher.Flush()
