@@ -760,11 +760,10 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 	var isDone bool
 	var dataPart []byte
 	if bytes.HasPrefix(trimmed, []byte("data:")) {
-		dataStr := string(bytes.TrimSpace(trimmed[5:]))
-		if dataStr == "[DONE]" {
+		if rest := bytes.TrimSpace(trimmed[5:]); string(rest) == "[DONE]" {
 			isDone = true
 		} else {
-			dataPart = []byte(dataStr)
+			dataPart = rest
 		}
 	} else {
 		dataPart = trimmed
@@ -792,8 +791,13 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 	var chunk OpenAIChunk
 	if err := json.Unmarshal(dataPart, &chunk); err != nil {
 		if sessionKey != "" && isTruncatedJSON(err) && len(dataPart) < maxPendingJSON {
+			// The retained fragment must own its bytes: dataPart aliases the
+			// caller's scan buffer (bufio.Scanner reuses it across lines), and
+			// the fragment outlives this call. Copy exactly here — the rare
+			// truncated-fragment path — instead of copying every chunk on the
+			// way in, which is what the pre-#1629 code did.
 			statesMu.Lock()
-			pendingJSON[sessionKey] = pendingFragment{data: dataPart, createdAt: time.Now()}
+			pendingJSON[sessionKey] = pendingFragment{data: append([]byte(nil), dataPart...), createdAt: time.Now()}
 			statesMu.Unlock()
 			return nil, nil // hold the fragment until the continuation arrives
 		}
@@ -809,7 +813,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 	}
 
 	statesMu.Lock()
-	pruneStaleStatesLocked()
+	pruneStaleStatesLockedThrottled()
 	state, exists := states[stateKey]
 	if !exists {
 		// Zero-choice sidecars (OpenCode inference-cost, usage-only after finish)
