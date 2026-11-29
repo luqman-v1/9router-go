@@ -363,11 +363,14 @@ func qoderNeutralKimi(text string) string {
 // qoderNameAlone splits a capitalized agent name written before a comma into
 // two sentences. Qoder CN parks "You are ZCode, an interactive agent" in the
 // same never-moving queue; "You are ZCode. You are an interactive agent" is
-// answered at once. Qoder's own names (Qoder, Lingma, QwenWork), lowercase
-// forms ("You are opencode, ...") and non-descriptor clauses ("You are Dev,
-// and...") are left unchanged. Port of upstream's nameAlone
-// (magpie-community/plugins packages/qoder 0.2.79, commit 577aedc9d); Go RE2
-// has no lookahead, so the follower is captured and re-emitted.
+// answered at once. Any name whose first token is one of Qoder's own
+// (Qoder, Lingma, QwenWork) is left unchanged, multiword or not ("You are
+// Qoder Code, an agent"), matching upstream's `(?!Qoder\b|Lingma\b|QwenWork\b)`
+// negative lookahead. Lowercase forms ("You are opencode, ...") and
+// non-descriptor clauses ("You are Dev, and...") are also left unchanged. Port
+// of upstream's nameAlone (magpie-community/plugins packages/qoder 0.2.79,
+// commit 577aedc9d); Go RE2 has no lookahead, so the follower is captured and
+// re-emitted.
 var qoderNameAloneRe = regexp.MustCompile(`\bYou are ([A-Z][\w.+-]*(?:[ \t][A-Z][\w.+-]*){0,2}),[ \t]*(an?|the|based|built|powered|running|made|created|developed|trained)\b`)
 
 func qoderNameAlone(text string) string {
@@ -377,6 +380,9 @@ func qoderNameAlone(text string) string {
 			return match
 		}
 		name := sub[1]
+		if i := strings.IndexAny(name, " \t"); i >= 0 {
+			name = name[:i]
+		}
 		switch name {
 		case "Qoder", "Lingma", "QwenWork":
 			return match

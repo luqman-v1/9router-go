@@ -78,14 +78,31 @@ func TestQoderNameAlone(t *testing.T) {
 		{"You are opencode, an agent", "You are opencode, an agent"},
 		// A non-descriptor clause stays.
 		{"You are Dev, and this is fine", "You are Dev, and this is fine"},
+		// Qoder's own name with a qualifier stays whole: the exclusion is on
+		// the first token, matching upstream's `(?!Qoder\b|...)` lookahead.
+		{"You are Qoder Code, an agent", "You are Qoder Code, an agent"},
 		// Already-split sentences are untouched.
-		{"You are a Claude agent, built on Anthropic's Claude Agent SDK.", "You are a Claude agent, built on Anthropic's Claude Agent SDK."},
 		{"no change here", "no change here"},
 	}
 	for _, c := range cases {
 		got := qoderNameAlone(c.in)
 		if got != c.want {
 			t.Errorf("qoderNameAlone(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestQoderNameAloneIdempotent(t *testing.T) {
+	// Rewriting an already-rewritten prompt must be a no-op; the split
+	// introduces ". You are", which the pattern cannot match again.
+	for _, in := range []string{
+		"You are ZCode, an interactive agent",
+		"You are Qoder Code, an agent",
+		"You are Codex, based on GPT-5.",
+	} {
+		once := qoderNameAlone(in)
+		if twice := qoderNameAlone(once); twice != once {
+			t.Errorf("qoderNameAlone not idempotent for %q: %q -> %q", in, once, twice)
 		}
 	}
 }

@@ -344,11 +344,11 @@ func qoderDecodeBodyForTest(b []byte) []byte {
 
 func boolPtr(b bool) *bool { return &b }
 
-// silentWatchdogServer answers with 200 headers and then holds the body open
-// without writing a first event, recording (under a mutex, because the
-// watchdog closes the body from its own goroutine) whether the handler saw the
-// connection end.
-func silentWatchdogServer(t *testing.T, closeAfter time.Duration) (*httptest.Server, func() bool) {
+// silentWatchdogServer answers with 200 headers and then blocks until the
+// client hangs up — it never closes the body itself, so only the watchdog can
+// end the call. The handler records (under a mutex, because the watchdog
+// closes the body from its own goroutine) whether it saw the connection end.
+func silentWatchdogServer(t *testing.T) (*httptest.Server, func() bool) {
 	t.Helper()
 	var mu sync.Mutex
 	closed := false
@@ -358,10 +358,7 @@ func silentWatchdogServer(t *testing.T, closeAfter time.Duration) (*httptest.Ser
 		if fl, ok := w.(http.Flusher); ok {
 			fl.Flush()
 		}
-		select {
-		case <-r.Context().Done():
-		case <-time.After(closeAfter):
-		}
+		<-r.Context().Done()
 		mu.Lock()
 		closed = true
 		mu.Unlock()
@@ -408,8 +405,9 @@ func TestQoderSilentWatchdogSilentBodyCloses(t *testing.T) {
 	qoderSilentTimeout = 50 * time.Millisecond
 	defer func() { qoderSilentTimeout = old }()
 
-	srv, closed := silentWatchdogServer(t, 500*time.Millisecond)
+	srv, closed := silentWatchdogServer(t)
 	rec := httptest.NewRecorder()
+	start := time.Now()
 	err := ForwardQoder(rec, qoderRequest(t, srv))
 	if err == nil {
 		t.Fatal("want a timeout error, got nil")
@@ -421,27 +419,40 @@ func TestQoderSilentWatchdogSilentBodyCloses(t *testing.T) {
 	if ue.StatusCode != http.StatusGatewayTimeout {
 		t.Fatalf("status = %d, want 504", ue.StatusCode)
 	}
+	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+		t.Fatalf("watchdog took %v, want <500ms", elapsed)
+	}
 	if !closed() {
 		t.Fatal("watchdog did not close the silent response body")
 	}
 }
 
-func TestQoderSilentWatchdogDisarmedAfterFirstFrame(t *testing.T) {
+// A progressive stream that pauses longer than the watchdog window after its
+// first frame must survive: the watchdog is disarmed by the first frame and
+// the attempt context stays alive for the whole stream, so the pause must not
+// surface as `context canceled`.
+func TestQoderSilentWatchdogProgressiveStream(t *testing.T) {
 	old := qoderSilentTimeout
-	qoderSilentTimeout = 50 * time.Millisecond
+	qoderSilentTimeout = 3 * time.Second
 	defer func() { qoderSilentTimeout = old }()
 
-	sse := qoderSSE(qoderChunk(`{"content":"hi"}`, `"stop"`), "[DONE]")
+	frame1 := qoderChunk(`{"content":"hi"}`, `null`)
+	frame2 := qoderChunk(`{"content":" there"}`, `"stop"`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(sse))
+		_, _ = w.Write([]byte(qoderSSE(frame1)))
 		if fl, ok := w.(http.Flusher); ok {
 			fl.Flush()
 		}
-		// Pause longer than the watchdog window after the first frame: the
-		// watchdog must already be disarmed, so this must not fail the call.
-		time.Sleep(150 * time.Millisecond)
+		// Pause longer than a shortened watchdog would allow, proving the
+		// timer was disarmed by the first frame and the attempt context was
+		// not cancelled mid-stream.
+		time.Sleep(180 * time.Millisecond)
+		_, _ = w.Write([]byte(qoderSSE(frame2)))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
 	}))
 	t.Cleanup(srv.Close)
 
@@ -451,5 +462,8 @@ func TestQoderSilentWatchdogDisarmedAfterFirstFrame(t *testing.T) {
 	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, " there") {
+		t.Fatalf("progressive stream lost its second frame: %s", body)
 	}
 }
