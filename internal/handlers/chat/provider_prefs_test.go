@@ -19,8 +19,10 @@ func TestParseProviderPreferences(t *testing.T) {
 		// promptCap and completionCap mirror the parsed ceiling, so a
 		// max_price that arrives with an absent axis can be told apart
 		// from one that capped it at zero.
-		promptCap     *float64
-		completionCap *float64
+		promptCap         *float64
+		completionCap     *float64
+		requireParameters bool
+		wantRequirements  map[string]bool
 	}{
 		{
 			name:   "absent object is inert",
@@ -87,6 +89,28 @@ func TestParseProviderPreferences(t *testing.T) {
 			body:   `{"provider":{"max_price":5}}`,
 			active: false,
 		},
+		{
+			name:              "require_parameters arms on its own",
+			body:              `{"provider":{"require_parameters":true},"messages":[{"role":"user","content":"hi"}]}`,
+			active:            true,
+			requireParameters: true,
+		},
+		{
+			// The capability set rides the steer, not the filter: a request
+			// that arms the requirement and sends tools must carry tools in
+			// what it filters on and in what it keys the cache with.
+			name:              "require_parameters carries the detected capabilities",
+			body:              `{"provider":{"require_parameters":true},"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"}}]}`,
+			active:            true,
+			requireParameters: true,
+			wantRequirements:  map[string]bool{"tools": true},
+		},
+		{
+			// Off by default, and when off the capabilities are not read at
+			// all — so an ordinary request carrying tools pays nothing.
+			name: "require_parameters defaults off and reads no capabilities",
+			body: `{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"}}]}`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,6 +139,17 @@ func TestParseProviderPreferences(t *testing.T) {
 			}
 			if !capMatches(gotCompletion, tt.completionCap) {
 				t.Errorf("completion cap = %v, want %v", gotCompletion, tt.completionCap)
+			}
+			if got.RequireParameters != tt.requireParameters {
+				t.Errorf("RequireParameters = %v, want %v", got.RequireParameters, tt.requireParameters)
+			}
+			if len(got.Requirements) != len(tt.wantRequirements) {
+				t.Fatalf("Requirements = %v, want %v", got.Requirements, tt.wantRequirements)
+			}
+			for k, v := range tt.wantRequirements {
+				if got.Requirements[k] != v {
+					t.Errorf("Requirements[%q] = %v, want %v", k, got.Requirements[k], v)
+				}
 			}
 		})
 	}
@@ -150,6 +185,46 @@ func TestProviderPreferencesMaxPriceReachesTheCacheKey(t *testing.T) {
 	inert := parseProviderPreferences([]byte(`{"model":"m"}`))
 	if key := inert.canonical(); key != nil {
 		t.Errorf("a request without a steer changed the cache key: %s", key)
+	}
+}
+
+// TestProviderPreferencesRequireParametersReachesTheCacheKey pins that an
+// armed parameter requirement is a steer in its own right, so both caches key
+// it together with the capability set it filtered on: a request that sent
+// tools must not be served an answer cached for the same steer without them,
+// because the two can be served by different providers.
+func TestProviderPreferencesRequireParametersReachesTheCacheKey(t *testing.T) {
+	withTools := parseProviderPreferences([]byte(
+		`{"provider":{"require_parameters":true},"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"}}]}`))
+	key := withTools.canonical()
+	if len(key) == 0 {
+		t.Fatal("an armed require_parameters rendered no canonical key bytes")
+	}
+	if !strings.Contains(string(key), "require_parameters") {
+		t.Errorf("canonical key %s does not name the requirement", key)
+	}
+	if !strings.Contains(string(key), "requirements") {
+		t.Errorf("canonical key %s does not carry the detected capabilities", key)
+	}
+	if !strings.Contains(string(key), "tools") {
+		t.Errorf("canonical key %s does not record that the request sent tools", key)
+	}
+
+	withoutTools := parseProviderPreferences([]byte(
+		`{"provider":{"require_parameters":true},"messages":[{"role":"user","content":"hi"}]}`))
+	if string(withoutTools.canonical()) == string(key) {
+		t.Error("a request that sent tools and one that did not share one cache key")
+	}
+
+	// Off by default and, when off, not in the key at all.
+	off := parseProviderPreferences([]byte(
+		`{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"}}]}`))
+	if k := off.canonical(); k != nil {
+		t.Errorf("a steer-less request carrying tools changed the cache key: %s", k)
+	}
+	notArmed := parseProviderPreferences([]byte(`{"provider":{"only":["groq"]}}`))
+	if k := notArmed.canonical(); strings.Contains(string(k), "requirements") {
+		t.Errorf("a steer without the requirement carried it in the cache key: %s", k)
 	}
 }
 
@@ -370,6 +445,63 @@ func TestProviderPreferencesFilterCandidates(t *testing.T) {
 			candidates: []string{"groq/big-pickle"},
 			want:       []string{"groq/big-pickle"},
 		},
+		{
+			// deepseek-chat declares tools and big-pickle does not, so a
+			// request that sent tools drops the member that cannot answer it
+			// rather than letting upstream 400 on it.
+			name: "require_parameters drops the member without tools",
+			prefs: providerPreferences{
+				RequireParameters: true,
+				Requirements:      map[string]bool{"tools": true},
+			},
+			candidates: []string{"deepseek/deepseek-chat", "groq/big-pickle"},
+			want:       []string{"deepseek/deepseek-chat"},
+		},
+		{
+			// deepseek-chat declares no vision and gpt-5 does, so a request
+			// whose trailing turn carries an image keeps only the model that
+			// can read it.
+			name: "require_parameters keeps only the member that can serve the modality",
+			prefs: providerPreferences{
+				RequireParameters: true,
+				Requirements:      map[string]bool{"vision": true},
+			},
+			candidates: []string{"deepseek/deepseek-chat", "openai/gpt-5"},
+			want:       []string{"openai/gpt-5"},
+		},
+		{
+			// An armed requirement with nothing detected is vacuous, so the
+			// request that armed it pays nothing beyond its cache-key bytes.
+			name: "an armed requirement with nothing detected passes every member",
+			prefs: providerPreferences{
+				RequireParameters: true,
+				Requirements:      map[string]bool{},
+			},
+			candidates: []string{"deepseek/deepseek-chat", "openai/gpt-5"},
+			want:       []string{"deepseek/deepseek-chat", "openai/gpt-5"},
+		},
+		{
+			// Both filters must be satisfied, not either: the ceiling keeps
+			// gpt-5, the requirement keeps deepseek, and the survivor is the
+			// one that passes both.
+			name: "require_parameters composes with max_price",
+			prefs: providerPreferences{
+				MaxPrice:          &maxPriceCeiling{Prompt: floatPtr(0.2)},
+				RequireParameters: true,
+				Requirements:      map[string]bool{"tools": true},
+			},
+			candidates: []string{"deepseek/deepseek-chat", "openai/gpt-5", "groq/big-pickle"},
+			want:       []string{"deepseek/deepseek-chat"},
+		},
+		{
+			name: "a requirement no member satisfies is an error",
+			prefs: providerPreferences{
+				RequireParameters: true,
+				Requirements:      map[string]bool{"videoInput": true},
+			},
+			candidates: []string{"deepseek/deepseek-chat"},
+			wantErr:    true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -478,6 +610,36 @@ func TestProviderPreferencesAllowsSingle(t *testing.T) {
 			prefs:    providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(1), Completion: floatPtr(0.20)}},
 			provider: "deepseek",
 			model:    "deepseek-chat",
+			wantErr:  true,
+		},
+		{
+			// big-pickle declares no tools, so a request that sent them must
+			// not have its single model dispatched a parameter it ignores.
+			name:     "a single model missing the required parameter is rejected",
+			prefs:    providerPreferences{RequireParameters: true, Requirements: map[string]bool{"tools": true}},
+			provider: "groq",
+			model:    "big-pickle",
+			wantErr:  true,
+		},
+		{
+			name:     "a single model carrying the required parameter is permitted",
+			prefs:    providerPreferences{RequireParameters: true, Requirements: map[string]bool{"tools": true}},
+			provider: "deepseek",
+			model:    "deepseek-chat",
+		},
+		{
+			// Armed with nothing detected is vacuous, not fatal: big-pickle
+			// would fail a tools requirement, and this request has none.
+			name:     "an armed requirement with nothing detected permits",
+			prefs:    providerPreferences{RequireParameters: true, Requirements: map[string]bool{}},
+			provider: "groq",
+			model:    "big-pickle",
+		},
+		{
+			name:     "a requirement outside the detected set is never checked",
+			prefs:    providerPreferences{RequireParameters: true, Requirements: map[string]bool{"vision": true}},
+			provider: "groq",
+			model:    "big-pickle",
 			wantErr:  true,
 		},
 	}

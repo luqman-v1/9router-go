@@ -23,6 +23,7 @@ messages and responses lanes:
 | `ignore` | Exclude these providers. |
 | `allow_fallbacks` | Default `true`. Set `false` to turn `order` into a hard allowlist — no provider outside it may serve the request. |
 | `max_price` | A hard price ceiling, in USD per million tokens, per axis. A candidate over the cap is dropped, exactly as `ignore` drops one. Optional; both axes are optional inside it. |
+| `require_parameters` | Drop candidates that cannot serve every parameter the request carries. Default `false`. |
 
 ## Semantics
 
@@ -92,6 +93,49 @@ that is not in the combo.
   exactly its historical path, and a malformed value (`"max_price":5`)
   leaves the whole steer inert rather than failing the request.
 
+## `require_parameters` — only models that can serve what you sent
+
+```json
+{
+  "model": "my-combo",
+  "messages": [{"role": "user", "content": "hello"}],
+  "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+  "provider": { "require_parameters": true }
+}
+```
+
+A request that sends `tools` and an image is asking for two capabilities at
+once. Without this field, a candidate can be dispatched a parameter it does
+not support, and the failure lands on the client as a provider 400 or as a
+field silently dropped on the way through.
+
+With it, the gateway reads the parameters off the request body — the tools
+declared, the modalities in the trailing user turn — and removes every
+candidate whose declared capabilities do not cover them. The requirement set
+is the one the capacity adapter already computes, answered by the same
+satisfaction check, so one capability question has one answer in the
+gateway.
+
+- **The detected set is what gets required**, not every capability in
+  catalogue: a text-only request requires nothing and passes every candidate.
+  A request that arms the field and sends nothing to require pays nothing
+  but its cache-key bytes.
+- **A candidate the capability table cannot answer for does not satisfy.**
+  A bare entry with no model part carries no capability of its own, exactly
+  as the capacity adapter already treats it.
+- **A single-model request whose model lacks a parameter fails 400** naming
+  the parameter, rather than being dispatched something it will reject.
+- **It covers every candidate path**, because it runs inside the same filter
+  `ignore` and `max_price` run in: combo members, the capacity-adapter pool,
+  and fallback combos' freshly flattened members after the primary
+  exhausts.
+- **It is part of both cache keys**, together with the requirement set it
+  filtered on. Two requests that differ only in what they sent must not share
+  a cached answer, because they can be served by different providers.
+- **Absent it defaults off**, and reading the requirement set is what the
+  off state costs nothing for: the capabilities are only read when the field
+  is `true`.
+
 ## What `only` / `ignore` / `order` match
 
 Provider ids as the gateway spells them: `deepseek`, `groq`, `openai`,
@@ -106,12 +150,12 @@ exclude it.
 
 ## Not in v1
 
-`sort` (price / throughput / latency), `zdr`, `require_parameters`,
-`quantizations` and `data_collection` are deliberately out: the combo
-strategies and the breaker/health stacks already own load selection here,
-and those fields would duplicate them without adding a decision the operator
-cannot already configure. The parse is fail-open — an object carrying only
-those fields changes nothing today — so adding them later is additive.
+`sort` (price / throughput / latency), `zdr`, `quantizations` and
+`data_collection` are deliberately out: the combo strategies and the
+breaker/health stacks already own load selection here, and those fields
+would duplicate them without adding a decision the operator cannot already
+configure. The parse is fail-open — an object carrying only those fields
+changes nothing today — so adding them later is additive.
 
 ## Provenance
 
