@@ -241,6 +241,13 @@ func TestIpkArchiveLayout(t *testing.T) {
 			t.Errorf("control lacks %q", field)
 		}
 	}
+	// 18.06 names the trust store `ca-certificates`, 19.07+ names it
+	// `ca-bundle`. A single name makes the dependency unsatisfiable on the
+	// release that uses the other, and opkg then refuses the install rather
+	// than installing a gateway that cannot reach an https upstream.
+	if !strings.Contains(ctl, "Depends: ca-bundle | ca-certificates") {
+		t.Errorf("control does not accept both trust-store packages: %q", ctl)
+	}
 	if strings.Contains(ctl, "TODO") || strings.Contains(ctl, "example.com") {
 		t.Errorf("control contains a placeholder:\n%s", ctl)
 	}
