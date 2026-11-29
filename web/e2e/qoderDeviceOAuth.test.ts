@@ -79,6 +79,9 @@ describe('qoder device oauth', () => {
     await page.goto(`${app.baseURL}/dashboard/providers/${PROVIDER_ID}`)
     // The icon ligature ("lock") is part of the accessible name, so the match
     // is a contains-match on the label.
+    // The page renders the same dual-auth button in the header and the
+    // empty-state card; the first is the empty-state one, which is the path
+    // handleAddConnectionClick drives.
     const oauthButton = page.getByRole('button', { name: 'OAuth' }).first()
     await oauthButton.waitFor({ state: 'visible', timeout: 30_000 })
     await oauthButton.click()
@@ -89,10 +92,12 @@ describe('qoder device oauth', () => {
     const sent = JSON.parse(hits.starts[0].postData() ?? '{}')
     expect(sent.provider).toBe(PROVIDER_ID)
 
-    // The modal shows the device user code, and the manual paste
-    // instructions the generic flow shows are gone.
+    // The modal shows the device user code, and the manual-token modal the
+    // generic flow shows is gone. That string is what the broken gate
+    // rendered (see the before-screenshot), so this half of the assertion is
+    // the visible half of the regression.
     await page.getByText(USER_CODE, { exact: true }).waitFor({ state: 'visible' })
     // bun:test has no locator matchers; count the elements directly.
-    expect(await page.getByText('Paste the callback URL here').count()).toBe(0)
+    expect(await page.getByText('Manual token import (no browser login for this provider)').count()).toBe(0)
   }, 60_000)
 })
