@@ -16,6 +16,11 @@ func TestParseProviderPreferences(t *testing.T) {
 		only    []string
 		ignore  []string
 		noFalls bool
+		// promptCap and completionCap mirror the parsed ceiling, so a
+		// max_price that arrives with an absent axis can be told apart
+		// from one that capped it at zero.
+		promptCap     *float64
+		completionCap *float64
 	}{
 		{
 			name:   "absent object is inert",
@@ -56,6 +61,32 @@ func TestParseProviderPreferences(t *testing.T) {
 			body:   `{"messages":[{"role":"user","content":"tell me about the provider"}]}`,
 			active: false,
 		},
+		{
+			name:          "max_price caps both axes",
+			body:          `{"provider":{"max_price":{"prompt":1,"completion":2}}}`,
+			active:        true,
+			promptCap:     floatPtr(1),
+			completionCap: floatPtr(2),
+		},
+		{
+			// An axis the client did not name is nil, not zero: a zero
+			// completion cap would refuse every priced model on a
+			// request that only capped input.
+			name:      "max_price caps only the axis sent",
+			body:      `{"provider":{"max_price":{"prompt":1}}}`,
+			active:    true,
+			promptCap: floatPtr(1),
+		},
+		{
+			name:   "an empty max_price object arms nothing",
+			body:   `{"provider":{"max_price":{}}}`,
+			active: false,
+		},
+		{
+			name:   "a malformed max_price value leaves the steer inert",
+			body:   `{"provider":{"max_price":5}}`,
+			active: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,7 +106,50 @@ func TestParseProviderPreferences(t *testing.T) {
 			if got.AllowFallbacks != nil && *got.AllowFallbacks == tt.noFalls {
 				t.Errorf("AllowFallbacks = %v, want no-fallbacks %v", *got.AllowFallbacks, tt.noFalls)
 			}
+			var gotPrompt, gotCompletion *float64
+			if got.MaxPrice != nil {
+				gotPrompt, gotCompletion = got.MaxPrice.Prompt, got.MaxPrice.Completion
+			}
+			if !capMatches(gotPrompt, tt.promptCap) {
+				t.Errorf("prompt cap = %v, want %v", gotPrompt, tt.promptCap)
+			}
+			if !capMatches(gotCompletion, tt.completionCap) {
+				t.Errorf("completion cap = %v, want %v", gotCompletion, tt.completionCap)
+			}
 		})
+	}
+}
+
+// capMatches compares one parsed ceiling axis with the expected one, with an
+// absent axis compared as absent rather than as zero — the difference
+// between {"max_price":{}} capping nothing and capping it at $0.
+func capMatches(got, want *float64) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	return *got == *want
+}
+
+// TestProviderPreferencesMaxPriceReachesTheCacheKey pins that an armed
+// ceiling is a request-level routing steer in its own right, so both caches
+// key it: a cached answer to an uncapped request must never be served to a
+// request that capped its spend, and vice versa.
+func TestProviderPreferencesMaxPriceReachesTheCacheKey(t *testing.T) {
+	armed := parseProviderPreferences([]byte(`{"provider":{"max_price":{"prompt":1}}}`))
+	if key := armed.canonical(); len(key) == 0 {
+		t.Error("an armed max_price rendered no canonical key bytes, so both caches would share one key with an uncapped request")
+	} else if !strings.Contains(string(key), "max_price") {
+		t.Errorf("canonical key %s does not name the ceiling", key)
+	}
+
+	unarmed := parseProviderPreferences([]byte(`{"provider":{"max_price":{}}}`))
+	if key := unarmed.canonical(); key != nil {
+		t.Errorf("an unarmed max_price changed the cache key: %s", key)
+	}
+
+	inert := parseProviderPreferences([]byte(`{"model":"m"}`))
+	if key := inert.canonical(); key != nil {
+		t.Errorf("a request without a steer changed the cache key: %s", key)
 	}
 }
 
@@ -237,6 +311,65 @@ func TestProviderPreferencesFilterCandidates(t *testing.T) {
 			candidates: []string{"oa/some-model", "deepseek/deepseek-chat"},
 			want:       []string{"deepseek/deepseek-chat"},
 		},
+		{
+			// The cap is per axis: $0.15/M input keeps deepseek-chat
+			// (0.14) and drops gpt-5 (1.25) while saying nothing about
+			// output.
+			name:       "max_price drops the entry over the input cap",
+			prefs:      providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(0.15)}},
+			candidates: []string{"deepseek/deepseek-chat", "openai/gpt-5"},
+			want:       []string{"deepseek/deepseek-chat"},
+		},
+		{
+			// deepseek-chat is 0.14/0.28 and gpt-5 is 1.25/10, so a
+			// $0.30 output cap leaves deepseek and drops gpt-5 on its
+			// output rate alone.
+			name:       "max_price drops the entry over the output cap",
+			prefs:      providerPreferences{MaxPrice: &maxPriceCeiling{Completion: floatPtr(0.30)}},
+			candidates: []string{"deepseek/deepseek-chat", "openai/gpt-5"},
+			want:       []string{"deepseek/deepseek-chat"},
+		},
+		{
+			// An entry the gateway cannot price is refused, not waved
+			// through: a ceiling that cannot be checked is not a ceiling.
+			name:       "max_price drops the entry it cannot price",
+			prefs:      providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(10)}},
+			candidates: []string{"groq/llama-3.3-70b-versatile", "deepseek/deepseek-chat"},
+			want:       []string{"deepseek/deepseek-chat"},
+		},
+		{
+			// The boundary is inclusive: a model priced exactly at the
+			// cap is at or below it and survives.
+			name:       "max_price keeps an entry priced exactly at the cap",
+			prefs:      providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(0.14)}},
+			candidates: []string{"deepseek/deepseek-chat"},
+			want:       []string{"deepseek/deepseek-chat"},
+		},
+		{
+			name:       "a cap every candidate exceeds is an error",
+			prefs:      providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(0.001)}},
+			candidates: []string{"deepseek/deepseek-chat", "openai/gpt-5"},
+			wantErr:    true,
+		},
+		{
+			// The ceiling composes with the membership rules: the one
+			// surviving candidate must satisfy both, not either.
+			name: "max_price composes with only",
+			prefs: providerPreferences{
+				Only:     []string{"deepseek", "openai"},
+				MaxPrice: &maxPriceCeiling{Prompt: floatPtr(0.15)},
+			},
+			candidates: []string{"deepseek/deepseek-chat", "openai/gpt-5", "anthropic/claude-sonnet-4.5"},
+			want:       []string{"deepseek/deepseek-chat"},
+		},
+		{
+			// A fee-free model prices at zero, so a ceiling — even one
+			// written as 0 — lets it through.
+			name:       "max_price keeps a free model",
+			prefs:      providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(0)}},
+			candidates: []string{"groq/big-pickle"},
+			want:       []string{"groq/big-pickle"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -257,39 +390,46 @@ func TestProviderPreferencesAllowsSingle(t *testing.T) {
 		name     string
 		prefs    providerPreferences
 		provider string
+		model    string
 		wantErr  bool
 	}{
 		{
 			name:     "no prefs permits anything",
 			prefs:    providerPreferences{},
 			provider: "deepseek",
+			model:    "deepseek-chat",
 		},
 		{
 			name:     "matching only permits",
 			prefs:    providerPreferences{Only: []string{"deepseek"}},
 			provider: "deepseek",
+			model:    "deepseek-chat",
 		},
 		{
 			name:     "outside only is rejected",
 			prefs:    providerPreferences{Only: []string{"openai"}},
 			provider: "deepseek",
+			model:    "deepseek-chat",
 			wantErr:  true,
 		},
 		{
 			name:     "ignored provider is rejected",
 			prefs:    providerPreferences{Ignore: []string{"groq"}},
 			provider: "groq",
+			model:    "llama-3.3-70b-versatile",
 			wantErr:  true,
 		},
 		{
 			name:     "order alone never rejects a single provider",
 			prefs:    providerPreferences{Order: []string{"groq"}},
 			provider: "deepseek",
+			model:    "deepseek-chat",
 		},
 		{
 			name:     "alias spellings match the canonical id",
 			prefs:    providerPreferences{Only: []string{"oa"}},
 			provider: "openai",
+			model:    "gpt-5",
 		},
 		{
 			// A single-model request on a custom provider node resolves to
@@ -297,6 +437,7 @@ func TestProviderPreferencesAllowsSingle(t *testing.T) {
 			name:     "a node request is excluded by its node id",
 			prefs:    providerPreferences{Ignore: []string{"openai-compatible-chat-bn"}},
 			provider: "openai-compatible-chat-bn",
+			model:    "some-model",
 			wantErr:  true,
 		},
 		{
@@ -306,17 +447,43 @@ func TestProviderPreferencesAllowsSingle(t *testing.T) {
 			name:     "a node request is excluded by the client-facing prefix",
 			prefs:    providerPreferences{Ignore: []string{"bn"}},
 			provider: "openai-compatible-chat-bn",
+			model:    "some-model",
 			wantErr:  true,
 		},
 		{
 			name:     "an unrelated prefix does not exclude the node",
 			prefs:    providerPreferences{Ignore: []string{"other"}},
 			provider: "openai-compatible-chat-bn",
+			model:    "some-model",
+		},
+		{
+			// gpt-5 is 1.25/10 on the openai provider, so a $1 input cap
+			// refuses it even though nothing else about the steer does.
+			name:     "a single model over the input cap is rejected",
+			prefs:    providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(1)}},
+			provider: "openai",
+			model:    "gpt-5",
+			wantErr:  true,
+		},
+		{
+			name:     "a single model under the cap is permitted",
+			prefs:    providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(1.25)}},
+			provider: "openai",
+			model:    "gpt-5",
+		},
+		{
+			// deepseek-chat is 0.14/0.28: a $1 input cap passes, a $0.20
+			// output cap does not. Both axes, or neither, must be checked.
+			name:     "a single model over the output cap is rejected",
+			prefs:    providerPreferences{MaxPrice: &maxPriceCeiling{Prompt: floatPtr(1), Completion: floatPtr(0.20)}},
+			provider: "deepseek",
+			model:    "deepseek-chat",
+			wantErr:  true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.prefs.allowsSingle(tt.provider, nodes)
+			err := tt.prefs.allowsSingle(tt.provider, tt.model, nodes)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("allowsSingle(%q) error = %v, wantErr %v", tt.provider, err, tt.wantErr)
 			}

@@ -138,7 +138,7 @@ func (h *ChatHandler) resolveModelWithPrefs(modelStr string, prefs providerPrefe
 		info.ComboModels = kept
 		return info, nil
 	}
-	if serr := prefs.allowsSingle(info.Provider, prefixToNode); serr != nil {
+	if serr := prefs.allowsSingle(info.Provider, info.Model, prefixToNode); serr != nil {
 		return nil, serr
 	}
 	return info, nil
