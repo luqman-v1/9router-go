@@ -1112,14 +1112,16 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		//
 		// RespectStoredOrder skips the rotation and walks the stored list as-is,
 		// so the order the operator arranged in the editor is the fallback chain.
-		// The smart, tokenmaxxing, and cascade strategies are exempt: they compute
-		// dynamic ranking (by task suitability, quota allowance, and unit price
-		// respectively), so honoring stored order would defeat the evaluation they
-		// exist to perform.
+		// The smart, tokenmaxxing, expiry-first, and cascade strategies are
+		// exempt: they compute dynamic ranking (by task suitability, quota
+		// allowance, quota deadline, and unit price respectively), so honoring
+		// stored order would defeat the evaluation they exist to perform.
 		if strategy == "smart" {
 			ctx, models = h.applySmartRouting(ctx, body, comboModels, comboName)
 		} else if strategy == "tokenmaxxing" {
 			models = h.applyTokenmaxxingRouting(ctx, comboModels)
+		} else if strategy == "expiry-first" {
+			models = h.applyExpiryFirstRouting(ctx, comboModels)
 		} else if strategy == "cascade" {
 			models = OrderModelsByCascade(comboModels)
 		} else if h.comboRespectsStoredOrder(comboName) {
@@ -1734,11 +1736,13 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 	if len(comboModels) == 0 {
 		lastErr = allComboModelsUnavailableError()
 	} else {
-		// smart, tokenmaxxing, and cascade compute dynamic rankings and override stored order.
+		// smart, tokenmaxxing, expiry-first, and cascade compute dynamic rankings and override stored order.
 		if strategy == "smart" {
 			ctx, models = h.applySmartRouting(ctx, bodyJSON, comboModels, comboName)
 		} else if strategy == "tokenmaxxing" {
 			models = h.applyTokenmaxxingRouting(ctx, comboModels)
+		} else if strategy == "expiry-first" {
+			models = h.applyExpiryFirstRouting(ctx, comboModels)
 		} else if strategy == "cascade" {
 			models = OrderModelsByCascade(comboModels)
 		} else if h.comboRespectsStoredOrder(comboName) {
