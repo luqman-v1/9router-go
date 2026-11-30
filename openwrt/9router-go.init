@@ -27,6 +27,33 @@ EXTRA_COMMANDS="sync_cron status"
 EXTRA_HELP="	sync_cron <0|1>	Install or remove the health-check cron entry
 	status	Print running or not running"
 
+# interface_address prints the first IPv4 address a UCI network interface
+# carries. The name in /etc/config/network is not a kernel device - `lan` is a
+# bridge called `br-lan`, `wan` may be `eth0.2` or a PPP link - so asking the
+# kernel about the name directly finds nothing and the gateway would silently
+# fall back to every address. ubus knows the mapping, ifstatus wraps it, and
+# the configured device is the last resort.
+interface_address() {
+	local name="$1" addr="" dev=""
+	if command -v ubus >/dev/null 2>&1; then
+		addr=$(ubus call "network.interface.$name" status 2>/dev/null \
+			| jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+	fi
+	if [ -z "$addr" ] && command -v ifstatus >/dev/null 2>&1; then
+		addr=$(ifstatus "$name" 2>/dev/null \
+			| jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
+	fi
+	if [ -z "$addr" ]; then
+		dev=$(uci -q get "network.$name.device" 2>/dev/null)
+		[ -n "$dev" ] || dev=$(uci -q get "network.$name.ifname" 2>/dev/null)
+		if [ -n "$dev" ]; then
+			addr=$(ip -4 addr show dev "$dev" 2>/dev/null \
+				| sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1)
+		fi
+	fi
+	printf '%s' "$addr"
+}
+
 start_service() {
 	local enabled port host data_dir auto_update jwt_secret log_level healthcheck open_lan
 	local mem_limit nofile_limit
@@ -84,8 +111,7 @@ start_service() {
 	# lease hands out changes, and a stored address would keep the gateway on
 	# the old one until someone edited the page. An explicit host still wins.
 	if [ -z "$host" ] && [ -n "$interface" ] && [ "$interface" != "all" ]; then
-		host=$(ip -4 addr show dev "$interface" 2>/dev/null \
-			| sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1)
+		host=$(interface_address "$interface")
 		if [ -n "$host" ]; then
 			logger -t "$NAME" "listening on interface $interface ($host)"
 		else

@@ -1,8 +1,7 @@
 -- LuCI controller for 9router-go.
 --
--- Written for the Lua LuCI that OpenWrt 18.06 and 19.07 run natively (also
--- available as `luci-compat` on 21.02+). This is the tree that works on the
--- oldest release the package supports, so it is the tree the package ships.
+-- Written for the Lua LuCI that `luci-compat` provides on 21.02 and later, the
+-- oldest release the package supports.
 --
 -- Lifecycle actions go through /etc/init.d/9router-go rather than the gateway's
 -- HTTP API so they still work when the gateway is wedged: the init script talks
@@ -10,12 +9,18 @@
 
 module("luci.controller.9router-go", package.seeall)
 
-local fs = require "nixio.fs"
-
 function index()
-	if not fs.access("/etc/config/9router-go") then
+	-- No nixio, and no local helper either: on a minimal image `require
+	-- "nixio.fs"` returns nil and takes the whole LuCI menu down with
+	-- `attempt to index upvalue 'fs'`, on every page, not just this app's -
+	-- and LuCI's controller loader resolves a module-level local function as
+	-- nil at call time (`attempt to call upvalue 'config_present'`). The probe
+	-- is a plain io.open, inlined, at the point of use.
+	local cfg = io.open("/etc/config/9router-go", "r")
+	if not cfg then
 		return
 	end
+	cfg:close()
 
 	local page
 	page = entry({"admin", "services", "9router-go"}, cbi("9router-go/main"), _("9router-go"), 60)
@@ -35,7 +40,14 @@ local ACTIONS = { start = true, stop = true, restart = true }
 
 local function read_state()
 	local pid = nil
-	local pidtxt = fs.readfile("/var/run/9router-go.pid")
+	-- io.open, not nixio.fs: the module is absent on a minimal image and the
+	-- page's own buttons would answer 500 with `attempt to index global 'fs'`.
+	local pidtxt
+	local f = io.open("/var/run/9router-go.pid", "r")
+	if f then
+		pidtxt = f:read("*a")
+		f:close()
+	end
 	if pidtxt and #pidtxt > 0 then
 		pid = pidtxt:match("^%s*(%d+)")
 	end

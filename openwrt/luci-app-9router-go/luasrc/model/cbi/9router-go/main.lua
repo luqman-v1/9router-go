@@ -62,10 +62,19 @@ local function add_address(addr, label)
 		o:value(addr, label and (addr .. " (" .. label .. ")") or addr)
 	end
 end
+-- ipaddrs() hands back luci.ip.cidr objects in some releases and plain strings
+-- in others, so both shapes are read here rather than assuming one.
 for _, iface in ipairs(net:get_networks() or {}) do
 	local name = iface:name()
 	for _, addr in ipairs(iface:ipaddrs() or {}) do
-		local a = addr:host()
+		local a
+		if type(addr) == "table" and type(addr.host) == "function" then
+			a = addr:host()
+		elseif type(addr) == "table" and type(addr.address) == "function" then
+			a = addr:address()
+		else
+			a = tostring(addr):gsub("/.*$", "")
+		end
 		if a and a:match("^%d+%.%d+%.%d+%.%d+$") then
 			add_address(a, name)
 		end

@@ -413,16 +413,13 @@ def main():
         # mkdtemp is not a cache: every run left its mirror behind in %TEMP%,
         # including the runs that failed early, and a --ui run pays ~420 KB each.
         atexit.register(shutil.rmtree, dep_dir, ignore_errors=True)
-        roots = ("ca-bundle",)
-        if args.ui:
-            # The metapackage pulls the whole LuCI tree - uhttpd, rpcd,
-            # luci-mod-admin-full, the theme - and the walk below follows its
-            # Depends, so naming it is enough; naming its libraries by hand
-            # breaks on the next release that renames one.
-            # luci-compat ships the Lua tree LuCI 21.02 dropped from the core:
-            # the package's app is Lua, so it needs that shim and its own feed
-            # entry travels with the rest of the closure.
-            roots = ("ca-bundle", "luci", "luci-compat")
+        # The lifecycle installs the LuCI app whether or not --ui is set, and
+        # that app depends on luci-base and luci-compat, so the luci feed is
+        # part of the closure in every run. The metapackage pulls the rest of
+        # the tree - uhttpd, rpcd, the theme - and the walk follows its
+        # Depends, so naming it is enough; luci-compat is what carries the Lua
+        # tree 21.02 dropped from LuCI core.
+        roots = ("ca-bundle", "luci", "luci-compat")
         for one in fetch_dep_closures(args.dep_feed, dep_dir, roots):
             port = free_port()
             serve_dir(one, port)
@@ -807,8 +804,42 @@ def main():
                 f"logread | tail -4", "#", timeout=180)
             print(f"gateway diagnostics:\n{diag}", flush=True)
         check("gateway answers /health", ok, out)
-        ok, out = ser.command("uci show 9router-go | head -3", "#", timeout=240)
-        check("uci config present", ok and "9router-go.main" in (out or ""), out)
+        ok, out = ser.command_retry(
+            "echo cfg=$(uci -q get 9router-go.main.port)", r"cfg=[0-9]{2,}", 4,
+            timeout=240)
+        check("uci config present", ok, out)
+        # The page's listen-interface selector stores a name, not an address;
+        # the init script is what turns it into the address the gateway binds.
+        # The address is read from the guest rather than assumed: a stored
+        # address would go stale on the next DHCP lease, so the property worth
+        # pinning is that the listener lands on whatever the interface carries.
+        ok, out = ser.command_retry(
+            "ip=$(ubus call network.interface.lan status 2>/dev/null "
+            "| jsonfilter -e '@[\"ipv4-address\"][0].address'); "
+            "uci set 9router-go.main.interface=lan; "
+            "uci set 9router-go.main.host=all; uci commit 9router-go; "
+            "/etc/init.d/9router-go restart >/dev/null 2>&1; sleep 3; "
+            "netstat -ltn 2>/dev/null | grep -q \"$ip:20130\" "
+            "&& echo bound_match=yes || echo bound_match=no ip=$ip",
+            r"bound_match=yes", 4, timeout=300)
+        check("listen interface resolves to the interface address", ok, out)
+        # An explicit address still wins over the interface name, which is what
+        # keeps loopback-only installs loopback-only.
+        ok, out = ser.command_retry(
+            "uci set 9router-go.main.host=127.0.0.1; uci commit 9router-go; "
+            "/etc/init.d/9router-go restart >/dev/null 2>&1; sleep 3; "
+            "netstat -ltn 2>/dev/null | grep -q '127.0.0.1:20130' "
+            "&& echo loop_match=yes || echo loop_match=no",
+            r"loop_match=yes", 4, timeout=300)
+        check("an explicit listen address wins over the interface", ok, out)
+        # Back to the default so the checks after this one see every address.
+        ok, out = ser.command_retry(
+            "uci set 9router-go.main.host=all; uci set 9router-go.main.interface=all; "
+            "uci commit 9router-go; /etc/init.d/9router-go restart >/dev/null 2>&1; "
+            "sleep 3; netstat -ltn 2>/dev/null | grep -qE '(:{3}|0\\.0\\.0\\.0):?20130' "
+            "&& echo any_match=yes || echo any_match=no",
+            r"any_match=yes", 4, timeout=300)
+        check("listen on every address is the default", ok, out)
         # The LuCI page's three buttons run exactly these commands, so the
         # stop/start cycle is part of the contract, not a manual step. It was
         # broken for a release: stop worked, start left the gateway dead.
@@ -824,9 +855,11 @@ def main():
             _, diag = ser.command("logread | tail -12", "#", timeout=180)
             print("start-after-stop diagnostics:\n" + diag, flush=True)
         check("start after stop brings the gateway back", ok, out)
-        ok, out = ser.command("9router-go-backup save /tmp/b.tar.gz; echo rc=$?",
-                              "#", timeout=300)
-        check("9router-go-backup save", ok and "rc=0" in out, out)
+        ok, out = ser.command_retry(
+            "9router-go-backup save /tmp/b.tar.gz >/tmp/b.log 2>&1; "
+            "echo backup_rc=$?; tail -1 /tmp/b.log", r"backup_rc=0\b", 4,
+            timeout=300)
+        check("9router-go-backup save", ok, out)
         ok, out = ser.command(
             "9router-go-feed status >/dev/null 2>&1; echo rc=$?", "#")
         check("9router-go-feed status refuses an unregistered feed",
@@ -836,10 +869,12 @@ def main():
             f"wget -q -O /tmp/luci.ipk http://{GUEST_HOST}:{http_port}/{luci_name} "
             f"&& echo GOT", "#", timeout=600)
         check("fetch luci ipk", ok and "GOT" in out, out)
-        ok, out = ser.command("opkg install /tmp/luci.ipk 2>&1 | tail -4", "#",
-                              timeout=900)
-        check("opkg install luci-app-9router-go",
-              ok and "Configuring" in out, out)
+        # "Configuring" is the success word, but the transcript can arrive after
+        # the prompt; the exit status is what the shell knows for certain.
+        ok, out = ser.command_retry(
+            "opkg install /tmp/luci.ipk >/tmp/luci.log 2>&1; echo luci_rc=$?; "
+            "grep -c Configuring /tmp/luci.log", r"luci_rc=0\b", 3, timeout=900)
+        check("opkg install luci-app-9router-go", ok, out)
         # The transcript can come back empty on a slow command, and a literal
         # marker is echoed by the shell before it runs. The file's own byte
         # count cannot do either: the command text has no digits in it.
