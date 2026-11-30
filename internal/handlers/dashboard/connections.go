@@ -1267,6 +1267,17 @@ func setMissing(item map[string]any, key string, value any) {
 // itself, and a second copy of this provider-by-provider chain would be free
 // to drift from the one the dashboard imports models with (#179).
 func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.Request, id string) {
+	// A 401 this handler writes is never the dashboard's own session expiry —
+	// the auth middleware answers that before this handler runs. It is an
+	// upstream provider rejecting the connection's credential (mirrored by the
+	// branches below) or a local guard for a credential-less connection. The
+	// SPA's API client reads any 401 as "session died" and navigates to the
+	// login screen, and after the re-login it lands on the endpoint tab, so an
+	// expired provider token silently threw the operator off the provider page
+	// instead of showing the fetch failure. Serve it as a gateway error; the
+	// body still names the upstream status for the operator.
+	w = &modelsNotSessionError{ResponseWriter: w}
+
 	conn, err := h.Repo.GetProviderConnectionByID(id)
 	if err != nil || conn == nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "connection not found")
@@ -1854,6 +1865,20 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		"connectionId": conn.ID,
 		"models":       models,
 	})
+}
+
+// modelsNotSessionError rewrites a 401 written by the models branches into a
+// 502 so the SPA's API client does not read an upstream provider rejection as
+// an expired dashboard session. See writeConnectionModels.
+type modelsNotSessionError struct {
+	http.ResponseWriter
+}
+
+func (m *modelsNotSessionError) WriteHeader(code int) {
+	if code == http.StatusUnauthorized {
+		code = http.StatusBadGateway
+	}
+	m.ResponseWriter.WriteHeader(code)
 }
 
 // clineFreeTierEndpoint publishes Cline's free tier. The main /api/v1/models
