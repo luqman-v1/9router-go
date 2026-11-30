@@ -19,6 +19,16 @@ import java.io.File
  * execute. [nativeLibraryDir] is where it lands.
  *
  * There is nothing to extract or chmod here: the installer did both.
+ *
+ * ## Why there is no writable copy any more
+ *
+ * An earlier revision staged a downloaded gateway at `<filesDir>/bin/lib9router.so`
+ * and preferred it here, so a newer gateway could arrive without a new APK. That
+ * cannot work: the same API 29 rule that made this class necessary applies to
+ * that path too, so after one such update the gateway failed to start with
+ * EACCES and there was no fallback. The gateway binary now only ever comes from
+ * the installer, and a newer gateway arrives as a newer APK through
+ * [InAppUpdater] — the path Android actually supports for app-shipped code.
  */
 object GatewayBinary {
     private const val TAG = "GatewayBinary"
@@ -33,11 +43,6 @@ object GatewayBinary {
      *   only turn that into a blank WebView with no explanation.
      */
     fun resolve(context: Context): File {
-        val staged = File(File(context.filesDir, "bin"), LIB_NAME)
-        if (staged.isFile && staged.canExecute()) {
-            AppLog.i(TAG, "gateway library: ${staged.absolutePath} (updated copy, ${staged.length()} bytes)")
-            return staged
-        }
         val dir = context.applicationInfo.nativeLibraryDir
         val file = File(dir, LIB_NAME)
 

@@ -422,27 +422,6 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="@string/action_check_update" />
-                <!--
-                    Updates the gateway binary on its own, without installing a
-                    new APK. The button sits below the APK one because the two
-                    are ordered by what they disturb: a new APK restarts the
-                    gateway and re-creates the WebView, while this replaces one
-                    file and takes effect on the next gateway start.
-                -->
-                <Button
-                    android:id="@+id/button_update_gateway"
-                    style="?attr/borderlessButtonStyle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/action_update_gateway" />
-                <TextView
-                    android:id="@+id/gateway_binary_status"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:textAppearance="?attr/textAppearanceBodySmall"
-                    android:textColor="?android:attr/textColorSecondary" />
                 <!-- Appearance. -->
                 <TextView
                     android:layout_width="wrap_content"

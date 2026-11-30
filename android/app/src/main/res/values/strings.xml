@@ -305,13 +305,6 @@
         operator who reads this button as the same thing would be surprised by
         a dialog that does not open the system installer.
     -->
-    <string name="action_update_gateway">Update gateway binary only</string>
-    <string name="gateway_binary_up_to_date">Gateway binary is up to date (%1$s).</string>
-    <string name="gateway_binary_available">Gateway %1$s is available (%2$s).</string>
-    <string name="gateway_binary_downloading">Downloading gateway %1$s…</string>
-    <string name="gateway_binary_installed">Gateway %1$s installed. Restart the gateway to use it.</string>
-    <string name="gateway_binary_failed">Gateway update failed: %1$s</string>
-    <string name="gateway_binary_unsupported">The %1$s channel has no Android gateway binary. Newest on it: %2$s.</string>
     <!-- Side navigation. The drawer is the app's shared navigation, so its
          labels name destinations rather than actions: "Logs" is a place,
          "Refresh" is something done inside it. -->
@@ -493,9 +486,6 @@
     <!-- Update confirmations. Each names the version it is about, because the
          dialog sits under a control that already announced one and the
          operator has to know which of the two they are agreeing to. -->
-    <string name="update_gateway_title">Update gateway to %1$s?</string>
-    <string name="update_gateway_body">Gateway %1$s will replace the binary this app runs.\n\nThe gateway restarts to pick it up, which drops any request in flight. The APK, your settings, and your database are not touched.</string>
-    <string name="update_gateway_body_no_checksum">This release publishes no checksum, so the update is refused.</string>
     <string name="update_apk_title">Install %1$s?</string>
     <string name="update_apk_available">%1$s is available</string>
     <string name="update_apk_body_no_checksum">This release publishes no checksum, so the install will be refused.</string>

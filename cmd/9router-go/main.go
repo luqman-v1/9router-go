@@ -17,6 +17,7 @@ import (
 
 	"9router/proxy/internal/app"
 	"9router/proxy/internal/daemon"
+	"9router/proxy/internal/netx"
 	"9router/proxy/internal/shutdown"
 	"9router/proxy/internal/updater"
 )
@@ -71,6 +72,14 @@ var rootFlagNames = map[string]bool{
 
 func main() {
 	self := binaryName()
+	// Android has no /etc/resolv.conf, so the pure Go resolver falls back to
+	// [::1]:53 and every outbound call fails with "connection refused". The app
+	// passes the active network's nameservers in DNS_SERVERS; installing them
+	// here, before anything dials, is what makes those calls work. A desktop
+	// build sets nothing and this is a no-op.
+	if netx.Install() {
+		netx.InstallTransport()
+	}
 	app := newApp(self)
 	if err := app.Run(os.Args); err != nil {
 		log.Fatal(err)

@@ -69,7 +69,6 @@ android/
       AboutFragment.kt                version and credits
       DashboardFragment.kt            the dashboard WebView
       GatewayBinary.kt                resolves the binary in nativeLibraryDir
-      GatewayBinaryUpdater.kt         in-place binary replacement from Releases
       GatewayConfig.kt                data dir, host, port, tunnel, startup switches
       GatewayService.kt               foreground service, owns the child process
       GatewayStop.kt                  stop via endpoint + derived CLI token

@@ -70,8 +70,6 @@ class SettingsFragment : Fragment() {
     private lateinit var passwordStore: DashboardPasswordStore
     private lateinit var updateStatus: TextView
     private lateinit var checkUpdateButton: Button
-    private lateinit var gatewayBinaryStatus: TextView
-    private lateinit var updateGatewayButton: Button
     private lateinit var bindHostGroup: android.widget.RadioGroup
     private lateinit var bindHostStatus: TextView
     private lateinit var startOnOpenSwitch: com.google.android.material.materialswitch.MaterialSwitch
@@ -107,8 +105,6 @@ class SettingsFragment : Fragment() {
         channelInput = view.findViewById(R.id.input_channel)
         updateStatus = view.findViewById(R.id.update_status)
         checkUpdateButton = view.findViewById(R.id.button_check_update)
-        gatewayBinaryStatus = view.findViewById(R.id.gateway_binary_status)
-        updateGatewayButton = view.findViewById(R.id.button_update_gateway)
         bindHostGroup = view.findViewById(R.id.bind_host_group)
         bindHostStatus = view.findViewById(R.id.bind_host_status)
         startOnOpenSwitch = view.findViewById(R.id.switch_start_on_open)
@@ -159,7 +155,6 @@ class SettingsFragment : Fragment() {
         channelInput.setText(updateConfig.channel, false)
 
         checkUpdateButton.setOnClickListener { checkForUpdate() }
-        updateGatewayButton.setOnClickListener { checkGatewayBinaryUpdate() }
         bindHostGroup.setOnCheckedChangeListener { _, _ -> applyBindHost() }
         reflectBindHost()
         // Each switch writes its own setting on the press and nothing else:
@@ -1017,95 +1012,6 @@ class SettingsFragment : Fragment() {
         } catch (_: Exception) {
         }
         return null
-    }
-
-    /**
-     * Checks for a newer gateway binary and offers to install it in place.
-     *
-     * This is the second of the two update paths and the one that does not
-     * touch the APK: it replaces `<filesDir>/bin/lib9router.so`, which
-     * [GatewayBinary.resolve] prefers over the bundled library, so the new
-     * binary is what the next gateway start runs. The operator is still asked
-     * first, because the gateway restarts to pick it up and that drops every
-     * in-flight stream.
-     */
-    private fun checkGatewayBinaryUpdate() {
-        updateGatewayButton.isEnabled = false
-        gatewayBinaryStatus.text = getString(R.string.update_checking)
-        val current = BuildConfig.GATEWAY_VERSION
-        viewLifecycleOwner.lifecycleScope.launch {
-            val updater = GatewayBinaryUpdater(requireContext())
-            when (val result = updater.check(current)) {
-                is GatewayBinaryUpdater.Check.UpToDate ->
-                    gatewayBinaryStatus.text = getString(R.string.gateway_binary_up_to_date, current)
-                is GatewayBinaryUpdater.Check.Unsupported ->
-                    gatewayBinaryStatus.text = getString(
-                        R.string.gateway_binary_unsupported,
-                        result.channel,
-                        result.newestOnChannel,
-                    )
-                is GatewayBinaryUpdater.Check.Failed ->
-                    gatewayBinaryStatus.text = getString(R.string.gateway_binary_failed, result.reason)
-                is GatewayBinaryUpdater.Check.Available -> {
-                    val sizeMb = result.sizeBytes / 1_000_000.0
-                    gatewayBinaryStatus.text = getString(
-                        R.string.gateway_binary_available,
-                        result.version,
-                        "%.1f MB".format(sizeMb),
-                    )
-                    offerGatewayBinaryUpdate(updater, result)
-                }
-            }
-            updateGatewayButton.isEnabled = true
-        }
-    }
-
-    /**
-     * Confirms an in-place gateway update, then applies it.
-     *
-     * The confirmation states the consequence the operator cares about — the
-     * gateway restarts — and the digest situation up front, because a release
-     * without a checksum is refused and finding that out after a download is a
-     * wasted wait.
-     */
-    private fun offerGatewayBinaryUpdate(
-        updater: GatewayBinaryUpdater,
-        update: GatewayBinaryUpdater.Check.Available,
-    ) {
-        val message = buildString {
-            append(getString(R.string.update_gateway_body, update.version))
-            if (update.sha256 == null) {
-                append("\n\n")
-                append(getString(R.string.update_gateway_body_no_checksum))
-            }
-        }
-        androidx.appcompat.app.AlertDialog.Builder(requireContext())
-            .setTitle(getString(R.string.update_gateway_title, update.version))
-            .setMessage(message)
-            .setPositiveButton(R.string.update_action_install) { _, _ ->
-                applyGatewayBinaryUpdate(updater, update)
-            }
-            .setNegativeButton(R.string.update_action_later, null)
-            .show()
-    }
-
-    private fun applyGatewayBinaryUpdate(
-        updater: GatewayBinaryUpdater,
-        update: GatewayBinaryUpdater.Check.Available,
-    ) {
-        gatewayBinaryStatus.text = getString(R.string.gateway_binary_downloading, update.version)
-        viewLifecycleOwner.lifecycleScope.launch {
-            updater.apply(update).fold(
-                onSuccess = {
-                    gatewayBinaryStatus.text =
-                        getString(R.string.gateway_binary_installed, update.version)
-                },
-                onFailure = {
-                    gatewayBinaryStatus.text =
-                        getString(R.string.gateway_binary_failed, it.message ?: "unknown error")
-                },
-            )
-        }
     }
 
     private fun offerUpdate(update: UpdateCheck.Available) {

@@ -148,7 +148,11 @@ class LogsFragment : Fragment() {
         val target = File(requireContext().externalCacheDir ?: requireContext().cacheDir, tab.exportName)
         Thread {
             val error = try {
-                source.copyTo(target, overwrite = true)
+                // The exported file leaves the app the same way a share does, so
+                // it is redacted too: a credential in a saved log is the same
+                // disclosure as one pasted into a chat.
+                val text = source.readLines()
+                target.writeText(LogRedactor.redact(text).joinToString("\n"))
                 null
             } catch (e: IOException) {
                 e.message ?: e.javaClass.simpleName
@@ -185,9 +189,11 @@ class LogsFragment : Fragment() {
             Toast.makeText(requireContext(), R.string.log_share_empty, Toast.LENGTH_LONG).show()
             return
         }
-        val body = lines.joinToString("\n") { line ->
-            if (line.level.isEmpty()) line.message else "[${line.level}] ${line.message}"
-        }
+        val body = LogRedactor.redact(
+            lines.map { line ->
+                if (line.level.isEmpty()) line.message else "[${line.level}] ${line.message}"
+            },
+        ).joinToString("\n")
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, getString(tab.shareSubjectRes))

@@ -2,10 +2,15 @@
 <network-security-config>
     <!--
       The dashboard is served from http://127.0.0.1:<port>, and cleartext to
-      loopback is blocked by default since Android 9. Without this entry the
+      loopback is blocked by default since Android 9. Without an entry the
       WebView loads a blank page and nothing tells the user why.
+
+      The permission is scoped to loopback rather than set on the base config:
+      a base-config permit would allow cleartext to every domain the WebView
+      navigates to, which is far broader than the one address this app serves
+      itself on.
     -->
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
