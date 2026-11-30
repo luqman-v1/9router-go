@@ -5,3 +5,7 @@
 - `go test -count=1 -run TestConnectionModels ./internal/handlers/dashboard/` — pass, including the new table `TestConnectionModels_ProviderRejectionIsNotSessionError` (upstream 401 -> 502 with the status kept in the body; missing-token guard -> 502; a 429 still mirrors unchanged).
 - New test on a pristine `origin/main` worktree — fails with `401 makes the SPA log the operator out; got 401`, proving it pins the fix.
 - `cd web && bun test e2e/antigravityCheckLatestModels.test.ts` with the real gateway binary — pass: a seeded Antigravity connection with a rejected token, one click on Check Latest Models, and the operator stays on `/dashboard/providers/antigravity` with `failed to fetch models: 401` in the panel. Same test on the pre-fix binary ends on `/dashboard/endpoint`.
+
+### Deliberate divergence from upstream
+
+- Upstream `decolua/9router` (`src/app/api/providers/[id]/models/route.js`) answers 401 for "No valid token found" and mirrors the upstream probe status verbatim; this port deliberately serves 502 for a handler-written 401. Reason: this gateway's SPA reads any 401 as an expired dashboard session (`handleUnauthorized` in `web/src/api/runtime.ts` sends the operator to `/login`), so a provider credential rejection was indistinguishable from a session death on the wire. Only 401 written by this handler is rewritten — every other upstream status mirrors as upstream does, and a real session expiry is still answered by the auth middleware before the handler runs.
