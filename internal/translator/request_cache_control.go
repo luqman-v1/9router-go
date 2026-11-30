@@ -245,7 +245,7 @@ func AnchorClaudeCacheWithTTL(body []byte, ttl string) []byte {
 					if cur, ok := m["cache_control"].(map[string]any); !ok || cur["type"] != "ephemeral" || cur["ttl"] != want["ttl"] {
 						m["cache_control"] = want
 					}
-				} else if _, had := m["cache_control"]; had {
+				} else {
 					delete(m, "cache_control")
 				}
 			}
