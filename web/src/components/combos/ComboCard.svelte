@@ -173,6 +173,15 @@
   // ranking the strategy exists to perform — the same reason it is hidden for
   // smart. The backend exempts both for the same reason.
   let isCascade = $derived(effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'cascade')
+  // Tokenmaxxing and expiry-first rank by quota, so the stored order is not a
+  // fallback chain for them either — the backend exempts both.
+  let isTokenmaxxing = $derived(
+    effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'tokenmaxxing'
+  )
+  let isExpiryFirst = $derived(
+    effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'expiry-first'
+  )
+
   let routerModel = $derived(strategyInfo.routerModel || '')
   let policyLabel = $derived(smartPolicyLabel(strategyInfo))
   let strategyOptions = $derived(comboStrategyOptions(globalStrategy))
@@ -335,9 +344,10 @@
           {/each}
         </select>
         <!-- Respect stored order: skip the rotation and walk the list as it
-             was arranged. Hidden for the smart and cascade strategies, which
-             order the models themselves and would ignore the flag anyway. -->
-        {#if !isSmart && !isCascade}
+             was arranged. Hidden for the strategies that rank the models
+             themselves (smart, cascade, tokenmaxxing, expiry-first) and would
+             ignore the flag anyway. -->
+        {#if !isSmart && !isCascade && !isTokenmaxxing && !isExpiryFirst}
           <label
             class="mt-1.5 flex cursor-pointer items-center gap-1.5 text-[10px] text-text-muted hover:text-text-main select-none"
             title="Skip the rotation strategy and try models in the order shown. A request that needs vision still floats a capable model to the front."

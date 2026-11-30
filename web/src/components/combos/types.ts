@@ -76,6 +76,7 @@ export const COMBO_STRATEGIES = [
   { value: 'smart', label: 'Smart Router — System One' },
   { value: 'fusion', label: 'Fusion — panel + judge' },
   { value: 'tokenmaxxing', label: 'Tokenmaxxing — quota-aware' },
+  { value: 'expiry-first', label: 'Expiry First — burn soonest-resetting quota' },
   { value: 'cascade', label: 'Cascade — cheapest first' },
   { value: 'lkgp', label: 'Last Known Good — last served first' },
   { value: 'least-used', label: 'Least Used — spread requests' },
