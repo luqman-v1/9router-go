@@ -264,3 +264,110 @@ func TestForwardClientAnthropicBeta_RepeatedFlagIsNotDuplicated(t *testing.T) {
 		assertSingleFlag(t, gotBeta, betaFlag)
 	}
 }
+
+// minimaxCodeUpstream answers the mavis Messages wire and records every header
+// the gateway actually received, so the assertion is on the wire and not on the
+// resolved config.
+func minimaxCodeUpstream(t *testing.T, got http.Header) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for k, v := range r.Header {
+			got[k] = v
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant",` +
+			`"model":"MiniMax-M3.1-Flash-Preview","content":[{"type":"text","text":"hi"}],` +
+			`"stop_reason":"end_turn","usage":{"input_tokens":2,"output_tokens":1}}`))
+	}))
+}
+
+// TestForwardClientAnthropicBeta_MinimaxCodeForwardsCallerBeta pins the lane the
+// widened gate is observable on beyond the anthropic-compatible nodes: MiniMax
+// Code speaks Messages on the mavis gateway and its executor copies
+// req.Config.StaticHeaders verbatim, so the merged caller flag reaches mavis.
+//
+// The model id deliberately does not start with "claude-", so the static
+// claude- default block never fires here and only the caller-beta merge applies.
+// The last two assertions are the preserved prior behaviour: mavis keeps its own
+// anthropic-version, User-Agent and agent id, and a request without a caller flag
+// still carries no Anthropic-Beta at all.
+func TestForwardClientAnthropicBeta_MinimaxCodeForwardsCallerBeta(t *testing.T) {
+	const model = "MiniMax-M3.1-Flash-Preview"
+
+	tests := []struct {
+		name       string
+		provider   string
+		clientBeta string
+		wantBeta   bool
+	}{
+		{
+			name:       "caller flag reaches mavis",
+			provider:   "minimax-code",
+			clientBeta: betaFlag,
+			wantBeta:   true,
+		},
+		{
+			name:       "global site gets it too",
+			provider:   "minimax-code-global",
+			clientBeta: betaFlag,
+			wantBeta:   true,
+		},
+		{
+			name:     "no caller flag keeps the prior header set",
+			provider: "minimax-code",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := http.Header{}
+			srv := minimaxCodeUpstream(t, got)
+			defer srv.Close()
+
+			h, cleanup := setupHandlerForForward(t)
+			defer cleanup()
+
+			connData := seedAnthropicBetaConn(t, h, tt.provider, "conn-mm", srv.URL, model, nil)
+			ctx := context.Background()
+			if tt.clientBeta != "" {
+				ctx = handlerutil.WithClientAnthropicBeta(ctx, tt.clientBeta)
+			}
+			rec := httptest.NewRecorder()
+			err := h.tryForwardWithConnection(forwardRequestParams{
+				Ctx: ctx, W: rec, Provider: tt.provider, Model: model,
+				ConnectionID: "conn-mm", ConnData: connData,
+				Body:     []byte(`{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+				Endpoint: "/v1/chat/completions",
+			})
+			if err != nil {
+				t.Fatalf("forward: %v — body: %s", err, rec.Body.String())
+			}
+
+			beta := got.Get("Anthropic-Beta")
+			if !tt.wantBeta {
+				if beta != "" {
+					t.Fatalf("Anthropic-Beta = %q, want the header absent", beta)
+				}
+			} else {
+				if beta == "" {
+					t.Fatalf("Anthropic-Beta is empty, want the caller's %q", betaFlag)
+				}
+				assertSingleFlag(t, beta, betaFlag)
+			}
+
+			// Preserved: mavis pins its own version and identity headers.
+			if v := got.Get("Anthropic-Version"); v != "2023-06-01" {
+				t.Errorf("Anthropic-Version = %q, want %q", v, "2023-06-01")
+			}
+			if v := got.Get("User-Agent"); v != "MiniMaxAgent" {
+				t.Errorf("User-Agent = %q, want %q", v, "MiniMaxAgent")
+			}
+			if v := got.Get("X-Mavis-Agent-Id"); v != "main" {
+				t.Errorf("X-Mavis-Agent-Id = %q, want %q", v, "main")
+			}
+			if v := got.Get("Authorization"); !strings.HasPrefix(v, "Bearer ") {
+				t.Errorf("Authorization = %q, want a bearer token", v)
+			}
+		})
+	}
+}
