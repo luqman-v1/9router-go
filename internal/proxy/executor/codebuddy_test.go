@@ -258,6 +258,96 @@ func TestTransformCodebuddyBody_SanitizesChannelMarkers(t *testing.T) {
 	}
 }
 
+func TestSanitizeChannelMarkers_AgentIdentityMarkers(t *testing.T) {
+	// decolua/9router 3ca046398 AGENT_PATTERN parity: each new alternative
+	// must be neutralized case-insensitively.
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"coding agent", "You are a coding agent for this repo.", "[external-client-identity] for this repo."},
+		{"code agent", "you are a code agent", "[external-client-identity]"},
+		{"ai agent", "You are an AI agent", "[external-client-identity]"},
+		{"powerful ai agent", "You are a powerful AI agent with tools.", "[external-client-identity] with tools."},
+		{"distant powerful ai agent", "You are an extremely capable and powerful ai agent", "[external-client-identity]"},
+		{"orchestration capabilities", "It has orchestration capabilities for subagents.", "It has [external-client-identity] for subagents."},
+		{"agent identity tag", "Identity: <agent-identity> end", "Identity: [external-client-identity] end"},
+		{"role tag", "<Role>\nDo work.\n</Role>", "[external-client-identity]\nDo work.\n</Role>"},
+		{"behavior instructions tag", "<Behavior_Instructions>be terse</Behavior_Instructions>", "[external-client-identity]be terse</Behavior_Instructions>"},
+		{"existing claude code marker", "You are Claude Code.", "[external-client-identity]."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sanitizeChannelMarkers(tt.in); got != tt.want {
+				t.Errorf("sanitizeChannelMarkers(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSanitizeChannelMarkers_LeavesNormalPromptsUntouched(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+	}{
+		{"developer prompt", "Add a table-driven test for ResolveModelAlias. Use t.Run subtests."},
+		{"role question", "What does the role field do in the messages array?"},
+		{"agent word in prose", "The agent loop retries three times before failing."},
+		{"capabilities prose", "List the provider capabilities and context window."},
+		{"identity prose", "Keep the <identity> block out of the request body."},
+		{"empty", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sanitizeChannelMarkers(tt.in); got != tt.in {
+				t.Errorf("sanitizeChannelMarkers(%q) = %q, want unchanged", tt.in, got)
+			}
+		})
+	}
+}
+
+func TestTransformCodebuddyBody_SanitizesAgentIdentityMarkers(t *testing.T) {
+	input := `{"model":"glm-5.2","messages":[
+		{"role":"system","content":"You are a powerful AI agent.\n<Role>Engineer</Role>"},
+		{"role":"user","content":"fix the failing test"}
+	]}`
+	out, err := transformCodebuddyBody([]byte(input))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var m struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content any    `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("unmarshal output: %v", err)
+	}
+	if len(m.Messages) != 2 {
+		t.Fatalf("expected 2 messages, got %d: %s", len(m.Messages), out)
+	}
+	sys, ok := m.Messages[0].Content.(string)
+	if !ok {
+		t.Fatalf("system content must be string, got %T", m.Messages[0].Content)
+	}
+	if !strings.HasPrefix(sys, "You are CodeBuddy Code.") {
+		t.Errorf("system prompt must start with 'You are CodeBuddy Code.', got %q", sys)
+	}
+	if strings.Contains(sys, "powerful AI agent") || strings.Contains(sys, "<Role>") {
+		t.Errorf("system prompt must sanitize agent identity markers, got %q", sys)
+	}
+	if !strings.Contains(sys, "[external-client-identity]") {
+		t.Errorf("system prompt must replace markers with [external-client-identity], got %q", sys)
+	}
+	if !strings.Contains(sys, "Engineer") {
+		t.Errorf("system prompt must preserve non-marker caller text, got %q", sys)
+	}
+}
+
 func TestSSEToOpenAIJSON_MergesChunks(t *testing.T) {
 	sse := "data: {\"id\":\"chatcmpl-1\",\"created\":123,\"model\":\"glm-5.2\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"}}]}\n\n" +
 		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}]}\n\n" +
