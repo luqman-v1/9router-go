@@ -170,7 +170,6 @@ func StrictProxy(ctx context.Context) bool { return strictOnly(ctx) }
 // http.NewRequestWithContext installs a GetBody and no replay has to buffer a
 // body the first attempt already consumed.
 func newJSONRequest(ctx context.Context, method, url string, headers map[string]string, body []byte) (*http.Request, error) {
-	body = canonicalChatBody(body)
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -413,6 +412,11 @@ func ForbidsDirectReplay(client *http.Client) bool {
 // disabled, for the corporate proxies and antivirus middleboxes that re-sign
 // TLS, unless STRICT_SSL forbids it.
 func DoRequest(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
+	return doPreparedRequest(ctx, client, method, url, headers, canonicalChatBody(body))
+}
+
+// All retries must reuse the prepared bytes, including any signature or content encoding.
+func doPreparedRequest(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
 	return retryTransientUpstream(ctx, func(c context.Context) (*http.Response, error) {
 		return doRequestOnce(c, client, method, url, headers, body)
 	})
@@ -426,7 +430,7 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 // such as a custom JSON business endpoint whose operation may already have
 // run. The caller owns resp.Body and decides which statuses are errors.
 func SendOnce(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
-	req, err := newJSONRequest(ctx, method, url, headers, body)
+	req, err := newJSONRequest(ctx, method, url, headers, canonicalChatBody(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}

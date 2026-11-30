@@ -182,9 +182,9 @@ func gzipLengthPadding() []byte {
 }
 
 // gzipCompress returns body as a gzip stream, padded unless it is signed.
-func gzipCompress(body []byte) ([]byte, error) {
+func gzipCompress(body []byte, signed bool) ([]byte, error) {
 	payload := body
-	if !signedBodyRe.Match(body) {
+	if !signed {
 		payload = append(append(make([]byte, 0, len(body)+gzipMaxLengthPadding+1), body...), gzipLengthPadding()...)
 	}
 	var buf bytes.Buffer
@@ -277,19 +277,24 @@ func DoRequestWithGzip(ctx context.Context, client *http.Client, method, targetU
 	if !ok {
 		return DoRequest(ctx, client, method, targetURL, headers, body)
 	}
-	compressed, err := gzipCompress(body)
+	// Canonicalize before compressing, as DoRequest does for identity bodies: the
+	// cached prompt prefix must not depend on map iteration order. The handler
+	// has already re-marshaled any client-signed body, so this preserves the
+	// pre-gzip behavior for signed bodies too.
+	body = canonicalChatBody(body)
+	compressed, err := gzipCompress(body, signedBodyRe.Match(body))
 	if err != nil {
 		log.Warn("proxy", "gzip request body failed, sending identity", "url", targetURL, "error", err)
-		return DoRequest(ctx, client, method, targetURL, headers, body)
+		return doPreparedRequest(ctx, client, method, targetURL, headers, body)
 	}
-	resp, err := DoRequest(ctx, client, method, targetURL, gzipHeaders(headers), compressed)
+	resp, err := doPreparedRequest(ctx, client, method, targetURL, gzipHeaders(headers), compressed)
 	if !gzipRefused(err) {
 		return resp, err
 	}
 
 	latchGzipRefusal(origin)
 	log.Warn("proxy", "origin refused a gzip request body, resending uncompressed", "origin", origin, "status", gzipRefusalStatus(err), "bytes", len(body))
-	return DoRequest(ctx, client, method, targetURL, headers, body)
+	return doPreparedRequest(ctx, client, method, targetURL, headers, body)
 }
 
 // gzipRefused reports whether err is the upstream refusing the gzip encoding.
