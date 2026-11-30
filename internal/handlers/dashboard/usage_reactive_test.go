@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -555,6 +556,134 @@ func TestParseRetryAfter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := parseRetryAfter(tc.in, now); got != tc.want {
 				t.Fatalf("parseRetryAfter(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// A distinct reset minute whose deadline slid forward is a new window, but the
+// 10m Codex minimum interval holds the ping until the boundary: nothing fires
+// one second before it, the ping fires at it.
+func TestReactiveAdapterCodexDistinctMinuteHeldUntilIntervalBoundary(t *testing.T) {
+	h, repo, cleanup := newReactiveAdapterEnv(t)
+	defer cleanup()
+	addOAuthConn(t, repo, "codex-1", "codex", "tok")
+
+	// The cached deadline is a full minute below the reading, so the slide is on
+	// a distinct normalized minute and clears the 30s drift threshold.
+	cachedReset := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Minute).Format(time.RFC3339)
+	resetAt := time.Now().UTC().Add(2*time.Hour + time.Minute).Format(time.RFC3339)
+	body := `{"rate_limit":{"primary_window":{"used_percent":10,"reset_at":"` + resetAt +
+		`"},"secondary_window":{"used_percent":10,"reset_at":"` + resetAt + `"}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	old := codexquota.UsageURL
+	codexquota.UsageURL = srv.URL
+	defer func() { codexquota.UsageURL = old }()
+	chat.ClearCodexQuotaCache()
+	defer chat.ClearCodexQuotaCache()
+
+	seed := func() {
+		reactiveObsMu.Lock()
+		reactiveObs["codex:codex-1"] = reactiveObservation{remaining: 90, resetAt: cachedReset}
+		reactiveObsMu.Unlock()
+		chat.ClearCodexQuotaCache()
+	}
+
+	d := NewDashboardReactiveDeps(h)
+	pinged := false
+	ping := func(ctx context.Context, provider, id string) error { pinged = true; return nil }
+	cfg := schedule.Config{Connections: map[string]bool{"codex-1": true}}
+	state := schedule.ReactiveState{
+		LastPingAt:  time.Now().UTC().Add(-10*time.Minute + time.Second).Format(time.RFC3339Nano),
+		LastResetAt: cachedReset,
+	}
+
+	// One second before the 10m boundary: the slide is a new window, but the
+	// minimum interval still holds the ping.
+	seed()
+	if _, did, err := d.ReactiveTick(context.Background(), "codex", "codex-1", cfg, state, ping); err != nil {
+		t.Fatalf("tick before boundary: %v", err)
+	} else if did || pinged {
+		t.Fatalf("pinged before the 10m boundary: did=%v pinged=%v", did, pinged)
+	}
+
+	// At the boundary: the same distinct-minute slide is eligible and pings.
+	seed()
+	state.LastPingAt = time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339Nano)
+	got, did, err := d.ReactiveTick(context.Background(), "codex", "codex-1", cfg, state, ping)
+	if err != nil {
+		t.Fatalf("tick at boundary: %v", err)
+	}
+	if !did || !pinged {
+		t.Fatalf("ping at the 10m boundary: did=%v pinged=%v want true/true", did, pinged)
+	}
+	if got.LastResetAt != resetAt {
+		t.Fatalf("boundary ping marked %q, want the fresh deadline %q", got.LastResetAt, resetAt)
+	}
+}
+
+// A reported exhausted weekly window blocks the Codex ping; a healthy weekly
+// window and an account that reports no weekly window at all both permit it.
+func TestReactiveAdapterCodexWeeklyExhaustionBlocks(t *testing.T) {
+	now := time.Now().UTC()
+	cachedReset := now.Add(-2 * time.Hour).Truncate(time.Minute).Format(time.RFC3339)
+	resetAt := now.Add(-30 * time.Second).Format(time.RFC3339)
+	cases := []struct {
+		name       string
+		weekly     string
+		wantPinged bool
+	}{
+		{"exhausted weekly blocks", `"secondary_window":{"used_percent":100,"reset_at":"` + resetAt + `"}`, false},
+		{"healthy weekly permits", `"secondary_window":{"used_percent":10,"reset_at":"` + resetAt + `"}`, true},
+		{"missing weekly permits", ``, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, repo, cleanup := newReactiveAdapterEnv(t)
+			defer cleanup()
+			addOAuthConn(t, repo, "codex-1", "codex", "tok")
+			reactiveObsMu.Lock()
+			reactiveObs["codex:codex-1"] = reactiveObservation{remaining: 90, resetAt: cachedReset}
+			reactiveObsMu.Unlock()
+
+			// The JSON tail is fixed, so the weekly window is the only variable:
+			// present-and-spent, present-and-healthy, or absent.
+			fields := []string{`"primary_window":{"used_percent":10,"reset_at":"` + resetAt + `"}`}
+			if tc.weekly != "" {
+				fields = append(fields, tc.weekly)
+			}
+			body := `{"rate_limit":{` + strings.Join(fields, ",") + `}}`
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			old := codexquota.UsageURL
+			codexquota.UsageURL = srv.URL
+			defer func() { codexquota.UsageURL = old }()
+			chat.ClearCodexQuotaCache()
+			defer chat.ClearCodexQuotaCache()
+
+			d := NewDashboardReactiveDeps(h)
+			pinged := false
+			ping := func(ctx context.Context, provider, id string) error { pinged = true; return nil }
+			cfg := schedule.Config{Connections: map[string]bool{"codex-1": true}}
+			// The 10m interval has elapsed and the deadline slid by 2h: only the
+			// weekly window can hold this ping back.
+			state := schedule.ReactiveState{
+				LastPingAt:  now.Add(-11 * time.Minute).Format(time.RFC3339Nano),
+				LastResetAt: cachedReset,
+			}
+
+			if _, did, err := d.ReactiveTick(context.Background(), "codex", "codex-1", cfg, state, ping); err != nil {
+				t.Fatalf("tick: %v", err)
+			} else if did != tc.wantPinged || pinged != tc.wantPinged {
+				t.Fatalf("did=%v pinged=%v want %v", did, pinged, tc.wantPinged)
 			}
 		})
 	}
