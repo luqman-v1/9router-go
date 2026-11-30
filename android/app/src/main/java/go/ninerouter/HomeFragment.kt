@@ -223,8 +223,18 @@ class HomeFragment : Fragment() {
         addSystemRow(list, getString(R.string.system_gateway_version), BuildConfig.GATEWAY_VERSION)
         addSystemRow(list, getString(R.string.system_app_version), BuildConfig.VERSION_NAME)
         val api = ApiClient(requireContext())
-        lifecycleScope.launch {
-            when (val stats = api.get("api/settings/database/stats")) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val stats = api.get("api/settings/database/stats")
+            // The fragment can be detached while the request is in flight — the
+            // operator switched tabs, or the host re-created its fragments. Every
+            // line below reaches for the context (getString) or the view, and
+            // requireContext() on a detached fragment throws IllegalStateException
+            // on the main thread, which is a crash the operator sees as the app
+            // closing. The view check is what keeps it from being reached: the
+            // scope above is cancelled with the view, and the check covers the
+            // window between the request returning and that cancellation.
+            if (view == null) return@launch
+            when (stats) {
                 is ApiClient.Result.Ok -> {
                     val body = stats.body
                     // The gateway reports the size in bytes, not as a
@@ -281,8 +291,13 @@ class HomeFragment : Fragment() {
      */
     private fun loadRtkStats() {
         val api = ApiClient(requireContext())
-        lifecycleScope.launch {
-            when (val result = api.get("api/analytics/compression?period=24h")) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = api.get("api/analytics/compression?period=24h")
+            // Same guard as loadSystemStats: the rows below are built from
+            // getString and the fragment's views, both of which need an attached
+            // fragment.
+            if (view == null) return@launch
+            when (result) {
                 is ApiClient.Result.Ok -> {
                     val body = result.body
                     val saved = body.opt("totalTokensSaved")?.toString()?.toDoubleOrNull()
