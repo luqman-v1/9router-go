@@ -70,7 +70,8 @@ func TestDoRequestWithGzip_compressesLargeAnthropicBody(t *testing.T) {
 	ResetGzipLatchForTest()
 	srv := newGzipTestServer(t, http.StatusOK, nil, `{"ok":true}`)
 	withGzipTargetHost(t, srv.URL)
-	body := bigBody(t)
+	// The tool input arrives in a different key order from the identity wire format.
+	body := []byte(`{"model":"test","messages":[{"content":[{"type":"tool_use","input":{"z":0,"a":1}}]}],"system":"` + strings.Repeat("x", 8192) + `"}`)
 
 	resp, err := DoRequestWithGzip(context.Background(), nil, http.MethodPost, srv.URL, nil, body)
 	if err != nil {
@@ -89,8 +90,8 @@ func TestDoRequestWithGzip_compressesLargeAnthropicBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gunzip: %v", err)
 	}
-	if !bytes.HasPrefix(got, body) {
-		t.Fatalf("gunzipped body does not start with the original JSON")
+	if !bytes.Equal(bytes.TrimRight(got, " \t\n"), canonicalChatBody(body)) {
+		t.Fatal("gzip changed the canonical request bytes")
 	}
 	if !json.Valid(bytes.TrimRight(got, " \t\n")) {
 		t.Fatalf("gunzipped body is not JSON after padding is trimmed")
@@ -134,7 +135,7 @@ func TestDoRequestWithGzip_signedBodyHasNoPadding(t *testing.T) {
 	ResetGzipLatchForTest()
 	srv := newGzipTestServer(t, http.StatusOK, nil, `{}`)
 	withGzipTargetHost(t, srv.URL)
-	body := []byte(`{"model":"claude-sonnet-4-5","pad":"` + strings.Repeat("x", 8192) + `","cch=abcde;"}`)
+	body := []byte(`{"model":"test","system":"cch=abcde;","messages":[{"role":"user","content":"` + strings.Repeat("x", 8192) + `"}]}`)
 	if len(body) < GzipRequestBodyMinBytes {
 		t.Fatalf("signed body is only %d bytes", len(body))
 	}
@@ -150,8 +151,17 @@ func TestDoRequestWithGzip_signedBodyHasNoPadding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gunzip: %v", err)
 	}
-	if !bytes.Equal(got, body) {
-		t.Fatalf("signed body changed: got %d bytes, want %d", len(got), len(body))
+	want := canonicalChatBody(body)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("signed body changed: got %d bytes, want %d", len(got), len(want))
+	}
+
+	reject := newGzipTestServer(t, http.StatusUnsupportedMediaType, nil, `{}`)
+	for _, wantCalls := range []int{2, 3} { // First rejection retries; the next call skips gzip.
+		_, err := DoRequestWithGzip(t.Context(), nil, http.MethodPost, reject.URL, nil, body)
+		if err == nil || reject.calls != wantCalls || reject.gotEncoding != "" || !bytes.Equal(reject.gotBody, want) {
+			t.Fatalf("signed identity replay: calls=%d, encoding=%q, unchanged=%t, err=%v", reject.calls, reject.gotEncoding, bytes.Equal(reject.gotBody, want), err)
+		}
 	}
 }
 
