@@ -970,14 +970,16 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// refused without ever being told why. The registry header map is shared, so
 	// this edits a request-local copy (WithAnthropicBeta clones it).
 	//
-	// The gate is the wire, not the host: every Anthropic Messages lane merges —
+	// The gate is the wire, not the host: the Anthropic Messages lanes merge —
 	// anthropic-compatible-* nodes, a claude/anthropic connection on a custom or
 	// relay base URL, bedrock (UpstreamIsAnthropic), opencode-zen/go Claude lanes —
 	// because a beta-gated field is refused there exactly as at api.anthropic.com.
+	// MiniMax Code is the exception: mavis pins its own header set and must not
+	// receive a caller-injected Anthropic-Beta, so both provider ids stay out.
 	// Prior art: BerriAI/litellm 505f16fe8c6c6bb01ac64bd330b7c816ddcb7aab
 	// (PR #55113) — LiteLLM prior art, NOT decolua parity. MergeAnthropicBeta
 	// de-duplicates, so a flag the registry already sends is never repeated.
-	if clientBeta := handlerutil.GetClientAnthropicBeta(ctx); clientBeta != "" && (isAnthropic || upstreamClaude) {
+	if clientBeta := handlerutil.GetClientAnthropicBeta(ctx); clientBeta != "" && (isAnthropic || upstreamClaude) && !isMinimaxCodeProvider(provider) {
 		merged := providers.MergeAnthropicBeta(providerCfg.StaticHeaders["Anthropic-Beta"], clientBeta)
 		if merged != "" {
 			providerCfg.StaticHeaders = providers.WithAnthropicBeta(providerCfg.StaticHeaders, merged)
@@ -2693,6 +2695,14 @@ func claudeBodyForNonClaudeUpstream(body []byte, upstreamSpeaksClaude bool, prov
 		return converted
 	}
 	return out
+}
+
+// isMinimaxCodeProvider reports whether provider is one of the two MiniMax Code
+// lanes. Both speak Messages on MiniMax's mavis gateway and pin their own header
+// set, so a caller-injected Anthropic-Beta must not reach them (AGENTS.md §3.A:
+// the two sites are never aliased onto each other, and neither is aliased here).
+func isMinimaxCodeProvider(provider string) bool {
+	return provider == "minimax-code" || provider == "minimax-code-global"
 }
 
 // bodySpeaksClaudeMessages reports whether body is an Anthropic Messages
