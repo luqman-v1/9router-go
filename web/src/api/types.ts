@@ -350,6 +350,12 @@ export interface Settings {
    * serving model's context budget.
    */
   compactEnabled?: boolean
+  /**
+   * Safe deterministic cleanup: merges blank-line runs and strips trailing
+   * line whitespace (fenced code stays byte-identical) and drops a later
+   * system/developer message equal to an earlier one.
+   */
+  safeCleanupEnabled?: boolean
   cavemanEnabled?: boolean
   cavemanMode?: 'simple' | 'advance' | string
   cavemanLevel?: string
