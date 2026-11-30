@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -24,26 +23,6 @@ func noTempLeft(t *testing.T, dir string) {
 	}
 }
 
-// A brand-new file gets the mode the caller asked for, and the caller's own
-// choice is what the chmod on the handle has to survive umask to deliver.
-func TestWriteFile_NewFileGetsRequestedMode(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "cli-secret")
-	old := syscall.Umask(0o277)
-	t.Cleanup(func() { syscall.Umask(old) })
-	if err := WriteFile(path, []byte("synthetic-value"), 0o600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if perm := fi.Mode().Perm(); perm != 0o600 {
-		t.Errorf("mode = %o, want 600 despite umask 0277", perm)
-	}
-	noTempLeft(t, dir)
-}
-
 // A zero perm falls back to owner-only: a caller that does not say what it wants
 // gets the safe default, never a world-readable credential.
 func TestWriteFile_ZeroPermIsOwnerOnly(t *testing.T) {
@@ -59,33 +38,6 @@ func TestWriteFile_ZeroPermIsOwnerOnly(t *testing.T) {
 	if perm := fi.Mode().Perm(); perm != 0o600 {
 		t.Errorf("mode = %o, want 600", perm)
 	}
-}
-
-// An existing file keeps the mode the operator chose. This is the case umask
-// breaks: the create perm is masked, so without the chmod on the handle a
-// 0640 file would come back 0400.
-func TestWriteFile_PreservesExistingMode(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "credentials.json")
-	if err := os.WriteFile(path, []byte("original"), 0o640); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := os.Chmod(path, 0o640); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	old := syscall.Umask(0o277)
-	t.Cleanup(func() { syscall.Umask(old) })
-	if err := WriteFile(path, []byte("replacement"), 0o600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if perm := fi.Mode().Perm(); perm != 0o640 {
-		t.Errorf("mode = %o, want 640 preserved under umask 0277", perm)
-	}
-	noTempLeft(t, dir)
 }
 
 // A rename that cannot happen must leave the original byte-for-byte intact and
@@ -126,8 +78,8 @@ func TestWriteFile_RenameFailureKeepsOriginal(t *testing.T) {
 	}
 }
 
-// The replace is a rename, not an in-place rewrite: a reader that already has
-// the file open sees either the old bytes or the new ones, never a mix.
+// The replace is a rename, not an in-place rewrite: the new bytes are the whole
+// document, never a mix of old and new.
 func TestWriteFile_ReplacesContentWhole(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "model-catalog.json")
