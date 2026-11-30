@@ -546,9 +546,12 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"meta/llama-3.3-70b-instruct":                   {Tools: true, ContextWindow: 128000, MaxOutput: 4096},
 		"minimaxai/minimax-m2.7":                        {Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 200000, MaxOutput: 131072},
 		"minimaxai/minimax-m3":                          {Vision: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 131072},
-		"z-ai/glm-5.2":                                  {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 200000, MaxOutput: 128000},
-		"deepseek-ai/deepseek-v4-pro":                   {Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 65536},
-		"deepseek-ai/deepseek-v4-flash":                 {Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 65536},
+		// upstream decolua/9router#4544 (merged 0f7f6e72): NIM serves
+		// z-ai/glm-5.2 with a 1M window, matching the *glm-5.2* pattern the
+		// sibling lanes resolve.
+		"z-ai/glm-5.2":                  {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 128000},
+		"deepseek-ai/deepseek-v4-pro":   {Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 65536},
+		"deepseek-ai/deepseek-v4-flash": {Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 65536},
 		// Free-tier ids the family patterns mis-guess: gemma-4 carries a 256k
 		// window on NIM (models.dev), gpt-oss-120b matches the sibling 20b's
 		// 131072/131072 declaration.
