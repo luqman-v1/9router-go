@@ -107,6 +107,12 @@ func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, int
 // heartbeat emits the frame when the stream has been idle for the interval.
 // The caller holds no lock; the write and the flush are one critical section so
 // a data frame can never interleave between them.
+//
+// The write goes through Write, not w, so it takes the same lock every other
+// writer on this HeartbeatWriter takes. A lane that holds the raw
+// http.ResponseWriter (geminiStreamWriter before this change) wrote and flushed
+// beside the ticker with no shared lock, which the race detector reports as a
+// data race on the response's own state.
 func (hw *HeartbeatWriter) heartbeat() {
 	hw.mu.Lock()
 	defer hw.mu.Unlock()

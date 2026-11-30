@@ -209,11 +209,15 @@ func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http
 
 // geminiStreamWriter streams translated Gemini SSE frames directly to the client
 // as chunks arrive from upstream, without buffering the entire body.
+//
+// After the 200 commits, every downstream write and flush goes through hb and
+// never through w: the heartbeat ticker writes the same response from its own
+// goroutine, and two writers on one http.ResponseWriter with no shared lock is
+// a data race on the response's own state. hb is that lock.
 type geminiStreamWriter struct {
-	w       http.ResponseWriter
-	flusher http.Flusher
-	model   string
-	header  http.Header
+	w      http.ResponseWriter
+	model  string
+	header http.Header
 
 	status      int
 	headersSent bool
@@ -224,13 +228,11 @@ type geminiStreamWriter struct {
 }
 
 func newGeminiStreamWriter(ctx context.Context, w http.ResponseWriter, model string) *geminiStreamWriter {
-	flusher, _ := w.(http.Flusher)
 	return &geminiStreamWriter{
-		w:       w,
-		flusher: flusher,
-		model:   model,
-		header:  make(http.Header),
-		ctx:     ctx,
+		w:      w,
+		model:  model,
+		header: make(http.Header),
+		ctx:    ctx,
 	}
 }
 
@@ -246,7 +248,11 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		s.w.Header().Set("Content-Type", "text/event-stream")
 		s.w.Header().Set("Cache-Control", "no-cache")
 		s.w.Header().Set("Connection", "keep-alive")
-		s.w.WriteHeader(http.StatusOK)
+		// The heartbeat owns the downstream writer from here on, so the 200 is
+		// committed through it — the same critical section every later frame
+		// and the header flush take.
+		s.hb = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, 0, geminiSSEKeepAliveFrame)
+		s.hb.WriteHeader(http.StatusOK)
 		s.headersSent = true
 		// The heartbeat starts only once 200 is committed. A pre-header tick
 		// would put bytes on the wire ahead of WriteHeader, and net/http would
@@ -256,10 +262,7 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		// shortcut: a 200 that commits and then fails mid-stream cannot become a
 		// JSON error anyway, and the empty frame costs such a client nothing.
 		// Upgrade only if a Gemini keep-alive ever has to carry a payload.
-		s.hb = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, 0, geminiSSEKeepAliveFrame)
-		if s.flusher != nil {
-			s.flusher.Flush()
-		}
+		s.hb.Flush()
 	}
 }
 
@@ -312,12 +315,16 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) {
 	if !ok {
 		return
 	}
-	_, _ = s.w.Write([]byte("data: "))
-	_, _ = s.w.Write(frame)
-	_, _ = s.w.Write([]byte("\n\n"))
-	if s.flusher != nil {
-		s.flusher.Flush()
-	}
+	// One hb.Write for the whole frame: the heartbeat takes the same lock per
+	// tick, so a keep-alive can never land between "data: ", the payload and the
+	// blank line that terminates the SSE event. The lock is held for one write,
+	// not three plus a flush, so a slow client cannot starve the ticker.
+	out := make([]byte, 0, len(frame)+len("data: \n\n"))
+	out = append(out, "data: "...)
+	out = append(out, frame...)
+	out = append(out, "\n\n"...)
+	_, _ = s.hb.Write(out)
+	s.hb.Flush()
 }
 
 func (s *geminiStreamWriter) finish() {
