@@ -7,4 +7,4 @@ Free-pi sign-in could stay on "Waiting for authorisation…" indefinitely after 
 - Poll immediately on launch and again when the tab returns to the foreground — background tabs have their timers throttled, and this modal is always backgrounded while the user approves on GitHub.
 - Extracted the delay/stop decisions into a pure helper with table-driven unit tests (`web/src/lib/freepi-poll.test.ts`).
 
-Verified: `bun test src scripts` (1124 pass), `bun run build`, `bun run ratchet:svelte -- --tsconfig tsconfig.app.json` (0 errors), and live probes of `api.freepi.ai` confirming the device/consent/token wire shapes.
+Verified: `bun test src scripts` (1124 pass), `bun run build`, `bun run ratchet:svelte -- --tsconfig tsconfig.app.json` (0 errors), a live Chromium e2e (`web/e2e/freepiPollCadence.test.ts`) proving immediate first poll, a honoured 6s `retryAfter`, recovery past three 502s, and the "Connected" panel, and live probes of `api.freepi.ai` confirming the wire shapes.
