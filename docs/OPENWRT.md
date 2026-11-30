@@ -1,9 +1,11 @@
 # 9router-go on OpenWrt
 
-Minimum supported release: **OpenWrt 18.06**. Everything in the package (procd
-service, busybox shell, Lua LuCI) is written to that baseline; later releases
-run the same files unchanged, and the architecture list covers the names 18.06
-itself reports.
+Minimum supported release: **OpenWrt 21.02**. Everything in the package (procd
+service, busybox shell, Lua LuCI through `luci-compat`) is written to that
+baseline; later releases run the same files unchanged, and the architecture
+list covers the names 21.02 itself reports. 18.06 and 19.07 ran the same files
+natively, but they predate `luci-compat` and are no longer tested, so they are
+not claimed.
 
 | Package | Contents | Architecture |
 | --- | --- | --- |
@@ -14,7 +16,7 @@ itself reports.
 
 `opkg` installs a package only when its `Architecture` field matches the
 device's `DISTRIB_ARCH` exactly, so one package is published per name. The
-names below are what 18.06 and later actually report.
+names below are what 21.02 and later actually report.
 
 | OpenWrt architecture | Typical devices |
 | --- | --- |
@@ -119,7 +121,6 @@ uci set 9router-go.main.host=''           # empty = all interfaces, 127.0.0.1 = 
 uci set 9router-go.main.data_dir='/opt/9router'
 uci set 9router-go.main.auto_update='0'
 uci set 9router-go.main.log_level='info'
-uci set 9router-go.main.initial_password='…'  # first dashboard login, empty = none
 uci commit 9router-go
 /etc/init.d/9router-go restart
 ```
@@ -132,45 +133,16 @@ is wedged.
 
 ### LuCI variants
 
-The package ships the **Lua** LuCI tree (`luasrc/`), because that is what 18.06
-and 19.07 run natively. On 21.02 and later, LuCI is JS-only and the Lua runtime
-lives in a separate package:
-
+The package ships the **Lua** LuCI tree (`luasrc/`). 21.02 removed that tree
+from LuCI core and moved it into `luci-compat`, so the app declares it as a
+dependency and `opkg` installs it along with the package:
 ```sh
-opkg install luci-compat     # only needed on 21.02+
+opkg install luci-app-9router-go     # pulls luci-base and luci-compat
 ```
-
-Installing on such an image prints that hint. The gateway itself does not
-depend on LuCI; the page is optional.
-
-## Dashboard password
-The gateway ships no password of its own. With `initial_password` empty, a
-fresh install accepts the well-known default **only** from the router itself:
-a login over the LAN is refused with "Default password must be changed" until
-the password is changed from the machine running the gateway (`INITIAL_PASSWORD`
-set, or the dashboard reached on the router's own loopback).
-
-That guard is correct — a router sold with a known dashboard password is a
-router anyone on the LAN can reconfigure — but it leaves an operator who only
-has the web UI stuck until they have a shell. Setting the password at install
-time skips it:
-```sh
-uci set 9router-go.main.initial_password='a-password-you-choose'
-uci commit 9router-go
-/etc/init.d/9router-go restart
-```
-The value is exported as `INITIAL_PASSWORD` and is **plain text in
-`/etc/config/9router-go`** (mode `0644`, like every UCI file). Change it from
-the dashboard after the first login, which stores a bcrypt hash in the settings
-database, and then clear the option so the plain-text copy goes away:
-```sh
-uci set 9router-go.main.initial_password=''
-uci commit 9router-go
-```
-Note that this file already holds `jwt_secret`, which is enough to forge a
-session, so a local reader has an equivalent secret either way; the option does
-not widen the exposure, it just makes the file worth protecting. It is
-world-readable by default, so do not reuse a password from anywhere else.
+Without it the page loads and then fails with `module 'luci.cbi' not found`,
+which is why the VM test asserts that the Lua runtime loads rather than only
+that the controller file exists on disk. The gateway itself does not depend on
+LuCI; the page is optional.
 
 ## Updates: two paths, one version
 
@@ -217,55 +189,14 @@ write. Three consecutive `/health` failures restart the service; one is treated
 as load. The counter lives in `/var/run`, so it costs no flash writes and resets
 on reboot.
 
-The probe runs unless procd reports the service as stopped. A stopped
-gateway is procd's business — it respawns a crash, and applies its own backoff to
-a binary that cannot start — and the probe covering that case would restart it
-every `healthcheck_threshold` minutes, bypassing the backoff. It also keeps the
-probe quiet while `9router-go-backup` stops the gateway to copy the database,
-which otherwise counts a deliberate stop as a failure and can restart the service
-mid-copy.
-
-The gate reads `/etc/init.d/9router-go status` and skips only on a verdict that
-names the service stopped (`not running` or `stopped`). Anything else — including
-the help text a call returns on OpenWrt 18.06 and 19.07, where `status` is not a
-registered rc.common action — is treated as "the gate cannot decide" and the probe
-fires anyway, because a silently disabled watchdog costs a wedged gateway while a
-redundant probe costs one HTTP request. A non-numeric `port` falls back to `20130`
-in the probe rather than turning every check into a failed URL.
-
-## Memory and file limits
-```sh
-uci set 9router-go.main.mem_limit='64'        # MiB, 0 = no limit (default)
-uci set 9router-go.main.nofile_limit='4096'   # 0 = system default
-uci commit 9router-go
-/etc/init.d/9router-go restart
-```
-`mem_limit` is exported as `GOMEMLIMIT`, Go's **soft** heap ceiling: the garbage
-collector works harder as the heap approaches it, instead of the process growing
-until the router's OOM killer picks a victim. On a small router that victim is
-often `sshd` or the kernel doing the flashing, so the ceiling protects more than
-the gateway.
-
-It is deliberately not an `RLIMIT_AS` (`procd_set_param limits as=…`). Go
-reserves a large virtual address space up front, so an address-space limit
-aborts the process at start-up while the actual heap is still small — the limit
-that is supposed to protect the gateway would be what kills it. A malformed
-value sets nothing at all rather than passing garbage through, because Go treats
-an unparsable `GOMEMLIMIT` as a fatal start-up error. An oversized value is
-clamped to `1048576` MiB and logged instead: Go also throws `fatal error:
-malformed GOMEMLIMIT` on a number too large to parse, so the guard must bound the
-magnitude as well as the syntax.
-
-`nofile_limit` is an `RLIMIT_NOFILE` set through procd. Each proxied stream
-holds one descriptor for the client socket and one for the upstream, so a busy
-gateway reaches the default 1024 long before it is out of CPU. Both the soft and
-the hard limit are set: procd leaves `rlim_max` at the inherited value when it is
-omitted, and raising only the soft limit above it fails with `EINVAL`.
-
-A fresh install and an upgraded install both start with `nofile_limit=4096`
-from the packaged default, so an existing install picks up the raised limit on
-its first restart after `opkg upgrade`. Setting the option to `0` restores the
-system default (1024 on most images).
+The probe only runs for a service procd reports as running. A stopped gateway is
+procd's business — it respawns a crash, and applies its own backoff to a binary
+that cannot start — and the probe covering that case would restart it every
+`healthcheck_threshold` minutes, bypassing the backoff. It also keeps the probe
+quiet while `9router-go-backup` stops the gateway to copy the database, which
+otherwise counts a deliberate stop as a failure and can restart the service
+mid-copy. A non-numeric `port` falls back to `20130` in the probe rather than
+turning every check into a failed URL.
 
 ## LAN firewall
 
@@ -330,7 +261,9 @@ IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64' make ipk   # one target only
 ```
 
 Output: `dist/ipk/<openwrt-arch>/`, each holding both packages plus `Packages`
-and `Packages.gz`. `tools/ipkbuild` writes the `.ipk` tarballs and the index;
+and `Packages.gz`. `tools/ipkbuild` writes the packages and the index, each `.ipk`
+being the gzipped tar (two gzipped tarballs, `control.tar.gz` and
+`data.tar.gz`) that opkg expects - not an `ar` archive;
 `go test ./tools/ipkbuild/` checks the archive layout, the index/file agreement,
 the architecture aliasing, the Lua LuCI tree and the absence of CRLF in shipped
 scripts.
@@ -340,7 +273,7 @@ The release workflow builds the packages, uploads them as release assets, and
 names and publishes each index to
 `https://luqman-v1.github.io/9router-go/openwrt/<arch>`.
 
-A CI job (`.github/workflows/openwrt-vm-test.yml`) boots the official 18.06.9
+A CI job (`.github/workflows/openwrt-vm-test.yml`) boots the official 21.02.7
 x86-64 image in QEMU on every push and PR to `main`, installs the built
 package inside it, and asserts the service starts through procd, answers
 `/health`, and the helper scripts run. It is the only test that exercises the
@@ -358,22 +291,55 @@ To run it locally, install `qemu-system-x86` and
 ```sh
 make ipk
 python3 scripts/openwrt-vm-test.py \
-  --image openwrt-18.06.9-x86-64-combined-ext4.img \
+  --image openwrt-21.02.7-x86-64-generic-ext4-combined.img \
   --ipk-dir dist/ipk/x86_64 --version "$(cat VERSION)"
 ```
 
+The image ships no TLS trust store while the package declares
+`Depends: ca-bundle`, and the guest cannot reach the internet, so `--dep-feed`
+points the harness at that release's own package feed: it mirrors the index, its
+signature and the dependency closure, serves them to the guest, and lets opkg
+resolve the dependency instead of the test faking a satisfied one:
+
+```sh
+  --dep-feed     https://archive.openwrt.org/releases/21.02.7/packages/x86_64/base \
+    https://archive.openwrt.org/releases/21.02.7/packages/x86_64/luci
+```
+
+`--ui` is the way to debug the LuCI page rather than the package: it forwards
+the guest's port 80 to `--ui-port` (default 8081), sets a root password, starts
+`uhttpd`, prints `UI READY http://127.0.0.1:8081/cgi-bin/luci/` and holds the
+guest open for `--ui-hold` seconds so a real browser can log in and the page can
+be measured. `--ui-only` stops after that instead of walking the lifecycle, which
+is the loop to iterate on a view:
+
+```sh
+  --ui --ui-only --ui-port 8081 --ui-hold 600
+```
+
+On a host without an accelerator the guest runs under TCG and boots several times
+slower than a KVM runner: raise `--boot-timeout` (seconds, default 240) and pass
+`--qemu` with the full path when the binary is installed but not on `PATH` -
+a Windows interpreter does not read the POSIX-style `PATH` a shell exports.
+
+Two limits are worth knowing before a `--ui` run is trusted on such a host. The
+console is carried over a TCP socket (`-serial tcp:...`), because QEMU's stdio
+serial on Windows dies with `OSError: [Errno 22]` as soon as the guest is logged
+in. And a long session on a TCG-only host loses serial output after several
+minutes: commands still reach the guest, but their replies stop arriving, so a
+`test -x` that passed earlier reports an empty result later. Treat `--ui` as an
+inspection aid there, not as a gate; a KVM runner does not exhibit it.
+
 ## Notes and limits
 
-- The gateway binary is ~50 MB installed (`Installed-Size` in the package is
-  51046 KiB); the `.ipk` itself is ~21 MB compressed, and the dashboard bundle
-  embedded in it is 4.6 MB of that. On a 16 MB flash device, install to extroot
-  or a USB mount; `data_dir` must be writable and must have room for the
-  database.
+- The dashboard bundle is 4.6 MB of the binary, and the package is ~18 MB
+  compressed. On a 16 MB flash device, install to extroot or a USB mount;
+  `data_dir` must be writable and must have room for the database.
 - No firewall rule is opened automatically. `open_lan` (default `0`) is the only
   way this package writes one, and that rule is LAN input only: it never opens
   the WAN, and it is removed again when the option is turned off or the package
   is uninstalled. Do not forward 20130 from WAN.
 - The 32-bit MIPS router families are not built (see Architectures).
-- `arm_cortex-a7_neon-vfpv4` and the other suffixed names are the ones 18.06
+- `arm_cortex-a7_neon-vfpv4` and the other suffixed names are the ones 21.02
   reports. A package whose Architecture reads `arm_cortex-a7` is refused on
   those devices, which is why the suffix is in the directory name.

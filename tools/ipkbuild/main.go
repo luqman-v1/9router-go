@@ -385,13 +385,13 @@ func buildLuciPackage(version string, a assets, maintainer, license string) (pkg
 		Priority:   "optional",
 		Maintainer: maintainer,
 		License:    license,
-		// luci-base only, deliberately: this is a Lua CBI app, which is what
-		// OpenWrt 18.06 and 19.07 run natively. On 21.02 and later the Lua LuCI
-		// compatibility layer is a separate package (luci-compat) that is not
-		// present on 18.06, so depending on it would make the package
-		// uninstallable on the oldest release this supports. The postinst names
-		// the missing package on a stock 21.02+ image instead.
-		Depends:       "luci-base",
+		// This is a Lua CBI app. OpenWrt 21.02 dropped the Lua tree from the
+		// core LuCI and ships it as `luci-compat`, so on the release this
+		// package now targets the shim has to be a dependency: without it the
+		// app installs and then renders nothing but a nil-module error.
+		// luci-compat is absent on 18.06, which is exactly why 18.06 is no
+		// longer a supported target.
+		Depends:       "luci-base, luci-compat",
 		InstalledSize: size,
 		Description: "LuCI support for 9router-go.\n" +
 			"Status, start/stop/restart and the UCI settings for the 9router-go\n" +

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the OpenWrt helpers' shell logic without a router.
 
-`openwrt-vm-test.py` proves the package installs and starts on a real 18.06
+`openwrt-vm-test.py` proves the package installs and starts on a real 21.02
 image, but it costs a 273 MB download and a VM boot, so it runs once per PR and
 cannot afford to run a helper three times to check an idempotency bug. That gap
 is how the firewall rule shipped non-idempotent: `uci add` creates an anonymous

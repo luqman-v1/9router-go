@@ -164,10 +164,14 @@ start_service() {
 }
 
 stop_service() {
-	# No work here: procd stops the instance itself. The LAN rule is owned by
-	# the operator's open_lan setting and by prerm, not by a transient stop,
-	# so a `stop; start` cycle keeps the rule and a boot with open_lan=0
-	# removes it on the next start.
+	# procd stops the instance itself. The pid file is removed here because it
+	# is the liveness signal the LuCI page and the backup helper read: a stale
+	# one keeps reporting "running" for a stopped gateway, which is exactly what
+	# the page's Stop button looked like it did nothing about.
+	# The LAN rule is owned by the operator's open_lan setting and by prerm, not
+	# by a transient stop, so a `stop; start` cycle keeps the rule and a boot
+	# with open_lan=0 removes it on the next start.
+	rm -f "$PIDFILE"
 	return 0
 }
 # status answers `running` / `not running`. procd provides it from 19.07 on, but

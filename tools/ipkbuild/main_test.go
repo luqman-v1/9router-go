@@ -380,18 +380,15 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if !strings.Contains(ctl, "Architecture: all") {
 		t.Errorf("luci package must be Architecture: all, got:\n%s", ctl)
 	}
-	// luci-compat is deliberately absent: it does not exist on 18.06, so
-	// depending on it would make the package uninstallable on the oldest
-	// release this supports.
-	if !strings.Contains(ctl, "Depends: luci-base") {
-		t.Errorf("luci package must depend on luci-base:\n%s", ctl)
-	}
-	if strings.Contains(ctl, "luci-compat") {
-		t.Errorf("luci package must not depend on luci-compat (absent on 18.06):\n%s", ctl)
+	// The Lua CBI tree is no longer in LuCI core as of 21.02: luci-compat
+	// carries it, so a package that renders Lua must depend on the shim or it
+	// installs into a LuCI that cannot load it.
+	if !strings.Contains(ctl, "Depends: luci-base, luci-compat") {
+		t.Errorf("luci package must depend on luci-base and luci-compat:\n%s", ctl)
 	}
 
 	data := untarGz(t, members[2]["data.tar.gz"])
-	// The Lua tree is what 18.06 runs. A JS-only tree (entry/ view/ menu.d/)
+	// The Lua tree is what luci-compat loads. A JS-only tree (entry/ view/ menu.d/)
 	// would render nothing there, so its absence is part of the contract.
 	for _, name := range []string{
 		"usr/lib/lua/luci/controller/9router-go.lua",

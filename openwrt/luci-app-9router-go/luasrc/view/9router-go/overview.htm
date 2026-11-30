@@ -47,27 +47,77 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 
 <script type="text/javascript">
 //<![CDATA[
+	// Two LuCI generations, one call shape. 18.06 answers XHR.request() with a
+	// Request object that carries addCallback(); 21.02 answers it with a
+	// Promise. XHR.post() is useless for this: its 21.02 signature is
+	// (url, body, options), so passing the 18.06 option object hands the options
+	// to the request *body* and the endpoint sees no action at all - which is
+	// what made the buttons look dead. XHR.request(url, opts) is the same call
+	// in both trees.
+	function nineRouterGoParse(text) {
+		try { return JSON.parse(text); } catch (e) { return null; }
+	}
+	function nineRouterGoRender(data) {
+		var el = document.getElementById('nine-router-go-badge');
+		if (!data || !data.ok) {
+			el.innerHTML = '<%:action failed%>';
+			el.style.color = '#b00';
+			return;
+		}
+		if (data.running) {
+			el.innerHTML = '<%:running%>';
+			el.style.color = '#1a7f37';
+		} else {
+			el.innerHTML = '<%:stopped%>';
+			el.style.color = '#b00';
+		}
+		// The PID is rendered by Lua, so a fresh one only appears on a reload;
+		// carrying the answered value over is what makes a restart visibly
+		// change something on the page.
+		var pidEl = document.getElementById('nine-router-go-pid');
+		if (pidEl) {
+			pidEl.innerHTML = data.pid
+				? 'PID ' + data.pid
+				: '<%:no process%>';
+		}
+	}
 	function nineRouterGoAction(action) {
 		var el = document.getElementById('nine-router-go-badge');
-		XHR.post('<%=action_url%>', {
-			timeout: 15000,
-			content: 'action=' + encodeURIComponent(action)
-		}).addCallback(function (res) {
-			var data = null;
-			try { data = JSON.parse(res.responseText); } catch (e) {}
-			if (!data || !data.ok) {
-				el.innerHTML = '<%:action failed%>';
-				el.style.color = '#b00';
+		var body = 'action=' + encodeURIComponent(action);
+		el.innerHTML = '<%:working…%>';
+		el.style.color = '#666';
+		var done = function (text) { nineRouterGoRender(nineRouterGoParse(text)); };
+		var fail = function () { nineRouterGoRender(null); };
+		// fetch, not LuCI's XHR object: that object is a different thing in
+		// every release (18.06 answers XHR.request with a Request carrying
+		// addCallback, 21.02 answers with a Promise, and the page here exposes
+		// a legacy XHR with neither), and each shape needs the body and the
+		// content type passed differently. The endpoint only cares that this is
+		// a urlencoded POST, so ask for exactly that. Any browser from 2017 on
+		// has fetch; the XHR branch below is what a pre-fetch WebView gets.
+		if (window.fetch) {
+			fetch('<%=action_url%>', {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+				body: body
+			}).then(function (r) {
+				return r.text();
+			}).then(done).then(null, fail);
+			return;
+		}
+		try {
+			var req = XHR.post('<%=action_url%>', {
+				content: body,
+				contenttype: 'application/x-www-form-urlencoded',
+				timeout: 20000
+			});
+			if (req && typeof req.addCallback === 'function') {
+				req.addCallback(function (res) { done(res.responseText); });
 				return;
 			}
-			if (data.running) {
-				el.innerHTML = '<%:running%>';
-				el.style.color = '#1a7f37';
-			} else {
-				el.innerHTML = '<%:stopped%>';
-				el.style.color = '#b00';
-			}
-		});
+		} catch (e) {}
+		fail();
 	}
 //]]>
 </script>
@@ -79,7 +129,7 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 			style="font-weight:bold;color:<%= running and '#1a7f37' or '#b00' %>">
 			<% if running then %><%:running%><% else %><%:stopped%><% end %>
 		</span>
-		<% if pid then %><code style="margin-left:1em">PID <%= pid %></code><% end %>
+		<code id="nine-router-go-pid" style="margin-left:1em"><% if pid then %>PID <%= pid %><% else %><%:no process%><% end %></code>
 		<% if ver then %><code style="margin-left:1em">v<%= ver %></code><% end %>
 		<a style="margin-left:1.5em" href="http://<%= hostname %>:<%= port %>/"
 			target="_blank" rel="noopener"><%:Open dashboard%></a>

@@ -44,6 +44,12 @@ local function read_state()
 	if pid and pid ~= "" then
 		local ok = os.execute("kill -0 " .. pid .. " 2>/dev/null")
 		running = (ok == 0 or ok == true)
+		-- A pid file left behind by a process that is gone makes the page
+		-- claim "running" forever. Clear it the moment it is proven stale.
+		if not running then
+			os.remove("/var/run/9router-go.pid")
+			pid = nil
+		end
 	end
 	return running, pid
 end
@@ -60,10 +66,19 @@ function service_action()
 
 	os.execute("/etc/init.d/9router-go " .. action .. " >/dev/null 2>&1")
 
-	-- The init script returns before procd has finished spawning, so the pid
-	-- file may still be from the previous process. Reporting the state read a
-	-- moment later is honest: the page re-reads it on the next render anyway.
+	-- The init script returns before procd has finished spawning or killing,
+	-- so a state read immediately afterwards is the *previous* one: Stop
+	-- answered "running" and Start answered "stopped", which made the page's
+	-- buttons look like they did nothing. Wait for the state the action asked
+	-- for, up to five seconds, then report that.
+	local want = (action ~= "stop")
 	local running, pid = read_state()
+	local tries = 0
+	while running ~= want and tries < 5 do
+		tries = tries + 1
+		os.execute("sleep 1")
+		running, pid = read_state()
+	end
 
 	local body
 	if pid then
