@@ -10,12 +10,17 @@
 
 module("luci.controller.9router-go", package.seeall)
 
-local fs = require "nixio.fs"
-
 function index()
-	if not fs.access("/etc/config/9router-go") then
+	-- No nixio: on a minimal image `require "nixio.fs"` returns nil, and the
+	-- module-level local it was stored in then fails as `attempt to index
+	-- upvalue 'fs'` - which takes the whole LuCI menu down, on every page, not
+	-- just this app's. A plain io.open, inlined at the point of use, has no
+	-- such dependency.
+	local cfg = io.open("/etc/config/9router-go", "r")
+	if not cfg then
 		return
 	end
+	cfg:close()
 
 	local page
 	page = entry({"admin", "services", "9router-go"}, cbi("9router-go/main"), _("9router-go"), 60)
@@ -35,7 +40,12 @@ local ACTIONS = { start = true, stop = true, restart = true }
 
 local function read_state()
 	local pid = nil
-	local pidtxt = fs.readfile("/var/run/9router-go.pid")
+	local pidtxt
+	local f = io.open("/var/run/9router-go.pid", "r")
+	if f then
+		pidtxt = f:read("*a")
+		f:close()
+	end
 	if pidtxt and #pidtxt > 0 then
 		pid = pidtxt:match("^%s*(%d+)")
 	end

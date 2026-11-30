@@ -14,7 +14,6 @@
 -%>
 
 <%
-local fs = require("nixio.fs")
 local uci = require("luci.model.uci").cursor()
 local http = require("luci.http")
 
@@ -22,7 +21,14 @@ local pidfile = "/var/run/9router-go.pid"
 local pid = nil
 local running = false
 
-local pidtxt = fs.readfile(pidfile)
+-- io.open, not nixio.fs: the module is absent on a minimal image and the whole
+-- status panel would fail to render.
+local pidtxt = nil
+local pf = io.open(pidfile, "r")
+if pf then
+	pidtxt = pf:read("*a")
+	pf:close()
+end
 if pidtxt and #pidtxt > 0 then
 	pid = pidtxt:match("^%s*(%d+)")
 	if pid and pid ~= "" then
@@ -41,7 +47,12 @@ local hostname = http.getenv("SERVER_NAME") or http.getenv("HTTP_HOST") or ""
 hostname = (hostname:gsub(":%d+$", ""))
 
 local action_url = url("admin", "services", "9router-go", "action")
-local ver = fs.readfile("/etc/9router-go/runtime-version")
+local ver = nil
+local vf = io.open("/etc/9router-go/runtime-version", "r")
+if vf then
+	ver = vf:read("*a")
+	vf:close()
+end
 if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 -%>
 
