@@ -145,6 +145,26 @@ func TestOpenCodeHarnessRendersCurrentDateAndModel(t *testing.T) {
 	}
 }
 
+// The live gate refused a /workspace CWD with 429 FreeUsageLimitError on an
+// egress where /tmp/ocprobe answered 200 in the same minute (2026-11-30 A/B).
+// The capture test allows any CWD because a real CLI varies it; pin the
+// gateway's own persona so this regression cannot come back as a "neutral
+// path" cleanup.
+func TestOpenCodeFreePersonaCWDMatchesAcceptedGateProbe(t *testing.T) {
+	harness := renderOpenCodeHarness(time.Now(), "", openCodeHarnessProviderID, "hy4-flash-free", openCodeFreePersona)
+	for _, want := range []string{
+		"Working directory: /tmp/ocprobe",
+		"Workspace root folder: /tmp/ocprobe",
+	} {
+		if !strings.Contains(harness, want) {
+			t.Errorf("harness must carry %q; got %.400q", want, harness)
+		}
+	}
+	if strings.Contains(harness, "Working directory: /workspace") {
+		t.Error("harness CWD reverted to /workspace, which the live gate answers 429")
+	}
+}
+
 // Stripping Code Mode must not touch the harness bullets: they are part of
 // every genuine CLI prompt, and deleting them made the prefix diverge from a
 // real request at the third bullet.
