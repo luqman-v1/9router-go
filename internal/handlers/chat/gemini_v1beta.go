@@ -2,12 +2,14 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"strings"
 
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/translator"
 )
 
@@ -104,6 +106,13 @@ func (h *ChatHandler) HandleGeminiListModels(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, out)
 }
 
+// geminiSSEKeepAliveFrame is the empty SSE frame the native Gemini lane sends
+// while it waits: google.golang.org/genai's iterateResponseStream skips empty
+// frames but aborts with "invalid stream chunk" on an SSE comment line
+// (CLIProxyAPI 173baf1de prior art — not decolua parity). Every OpenAI/Claude
+// lane keeps ": keep-alive\n\n".
+var geminiSSEKeepAliveFrame = []byte("\n\n")
+
 // HandleGeminiGenerateContent serves the two POST actions.
 func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
@@ -133,7 +142,8 @@ func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http
 	}
 
 	if stream {
-		sw := newGeminiStreamWriter(w, model)
+		sw := newGeminiStreamWriter(r.Context(), w, model)
+		defer sw.closeHeartbeat()
 		inner := r.Clone(r.Context())
 		inner.Body = io.NopCloser(bytes.NewReader(chatBody))
 		inner.ContentLength = int64(len(chatBody))
@@ -207,17 +217,20 @@ type geminiStreamWriter struct {
 
 	status      int
 	headersSent bool
+	hb          *internalproxy.HeartbeatWriter
+	ctx         context.Context
 	lineBuf     bytes.Buffer
 	errBuf      bytes.Buffer
 }
 
-func newGeminiStreamWriter(w http.ResponseWriter, model string) *geminiStreamWriter {
+func newGeminiStreamWriter(ctx context.Context, w http.ResponseWriter, model string) *geminiStreamWriter {
 	flusher, _ := w.(http.Flusher)
 	return &geminiStreamWriter{
 		w:       w,
 		flusher: flusher,
 		model:   model,
 		header:  make(http.Header),
+		ctx:     ctx,
 	}
 }
 
@@ -235,6 +248,15 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		s.w.Header().Set("Connection", "keep-alive")
 		s.w.WriteHeader(http.StatusOK)
 		s.headersSent = true
+		// The heartbeat starts only once 200 is committed. A pre-header tick
+		// would put bytes on the wire ahead of WriteHeader, and net/http would
+		// answer 200 with an empty body while the caller still believed it could
+		// send a JSON error — the shape the Gemini SDK cannot parse.
+		//
+		// shortcut: a 200 that commits and then fails mid-stream cannot become a
+		// JSON error anyway, and the empty frame costs such a client nothing.
+		// Upgrade only if a Gemini keep-alive ever has to carry a payload.
+		s.hb = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, 0, geminiSSEKeepAliveFrame)
 		if s.flusher != nil {
 			s.flusher.Flush()
 		}
@@ -265,6 +287,15 @@ func (s *geminiStreamWriter) Write(b []byte) (int, error) {
 		s.processLine(lineBytes)
 	}
 	return len(b), nil
+}
+
+// closeHeartbeat stops the keep-alive ticker. Called on every exit from the
+// streaming path, including the error returns that never committed headers.
+func (s *geminiStreamWriter) closeHeartbeat() {
+	if s.hb != nil {
+		_ = s.hb.Close()
+		s.hb = nil
+	}
 }
 
 func (s *geminiStreamWriter) processLine(lineBytes []byte) {
