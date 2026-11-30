@@ -92,14 +92,21 @@ func boundClientSessionKey(sessionID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// opencodeSessionRotation returns the spent-session rotation hook when the
-// stable session has already served prior requests. When a session was freshly
-// minted for this attempt (zero prior turns), a 429 FreeUsageLimitError is an
-// egress-IP refusal rather than a spent session, so skipping the second
-// round-trip lets the proxy-pool walk advance immediately.
+// opencodeSessionRotation returns the rotation hook for every router-owned
+// session. It is only invoked on a 429 FreeUsageLimitError, so gating it on
+// "the session has prior turns" suppressed exactly the recovery an omp client
+// needs when it opens a new conversation: the fresh session gets a fast 429
+// and the caller sees it with no replay at all (measured 652 ms, ttft 0, on
+// 2026-11-30). A single rotation costs one extra round-trip and is recovered
+// by a fresh session whenever the verdict was about the old id; when the
+// allowance is really spent on this egress the replay logs that distinction
+// instead of silently giving up.
+//
+// Client-supplied native `ses_` ids and keyed lanes stay client-owned: their
+// stable key is empty, so they get no hook here just as before.
 func opencodeSessionRotation(req *Request, free bool, failed string, install func(session string)) func() {
 	stableKey := opencodeStableSessionKey(req, free)
-	if stableKey == "" || !proxy.StableOpenCodeSessionEstablished(stableKey, failed) {
+	if stableKey == "" {
 		return nil
 	}
 	return rotateOpencodeStableSession(stableKey, failed, install)

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -96,7 +97,7 @@ func TestOpencodeSessionHint_NonNativeClientSessionStableAndRotatable(t *testing
 		t.Fatalf("client session hint changed across turns: %q -> %q", first, second)
 	}
 	if !proxy.StableOpenCodeSessionEstablished(key, first) {
-		t.Fatal("setup: the session must have prior turns before a rotation is allowed")
+		t.Fatal("setup: the session must have prior turns for this lifecycle assertion")
 	}
 	rotated := 0
 	rotate := opencodeSessionRotation(req, true, first, func(session string) {
@@ -114,5 +115,54 @@ func TestOpencodeSessionHint_NonNativeClientSessionStableAndRotatable(t *testing
 	}
 	if fresh := proxy.StableOpenCodeSessionID(key); fresh == first {
 		t.Error("rotation must replace the spent session in the cache")
+	}
+}
+
+// A router-minted session on its very first use (uses == 1) must still carry a
+// rotation hook. Before the 2026-11-30 fix, a 429 FreeUsageLimitError on a
+// freshly opened omp conversation was reported with no replay at all: the
+// hook was gated on StableOpenCodeSessionEstablished, which only flips on the
+// second use. This test fails on that gate and passes with the hook present.
+func TestOpencodeSessionRotation_FreshSessionIsRotatable(t *testing.T) {
+	req := &Request{ConnectionID: "conn-fresh-rotation"}
+	first := opencodeSessionHint(req, true)
+	key := opencodeStableSessionKey(req, true)
+	if proxy.StableOpenCodeSessionEstablished(key, first) {
+		t.Fatal("setup: this session must be fresh (single use)")
+	}
+	rotated := 0
+	rotate := opencodeSessionRotation(req, true, first, func(session string) {
+		rotated++
+		if session == first {
+			t.Errorf("fresh-session rotation installed the same spent session %q", session)
+		}
+	})
+	if rotate == nil {
+		t.Fatal("a fresh router-owned session must still have a rotation hook")
+	}
+	rotate()
+	if rotated != 1 {
+		t.Fatalf("expected one fresh-session rotation, got %d", rotated)
+	}
+}
+
+// The replay is bounded to one extra round-trip. When a brand-new session is
+// refused twice (first verdict plus the fresh-session replay), the second
+// verdict is surfaced rather than replayed again — otherwise a spent egress
+// would keep the gateway busy forever. This test fails if a third attempt is
+// made and passes with the single rotation.
+func TestForwardOpenCodeRotating_FreshSessionStopsAfterOneReplay(t *testing.T) {
+	attempts := 0
+	rotations := 0
+	_, err := forwardOpenCodeRotating(context.Background(),
+		func() (*http.Response, error) { attempts++; return nil, usageLimitErr() },
+		func() (*http.Response, error) { return nil, context.Canceled },
+		func() { rotations++ }, nil)
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected the second quota verdict to surface, got %v", err)
+	}
+	if attempts != 2 || rotations != 1 {
+		t.Errorf("expected exactly one replay and one rotation, got attempts=%d rotations=%d", attempts, rotations)
 	}
 }
