@@ -1,10 +1,12 @@
 package config
+
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
 // TestLoadJWTSecret_WritesOwnerOnlyNoTemp pins the persistence contract of the
 // generated JWT secret: the file is created 0600 through a temp file that never
 // survives, so a crash mid-write cannot leave a truncated secret behind.

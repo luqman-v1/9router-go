@@ -1,10 +1,12 @@
 package auth
+
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
 // TestCLIToken_SecretFilesAreOwnerOnlyNoTemp pins how the machine-id and
 // cli-secret files are persisted: both 0600, both replaced through a temp file
 // that never survives, because a half-written secret would change every CLI

@@ -1,10 +1,14 @@
 //go:build !windows
+
 package atomicfile
+
 import (
+	"9router/proxy/internal/log"
 	"errors"
 	"os"
 	"syscall"
 )
+
 // syncDir flushes the directory entry the rename just changed, so a power loss
 // after a successful write cannot lose the name.
 //

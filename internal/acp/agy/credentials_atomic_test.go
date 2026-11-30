@@ -1,4 +1,5 @@
 package agy
+
 import (
 	"encoding/json"
 	"os"
@@ -7,6 +8,7 @@ import (
 	"testing"
 	"time"
 )
+
 // TestWriteCredentials_AtomicReplace pins the persistence contract of agy's
 // file-backed OAuth credential: the token file and the ACP auth state are
 // replaced through a temp file, keep the mode they already had, stay 0600 when

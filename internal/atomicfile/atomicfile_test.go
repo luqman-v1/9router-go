@@ -1,4 +1,5 @@
 package atomicfile
+
 import (
 	"errors"
 	"os"
@@ -7,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 )
+
 // noTempLeft asserts the directory holds no leftover temp file. A temp left
 // behind holds the new credential, so it is a leak as well as litter.
 func noTempLeft(t *testing.T, dir string) {
@@ -21,6 +23,7 @@ func noTempLeft(t *testing.T, dir string) {
 		}
 	}
 }
+
 // A brand-new file gets the mode the caller asked for, and the caller's own
 // choice is what the chmod on the handle has to survive umask to deliver.
 func TestWriteFile_NewFileGetsRequestedMode(t *testing.T) {
@@ -40,6 +43,7 @@ func TestWriteFile_NewFileGetsRequestedMode(t *testing.T) {
 	}
 	noTempLeft(t, dir)
 }
+
 // A zero perm falls back to owner-only: a caller that does not say what it wants
 // gets the safe default, never a world-readable credential.
 func TestWriteFile_ZeroPermIsOwnerOnly(t *testing.T) {
@@ -83,6 +87,7 @@ func TestWriteFile_PreservesExistingMode(t *testing.T) {
 	}
 	noTempLeft(t, dir)
 }
+
 // A rename that cannot happen must leave the original byte-for-byte intact and
 // the temp cleaned up. There is deliberately no fallback to writing the target
 // in place: that fallback is the torn file this package exists to avoid.
@@ -120,6 +125,7 @@ func TestWriteFile_RenameFailureKeepsOriginal(t *testing.T) {
 		}
 	}
 }
+
 // The replace is a rename, not an in-place rewrite: a reader that already has
 // the file open sees either the old bytes or the new ones, never a mix.
 func TestWriteFile_ReplacesContentWhole(t *testing.T) {
@@ -140,6 +146,7 @@ func TestWriteFile_ReplacesContentWhole(t *testing.T) {
 	}
 	noTempLeft(t, dir)
 }
+
 // A missing parent is created 0700, because what lands there is a credential.
 func TestWriteFile_CreatesParentOwnerOnly(t *testing.T) {
 	root := t.TempDir()
@@ -156,6 +163,7 @@ func TestWriteFile_CreatesParentOwnerOnly(t *testing.T) {
 	}
 	noTempLeft(t, filepath.Dir(path))
 }
+
 // An empty path is refused rather than turned into a write in the working
 // directory.
 func TestWriteFile_RejectsEmptyPath(t *testing.T) {

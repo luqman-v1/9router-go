@@ -1,10 +1,12 @@
 package daemon
+
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
 // TestTrimIfOversized_ReplacesLogWhole pins the persistence contract of the
 // trimmed log: the kept tail lands through a temp file in the run directory, the
 // file keeps the mode it had, and no temp survives.

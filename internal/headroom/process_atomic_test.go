@@ -1,10 +1,12 @@
 package headroom
+
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
 // TestWritePid_AtomicReplace pins the persistence contract of the headroom PID
 // file: it is replaced through a temp file, keeps an existing mode, and leaves
 // no temp behind. A truncated PID file would make a later stop target nothing.

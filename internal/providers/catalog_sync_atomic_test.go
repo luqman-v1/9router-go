@@ -1,4 +1,5 @@
 package providers
+
 import (
 	"context"
 	json "encoding/json/v2"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 )
+
 // TestSyncModelCatalog_WritesWholeFile pins the persistence contract of the
 // synced catalog: the file is replaced through a temp file in its own
 // directory, so an interrupted sync cannot leave a truncated catalog behind,

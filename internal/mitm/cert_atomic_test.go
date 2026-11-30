@@ -1,10 +1,12 @@
 package mitm
+
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
 // TestSaveRootCA_AtomicReplace pins the persistence contract of the generated
 // root CA: cert and key are replaced through temp files, the key stays 0600, an
 // existing mode survives, and no temp is left behind. A truncated key file would

@@ -1,4 +1,5 @@
 package media
+
 import (
 	"net/http"
 	"net/http/httptest"
@@ -7,6 +8,7 @@ import (
 	"strings"
 	"testing"
 )
+
 // TestPiSettingsPost_KeepsFileModeAndLeavesNoTemp pins the two properties the
 // write path owes pi's models.json: an operator's mode survives the rewrite,
 // and the temp file the replace goes through never stays behind.
@@ -39,6 +41,7 @@ func TestPiSettingsPost_KeepsFileModeAndLeavesNoTemp(t *testing.T) {
 		}
 	}
 }
+
 // TestWriteHermesConfig_KeepsFileMode covers config.yaml and .env: the env file
 // holds OPENAI_API_KEY and must stay 0600, while a config the operator made
 // group-readable keeps its mode.
