@@ -24,6 +24,7 @@ messages and responses lanes:
 | `allow_fallbacks` | Default `true`. Set `false` to turn `order` into a hard allowlist — no provider outside it may serve the request. |
 | `max_price` | A hard price ceiling, in USD per million tokens, per axis. A candidate over the cap is dropped, exactly as `ignore` drops one. Optional; both axes are optional inside it. |
 | `require_parameters` | Drop candidates that cannot serve every parameter the request carries. Default `false`. |
+| `sort` | Rank the members `order` left unpinned by one measured metric: `price`, `latency` or `throughput`. A ranking, never a filter. Default none. |
 
 ## Semantics
 
@@ -154,14 +155,44 @@ registry alias (`oa` with an OpenAI node behind it) is matched literally:
 the node is not the registry provider, and a steer naming `openai` does not
 exclude it.
 
+## `sort` — rank what `order` left unpinned
+
+```json
+{
+  "model": "my-combo",
+  "messages": [{"role": "user", "content": "hello"}],
+  "provider": { "sort": "price" }
+}
+```
+
+`order` pins a provider sequence the client must know in advance. `sort`
+instead ranks the combo's members by one measurement the gateway already
+takes, so a latency-sensitive interactive request and a price-sensitive
+batch request can each ask for what they need without the operator
+touching the combo's strategy.
+
+| Metric | Ranked by | Source |
+|---|---|---|
+| `price` | blended list rate (mean of the prompt and completion per-1M rates), cheapest first | the in-memory pricing table — no database read |
+| `latency` | mean `latency.total` over the retained request-details ring, lowest first | `GetModelLatency`, the fold the node-health table uses |
+| `throughput` | measured tokens per second over a trailing 24h window, highest first | `GetModelTPSSince`, buffered-flush damped |
+
+- **Ranking only.** `sort` never removes a candidate: a member with no measurement for the metric ranks after every measured one, still eligible, never dropped. Filtering is what `max_price`, `ignore` and `only` are for.
+- **`order` still wins.** A member `order` pinned first keeps its first place even when the metric would rank it last; `sort` ranks only the unpinned tail, stably. Two equal-rank entries keep the order the operator's strategy gave them, so the client's ranking never shuffles a combo beyond the ranking.
+- **An unknown value is inert.** A misspelled metric reads exactly like an absent one — the request keeps its historical path, never a 400.
+- **Latency and throughput are TTL-cached.** One fold of the ring per minute per process, shared by every steered request; a price-ranked request reads no database at all. A cold router (or a failed fold) sorts nothing: the request degrades to the strategy's order.
+- **It applies on a combo**, through the same `reorder` hook `order` already uses — so it inherits the same coverage: combo members after the operator's strategy, re-applied after the capability float, and the single-model path, where there is nothing to rank.
+- **It is part of both cache keys.** A `sort: "price"` request and a `sort: "latency"` request never share a cached answer: they can be served by different providers.
+- The object is stripped from the body before forwarding, exactly as every other steer.
+
 ## Not in v1
 
-`sort` (price / throughput / latency), `zdr`, `quantizations` and
-`data_collection` are deliberately out: the combo strategies and the
-breaker/health stacks already own load selection here, and those fields
-would duplicate them without adding a decision the operator cannot already
-configure. The parse is fail-open — an object carrying only those fields
-changes nothing today — so adding them later is additive.
+`zdr`, `quantizations` and `data_collection` are deliberately out: they
+describe provider-side policies the gateway holds no metadata for, and
+porting them would mean inventing a per-provider policy table this repo
+does not have. `sort` was reserved here and is now implemented — it
+ranks on measurements the gateway already takes. The parse is still
+fail-open for unknown fields, so adding fields later stays additive.
 
 ## Provenance
 

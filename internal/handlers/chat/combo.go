@@ -1177,7 +1177,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		// relative order behind it.
 		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
 			prefixToNode, _ := h.nodePrefixToIDMap()
-			models = prefs.reorder(models, prefixToNode)
+			models = prefs.reorder(models, prefixToNode, h.providerSortMetrics(prefs.Sort))
 		}
 	}
 
@@ -1796,7 +1796,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 		// relative order behind it.
 		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
 			prefixToNode, _ := h.nodePrefixToIDMap()
-			models = prefs.reorder(models, prefixToNode)
+			models = prefs.reorder(models, prefixToNode, h.providerSortMetrics(prefs.Sort))
 		}
 	}
 
