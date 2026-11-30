@@ -1,5 +1,68 @@
 # Changelog
 
+## [v1.9.18-exp.4] - 2026-11-30
+
+### fix(gemini): emit empty SSE frames for the /v1beta keep-alive
+- A Gemini native client (`google.golang.org/genai`) aborted a
+  `/v1beta/models/{model}:streamGenerateContent` stream with `invalid stream chunk`
+  whenever the gateway kept an idle connection alive: `iterateResponseStream` skips an
+  empty SSE frame (`"\n\n"`) but rejects a comment line (`": keep-alive"`), and the
+  shared heartbeat writer could only emit the comment form. The native lane had no
+  heartbeat at all, so any pause longer than 15s (long thinking, a slow upstream, a
+  queued account) killed the turn.
+- `internal/proxy/sse.go` gains `NewHeartbeatWriterWithFrame(ctx, w, interval, frame)`;
+  a nil/empty frame falls back to `": keep-alive\n\n"`, and `NewHeartbeatWriter`
+  delegates with `nil`, so all OpenAI/Claude lanes are byte-for-byte unchanged. The
+  tick body is one critical section (write + flush), so a keep-alive can no longer
+  split a data frame.
+- `internal/handlers/chat/gemini_v1beta.go` starts the empty-frame heartbeat inside
+  `geminiStreamWriter.WriteHeader(http.StatusOK)` — after the 200 is committed — and
+  closes it on every exit from the streaming branch, so the error paths still answer
+  plain JSON with no keep-alive byte.
+- Prior art: `router-for-me/CLIProxyAPI` `173baf1de47ec74e9ce2f60b1fa946ce95fb734c`
+  (`sdk/api/handlers/gemini/gemini_handlers.go`). **Not `decolua/9router` parity** — no
+  merged upstream commit carries this behaviour.
+- Verified red-then-green on `bca8ea257`: `TestHeartbeatWriterWithFrame_*` does not
+  compile there, and `TestGeminiStreamGenerateContent_KeepAliveIsEmptyFrame` times out
+  with only the data frame on the wire; both pass with the fix.
+  `go test -count=1 -race ./internal/proxy/...` and
+  `go test -count=1 ./internal/handlers/chat/ -run 'TestGemini'` are green.
+
+### Align the OpenCode free-lane env marker with the CLI persona
+
+- `internal/translator/opencode_env_marker.go` emitted a two-line `<env>` block
+  with `/tmp/ocprobe` for the working directory and workspace root. That path
+  came from a probe artifact; the v2 harness persona used by the same free lane
+  is `/workspace` with `/tmp/opencode`. The two body-side fingerprints
+  disagreed, and the old unit test asserted the probe path, so CI stayed green.
+- The marker now matches the merged upstream block
+  (`decolua/9router ce060c79`) with this gateway's persona: the heading,
+  `Is directory a git repo`, `Platform`, and `Prefer /tmp/opencode` lines are
+  present alongside the two paths. An existing `<env>` block is left untouched,
+  as upstream does for genuine CLI prompts.
+- The test now pins the upstream contract (full marker, `/workspace`,
+  `/tmp/opencode`, and no `/tmp/ocprobe`) rather than echoing the constant.
+- Verified with `go test ./internal/translator/... ./internal/proxy/executor/...`
+  and a live request on an isolated port. This is a fingerprint-consistency
+  fix; a live 429 with a fresh session is an egress quota verdict and is not
+  claimed to be fixed here.
+
+### Fixed
+
+- Claude passthrough no longer downgrades `thinking.type: "adaptive"` (and no longer strips `output_config.effort`) for Haiku 5+ model ids such as `claude-haiku-5-5`, which accept only the adaptive shape and answered `400 thinking.type.enabled is not supported for this model`. The major version is now read from the request `model` (both `haiku-4-5` and `claude-3-5-haiku-20241022` id shapes); Haiku below 5 and an unversioned `haiku` keep the `enabled/10000` downgrade, other `output_config` keys survive the `effort` strip, and non-Haiku models are untouched. Parity with merged upstream `decolua/9router@0ad0a722b87ce6adcd0d2dbbcb696bdd2f129cd5` (#5183); verified red-then-green with table-driven tests in `internal/translator/claude_haiku_adaptive_test.go`, `gofmt -l`, `go vet ./internal/translator/...` and `go test -count=1 ./internal/translator/...`.
+
+### Fixed
+
+- **NVIDIA `z-ai/glm-5.2` context window (200k → 1M).** The exact `"nvidia"` row in `internal/providers/capabilities.go` still declared `ContextWindow: 200000`, and an exact provider row outranks the `*glm-5.2*` pattern (`1000000`) in the capability resolution order. `GetCapabilitiesDetailForModel("nvidia", "z-ai/glm-5.2")` therefore reported 200000/128000 while the `tokenrouter` and `freebuff` lanes serving the same model id resolved 1M from the pattern — one model, three lanes, two different windows. The row now reads `ContextWindow: 1000000`; `MaxOutput: 128000`, `Reasoning: true` and `ThinkingFormat: "openai"` are unchanged, and `thinking_levels.json` is untouched because thinking resolution stays on the upstream-synced path.
+
+  Parity source: upstream `decolua/9router#4544`, merged as `0f7f6e72a9a63678e2d7801be0cd907fc67df739` (on `master`) — a `decolua/9router` parity port, not a Pro or OmniRoute feature.
+
+  Verified red-then-green: the new `TestCatalogSweepNoFloorWhereSourceExists` rows for `nvidia`/`tokenrouter`/`freebuff` × `z-ai/glm-5.2` failed with `contextWindow = 200000, want 1000000 (maxOutput=128000)` before the change and pass after it; `gofmt -l internal/providers/` is empty, `go vet ./internal/providers/...` is clean, and `go test -count=1 ./internal/providers/...` reports `ok 9router/proxy/internal/providers` (AGENTS.md §3.E sweep).
+
+### Fixed
+
+- Bulk-add keeps opaque Muse `LLM|id|secret` API keys whole instead of splitting on the first `|`, which truncated the secret and named the connection `LLM` (`decolua/9router@a199d777d6e304f560777aecb10c74d0e058e17e` parity). Non-Cloudflare lines matching `/^LLM\|/i` are kept whole as the apiKey and auto-named `LLM 1`, `LLM 2`, ...; Cloudflare `name|apiKey|accountId` and all `name|apiKey` parsing are unchanged.
+
 ## [v1.9.18-exp.3] - 2026-11-30
 
 ### Fixes
