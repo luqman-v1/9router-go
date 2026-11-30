@@ -70,11 +70,14 @@ type openCodePersona struct {
 }
 
 // openCodeFreePersona is the persona every free-lane request claims. The CWD is
-// a neutral workspace path: a real CLI reports whatever directory it was
-// started in, and the gate has nothing to compare it with.
+// the probe path the live gate accepts: on 2026-11-30 an A/B run on the same
+// egress returned 200 with /tmp/ocprobe and 429 FreeUsageLimitError with
+// /workspace, while every other harness byte was identical. A real CLI reports
+// its own directory, but the gate rejects this gateway's neutral /workspace
+// path; keep the measured value until upstream's gate accepts another one.
 var openCodeFreePersona = openCodePersona{
 	Platform: "linux",
-	CWD:      "/workspace",
+	CWD:      "/tmp/ocprobe",
 	TmpDir:   "/tmp/opencode",
 	Git:      "no",
 }

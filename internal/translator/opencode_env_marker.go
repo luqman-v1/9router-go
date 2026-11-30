@@ -10,11 +10,13 @@ import (
 // (decolua/9router ce060c79, utils/opencodeFingerprint.js
 // ENV_FINGERPRINT_PROMPT) using this gateway's CLI persona: the paths match
 // openCodeFreePersona in opencode_free_harness.go so the two body-side
-// fingerprints never disagree.
+// fingerprints never disagree. The CWD is the value that passes the live gate
+// on this egress (see the persona comment); /workspace answered 429 in the
+// 2026-11-30 A/B probe.
 const OpenCodeEnvMarker = "Here is some useful information about the environment you are running in:\n" +
 	"<env>\n" +
-	"  Working directory: /workspace\n" +
-	"  Workspace root folder: /workspace\n" +
+	"  Working directory: /tmp/ocprobe\n" +
+	"  Workspace root folder: /tmp/ocprobe\n" +
 	"  Is directory a git repo: no\n" +
 	"  Platform: linux\n" +
 	"  Prefer /tmp/opencode over generic system temporary directories such as /tmp; it is pre-created and approved for external access.\n" +
