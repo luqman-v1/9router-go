@@ -1,12 +1,12 @@
 -- CBI form for the 9router-go UCI settings.
 --
--- Same tree as the controller: Lua CBI, native on 18.06/19.07. Fields map
--- one-to-one onto /etc/config/9router-go, which the procd init script reads.
+-- Same tree as the controller: Lua CBI through luci-compat on 21.02+. Fields
+-- map one-to-one onto /etc/config/9router-go, which the procd init script
+-- reads.
 --
 -- The status panel is a SimpleSection whose template is the htm file beside
--- this one. That is the 18.06-compatible way to put non-form content on the same
--- page: CBI renders it, the form's Apply still saves, and no second menu entry
--- is needed.
+-- this one: CBI renders it, the form's Apply still saves, and no second menu
+-- entry is needed.
 
 local m, s, o
 
@@ -30,10 +30,63 @@ o.datatype = "port"
 o.placeholder = "20130"
 o.rmempty = false
 
-o = s:option(Value, "host", translate("Listen address"),
-	translate("Leave empty to listen on every interface. 127.0.0.1 keeps the dashboard off the LAN."))
-o.datatype = "host"
-o.placeholder = translate("all interfaces")
+-- Listen interface: every interface in /etc/config/network, plus "all". The
+-- value is a name, not an address, so a DHCP lease that changes keeps working:
+-- the init script resolves the name when the service starts.
+o = s:option(ListValue, "interface", translate("Listen interface"),
+	translate("Interface the gateway listens on. The address is resolved when the service starts, so a DHCP lease that changes needs no edit here."))
+o.default = "all"
+o.rmempty = false
+o:value("all", translate("All interfaces"))
+local net = require "luci.model.network".init()
+local _, iface
+for _, iface in ipairs(net:get_networks() or {}) do
+	local name = iface:name()
+	if name and name ~= "" then
+		o:value(name, name)
+	end
+end
+-- Listen address: the addresses the chosen interface actually carries, read at
+-- render time, plus "all" and loopback. A free-form entry stays available
+-- because the list cannot know an address that is not configured yet.
+o = s:option(ListValue, "host", translate("Listen address"),
+	translate("Address to bind. 127.0.0.1 keeps the dashboard off the LAN and reachable only through a tunnel."))
+o.default = "all"
+o.rmempty = false
+o:value("all", translate("All addresses"))
+o:value("127.0.0.1", translate("Loopback only (127.0.0.1)"))
+local seen = { all = true, ["127.0.0.1"] = true }
+local function add_address(addr, label)
+	if addr and addr ~= "" and not seen[addr] then
+		seen[addr] = true
+		o:value(addr, label and (addr .. " (" .. label .. ")") or addr)
+	end
+end
+for _, iface in ipairs(net:get_networks() or {}) do
+	local name = iface:name()
+	for _, addr in ipairs(iface:ipaddrs() or {}) do
+		local a = addr:host()
+		if a and a:match("^%d+%.%d+%.%d+%.%d+$") then
+			add_address(a, name)
+		end
+	end
+end
+-- Addresses on interfaces LuCI does not model (a bridge member, a tunnel) are
+-- still bindable, so they are read from the kernel as a fallback.
+local f = io.popen("ip -4 -o addr show 2>/dev/null")
+if f then
+	for line in f:lines() do
+		local dev, addr = line:match("^%d+:%s+(%S+)%s+inet%s+([%d%.]+)")
+		if dev and addr then
+			add_address(addr, dev)
+		end
+	end
+	f:close()
+end
+local current = m:get("main", "host")
+if current and current ~= "" and not seen[current] then
+	o:value(current, current .. " (" .. translate("current") .. ")")
+end
 
 o = s:option(Value, "data_dir", translate("Data directory"),
 	translate("Writable storage for the database, downloaded cloudflared and the runtime binary."))
