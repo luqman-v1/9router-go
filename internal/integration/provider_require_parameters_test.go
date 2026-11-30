@@ -146,6 +146,58 @@ func TestRequireParametersAbsentLeavesTheRequestAlone(t *testing.T) {
 	}
 }
 
+// anthropicToolsBody is a Claude-Code-shaped /v1/messages request: the tool
+// array carries the native Anthropic shape — a name and an input_schema,
+// with neither a "type":"function" wrapper nor an OpenAI function member.
+// The capability detector once skipped that shape entirely, so a steer sent
+// on this surface filtered nothing.
+func anthropicToolsBody(model string, prefs map[string]any) map[string]any {
+	body := claudeMessagesBody(model, false)
+	body["tools"] = []map[string]any{{
+		"name":         "lookup",
+		"description":  "Look up a doc",
+		"input_schema": map[string]any{"type": "object", "properties": map[string]any{"q": map[string]any{"type": "string"}}},
+	}}
+	body["provider"] = prefs
+	return body
+}
+
+// TestRequireParametersCoversNativeAnthropicTools pins the routed half of the
+// detector fix: a /v1/messages client (Claude Code) sends tools in the native
+// shape, and the steer must still remove a member that declares none. Before
+// the detector learned that shape, this request passed every candidate and
+// the advertised guarantee did not hold on the Anthropic surface.
+func TestRequireParametersCoversNativeAnthropicTools(t *testing.T) {
+	env := newEnv(t)
+
+	unsupporting := env.NewUpstream(t, chatCompletionResponder())
+	env.AddConnection(t, "conn-groq", "groq", "Groq Account", unsupporting, "sk-groq")
+
+	res := env.Post(t, "/v1/messages", anthropicToolsBody("groq/big-pickle", toolsPrefs()))
+	if res.Status != http.StatusBadRequest {
+		t.Fatalf("POST /v1/messages = %d, want 400 (body: %s)", res.Status, truncate(res.Body))
+	}
+	if msg := res.ErrorMessage(t); msg == "" {
+		t.Error("error message is empty, want the missing-parameter reason")
+	} else if !containsAll(msg, "tools") {
+		t.Errorf("error message %q does not name the parameter the model lacks", msg)
+	}
+	if got := unsupporting.Count(); got != 0 {
+		t.Errorf("unsupporting upstream received %d requests, want 0 — the steer did not filter on the Anthropic surface", got)
+	}
+
+	// Control: the same lane with a model that declares tools is served.
+	supporting := env.NewUpstream(t, chatCompletionResponder())
+	env.AddConnection(t, "conn-deepseek", "deepseek", "DeepSeek Account", supporting, "sk-deepseek")
+	res = env.Post(t, "/v1/messages", anthropicToolsBody("deepseek/deepseek-chat", toolsPrefs()))
+	if res.Status != http.StatusOK {
+		t.Fatalf("POST /v1/messages = %d, want 200 (body: %s)", res.Status, truncate(res.Body))
+	}
+	if got := supporting.Count(); got != 1 {
+		t.Errorf("supporting upstream received %d requests, want 1", got)
+	}
+}
+
 // containsAll reports whether s carries every substring.
 func containsAll(s string, subs ...string) bool {
 	for _, sub := range subs {

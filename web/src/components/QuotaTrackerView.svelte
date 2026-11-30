@@ -1426,7 +1426,7 @@
                   {#if getConnectionSecondaryLabel(conn)}
                     <p class="truncate text-[11px] text-text-muted/80">{formatEmailLabel(getConnectionSecondaryLabel(conn), $emailPrivacy)}</p>
                   {/if}
-                  {#if conn.provider === 'codex' || conn.provider === 'claude'}
+                  {#if conn.provider === 'codex' || conn.provider === 'claude' || conn.provider === 'antigravity' || conn.provider === 'agy-acp'}
                     {@const badge = planBadgeOf(conn.id)}
                     {@const tierLabel = planLabel(badge?.plan)}
                     {@const expiry = formatPlanExpiry(badge?.expiresAt)}

@@ -429,9 +429,15 @@ func (h *ChatHandler) handleAccountFallback(
 				errMsg = fmt.Sprintf("%d upstream error", ue.StatusCode)
 			}
 			lockKey := canonicalLockModel(provider, model)
-			_ = h.Repo.LockConnectionModel(ctx, connObj.ID, lockKey, cooldownSec, classification.NewBackoffLevel)
-			if lockKey != model {
-				_ = h.Repo.LockConnectionModel(ctx, connObj.ID, model, cooldownSec, classification.NewBackoffLevel)
+			// ignoreRateLimit skips the per-model locks too (see
+			// comboLockRetryable): on a custom endpoint a model-scoped 429 is
+			// the same upstream window, and the lock would block the next
+			// request the toggle promised to keep serving.
+			if !ctxConnIgnoresRateLimit(connData) {
+				_ = h.Repo.LockConnectionModel(ctx, connObj.ID, lockKey, cooldownSec, classification.NewBackoffLevel)
+				if lockKey != model {
+					_ = h.Repo.LockConnectionModel(ctx, connObj.ID, model, cooldownSec, classification.NewBackoffLevel)
+				}
 			}
 			// Account-scoped cooldown alongside the per-model locks, so the
 			// selector can skip this account before spending a request
@@ -443,6 +449,17 @@ func (h *ChatHandler) handleAccountFallback(
 				if recErr := h.Repo.RecordConnectionScopedError(ctx, connObj.ID, model, "chat", ue.StatusCode, errorText, classification.NewBackoffLevel); recErr != nil {
 					log.Warn("fallback", "record connection error failed", "conn", connObj.ID, "error", recErr)
 				}
+			} else if ctxConnIgnoresRateLimit(connData) {
+				// The operator flagged this connection to keep serving while it
+				// is rate limited, so the park is not written: the error is
+				// recorded for the dashboard, the account stays in rotation, and
+				// the next request tries it again. The per-model locks above
+				// still stand.
+				if recErr := h.Repo.RecordConnectionScopedError(ctx, connObj.ID, model, "chat", ue.StatusCode, errorText, classification.NewBackoffLevel); recErr != nil {
+					log.Warn("fallback", "record connection error failed", "conn", connObj.ID, "error", recErr)
+				}
+				log.Info("fallback", "ignoring rate-limit park on flagged connection",
+					"conn", connObj.ID, "provider", provider, "model", model, "status", ue.StatusCode)
 			} else {
 				// Account-level bans (permanent/severe account failures) use the
 				// escalating lockout ladder keyed on the connection's consecutive
@@ -720,6 +737,34 @@ func (s *streamNoteWriter) Write(p []byte) (int, error) {
 		s.note(time.Now())
 	}
 	return n, err
+}
+
+// resolveExecutor returns the executor that owns a provider, falling back to
+// the Responses lane forwarder for a custom openai-compatible node.
+//
+// executorFor is an exact lookup, and a custom node's id is dynamic
+// ("openai-compatible-responses-<suffix>"), so no registered executor can
+// claim it. A node whose stored apiType is "responses" therefore reached the
+// generic chat forwarder, which posts messages[] and nested tools to an
+// endpoint that accepts only input[] and flat tools ("function tool name is
+// required"). The fallback is consulted only when no executor matched, so
+// codex, grok-cli, muse, opencode* and custom-JSON nodes keep their own.
+func resolveExecutor(
+	provider, wireModel string,
+	cfg *providers.ProviderConfig,
+	claudeNative, upstreamClaude bool,
+	connData *ConnectionData,
+) executor.Executor {
+	if exec := executorFor(provider, connData); exec != nil {
+		return exec
+	}
+	if claudeNative || upstreamClaude {
+		return nil
+	}
+	if executor.UpstreamSpeaksResponses(provider, wireModel, cfg) {
+		return executor.ForwardCompatibleResponses
+	}
+	return nil
 }
 
 func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
@@ -1112,6 +1157,17 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		// after every rewrite above so none of them can drop it.
 		pipedBody = h.applyCustomExtraBody(pipedBody, provider, wireModel)
 	}
+	// Hydrogen thinks by default and a small client max_tokens is consumed
+	// before any output — the OpenAI-compat endpoint answers empty with
+	// finish_reason=length. Floor it to the native lane's output floor (see
+	// EnsureOpenAIHydrogenOutputFloor). Gated on the wire the upstream speaks,
+	// not the client endpoint: a /v1/messages body was already converted to
+	// Chat above (claudeBodyForNonClaudeUpstream) and hits the same endpoint.
+	if providerCfg.IsGeminiOpenAICompat() {
+		if floored := translator.EnsureOpenAIHydrogenOutputFloor(pipedBody); floored != nil {
+			pipedBody = floored
+		}
+	}
 
 	// Strict pattern validation: strip regex lookarounds and malformed patterns
 	// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
@@ -1254,7 +1310,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		clientKey := requestKeyFromContext(ctx)
 		ctx = middleware.WithTokenSettler(ctx, func(actual int) {
 			if keyReserved && clientKey != nil {
-				if limit := h.RateLimiter.EffectiveTPM(h.rateLimitDefaults(), clientKey); limit > 0 {
+				if limit := h.RateLimiter.EffectiveTPM(ctx, h.rateLimitDefaults(), clientKey); limit > 0 {
 					h.RateLimiter.SettleTokenUsage(clientKey.ID, limit, reserved, actual)
 				}
 			}
@@ -1298,7 +1354,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// can see how much of the window this turn used.
 	injectContextHeaders(w, resolveContextBudget(ctx, provider, model, pipedBody))
 
-	if exec := executorFor(provider, connData); exec != nil {
+	if exec := resolveExecutor(provider, wireModel, providerCfg, claudeNative, upstreamClaude, connData); exec != nil {
 		execReq := &executor.Request{
 			Ctx:          ctx,
 			Client:       httpClient,
@@ -1375,7 +1431,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		if rErr == nil && refreshedKey != "" && refreshedKey != apiKey {
 			log.Info("fallback", "reactive 401 token refresh success, retrying request", "conn", connectionID)
 			apiKey = NormalizeProviderToken(provider, refreshedKey)
-			if exec := executorFor(provider, connData); exec != nil {
+			if exec := resolveExecutor(provider, wireModel, providerCfg, claudeNative, upstreamClaude, connData); exec != nil {
 				retryReq := &executor.Request{
 					Ctx:           ctx,
 					Client:        httpClient,

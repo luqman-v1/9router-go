@@ -51,8 +51,62 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The scope step below diffs this branch against its base, so the
+          # history has to be present; the default shallow clone is one commit.
+          fetch-depth: 0
+      # This job costs ~25 runner minutes and only means something for a change
+      # that touches OpenWrt. It therefore always starts - its name is a
+      # required status check, and a workflow filtered out with `on: paths:`
+      # would never report, leaving every unrelated PR stuck on "Expected" -
+      # then decides in seconds whether the diff is relevant and skips the rest
+      # when it is not. A skipped job reports success, so the check stays green.
+      - name: Decide whether this change touches OpenWrt
+        id: scope
+        run: |
+          set -euo pipefail
+          run=true
+          case "${{ github.event_name }}" in
+            workflow_dispatch)
+              ;;                     # asked for explicitly: always run
+            pull_request)
+              base="origin/${{ github.base_ref }}"
+              git fetch --no-tags --depth=1 origin \
+                "+refs/heads/${{ github.base_ref }}:refs/remotes/$base"
+              range="$base...HEAD"
+              ;;
+            *)
+              before="${{ github.event.before }}"
+              if [ -n "$before" ] && git cat-file -e "${before}^{commit}" 2>/dev/null; then
+                range="$before...${{ github.sha }}"
+              else
+                range=""             # force-push or new branch: cannot tell
+              fi
+              ;;
+          esac
+          if [ -n "$range" ]; then
+            # Fail open: an unreadable diff leaves run=true, because silently
+            # skipping a real OpenWrt regression is worse than one wasted run.
+            # The status has to be checked explicitly: `git diff ... || true`
+            # leaves $changed empty on failure, the negative grep below then
+            # matches nothing and would set run=false — the opposite of the
+            # contract, and invisible because the skipped job reports success.
+            if ! changed="$(git diff --name-only "$range")"; then
+              run=true
+            elif ! printf '%s\n' "$changed" | grep -Eq \
+                 '^(openwrt/|docs/OPENWRT\.md$|scripts/openwrt-|tools/ipkbuild/|VERSION$|Makefile$|\.github/workflows/openwrt-vm-test\.yml$)'; then
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ "$run" = true ]; then
+            echo "OpenWrt-related files changed: running the VM test."
+          else
+            echo "No OpenWrt-related file changed: skipping the VM test."
+          fi
 
       - name: Install QEMU
+        if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -64,23 +118,27 @@ jobs:
           if [ -e /dev/kvm ]; then echo "KVM available"; else echo "no KVM, TCG fallback"; fi
 
       - name: Set up Bun
+        if: steps.scope.outputs.run == 'true'
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
 
       - name: Build Web SPA
+        if: steps.scope.outputs.run == 'true'
         run: |
           cd web
           bun install --frozen-lockfile
           bun run build
 
       - name: Set up Go
+        if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@v5
         with:
           go-version: "1.27"
           cache: true
 
       - name: Warm the module cache (retried)
+        if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
@@ -100,6 +158,7 @@ jobs:
       # targets the requested architecture names need, so this is one
       # cross-build instead of four; the release job still builds all eight.
       - name: Build the x86_64 packages
+        if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
           make ipk IPK_ARCHES='x86_64=dist/ipk-bin/linux-amd64'
@@ -107,6 +166,7 @@ jobs:
           test "$(find dist/ipk/x86_64 -maxdepth 1 -name '*.ipk' | wc -l)" -ge 2
 
       - name: Shell-logic harness (no VM)
+        if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
           python3 scripts/openwrt-shell-harness.py --src openwrt
@@ -115,12 +175,14 @@ jobs:
       # them keyed on their pinned digests turns a multi-minute download into a
       # cache hit on every PR after the first.
       - name: Cache the OpenWrt images
+        if: steps.scope.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: openwrt-*-x86-64-*.img
           key: openwrt-images-18.06.9-483a38be-23.05.5-f5c77659
 
       - name: Download the official OpenWrt images
+        if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
           # release|image|sha256, oldest first. The sha256 is copied from that
@@ -161,6 +223,7 @@ jobs:
           done < /tmp/images.txt
 
       - name: Boot each OpenWrt image and test the package
+        if: steps.scope.outputs.run == 'true'
         run: |
           set -euo pipefail
           VERSION="$(cat VERSION)"

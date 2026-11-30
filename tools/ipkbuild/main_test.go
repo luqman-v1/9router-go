@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -171,7 +172,7 @@ func TestOneBinaryManyArchNames(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", arch, err)
 		}
-		members, err := parseAr(blob)
+		members, err := parseIpk(blob)
 		if err != nil {
 			t.Fatalf("parse %s: %v", arch, err)
 		}
@@ -192,9 +193,9 @@ func TestOneBinaryManyArchNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read x86_64 package: %v", err)
 	}
-	members, err := parseAr(blob)
+	members, err := parseIpk(blob)
 	if err != nil {
-		t.Fatalf("parse ar: %v", err)
+		t.Fatalf("parse ipk: %v", err)
 	}
 	bin := untarGz(t, members[2]["data.tar.gz"])["usr/libexec/9router-go/9router-go"]
 	if !bytes.Equal(bin, fakeBinary) {
@@ -210,12 +211,19 @@ func TestIpkArchiveLayout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ipk: %v", err)
 	}
-	members, err := parseAr(blob)
+	// The container is the whole point of this test: opkg 2022-02-24, which
+	// ships in both 18.06.9 and 23.05.5, rejects an `ar` archive with
+	// "Malformed package file" and reads a gzip'd tar. Official OpenWrt
+	// packages are the tarball, so a regression here breaks every install.
+	if !bytes.HasPrefix(blob, []byte{0x1f, 0x8b}) {
+		t.Fatalf("ipk is not gzip-compressed (opkg rejects ar): first bytes % x", blob[:2])
+	}
+	members, err := parseIpk(blob)
 	if err != nil {
-		t.Fatalf("parse ar: %v", err)
+		t.Fatalf("parse ipk: %v", err)
 	}
 	if len(members) != 3 {
-		t.Fatalf("expected 3 ar members, got %d", len(members))
+		t.Fatalf("expected 3 ipk members, got %d", len(members))
 	}
 	if got := string(members[0]["debian-binary"]); got != "2.0\n" {
 		t.Errorf("debian-binary = %q, want %q", got, "2.0\n")
@@ -228,10 +236,20 @@ func TestIpkArchiveLayout(t *testing.T) {
 		}
 	}
 	ctl := string(control["control"])
-	for _, field := range []string{"Package: 9router-go", "Version: 1.9.14", "Architecture: aarch64_generic", "Depends: "} {
+	for _, field := range []string{"Package: 9router-go", "Version: 1.9.14", "Architecture: aarch64_generic", "Installed-Size: "} {
 		if !strings.Contains(ctl, field) {
 			t.Errorf("control lacks %q", field)
 		}
+	}
+	// The trust store has two names across the supported releases and 18.06's
+	// opkg cannot express "either", so a hard dependency would make the package
+	// uninstallable on one of them. postinst warns instead.
+	if strings.Contains(ctl, "Depends: ca-") {
+		t.Errorf("control depends on a trust-store name that only exists on some releases: %q", ctl)
+	}
+	postinst := string(control["postinst"])
+	if !strings.Contains(postinst, "no CA bundle found") {
+		t.Error("postinst does not warn when no CA bundle is present")
 	}
 	if strings.Contains(ctl, "TODO") || strings.Contains(ctl, "example.com") {
 		t.Errorf("control contains a placeholder:\n%s", ctl)
@@ -290,9 +308,9 @@ func TestSysupgradeKeepsDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ipk: %v", err)
 	}
-	members, err := parseAr(blob)
+	members, err := parseIpk(blob)
 	if err != nil {
-		t.Fatalf("parse ar: %v", err)
+		t.Fatalf("parse ipk: %v", err)
 	}
 	data := untarGz(t, members[2]["data.tar.gz"])
 	raw, ok := data["lib/upgrade/keep.d/9router-go"]
@@ -354,9 +372,9 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ipk: %v", err)
 	}
-	members, err := parseAr(blob)
+	members, err := parseIpk(blob)
 	if err != nil {
-		t.Fatalf("parse ar: %v", err)
+		t.Fatalf("parse ipk: %v", err)
 	}
 	ctl := string(untarGz(t, members[1]["control.tar.gz"])["control"])
 	if !strings.Contains(ctl, "Architecture: all") {
@@ -449,9 +467,9 @@ func TestNoCarriageReturnsInScripts(t *testing.T) {
 
 	checked := 0
 	for _, blob := range [][]byte{blob, luciBlob} {
-		members, err := parseAr(blob)
+		members, err := parseIpk(blob)
 		if err != nil {
-			t.Fatalf("parse ar: %v", err)
+			t.Fatalf("parse ipk: %v", err)
 		}
 		for _, m := range members {
 			for name, body := range m {
@@ -487,9 +505,9 @@ func TestBackupCoversUploads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ipk: %v", err)
 	}
-	members, err := parseAr(blob)
+	members, err := parseIpk(blob)
 	if err != nil {
-		t.Fatalf("parse ar: %v", err)
+		t.Fatalf("parse ipk: %v", err)
 	}
 	script, ok := untarGz(t, members[2]["data.tar.gz"])["usr/bin/9router-go-backup"]
 	if !ok {
@@ -519,9 +537,9 @@ func TestPrermKeepsUserData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ipk: %v", err)
 	}
-	members, err := parseAr(blob)
+	members, err := parseIpk(blob)
 	if err != nil {
-		t.Fatalf("parse ar: %v", err)
+		t.Fatalf("parse ipk: %v", err)
 	}
 	script, ok := untarGz(t, members[1]["control.tar.gz"])["prerm"]
 	if !ok {
@@ -544,39 +562,30 @@ func TestPrermKeepsUserData(t *testing.T) {
 
 // ---------------------------------------------------------------- helpers
 
-// parseAr decodes the archive writeAr produces. Reading it back with an
-// independent parser is the point: a member name that overflows its 16-byte
-// field or a wrong size in the header would otherwise only surface inside opkg.
-func parseAr(blob []byte) ([]map[string][]byte, error) {
-	const magic = "!<arch>\n"
-	if !bytes.HasPrefix(blob, []byte(magic)) {
-		return nil, io.ErrUnexpectedEOF
+// parseIpk decodes the container writeIpk produces. Reading it back with an
+// independent parser is the point: a wrong member name, a wrong size in the tar
+// header, or a silent return to the ar container would otherwise only surface
+// inside opkg, as "Malformed package file" with no further detail.
+func parseIpk(blob []byte) ([]map[string][]byte, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(blob))
+	if err != nil {
+		return nil, fmt.Errorf("ipk is not a gzip stream: %w", err)
 	}
-	rest := blob[len(magic):]
+	tr := tar.NewReader(zr)
 	var out []map[string][]byte
-	for len(rest) > 0 {
-		if len(rest) < 60 {
-			return nil, io.ErrUnexpectedEOF
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		hdr := rest[:60]
-		name := strings.TrimSuffix(strings.TrimSpace(string(hdr[0:16])), "/")
-		size, err := strconv.Atoi(strings.TrimSpace(string(hdr[48:58])))
 		if err != nil {
 			return nil, err
 		}
-		body := rest[60:]
-		if len(body) < size {
-			return nil, io.ErrUnexpectedEOF
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, map[string][]byte{name: body[:size]})
-		advance := size
-		if size%2 == 1 {
-			advance++
-		}
-		if advance > len(body) {
-			return nil, io.ErrUnexpectedEOF
-		}
-		rest = body[advance:]
+		out = append(out, map[string][]byte{strings.TrimPrefix(h.Name, "./"): body})
 	}
 	return out, nil
 }

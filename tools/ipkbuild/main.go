@@ -1,10 +1,10 @@
 // Command ipkbuild assembles the OpenWrt .ipk packages for 9router-go and the
 // opkg feed index that describes them.
 //
-// It exists because an ipk is an ar archive wrapping two gzipped tarballs, and
-// the build has to run on a maintainer's machine as well as on CI. Writing that
-// in Go needs no `ar` binary and keeps the package layout in one place that
-// both `make ipk` and the release workflow use.
+// It exists because an ipk is a gzip-compressed tar wrapping two gzipped
+// tarballs, and the build has to run on a maintainer's machine as well as on
+// CI. Writing that in Go needs no `tar` binary and keeps the package layout in
+// one place that both `make ipk` and the release workflow use.
 //
 // Output, one directory per OpenWrt architecture so the same tree can be
 // published as an opkg feed:
@@ -335,14 +335,18 @@ func buildMainPackage(version, ipkArch string, bin []byte, a assets, maintainer,
 		return pkg{}, err
 	}
 	meta := pkgMeta{
-		Name:          "9router-go",
-		Version:       version,
-		Arch:          ipkArch,
-		Section:       "net",
-		Priority:      "optional",
-		Maintainer:    maintainer,
-		License:       license,
-		Depends:       "ca-bundle",
+		Name:       "9router-go",
+		Version:    version,
+		Arch:       ipkArch,
+		Section:    "net",
+		Priority:   "optional",
+		Maintainer: maintainer,
+		License:    license,
+		// No trust-store dependency: 18.06 ships it as `ca-certificates`,
+		// 19.07+ as `ca-bundle`, and 18.06's opkg predates the `a | b`
+		// alternative syntax — it reads the whole expression as one package
+		// name and refuses the install. postinst checks for a CA bundle instead
+		// and warns, which is the only form that works on both releases.
 		InstalledSize: size,
 		Description: "AI API proxy gateway (Go port of 9router) with token savers.\n" +
 			"Routes OpenAI, Anthropic and Gemini compatible traffic to 120+ providers\n" +
@@ -451,11 +455,14 @@ type builtPkg struct {
 // write emits the ipk and returns the facts the feed index needs.
 func (p pkg) write(dir string) (builtPkg, error) {
 	file := fmt.Sprintf("%s_%s_%s.ipk", p.meta.Name, p.meta.Version, p.meta.Arch)
-	blob := writeAr([]arMember{
+	blob, err := writeIpk([]ipkMember{
 		{name: "debian-binary", data: []byte("2.0\n")},
 		{name: "control.tar.gz", data: p.control},
 		{name: "data.tar.gz", data: p.data},
 	})
+	if err != nil {
+		return builtPkg{}, fmt.Errorf("assemble %s: %w", file, err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, file), blob, 0o644); err != nil {
 		return builtPkg{}, fmt.Errorf("write %s: %w", file, err)
 	}
@@ -551,30 +558,44 @@ func missingParents(name string, seen map[string]bool) []string {
 	return dirs
 }
 
-type arMember struct {
+type ipkMember struct {
 	name string
 	data []byte
 }
 
-// writeAr encodes the ar archive that wraps the two tarballs. GNU-style names
-// carry a trailing slash, matching what OpenWrt's ipk tooling writes and what
-// opkg's reader expects.
-func writeAr(members []arMember) []byte {
-	var b bytes.Buffer
-	b.WriteString("!<arch>\n")
+// writeIpk encodes the package container OpenWrt's opkg actually reads: a
+// gzip'd tar holding debian-binary, control.tar.gz and data.tar.gz, members
+// named with the "./" prefix the official packages use. It is deliberately not
+// an `ar` archive. opkg 2022-02-24 — what 18.06.9 and 23.05.5 both ship —
+// answers "Malformed package file" to an ar container, which is what this
+// builder wrote until the format was checked against real images; every
+// package downloaded from an official OpenWrt feed is the tarball below.
+func writeIpk(members []ipkMember) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
 	for _, m := range members {
-		name := m.name + "/"
-		if len(name) > 16 {
-			panic("ipkbuild: ar member name too long: " + m.name)
+		hdr := &tar.Header{
+			Name:     "./" + m.name,
+			Mode:     0o644,
+			Size:     int64(len(m.data)),
+			ModTime:  tarEpoch,
+			Typeflag: tar.TypeReg,
 		}
-		fmt.Fprintf(&b, "%-16s%-12d%-6d%-6d%-8s%-10d`\n",
-			name, 0, 0, 0, "100644", len(m.data))
-		b.Write(m.data)
-		if len(m.data)%2 == 1 {
-			b.WriteByte('\n')
+		if err := tw.WriteHeader(hdr); err != nil {
+			return nil, fmt.Errorf("ipk header %s: %w", m.name, err)
+		}
+		if _, err := tw.Write(m.data); err != nil {
+			return nil, fmt.Errorf("ipk body %s: %w", m.name, err)
 		}
 	}
-	return b.Bytes()
+	if err := tw.Close(); err != nil {
+		return nil, fmt.Errorf("ipk close tar: %w", err)
+	}
+	if err := zw.Close(); err != nil {
+		return nil, fmt.Errorf("ipk close gzip: %w", err)
+	}
+	return buf.Bytes(), nil
 }
 
 func gzipBytes(in []byte) []byte {
