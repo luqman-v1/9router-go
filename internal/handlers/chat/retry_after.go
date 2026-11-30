@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"math/rand/v2"
 	"net/http"
@@ -302,8 +303,8 @@ func parseRetryAfterHeader(v string) (time.Duration, bool) {
 }
 
 // parseRetryAfterValue reads a Retry-After carried in a JSON body, which
-// upstreams spell as an RFC3339 timestamp, a Go duration ("120s") or bare
-// seconds ("120").
+// upstreams spell as an RFC3339 timestamp, a Unix epoch in seconds or
+// milliseconds, a Go duration ("120s") or bare seconds ("120").
 func parseRetryAfterValue(v string) (time.Duration, bool) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -312,6 +313,19 @@ func parseRetryAfterValue(v string) (time.Duration, bool) {
 	if t, err := time.Parse(time.RFC3339, v); err == nil {
 		if d := time.Until(t); d > 0 {
 			return d, true
+		}
+		return 0, false
+	}
+	// A long all-digit value is an epoch, not a delay: 1796000000 seconds is a
+	// date, and read as a duration it would be a 57-year wait. A short one
+	// ("120") stays the bare-seconds form parseDurationString already reads.
+	if len(v) >= 10 && strings.IndexFunc(v, func(r rune) bool { return r < '0' || r > '9' }) < 0 {
+		if ts, ok := retryAfterEpochInstant(jsontext.Value(v)); ok {
+			if t, err := time.Parse(time.RFC3339, ts); err == nil {
+				if d := time.Until(t); d > 0 {
+					return d, true
+				}
+			}
 		}
 		return 0, false
 	}
