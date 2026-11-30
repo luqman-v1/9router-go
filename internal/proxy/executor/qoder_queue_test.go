@@ -5,12 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"9router/proxy/internal/proxy"
 )
 
 func TestParseQoderQueueInfo(t *testing.T) {
@@ -339,3 +343,124 @@ func qoderDecodeBodyForTest(b []byte) []byte {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// silentWatchdogServer answers with 200 headers and then blocks until the
+// client hangs up — it never closes the body itself, so only the watchdog can
+// end the call. The handler closes closedCh (via sync.Once, because the
+// watchdog closes the body from its own goroutine) when it sees the
+// connection end.
+func silentWatchdogServer(t *testing.T) (*httptest.Server, <-chan struct{}) {
+	t.Helper()
+	closedCh := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		<-r.Context().Done()
+		once.Do(func() { close(closedCh) })
+	}))
+	t.Cleanup(srv.Close)
+	return srv, closedCh
+}
+
+func TestQoderSilentWatchdogHeadersHang(t *testing.T) {
+	old := qoderSilentTimeout
+	qoderSilentTimeout = 50 * time.Millisecond
+	defer func() { qoderSilentTimeout = old }()
+
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Drain the request body so the transport does not see a truncated
+		// write and replay; then hang before any response header.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-block
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(block) })
+
+	rec := httptest.NewRecorder()
+	err := ForwardQoder(rec, qoderRequest(t, srv))
+	if err == nil {
+		t.Fatal("want a timeout error, got nil")
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("error = %T, want *proxy.UpstreamError", err)
+	}
+	if ue.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, want 504", ue.StatusCode)
+	}
+}
+
+func TestQoderSilentWatchdogSilentBodyCloses(t *testing.T) {
+	old := qoderSilentTimeout
+	qoderSilentTimeout = 50 * time.Millisecond
+	defer func() { qoderSilentTimeout = old }()
+
+	srv, closedCh := silentWatchdogServer(t)
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	err := ForwardQoder(rec, qoderRequest(t, srv))
+	if err == nil {
+		t.Fatal("want a timeout error, got nil")
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("error = %T, want *proxy.UpstreamError", err)
+	}
+	if ue.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, want 504", ue.StatusCode)
+	}
+	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+		t.Fatalf("watchdog took %v, want <500ms", elapsed)
+	}
+	select {
+	case <-closedCh:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("watchdog did not close the silent response body")
+	}
+}
+
+// A progressive stream that pauses longer than the watchdog window after its
+// first frame must survive: the watchdog is disarmed by the first frame and
+// the attempt context stays alive for the whole stream, so the pause must not
+// surface as `context canceled`.
+func TestQoderSilentWatchdogProgressiveStream(t *testing.T) {
+	old := qoderSilentTimeout
+	qoderSilentTimeout = 3 * time.Second
+	defer func() { qoderSilentTimeout = old }()
+
+	frame1 := qoderChunk(`{"content":"hi"}`, `null`)
+	frame2 := qoderChunk(`{"content":" there"}`, `"stop"`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(qoderSSE(frame1)))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		// Pause longer than a shortened watchdog would allow, proving the
+		// timer was disarmed by the first frame and the attempt context was
+		// not cancelled mid-stream.
+		time.Sleep(180 * time.Millisecond)
+		_, _ = w.Write([]byte(qoderSSE(frame2)))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	rec := httptest.NewRecorder()
+	if err := ForwardQoder(rec, qoderRequest(t, srv)); err != nil {
+		t.Fatalf("ForwardQoder: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, " there") {
+		t.Fatalf("progressive stream lost its second frame: %s", body)
+	}
+}
