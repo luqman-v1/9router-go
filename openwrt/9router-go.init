@@ -35,6 +35,7 @@ start_service() {
 	config_get_bool enabled main enabled 1
 	config_get port main port '20130'
 	config_get host main host ''
+	config_get interface main interface 'all'
 	config_get data_dir main data_dir '/opt/9router'
 	config_get_bool auto_update main auto_update 0
 	config_get jwt_secret main jwt_secret ''
@@ -75,6 +76,21 @@ start_service() {
 		procd_set_param env AUTO_UPDATE="true"
 	else
 		procd_set_param env AUTO_UPDATE="false"
+	fi
+	# 'all' is the selector's word for "every address"; the gateway binds every
+	# address when HOST is unset, which is what an empty option always meant.
+	[ "$host" = "all" ] && host=""
+	# A named interface is resolved here, not in the form: the address a DHCP
+	# lease hands out changes, and a stored address would keep the gateway on
+	# the old one until someone edited the page. An explicit host still wins.
+	if [ -z "$host" ] && [ -n "$interface" ] && [ "$interface" != "all" ]; then
+		host=$(ip -4 addr show dev "$interface" 2>/dev/null \
+			| sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1)
+		if [ -n "$host" ]; then
+			logger -t "$NAME" "listening on interface $interface ($host)"
+		else
+			logger -t "$NAME" "interface $interface has no IPv4 address, listening on every address"
+		fi
 	fi
 	if [ -n "$host" ]; then
 		procd_set_param env HOST="$host"
