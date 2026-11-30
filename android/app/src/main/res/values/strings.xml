@@ -139,26 +139,6 @@
          is destructive. One button that opens the whole list keeps every
          label whole. -->
     <string name="instance_actions">Instance actions</string>
-    <!-- Tenants: the commercial record that points at the instance a buyer was
-         sold. Grouped with the instances strings because they are one story
-         read from two screens - the gateway is the thing that runs, the tenant
-         is who pays for it. -->
-    <string name="tenants_empty">No tenants yet. Add one, or sell a key from the Instances screen to bind a buyer to their gateway.</string>
-    <string name="tenant_add">Add tenant</string>
-    <!-- Automatic enforcement, shown when a tenant is cut without the operator asking -->
-    <string name="tenant_actions">Tenant actions</string>
-    <string name="tenant_form_name">Name</string>
-    <string name="tenant_form_name_hint">Who is paying for this access</string>
-    <string name="tenant_form_contact">Contact</string>
-    <string name="tenant_form_contact_hint">Telegram handle, phone number — however you reach them</string>
-    <string name="tenant_form_plan">Plan</string>
-    <string name="tenant_form_plan_hint">What they bought, in your own words (e.g. monthly key)</string>
-    <string name="tenant_form_quota">Token quota</string>
-    <string name="tenant_form_quota_hint">Blank means unmetered. Enforced by the gateway, not by this record.</string>
-    <string name="tenant_form_expiry">Expiry</string>
-    <string name="tenant_form_expiry_hint">Tap to set a date. Blank means no expiry.</string>
-    <string name="tenant_form_notes">Notes</string>
-    <string name="tunnel_section">Public tunnel (for sales)</string>
     <string name="tunnel_use_named">Use a named Cloudflare tunnel</string>
     <string name="tunnel_use_quick">Use a free quick tunnel</string>
     <string name="tunnel_named_title">Named Cloudflare tunnel</string>
