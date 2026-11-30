@@ -382,9 +382,11 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	}
 	// The Lua CBI tree is no longer in LuCI core as of 21.02: luci-compat
 	// carries it, so a package that renders Lua must depend on the shim or it
-	// installs into a LuCI that cannot load it.
-	if !strings.Contains(ctl, "Depends: luci-base, luci-compat") {
-		t.Errorf("luci package must depend on luci-base and luci-compat:\n%s", ctl)
+	// installs into a LuCI that cannot load it. curl is what the dashboard
+	// credential actions call the gateway with - busybox wget can send neither
+	// a PATCH nor read a status code.
+	if !strings.Contains(ctl, "Depends: luci-base, luci-compat, curl") {
+		t.Errorf("luci package must depend on luci-base, luci-compat and curl:\n%s", ctl)
 	}
 
 	data := untarGz(t, members[2]["data.tar.gz"])

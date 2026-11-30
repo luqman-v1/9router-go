@@ -184,7 +184,8 @@ jobs:
                  --version "${VERSION}" \
                  --dep-feed \
                    "https://archive.openwrt.org/releases/${R}/packages/x86_64/base" \
-                   "https://archive.openwrt.org/releases/${R}/packages/x86_64/luci"; then
+                   "https://archive.openwrt.org/releases/${R}/packages/x86_64/luci" \
+                   "https://archive.openwrt.org/releases/${R}/packages/x86_64/packages"; then
               echo "OpenWrt ${R}: PASS"
             else
               echo "OpenWrt ${R}: FAIL"

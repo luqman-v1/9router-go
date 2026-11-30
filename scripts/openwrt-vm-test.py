@@ -270,9 +270,18 @@ def fetch_dep_closures(feed_urls, dest_root, roots=("ca-bundle",)):
                 stanzas[name] = fields
         feeds.append({"base": base, "raw": raw, "stanzas": stanzas})
     merged = {}
+    # A dependency names a package or a virtual one: `curl` depends on
+    # `libcurl`, which no feed publishes as a package - `libcurl4` provides it.
+    # Without this map the walk stops at the virtual name and the guest asks the
+    # mirror for a file that was never copied.
+    providers = {}
     for feed in feeds:
         for name, fields in feed["stanzas"].items():
             merged.setdefault(name, fields)
+            for provided in (fields.get("Provides") or "").split(","):
+                provided = provided.strip().split(" ")[0]
+                if provided:
+                    providers.setdefault(provided, []).append(name)
     wanted, stack = set(), [r for r in roots if r in merged]
     while stack:
         name = stack.pop()
@@ -281,8 +290,13 @@ def fetch_dep_closures(feed_urls, dest_root, roots=("ca-bundle",)):
         wanted.add(name)
         for dep in merged[name].get("Depends", "").split(","):
             dep = dep.strip().split(" ")[0].split("(")[0]
-            if dep in merged and dep not in ALWAYS_PRESENT:
+            if not dep or dep in ALWAYS_PRESENT:
+                continue
+            if dep in merged:
                 stack.append(dep)
+                continue
+            for provider in providers.get(dep, []):
+                stack.append(provider)
     if not wanted:
         raise SystemExit(f"no package from {roots} found in "
                          f"{', '.join(f['base'] for f in feeds)}/Packages.gz")
@@ -422,7 +436,9 @@ def main():
             # luci-compat ships the Lua tree LuCI 21.02 dropped from the core:
             # the package's app is Lua, so it needs that shim and its own feed
             # entry travels with the rest of the closure.
-            roots = ("ca-bundle", "luci", "luci-compat")
+            # curl is what the LuCI page's credential actions call the
+            # gateway with; it lives in the `packages` feed, not base or luci.
+            roots = ("ca-bundle", "luci", "luci-compat", "curl")
         for one in fetch_dep_closures(args.dep_feed, dep_dir, roots):
             port = free_port()
             serve_dir(one, port)

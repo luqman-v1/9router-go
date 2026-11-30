@@ -391,7 +391,11 @@ func buildLuciPackage(version string, a assets, maintainer, license string) (pkg
 		// app installs and then renders nothing but a nil-module error.
 		// luci-compat is absent on 18.06, which is exactly why 18.06 is no
 		// longer a supported target.
-		Depends:       "luci-base, luci-compat",
+		// curl is what the dashboard credential actions use to reach the
+		// gateway's own API from the router: busybox wget can send neither a
+		// PATCH nor read a status code, and both are needed to tell a wrong
+		// password (401) from a gateway that is not answering.
+		Depends:       "luci-base, luci-compat, curl",
 		InstalledSize: size,
 		Description: "LuCI support for 9router-go.\n" +
 			"Status, start/stop/restart and the UCI settings for the 9router-go\n" +

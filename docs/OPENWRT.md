@@ -303,7 +303,8 @@ resolve the dependency instead of the test faking a satisfied one:
 
 ```sh
   --dep-feed     https://archive.openwrt.org/releases/21.02.7/packages/x86_64/base \
-    https://archive.openwrt.org/releases/21.02.7/packages/x86_64/luci
+    https://archive.openwrt.org/releases/21.02.7/packages/x86_64/luci \
+    https://archive.openwrt.org/releases/21.02.7/packages/x86_64/packages
 ```
 
 `--ui` is the way to debug the LuCI page rather than the package: it forwards

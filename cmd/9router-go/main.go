@@ -16,6 +16,7 @@ import (
 	"go.uber.org/fx"
 
 	"9router/proxy/internal/app"
+	"9router/proxy/internal/auth"
 	"9router/proxy/internal/daemon"
 	"9router/proxy/internal/shutdown"
 	"9router/proxy/internal/updater"
@@ -151,6 +152,23 @@ func buildApp(self string) *cli.App {
 		},
 		Commands: []*cli.Command{
 			dbCommand(),
+			{
+				// The dashboard CLI token is derived from two files under the
+				// data directory (internal/auth/clitoken.go). Printing it is how
+				// a local helper - the LuCI page's credential actions - reaches
+				// a route that would otherwise demand a dashboard session,
+				// without re-implementing the derivation where it can drift.
+				Name:  "token",
+				Usage: "Print the local dashboard CLI token (x-9r-cli-token)",
+				Action: func(cCtx *cli.Context) error {
+					token := auth.CLIToken()
+					if token == "" {
+						return fmt.Errorf("token unavailable: data directory secrets could not be read")
+					}
+					fmt.Println(token)
+					return nil
+				},
+			},
 			{
 				Name:  "version",
 				Usage: "Display version details and check for updates",

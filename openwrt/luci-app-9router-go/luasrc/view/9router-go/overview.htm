@@ -47,6 +47,7 @@ local hostname = http.getenv("SERVER_NAME") or http.getenv("HTTP_HOST") or ""
 hostname = (hostname:gsub(":%d+$", ""))
 
 local action_url = url("admin", "services", "9router-go", "action")
+local password_url = url("admin", "services", "9router-go", "password")
 local ver = nil
 local vf = io.open("/etc/9router-go/runtime-version", "r")
 if vf then
@@ -130,6 +131,56 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 		} catch (e) {}
 		fail();
 	}
+	// Credential actions. The endpoint answers JSON, so the message the
+	// operator sees is the gateway's own reason ("the current password is
+	// wrong", "too many attempts") rather than a generic failure.
+	function nineRouterGoPassword(action) {
+		var msg = document.getElementById('nine-router-go-password-msg');
+		var body = 'action=' + encodeURIComponent(action);
+		if (action === 'change') {
+			var current = document.getElementById('nine-router-go-current').value;
+			var next = document.getElementById('nine-router-go-new').value;
+			var again = document.getElementById('nine-router-go-again').value;
+			if (next.length < 8) {
+				msg.textContent = '<%:The new password must be at least 8 characters.%>';
+				msg.style.color = '#b00';
+				return;
+			}
+			if (next !== again) {
+				msg.textContent = '<%:The two new passwords do not match.%>';
+				msg.style.color = '#b00';
+				return;
+			}
+			body += '&current=' + encodeURIComponent(current)
+				+ '&new=' + encodeURIComponent(next)
+				+ '&again=' + encodeURIComponent(again);
+		}
+		msg.textContent = '<%:working…%>';
+		msg.style.color = '#666';
+		fetch('<%=password_url%>', {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: body
+		}).then(function (r) {
+			return r.text();
+		}).then(function (text) {
+			var data = null;
+			try { data = JSON.parse(text); } catch (e) {}
+			msg.textContent = data && data.message
+				? data.message
+				: '<%:action failed%>';
+			msg.style.color = (data && data.ok) ? '#1a7f37' : '#b00';
+			if (data && data.ok) {
+				document.getElementById('nine-router-go-current').value = '';
+				document.getElementById('nine-router-go-new').value = '';
+				document.getElementById('nine-router-go-again').value = '';
+			}
+		}).then(null, function () {
+			msg.textContent = '<%:action failed%>';
+			msg.style.color = '#b00';
+		});
+	}
 //]]>
 </script>
 
@@ -166,5 +217,21 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 			onclick="nineRouterGoAction('stop')"><%:Stop%></button>
 		<button type="button" class="cbi-button cbi-button-save"
 			onclick="nineRouterGoAction('start')"><%:Start%></button>
+	</div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title"><%:Dashboard password%></label>
+	<div class="cbi-value-field">
+		<input type="password" id="nine-router-go-current"
+			placeholder="<%:Current password%>" autocomplete="current-password" />
+		<input type="password" id="nine-router-go-new"
+			placeholder="<%:New password%>" autocomplete="new-password" />
+		<input type="password" id="nine-router-go-again"
+			placeholder="<%:Repeat new password%>" autocomplete="new-password" />
+		<button type="button" class="cbi-button cbi-button-apply"
+			onclick="nineRouterGoPassword('change')"><%:Change password%></button>
+		<button type="button" class="cbi-button cbi-button-reset"
+			onclick="nineRouterGoPassword('reset')"><%:Reset to initial password%></button>
+		<span id="nine-router-go-password-msg" style="margin-left:1em"></span>
 	</div>
 </div>
