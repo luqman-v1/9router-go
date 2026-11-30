@@ -3,7 +3,7 @@ import { parseQuotaData } from './types'
 
 describe('qoder quota normalization', () => {
   it('parses personal, organization and addOn quotas', () => {
-    for (const provider of ['qoder', 'qoder-cn']) {
+    for (const provider of ['qoder', 'qoder-cn', 'qoder-team']) {
       const rows = parseQuotaData(provider, {
         quotas: {
           user: { used: 100, total: 1000, remaining: 900, resetAt: '2026-11-01T00:00:00Z' },

@@ -1352,6 +1352,14 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Qoder Teams is a third, strictly separate deployment: its own gateway,
+	// its own credentials, and its own organization identity. It is never
+	// aliased onto qoder or qoder-cn (AGENTS.md section 3.A).
+	"qoder-team": {
+		BaseURL:    "https://gateway.qoder.com.cn/algo/api/v2/service/pro/sse/agent_chat_generation",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"grok-web": {
 		BaseURL:    "https://grok.com/rest/app-chat/conversations/new",
 		AuthHeader: "Authorization",

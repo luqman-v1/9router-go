@@ -324,7 +324,7 @@ func qoderModelKey(model string) string {
 	key := strings.TrimSpace(model)
 	if prefix, rest, found := strings.Cut(key, "/"); found {
 		switch providers.ResolveAlias(prefix) {
-		case "qoder", "qoder-cn":
+		case "qoder", "qoder-cn", "qoder-team":
 			key = rest
 		}
 	}

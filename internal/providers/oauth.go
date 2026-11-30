@@ -93,6 +93,11 @@ var KnownOAuthConfigs = map[string]OAuthClientConfig{
 		ClientSecret: envOr("QODER_CN_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://gateway.qoder.com.cn/algo/api/v3/user/refresh_token",
 	},
+	"qoder-team": {
+		ClientID:     envOr("QODER_TEAM_OAUTH_CLIENT_ID", ""),
+		ClientSecret: envOr("QODER_TEAM_OAUTH_CLIENT_SECRET", ""),
+		TokenURL:     "https://gateway.qoder.com.cn/algo/api/v3/user/refresh_token",
+	},
 	"codebuddy-cn": {
 		ClientID:     envOr("CODEBUDDY_CN_OAUTH_CLIENT_ID", ""),
 		ClientSecret: envOr("CODEBUDDY_CN_OAUTH_CLIENT_SECRET", ""),

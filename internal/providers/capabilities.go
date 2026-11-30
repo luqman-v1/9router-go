@@ -500,6 +500,9 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// Qoder CN serves the identical model catalog from the CN gateway, so it
 	// shares the intl Qoder capability table verbatim.
 	"qoder-cn": qoderCapabilities,
+	// Qoder Teams serves the same model catalog from the CN gateway, so it
+	// shares the Qoder capability table verbatim.
+	"qoder-team": qoderCapabilities,
 	// OpenCode Free (oc): the free lane's MiMo route is OpenRouter-backed and
 	// takes the plain OpenAI reasoning_effort enum verbatim ("none" really
 	// drops thinking). The global *mimo*v2.6* pattern describes Xiaomi's own

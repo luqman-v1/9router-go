@@ -22,7 +22,7 @@ import (
 // deviceProviders lists providers supporting the device-code family.
 // kimi-coding aliases to kimi (dual-auth merge, like upstream).
 var deviceProviders = []string{
-	"qoder", "qoder-cn", "kilocode", "grok-cli", "github", "kiro", "kimi", "kimi-coding",
+	"qoder", "qoder-cn", "qoder-team", "kilocode", "grok-cli", "github", "kiro", "kimi", "kimi-coding",
 	"codebuddy-cn", "codebuddy-intl", "muse", "minimax-code", "minimax-code-global", "nous",
 	"glm", "zcode",
 }
@@ -187,7 +187,7 @@ func (h *OAuthHandler) HandleDeviceStart(w http.ResponseWriter, r *http.Request)
 
 func deviceStart(ctx context.Context, provider, region, startURL, authMethod string) (map[string]any, error) {
 	switch provider {
-	case "qoder", "qoder-cn":
+	case "qoder", "qoder-cn", "qoder-team":
 		return qoderStart(ctx, provider)
 	case "kilocode":
 		return kilocodeStart(ctx)
@@ -219,9 +219,9 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 // --- qoder: local PKCE + nonce, poll openapi.qoder.sh ---
 
 // qoderLoginURL is the account-selection page for the provider's own
-// deployment; Qoder CN signs in on qoder.com.cn.
+// deployment; Qoder CN and Qoder Teams sign in on qoder.com.cn.
 func qoderLoginURL(provider string) string {
-	if provider == "qoder-cn" {
+	if provider == "qoder-cn" || provider == "qoder-team" {
 		return "https://qoder.com.cn/device/selectAccounts"
 	}
 	return "https://qoder.com/device/selectAccounts"
@@ -471,7 +471,7 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 	var t deviceTokens
 	var err error
 	switch provider {
-	case "qoder", "qoder-cn":
+	case "qoder", "qoder-cn", "qoder-team":
 		t, err = qoderPoll(ctx, provider, session, code)
 	case "kilocode":
 		t, err = kilocodePoll(ctx, code)
@@ -517,12 +517,16 @@ func (h *OAuthHandler) saveDeviceConnection(ctx context.Context, provider string
 	if strings.TrimSpace(t.access) == "" {
 		return savedConn{}
 	}
+	// A PAT login never passes through qoderPoll, so the Teams organization
+	// suffix is applied here too — the row must not collide with the personal
+	// qoder-cn account either way.
+	applyQoderTeamIdentity(provider, &t)
 	email := t.email
 	if email == "" {
 		email = extractEmailFromJWT(t.access)
 	}
 	name := connectionDisplayName(provider, t.name, email, map[string]string{
-		"qoder": "Qoder", "qoder-cn": "Qoder CN", "kilocode": "KiloCode", "grok-cli": "Grok CLI",
+		"qoder": "Qoder", "qoder-cn": "Qoder CN", "qoder-team": "Qoder Teams", "kilocode": "KiloCode", "grok-cli": "Grok CLI",
 		"github": "GitHub", "kiro": "Kiro", "kimi": "Kimi", "muse": "Muse",
 		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy",
 		"zcode": "ZCode",
@@ -592,7 +596,7 @@ func (h *OAuthHandler) saveDeviceConnection(ctx context.Context, provider string
 
 // qoderOpenAPIBase is the openapi host for the provider's own deployment.
 func qoderOpenAPIBase(provider string) string {
-	if provider == "qoder-cn" {
+	if provider == "qoder-cn" || provider == "qoder-team" {
 		return "https://openapi.qoder.com.cn"
 	}
 	return "https://openapi.qoder.sh"
@@ -619,6 +623,57 @@ func qoderIDVal(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// qoderOrgIdentity reads the organization a Qoder account belongs to. Teams
+// accounts publish it top-level or nested under `organization`; a personal
+// account publishes neither, which is what keeps a Teams login distinct from
+// the operator's personal qoder-cn row.
+func qoderOrgIdentity(ui map[string]any) (id, name string) {
+	id = qoderIDVal(ui, "organization_id", "organizationId", "orgId", "org_id")
+	name = strVal(ui, "organization_name", "organizationName", "orgName", "org_name")
+	nested, _ := ui["organization"].(map[string]any)
+	if nested != nil {
+		if id == "" {
+			id = qoderIDVal(nested, "id", "org_id", "orgId")
+		}
+		if name == "" {
+			name = strVal(nested, "name", "org_name", "orgName")
+		}
+	}
+	return id, name
+}
+
+// qoderFirstNonEmpty returns the first non-blank value, so an empty org name
+// falls back to the org id rather than producing a dangling separator.
+func qoderFirstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// applyQoderTeamIdentity suffixes a Teams connection's name and email with the
+// organization label. Without it a user's Teams account and their personal
+// qoder-cn account render as the same "user@example.com" row. Both the poll
+// path and saveDeviceConnection call it, so it is idempotent: a second pass
+// must not append the label twice ("dev@example.com (Acme) (Acme)").
+func applyQoderTeamIdentity(provider string, t *deviceTokens) {
+	if provider != "qoder-team" {
+		return
+	}
+	orgLabel := qoderFirstNonEmpty(strVal(t.extra, "orgName"), strVal(t.extra, "orgId", "organizationId"))
+	if orgLabel == "" {
+		return
+	}
+	if emailSuffix := " (" + orgLabel + ")"; t.email != "" && !strings.HasSuffix(t.email, emailSuffix) {
+		t.email += emailSuffix
+	}
+	if nameSuffix := " · " + orgLabel; t.name != "" && !strings.HasSuffix(t.name, nameSuffix) {
+		t.name += nameSuffix
+	}
 }
 
 func qoderPoll(ctx context.Context, provider string, session map[string]any, nonce string) (deviceTokens, error) {
@@ -677,8 +732,13 @@ func qoderPoll(ctx context.Context, provider string, session map[string]any, non
 		map[string]string{"Authorization": "Bearer " + token, "User-Agent": "Go-http-client/2.0"}); ui != nil {
 		t.name = strVal(ui, "name", "username")
 		t.email = strVal(ui, "email")
-		if oid := strVal(ui, "organization_id"); oid != "" {
-			t.extra["organizationId"] = oid
+		orgID, orgName := qoderOrgIdentity(ui)
+		if orgID != "" {
+			t.extra["organizationId"] = orgID
+			t.extra["orgId"] = orgID
+		}
+		if orgName != "" {
+			t.extra["orgName"] = orgName
 		}
 		if uid == "" {
 			uid = qoderIDVal(ui, "id", "userId", "user_id")
@@ -702,6 +762,7 @@ func qoderPoll(ctx context.Context, provider string, session map[string]any, non
 	if t.email == "" {
 		t.email = "qoder-user-" + uid
 	}
+	applyQoderTeamIdentity(provider, &t)
 	return t, nil
 }
 

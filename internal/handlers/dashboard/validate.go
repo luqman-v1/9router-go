@@ -503,7 +503,7 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		return validateDeepSeekWeb(ctx, apiKey, psd)
 	case "gemini-web":
 		return validateGeminiWeb(ctx, apiKey)
-	case "qoder", "qoder-cn":
+	case "qoder", "qoder-cn", "qoder-team":
 		return validateQoder(ctx, provider, apiKey, psd)
 	case "runcrate":
 		// Probe the billing/balance endpoint to validate the API key.
