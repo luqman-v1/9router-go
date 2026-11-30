@@ -23,11 +23,13 @@
     mirrors every `android.util.Log` line to `app.log` beside `gateway.log`,
     under a mutex and capped at 512 KiB, because logcat needs a USB cable and an
     operator holding a broken gateway has neither.
-  - **The gateway binary updates in place.** The APK ships it as
-    `lib9router.so` in the read-only native library directory, so a newer
-    gateway used to mean a newer APK and a dropped stream. Both update paths
-    verify SHA-256 before installing and stage the result where the service can
-    start it.
+  - **A newer gateway arrives as a newer APK.** The APK ships the binary as
+    `lib9router.so` in the read-only native library directory, and Android
+    refuses `exec()` of anything under the app's home directory since API 29,
+    so there is no writable copy the app could stage and start instead. Both
+    the app-side and the gateway-side update paths therefore decline to replace
+    the binary in place: a gateway update is an APK update, through
+    `InAppUpdater`, which verifies SHA-256 before installing.
   - **A dashboard auto-login toggle**, which stores the password the operator
     sets so the WebView opens already signed in rather than on the dashboard's
     own login form.

@@ -22,7 +22,6 @@ import (
 	"sync"
 	"time"
 
-	"9router/proxy/internal/config"
 	"9router/proxy/internal/daemon"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/shutdown"
@@ -426,50 +425,28 @@ var selfUpdateTarget = resolveSelfUpdateTarget
 
 // resolveSelfUpdateTarget decides which file an update replaces.
 //
-// On a desktop install it is the running binary, which is what selfExecutable
-// returns and what the swap below is written against. On Android it is not:
-// an app's own file lives under /data/app/... and is mounted read-only by the
-// system, so renaming over it fails with EROFS/EACCES no matter what the
-// process is entitled to do. There is nothing an update can do to the copy the
-// installer placed there.
+// It always returns the empty string: there is no file this process may
+// replace with a downloaded image on any platform it ships to.
 //
-// What it updates instead is the copy in the data dir, at
-// <DATA_DIR>/bin/<name>. That file is written by the app on first run (it
-// copies the bundled native library there), it is on a writable filesystem, and
-// it is the binary the app prefers to start when it exists. So an update
-// written here is not a swap of the running process — it is the next start.
-// The running process is left alone until the app restarts it, which is the
-// only honest outcome available: Android gives no way to replace the code a
-// process is executing.
+// On a desktop install the running binary is the target, and selfExecutable
+// already returns it — the callers fall back to that path when this returns
+// empty, so nothing is lost.
 //
-// Returns the empty string when there is no writable target to update, which
-// makes the caller report "nothing to update" rather than attempt a swap that
-// cannot succeed.
+// On Android there is no target at all. An app's own file lives under
+// /data/app/... and is mounted read-only, so renaming over it fails with
+// EROFS. The obvious alternative — staging a copy under <DATA_DIR>/bin and
+// starting that instead — does not work either: since API 29 (this app's
+// minSdk) the kernel refuses exec() of any file under the app's home
+// directory, so the staged copy fails with EACCES on the next start and the
+// gateway does not come back. That is strictly worse than an update that does
+// not apply, because it takes a working gateway down with it.
+//
+// Android's own mechanism for replacing app-shipped code is the APK, which the
+// app already uses through InAppUpdater. A gateway update therefore arrives as
+// a new APK; the dashboard's self-update button reports that there is nothing
+// to update here rather than attempt a swap that cannot succeed.
 func resolveSelfUpdateTarget() string {
-	if runtime.GOOS != "android" {
-		return ""
-	}
-	execPath, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	name := filepath.Base(execPath)
-	dir := filepath.Join(config.ResolveDataDir(), "bin")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Error("updater", "create bin dir for update failed", "dir", dir, "error", err)
-		return ""
-	}
-	target := filepath.Join(dir, name)
-	if _, err := os.Stat(target); err != nil {
-		// The data-dir copy does not exist yet, which means the app has not
-		// staged one. Staging it now is the same work the app does at start,
-		// and doing it here is what makes the very first update possible.
-		if err := stageFromBundled(execPath, target); err != nil {
-			log.Error("updater", "stage bundled binary for update failed", "target", target, "error", err)
-			return ""
-		}
-	}
-	return target
+	return ""
 }
 
 // stageFromBundled copies the installer-extracted binary into the data dir so
@@ -534,12 +511,13 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 	if err != nil {
 		return fmt.Errorf("resolve symlink path: %w", err)
 	}
-	// On Android the running binary is the installer's copy on a read-only
-	// mount, so the swap below cannot touch it. resolveSelfUpdateTarget returns
-	// the writable data-dir copy in that case, which is what the app starts
-	// from on the next run. An empty return means there is no writable target,
-	// which is reported rather than attempted: a swap against a read-only path
-	// fails at the first rename, after the download has already been paid for.
+	// On Android there is no file this process may replace: the running binary
+	// is the installer's copy on a read-only mount, and a staged copy under the
+	// app's home directory cannot be exec'd since API 29. resolveSelfUpdateTarget
+	// returns empty there, so the swap below is skipped and the caller reports
+	// that there is nothing to update rather than paying for a download that
+	// cannot be installed. On a desktop install it returns empty too, and
+	// execPath stays the running binary — which is the correct target there.
 	if target := selfUpdateTarget(); target != "" {
 		execPath = target
 	}
@@ -908,9 +886,10 @@ func RestartSelf() {
 		log.Error("updater", "restart self failed", "error", err)
 		return
 	}
-	// On Android the update landed in the data dir, not over the running
-	// binary, so restarting from os.Executable() would start the old image
-	// again and the update would never take effect. See resolveSelfUpdateTarget.
+	// A staged update, where one exists, is what the restart must run. On
+	// Android no such file exists — see resolveSelfUpdateTarget — so this stays
+	// os.Executable(), which is the installer's copy and the only gateway the
+	// platform will exec.
 	if target := selfUpdateTarget(); target != "" {
 		execPath = target
 	}

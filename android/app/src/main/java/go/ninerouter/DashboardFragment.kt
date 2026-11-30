@@ -227,12 +227,15 @@ class DashboardFragment : Fragment() {
      * way to await it without moving the whole waiter into a coroutine scope
      * the fragment does not control.
      *
-     * The sign-in happens before the navigation, because the cookie it sets is
-     * the WebView's: `android.webkit.CookieManager` and OkHttp's default
-     * `CookieJar` are the same store, so a dashboard that loads a moment later
-     * is already signed in and the operator never sees a login form. Doing it
-     * after the load would leave the dashboard on its own login screen, which
-     * is the one outcome this feature exists to prevent.
+     * The sign-in happens before the navigation, because the cookie it sets has
+     * to be in the WebView's store by the time the page loads.
+     * `android.webkit.CookieManager` and OkHttp's cookie jar are separate
+     * stores, so `DashboardAuthClient` writes every `Set-Cookie` into the
+     * manager explicitly; without that hop the login response's cookie would be
+     * discarded — OkHttp's default jar is `NO_COOKIES` — and the dashboard
+     * would land on its own login form, which is the one outcome this feature
+     * exists to prevent. Doing it after the load would leave the dashboard on
+     * that form for the same reason.
      *
      * A rejection clears the stored password rather than retrying it. A
      * credential the gateway refuses is one the operator changed elsewhere, and
