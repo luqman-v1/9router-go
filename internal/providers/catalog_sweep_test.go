@@ -67,6 +67,12 @@ func TestCatalogSweepNoFloorWhereSourceExists(t *testing.T) {
 		{"autoclaw", "zaicoding_glm-5.3", 1000000},
 		{"autoclaw", "zai_glm-5.3-flash", 1000000},
 		{"autoclaw", "zai_glm-5.3-flashx-legal", 1000000},
+		// z-ai/glm-5.2 on NIM: 1M (upstream decolua/9router#4544, merged
+		// 0f7f6e72). Sibling lanes (tokenrouter, freebuff) already resolve 1M
+		// from the *glm-5.2* pattern; nvidia had its own 200k exact row.
+		{"nvidia", "z-ai/glm-5.2", 1000000},
+		{"tokenrouter", "z-ai/glm-5.2", 1000000},
+		{"freebuff", "z-ai/glm-5.2", 1000000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider+"/"+tt.model, func(t *testing.T) {
