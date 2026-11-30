@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+
 	json "9router/proxy/internal/fastjson"
 	"9router/proxy/internal/middleware"
 	"bytes"
@@ -46,7 +48,7 @@ type modelsProviderCtx struct {
 }
 
 // resolveSingleModel resolves the model and looks up the best connection/config.
-func (h *ChatHandler) resolveSingleModel(body []byte) (*ModelInfo, *modelsProviderCtx, error) {
+func (h *ChatHandler) resolveSingleModel(ctx context.Context, body []byte) (*ModelInfo, *modelsProviderCtx, error) {
 	var reqBody struct {
 		Model string `json:"model"`
 	}
@@ -57,7 +59,7 @@ func (h *ChatHandler) resolveSingleModel(body []byte) (*ModelInfo, *modelsProvid
 		return nil, nil, fmt.Errorf("missing model")
 	}
 
-	modelInfo, err := h.resolveModel(reqBody.Model)
+	modelInfo, err := h.resolveModel(ctx, reqBody.Model)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -146,7 +148,7 @@ func (h *ChatHandler) HandleImages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -163,7 +165,7 @@ func (h *ChatHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request) 
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -185,7 +187,7 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 		return
 	}
 	defer r.Body.Close()
-	modelInfo, err := h.resolveModel(model)
+	modelInfo, err := h.resolveModel(r.Context(), model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -237,7 +239,7 @@ func (h *ChatHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Requ
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -255,7 +257,7 @@ func (h *ChatHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -273,7 +275,7 @@ func (h *ChatHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Reque
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -307,7 +309,7 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, connData, err := h.getBestConnection(p, "", nil, "")
+	conn, connData, err := h.getBestConnectionWithContext(r.Context(), p, "", nil, "")
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, fmt.Sprintf("no connection for provider: %s", provider))
 		return

@@ -237,7 +237,7 @@ func (h *ChatHandler) applyTokenmaxxingRouting(ctx context.Context, modelsList [
 
 func (h *ChatHandler) resolveProviderTokenmaxxingScore(ctx context.Context, canonicalProvider string, now time.Time, allTableConns *[]*models.ProviderConnection, allTableConnsFetched *bool) *float64 {
 	var bestScore *float64
-	for _, quotas := range h.resolveProviderTokenmaxxingQuotas(canonicalProvider, now, allTableConns, allTableConnsFetched) {
+	for _, quotas := range h.resolveProviderTokenmaxxingQuotas(ctx, canonicalProvider, now, allTableConns, allTableConnsFetched) {
 		sc := ScoreQuotas(quotas, now)
 		if sc != nil && (bestScore == nil || *sc > *bestScore) {
 			bestScore = sc

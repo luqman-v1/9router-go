@@ -94,7 +94,7 @@ func (h *ChatHandler) persistAutoclawCredentials(ctx context.Context, connection
 // Only used when no go connection exists at all; resolution goes through the
 // standard connection path so health, stickiness and token refresh apply.
 func (h *ChatHandler) borrowZenKeyForGo(ctx context.Context, model string) (connID, connName, connEmail, apiKey string, err error) {
-	zenConns, err := h.Repo.GetProviderConnections("opencode-zen", true)
+	zenConns, err := h.Repo.ProviderConnectionsForRequest(ctx, "opencode-zen", true)
 	if err != nil {
 		return "", "", "", "", err
 	}
@@ -145,14 +145,14 @@ func (h *ChatHandler) handleAccountFallback(
 		return opencodeClosureError(provider, model, h.walkPoolOnFreeTierRefusal(pinnedParams, connObj, err))
 	}
 
-	if !handlerutil.IsProbeContext(ctx) && !h.Repo.IsProviderAvailable(ctx, provider, model) {
+	if !handlerutil.IsProbeContext(ctx) && !h.Repo.ProviderAvailableForRequest(ctx, provider, model) {
 		log.Warn("fallback", "skip unhealthy", "provider", provider, "model", model)
 		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
 	}
 
 	observ.IncFallback(provider, model, observ.FallbackReasonUnhealthy)
 
-	allConns, err := h.Repo.GetProviderConnections(provider, true)
+	allConns, err := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 	if err != nil || len(allConns) == 0 {
 		// opencode-go shares its backend account with opencode-zen: with no
 		// go connection configured, borrow the key from an active zen
