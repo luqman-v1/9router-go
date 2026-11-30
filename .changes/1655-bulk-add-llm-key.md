@@ -1,0 +1,3 @@
+### Fixed
+
+- Bulk-add keeps opaque Muse `LLM|id|secret` API keys whole instead of splitting on the first `|`, which truncated the secret and named the connection `LLM` (`decolua/9router@a199d777d6e304f560777aecb10c74d0e058e17e` parity). Non-Cloudflare lines matching `/^LLM\|/i` are kept whole as the apiKey and auto-named `LLM 1`, `LLM 2`, ...; Cloudflare `name|apiKey|accountId` and all `name|apiKey` parsing are unchanged.
