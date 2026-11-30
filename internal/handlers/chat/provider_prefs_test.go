@@ -90,6 +90,28 @@ func TestParseProviderPreferences(t *testing.T) {
 			active: false,
 		},
 		{
+			// A string axis must not arm a zero ceiling: encoding/json
+			// allocates the *float64 before failing on it, so the
+			// malformed value is dropped and the steer stays inert.
+			name:   "a string max_price axis arms nothing",
+			body:   `{"provider":{"max_price":{"prompt":"x"}}}`,
+			active: false,
+		},
+		{
+			// An axis out of float64 range is malformed the same way.
+			name:   "an overflowing max_price axis arms nothing",
+			body:   `{"provider":{"max_price":{"prompt":1e400}}}`,
+			active: false,
+		},
+		{
+			// A malformed axis must not drop the members written after
+			// it: the ceiling is dropped and only still restricts.
+			name:   "a malformed max_price axis keeps the members after it",
+			body:   `{"provider":{"max_price":{"prompt":"x"},"only":["openai"]}}`,
+			active: true,
+			only:   []string{"openai"},
+		},
+		{
 			name:              "require_parameters arms on its own",
 			body:              `{"provider":{"require_parameters":true},"messages":[{"role":"user","content":"hi"}]}`,
 			active:            true,

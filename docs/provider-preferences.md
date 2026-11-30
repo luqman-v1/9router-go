@@ -90,8 +90,9 @@ that is not in the combo.
 - **It is part of both cache keys.** A cached answer to an uncapped request
   is never served to a request that capped its spend.
 - **An empty object arms nothing.** `{"max_price":{}}` leaves the request on
-  exactly its historical path, and a malformed value (`"max_price":5`)
-  leaves the whole steer inert rather than failing the request.
+  exactly its historical path, and a malformed `max_price` is dropped — the
+  ceiling arms nothing — while the remaining preferences still apply, rather
+  than failing the request.
 
 ## `require_parameters` — only models that can serve what you sent
 

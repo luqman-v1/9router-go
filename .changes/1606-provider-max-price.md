@@ -34,8 +34,9 @@
   is never served to a request that capped its spend, while an identical
   repeat of the same cap still hits.
 - **It costs nothing on a request that does not ask for it.** The field is
-  parsed only when the body carries the object, and an unarmed or malformed
-  `max_price` leaves the whole steer inert, so a steer-less body is still
+  parsed only when the body carries the object, and an unarmed `max_price`
+  leaves the request on its historical path while a malformed one is dropped
+  and the remaining preferences still apply, so a steer-less body is still
   byte-identical through the strip the exact-prompt cache keys on.
 - `docs/provider-preferences.md` documents the field and the semantics
   above; `max_price` moves out of the "Not in v1" list it had sat in, with

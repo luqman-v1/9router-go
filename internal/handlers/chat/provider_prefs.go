@@ -205,6 +205,23 @@ func (h *ChatHandler) enforcePrefs(w http.ResponseWriter, prefs providerPreferen
 // for those bodies. jsontext name tokens compare unescaped, so the escaped
 // spelling is found. A body without the member is returned untouched — the
 // scan allocates nothing beyond the tokens it reads.
+
+// providerPreferencesWire is the decode shape for the provider object. It
+// embeds providerPreferences so every steer field decodes exactly once,
+// but shadows MaxPrice with the raw value: a malformed ceiling has to be
+// droppable on its own, without arming a zero cap and without aborting the
+// members decoded after it. The outer field wins over the embedded one —
+// it sits one level shallower — so the ceiling bytes land here and the
+// sibling fields land in the embedded struct, whichever order the client
+// wrote them in. jsontext.Value is the repo's raw-value carrier for this
+// (internal/db/aliases.go, internal/headroom/mcp.go).
+type providerPreferencesWire struct {
+	providerPreferences
+	// MaxPrice holds the raw max_price value, decoded separately by
+	// takeProviderPreferences: only a well-formed, armed ceiling is kept.
+	MaxPrice jsontext.Value `json:"max_price"`
+}
+
 func takeProviderPreferences(body []byte) (providerPreferences, []byte) {
 	raw, err := providerMemberValue(body)
 	if err != nil || len(raw) == 0 {
@@ -212,8 +229,23 @@ func takeProviderPreferences(body []byte) (providerPreferences, []byte) {
 	}
 	// A malformed object decodes to the inert default: routing preferences
 	// are a hint, and a typo in one must not take a working request down.
-	prefs := providerPreferences{}
-	_ = json.Unmarshal(raw, &prefs)
+	//
+	// max_price is decoded on its own, after the rest: encoding/json
+	// allocates a *float64 before failing on a malformed axis (a string,
+	// an out-of-range number), which armed a zero ceiling, and the failure
+	// aborted the members written after it, so a client's only/order/
+	// ignore was silently lost. A ceiling that fails to decode, or that
+	// decodes to no cap at all, is dropped — the remaining steer still
+	// applies — and only an armed ceiling is kept.
+	var wire providerPreferencesWire
+	_ = json.Unmarshal(raw, &wire)
+	prefs := wire.providerPreferences
+	if len(wire.MaxPrice) > 0 {
+		var ceiling maxPriceCeiling
+		if err := json.Unmarshal(wire.MaxPrice, &ceiling); err == nil && ceiling.armed() {
+			prefs.MaxPrice = &ceiling
+		}
+	}
 	if prefs.RequireParameters {
 		prefs.Requirements = DetectRequiredCapabilities(body)
 	}
