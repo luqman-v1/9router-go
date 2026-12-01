@@ -1,8 +1,13 @@
 package chat
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"regexp"
+
 	json "encoding/json/v2"
 
+	"9router/proxy/internal/constants"
 	"9router/proxy/internal/guardrails"
 )
 
@@ -43,9 +48,63 @@ func redactStoredSecrets(payload map[string]any) map[string]any {
 		return payload
 	}
 	mutated, _ := storedSecretEngine.ScanJSON(generic)
-	masked, ok := mutated.(map[string]any)
+	compacted := compactOversizedImages(mutated)
+	masked, ok := compacted.(map[string]any)
 	if !ok {
 		return payload
 	}
 	return masked
+}
+
+// dataImageURL matches an inline "data:image/<mime>;base64,<payload>" URL.
+// The mime is restricted to the token characters a real image subtype uses, so
+// a non-image data URL never matches and keeps its ordinary truncation.
+var dataImageURL = regexp.MustCompile(`^data:(image/[-\w.+/]+);base64,([\s\S]*)$`)
+
+// compactOversizedImages replaces oversized inline image data URLs with a
+// compact reference, leaving every other value untouched.
+//
+// An image data URL larger than the text limit would otherwise be head/tail
+// truncated into a corrupt half-image no viewer or decoder can read — dead
+// weight in the persisted row. The reference carries the mime, the base64
+// length, a 16-hex sha256 fingerprint (stable identity for correlation across
+// rows) and a short head, and never the raw bytes. Ported from OmniRoute main
+// 332e93b95 (open-sse/handlers/chatCore/logTruncation.ts
+// collapseOversizedDataUrlForLog); strings under the limit and non-image
+// oversize strings keep their existing behavior.
+func compactOversizedImages(v any) any {
+	switch t := v.(type) {
+	case string:
+		return collapseOversizedDataURLForLog(t)
+	case map[string]any:
+		for k, val := range t {
+			t[k] = compactOversizedImages(val)
+		}
+		return t
+	case []any:
+		for i, val := range t {
+			t[i] = compactOversizedImages(val)
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+func collapseOversizedDataURLForLog(s string) any {
+	if len(s) <= constants.MaxMessageContentLen {
+		return s
+	}
+	m := dataImageURL.FindStringSubmatch(s)
+	if m == nil {
+		return s
+	}
+	sum := sha256.Sum256([]byte(m[2]))
+	return map[string]any{
+		"_omniroute_image_ref": true,
+		"mime":                 m[1],
+		"base64Bytes":          len(m[2]),
+		"sha256":               hex.EncodeToString(sum[:])[:16],
+		"head":                 s[:64],
+	}
 }
