@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -77,6 +78,80 @@ func TestConnectionModelsErrorClassification(t *testing.T) {
 			}
 			if bodyStr := rec.Body.String(); !contains(bodyStr, tt.expectedSubstr) {
 				t.Errorf("expected body to contain %q, got %q", tt.expectedSubstr, bodyStr)
+			}
+		})
+	}
+}
+
+// An upstream provider rejecting a connection's credential is not the
+// dashboard's session expiry, but it was mirrored as HTTP 401 and the SPA's API
+// client navigates to the login screen on any 401 — the operator was thrown off
+// the provider page to the endpoint tab by an expired Google token. The
+// endpoint must answer a gateway error and keep the upstream status in the
+// body; every other status is still mirrored unchanged.
+func TestConnectionModels_ProviderRejectionIsNotSessionError(t *testing.T) {
+	tests := []struct {
+		name           string
+		data           string
+		probeStatus    int
+		wantCode       int
+		wantBodySubstr string
+	}{
+		{
+			name:           "upstream 401 becomes 502 and keeps the status in the body",
+			data:           `{"accessToken":"ya29.expired"}`,
+			probeStatus:    http.StatusUnauthorized,
+			wantCode:       http.StatusBadGateway,
+			wantBodySubstr: "failed to fetch models: 401",
+		},
+		{
+			name:           "missing token guard is not a session error either",
+			data:           `{}`,
+			wantCode:       http.StatusBadGateway,
+			wantBodySubstr: "no valid token found",
+		},
+		{
+			name:           "other upstream statuses mirror unchanged",
+			data:           `{"accessToken":"ya29.expired"}`,
+			probeStatus:    http.StatusTooManyRequests,
+			wantCode:       http.StatusTooManyRequests,
+			wantBodySubstr: "failed to fetch models: 429",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, cleanup := setupTestDB(t)
+			defer cleanup()
+
+			connID := "conn-status-" + strings.NewReplacer(" ", "-", ",", "", "(", "", ")", "").Replace(tt.name)
+			if _, err := repo.RawDB().Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES
+				(?, 'antigravity', 'oauth', 'AG', 1, 1, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, connID, tt.data); err != nil {
+				t.Fatalf("failed to seed connection: %v", err)
+			}
+
+			origProbe := validateProbeDo
+			defer func() { validateProbeDo = origProbe }()
+			validateProbeDo = func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
+				return tt.probeStatus, []byte(`{"error":{}}`), nil
+			}
+
+			h := NewDashboardHandler(repo)
+			r := chi.NewRouter()
+			r.Get("/api/providers/{id}/models", h.HandleGetConnectionModels)
+
+			req := httptest.NewRequest(http.MethodGet, "/api/providers/"+connID+"/models", nil)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+
+			if rec.Code == http.StatusUnauthorized {
+				t.Fatalf("401 makes the SPA log the operator out; got %d (%s)", rec.Code, rec.Body.String())
+			}
+			if rec.Code != tt.wantCode {
+				t.Errorf("expected status %d, got %d (body: %s)", tt.wantCode, rec.Code, rec.Body.String())
+			}
+			if bodyStr := rec.Body.String(); !contains(bodyStr, tt.wantBodySubstr) {
+				t.Errorf("expected body to contain %q, got %q", tt.wantBodySubstr, bodyStr)
 			}
 		})
 	}

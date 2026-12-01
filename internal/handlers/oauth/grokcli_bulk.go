@@ -261,11 +261,7 @@ func (h *OAuthHandler) HandleOAuthGrokCliBulkImport(w http.ResponseWriter, r *ht
 			continue
 		}
 
-		now := currentTimestamp()
-		_, err = h.Repo.RawDB().Exec(
-			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, 'grok-cli', 'oauth', ?, 1, ?, ?, ?)`,
-			connID, name, string(dataJSON), now, now,
-		)
+		err = h.createSealedConnection(r.Context(), connID, "grok-cli", "oauth", name, dataJSON)
 		if err != nil {
 			log.Error("oauth", "save Grok CLI bulk connection failed", "error", err)
 			failed++

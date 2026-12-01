@@ -88,7 +88,7 @@ func TestResolveModel_ProviderSlashModel(t *testing.T) {
 	repo := db.NewRepo(database)
 	handler := NewChatHandler(repo)
 
-	info, err := handler.resolveModel("deepseek/deepseek-chat")
+	info, err := handler.resolveModel(context.Background(), "deepseek/deepseek-chat")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestResolveModel_AliasResolution(t *testing.T) {
 	repo := db.NewRepo(database)
 	handler := NewChatHandler(repo)
 
-	info, err := handler.resolveModel("fast-model")
+	info, err := handler.resolveModel(context.Background(), "fast-model")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestResolveModel_ComboResolution(t *testing.T) {
 	repo := db.NewRepo(database)
 	handler := NewChatHandler(repo)
 
-	info, err := handler.resolveModel("my-combo")
+	info, err := handler.resolveModel(context.Background(), "my-combo")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestResolveModel_ProviderAlias(t *testing.T) {
 	handler := NewChatHandler(repo)
 
 	// "ds" is an alias for "deepseek"
-	info, err := handler.resolveModel("ds/deepseek-chat")
+	info, err := handler.resolveModel(context.Background(), "ds/deepseek-chat")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestResolveModel_EmptyModel(t *testing.T) {
 	repo := db.NewRepo(database)
 	handler := NewChatHandler(repo)
 
-	_, err := handler.resolveModel("")
+	_, err := handler.resolveModel(context.Background(), "")
 	if err == nil {
 		t.Error("expected error for empty model, got nil")
 	}
@@ -1092,7 +1092,7 @@ func TestResolveModel_PrefixProvider(t *testing.T) {
 	handler := NewChatHandler(repo)
 
 	// "bn/claude-sonnet-4.5" should resolve via prefix -> providerNode -> connection
-	info, err := handler.resolveModel("bn/claude-sonnet-4.5")
+	info, err := handler.resolveModel(context.Background(), "bn/claude-sonnet-4.5")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1125,7 +1125,7 @@ func TestResolveModel_PrefixProvider_NoConnection(t *testing.T) {
 
 	// resolveModel falls through to standard "provider/model" when the prefix node has no connection.
 	// The actual failure happens at getBestConnection time (returned as 404 by the handler).
-	info, err := handler.resolveModel("bn/claude-sonnet-4.5")
+	info, err := handler.resolveModel(context.Background(), "bn/claude-sonnet-4.5")
 	if err != nil {
 		t.Fatalf("resolveModel should not error (it defers connection lookup): %v", err)
 	}

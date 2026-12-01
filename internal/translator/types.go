@@ -331,12 +331,20 @@ type ClaudeOutputConfig struct {
 }
 
 // ClaudeRequest is the full Claude /v1/messages request body.
+//
+// The three optional controls a Claude client may send in any JSON type are
+// held as raw values and validated on conversion: a string-encoded
+// "max_tokens": "4096" used to fail the unmarshal of the whole body, and 0 or
+// a negative budget used to reach the upstream (CLIProxyAPI 36c837c6 #8214
+// prior art — not decolua parity).
 type ClaudeRequest struct {
 	Model        string              `json:"model"`
 	Messages     []ClaudeMessage     `json:"messages"`
 	System       jsontext.Value      `json:"system,omitempty"`
 	Temperature  *float64            `json:"temperature,omitempty"`
-	MaxTokens    *int                `json:"max_tokens,omitempty"`
+	MaxTokens    jsontext.Value      `json:"max_tokens,omitempty"`
+	TopP         jsontext.Value      `json:"top_p,omitempty"`
+	StopSequence jsontext.Value      `json:"stop_sequences,omitempty"`
 	Thinking     *ClaudeThinking     `json:"thinking,omitempty"`
 	OutputConfig *ClaudeOutputConfig `json:"output_config,omitempty"`
 	Tools        []ClaudeTool        `json:"tools,omitempty"`
@@ -355,9 +363,12 @@ type OpenAIRequest struct {
 	ToolChoice          any             `json:"tool_choice,omitempty"`
 	// ParallelToolCalls carries OpenAI's single-tool-call policy. Pointer so an
 	// absent field stays absent while an explicit false still serialises.
-	ParallelToolCalls *bool  `json:"parallel_tool_calls,omitempty"`
-	ReasoningEffort   string `json:"reasoning_effort,omitempty"`
-	Stream            bool   `json:"stream,omitempty"`
+	ParallelToolCalls *bool    `json:"parallel_tool_calls,omitempty"`
+	TopP              *float64 `json:"top_p,omitempty"`
+	// Stop is OpenAI's string-or-array stop field, so it stays untyped.
+	Stop            any    `json:"stop,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	Stream          bool   `json:"stream,omitempty"`
 }
 
 // OpenAIMessage is a single message in OpenAI format.

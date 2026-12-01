@@ -9,10 +9,11 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"9router/proxy/internal/atomicfile"
 
 	"9router/proxy/internal/log"
 )
@@ -442,11 +443,16 @@ func SyncModelCatalog(ctx context.Context, client *http.Client, filePath string)
 	syncState.ModelCount = len(modelsMap)
 	syncStateMu.Unlock()
 
-	// Write to disk if filePath configured
+	// Write to disk if filePath configured. The temp → sync → rename replace is
+	// what keeps a sync interrupted halfway from leaving a truncated catalog
+	// behind, which the next boot would fail to decode.
 	if filePath != "" {
-		_ = os.MkdirAll(filepath.Dir(filePath), 0755)
 		if outBytes, err := json.Marshal(synced, jsontext.WithIndent("  ")); err == nil {
-			_ = os.WriteFile(filePath, outBytes, 0644)
+			if writeErr := atomicfile.WriteFile(filePath, outBytes, 0o644); writeErr != nil {
+				// The in-memory catalog is already live; a disk failure must not
+				// fail an otherwise successful sync.
+				log.Warn("catalog_sync", "write catalog file failed", "path", filePath, "error", writeErr)
+			}
 		}
 	}
 

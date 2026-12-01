@@ -277,7 +277,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 			// same shape the request would have had without the combo.
 			log.Info("combo", "budget ceiling reached, combo withheld", "combo", reqBody.Model)
 			h.recordComboBudgetCall(reqBody.Model)
-			h.handleSingleModel(ctx, w, body, h.singleModelFromCombo(modelInfo, augmented), reqBody.Stream, false)
+			h.handleSingleModel(ctx, w, body, h.singleModelFromCombo(ctx, modelInfo, augmented), reqBody.Stream, false)
 			return
 		}
 		h.recordComboBudgetCall(reqBody.Model)
@@ -463,7 +463,12 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	if cfg, err := h.getProviderConfigCtx(r.Context(), modelInfo.Provider, nil); err == nil {
 		providerCfg = cfg
 		if !claudeNative {
-			claudeNative = cfg != nil && cfg.Format == providers.FormatClaude
+			claudeNative = cfg != nil && (cfg.Format == providers.FormatClaude ||
+				// A provider with a second, Messages-shaped endpoint serves a
+				// /v1/messages caller on it (upstream transports[]), so the
+				// body stays Claude instead of being converted to Chat and
+				// back. The OpenAI lane declares no such endpoint.
+				cfg.ClaudeMessagesURL != "")
 		}
 	}
 	// A multi-lane provider (opencode-zen, kimi, commandcode-goat, …) has no
@@ -598,7 +603,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 			// first member serves the turn as a plain single-model request.
 			log.Info("combo", "budget ceiling reached, combo withheld", "combo", reqBody.Model)
 			h.recordComboBudgetCall(reqBody.Model)
-			h.handleMessagesSingleModel(ctx, w, workingBody, h.singleModelFromCombo(modelInfo, augmented), reqBody.Stream, translateResponse)
+			h.handleMessagesSingleModel(ctx, w, workingBody, h.singleModelFromCombo(ctx, modelInfo, augmented), reqBody.Stream, translateResponse)
 			return
 		}
 		h.recordComboBudgetCall(reqBody.Model)
@@ -886,7 +891,7 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	modelInfo, err := h.resolveModel(modelID)
+	modelInfo, err := h.resolveModel(r.Context(), modelID)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, fmt.Sprintf("model not found: %s", modelID))
 		return

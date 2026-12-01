@@ -791,3 +791,70 @@ func TestTransformCodebuddyBody_ReasoningMapping(t *testing.T) {
 		t.Errorf("reasoning_content should be deleted/mapped, got %q", asst.ReasoningContent)
 	}
 }
+
+// A trailing chunk that carries an empty, whitespace-only or null
+// finish_reason must not clear the terminal reason an earlier chunk latched.
+// Upstreams that append a usage-only or keep-alive frame after the terminal
+// frame otherwise had a real reason (SAFETY, MAX_TOKENS, tool_calls) masked as
+// "stop". Prior art: CLIProxyAPI 0b29bf1baef33576f7945b4b30fe192a6433cddd.
+func TestSSEToOpenAIJSON_KeepsTerminalFinishReason(t *testing.T) {
+	tests := []struct {
+		name  string
+		trail string
+	}{
+		{name: "trailing empty string", trail: `{"choices":[{"index":0,"delta":{},"finish_reason":""}]}`},
+		{name: "trailing whitespace", trail: `{"choices":[{"index":0,"delta":{},"finish_reason":"   "}]}`},
+		{name: "trailing null", trail: `{"choices":[{"index":0,"delta":{},"finish_reason":null}]}`},
+		{name: "trailing absent", trail: `{"choices":[{"index":0,"delta":{}}]}`},
+		{name: "trailing usage-only chunk", trail: `{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sse := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
+				"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+				"data: " + tt.trail + "\n\n" +
+				"data: [DONE]\n\n"
+			out, ok := sseToOpenAIJSON([]byte(sse))
+			if !ok {
+				t.Fatal("expected SSE detected")
+			}
+			var resp struct {
+				Choices []struct {
+					FinishReason string `json:"finish_reason"`
+				} `json:"choices"`
+			}
+			if err := json.Unmarshal(out, &resp); err != nil {
+				t.Fatalf("output not valid JSON: %v\n%s", err, out)
+			}
+			if len(resp.Choices) != 1 {
+				t.Fatalf("expected 1 choice, got %d", len(resp.Choices))
+			}
+			if resp.Choices[0].FinishReason != "tool_calls" {
+				t.Errorf("finish_reason = %q, want %q", resp.Choices[0].FinishReason, "tool_calls")
+			}
+		})
+	}
+}
+
+// The guard must not invent a reason: a stream that never reported one still
+// folds to the "stop" default the fold has always used.
+func TestSSEToOpenAIJSON_NoFinishReasonStillDefaultsToStop(t *testing.T) {
+	sse := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":null}]}\n\n" +
+		"data: [DONE]\n\n"
+	out, ok := sseToOpenAIJSON([]byte(sse))
+	if !ok {
+		t.Fatal("expected SSE detected")
+	}
+	var resp struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		t.Fatalf("output not valid JSON: %v\n%s", err, out)
+	}
+	if len(resp.Choices) != 1 || resp.Choices[0].FinishReason != "stop" {
+		t.Errorf("finish_reason = %+v, want stop", resp.Choices)
+	}
+}

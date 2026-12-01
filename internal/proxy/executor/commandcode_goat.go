@@ -248,9 +248,9 @@ func commandcodeGoatDial(ctx context.Context, req *Request, url string, body []b
 
 // sanitizeCommandcodeGoatChatBody cleans up OpenAI chat request bodies before sending to
 // /provider/v1/chat/completions. The Command Code Provider API strictly validates message
-// content: null or empty-array content on user/tool/system roles returns HTTP 400
-// ("Invalid input: messages.N.content"), and foreign block types (like tool_result from
-// mixed-combo translation) must be serialized to plain text.
+// content: null, missing, or empty content on user/system roles is rejected with HTTP 400
+// (tool messages accept ""), and foreign block types (like tool_result from mixed-combo
+// translation) must be serialized to plain text.
 func sanitizeCommandcodeGoatChatBody(body []byte) []byte {
 	var reqMap map[string]any
 	if err := json.Unmarshal(body, &reqMap); err != nil {
@@ -261,25 +261,42 @@ func sanitizeCommandcodeGoatChatBody(body []byte) []byte {
 		return body
 	}
 	changed := false
-	for i, m := range msgs {
+	cleaned := make([]any, 0, len(msgs))
+	for _, m := range msgs {
 		msgMap, ok := m.(map[string]any)
 		if !ok {
+			cleaned = append(cleaned, m)
 			continue
 		}
 		role, _ := msgMap["role"].(string)
 		content := msgMap["content"]
 
 		if content == nil {
-			if role == "tool" || role == "user" || role == "system" {
+			if role == "tool" {
 				msgMap["content"] = ""
-				msgs[i] = msgMap
 				changed = true
+			} else if role == "user" || role == "system" {
+				// Live validation rejects empty user/system messages with 400.
+				changed = true
+				continue
+			}
+		} else if s, ok := content.(string); ok {
+			if s == "" && (role == "user" || role == "system") {
+				changed = true
+				continue
 			}
 		} else if arr, ok := content.([]any); ok {
 			if len(arr) == 0 {
-				msgMap["content"] = ""
-				msgs[i] = msgMap
-				changed = true
+				if role == "tool" {
+					msgMap["content"] = ""
+					changed = true
+				} else if role == "user" || role == "system" {
+					changed = true
+					continue
+				} else {
+					msgMap["content"] = ""
+					changed = true
+				}
 			} else {
 				cleanParts := make([]any, 0, len(arr))
 				partChanged := false
@@ -310,22 +327,29 @@ func sanitizeCommandcodeGoatChatBody(body []byte) []byte {
 					}
 				}
 				if len(cleanParts) == 0 {
-					msgMap["content"] = ""
-					msgs[i] = msgMap
-					changed = true
+					if role == "tool" {
+						msgMap["content"] = ""
+						changed = true
+					} else if role == "user" || role == "system" {
+						changed = true
+						continue
+					} else {
+						msgMap["content"] = ""
+						changed = true
+					}
 				} else if partChanged {
 					msgMap["content"] = cleanParts
-					msgs[i] = msgMap
 					changed = true
 				}
 			}
 		}
+		cleaned = append(cleaned, msgMap)
 	}
 	if !changed {
 		return body
 	}
-	reqMap["messages"] = msgs
-	out, err := json.Marshal(reqMap)
+	reqMap["messages"] = cleaned
+	out, err := json.Marshal(reqMap, json.Deterministic(true))
 	if err != nil {
 		return body
 	}

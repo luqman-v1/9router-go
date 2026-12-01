@@ -394,7 +394,7 @@ func (h *ChatHandler) resolveSmartChoice(ctx context.Context, body []byte, model
 // querySystemOneRouter performs the evaluation call against the router
 // model's provider, using the same URL rules as the /v1/systemone lane.
 func (h *ChatHandler) querySystemOneRouter(ctx context.Context, targetModel, state string, criteria map[string]any) (*smartChoice, error) {
-	modelInfo, err := h.resolveModel(targetModel)
+	modelInfo, err := h.resolveModel(ctx, targetModel)
 	if err != nil || modelInfo == nil {
 		log.Warn("combo", "smart-router: unrecognized router model", "model", targetModel)
 		return nil, fmt.Errorf("unrecognized router model")

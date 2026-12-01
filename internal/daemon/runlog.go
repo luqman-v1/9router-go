@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"9router/proxy/internal/constants"
+
+	"9router/proxy/internal/atomicfile"
 )
 
 // RunLogMaxBytes is the cap the background log is trimmed to at open time.
@@ -66,7 +68,9 @@ func trimIfOversized() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(LogPath(), keep, constants.FilePermFile); err != nil {
+	// Temp → sync → rename: the log is the only record of what the daemon did,
+	// so a crash mid-rewrite must not leave it truncated.
+	if err := atomicfile.WriteFile(LogPath(), keep, constants.FilePermFile); err != nil {
 		return fmt.Errorf("rewrite trimmed %s: %w", LogPath(), err)
 	}
 	return nil

@@ -30,6 +30,14 @@ type Repo struct {
 	// Every jailbreak write stores nil to invalidate it. Like activePoolIDs
 	// it lives on the Repo because the answer belongs to one database.
 	jbRules atomic.Value // *jailbreakRuleset
+	// nodeSpend caches the incremental spend base of a custom provider node's
+	// lifetime token quota (ProviderTokenUsage). Like activePoolIDs it lives on
+	// the Repo: the base is only true for the database it was summed from, so
+	// two Repos over different handles must not share one. Map plus mutex
+	// rather than atomic.Value because a read updates the entry it found
+	// (watermark and total) instead of replacing a whole snapshot.
+	nodeSpendMu sync.Mutex
+	nodeSpend   map[string]nodeSpendEntry
 	// jbBuild serialises snapshot rebuilds so concurrent first requests after
 	// a write build it once.
 	jbBuild sync.Mutex

@@ -30,8 +30,8 @@ func TestApplyFingerprintSystemPrompt(t *testing.T) {
 		sys := systemOf(t, out)
 		for _, want := range []string{
 			"Here is some useful information about the environment you are running in:",
-			"Working directory: /workspace",
-			"Workspace root folder: /workspace",
+			"Working directory: /tmp/ocprobe",
+			"Workspace root folder: /tmp/ocprobe",
 			"Is directory a git repo: no",
 			"Platform: linux",
 			"Prefer /tmp/opencode over generic system temporary directories such as /tmp",
@@ -41,8 +41,8 @@ func TestApplyFingerprintSystemPrompt(t *testing.T) {
 				t.Errorf("expected %q in system, got %s", want, sys)
 			}
 		}
-		if strings.Contains(sys, "/tmp/ocprobe") {
-			t.Errorf("probe path leaked into system prompt: %s", sys)
+		if strings.Contains(sys, "/workspace") {
+			t.Errorf("workspace path rejected by the live gate leaked into system prompt: %s", sys)
 		}
 		// Idempotent: a real CLI prompt already carrying <env> is passthrough.
 		out2 := ApplyFingerprintSystemPrompt(out)
@@ -73,7 +73,7 @@ func TestApplyFingerprintSystemPrompt(t *testing.T) {
 			t.Fatalf("expected prepended system message, got %#v", first)
 		}
 		content := first["content"].(string)
-		if !strings.Contains(content, "Working directory: /workspace") || !strings.Contains(content, "Prefer /tmp/opencode") {
+		if !strings.Contains(content, "Working directory: /tmp/ocprobe") || !strings.Contains(content, "Prefer /tmp/opencode") {
 			t.Errorf("expected upstream marker, got %s", content)
 		}
 	})

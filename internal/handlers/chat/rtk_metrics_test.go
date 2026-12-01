@@ -416,6 +416,21 @@ func TestResolveCompressionMode(t *testing.T) {
 			},
 			wantMode: "stacked",
 		},
+		{
+			name: "Safe cleanup only",
+			setupConfig: func(ts *shared.TokenSaverConfig) {
+				ts.SetSafeCleanup(true)
+			},
+			wantMode: "cleanup",
+		},
+		{
+			name: "Safe cleanup + dedup -> stacked",
+			setupConfig: func(ts *shared.TokenSaverConfig) {
+				ts.SetSafeCleanup(true)
+				ts.SetDedup(true)
+			},
+			wantMode: "stacked",
+		},
 	}
 
 	for _, tt := range tests {

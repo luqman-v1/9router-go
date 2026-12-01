@@ -336,17 +336,46 @@ func TestConvertClaudeMessage_ToolResultImageHoisting(t *testing.T) {
 }
 
 func TestConvertClaudeMessage_EmptyBlocks(t *testing.T) {
-	msg := ClaudeMessage{
-		Role:    "user",
-		Content: jsontext.Value(`[]`),
-	}
-	results, err := convertClaudeMessage(msg, false)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 message, got %d", len(results))
-	}
+	t.Run("user empty blocks dropped", func(t *testing.T) {
+		msg := ClaudeMessage{
+			Role:    "user",
+			Content: jsontext.Value(`[]`),
+		}
+		results, err := convertClaudeMessage(msg, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(results) != 0 {
+			t.Fatalf("expected 0 messages, got %d: %#v", len(results), results)
+		}
+	})
+	t.Run("assistant empty blocks keeps turn", func(t *testing.T) {
+		msg := ClaudeMessage{
+			Role:    "assistant",
+			Content: jsontext.Value(`[]`),
+		}
+		results, err := convertClaudeMessage(msg, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(results) != 1 {
+			t.Fatalf("expected 1 message, got %d", len(results))
+		}
+	})
+	t.Run("user empty text block dropped by TranslateClaudeToOpenAI", func(t *testing.T) {
+		claude := []byte(`{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":""}]},{"role":"user","content":"hi"}]}`)
+		out, err := TranslateClaudeToOpenAI(claude, "commandcode-goat", "deepseek/deepseek-v4.1-flash")
+		if err != nil {
+			t.Fatalf("TranslateClaudeToOpenAI: %v", err)
+		}
+		var req OpenAIRequest
+		if err := json.Unmarshal(out, &req); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if len(req.Messages) != 1 || req.Messages[0].Content != "hi" {
+			t.Fatalf("messages = %#v, want only non-empty user message", req.Messages)
+		}
+	})
 }
 
 // --- BudgetToLevel (unified map; port of upstream budgetToLevel) ---

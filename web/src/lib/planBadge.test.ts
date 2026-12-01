@@ -21,6 +21,15 @@ describe('planLabel', () => {
     expect(planLabel('chatgptfreeplan')).toBe('Free')
   })
 
+  // Antigravity sends the verified paid-tier label. Ultra and Ultra Lite are
+  // separate entitlements, so the folding must keep them apart.
+  it('keeps the antigravity tiers distinct', () => {
+    expect(planLabel('Pro')).toBe('Pro')
+    expect(planLabel('Ultra')).toBe('Ultra')
+    expect(planLabel('Ultra Lite')).toBe('Ultra Lite')
+    expect(planLabel('Free/Plus')).toBe('Free/Plus')
+  })
+
   it('draws nothing for an absent tier rather than a raw code', () => {
     expect(planLabel(null)).toBeNull()
     expect(planLabel('')).toBeNull()

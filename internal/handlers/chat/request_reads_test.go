@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,12 @@ func countRequestRead(query string) {
 		key = "providerNodes_point" // GetProviderLimits point lookup, expected
 	case strings.Contains(query, "FROM providerNodes"):
 		key = "providerNodes"
+	case strings.Contains(query, "SELECT data FROM providerConnections WHERE provider = ? AND isActive"):
+		key = "providerConnectionsAvail" // IsProviderAvailable probe
+	case strings.Contains(query, "FROM providerConnections WHERE provider = ? AND isActive"),
+		strings.Contains(query, "FROM providerConnections WHERE isActive = TRUE"),
+		strings.Contains(query, "FROM providerConnections WHERE provider = ?"):
+		key = "providerConnections"
 	case strings.Contains(query, "FROM kv WHERE scope = ? AND key = ?"):
 		key = "kv_point"
 	default:
@@ -243,5 +250,287 @@ func TestWithRequestSettingsIsIdempotent(t *testing.T) {
 	repo.SettingsRawForRequest(ctx)
 	if got := requestReadCount("settings_row"); got != 1 {
 		t.Fatalf("idempotent re-install caused %d row reads, want 1", got)
+	}
+}
+
+// TestRequestReadsConnectionListOncePerProvider proves one full chat request
+// probes the connection list at most once per distinct provider: the
+// resolution walk, the access gate and the dispatcher share one read through
+// the request holder. The bare-model resolution walks provider probes
+// (openai, then anthropic, then deepseek — the seeded connection's provider)
+// and a prefixed model resolves straight to its provider, so those are the
+// exact counts, not bounds. Before the holder, the same requests paid 5 and
+// 2 reads respectively (issue #1702).
+func TestRequestReadsConnectionListOncePerProvider(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		model string
+		want  int64
+	}{
+		{"prefixed", "deepseek/deepseek-chat", 1},
+		{"bare_model", "gpt-4o-mini", 3},
+		{"bare_provider", "openai", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database, _, cleanup := setupRequestReadsDB(t)
+			defer cleanup()
+			handler := NewChatHandler(db.NewRepo(database))
+
+			resetRequestReads()
+			runOneChatRequestModel(t, handler, tc.model)
+			if got := requestReadCount("providerConnections"); got != tc.want {
+				t.Fatalf("one request for %q read the connection list %d times, want %d", tc.model, got, tc.want)
+			}
+			if got := requestReadCount("providerConnectionsAvail"); got != 1 {
+				t.Fatalf("one request for %q probed provider availability %d times, want 1", tc.model, got)
+			}
+		})
+	}
+}
+
+// runOneChatRequestModel drives one full non-streaming chat request for the
+// given model id.
+func runOneChatRequestModel(t *testing.T, h *ChatHandler, model string) {
+	t.Helper()
+	reqBody := `{"model":"` + model + `","messages":[{"role":"user","content":"hello"}],"stream":false}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(reqBody))
+	req.Header.Set("Authorization", "Bearer test-api-key")
+	rec := httptest.NewRecorder()
+	h.HandleChatCompletions(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for %q, got %d body %s", model, rec.Code, rec.Body.String())
+	}
+}
+
+// TestProviderConnectionsForRequestMemoizes proves the holder answers
+// repeated reads of the same (provider, activeOnly) from one database read,
+// and that a failed read is not retried once per helper inside one request.
+func TestProviderConnectionsForRequestMemoizes(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	ctx := withRequestMemos(context.Background())
+	resetRequestReads()
+	first, err := repo.ProviderConnectionsForRequest(ctx, "deepseek", true)
+	if err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	second, err := repo.ProviderConnectionsForRequest(ctx, "deepseek", true)
+	if err != nil {
+		t.Fatalf("second read: %v", err)
+	}
+	if got := requestReadCount("providerConnections"); got != 1 {
+		t.Fatalf("two reads of one (provider, activeOnly) paid %d database reads, want 1", got)
+	}
+	// A different key is its own read: the memo is keyed on both inputs.
+	if _, err := repo.ProviderConnectionsForRequest(ctx, "deepseek", false); err != nil {
+		t.Fatalf("activeOnly=false read: %v", err)
+	}
+	if got := requestReadCount("providerConnections"); got != 2 {
+		t.Fatalf("a distinct key paid %d total reads, want 2", got)
+	}
+	if len(first) != len(second) {
+		t.Fatalf("memoized read returned %d connections, first read returned %d", len(second), len(first))
+	}
+}
+
+// TestProviderConnectionsForRequestHandsOutCopies proves a caller cannot
+// poison the memo: the round-robin winner stamps LastUsedAt on the
+// connection it selected, and the next reader of the same request must not
+// see that stamp.
+func TestProviderConnectionsForRequestHandsOutCopies(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	ctx := withRequestMemos(context.Background())
+	resetRequestReads()
+	first, err := repo.ProviderConnectionsForRequest(ctx, "deepseek", true)
+	if err != nil || len(first) == 0 {
+		t.Fatalf("read: %v (%d conns)", err, len(first))
+	}
+	// The winner-stamp pattern the rotation loop uses: the pointer fields are
+	// replaced, not written through.
+	stamp := "2099-01-01T00:00:00Z"
+	consec := 7
+	first[0].LastUsedAt = &stamp
+	first[0].ConsecutiveUseCount = &consec
+
+	second, err := repo.ProviderConnectionsForRequest(ctx, "deepseek", true)
+	if err != nil || len(second) == 0 {
+		t.Fatalf("second read: %v (%d conns)", err, len(second))
+	}
+	if second[0].LastUsedAt != nil && *second[0].LastUsedAt == stamp {
+		t.Fatalf("a caller's last-used stamp leaked into the memoized connection")
+	}
+	if second[0].ConsecutiveUseCount != nil && *second[0].ConsecutiveUseCount == consec {
+		t.Fatalf("a caller's use-count leaked into the memoized connection")
+	}
+}
+
+// TestProviderConnectionsForRequestConcurrentDistinctKeysNoRace pins the
+// holder map against the production shape: one request's context is shared
+// across goroutines (the fusion panels each run on the request ctx), and a
+// combo whose panel members resolve to different providers misses distinct
+// memo keys at once. The hand-out must be guarded by the mutex the holder
+// documents — run with -race.
+func TestProviderConnectionsForRequestConcurrentDistinctKeysNoRace(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	ctx := withRequestMemos(context.Background())
+	resetRequestReads()
+	const misses = 64
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < misses; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			provider := "provider-" + strconv.Itoa(i)
+			<-start // every first-time miss lands at once, like the fusion panels
+			if _, err := repo.ProviderConnectionsForRequest(ctx, provider, true); err != nil {
+				t.Errorf("concurrent read: %v", err)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+}
+
+// TestProviderConnectionsForRequestNilCtx proves the exported entry point
+// honours its contract: a nil ctx resolves without memos instead of panicking.
+func TestProviderConnectionsForRequestNilCtx(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	// The exported contract says a nil ctx resolves without memos (see
+	// ResolveModel's doc comment) — the nil is the case being pinned, so it
+	// arrives as a typed variable: SA1012 only bars accidental nil literals.
+	var nilCtx context.Context
+	conns, err := repo.ProviderConnectionsForRequest(nilCtx, "deepseek", true)
+	if err != nil {
+		t.Fatalf("nil ctx read: %v", err)
+	}
+	if len(conns) == 0 {
+		t.Fatal("nil ctx read returned no connections, want the plain fallthrough read")
+	}
+	repo.ProviderAvailableForRequest(nilCtx, "deepseek", "deepseek/deepseek-chat")
+}
+
+// TestProviderConnectionsMemoDoesNotOutliveRequest proves the memo is per
+// request: a fresh context reads the list again, so a connection the
+// dashboard adds, removes or disables between two requests is never served
+// stale.
+func TestProviderConnectionsMemoDoesNotOutliveRequest(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	first := withRequestMemos(context.Background())
+	resetRequestReads()
+	if _, err := repo.ProviderConnectionsForRequest(first, "deepseek", true); err != nil {
+		t.Fatalf("first request: %v", err)
+	}
+	if got := requestReadCount("providerConnections"); got != 1 {
+		t.Fatalf("first request paid %d reads, want 1", got)
+	}
+	second := withRequestMemos(context.Background())
+	if _, err := repo.ProviderConnectionsForRequest(second, "deepseek", true); err != nil {
+		t.Fatalf("second request: %v", err)
+	}
+	if got := requestReadCount("providerConnections"); got != 2 {
+		t.Fatalf("second request paid %d total reads, want 2 (fresh memo, not a stale one)", got)
+	}
+}
+
+// TestWithRequestConnectionsIsIdempotent proves a nested re-install keeps
+// the first holder instead of dropping memoized entries.
+func TestWithRequestConnectionsIsIdempotent(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	ctx := db.WithRequestConnections(context.Background())
+	resetRequestReads()
+	_, _ = repo.ProviderConnectionsForRequest(ctx, "deepseek", true)
+	ctx = db.WithRequestConnections(ctx) // nested re-install
+	_, _ = repo.ProviderConnectionsForRequest(ctx, "deepseek", true)
+	if got := requestReadCount("providerConnections"); got != 1 {
+		t.Fatalf("idempotent re-install caused %d reads, want 1", got)
+	}
+}
+
+// TestProviderConnectionsForRequestWithoutHolderFallsBack proves a caller
+// with no holder installed (dashboard paths, background jobs) still answers
+// correctly — one plain read per call, exactly as before the holder existed.
+func TestProviderConnectionsForRequestWithoutHolderFallsBack(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	resetRequestReads()
+	if _, err := repo.ProviderConnectionsForRequest(context.Background(), "deepseek", true); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	if _, err := repo.ProviderConnectionsForRequest(context.Background(), "deepseek", true); err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if got := requestReadCount("providerConnections"); got != 2 {
+		t.Fatalf("holderless calls paid %d reads, want 2 (per-call reads, unmemoized)", got)
+	}
+}
+
+// TestProviderAvailableForRequestMemoizes proves the health pre-check the
+// fallback loop runs per candidate reads once per (provider, model) per
+// request. A fallback over one provider's accounts paid one availability read
+// per attempt before the holder covered it.
+func TestProviderAvailableForRequestMemoizes(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	ctx := withRequestMemos(context.Background())
+	resetRequestReads()
+	first := repo.ProviderAvailableForRequest(ctx, "deepseek", "deepseek-chat")
+	second := repo.ProviderAvailableForRequest(ctx, "deepseek", "deepseek-chat")
+	if got := requestReadCount("providerConnectionsAvail"); got != 1 {
+		t.Fatalf("two availability checks paid %d database reads, want 1", got)
+	}
+	if first != second {
+		t.Fatalf("memoized availability flipped: %v vs %v", first, second)
+	}
+	// A different model is its own read: lock state is per model.
+	_ = repo.ProviderAvailableForRequest(ctx, "deepseek", "other-model")
+	if got := requestReadCount("providerConnectionsAvail"); got != 2 {
+		t.Fatalf("a distinct model paid %d total reads, want 2", got)
+	}
+}
+
+// TestRequestReadsMediaDispatchSharesTheMemo proves the media handlers'
+// connection lookup reuses the request holder's connection-list read: the
+// resolution walk and the dispatcher pay one read between them. Before
+// buildProviderCtx took the request ctx, the dispatcher looked the
+// connection up on context.Background() — a second, holderless read that
+// also dropped the request's service kind.
+func TestRequestReadsMediaDispatchSharesTheMemo(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	handler := NewChatHandler(db.NewRepo(database))
+
+	req := httptest.NewRequest("POST", "/images/generations", strings.NewReader(`{"model":"gpt-4o-mini"}`))
+	req.Header.Set("Authorization", "Bearer test-api-key")
+	req = req.WithContext(withRequestMemos(req.Context()))
+	rec := httptest.NewRecorder()
+	resetRequestReads()
+	handler.HandleImages(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body %s", rec.Code, rec.Body.String())
+	}
+	if got := requestReadCount("providerConnections"); got != 3 {
+		t.Fatalf("media request read the connection list %d times, want 3 (dispatch must reuse the holder)", got)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"9router/proxy/internal/atomicfile"
+
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
 	"encoding/json/jsontext"
@@ -25,11 +27,6 @@ import (
 // everything else in the file belongs to pi or the user and is preserved.
 
 const piProviderName = "9router"
-
-// piPlaceholderKey is the fake key old clients sent when they could not read
-// the stored one back. It was never a real credential and must never be
-// written into a config.
-const piPlaceholderKey = "sk_9router"
 
 // PiHandler serves the pi settings API. repo backs the API-key fallback for a
 // caller that sends none.
@@ -472,48 +469,22 @@ func piIntOr(v any, fallback int) int {
 	return fallback
 }
 
-// resolveAPIKey ports resolveCliApiKey (resolveApiKey.js): the caller's key,
-// then the previously stored one, then the first active dashboard key, then ""
-// — a deployment without requireApiKey works with no key at all, and the
-// placeholder is never written.
+// resolveAPIKey is PiHandler's entry to the shared resolveCLIKey: the caller's
+// key, then the previously stored one, then the first active dashboard key,
+// then "".
 func (h *PiHandler) resolveAPIKey(caller, stored any) string {
-	if key := strings.TrimSpace(strAny(caller)); key != "" && key != piPlaceholderKey {
-		return key
-	}
-	if key := strings.TrimSpace(strAny(stored)); key != "" && key != piPlaceholderKey {
-		return key
-	}
-	if h.repo == nil {
-		return ""
-	}
-	keys, err := h.repo.GetApiKeys()
-	if err != nil {
-		return ""
-	}
-	for _, k := range keys {
-		if k.IsActive == 1 {
-			if key := strings.TrimSpace(k.Key); key != "" {
-				return key
-			}
-		}
-	}
-	return ""
+	return resolveCLIKey(h.repo, caller, stored)
 }
 
-// strAny reads the string a config value decodes to, "" otherwise.
-func strAny(v any) string {
-	s, _ := v.(string)
-	return s
-}
 
 // writePiConfig marshals with the two-space indent pi's own tooling writes and
-// hands the file back with the same permissions upstream writes it with.
+// hands the file back atomically, keeping whatever mode the file already had.
 func writePiConfig(path string, config map[string]any) error {
 	out, err := json.Marshal(config, jsontext.WithIndent("  "))
 	if err != nil {
 		return fmt.Errorf("marshal pi models.json: %w", err)
 	}
-	if err := os.WriteFile(path, out, 0o644); err != nil {
+	if err := atomicfile.WriteFile(path, out, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

@@ -23,6 +23,7 @@ func TestParseProviderPreferences(t *testing.T) {
 		completionCap     *float64
 		requireParameters bool
 		wantRequirements  map[string]bool
+		sort              string
 	}{
 		{
 			name:   "absent object is inert",
@@ -51,6 +52,34 @@ func TestParseProviderPreferences(t *testing.T) {
 			body:   `{"provider":{"order":["groq","openai"]}}`,
 			active: true,
 			order:  []string{"groq", "openai"},
+		},
+		{
+			name:   "sort price activates and parses",
+			body:   `{"provider":{"sort":"price"}}`,
+			active: true,
+			sort:   "price",
+		},
+		{
+			// The spelling is normalized: a client may capitalize the
+			// metric and the gateway still knows which one it is.
+			name:   "sort latency normalizes",
+			body:   `{"provider":{"sort":" LATENCY "}}`,
+			active: true,
+			sort:   "latency",
+		},
+		{
+			// A misspelled metric reads exactly like an absent one,
+			// the same fail-open shape the max_price ceiling already
+			// uses for a malformed axis: the request keeps its
+			// historical path instead of failing.
+			name:   "a misspelled sort value arms nothing",
+			body:   `{"provider":{"sort":"throughpu"}}`,
+			active: false,
+		},
+		{
+			name:   "a sort value outside the metric set is inert",
+			body:   `{"provider":{"sort":"none"}}`,
+			active: false,
 		},
 		{
 			name:    "allow_fallbacks false activates",
@@ -173,6 +202,9 @@ func TestParseProviderPreferences(t *testing.T) {
 					t.Errorf("Requirements[%q] = %v, want %v", k, got.Requirements[k], v)
 				}
 			}
+			if got.Sort != tt.sort {
+				t.Errorf("Sort = %q, want %q", got.Sort, tt.sort)
+			}
 		})
 	}
 }
@@ -207,6 +239,38 @@ func TestProviderPreferencesMaxPriceReachesTheCacheKey(t *testing.T) {
 	inert := parseProviderPreferences([]byte(`{"model":"m"}`))
 	if key := inert.canonical(); key != nil {
 		t.Errorf("a request without a steer changed the cache key: %s", key)
+	}
+}
+
+// TestProviderPreferencesSortReachesTheCacheKey pins that the sort
+// metric is part of the steer in its own right, so both caches key it:
+// two requests differing only in how they ranked the same providers can
+// be served by different ones, so a cached answer to one must never
+// reach the other.
+func TestProviderPreferencesSortReachesTheCacheKey(t *testing.T) {
+	price := parseProviderPreferences([]byte(`{"provider":{"sort":"price"}}`))
+	key := price.canonical()
+	if len(key) == 0 {
+		t.Fatal("an armed sort rendered no canonical key bytes, so both caches would share one key with an unsorted request")
+	}
+	if !strings.Contains(string(key), `"sort":"price"`) {
+		t.Errorf("canonical key %s does not name the metric", key)
+	}
+
+	latency := parseProviderPreferences([]byte(`{"provider":{"sort":"latency"}}`))
+	if string(latency.canonical()) == string(key) {
+		t.Error("a price-sorted request and a latency-sorted request shared one cache key")
+	}
+
+	// Off by default and, when off, not in the key at all: an ordinary
+	// request keeps exactly its historical cache key.
+	off := parseProviderPreferences([]byte(`{"provider":{"order":["groq"]}}`))
+	if strings.Contains(string(off.canonical()), "sort") {
+		t.Error("a steer without sort changed its cache key bytes")
+	}
+	inert := parseProviderPreferences([]byte(`{"provider":{"sort":"typo"}}`))
+	if key := inert.canonical(); key != nil {
+		t.Errorf("a misspelled sort value armed the steer: %s", key)
 	}
 }
 
@@ -731,19 +795,19 @@ func TestProviderPreferencesReorder(t *testing.T) {
 	candidates := []string{"deepseek/deepseek-chat", "groq/llama-3.3-70b-versatile"}
 
 	t.Run("order moves its provider first, stably", func(t *testing.T) {
-		got := providerPreferences{Order: []string{"groq"}}.reorder(candidates, nodes)
+		got := providerPreferences{Order: []string{"groq"}}.reorder(candidates, nodes, sortMetrics{})
 		if strings.Join(got, ",") != "groq/llama-3.3-70b-versatile,deepseek/deepseek-chat" {
 			t.Errorf("reorder() = %v, want the ordered provider first", got)
 		}
 	})
 	t.Run("no order leaves the strategy's ranking untouched", func(t *testing.T) {
-		got := providerPreferences{Ignore: []string{"x"}}.reorder(candidates, nodes)
+		got := providerPreferences{Ignore: []string{"x"}}.reorder(candidates, nodes, sortMetrics{})
 		if strings.Join(got, ",") != strings.Join(candidates, ",") {
 			t.Errorf("reorder() = %v, want the input order unchanged", got)
 		}
 	})
 	t.Run("a single candidate is returned as-is", func(t *testing.T) {
-		got := providerPreferences{Order: []string{"groq"}}.reorder(candidates[:1], nodes)
+		got := providerPreferences{Order: []string{"groq"}}.reorder(candidates[:1], nodes, sortMetrics{})
 		if len(got) != 1 || got[0] != candidates[0] {
 			t.Errorf("reorder() = %v, want the single candidate unchanged", got)
 		}
@@ -754,7 +818,7 @@ func TestProviderPreferencesReorder(t *testing.T) {
 	t.Run("a node prefix is not alias-folded into the registry provider's rank", func(t *testing.T) {
 		aliasNodes := map[string]string{"oa": "oa-node"}
 		got := providerPreferences{Order: []string{"openai", "deepseek"}}.reorder(
-			[]string{"oa/some-model", "deepseek/deepseek-chat"}, aliasNodes)
+			[]string{"oa/some-model", "deepseek/deepseek-chat"}, aliasNodes, sortMetrics{})
 		if strings.Join(got, ",") != "deepseek/deepseek-chat,oa/some-model" {
 			t.Errorf("reorder() = %v, want deepseek ranked first and the oa node unranked", got)
 		}
@@ -762,7 +826,7 @@ func TestProviderPreferencesReorder(t *testing.T) {
 	t.Run("the literal prefix spelling still ranks the node", func(t *testing.T) {
 		aliasNodes := map[string]string{"oa": "oa-node"}
 		got := providerPreferences{Order: []string{"oa", "deepseek"}}.reorder(
-			[]string{"deepseek/deepseek-chat", "oa/some-model"}, aliasNodes)
+			[]string{"deepseek/deepseek-chat", "oa/some-model"}, aliasNodes, sortMetrics{})
 		if strings.Join(got, ",") != "oa/some-model,deepseek/deepseek-chat" {
 			t.Errorf("reorder() = %v, want the oa node ranked first", got)
 		}

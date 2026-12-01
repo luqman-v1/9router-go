@@ -52,6 +52,8 @@ func promptEstimateFor(sessionKey string) int {
 	if sessionKey == "" {
 		return 0
 	}
+	statesMu.Lock()
+	defer statesMu.Unlock()
 	est, ok := promptEstimates[sessionKey]
 	if !ok {
 		return 0
