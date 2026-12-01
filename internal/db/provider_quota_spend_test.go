@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -223,6 +224,93 @@ func TestProviderTokenUsage_NullResetMarkReadsAsNeverReset(t *testing.T) {
 	}
 	if want := referenceNodeSpend(t, repo, "node-nara"); got != want || got != 175 {
 		t.Errorf("usage with a NULL mark = %d, want %d (the lifetime sum)", got, want)
+	}
+}
+
+// TestProviderTokenUsage_TTLCadenceForcesRebuild pins the bound the TTL exists
+// for: steady traffic must not postpone a re-derivation, and drift this package
+// cannot see (here, a counted row deleted out-of-band, with no reset and no
+// carryover change to key on) heals within one TTL instead of persisting.
+func TestProviderTokenUsage_TTLCadenceForcesRebuild(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	ctx := context.Background()
+	seedProviderNode(t, repo, "node-nara", "Nara AI")
+	at := time.Now().UTC().Add(-time.Hour)
+	seedProviderLedgerRow(t, repo, 0, "node-nara", 100, 0, at)
+	seedProviderLedgerRow(t, repo, 0, "node-nara", 50, 0, at)
+
+	prev := nodeSpendCacheTTL
+	nodeSpendCacheTTL = 25 * time.Millisecond
+	defer func() { nodeSpendCacheTTL = prev }()
+
+	usage := func() int {
+		t.Helper()
+		got, err := repo.ProviderTokenUsage(ctx, "node-nara")
+		if err != nil {
+			t.Fatalf("ProviderTokenUsage: %v", err)
+		}
+		return got
+	}
+	if got := usage(); got != 150 {
+		t.Fatalf("first read = %d, want 150", got)
+	}
+	// An edit no key can see: delete a counted row without a carryover fold.
+	if _, err := repo.RawDB().Exec(
+		`DELETE FROM usageHistory WHERE provider = ? AND id = (SELECT MAX(id) FROM usageHistory WHERE provider = ?)`,
+		"node-nara", "node-nara",
+	); err != nil {
+		t.Fatalf("delete a counted row: %v", err)
+	}
+	// Within the TTL the base still answers — bounded, not lost.
+	if got := usage(); got != 150 {
+		t.Errorf("read inside the TTL = %d, want 150 (the bounded-stale value)", got)
+	}
+	// Steady reads cannot postpone the rebuild: after one TTL the reader
+	// re-derives from the ledger and reports 100.
+	time.Sleep(60 * time.Millisecond)
+	if got := usage(); got != 100 {
+		t.Errorf("read after the TTL = %d, want 100 (re-derived from the ledger)", got)
+	}
+}
+
+// TestProviderTokenUsage_BaseCacheIsBounded pins the cap: a caller that invents
+// node ids cannot grow the process without bound. Every entry is re-derivable,
+// so dropping the whole map is safe, and the reader keeps answering exactly.
+func TestProviderTokenUsage_BaseCacheIsBounded(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour)
+	// One statement, more ids than the cache holds entries for.
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO providerNodes (id, type, name, data, createdAt, updatedAt)
+		 SELECT 'node-' || x, 'openai-compatible', 'Node ' || x, '{}', ?, ?
+		   FROM (WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c WHERE x < ?)
+		         SELECT x FROM c)`,
+		at.Format(time.RFC3339), at.Format(time.RFC3339), maxNodeSpendEntries+64,
+	); err != nil {
+		t.Fatalf("seed nodes: %v", err)
+	}
+	for i := 1; i <= maxNodeSpendEntries+64; i++ {
+		if _, err := repo.ProviderTokenUsage(ctx, fmt.Sprintf("node-%d", i)); err != nil {
+			t.Fatalf("ProviderTokenUsage node-%d: %v", i, err)
+		}
+	}
+	if got := len(repo.nodeSpend); got > maxNodeSpendEntries {
+		t.Errorf("nodeSpend holds %d entries, want at most %d", got, maxNodeSpendEntries)
+	}
+	// The cap dropped the map, not the answer: a fresh read is still exact.
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO usageHistory (timestamp, provider, model, promptTokens, completionTokens, status)
+		 VALUES (?, 'node-1', 'm', 7, 3, 'success')`, at.Format(time.RFC3339),
+	); err != nil {
+		t.Fatalf("seed a ledger row: %v", err)
+	}
+	got, err := repo.ProviderTokenUsage(ctx, "node-1")
+	if err != nil {
+		t.Fatalf("ProviderTokenUsage node-1: %v", err)
+	}
+	if want := referenceNodeSpend(t, repo, "node-1"); got != want || got != 10 {
+		t.Errorf("node-1 usage = %d, want %d", got, want)
 	}
 }
 
