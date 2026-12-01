@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // ComboStrategy defines routing strategy, sticky limit, and judge model for a combo.
@@ -295,6 +296,15 @@ type SettingsData struct {
 	LoginLogoURL   string `json:"loginLogo,omitempty"`
 	TrayAppName    string `json:"trayAppName,omitempty"`
 	TrayIconURL    string `json:"trayIcon,omitempty"`
+
+	// CodexPlanOrderEnabled turns on tier-first ordering for Codex connection
+	// rotation. Off by default: an operator who never asked for it must keep
+	// today's routing exactly.
+	CodexPlanOrderEnabled bool `json:"codexPlanOrderEnabled,omitempty"`
+	// CodexPlanOrderTiers is the operator's ordered tier list, most preferred
+	// first. Entries outside codexplan.KnownTiers are dropped on write, so the
+	// stored list can only hold tiers the resolver knows how to rank.
+	CodexPlanOrderTiers []string `json:"codexPlanOrderTiers,omitempty"`
 }
 
 // ProviderThinking is one provider's operator reasoning override, mirroring
@@ -411,6 +421,7 @@ func cloneSettings(s *SettingsData) *SettingsData {
 	out.ProviderOverrides = cloneProviderOverrides(s.ProviderOverrides)
 	out.ProviderThinking = cloneProviderThinking(s.ProviderThinking)
 	out.PerModelRateLimit = clonePerModelRateLimit(s.PerModelRateLimit)
+	out.CodexPlanOrderTiers = slices.Clone(s.CodexPlanOrderTiers)
 	return &out
 }
 

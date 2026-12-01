@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/thinking"
 )
@@ -42,10 +43,16 @@ func withRequestResolution(ctx context.Context) context.Context {
 }
 
 // withRequestMemos installs every per-request memo the entry points share: the
-// settings row, the model resolution, and the jailbreak doc. Each helper is
-// idempotent, so a nested re-install keeps what earlier helpers already filled.
+// settings row, the model resolution, the jailbreak doc, and the connection
+// list. Each helper is idempotent, so a nested re-install keeps what earlier
+// helpers already filled.
 func withRequestMemos(ctx context.Context) context.Context {
-	return withRequestJailbreak(withRequestResolution(withRequestSettingsHolder(ctx)))
+	return withRequestJailbreak(withRequestResolution(withRequestConnections(withRequestSettingsHolder(ctx))))
+}
+
+// withRequestConnections installs the request's connection-list memo.
+func withRequestConnections(ctx context.Context) context.Context {
+	return db.WithRequestConnections(ctx)
 }
 
 // resolveModelForRequest resolves modelStr with the request's routing prefs at
@@ -59,7 +66,7 @@ func withRequestMemos(ctx context.Context) context.Context {
 func (h *ChatHandler) resolveModelForRequest(ctx context.Context, prefs providerPreferences, modelStr string) (*ModelInfo, error) {
 	holder, ok := ctx.Value(requestResolutionKey{}).(*requestResolutionHolder)
 	if !ok || holder == nil {
-		return h.resolveModelWithPrefs(modelStr, prefs)
+		return h.resolveModelWithPrefs(ctx, modelStr, prefs)
 	}
 	key := string(prefs.canonical()) + "\x00" + modelStr
 	holder.mu.Lock()
@@ -68,7 +75,7 @@ func (h *ChatHandler) resolveModelForRequest(ctx context.Context, prefs provider
 	if hit {
 		return cloneModelInfo(cached.info), cached.err
 	}
-	info, err := h.resolveModelWithPrefs(modelStr, prefs)
+	info, err := h.resolveModelWithPrefs(ctx, modelStr, prefs)
 	holder.mu.Lock()
 	holder.byModel[key] = resolvedModel{info: info, err: err}
 	holder.mu.Unlock()

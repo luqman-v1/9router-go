@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // Resetting a custom provider's token budget.
@@ -114,33 +115,150 @@ func (r *Repo) ProviderQuotaResetID(ctx context.Context, nodeID string) (int, er
 // row. There is no OR across spellings here, unlike the key reader: a node
 // has exactly one name on the wire side of this gateway.
 //
-// The history sum and the carryover are read in one statement so a prune landing
-// between two reads cannot report a spend that is neither the before nor the after
-// value.
+// The sum is read incrementally. The old statement re-summed the node's whole
+// history on every read, and the request path reads it on every dispatch of a
+// node that carries a tokenQuota: 34 ms per request on a 400k-row ledger in the
+// profiler's rig, and growing with the ledger, not with the traffic. Instead the
+// read keeps a base — the total up to a watermark row id — and each call only
+// sums the rows appended since that watermark. The base is re-derived from the
+// database whenever anything that defines it changes: the reset mark, the
+// carried spend (both keyed on, both re-read per call), or every
+// nodeSpendCacheTTL, which bounds any drift this package cannot see (a ledger
+// edit by another process, an out-of-band row deletion). The cadence is measured
+// from when the base was built, not from the last read, so steady traffic cannot
+// postpone a re-derivation past the TTL. Nothing is ever derived from a counter,
+// so the ledger stays the only truth, exactly as the quota design requires.
+// shortcut: the base is up to nodeSpendCacheTTL stale; a grace of that width
+// only delays noticing a ceiling crossing by the node's own traffic in one
+// interval, and tightening nodeSpendCacheTTL is the single knob if an operator
+// wants it tighter. The re-derivation itself costs what the old per-request sum
+// cost, once per node per interval.
+var nodeSpendCacheTTL = 5 * time.Second
+
+// maxNodeSpendEntries bounds the base cache. Callers pass node ids the request
+// path resolved or an authenticated dashboard addressed, so the natural size is
+// the node count; the cap exists so a caller that invents ids cannot grow the
+// process without bound. Exceeding it drops the whole map, which is safe
+// because every entry is re-derivable from the ledger.
+const maxNodeSpendEntries = 1024
+
+// nodeSpendEntry is one node's cached spend base: the tokens counted from the
+// node's reset mark up to usageHistory row uptoID, keyed by the two facts that
+// decide where that count started (mark and carried spend). total is ledger-only;
+// carryover is added at read time.
+type nodeSpendEntry struct {
+	mark      int
+	carryover int
+	uptoID    int64
+	total     int64
+	builtAt   time.Time
+}
+
+// providerNodeBase reads the node's reset mark and carried spend.
+//
+// Two point reads rather than the joined statement this started as: a
+// LEFT JOIN's outer side is the planner's choice, and a stale sqlite_stat1 that
+// understates providerLedgerCarryover can flip it into a scan of that table on
+// every read. Two primary-key probes cannot. Each read sees the latest commit,
+// so a reset or prune landing between them leaves both values describing the
+// same post-change database; the sum that follows always runs against the live
+// ledger, which is why no atomicity is required across them.
+//
+// An unknown node reads as never-reset and uncarried. The mark read reuses
+// ProviderQuotaResetID, which normalizes a NULL mark to 0 — the never-reset
+// lifetime sum — because an unparseable policy must not turn into a failed read
+// on the dispatch gate.
+func (r *Repo) providerNodeBase(ctx context.Context, nodeID string) (mark, carryover int, err error) {
+	mark, err = r.ProviderQuotaResetID(ctx, nodeID)
+	if err != nil {
+		return 0, 0, err
+	}
+	err = r.db.QueryRowContext(ctx,
+		`SELECT COALESCE(tokens, 0) FROM providerLedgerCarryover WHERE providerId = ?`,
+		nodeID,
+	).Scan(&carryover)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mark, 0, nil
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("read node spend base %s: %w", nodeID, err)
+	}
+	return mark, carryover, nil
+}
+
+// sumNodeSpendRange sums a node's tokens over usageHistory rows with ids above
+// fromID and returns the highest id counted, which is the next call's
+// lower bound. Both columns ride idx_uh_prov_tok, so the statement is answered
+// from the index alone; MAX(id) over an empty range is 0, clamped back to
+// fromID so a quiet interval cannot lower the watermark and re-count the
+// history the next call.
+func (r *Repo) sumNodeSpendRange(ctx context.Context, nodeID string, fromID int64) (total, uptoID int64, err error) {
+	err = r.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(COALESCE(promptTokens, 0) + COALESCE(completionTokens, 0)), 0),
+		        COALESCE(MAX(id), 0)
+		   FROM usageHistory WHERE provider = ? AND id > ?`,
+		nodeID, fromID,
+	).Scan(&total, &uptoID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("sum node spend %s: %w", nodeID, err)
+	}
+	if uptoID < fromID {
+		uptoID = fromID
+	}
+	return total, uptoID, nil
+}
+
+// ProviderTokenUsage answers the node's lifetime token spend since its reset
+// mark, plus whatever a prune carried over, read through the incremental base
+// described above. A base entry is reused only while its key (mark, carried
+// spend) matches the database and it is younger than nodeSpendCacheTTL; every
+// other case re-derives it from the ledger, which costs exactly what the old
+// per-request full sum cost.
 func (r *Repo) ProviderTokenUsage(ctx context.Context, nodeID string) (int, error) {
 	if r == nil || r.db == nil || nodeID == "" {
 		return 0, nil
 	}
-	mark, err := r.ProviderQuotaResetID(ctx, nodeID)
+	mark, carryover, err := r.providerNodeBase(ctx, nodeID)
 	if err != nil {
 		return 0, err
 	}
-	history := `COALESCE(SUM(COALESCE(promptTokens, 0) + COALESCE(completionTokens, 0)), 0)
-	   FROM usageHistory WHERE provider = ?`
-	args := []any{nodeID}
-	if mark > 0 {
-		history += ` AND id > ?`
-		args = append(args, mark)
-	}
-	query := `SELECT (SELECT ` + history + `)
-	   + COALESCE((SELECT tokens FROM providerLedgerCarryover WHERE providerId = ?), 0)`
-	args = append(args, nodeID)
 
-	var used int64
-	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&used); err != nil {
-		return 0, fmt.Errorf("get provider token usage: %w", err)
+	r.nodeSpendMu.Lock()
+	defer r.nodeSpendMu.Unlock()
+
+	if entry, ok := r.nodeSpend[nodeID]; ok &&
+		entry.mark == mark && entry.carryover == carryover &&
+		time.Since(entry.builtAt) <= nodeSpendCacheTTL {
+		total, uptoID, err := r.sumNodeSpendRange(ctx, nodeID, entry.uptoID)
+		if err == nil {
+			entry.total += total
+			entry.uptoID = uptoID
+			r.nodeSpend[nodeID] = entry
+			return int(entry.total) + entry.carryover, nil
+		}
+		// A failing delta read falls through to a full re-derivation rather
+		// than reusing a base whose watermark cannot be advanced: the
+		// fail-open rule below would then freeze the node at the last good
+		// spend for the whole TTL.
 	}
-	return int(used), nil
+	total, uptoID, err := r.sumNodeSpendRange(ctx, nodeID, int64(mark))
+	if err != nil {
+		return 0, err
+	}
+	if len(r.nodeSpend) >= maxNodeSpendEntries {
+		r.nodeSpend = nil
+	}
+	if r.nodeSpend == nil {
+		r.nodeSpend = make(map[string]nodeSpendEntry)
+	}
+	r.nodeSpend[nodeID] = nodeSpendEntry{
+		mark:      mark,
+		carryover: carryover,
+		uptoID:    uptoID,
+		total:     total,
+		builtAt:   time.Now(),
+	}
+	return int(total) + carryover, nil
 }
 
 // ProviderTokenUsageByNode sums the same spend as ProviderTokenUsage for every

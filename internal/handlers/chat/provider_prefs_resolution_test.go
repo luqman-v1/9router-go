@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"strings"
@@ -33,7 +34,7 @@ func TestResolveModelWithPrefs_ComboFilterAndOrder(t *testing.T) {
 	handler := NewChatHandler(db.NewRepo(database))
 
 	t.Run("no prefs leaves the combo untouched", func(t *testing.T) {
-		info, err := handler.resolveModel("duo")
+		info, err := handler.resolveModel(context.Background(), "duo")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -43,7 +44,7 @@ func TestResolveModelWithPrefs_ComboFilterAndOrder(t *testing.T) {
 	})
 
 	t.Run("ignore drops the member and moves the primary", func(t *testing.T) {
-		info, err := handler.resolveModelWithPrefs("duo", providerPreferences{Ignore: []string{"deepseek"}})
+		info, err := handler.resolveModelWithPrefs(context.Background(), "duo", providerPreferences{Ignore: []string{"deepseek"}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -59,7 +60,7 @@ func TestResolveModelWithPrefs_ComboFilterAndOrder(t *testing.T) {
 	})
 
 	t.Run("order reorders without dropping", func(t *testing.T) {
-		info, err := handler.resolveModelWithPrefs("duo", providerPreferences{Order: []string{"groq"}})
+		info, err := handler.resolveModelWithPrefs(context.Background(), "duo", providerPreferences{Order: []string{"groq"}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -69,7 +70,7 @@ func TestResolveModelWithPrefs_ComboFilterAndOrder(t *testing.T) {
 	})
 
 	t.Run("only that matches nothing is a 400, not a silent fall-through", func(t *testing.T) {
-		_, err := handler.resolveModelWithPrefs("duo", providerPreferences{Only: []string{"anthropic"}})
+		_, err := handler.resolveModelWithPrefs(context.Background(), "duo", providerPreferences{Only: []string{"anthropic"}})
 		if err == nil {
 			t.Fatal("expected an error when the preferences exclude every member")
 		}
@@ -86,7 +87,7 @@ func TestResolveModelWithPrefs_SingleModel(t *testing.T) {
 	handler := NewChatHandler(db.NewRepo(database))
 
 	t.Run("no prefs resolves as before", func(t *testing.T) {
-		info, err := handler.resolveModelWithPrefs("deepseek/deepseek-chat", providerPreferences{})
+		info, err := handler.resolveModelWithPrefs(context.Background(), "deepseek/deepseek-chat", providerPreferences{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -96,14 +97,14 @@ func TestResolveModelWithPrefs_SingleModel(t *testing.T) {
 	})
 
 	t.Run("excluded provider fails resolution", func(t *testing.T) {
-		_, err := handler.resolveModelWithPrefs("deepseek/deepseek-chat", providerPreferences{Ignore: []string{"deepseek"}})
+		_, err := handler.resolveModelWithPrefs(context.Background(), "deepseek/deepseek-chat", providerPreferences{Ignore: []string{"deepseek"}})
 		if err == nil {
 			t.Fatal("expected an error when the single provider is excluded")
 		}
 	})
 
 	t.Run("allowed provider resolves", func(t *testing.T) {
-		info, err := handler.resolveModelWithPrefs("deepseek/deepseek-chat", providerPreferences{Only: []string{"deepseek"}})
+		info, err := handler.resolveModelWithPrefs(context.Background(), "deepseek/deepseek-chat", providerPreferences{Only: []string{"deepseek"}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

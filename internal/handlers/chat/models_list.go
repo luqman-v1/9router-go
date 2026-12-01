@@ -1206,7 +1206,7 @@ func (h *ChatHandler) comboSeatCapabilities(seat string, connMap ...map[string]*
 		cm = connMap[0]
 	}
 	providerID, modelID := "", seat
-	if info := h.resolveModelEntryGuarded(seat, nil, cm); info != nil {
+	if info := h.resolveModelEntryGuarded(context.TODO(), seat, nil, cm); info != nil {
 		providerID, modelID = info.Provider, info.Model
 	} else if slash := strings.IndexByte(seat, '/'); slash > 0 {
 		prefix := seat[:slash]
@@ -1393,9 +1393,9 @@ func (h *ChatHandler) appendCombos(data []ModelInfoObject, seen map[string]bool)
 			var leaves []string
 			if err := json.Unmarshal([]byte(combo.Models), &leaves); err == nil && len(leaves) > 0 {
 				normalizeWebComboSeats(combo.Kind, leaves)
-				if flattened, err := h.flattenComboModels(leaves); err == nil && len(flattened) > 0 {
+				if flattened, err := h.flattenComboModels(context.TODO(), leaves); err == nil && len(flattened) > 0 {
 					first := flattened[0]
-					if info := h.resolveModelEntryGuarded(first, nil, connMap); info != nil && info.Provider != "" && info.Model != "" {
+					if info := h.resolveModelEntryGuarded(context.TODO(), first, nil, connMap); info != nil && info.Provider != "" && info.Model != "" {
 						entry.Pricing = pricing.BuildOpenRouterPricing(info.Provider, info.Model)
 					} else if slash := strings.Index(first, "/"); slash > 0 {
 						entry.Pricing = pricing.BuildOpenRouterPricing(first[:slash], first[slash+1:])
@@ -1425,7 +1425,7 @@ func (h *ChatHandler) aggregateComboCapabilities(combo *models.Combo, connMap ..
 		return nil, false
 	}
 	normalizeWebComboSeats(combo.Kind, leaves)
-	flattened, flatErr := h.flattenComboModels(leaves)
+	flattened, flatErr := h.flattenComboModels(context.TODO(), leaves)
 	if flatErr != nil {
 		flattened = leaves
 	}
@@ -1447,7 +1447,7 @@ func (h *ChatHandler) aggregateComboCapabilities(combo *models.Combo, connMap ..
 			continue
 		}
 		providerID, modelID := "", leaf
-		if info := h.resolveModelEntryGuarded(leaf, nil, cm); info != nil {
+		if info := h.resolveModelEntryGuarded(context.TODO(), leaf, nil, cm); info != nil {
 			providerID, modelID = info.Provider, info.Model
 		}
 		caps = append(caps, providers.GetCapabilitiesDetailForModel(providerID, modelID))
@@ -1471,7 +1471,7 @@ func (h *ChatHandler) liveCapabilityLeaf(seat string, connMap ...map[string]*Mod
 	if len(connMap) > 0 {
 		cm = connMap[0]
 	}
-	info := h.resolveModelEntryGuarded(seat, nil, cm)
+	info := h.resolveModelEntryGuarded(context.TODO(), seat, nil, cm)
 	if info == nil {
 		return LiveModel{}, false
 	}

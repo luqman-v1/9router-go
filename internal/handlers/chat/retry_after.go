@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"math/rand/v2"
 	"net/http"
@@ -16,6 +17,22 @@ const (
 	minRetryJitterMs = 100
 	maxRetryJitterMs = 400
 )
+
+// retryAfterEligibleStatuses are the rate-limit-class statuses a synthesized
+// retry-after may decorate. A config-class terminal (422, 400, 401, 403, 404,
+// ...) must never receive a reset window that came from a different member's
+// response body.
+var retryAfterEligibleStatuses = map[int]bool{
+	http.StatusTooManyRequests:    true, // 429
+	http.StatusServiceUnavailable: true, // 503
+}
+
+// isRetryAfterEligibleStatus reports whether a final combo status is
+// rate-limit-class and may carry the pass-wide reset window. Ported from
+// OmniRoute open-sse/services/combo/unavailableRetryGate.ts (#8486 Part B).
+func isRetryAfterEligibleStatus(status int) bool {
+	return retryAfterEligibleStatuses[status]
+}
 
 // addRetryJitter adds a random jitter between minRetryJitterMs and maxRetryJitterMs
 // to a positive duration to prevent thundering-herd collisions on retry.
@@ -190,7 +207,10 @@ func (p *passRetry) writeError(cw *committedResponseWriter, lastErr *upstreamErr
 	// too. The upstream content type is not trusted here: a 429 served as
 	// text/html is what makes an SDK report a parse crash instead of a quota.
 	cw.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-	if p.earliest > 0 {
+	// earliest is the minimum across every member of the pass, so it only
+	// describes lastErr when lastErr is itself rate-limit-class. A config-class
+	// terminal must not inherit another member's window.
+	if p.earliest > 0 && isRetryAfterEligibleStatus(lastErr.StatusCode) {
 		sec := max(ceilSeconds(p.earliest), 1)
 		cw.Header().Set("Retry-After", strconv.Itoa(sec))
 		retryAt := time.Now().UTC().Add(p.earliest)
@@ -302,8 +322,8 @@ func parseRetryAfterHeader(v string) (time.Duration, bool) {
 }
 
 // parseRetryAfterValue reads a Retry-After carried in a JSON body, which
-// upstreams spell as an RFC3339 timestamp, a Go duration ("120s") or bare
-// seconds ("120").
+// upstreams spell as an RFC3339 timestamp, a Unix epoch in seconds or
+// milliseconds, a Go duration ("120s") or bare seconds ("120").
 func parseRetryAfterValue(v string) (time.Duration, bool) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -312,6 +332,19 @@ func parseRetryAfterValue(v string) (time.Duration, bool) {
 	if t, err := time.Parse(time.RFC3339, v); err == nil {
 		if d := time.Until(t); d > 0 {
 			return d, true
+		}
+		return 0, false
+	}
+	// A long all-digit value is an epoch, not a delay: 1796000000 seconds is a
+	// date, and read as a duration it would be a 57-year wait. A short one
+	// ("120") stays the bare-seconds form parseDurationString already reads.
+	if len(v) >= 10 && strings.IndexFunc(v, func(r rune) bool { return r < '0' || r > '9' }) < 0 {
+		if ts, ok := retryAfterEpochInstant(jsontext.Value(v)); ok {
+			if t, err := time.Parse(time.RFC3339, ts); err == nil {
+				if d := time.Until(t); d > 0 {
+					return d, true
+				}
+			}
 		}
 		return 0, false
 	}

@@ -382,13 +382,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 	}
 
 	if conn == nil {
-		connections, queryErr := h.Repo.GetProviderConnections(provider, true)
+		connections, queryErr := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 		if queryErr != nil {
 			return nil, nil, fmt.Errorf("failed to query connections for %s: %w", provider, queryErr)
 		}
 		if len(connections) == 0 {
 			if fallbackProvider, ok := CredentialFallbacks[provider]; ok {
-				fallbackConns, fallbackErr := h.Repo.GetProviderConnections(fallbackProvider, true)
+				fallbackConns, fallbackErr := h.Repo.ProviderConnectionsForRequest(ctx, fallbackProvider, true)
 				if fallbackErr == nil && len(fallbackConns) > 0 {
 					connections = fallbackConns
 				}
@@ -522,7 +522,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			// picks, so a Codex account parked until its quota reset must not
 			// consume the rotation slot before this loop skips it again.
 			connections = filterCodexQuotaExhausted(provider, connections)
-			if len(connections) > 1 && hasStrat {
+			// Plan order replaces the strategy sweep for Codex when the
+			// operator opted in: round-robin/random/least-busy reorder across
+			// tiers and would undo the ranking. Pins and eligible session
+			// affinity already ran above, so they still win.
+			ranked, planOrdered := h.rankCodexCandidatesByPlan(provider, connections, settings)
+			connections = ranked
+			if !planOrdered && len(connections) > 1 && hasStrat {
 				effectiveStrat := strat
 				if sessionID != "" && affinityEligible {
 					effectiveStrat.StickyLimit = 1
@@ -903,6 +909,35 @@ func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionDat
 // holder, exactly as before.
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	return h.getProviderConfigCtx(context.Background(), provider, connData)
+}
+
+// claudeMessagesRequest reports whether this request travels on a provider's
+// Claude Messages lane, judged by the endpoint the caller reached rather than by
+// the provider id: the same provider serves both wires on one credential
+// (upstream resolveTransport picks the transport matching the client's
+// sourceFormat), so the endpoint is what says which lane is in play.
+func claudeMessagesRequest(endpoint string) bool {
+	return endpoint == "/v1/messages" || endpoint == "/v1/v1/messages"
+}
+
+// withClaudeMessagesLane moves a provider that declares a second, Messages-
+// shaped endpoint onto it, and stamps the version header that endpoint requires
+// (upstream CLAUDE_API_HEADERS). The config and its header map are copied, so
+// the shared registry entry is never mutated; the OpenAI lane keeps BaseURL and
+// sends no anthropic-version at all.
+func withClaudeMessagesLane(cfg *providers.ProviderConfig, connData *ConnectionData) *providers.ProviderConfig {
+	if cfg == nil || cfg.ClaudeMessagesURL == "" {
+		return cfg
+	}
+	cloned := *cfg
+	// A connection that overrode baseUrl named its own OpenAI route; the
+	// provider's Claude endpoint belongs to the registry host, so it is only
+	// dialled when the connection did not replace that host.
+	if connData == nil || connData.BaseURL == "" {
+		cloned.BaseURL = cfg.ClaudeMessagesURL
+	}
+	cloned.StaticHeaders = providers.WithHeader(cfg.StaticHeaders, "anthropic-version", providers.AnthropicAPIVersion)
+	return &cloned
 }
 
 // getProviderConfigCtx is getProviderConfig with the request context, so the

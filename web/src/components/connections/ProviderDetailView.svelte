@@ -54,6 +54,7 @@
     type SuggestedModel
   } from './types'
   import { isBannedConnection, appealUrl } from '../../lib/ban'
+  import { planLabel } from '../../lib/planBadge'
   import { proxyBadgeInfo } from './proxyBadge'
   import {
     formatCheckAllSummary,
@@ -4445,6 +4446,22 @@
                       <span class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-surface-2 text-text-muted px-2 py-0.5 text-[10px]">
                         {conn.authType === 'oauth' ? 'OAuth' : 'API Key'}
                       </span>
+                      <!-- Codex plan badge: display-only, the resolved tier the
+                           router ranks on (token claim first, stored value
+                           second). Absent when the tier is unknown — the badge
+                           never guesses. -->
+                      {#if providerId === 'codex'}
+                        {@const codexPlan = planLabel(typeof specificData?.chatgptPlanType === 'string' ? specificData.chatgptPlanType : null)}
+                        {#if codexPlan}
+                          <span
+                            data-codex-plan-badge
+                            class="inline-flex items-center gap-1 rounded-full font-semibold px-2 py-0.5 text-[10px] bg-brand-500/10 text-brand-600 dark:text-brand-400 border border-brand-500/25"
+                            title="ChatGPT plan this connection is seated on"
+                          >
+                            {codexPlan}
+                          </span>
+                        {/if}
+                      {/if}
                       <!-- Freebuff Session status badge -->
                       {#if isFreebuff}
                         {@const fbSess = freebuffSessions[conn.id]}

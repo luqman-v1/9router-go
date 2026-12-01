@@ -45,7 +45,7 @@ func (h *MediaHandler) forwardTTSRequest(w http.ResponseWriter, r *http.Request,
 	if !h.ChatH.EnforceModelAccess(w, r, req.Model) {
 		return
 	}
-	modelInfo, err := h.ChatH.ResolveModel(req.Model)
+	modelInfo, err := h.ChatH.ResolveModel(r.Context(), req.Model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
