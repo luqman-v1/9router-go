@@ -93,6 +93,13 @@ type meStatusResponse struct {
 	Usage         map[string]db.UsageWindowTotals `json:"usage"`
 }
 
+// meStatusClock is the wall clock the usage windows are derived from. It is a
+// variable only so tests can pin the day: the day, ISO week and month windows
+// come from it, and without a pin the fixture had to place its seed rows
+// relative to the day the suite happened to run - which is how it broke for the
+// first week of every month. See TestHandleMeStatusPayload.
+var meStatusClock = time.Now
+
 // HandleMeStatus answers GET /v1/me/status: the authenticated key's identity,
 // its configured limits, its model allowlist and its spend in the UTC day,
 // UTC ISO week, UTC month and lifetime windows.
@@ -109,7 +116,7 @@ func (h *ChatHandler) HandleMeStatus(w http.ResponseWriter, r *http.Request) {
 	repo := h.Repo
 	ctx := r.Context()
 
-	now := time.Now().UTC()
+	now := meStatusClock().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	thisWeek := today.AddDate(0, 0, -int((today.Weekday()+6)%7))
 	thisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)

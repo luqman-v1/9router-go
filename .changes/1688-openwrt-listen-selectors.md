@@ -17,10 +17,26 @@
     loopback-only install loopback-only.
   - `all` is the selector's spelling of the empty option, so an existing config
     keeps its meaning and the gateway still binds every address by default.
+### Fixed
+- **`TestHandleMeStatusPayload` no longer depends on the day it runs.** The
+  `/v1/me/status` windows are computed from the wall clock, so the fixture
+  placed its second usage row at `weekStart - 24h`. That row is inside the month
+  on every day except the 1st through the 7th, where the ISO week start lands in
+  the previous month — so `usage.thisMonth` came back one row short for roughly
+  the first week of every month, and `test`, `Coverage` and `Race detector`
+  went red on those dates with nothing wrong in the handler. The handler reads
+  the clock through a `meStatusClock` variable (the same pattern
+  `internal/db/rotation.go` uses), the test pins it to a fixed day, and each
+  row now occupies a distinct window — day, month-only and pre-month — so day,
+  week, month and lifetime each assert their own count.
+- **The VM harness pins the listen-interface resolution** that the review
+  found missing: it reads the address from the guest, restarts with
+  `interface=lan`, and asserts the listener landed on that address, plus
+  explicit-address-wins and the default of binding every address. The buggy
+  build emits `bound_match=no`; the fixed one emits `bound_match=yes`.
 ### Verified
-- Full VM lifecycle on OpenWrt 21.02.7: **ALL CHECKS PASSED**, including three
-  new standing checks - the listener follows the interface's address, an
-  explicit address wins over it, and "all" binds every address.
-- Rendered page on the running VM: the interface selector offers
-  `all / lan / loopback` and the address selector offers
-  `all / 127.0.0.1 / 192.168.1.15 (lan)`.
+- Full VM lifecycle on OpenWrt 21.02.7: **ALL CHECKS PASSED**, including the
+  three listen-selector checks above.
+- `go test ./internal/handlers/chat/ -run TestHandleMeStatus` passes on the
+  date that previously failed (2026-12-01) and on a pinned day whose rows sit in
+  three distinct windows.

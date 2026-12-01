@@ -117,13 +117,35 @@ func TestHandleMeStatusPayload(t *testing.T) {
 		t.Fatalf("SetAllowedModels: %v", err)
 	}
 
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	weekStart := today.AddDate(0, 0, -int((today.Weekday()+6)%7))
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	// The handler reads the clock through meStatusClock, so pinning it here makes
+	// the whole fixture a fixed date instead of a day-dependent guess. The
+	// previous fixture could not do that: it placed its second row at
+	// `weekStart - 24h`, which is inside the month on every day except the 1st
+	// to the 7th - where the ISO week start lands in the previous month - so
+	// thisMonth came back one row short for roughly the first week of every
+	// month, and whether the suite passed depended on the day it ran.
+	runDay := time.Date(2026, 12, 8, 15, 4, 5, 0, time.UTC)
+	t.Cleanup(func(day time.Time) func() {
+		meStatusClock = func() time.Time { return day }
+		return func() { meStatusClock = time.Now }
+	}(runDay))
 
-	seedMeUsage(t, repo, key, today.Add(2*time.Hour).Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 100, 50, 0.5)
-	seedMeUsage(t, repo, key, weekStart.Add(-24*time.Hour).Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 7, 3, 0.07)
+	today := time.Date(runDay.Year(), runDay.Month(), runDay.Day(), 0, 0, 0, 0, time.UTC)
+	weekStart := today.AddDate(0, 0, -int((today.Weekday()+6)%7))
+	monthStart := time.Date(runDay.Year(), runDay.Month(), 1, 0, 0, 0, 0, time.UTC)
+
+	// Three rows, one distinct window membership each, on the Tuesday the clock is
+	// pinned to: inDay sits inside the day, the ISO week and the month;
+	// inMonthOnly is inside the month and nothing narrower; the pre-month row is
+	// inside no window but lifetime. Together they separate all four windows:
+	// day=1, week=1, month=2, lifetime=3.
+	inDay := time.Date(2026, 12, 8, 15, 4, 5, 0, time.UTC)
+	inMonthOnly := time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC)
+	beforeMonth := time.Date(2026, 11, 15, 6, 0, 0, 0, time.UTC)
+
+	seedMeUsage(t, repo, key, inDay.Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 100, 50, 0.5)
+	seedMeUsage(t, repo, key, inMonthOnly.Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 7, 3, 0.07)
+	seedMeUsage(t, repo, key, beforeMonth.Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 1, 1, 0.01)
 
 	rec := httptest.NewRecorder()
 	h.HandleMeStatus(rec, meRequest(&key.APIKey, "/v1/me/status"))
@@ -170,20 +192,24 @@ func TestHandleMeStatusPayload(t *testing.T) {
 	if !ok {
 		t.Fatalf("no usage.today: %v", usage)
 	}
+	// Only the in-day row counts for today: the week and month rows precede it.
 	if todayTotals["requests"] != float64(1) || todayTotals["totalTokens"] != float64(150) || todayTotals["costUsd"] != 0.5 {
 		t.Errorf("usage.today = %v, want 1 request / 150 tokens / 0.5", todayTotals)
 	}
+	// The three rows sit in the windows as documented above. Each count is a
+	// separate assertion so a failure names the window that lost its row, which
+	// is how the date-dependent bug hid: only the month total ever drifted.
 	weekTotals, _ := usage["thisWeek"].(map[string]any)
 	if weekTotals["requests"] != float64(1) {
-		t.Errorf("usage.thisWeek = %v, want only the in-week row", weekTotals)
+		t.Errorf("usage.thisWeek = %v, want only the in-day row (week start %s)", weekTotals, weekStart)
 	}
 	monthTotals, _ := usage["thisMonth"].(map[string]any)
 	if monthTotals["requests"] != float64(2) {
-		t.Errorf("usage.thisMonth = %v, want both rows (month start %s)", monthTotals, monthStart)
+		t.Errorf("usage.thisMonth = %v, want the in-day and in-month rows (month start %s)", monthTotals, monthStart)
 	}
 	lifetime, _ := usage["lifetime"].(map[string]any)
-	if lifetime["requests"] != float64(2) {
-		t.Errorf("usage.lifetime = %v, want both rows", lifetime)
+	if lifetime["requests"] != float64(3) {
+		t.Errorf("usage.lifetime = %v, want all three rows", lifetime)
 	}
 }
 
