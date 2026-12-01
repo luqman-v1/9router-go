@@ -853,6 +853,8 @@ export interface ConnectionQuotaInfo {
 
 export interface ConnectionUsageResponse {
   plan?: string
+  /** Server's own flag: the provider cannot separate the seats behind this label. */
+  planAmbiguous?: boolean
   message?: string
   quotas?: Record<string, ConnectionQuotaInfo> | ConnectionQuotaInfo[]
   error?: string
