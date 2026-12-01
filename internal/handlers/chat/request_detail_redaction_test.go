@@ -237,11 +237,3 @@ func BenchmarkRedactStoredSecretsClean(b *testing.B) {
 		redactStoredSecrets(payload)
 	}
 }
-
-func messageContent(payload map[string]any) string {
-	msgs, ok := payload["request"].(map[string]any)["messages"].([]map[string]any)
-	if !ok || len(msgs) == 0 {
-		return ""
-	}
-	return msgs[0]["content"].(string)
-}
