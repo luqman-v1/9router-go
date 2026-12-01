@@ -254,6 +254,15 @@ func TestClassifiedComboError_SanitizesFreeTierRefusal(t *testing.T) {
 			if got.Header.Get("Retry-After") == "" && tt.wantRetry {
 				t.Error("Retry-After header missing on classified free-tier refusal")
 			}
+			if tt.wantRetry {
+				retry := &passRetry{}
+				retry.note(got)
+				rec := httptest.NewRecorder()
+				retry.writeError(newCommittedResponseWriter(rec), got)
+				if got, want := rec.Header().Get("Retry-After"), "60"; got != want {
+					t.Errorf("wire Retry-After = %q, want %q", got, want)
+				}
+			}
 		})
 	}
 }

@@ -1544,8 +1544,8 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 							// In combo loops, fail over immediately to the next connection/model without blocking the client turn
 							log.Info("combo", "transient failover skip", "status", ue.StatusCode, "provider", modelInfo.Provider, "conn", connID)
 						}
-						retry.note(ue)
 						lastErr = classifiedComboError(modelInfo.Provider, modelInfo.Model, ue)
+						retry.note(lastErr)
 						if isKnownNoAuth {
 							break
 						}
@@ -2120,8 +2120,8 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 							// In combo loops, fail over immediately to the next connection/model without blocking the client turn
 							log.Info("combo", "transient failover skip", "status", ue.StatusCode, "provider", modelInfo.Provider, "conn", connID)
 						}
-						retry.note(ue)
 						lastErr = classifiedComboError(modelInfo.Provider, modelInfo.Model, ue)
+						retry.note(lastErr)
 						if isKnownNoAuth {
 							break
 						}
