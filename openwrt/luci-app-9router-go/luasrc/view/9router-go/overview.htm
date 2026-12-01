@@ -48,6 +48,7 @@ hostname = (hostname:gsub(":%d+$", ""))
 
 local action_url = url("admin", "services", "9router-go", "action")
 local password_url = url("admin", "services", "9router-go", "password")
+local dbimport_url = url("admin", "services", "9router-go", "dbimport")
 local ver = nil
 local vf = io.open("/etc/9router-go/runtime-version", "r")
 if vf then
@@ -181,6 +182,43 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 			msg.style.color = '#b00';
 		});
 	}
+	// Database import. Multipart because the file is the point: the endpoint
+	// reads `db` from the upload when one is chosen and `path` otherwise, so
+	// the same form serves a workstation copy and a file already on the router.
+	function nineRouterGoDbImport() {
+		var msg = document.getElementById('nine-router-go-db-msg');
+		var file = document.getElementById('nine-router-go-db-file');
+		var path = document.getElementById('nine-router-go-db-path');
+		var form = new FormData();
+		if (file.files && file.files.length > 0) {
+			form.append('db', file.files[0]);
+		} else if (path.value) {
+			form.append('path', path.value);
+		} else {
+			msg.textContent = '<%:Choose a database file or type its path.%>';
+			msg.style.color = '#b00';
+			return;
+		}
+		msg.textContent = '<%:importing… the service restarts%>';
+		msg.style.color = '#666';
+		fetch('<%=dbimport_url%>', {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: form
+		}).then(function (r) {
+			return r.text();
+		}).then(function (text) {
+			var data = null;
+			try { data = JSON.parse(text); } catch (e) {}
+			msg.textContent = data && data.message
+				? data.message
+				: '<%:action failed%>';
+			msg.style.color = (data && data.ok) ? '#1a7f37' : '#b00';
+		}).then(null, function () {
+			msg.textContent = '<%:action failed%>';
+			msg.style.color = '#b00';
+		});
+	}
 //]]>
 </script>
 
@@ -217,6 +255,20 @@ if ver and #ver > 0 then ver = ver:match("^%s*(.-)%s*$") else ver = nil end
 			onclick="nineRouterGoAction('stop')"><%:Stop%></button>
 		<button type="button" class="cbi-button cbi-button-save"
 			onclick="nineRouterGoAction('start')"><%:Start%></button>
+	</div>
+</div>
+<div class="cbi-value">
+	<label class="cbi-value-title"><%:Database%></label>
+	<div class="cbi-value-field">
+		<input type="file" id="nine-router-go-db-file" accept=".sqlite,.db" />
+		<input type="text" id="nine-router-go-db-path"
+			placeholder="<%:or a path on the router%>" />
+		<button type="button" class="cbi-button cbi-button-apply"
+			onclick="nineRouterGoDbImport()"><%:Import database%></button>
+		<span id="nine-router-go-db-msg" style="margin-left:1em"></span>
+		<div class="cbi-value-description">
+			<%:The current database is backed up to /etc/9router-go/import first. The service is stopped for the swap and restarted afterwards; a file the gateway cannot start on is rolled back.%>
+		</div>
 	</div>
 </div>
 <div class="cbi-value">

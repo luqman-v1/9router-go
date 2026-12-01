@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/urfave/cli/v2"
 
@@ -25,6 +26,14 @@ func dbCommand() *cli.Command {
 					&cli.StringFlag{Name: "out", Usage: "output directory for the JSONL dump", Required: true},
 				},
 				Action: dbExportAction,
+			},
+			{
+				Name:  "verify",
+				Usage: "Check that a file is a usable 9router-go SQLite database",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "file", Usage: "path to the SQLite file", Required: true},
+				},
+				Action: dbVerifyAction,
 			},
 			{
 				Name:  "import",
@@ -64,5 +73,31 @@ func dbImportAction(cCtx *cli.Context) error {
 		fmt.Println(s)
 	}
 	fmt.Printf("Imported %d tables into PostgreSQL\n", len(summaries))
+	return nil
+}
+
+// dbVerifyAction answers the question the OpenWrt import asks before it swaps a
+// live database: is this file SQLite, is it intact, and does it carry the
+// tables the gateway needs? Exit status is the answer, so a shell script can
+// gate on it without parsing output.
+func dbVerifyAction(cCtx *cli.Context) error {
+	info, err := dbmigrate.Verify(cCtx.Context, cCtx.String("file"))
+	if err != nil {
+		return err
+	}
+	have := make(map[string]bool, len(info.Tables))
+	for _, t := range info.Tables {
+		have[t] = true
+	}
+	var missing []string
+	for _, t := range dbmigrate.RequiredTables {
+		if !have[t] {
+			missing = append(missing, t)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("not a 9router-go database: missing %s", strings.Join(missing, ", "))
+	}
+	fmt.Printf("ok: %d tables, %d rows\n", len(info.Tables), info.Rows)
 	return nil
 }

@@ -1,0 +1,143 @@
+#!/bin/sh
+# 9router-go-db — replace the gateway's SQLite database with a file from
+# outside the router.
+#
+# A router is small enough that the database usually arrives as a file: a copy
+# from another router, a restore of an older backup, or a database built on a
+# workstation. Copying it into place by hand is where the damage happens — the
+# gateway holds the file open, SQLite's WAL frames belong to the database they
+# were written for, and a file that is not a database at all only reveals
+# itself at the next request.
+#
+#   9router-go-db import <file>     validate, back up, swap, restart
+#   9router-go-db status            where the database is and what it holds
+#
+# The import is all-or-nothing: the current database is copied to a timestamped
+# backup first, and any failure puts it back and restarts the service. Only
+# busybox applets are used, plus `9router-go db verify`, which owns the
+# definition of "a usable database" so this script and the binary cannot
+# disagree about it.
+set -e
+STATE_DIR=/etc/9router-go
+BACKUP_DIR="$STATE_DIR/import"
+PIDFILE=/var/run/9router-go.pid
+BIN=/usr/bin/9router-go
+data_dir=$(uci -q get 9router-go.main.data_dir 2>/dev/null)
+data_dir=${data_dir:-/opt/9router}
+db="$data_dir/db/data.sqlite"
+service_running() {
+	[ -f "$PIDFILE" ] || return 1
+	pid=$(cat "$PIDFILE" 2>/dev/null)
+	[ -n "$pid" ] || return 1
+	kill -0 "$pid" 2>/dev/null
+}
+stop_service() { /etc/init.d/9router-go stop >/dev/null 2>&1 || true; }
+start_service() { /etc/init.d/9router-go start >/dev/null 2>&1 || true; }
+die() {
+	echo "9router-go-db: $*" >&2
+	exit 1
+}
+do_status() {
+	echo "database: $db"
+	if [ -f "$db" ]; then
+		echo "size:     $(wc -c < "$db") bytes"
+		# The binary owns the validation rules, so status reports exactly what
+		# an import would accept.
+		if "$BIN" db verify --file "$db" 2>/dev/null; then
+			:
+		else
+			echo "state:    not a usable 9router-go database"
+		fi
+	else
+		echo "state:    absent (the gateway creates it on first start)"
+	fi
+	if service_running; then
+		echo "service:  running"
+	else
+		echo "service:  stopped"
+	fi
+}
+do_import() {
+	src="$1"
+	[ -n "$src" ] || die "usage: 9router-go-db import <file>"
+	[ -f "$src" ] || die "$src not found"
+	# Validate before touching anything: the answer decides whether the swap
+	# happens at all, and a rejected file must leave the router exactly as it
+	# was.
+	"$BIN" db verify --file "$src" >/dev/null 2>&1 \
+		|| die "$src is not a usable 9router-go database (run: 9router-go db verify --file $src)"
+	mkdir -p "$BACKUP_DIR" "$data_dir/db"
+	was_running=0
+	service_running && was_running=1
+	stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo manual)
+	saved=""
+	if [ -f "$db" ]; then
+		saved="$BACKUP_DIR/data-$stamp.sqlite"
+		# The service is stopped first, so this copy is consistent: SQLite in
+		# WAL mode keeps committed frames in the -wal file while the process is
+		# live, and a copy taken then can miss them.
+		stop_service
+		cp -f "$db" "$saved" || die "could not back up $db to $saved"
+		# Carry the WAL too, for the same reason 9router-go-backup does: a
+		# process killed rather than stopped leaves committed writes there.
+		[ -f "$db-wal" ] && cp -f "$db-wal" "$saved-wal" 2>/dev/null || true
+	else
+		stop_service
+	fi
+	# SQLite replays any -wal beside the database it opens. One belonging to the
+	# file being replaced holds frames for pages the incoming database does not
+	# contain, which is how a swap produces "database disk image is malformed".
+	rm -f "$db-wal" "$db-shm"
+	# Copy to a sibling and rename, never straight over the live path: `cp`
+	# refuses when source and destination are the same file (importing the
+	# database that is already installed is a legitimate way to re-run the
+	# backup-and-restart), and a rename is atomic where a copy is not - a reader
+	# never sees a half-written database.
+	tmp="$db.import-$$"
+	if ! cp -f "$src" "$tmp"; then
+		rm -f "$tmp"
+		[ -n "$saved" ] && cp -f "$saved" "$db" 2>/dev/null
+		[ "$was_running" -eq 1 ] && start_service
+		die "copy from $src failed (out of space?); previous database restored"
+	fi
+	if ! mv -f "$tmp" "$db"; then
+		rm -f "$tmp"
+		[ -n "$saved" ] && cp -f "$saved" "$db" 2>/dev/null
+		[ "$was_running" -eq 1 ] && start_service
+		die "could not move the imported database into place; previous database restored"
+	fi
+	# A file copied from a router that was killed may arrive with its own WAL
+	# beside it; carrying it in keeps the writes the database file alone does
+	# not have.
+	if [ -f "$src-wal" ]; then
+		cp -f "$src-wal" "$db-wal" 2>/dev/null \
+			&& echo "9router-go-db: carried $src-wal alongside the database"
+	fi
+	# The swap is only real if the gateway can start on it. Starting here, with
+	# the backup still on flash, is what turns a bad file into a rollback
+	# instead of a router that boots into a broken dashboard.
+	if [ "$was_running" -eq 1 ]; then
+		start_service
+		sleep 3
+		if ! service_running; then
+			rm -f "$db" "$db-wal" "$db-shm"
+			[ -n "$saved" ] && cp -f "$saved" "$db" 2>/dev/null
+			[ -n "$saved" ] && [ -f "$saved-wal" ] && cp -f "$saved-wal" "$db-wal" 2>/dev/null
+			start_service
+			die "the gateway did not start on $src; previous database restored from $saved"
+		fi
+	fi
+	if [ -n "$saved" ]; then
+		echo "9router-go-db: imported $src (previous database kept at $saved)"
+	else
+		echo "9router-go-db: imported $src (no previous database to keep)"
+	fi
+}
+case "$1" in
+	import) shift; do_import "$@" ;;
+	status) do_status ;;
+	*)
+		echo "usage: 9router-go-db {import <file> | status}" >&2
+		exit 1
+		;;
+esac

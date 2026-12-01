@@ -302,6 +302,7 @@ func loadAssets(srcDir string) (assets, error) {
 		{src: "9router-go-feed", dest: "/usr/bin/9router-go-feed", mode: 0o755},
 		{src: "9router-go-backup", dest: "/usr/bin/9router-go-backup", mode: 0o755},
 		{src: "9router-go-healthcheck", dest: "/usr/bin/9router-go-healthcheck", mode: 0o755},
+		{src: "9router-go-db", dest: "/usr/bin/9router-go-db", mode: 0o755},
 		{src: "luci-app-9router-go/luasrc/controller/9router-go.lua", dest: "/usr/lib/lua/luci/controller/9router-go.lua", mode: 0o644},
 		{src: "luci-app-9router-go/luasrc/model/cbi/9router-go/main.lua", dest: "/usr/lib/lua/luci/model/cbi/9router-go/main.lua", mode: 0o644},
 		{src: "luci-app-9router-go/luasrc/view/9router-go/overview.htm", dest: "/usr/lib/lua/luci/view/9router-go/overview.htm", mode: 0o644},

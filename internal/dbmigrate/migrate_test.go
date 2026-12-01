@@ -143,3 +143,48 @@ func TestReadJSONLMismatchedColumns(t *testing.T) {
 		t.Fatal("ReadJSONL: expected error on mismatched column, got nil")
 	}
 }
+
+func TestVerifyAcceptsUsableDatabase(t *testing.T) {
+	path, closer := roundTripSQLite(t)
+	defer closer()
+
+	info, err := Verify(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Verify() error = %v", err)
+	}
+	if len(info.Tables) == 0 {
+		t.Fatal("Verify() reported no tables for a database that has some")
+	}
+	if info.Rows == 0 {
+		t.Error("Verify() reported no rows for a database that has some")
+	}
+}
+
+func TestVerifyRejectsNonSQLite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-a-database.sqlite")
+	if err := os.WriteFile(path, []byte("this is a text file, not a database\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := Verify(context.Background(), path); err == nil {
+		t.Fatal("Verify() accepted a file that is not SQLite")
+	}
+}
+
+func TestVerifyRejectsTruncatedDatabase(t *testing.T) {
+	path, closer := roundTripSQLite(t)
+	defer closer()
+	// A copy cut short keeps the SQLite header but loses pages: this is the
+	// shape a failed transfer leaves behind, and it must not pass the gate the
+	// import uses before it replaces a live database.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	cut := filepath.Join(t.TempDir(), "truncated.sqlite")
+	if err := os.WriteFile(cut, raw[:len(raw)/3], 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := Verify(context.Background(), cut); err == nil {
+		t.Fatal("Verify() accepted a truncated database")
+	}
+}

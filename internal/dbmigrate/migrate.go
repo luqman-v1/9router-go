@@ -500,3 +500,56 @@ func quoteIdent(s string) string {
 func quoteLiteral(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `''`) + `'`
 }
+
+// Inspect describes a SQLite file without mutating it: whether it opens, its
+// integrity_check result, and the user tables it holds. `9router-go db verify`
+// is the gate the OpenWrt import runs before it replaces a live database, so
+// the answer has to be a fact about the file rather than a guess from its name
+// — a truncated copy, a PostgreSQL dump renamed to .sqlite, and an empty file
+// all fail here instead of at first request after the swap.
+type Inspect struct {
+	Tables []string
+	Rows   int64
+}
+
+// Verify opens sqlitePath read-only and reports what it holds. A file that is
+// not SQLite at all fails at Ping (the driver rejects the header), and a file
+// that is SQLite but damaged fails integrity_check.
+func Verify(ctx context.Context, sqlitePath string) (Inspect, error) {
+	var out Inspect
+	dsn := "file:" + sqlitePath + "?mode=ro"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return out, fmt.Errorf("dbmigrate: open sqlite %s: %w", sqlitePath, err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.PingContext(ctx); err != nil {
+		return out, fmt.Errorf("dbmigrate: %s is not a readable SQLite database: %w", sqlitePath, err)
+	}
+	var integrity string
+	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil {
+		return out, fmt.Errorf("dbmigrate: integrity check %s: %w", sqlitePath, err)
+	}
+	if integrity != "ok" {
+		return out, fmt.Errorf("dbmigrate: %s failed integrity_check: %s", sqlitePath, integrity)
+	}
+	tables, err := userTables(ctx, db)
+	if err != nil {
+		return out, err
+	}
+	out.Tables = tables
+	for _, t := range tables {
+		var n int64
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoteIdent(t)).Scan(&n); err != nil {
+			return out, fmt.Errorf("dbmigrate: count %s: %w", t, err)
+		}
+		out.Rows += n
+	}
+	return out, nil
+}
+
+// RequiredTables are the tables a database must have before it can replace a
+// running gateway's own: without them the dashboard and the proxy come up
+// against a schema they cannot read, which looks like a corrupt install rather
+// than the wrong file.
+var RequiredTables = []string{"settings", "providerConnections", "apiKeys"}

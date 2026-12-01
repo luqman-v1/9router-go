@@ -276,6 +276,7 @@ func TestIpkArchiveLayout(t *testing.T) {
 		"usr/bin/9router-go-feed",
 		"usr/bin/9router-go-backup",
 		"usr/bin/9router-go-healthcheck",
+		"usr/bin/9router-go-db",
 		"etc/init.d/9router-go",
 		"etc/config/9router-go",
 	} {

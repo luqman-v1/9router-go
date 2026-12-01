@@ -39,6 +39,12 @@ function index()
 	page = entry({"admin", "services", "9router-go", "password"}, call("password_action"))
 	page.leaf = true
 	page.acl_depends = { "luci-app-9router-go" }
+	-- Database import. Separate leaf because it takes a multipart body: the
+	-- page's own form posts urlencoded, and mixing the two on one endpoint is
+	-- how an upload silently arrives empty.
+	page = entry({"admin", "services", "9router-go", "dbimport"}, call("db_import_action"))
+	page.leaf = true
+	page.acl_depends = { "luci-app-9router-go" }
 end
 
 -- Every action name is checked against a fixed table before it reaches the
@@ -182,6 +188,102 @@ function password_action()
 	end
 	luci.http.status(400, "bad action")
 	reply_json(false, "bad action")
+end
+
+-- Runs the import script and turns its output into the JSON the page renders.
+-- The script owns the ordering that makes the swap safe (validate, back up,
+-- stop, swap, start, roll back on failure); this only decides which file it is
+-- given and reports what happened.
+local function run_db_import(path)
+	-- The exit status is echoed rather than read from popen: Lua 5.1's
+	-- close() on a pipe reports whether the read succeeded, not what the
+	-- command returned, so a failed import would read as success.
+	local cmd = "/usr/bin/9router-go-db import '" .. path:gsub("'", "'\\''")
+		.. "' 2>&1; echo \"rc=$?\""
+	local r = io.popen(cmd, "r")
+	if not r then
+		return false, "could not run the import"
+	end
+	local out = r:read("*a") or ""
+	r:close()
+	local rc = out:match("rc=(%d+)%s*$")
+	out = out:gsub("rc=%d+%s*$", "")
+	return rc == "0", out
+end
+
+-- POST /dbimport: either a file uploaded as `db` (LuCI leaves it in a temp
+-- path that formvalue returns) or a path already on the router.
+function db_import_action()
+	local path = luci.http.formvalue("path") or ""
+	path = luci.util.trim(path)
+	-- A file field arrives as a table {file = <original name>, fd = <nixio
+	-- handle>, headers = ...}, not as a path: LuCI hands the part over without
+	-- writing it anywhere. The bytes come from luci.httpcontent, and they are
+	-- written to a temp file of our own so the import script has a path to
+	-- validate and swap from.
+	local tmp_upload = nil
+	local upload = luci.http.formvalue("db")
+	if type(upload) == "table" then
+		-- The part carries an open handle (`fd`) onto the body LuCI spooled;
+		-- luci.http has no httpcontent() in this tree, and the handle is the
+		-- only way to the bytes.
+		local content = nil
+		if upload.fd then
+			-- Read in chunks until the handle is exhausted: a single read()
+			-- returns at most one buffer (8192 bytes here), so a 24 KB database
+			-- arrived truncated and failed integrity_check for the wrong
+			-- reason. nixio's seek takes a number, not "set", so this reads
+			-- forward from the position LuCI left the handle at.
+			local parts = {}
+			while true do
+				local ok, chunk = pcall(function () return upload.fd:read(8192) end)
+				if not ok or type(chunk) ~= "string" or chunk == "" then
+					break
+				end
+				parts[#parts + 1] = chunk
+			end
+			if #parts > 0 then
+				content = table.concat(parts)
+			end
+		end
+		if type(content) == "string" and content ~= "" then
+			tmp_upload = "/tmp/9router-go-upload-" .. os.time() .. "-" .. math.random(1000, 9999) .. ".sqlite"
+			local f = io.open(tmp_upload, "wb")
+			if f then
+				f:write(content)
+				f:close()
+				path = tmp_upload
+			else
+				tmp_upload = nil
+			end
+		end
+	end
+	if path == "" then
+		reply_json(false, "Choose a database file to upload, or type its path on the router.")
+		return
+	end
+	-- The path reaches a shell command. It is single-quoted there, and this
+	-- check is the second line: reject anything that could end the quoting or
+	-- start a new command, rather than restricting the character set to what a
+	-- guessed temp path happens to use.
+	if path:find("[%s'\"`$\\;|&<>()%[%]{}*?~#!]") or path:sub(1, 1) ~= "/" then
+		reply_json(false, "That path is not an absolute path without shell characters: "
+			.. path:sub(1, 80))
+		return
+	end
+	local ok, out = run_db_import(path)
+	if tmp_upload then
+		os.remove(tmp_upload)
+	end
+	-- The script's last line is the outcome; the rest is context worth keeping
+	-- in front of the operator when it failed.
+	out = luci.util.trim(out or "")
+	local last = out:match("([^\n]*)$") or out
+	if ok then
+		reply_json(true, last ~= "" and last or "Database imported.")
+	else
+		reply_json(false, last ~= "" and last or "The import failed.")
+	end
 end
 
 function service_action()
