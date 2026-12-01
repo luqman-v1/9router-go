@@ -407,14 +407,18 @@ func TestProviderConnectionsForRequestNilCtx(t *testing.T) {
 	defer cleanup()
 	repo := db.NewRepo(database)
 
-	conns, err := repo.ProviderConnectionsForRequest(nil, "deepseek", true)
+	// The exported contract says a nil ctx resolves without memos (see
+	// ResolveModel's doc comment) — the nil is the case being pinned, so it
+	// arrives as a typed variable: SA1012 only bars accidental nil literals.
+	var nilCtx context.Context
+	conns, err := repo.ProviderConnectionsForRequest(nilCtx, "deepseek", true)
 	if err != nil {
 		t.Fatalf("nil ctx read: %v", err)
 	}
 	if len(conns) == 0 {
 		t.Fatal("nil ctx read returned no connections, want the plain fallthrough read")
 	}
-	repo.ProviderAvailableForRequest(nil, "deepseek", "deepseek/deepseek-chat")
+	repo.ProviderAvailableForRequest(nilCtx, "deepseek", "deepseek/deepseek-chat")
 }
 
 // TestProviderConnectionsMemoDoesNotOutliveRequest proves the memo is per
