@@ -1,6 +1,9 @@
 package translator
 
-import json "encoding/json/v2"
+import (
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+)
 
 // ParseResponsesUsage reads the usage a Responses-native upstream reports,
 // which counts input_tokens/output_tokens instead of the Chat Completions
@@ -8,23 +11,51 @@ import json "encoding/json/v2"
 // Chat shape everywhere, so a Responses body relayed untouched would otherwise
 // log zero tokens for every codex, grok-cli or perplexity-agent turn.
 func ParseResponsesUsage(body []byte) *OpenAIUsage {
-	var envelope struct {
-		Usage *ResponsesUsage `json:"usage"`
-		// The streaming form carries usage on the terminal event under the
-		// response object rather than at the top level.
+	// The typed envelope only carries the Responses field spellings, so a body
+	// is accepted when either half parses. The raw half is what the nested
+	// cache-write counters are read off.
+	var typed struct {
+		Usage    *ResponsesUsage `json:"usage"`
 		Response *struct {
 			Usage *ResponsesUsage `json:"usage"`
 		} `json:"response"`
 	}
-	if json.Unmarshal(body, &envelope) != nil {
+	var rawEnv struct {
+		Usage    jsontext.Value `json:"usage"`
+		Response *struct {
+			Usage jsontext.Value `json:"usage"`
+		} `json:"response"`
+	}
+	typedOK := json.Unmarshal(body, &typed) == nil
+	rawOK := json.Unmarshal(body, &rawEnv) == nil
+	if !typedOK && !rawOK {
 		return nil
 	}
 
-	u := envelope.Usage
-	if u == nil && envelope.Response != nil {
-		u = envelope.Response.Usage
+	u := typed.Usage
+	if u == nil && typed.Response != nil {
+		u = typed.Response.Usage
+	}
+	raw := rawEnv.Usage
+	if len(raw) == 0 || string(raw) == "null" {
+		if rawEnv.Response != nil && len(rawEnv.Response.Usage) > 0 && string(rawEnv.Response.Usage) != "null" {
+			raw = rawEnv.Response.Usage
+		} else {
+			raw = nil
+		}
 	}
 	if u == nil {
+		// A body carrying only the Chat spellings still has a usage object;
+		// rebuilding it from the raw half keeps the write resolvable.
+		u = &ResponsesUsage{}
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, u)
+		}
+	}
+	if u == nil {
+		return nil
+	}
+	if u.InputTokens == 0 && u.PromptTokens == 0 && u.OutputTokens == 0 && u.CompletionTokens == 0 && len(raw) == 0 {
 		return nil
 	}
 
@@ -61,6 +92,11 @@ func ParseResponsesUsage(body []byte) *OpenAIUsage {
 	if u.InputTokensDetails != nil || u.PromptTokensDetails != nil || cached > 0 {
 		out.CachedTokens = cached
 		out.PromptTokensDetails = &PromptTokensDetails{CachedTokens: cached}
+	}
+	// The write can arrive nested under either details object, and a
+	// Responses-native upstream is the shape most likely to nest it.
+	if n, ok := cacheCreationTokensFromUsage(raw); ok {
+		out.CacheCreationInputTokens = n
 	}
 
 	// Reasoning tokens are nested under output_tokens on the Responses wire but

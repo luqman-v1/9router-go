@@ -109,6 +109,11 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 				if err == nil {
 					cached := CachedTokensFromJSON(rawUsage)
 					cacheCreate := usageInt(u["cache_creation_input_tokens"])
+					// A gateway that nests the write instead of reporting the
+					// flat Anthropic key still has to have it counted.
+					if n, ok := cacheCreationTokensFromUsage(rawUsage); ok {
+						cacheCreate = n
+					}
 					cache5m, cache1h := claudeCacheCreationFromMap(u["cache_creation"])
 					state.Usage = NormalizeClaudeUsage(&OpenAIUsage{
 						PromptTokens:               usageInt(u["input_tokens"]),

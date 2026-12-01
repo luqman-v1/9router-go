@@ -178,6 +178,11 @@ func ParseClaudeUsage(body []byte) *OpenAIUsage {
 		CachedTokens:             CachedTokensFromJSON(raw.Usage),
 		CacheCreationInputTokens: u.CacheCreationInputTokens,
 	})
+	// A gateway that reports the write nested rather than flat still has to
+	// have it counted: the flat key alone dropped every OpenAI-shaped write.
+	if n, ok := cacheCreationTokensFromUsage(raw.Usage); ok {
+		usage.CacheCreationInputTokens = n
+	}
 	u.CacheCreation.apply(usage)
 	return usage
 }
@@ -198,6 +203,12 @@ func ParseResponseUsage(body []byte) *OpenAIUsage {
 		return nil
 	}
 	usage.CachedTokens = CachedTokensFromJSON(raw.Usage)
+	// Resolve the write from the nested spellings too, so an OpenAI-shaped
+	// payload that carries only `prompt_tokens_details.cache_creation_tokens`
+	// (or the `cache_write_tokens` alias) is still billed and charted.
+	if n, ok := cacheCreationTokensFromUsage(raw.Usage); ok {
+		usage.CacheCreationInputTokens = n
+	}
 	usage.PromptCacheIncluded = true
 	return &usage
 }
