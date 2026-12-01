@@ -146,20 +146,28 @@ type nodeSpendEntry struct {
 
 // providerNodeBase reads the node's reset mark and carried spend in one
 // statement, so a reset or a prune landing between the two cannot be seen as one
-// and not the other. An unknown node reads as never-reset and uncarried.
+// and not the other. An unknown node reads as never-reset and uncarried. A NULL
+// mark (a hand-edited database, or a migration that added the column without a
+// backfill) normalizes to 0, the never-reset lifetime sum, exactly as
+// ProviderQuotaResetID reads it — an unparseable policy must not turn into a
+// failed read on the dispatch gate.
 func (r *Repo) providerNodeBase(ctx context.Context, nodeID string) (mark, carryover int, err error) {
+	var markCol sql.NullInt64
 	err = r.db.QueryRowContext(ctx,
 		`SELECT n.quotaResetId, COALESCE(c.tokens, 0)
 		   FROM providerNodes n
 		   LEFT JOIN providerLedgerCarryover c ON c.providerId = n.id
 		  WHERE n.id = ?`,
 		nodeID,
-	).Scan(&mark, &carryover)
+	).Scan(&markCol, &carryover)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, nil
 	}
 	if err != nil {
 		return 0, 0, fmt.Errorf("read node spend base %s: %w", nodeID, err)
+	}
+	if markCol.Valid && markCol.Int64 > 0 {
+		mark = int(markCol.Int64)
 	}
 	return mark, carryover, nil
 }

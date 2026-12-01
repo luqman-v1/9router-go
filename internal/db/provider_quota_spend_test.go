@@ -200,6 +200,32 @@ func TestProviderTokenUsage_ConcurrentReadersAndWriters(t *testing.T) {
 	}
 }
 
+// TestProviderTokenUsage_NullResetMarkReadsAsNeverReset pins the defensive read
+// the gate depends on: a hand-edited database can leave quotaResetId NULL, and
+// that must read as the lifetime sum rather than a failed read that fails the
+// gate open for every request.
+func TestProviderTokenUsage_NullResetMarkReadsAsNeverReset(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	ctx := context.Background()
+	seedProviderNode(t, repo, "node-nara", "Nara AI")
+	at := time.Now().UTC().Add(-time.Hour)
+	seedProviderLedgerRow(t, repo, 0, "node-nara", 100, 25, at)
+	seedProviderLedgerRow(t, repo, 0, "node-nara", 40, 10, at)
+	if _, err := repo.RawDB().Exec(
+		`UPDATE providerNodes SET quotaResetId = NULL WHERE id = ?`, "node-nara",
+	); err != nil {
+		t.Fatalf("null the reset mark: %v", err)
+	}
+
+	got, err := repo.ProviderTokenUsage(ctx, "node-nara")
+	if err != nil {
+		t.Fatalf("ProviderTokenUsage with a NULL mark: %v", err)
+	}
+	if want := referenceNodeSpend(t, repo, "node-nara"); got != want || got != 175 {
+		t.Errorf("usage with a NULL mark = %d, want %d (the lifetime sum)", got, want)
+	}
+}
+
 // BenchmarkProviderTokenUsage measures one read of a node's lifetime spend on a
 // ledger of benchLedgerRows rows, before (b.ResetTimer excluded) and after the
 // first read warms the base. The former is the old per-request cost; the latter
