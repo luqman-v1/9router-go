@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -82,7 +83,7 @@ func TestHandleModelsByKind_ImageEmitsResolvableIDs(t *testing.T) {
 		}
 		// The generation endpoint resolves with ResolveModel before dispatching,
 		// so an id that does not resolve is unusable however it is listed.
-		if _, err := handler.ResolveModel(entry.ID); err != nil {
+		if _, err := handler.ResolveModel(context.Background(), entry.ID); err != nil {
 			t.Errorf("%q is listed but does not resolve: %v", entry.ID, err)
 			continue
 		}

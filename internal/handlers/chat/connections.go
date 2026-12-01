@@ -382,13 +382,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 	}
 
 	if conn == nil {
-		connections, queryErr := h.Repo.GetProviderConnections(provider, true)
+		connections, queryErr := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 		if queryErr != nil {
 			return nil, nil, fmt.Errorf("failed to query connections for %s: %w", provider, queryErr)
 		}
 		if len(connections) == 0 {
 			if fallbackProvider, ok := CredentialFallbacks[provider]; ok {
-				fallbackConns, fallbackErr := h.Repo.GetProviderConnections(fallbackProvider, true)
+				fallbackConns, fallbackErr := h.Repo.ProviderConnectionsForRequest(ctx, fallbackProvider, true)
 				if fallbackErr == nil && len(fallbackConns) > 0 {
 					connections = fallbackConns
 				}
