@@ -201,6 +201,17 @@ func TestFilterToOpenAIFormat(t *testing.T) {
 			t.Fatalf("messages = %+v, want the emptied message removed", msgs)
 		}
 	})
+	t.Run("user with missing or null content dropped", func(t *testing.T) {
+		out := filterBody(t, map[string]any{"messages": []any{
+			map[string]any{"role": "user"},
+			map[string]any{"role": "user", "content": nil},
+			map[string]any{"role": "user", "content": "hi"},
+		}})
+		msgs := out["messages"].([]any)
+		if len(msgs) != 1 || msgs[0].(map[string]any)["content"] != "hi" {
+			t.Fatalf("messages = %+v, want only user message with content", msgs)
+		}
+	})
 }
 
 func TestNormalizeToolChoice(t *testing.T) {
