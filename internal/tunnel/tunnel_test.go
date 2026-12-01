@@ -1512,3 +1512,70 @@ func TestEnableRejectsConcurrentStart(t *testing.T) {
 		t.Fatal("Enable() during an in-flight start = nil error, want a rejection")
 	}
 }
+
+// TestFindCloudflaredFallsBackToNativeLibDir pins the Android path: the APK
+// ships cloudflared as libcloudflared.so in nativeLibraryDir, which is neither
+// on PATH nor under the data dir, so neither of the two existing lookups can
+// see it. Without this third one an Android install finds no binary at all and
+// the tunnel never starts.
+func TestFindCloudflaredFallsBackToNativeLibDir(t *testing.T) {
+	isolateDataDir(t)
+	t.Setenv("PATH", t.TempDir())
+	orig := binLookPathFn
+	binLookPathFn = func(string) (string, error) { return "", errors.New("not found") }
+	t.Cleanup(func() { binLookPathFn = orig })
+	nativeDir := t.TempDir()
+	t.Setenv("NATIVE_LIB_DIR", nativeDir)
+	bundled := filepath.Join(nativeDir, bundledCloudflaredName)
+	if err := os.WriteFile(bundled, append(magicFor()[0], make([]byte, minBinarySize)...), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := FindCloudflared(); got != bundled {
+		t.Fatalf("FindCloudflared() = %q, want the bundled binary %q", got, bundled)
+	}
+}
+
+// TestFindCloudflaredPrefersDataDirOverNativeLibDir pins the precedence: a
+// binary in the data dir is one the updater replaced, so it is newer than
+// whatever the installed APK happened to bundle.
+func TestFindCloudflaredPrefersDataDirOverNativeLibDir(t *testing.T) {
+	isolateDataDir(t)
+	t.Setenv("PATH", t.TempDir())
+	orig := binLookPathFn
+	binLookPathFn = func(string) (string, error) { return "", errors.New("not found") }
+	t.Cleanup(func() { binLookPathFn = orig })
+	nativeDir := t.TempDir()
+	t.Setenv("NATIVE_LIB_DIR", nativeDir)
+	bundled := filepath.Join(nativeDir, bundledCloudflaredName)
+	if err := os.WriteFile(bundled, append(magicFor()[0], make([]byte, minBinarySize)...), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(binDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dataDirBin := filepath.Join(binDir(), binaryName())
+	if err := os.WriteFile(dataDirBin, append(magicFor()[0], make([]byte, minBinarySize)...), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := FindCloudflared(); got != dataDirBin {
+		t.Fatalf("FindCloudflared() = %q, want the data-dir binary %q", got, dataDirBin)
+	}
+}
+
+// TestAssetNameAndroidResolvesLinuxArm64 pins that an Android runtime resolves
+// a download URL instead of failing with "unsupported platform". Cloudflare
+// publishes no android asset, so the linux-arm64 one is named: the gateway
+// prefers the binary the APK bundles, and this case only stops the download
+// path from erroring before it is asked for.
+func TestAssetNameAndroidResolvesLinuxArm64(t *testing.T) {
+	if runtime.GOOS != "android" {
+		t.Skip("assetName is platform-dependent; this case pins the android runtime")
+	}
+	got, err := assetName()
+	if err != nil {
+		t.Fatalf("assetName() on android: %v", err)
+	}
+	if got != "cloudflared-linux-arm64" {
+		t.Fatalf("assetName() on android = %q, want cloudflared-linux-arm64", got)
+	}
+}

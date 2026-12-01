@@ -418,9 +418,37 @@ func matchReleaseAsset(assets []releaseAsset, targetOS, targetArch string) strin
 // the swap at a temp file instead of the live test binary.
 var selfExecutable = os.Executable
 
-// PerformSelfUpdate downloads, decompresses (tar.gz/zip if needed), verifies, and safely replaces the active binary.
-// The downloaded asset (after archive extraction) is verified against expectedSHA256 before the binary is written
-// to disk, and a mismatch aborts the update and keeps the running binary intact.
+// selfUpdateTarget is where PerformSelfUpdate writes the new image. It is a
+// seam for the same reason selfExecutable is, and it carries a real difference
+// on one platform: see resolveSelfUpdateTarget.
+var selfUpdateTarget = resolveSelfUpdateTarget
+
+// resolveSelfUpdateTarget decides which file an update replaces.
+//
+// It always returns the empty string: there is no file this process may
+// replace with a downloaded image on any platform it ships to.
+//
+// On a desktop install the running binary is the target, and selfExecutable
+// already returns it — the callers fall back to that path when this returns
+// empty, so nothing is lost.
+//
+// On Android there is no target at all. An app's own file lives under
+// /data/app/... and is mounted read-only, so renaming over it fails with
+// EROFS. The obvious alternative — staging a copy under <DATA_DIR>/bin and
+// starting that instead — does not work either: since API 29 (this app's
+// minSdk) the kernel refuses exec() of any file under the app's home
+// directory, so the staged copy fails with EACCES on the next start and the
+// gateway does not come back. That is strictly worse than an update that does
+// not apply, because it takes a working gateway down with it.
+//
+// Android's own mechanism for replacing app-shipped code is the APK, which the
+// app already uses through InAppUpdater. A gateway update therefore arrives as
+// a new APK; the dashboard's self-update button reports that there is nothing
+// to update here rather than attempt a swap that cannot succeed.
+func resolveSelfUpdateTarget() string {
+	return ""
+}
+
 func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 	if downloadURL == "" {
 		return fmt.Errorf("missing download URL for platform %s_%s", runtime.GOOS, runtime.GOARCH)
@@ -452,6 +480,16 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 	execPath, err = filepath.EvalSymlinks(execPath)
 	if err != nil {
 		return fmt.Errorf("resolve symlink path: %w", err)
+	}
+	// On Android there is no file this process may replace: the running binary
+	// is the installer's copy on a read-only mount, and a staged copy under the
+	// app's home directory cannot be exec'd since API 29. resolveSelfUpdateTarget
+	// returns empty there, so the swap below is skipped and the caller reports
+	// that there is nothing to update rather than paying for a download that
+	// cannot be installed. On a desktop install it returns empty too, and
+	// execPath stays the running binary — which is the correct target there.
+	if target := selfUpdateTarget(); target != "" {
+		execPath = target
 	}
 
 	log.Info("updater", "downloading update asset", "url", downloadURL, "target", execPath)
@@ -817,6 +855,13 @@ func RestartSelf() {
 	if err != nil {
 		log.Error("updater", "restart self failed", "error", err)
 		return
+	}
+	// A staged update, where one exists, is what the restart must run. On
+	// Android no such file exists — see resolveSelfUpdateTarget — so this stays
+	// os.Executable(), which is the installer's copy and the only gateway the
+	// platform will exec.
+	if target := selfUpdateTarget(); target != "" {
+		execPath = target
 	}
 
 	spawn := func() {
