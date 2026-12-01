@@ -413,16 +413,18 @@ def main():
         # mkdtemp is not a cache: every run left its mirror behind in %TEMP%,
         # including the runs that failed early, and a --ui run pays ~420 KB each.
         atexit.register(shutil.rmtree, dep_dir, ignore_errors=True)
-        roots = ("ca-bundle",)
-        if args.ui:
-            # The metapackage pulls the whole LuCI tree - uhttpd, rpcd,
-            # luci-mod-admin-full, the theme - and the walk below follows its
-            # Depends, so naming it is enough; naming its libraries by hand
-            # breaks on the next release that renames one.
-            # luci-compat ships the Lua tree LuCI 21.02 dropped from the core:
-            # the package's app is Lua, so it needs that shim and its own feed
-            # entry travels with the rest of the closure.
-            roots = ("ca-bundle", "luci", "luci-compat")
+        # Every run installs the LuCI app, not only the ones that expose it:
+        # the package declares `Depends: luci-base, luci-compat`, so opkg must
+        # resolve both from the mirrored feed or the install fails before any
+        # UI check is reached. Gating these on --ui is what made CI red while a
+        # local --ui run passed - the workflow never passes the flag.
+        #
+        # The metapackage pulls the whole LuCI tree - uhttpd, rpcd,
+        # luci-mod-admin-full, the theme - and the walk below follows its
+        # Depends, so naming it is enough; naming its libraries by hand breaks
+        # on the next release that renames one. luci-compat ships the Lua tree
+        # LuCI 21.02 dropped from the core, and the package's app is Lua.
+        roots = ("ca-bundle", "luci", "luci-compat")
         for one in fetch_dep_closures(args.dep_feed, dep_dir, roots):
             port = free_port()
             serve_dir(one, port)
@@ -740,11 +742,16 @@ def main():
             # opkg decides "Configuring" vs "up to date"; the exit status is the
             # only thing that is the same for both. Echoed as a marker so the
             # verdict survives the serial transcript's trailing noise.
+            # Install what the package actually declares, not one member of
+            # the closure: `ca-bundle` alone passed while `luci-compat` was
+            # missing from the mirror, which is exactly the regression that made
+            # `opkg install luci-app-9router-go` fail.
             ok, out = ser.command_retry(
-                "opkg install ca-bundle >/tmp/dep.log 2>&1; "
-                "echo dep_rc=$?; tail -2 /tmp/dep.log", r"dep_rc=0\b", 3,
-                timeout=600)
-            check("the dependency installs from the mirrored feed", ok, out)
+                "opkg install ca-bundle luci-compat >/tmp/dep.log 2>&1; "
+                "echo dep_rc=$?; tail -4 /tmp/dep.log", r"dep_rc=0\b", 3,
+                timeout=900)
+            check("the declared dependencies install from the mirrored feed",
+                  ok, out)
         if args.ui_only:
             # A view can be judged without the gateway binary: the LuCI app is
             # its own package, and the 21 MB payload cannot change how the page
@@ -777,9 +784,15 @@ def main():
         check("fetch gateway ipk over slirp", ok, out)
         if not ok:
             bail()
-        ok, out = ser.command("opkg install /tmp/gw.ipk 2>&1 | tail -4", "#",
-                             timeout=1800)
-        check("opkg install 9router-go", ok and "Configuring" in out, out)
+        # A bare pipe into `tail` loses both the exit status and, on a slow
+        # install, the output itself: the transcript came back empty and the
+        # check printed nothing to diagnose. The marker carries the status, and
+        # the log survives the transcript.
+        ok, out = ser.command_retry(
+            "opkg install /tmp/gw.ipk >/tmp/gw-install.log 2>&1; "
+            "echo gw_rc=$?; tail -6 /tmp/gw-install.log", r"gw_rc=0\b", 2,
+            timeout=1800)
+        check("opkg install 9router-go", ok, out)
         if args.guest_ip:
             # HOST= makes the binary listen on the appliance's own address, so
             # every URL it prints (dashboard, API base) is one a client can use

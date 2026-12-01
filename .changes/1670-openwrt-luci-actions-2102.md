@@ -30,8 +30,12 @@
   buttons are what an operator reaches for when the gateway misbehaves.
 ### Verified
 - `go test ./tools/ipkbuild/` and `scripts/openwrt-shell-harness.py` (45/45).
-- Full VM lifecycle on 21.02.7: ALL CHECKS PASSED, including the new stop/start
-  pair and the `luci.cbi` runtime probe.
+- Full VM lifecycle on 21.02.7, **invoked the way CI invokes it** (no `--ui`):
+  ALL CHECKS PASSED, including the new stop/start pair and the `luci.cbi`
+  runtime probe. The same run against the previous harness reproduced CI's
+  three failures exactly (`opkg install luci-app-9router-go`,
+  `luci controller installed`, `the LuCI CBI runtime is present`), which is
+  what proves the mirror fix is the cause and not a coincidence.
 - Chromium against the running VM: badge `running` -> **Stop** `stopped` /
   `no process` -> **Start** `running` / new PID -> **Restart** `running` / new
   PID, with an empty console.
