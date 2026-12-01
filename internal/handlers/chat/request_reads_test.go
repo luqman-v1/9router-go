@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -344,6 +345,7 @@ func TestProviderConnectionsForRequestHandsOutCopies(t *testing.T) {
 	repo := db.NewRepo(database)
 
 	ctx := withRequestMemos(context.Background())
+	resetRequestReads()
 	first, err := repo.ProviderConnectionsForRequest(ctx, "deepseek", true)
 	if err != nil || len(first) == 0 {
 		t.Fatalf("read: %v (%d conns)", err, len(first))
@@ -365,6 +367,54 @@ func TestProviderConnectionsForRequestHandsOutCopies(t *testing.T) {
 	if second[0].ConsecutiveUseCount != nil && *second[0].ConsecutiveUseCount == consec {
 		t.Fatalf("a caller's use-count leaked into the memoized connection")
 	}
+}
+
+// TestProviderConnectionsForRequestConcurrentDistinctKeysNoRace pins the
+// holder map against the production shape: one request's context is shared
+// across goroutines (the fusion panels each run on the request ctx), and a
+// combo whose panel members resolve to different providers misses distinct
+// memo keys at once. The hand-out must be guarded by the mutex the holder
+// documents — run with -race.
+func TestProviderConnectionsForRequestConcurrentDistinctKeysNoRace(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	ctx := withRequestMemos(context.Background())
+	resetRequestReads()
+	const misses = 64
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < misses; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			provider := "provider-" + strconv.Itoa(i)
+			<-start // every first-time miss lands at once, like the fusion panels
+			if _, err := repo.ProviderConnectionsForRequest(ctx, provider, true); err != nil {
+				t.Errorf("concurrent read: %v", err)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+}
+
+// TestProviderConnectionsForRequestNilCtx proves the exported entry point
+// honours its contract: a nil ctx resolves without memos instead of panicking.
+func TestProviderConnectionsForRequestNilCtx(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	conns, err := repo.ProviderConnectionsForRequest(nil, "deepseek", true)
+	if err != nil {
+		t.Fatalf("nil ctx read: %v", err)
+	}
+	if len(conns) == 0 {
+		t.Fatal("nil ctx read returned no connections, want the plain fallthrough read")
+	}
+	repo.ProviderAvailableForRequest(nil, "deepseek", "deepseek/deepseek-chat")
 }
 
 // TestProviderConnectionsMemoDoesNotOutliveRequest proves the memo is per

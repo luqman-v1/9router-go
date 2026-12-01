@@ -76,6 +76,9 @@ func WithRequestConnections(ctx context.Context) context.Context {
 // With no holder installed it behaves like GetProviderConnections for this
 // one call.
 func (r *Repo) ProviderConnectionsForRequest(ctx context.Context, provider string, activeOnly bool) ([]*models.ProviderConnection, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	holder, ok := ctx.Value(requestConnectionsKey{}).(*requestConnectionsHolder)
 	if !ok || holder == nil {
 		return r.GetProviderConnections(provider, activeOnly)
@@ -87,9 +90,9 @@ func (r *Repo) ProviderConnectionsForRequest(ctx context.Context, provider strin
 	if !hit {
 		conns, err := r.GetProviderConnections(provider, activeOnly)
 		holder.mu.Lock()
-		holder.rows[key] = &memoizedConnections{conns: conns, err: err}
+		memo = &memoizedConnections{conns: conns, err: err}
+		holder.rows[key] = memo
 		holder.mu.Unlock()
-		memo = holder.rows[key]
 	}
 	if memo.err != nil {
 		return nil, memo.err
@@ -124,6 +127,9 @@ func cloneConnections(conns []*models.ProviderConnection) []*models.ProviderConn
 // With no holder installed it behaves like IsProviderAvailable for this one
 // call, fail-open answer included.
 func (r *Repo) ProviderAvailableForRequest(ctx context.Context, provider, model string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	holder, ok := ctx.Value(requestConnectionsKey{}).(*requestConnectionsHolder)
 	if !ok || holder == nil {
 		return r.IsProviderAvailable(ctx, provider, model)
