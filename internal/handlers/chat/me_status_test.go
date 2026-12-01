@@ -97,6 +97,87 @@ func TestHandleMeStatusUnauthorized(t *testing.T) {
 	}
 }
 
+// meStatusSecondRow picks the instant the second usage row is seeded at.
+//
+// The row has to fall inside exactly one of the week and month windows, so
+// that the two windows can be told apart by the fixture.
+//
+// The old fixture always seeded weekStart-24h and always expected both rows
+// in thisMonth. That is only true when the current week starts on or after
+// the 1st of the month. In the first days of a month the week containing
+// today began in the PREVIOUS month, so weekStart-24h lands before thisMonth
+// too - and the test failed on every day from the 1st to the 6th of a month,
+// because the week containing the 1st reaches back into the previous month.
+//
+// Both windows are lower bounds (a row counts when its timestamp is at or
+// after the window's start), so:
+//
+//   - monthStart before weekStart: the days of this month that this week does
+//     not cover yet. A row there is inside thisMonth and outside thisWeek.
+//   - weekStart before monthStart: the days of the previous month that this
+//     week still covers. A row there is inside thisWeek and outside
+//     thisMonth.
+//   - the two coincide (the 1st is a Monday): the windows are the same set,
+//     so no row can separate them and the row goes before both.
+//
+// The row is always outside today as well: both window starts are at or
+// before today, and the seeded instant is at most one hour after one of
+// them, which is at most one hour into today - and the today window's own
+// row is seeded separately.
+func meStatusSecondRow(today, weekStart, monthStart time.Time) time.Time {
+	switch {
+	case monthStart.Before(weekStart):
+		// Inside thisMonth, outside thisWeek.
+		return monthStart.Add(time.Hour)
+	case weekStart.Before(monthStart):
+		// Inside thisWeek, outside thisMonth.
+		return weekStart.Add(time.Hour)
+	default:
+		// The week and the month start on the same day: nothing separates
+		// the two windows, so the row goes before both.
+		return weekStart.Add(-24 * time.Hour)
+	}
+}
+
+// TestMeStatusSecondRowEveryDayOfTheYear sweeps the fixture placement over
+// every day of a full year and checks the property the fixture relies on:
+// the seeded row falls inside exactly one of the week and month windows, and
+// always outside today.
+//
+// The old fixture broke on the 1st to the 6th of every month. A sweep is the
+// only way to be sure the replacement covers the days CI never runs.
+func TestMeStatusSecondRowEveryDayOfTheYear(t *testing.T) {
+	for d := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC); d.Year() == 2026; d = d.AddDate(0, 0, 1) {
+		today := d
+		weekStart := today.AddDate(0, 0, -int((today.Weekday()+6)%7))
+		monthStart := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
+
+		row := meStatusSecondRow(today, weekStart, monthStart)
+		inWeek := !row.Before(weekStart)
+		inMonth := !row.Before(monthStart)
+		inToday := !row.Before(today)
+
+		if inToday {
+			t.Errorf("%s: second row %s is inside today", today.Format(time.RFC3339), row.Format(time.RFC3339))
+		}
+		// The two windows can only be told apart when they do not start on
+		// the same day. When the 1st is a Monday, weekStart == monthStart and
+		// the week and the month cover exactly the same instants - no row can
+		// separate them, and the fixture does not need to: both windows then
+		// carry the same count, which the expectations compute from the row.
+		if inWeek == inMonth && !weekStart.Equal(monthStart) {
+			t.Errorf("%s: second row %s is in week=%v month=%v - the fixture cannot tell the two windows apart",
+				today.Format(time.RFC3339), row.Format(time.RFC3339), inWeek, inMonth)
+		}
+		// When the windows do coincide, the row must be outside both of them
+		// (otherwise the "this week is not this month" contrast is lost), and
+		// when they do not, the row must be inside exactly one.
+		if weekStart.Equal(monthStart) && (inWeek || inMonth) {
+			t.Errorf("%s: second row %s is inside the coinciding week/month window", today.Format(time.RFC3339), row.Format(time.RFC3339))
+		}
+	}
+}
+
 func TestHandleMeStatusPayload(t *testing.T) {
 	repo := openMeTestRepo(t)
 	h := NewChatHandler(repo)
@@ -122,8 +203,21 @@ func TestHandleMeStatusPayload(t *testing.T) {
 	weekStart := today.AddDate(0, 0, -int((today.Weekday()+6)%7))
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 
+	rowOutsideWeek := meStatusSecondRow(today, weekStart, monthStart)
+
 	seedMeUsage(t, repo, key, today.Add(2*time.Hour).Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 100, 50, 0.5)
-	seedMeUsage(t, repo, key, weekStart.Add(-24*time.Hour).Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 7, 3, 0.07)
+	seedMeUsage(t, repo, key, rowOutsideWeek.Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 7, 3, 0.07)
+
+	// The seeded row is in the week window when its timestamp is at or after
+	// weekStart, and in the month window when it is at or after monthStart.
+	wantWeek := float64(1)
+	if !rowOutsideWeek.Before(weekStart) {
+		wantWeek = 2
+	}
+	wantMonth := float64(1)
+	if !rowOutsideWeek.Before(monthStart) {
+		wantMonth = 2
+	}
 
 	rec := httptest.NewRecorder()
 	h.HandleMeStatus(rec, meRequest(&key.APIKey, "/v1/me/status"))
@@ -174,12 +268,12 @@ func TestHandleMeStatusPayload(t *testing.T) {
 		t.Errorf("usage.today = %v, want 1 request / 150 tokens / 0.5", todayTotals)
 	}
 	weekTotals, _ := usage["thisWeek"].(map[string]any)
-	if weekTotals["requests"] != float64(1) {
-		t.Errorf("usage.thisWeek = %v, want only the in-week row", weekTotals)
+	if weekTotals["requests"] != wantWeek {
+		t.Errorf("usage.thisWeek = %v, want %v row(s)", weekTotals, wantWeek)
 	}
 	monthTotals, _ := usage["thisMonth"].(map[string]any)
-	if monthTotals["requests"] != float64(2) {
-		t.Errorf("usage.thisMonth = %v, want both rows (month start %s)", monthTotals, monthStart)
+	if monthTotals["requests"] != wantMonth {
+		t.Errorf("usage.thisMonth = %v, want %v row(s) (month start %s)", monthTotals, wantMonth, monthStart)
 	}
 	lifetime, _ := usage["lifetime"].(map[string]any)
 	if lifetime["requests"] != float64(2) {

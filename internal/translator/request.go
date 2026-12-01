@@ -9,6 +9,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,6 +30,80 @@ func requiresMaxCompletionTokens(model string) bool {
 		return true
 	}
 	return false
+}
+
+// claudeJSONNumber reads a raw JSON member as a finite float64. Only a JSON
+// number qualifies: a string-encoded "0.9", a bool, null or an absent member
+// all report false, and an out-of-range literal such as 1e400 is rejected
+// rather than forwarded as +Inf.
+func claudeJSONNumber(raw jsontext.Value) (float64, bool) {
+	if len(raw) == 0 || raw.Kind() != '0' {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(string(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+// claudePositiveInt validates Claude's required max_tokens: a JSON number that
+// is a whole value above zero. Zero, negatives, fractions and non-numbers are
+// omitted so the upstream applies its own default instead of rejecting the
+// request (CLIProxyAPI 36c837c6 #8214 prior art).
+func claudePositiveInt(raw jsontext.Value) (int, bool) {
+	f, ok := claudeJSONNumber(raw)
+	if !ok || f <= 0 || f != math.Trunc(f) || f > math.MaxInt32 {
+		return 0, false
+	}
+	return int(f), true
+}
+
+// claudeFiniteNumber validates Claude's optional top_p.
+func claudeFiniteNumber(raw jsontext.Value) *float64 {
+	f, ok := claudeJSONNumber(raw)
+	if !ok {
+		return nil
+	}
+	return &f
+}
+
+// claudeStopSequences validates Claude's optional stop_sequences into OpenAI's
+// stop: a non-empty string, or the non-empty string members of an array. An
+// empty result is nil so the field stays absent.
+func claudeStopSequences(raw jsontext.Value) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	switch raw.Kind() {
+	case '"':
+		var s string
+		if json.Unmarshal(raw, &s) != nil || s == "" {
+			return nil
+		}
+		return []string{s}
+	case '[':
+		var items []jsontext.Value
+		if json.Unmarshal(raw, &items) != nil {
+			return nil
+		}
+		seqs := make([]string, 0, len(items))
+		for _, item := range items {
+			if item.Kind() != '"' {
+				continue
+			}
+			var s string
+			if json.Unmarshal(item, &s) != nil || s == "" {
+				continue
+			}
+			seqs = append(seqs, s)
+		}
+		if len(seqs) == 0 {
+			return nil
+		}
+		return seqs
+	}
+	return nil
 }
 
 // StripAnthropicBillingHeader removes a leading client-supplied Anthropic
@@ -520,11 +595,15 @@ func TranslateClaudeToOpenAI(claudeBody []byte, targetProvider, targetModel stri
 	oreq.Model = creq.Model
 	oreq.Temperature = creq.Temperature
 	// gpt-5/o-series use max_completion_tokens (PR #3657)
-	if requiresMaxCompletionTokens(creq.Model) {
-		oreq.MaxCompletionTokens = creq.MaxTokens
-	} else {
-		oreq.MaxTokens = creq.MaxTokens
+	if maxTokens, ok := claudePositiveInt(creq.MaxTokens); ok {
+		if requiresMaxCompletionTokens(creq.Model) {
+			oreq.MaxCompletionTokens = &maxTokens
+		} else {
+			oreq.MaxTokens = &maxTokens
+		}
 	}
+	oreq.TopP = claudeFiniteNumber(creq.TopP)
+	oreq.Stop = claudeStopSequences(creq.StopSequence)
 	oreq.Stream = creq.Stream
 	preserveCacheControl := PreservesClaudeCacheControl(targetProvider, targetModel)
 
