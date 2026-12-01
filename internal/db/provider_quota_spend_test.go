@@ -72,6 +72,22 @@ func TestProviderTokenUsage_IncrementalBaseMatchesLedger(t *testing.T) {
 				t.Fatalf("PruneUsageHistory: %v", err)
 			}
 		}},
+		{"prune removes rows above the watermark", func(t *testing.T) {
+			// A node idle since the last read, then retention runs: a doomed
+			// row can sit above the cached watermark. The prune carries its
+			// spend in the same transaction as the delete, so the base's key
+			// changes and the reader re-derives instead of double-counting.
+			if _, err := repo.RawDB().Exec(
+				`UPDATE usageHistory SET timestamp = ?
+				  WHERE provider = ? AND id = (SELECT MAX(id) FROM usageHistory WHERE provider = ?)`,
+				at.Add(-100*24*time.Hour).UTC().Format(time.RFC3339), "node-nara", "node-nara",
+			); err != nil {
+				t.Fatalf("age newest row for prune: %v", err)
+			}
+			if _, err := repo.PruneUsageHistory(ctx, 30*24*time.Hour); err != nil {
+				t.Fatalf("PruneUsageHistory: %v", err)
+			}
+		}},
 		{"rows after the prune", func(t *testing.T) {
 			seedProviderLedgerRow(t, repo, 0, "node-nara", 7, 3, at)
 		}},
