@@ -17,5 +17,7 @@
   successes. A 20k-row ledger reads in 32.6 us warm against 16.1 ms for the old
   full re-sum (`BenchmarkProviderTokenUsage` / `...ColdRebuild`).
 - New regression tests: exactness against a reference ledger sum across the whole
-  life cycle (cold read, appends, quiet intervals, reset, prune, unknown node),
-  warm-path reuse, concurrent readers and writers, and the two benchmarks.
+  life cycle (cold read, appends, quiet intervals, reset, prune, a prune that
+  removes rows above the watermark, unknown node), a NULL reset mark reading as
+  never-reset, warm-path reuse, concurrent readers and writers, and the two
+  benchmarks.
