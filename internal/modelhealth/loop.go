@@ -285,12 +285,15 @@ func (l *Loop) disable(c Candidate, reason string) {
 		log.Warn("modelhealth", "read disabled", "provider", c.Provider, "error", err)
 		return
 	}
-	if !containsString(ids, c.Model) {
-		ids = append(ids, c.Model)
-		if err := l.store.SaveDisabledModels(c.Provider, ids); err != nil {
-			log.Warn("modelhealth", "save disabled", "provider", c.Provider, "model", c.Model, "error", err)
-			return
-		}
+	if containsString(ids, c.Model) {
+		// Already off (for instance by an operator); leaving it alone avoids
+		// claiming scheduler ownership and later re-enabling it on recovery.
+		return
+	}
+	ids = append(ids, c.Model)
+	if err := l.store.SaveDisabledModels(c.Provider, ids); err != nil {
+		log.Warn("modelhealth", "save disabled", "provider", c.Provider, "model", c.Model, "error", err)
+		return
 	}
 	key := failureKey(c.Provider, c.Model)
 	stored, _ := l.store.GetKV(ScopeFailures, key)
