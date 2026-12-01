@@ -509,3 +509,28 @@ func TestProviderAvailableForRequestMemoizes(t *testing.T) {
 		t.Fatalf("a distinct model paid %d total reads, want 2", got)
 	}
 }
+
+// TestRequestReadsMediaDispatchSharesTheMemo proves the media handlers'
+// connection lookup reuses the request holder's connection-list read: the
+// resolution walk and the dispatcher pay one read between them. Before
+// buildProviderCtx took the request ctx, the dispatcher looked the
+// connection up on context.Background() — a second, holderless read that
+// also dropped the request's service kind.
+func TestRequestReadsMediaDispatchSharesTheMemo(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	handler := NewChatHandler(db.NewRepo(database))
+
+	req := httptest.NewRequest("POST", "/images/generations", strings.NewReader(`{"model":"gpt-4o-mini"}`))
+	req.Header.Set("Authorization", "Bearer test-api-key")
+	req = req.WithContext(withRequestMemos(req.Context()))
+	rec := httptest.NewRecorder()
+	resetRequestReads()
+	handler.HandleImages(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body %s", rec.Code, rec.Body.String())
+	}
+	if got := requestReadCount("providerConnections"); got != 3 {
+		t.Fatalf("media request read the connection list %d times, want 3 (dispatch must reuse the holder)", got)
+	}
+}

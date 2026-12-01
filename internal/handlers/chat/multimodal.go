@@ -64,12 +64,15 @@ func (h *ChatHandler) resolveSingleModel(ctx context.Context, body []byte) (*Mod
 		return nil, nil, err
 	}
 
-	return h.buildProviderCtx(modelInfo)
+	return h.buildProviderCtx(ctx, modelInfo)
 }
 
 // buildProviderCtx looks up the connection and config for an already-resolved model.
-func (h *ChatHandler) buildProviderCtx(modelInfo *ModelInfo) (*ModelInfo, *modelsProviderCtx, error) {
-	conn, connData, err := h.getBestConnection(modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
+// The caller's request ctx carries the per-request connection memo (and the
+// service kind), so the dispatch lookup reuses the resolution walk's read
+// instead of paying a second, holderless one.
+func (h *ChatHandler) buildProviderCtx(ctx context.Context, modelInfo *ModelInfo) (*ModelInfo, *modelsProviderCtx, error) {
+	conn, connData, err := h.getBestConnectionWithContext(ctx, modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,14 +84,14 @@ func (h *ChatHandler) buildProviderCtx(modelInfo *ModelInfo) (*ModelInfo, *model
 	if apiKey == "" {
 		return nil, nil, fmt.Errorf("no API key found")
 	}
-	ctx := &modelsProviderCtx{
+	mpc := &modelsProviderCtx{
 		conn:        conn,
 		connData:    connData,
 		providerCfg: providerCfg,
 		apiKey:      apiKey,
 		modelInfo:   modelInfo,
 	}
-	return modelInfo, ctx, nil
+	return modelInfo, mpc, nil
 }
 
 // statusForModelErr maps a resolve/connection error to an HTTP status.
@@ -192,7 +195,7 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, ctx, err := h.buildProviderCtx(modelInfo)
+	_, ctx, err := h.buildProviderCtx(r.Context(), modelInfo)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
