@@ -449,9 +449,17 @@ func ForwardAzure(w http.ResponseWriter, req *Request) error {
 		endpoint = "https://api.openai.com"
 	}
 
+	deploymentSeg, segErr := proxy.ModelURLSegment(deployment)
+	if segErr != nil {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusUnprocessableEntity,
+			Body:       jsonErrorBody(segErr.Error(), "invalid_request_error", http.StatusUnprocessableEntity),
+			Local:      true,
+		}
+	}
 	baseURL := strings.TrimRight(endpoint, "/")
 	url := fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s",
-		baseURL, deployment, apiVersion)
+		baseURL, deploymentSeg, apiVersion)
 
 	ctx := req.Ctx
 	if ctx == nil {

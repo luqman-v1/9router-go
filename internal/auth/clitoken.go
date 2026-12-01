@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/config"
 	"9router/proxy/internal/constants"
 )
@@ -58,8 +59,10 @@ func readOrCreateHexFile(path string, n int) string {
 		return ""
 	}
 	v := hex.EncodeToString(buf)
-	if err := os.MkdirAll(filepath.Dir(path), constants.FilePermDir); err == nil {
-		_ = os.WriteFile(path, []byte(v), constants.FilePermKey)
+	// Temp → sync → rename: a half-written machine-id or cli-secret would make
+	// every later CLI token derive from different bytes.
+	if err := atomicfile.WriteFile(path, []byte(v), constants.FilePermKey); err != nil {
+		return v
 	}
 	return v
 }

@@ -48,6 +48,9 @@
   // Context compaction: tool outputs behind the protected head and tail fold
   // into head/tail stubs once the request outgrows the model's budget.
   let compactEnabled = $state(false)
+  // Safe deterministic cleanup: blank-line runs merge, trailing line
+  // whitespace goes, duplicate system prompts drop; fenced code stays intact.
+  let safeCleanupEnabled = $state(false)
 
   // RTK Test Bench State
   let rtkTestInput = $state('')
@@ -278,6 +281,7 @@
       if (settings.rtkRawRetention === 'never' || settings.rtkRawRetention === 'failures' || settings.rtkRawRetention === 'always') rtkRawRetention = settings.rtkRawRetention
       if (typeof settings.toolDedupEnabled === 'boolean') toolDedupEnabled = settings.toolDedupEnabled
       if (typeof settings.compactEnabled === 'boolean') compactEnabled = settings.compactEnabled
+      if (typeof settings.safeCleanupEnabled === 'boolean') safeCleanupEnabled = settings.safeCleanupEnabled
 
       if (typeof settings.headroomEnabled === 'boolean') headroomEnabled = settings.headroomEnabled
       if (typeof settings.headroomAutostart === 'boolean') headroomAutostart = settings.headroomAutostart
@@ -404,6 +408,11 @@
   async function handleToggleCompact(value: boolean) {
     compactEnabled = value
     await patchSetting({ compactEnabled: value })
+  }
+
+  async function handleToggleSafeCleanup(value: boolean) {
+    safeCleanupEnabled = value
+    await patchSetting({ safeCleanupEnabled: value })
   }
 
   async function handleTogglePromptCache(value: boolean) {
@@ -1425,6 +1434,26 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         checked={compactEnabled}
         label="Compact aged tool output"
         onChange={() => handleToggleCompact(!compactEnabled)}
+      />
+    </div>
+
+    <!-- 1d. Safe deterministic cleanup -->
+    <div class="flex items-center justify-between py-4 border-t border-border gap-4 flex-wrap">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2 flex-wrap">
+          <p class="font-medium">Safe whitespace cleanup</p>
+          <span class="text-xs px-2 py-0.5 rounded font-medium {safeCleanupEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+            {safeCleanupEnabled ? 'Active' : 'Disabled'}
+          </span>
+        </div>
+        <p class="text-sm text-text-muted mt-1">
+          Merges runs of blank lines and strips trailing line whitespace — fenced code blocks stay byte-identical — and drops a later system message that repeats an earlier one. Lossless formatting cleanup, so provider prompt caches still hit
+        </p>
+      </div>
+      <Toggle
+        checked={safeCleanupEnabled}
+        label="Safe whitespace cleanup"
+        onChange={() => handleToggleSafeCleanup(!safeCleanupEnabled)}
       />
     </div>
 

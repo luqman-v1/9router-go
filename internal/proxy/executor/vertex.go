@@ -242,13 +242,17 @@ func vertexJWTAssertion(sa *vertexServiceAccount) (string, error) {
 // features). It comes from the connection's `vertexApiVersion` setting, not a
 // request field, because which versions a project can serve is a property of
 // the credential. It is not the `apiVersion` key, which belongs to Azure.
-func vertexModelURL(apiVersion, projectID, location, model, action, streamSuffix string) string {
+func vertexModelURL(apiVersion, projectID, location, model, action, streamSuffix string) (string, error) {
+	modelSeg, err := proxy.ModelURLSegment(model)
+	if err != nil {
+		return "", err
+	}
 	if projectID == "" {
 		return fmt.Sprintf("https://aiplatform.googleapis.com/%s/publishers/google/models/%s:%s%s",
-			apiVersion, model, action, streamSuffix)
+			apiVersion, modelSeg, action, streamSuffix), nil
 	}
 	return fmt.Sprintf("https://aiplatform.googleapis.com/%s/projects/%s/locations/%s/publishers/google/models/%s:%s%s",
-		apiVersion, projectID, location, model, action, streamSuffix)
+		apiVersion, projectID, location, modelSeg, action, streamSuffix), nil
 }
 
 // vertexConnectionSettings is the per-connection routing configuration a
@@ -360,7 +364,15 @@ func ForwardVertex(w http.ResponseWriter, req *Request) error {
 		} else if location == "" {
 			location = "global"
 		}
-		targetURL = vertexModelURL(apiVersion, projectID, location, model, action, streamSuffix)
+		builtURL, urlErr := vertexModelURL(apiVersion, projectID, location, model, action, streamSuffix)
+		if urlErr != nil {
+			return &proxy.UpstreamError{
+				StatusCode: http.StatusUnprocessableEntity,
+				Body:       jsonErrorBody(urlErr.Error(), "invalid_request_error", http.StatusUnprocessableEntity),
+				Local:      true,
+			}
+		}
+		targetURL = builtURL
 		if bearer == "" && rawKey != "" {
 			if strings.Contains(targetURL, "?") {
 				targetURL += "&key=" + url.QueryEscape(rawKey)

@@ -1,13 +1,13 @@
 package agy
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	encodingjson "encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"9router/proxy/internal/atomicfile"
 )
 
 // Credentials is an OAuth token pair for one account. Tokens are shared with
@@ -76,14 +76,14 @@ func (d *AccountDir) WriteCredentials(creds Credentials) error {
 		return fmt.Errorf("marshal credential payload: %w", err)
 	}
 	tokenFile := filepath.Join(appDataDir, "antigravity-oauth-token")
-	if err := writeFileAtomic(tokenFile, payload, 0o600); err != nil {
+	if err := atomicfile.WriteFile(tokenFile, payload, 0o600); err != nil {
 		return fmt.Errorf("write credential: %w", err)
 	}
 	state, err := encodingjson.Marshal(map[string]string{"methodId": "oauth-personal"})
 	if err != nil {
 		return fmt.Errorf("marshal auth state: %w", err)
 	}
-	if err := writeFileAtomic(filepath.Join(cacheDir, "acp-auth-state.json"), state, 0o600); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(cacheDir, "acp-auth-state.json"), state, 0o600); err != nil {
 		return fmt.Errorf("write auth state: %w", err)
 	}
 	return nil
@@ -102,24 +102,4 @@ func (d *AccountDir) Clear() error {
 		}
 	}
 	return nil
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp := path + "." + randomHex(6) + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Chmod(path, mode)
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(b)
 }

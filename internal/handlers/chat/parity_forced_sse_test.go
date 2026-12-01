@@ -264,3 +264,72 @@ func TestParityForcedSSEErrorIsNotAnEmptyAnswer(t *testing.T) {
 		})
 	}
 }
+
+// sseToClaudeJSON is the Chat lane's fold. A trailing chunk with an empty,
+// whitespace-only, null or absent finish_reason must not clear the terminal
+// reason an earlier chunk latched, or a real reason (SAFETY, MAX_TOKENS,
+// tool_calls) reaches the client as "stop". Prior art: CLIProxyAPI
+// 0b29bf1baef33576f7945b4b30fe192a6433cddd.
+func TestParityForcedSSEKeepsTerminalFinishReason(t *testing.T) {
+	tests := []struct {
+		name  string
+		trail string
+	}{
+		{name: "trailing empty string", trail: `{"choices":[{"index":0,"delta":{},"finish_reason":""}]}`},
+		{name: "trailing whitespace", trail: `{"choices":[{"index":0,"delta":{},"finish_reason":"   "}]}`},
+		{name: "trailing null", trail: `{"choices":[{"index":0,"delta":{},"finish_reason":null}]}`},
+		{name: "trailing absent", trail: `{"choices":[{"index":0,"delta":{}}]}`},
+		{name: "trailing usage-only chunk", trail: `{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var raw bytes.Buffer
+			raw.WriteString("data: {\"id\":\"chatcmpl-1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")
+			raw.WriteString("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
+			raw.WriteString("data: " + tt.trail + "\n\n")
+			raw.WriteString("data: [DONE]\n\n")
+			folded, ok := sseToClaudeJSON(raw.Bytes())
+			if !ok {
+				t.Fatal("fold failed")
+			}
+			var result struct {
+				Choices []struct {
+					FinishReason string `json:"finish_reason"`
+				} `json:"choices"`
+			}
+			if err := json.Unmarshal(folded, &result); err != nil {
+				t.Fatalf("folded body not JSON: %v\n%s", err, folded)
+			}
+			if len(result.Choices) != 1 {
+				t.Fatalf("expected 1 choice, got %d", len(result.Choices))
+			}
+			if result.Choices[0].FinishReason != "tool_calls" {
+				t.Errorf("finish_reason = %q, want %q", result.Choices[0].FinishReason, "tool_calls")
+			}
+		})
+	}
+}
+
+// The guard must not invent a reason: a stream that never reported one still
+// folds to the "stop" default.
+func TestParityForcedSSEMissingFinishReasonDefaultsToStop(t *testing.T) {
+	var raw bytes.Buffer
+	raw.WriteString("data: {\"id\":\"chatcmpl-1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")
+	raw.WriteString("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":null}]}\n\n")
+	raw.WriteString("data: [DONE]\n\n")
+	folded, ok := sseToClaudeJSON(raw.Bytes())
+	if !ok {
+		t.Fatal("fold failed")
+	}
+	var result struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(folded, &result); err != nil {
+		t.Fatalf("folded body not JSON: %v\n%s", err, folded)
+	}
+	if len(result.Choices) != 1 || result.Choices[0].FinishReason != "stop" {
+		t.Errorf("finish_reason = %+v, want stop", result.Choices)
+	}
+}
