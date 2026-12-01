@@ -38,6 +38,14 @@ func redactStoredSecrets(payload map[string]any) map[string]any {
 	if err != nil {
 		return payload
 	}
+	// Fast path: a payload with no secret-detector literal in its wire bytes
+	// cannot produce a finding, so the decode and the recursive walk are skipped.
+	// The walk only rewrites a payload when a detector fires, and the caller
+	// marshals this payload straight into a JSON column, so returning the typed
+	// map here is byte-identical downstream to the walked-and-untouched one.
+	if !guardrails.HasSecretShape(raw) {
+		return payload
+	}
 	var generic map[string]any
 	if err := json.Unmarshal(raw, &generic); err != nil {
 		return payload

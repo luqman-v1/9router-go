@@ -119,7 +119,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		// relative order behind it.
 		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
 			prefixToNode, _ := h.nodePrefixToIDMap()
-			models = prefs.reorder(models, prefixToNode)
+			models = prefs.reorder(models, prefixToNode, h.providerSortMetrics(prefs.Sort))
 		}
 	}
 
@@ -151,17 +151,17 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		// all skipped before anything is forwarded. The tracker recomputes
 		// when this pass excludes another connection, so a member that the
 		// pass itself takes out of reach stops counting as the last one.
-		lastTried := newComboLastTried(h, models)
+		lastTried := newComboLastTried(ctx, h, models)
 
 		for i, entry := range models {
-			modelInfo := h.resolveModelEntry(entry)
+			modelInfo := h.resolveModelEntry(ctx, entry)
 			if modelInfo == nil {
 				continue
 			}
 			isLastModel := i == lastTried.index(excludeIDs)
 
 			// Skip unavailable (model-locked) providers
-			if !h.Repo.IsProviderAvailable(ctx, modelInfo.Provider, modelInfo.Model) {
+			if !h.Repo.ProviderAvailableForRequest(ctx, modelInfo.Provider, modelInfo.Model) {
 				log.Warn("combo", "skip unhealthy", "provider", modelInfo.Provider, "model", modelInfo.Model)
 				if lastErr == nil {
 					lastErr = &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`)}
@@ -569,7 +569,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						continue
 					}
 				}
-				flattened, err := h.flattenComboModels(fbModels)
+				flattened, err := h.flattenComboModels(ctx, fbModels)
 				if err != nil || len(flattened) == 0 {
 					continue
 				}

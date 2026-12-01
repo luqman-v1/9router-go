@@ -386,6 +386,10 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 			// secret, and without them the Codex model-scope editor reopens with
 			// every box unchecked even though the pin was saved.
 			"enabledModels",
+			// Codex: the resolved ChatGPT plan the row shows as a badge and
+			// the router ranks rotation on. A tier label is not a secret, and
+			// without it the row could not say which seat it is.
+			"chatgptPlanType",
 		} {
 			if v, ok := psd[f]; ok && v != nil {
 				out[f] = v

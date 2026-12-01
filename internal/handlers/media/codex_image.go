@@ -2,7 +2,6 @@ package media
 
 import (
 	"bytes"
-	"encoding/base64"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 
+	"9router/proxy/internal/codexplan"
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
@@ -136,7 +136,7 @@ func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, 
 		// account even with a paid one available. Skip them without locking:
 		// they stay usable for chat. Unknown plan is allowed so accounts
 		// without plan claims keep working (upstream b08f12d5).
-		if !usePinned && codexPlanType(connData) == "free" {
+		if !usePinned && codexplan.Type(chat.ExtractAPIKey(connData), connData.ProviderSpecificData) == "free" {
 			planSkipped = true
 			excludeIDs = append(excludeIDs, conn.ID)
 			continue
@@ -151,49 +151,6 @@ func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, 
 		}
 		excludeIDs = append(excludeIDs, conn.ID)
 	}
-}
-
-// codexPlanType resolves the ChatGPT plan for a connection at request time:
-// token claims first (the stored chatgptPlanType is only written at OAuth or
-// import time and goes stale on plan changes), then the stored value. Mirrors
-// upstream resolveChatgptPlanType minus the id_token leg, which no Go
-// connection record carries.
-func codexPlanType(connData *chat.ConnectionData) string {
-	auth := decodeOpenAIAuthClaims(chat.ExtractAPIKey(connData))
-	if plan, ok := auth["chatgpt_plan_type"].(string); ok && plan != "" {
-		return plan
-	}
-	if connData != nil {
-		if plan, ok := connData.ProviderSpecificData["chatgptPlanType"].(string); ok && plan != "" {
-			return plan
-		}
-	}
-	return ""
-}
-
-// decodeOpenAIAuthClaims base64url-decodes a Codex token's JWT payload and
-// returns the namespaced ChatGPT auth claim block (empty map when the token
-// carries none). Signature verification is the token endpoint's job; these
-// claims are routing metadata read off TLS-delivered tokens, never an
-// authorization check.
-func decodeOpenAIAuthClaims(token string) map[string]any {
-	parts := strings.Split(strings.TrimSpace(token), ".")
-	if len(parts) < 2 || parts[1] == "" {
-		return nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil {
-		return nil
-	}
-	claims := map[string]any{}
-	if err := json.Unmarshal(raw, &claims); err != nil {
-		return nil
-	}
-	auth, _ := claims["https://api.openai.com/auth"].(map[string]any)
-	if auth == nil {
-		return map[string]any{}
-	}
-	return auth
 }
 
 // codexImageModels splits the catalog id into the model that answers the

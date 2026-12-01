@@ -61,15 +61,17 @@ func upstreamErrorBody(message string) []byte {
 // the loop.
 type comboLastTried struct {
 	h      *ChatHandler
+	ctx    context.Context
 	models []string
 	seen   []string
 	idx    int
 	valid  bool
 }
 
-// newComboLastTried returns a tracker for one pass over models.
-func newComboLastTried(h *ChatHandler, models []string) *comboLastTried {
-	return &comboLastTried{h: h, models: models, idx: -1}
+// newComboLastTried returns a tracker for one pass over models. The ctx is
+// the request's, so the sendable walk shares its connection-list memo.
+func newComboLastTried(ctx context.Context, h *ChatHandler, models []string) *comboLastTried {
+	return &comboLastTried{h: h, ctx: ctx, models: models, idx: -1}
 }
 
 // index reports the last sendable entry for the pass's current exclusions,
@@ -89,11 +91,11 @@ func (t *comboLastTried) index(excludeIDs []string) int {
 func (t *comboLastTried) lastSendableComboIndex(excludeIDs []string) int {
 	cache := make(map[string][]*models.ProviderConnection, len(t.models))
 	for i := len(t.models) - 1; i >= 0; i-- {
-		modelInfo := t.h.resolveModelEntry(t.models[i])
+		modelInfo := t.h.resolveModelEntry(t.ctx, t.models[i])
 		if modelInfo == nil {
 			continue
 		}
-		if t.h.comboEntrySendable(modelInfo, excludeIDs, cache) {
+		if t.h.comboEntrySendable(t.ctx, modelInfo, excludeIDs, cache) {
 			return i
 		}
 	}
@@ -110,7 +112,7 @@ func (t *comboLastTried) lastSendableComboIndex(excludeIDs []string) int {
 // The connection query is memoised per pass: the predicate runs for every entry
 // on every exclusion change, and re-querying a provider's rows each time would
 // put the database back in the hot loop this tracker exists to keep it out of.
-func (h *ChatHandler) comboEntrySendable(modelInfo *ModelInfo, excludeIDs []string, cache map[string][]*models.ProviderConnection) bool {
+func (h *ChatHandler) comboEntrySendable(ctx context.Context, modelInfo *ModelInfo, excludeIDs []string, cache map[string][]*models.ProviderConnection) bool {
 	if cfg, ok := providers.KnownProviders[modelInfo.Provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
 		return true
 	}
@@ -120,7 +122,7 @@ func (h *ChatHandler) comboEntrySendable(modelInfo *ModelInfo, excludeIDs []stri
 	conns, ok := cache[modelInfo.Provider]
 	if !ok {
 		var err error
-		conns, err = h.Repo.GetProviderConnections(modelInfo.Provider, true)
+		conns, err = h.Repo.ProviderConnectionsForRequest(ctx, modelInfo.Provider, true)
 		if err != nil {
 			// An unreadable table is not evidence that the entry cannot run:
 			// let the loop find out, which keeps this predicate from turning a
@@ -129,7 +131,7 @@ func (h *ChatHandler) comboEntrySendable(modelInfo *ModelInfo, excludeIDs []stri
 		}
 		if len(conns) == 0 {
 			if fallbackProvider, has := CredentialFallbacks[modelInfo.Provider]; has {
-				conns, _ = h.Repo.GetProviderConnections(fallbackProvider, true)
+				conns, _ = h.Repo.ProviderConnectionsForRequest(ctx, fallbackProvider, true)
 			}
 		}
 		cache[modelInfo.Provider] = conns

@@ -1,5 +1,264 @@
 # Changelog
 
+## [v1.9.18-exp.6] - 2026-12-01
+
+### Fixed
+
+- **`/v1/me/status` month window: the test no longer breaks on the first days of a month.** `TestHandleMeStatusPayload` seeded its second usage row at `weekStart-24h` and always expected that row to be counted in `thisMonth`. That holds only while the current week starts on or after the 1st of the month — in the first days of a month the week containing today began in the previous one, so the row fell outside the month window too and the assertion read `usage.thisMonth = ... requests: 1, want 2`. The failure landed on `main`'s `test`, `Race detector` and `Coverage` jobs on 2026-12-01, and the same fixture breaks on 45 days of every year. The row is now placed so that it falls inside exactly one of the week and month windows, and both expectations are computed from the instant that was actually seeded. A new sweep test runs the placement over every day of 2026 and asserts the property the fixture relies on, so the days CI never runs are covered too.
+
+### Verified
+
+- `go test -count=1 ./internal/handlers/chat/` — pass (248.9s).
+- `go test -count=1 -run 'TestHandleMeStatusPayload|TestMeStatusSecondRowEveryDayOfTheYear' ./internal/handlers/chat/` — pass, and pass again under `TZ=UTC`, `Etc/GMT-8`, `Etc/GMT-5`, `Etc/GMT+5`, `Asia/Kolkata` and `Pacific/Auckland`.
+- The old fixture breaks on 45 of the 365 days of 2026 (1 January to 6 December, plus the 31 December to 1 January rollover); the replacement is consistent on all 365, measured by simulating both placements over the year.
+- `go vet ./...` clean, `gofmt -l` clean, no production code touched — the defect was in the test fixture, not in the handler.
+
+### Fixed
+
+- Two changelog fragments on `main` were byte-identical copies of another fragment, so the dashboard's changelog modal and the next release notes rendered the same entry twice:
+  - `.changes/0000-promptestimate-mutex.md` was a copy of `.changes/1669-promptestimate-mutex.md` (both added by `8966d653`, PR #1669).
+  - `.changes/draft-safe-cleanup.md` was a copy of `.changes/1680-tokensaver-safe-cleanup.md` (both added by `a9b18723`, PR #1680).
+- The copy whose name carries no PR number also sorted to the TOP of the changelog: `internal/changelogfrag` orders fragments by the leading digit run (`naturalLess`), and a name that starts with a letter has no digit run to compare, so it lands above every numbered fragment. The duplicate the reader saw first was therefore the one that should not have existed.
+- Both files are removed; the correctly numbered fragments (1669, 1680) are untouched and still carry the entries.
+- `internal/changelogfrag/fragments_test.go` gains `TestRepoFragmentsAreNotDuplicated`, which reads the repository's own `.changes/` directory and fails when two fragments carry the same entry. It was verified by mutation: restoring either duplicate makes it fail with the offending pair named, and the tree is green again once the duplicates are gone.
+
+### Verification
+
+- `go test ./internal/changelogfrag/ -count=1` — pass.
+- `go vet ./internal/changelogfrag/` — clean; `gofmt -l internal/changelogfrag/` — empty.
+- The assembled changelog was read through the product's own assembler (`go run ./cmd/changelog-merge --tag <probe> --dry-run`): the "Safe deterministic cleanup token saver" and "`promptEstimateFor` now takes `statesMu`" entries each appeared twice before this change and once after it.
+
+### Fixed
+
+- The caller's `anthropic-beta` flags now reach every Anthropic Messages lane whose executor forwards `cfg.StaticHeaders` on the wire, not only `api.anthropic.com` and Bedrock. The merge in `internal/handlers/chat/fallback.go` was gated on `isAnthropic` (host `api.anthropic.com` + `/v1/messages`, or `UpstreamIsAnthropic`), so `anthropic-compatible-*` custom nodes, a `claude`/`anthropic` connection on a custom or relay base URL, and the Claude lanes of `opencode-zen`/`opencode-go` dropped them; the gate is now `isAnthropic || upstreamClaude`, i.e. the resolved wire (`Format == "claude"`). A beta-gated field was silently stripped on those lanes, and a flag outside the registry's static list never reached the upstream, so the upstream's 400 named a flag the client had sent. `minimax-code` and `minimax-code-global` are deliberately excluded: mavis pins its own header set and keeps receiving exactly the headers it was configured with, so neither site gets a caller-injected `Anthropic-Beta`. OAuth cloaking and the `x-claude-code-session-id` merge stay on `isAnthropic` alone, and the `anthropic-version` merge keeps its provider-id gate so `minimax-code` stays isolated (mavis pins `anthropic-version: 2023-06-01` and copies `StaticHeaders` verbatim). Prior art: BerriAI/litellm `505f16fe8c6c6bb01ac64bd330b7c816ddcb7aab` (PR #55113) — LiteLLM prior art, NOT decolua parity.
+- The static `Anthropic-Beta` default for a `claude-` model is applied through `providers.WithStaticHeader`, which copies the config and the map. The previous in-place write mutated the `StaticHeaders` map shared with `providers.KnownProviders` whenever no connection or override had cloned it first, leaking one request's flags into every later request for that provider.
+
+### Testing
+
+- `internal/handlers/chat/anthropic_beta_forward_test.go`: table-driven cases against a fake `httptest` upstream that records the `Anthropic-Beta` it received — `claude` on a custom base URL, an `anthropic-compatible-*` node (merged header plus the surviving `claude-` static default), a non-Messages OpenAI provider as the negative control, and a repeated-flag case asserting the flag appears exactly once. A registry-mutation case pins `providers.KnownProviders["claude"]` byte-identical after a request, and a bedrock case pins the resolved config (`Format == "claude"`, merge covers it); Bedrock signs its own header set and never reads `cfg.StaticHeaders`, so its merged flag is inert on the wire — the on-wire claim above is limited to the lanes enumerated there, not every Messages executor. A MiniMax case drives `minimax-code` and `minimax-code-global` against a fake mavis upstream and asserts the caller's flag is absent while `anthropic-version: 2023-06-01`, `User-Agent: MiniMaxAgent`, `X-Mavis-Agent-Id: main` and the bearer arrive unchanged.
+- Verified red-then-green: with the `fallback.go` change reverted the table, repeated-flag and MiniMax cases fail (`Anthropic-Beta = "prompt-caching-scope-2026-01-05, context-management-2025-06-27", want "context-1m-2025-08-07" exactly once`; `Anthropic-Beta = "context-1m-2025-08-07", want the header absent on the mavis lane`); `go test -race ./internal/handlers/chat/ -run 'TestForwardClientAnthropicBeta'`, `go vet ./internal/handlers/chat/...` and `gofmt -l` are clean with it applied.
+
+### fix(translator): validate Claude max_tokens, top_p and stop_sequences on the OpenAI lane
+
+- `ClaudeRequest.MaxTokens` was `*int`, so a client sending `"max_tokens": "4096"`
+  failed the `json.Unmarshal` of the whole Claude body and `TranslateClaudeToOpenAI`
+  answered `400 translation error` — no field of that request translated. `0` and
+  `-5` passed the decoder and reached the upstream verbatim.
+- `ClaudeRequest` had no `top_p` and no `stop_sequences` member and `OpenAIRequest`
+  had no matching field, so both valid Claude controls were silently dropped on
+  every converted lane (non-Claude targets, and combos through
+  `claudeBodyForNonClaudeUpstream`).
+- The three members are now held as `jsontext.Value` and validated on conversion:
+  `max_tokens` accepts only a whole JSON number above zero (forwarded as
+  `max_completion_tokens` for gpt-5/o-series per `requiresMaxCompletionTokens`),
+  `top_p` only a finite JSON number (`1e400` is rejected rather than forwarded as
+  `+Inf`), and `stop_sequences` a non-empty string or the non-empty string members
+  of an array, emitted as OpenAI's `stop`. Anything else is omitted, so one bad
+  control no longer costs the request.
+- Verified red/green on `TestTranslateClaudeToOpenAI_OptionalFieldValidation`
+  (`internal/translator/claude_openai_fields_test.go`, 17 cases): on `3fe21ac04` the
+  suite does not compile (`OpenAIRequest has no field TopP/Stop`) and the
+  string-encoded `max_tokens` case fails the unmarshal. `gofmt -l`,
+  `go vet ./internal/translator/...`, `go test ./internal/translator/...`,
+  `./internal/handlers/chat/...`, `./internal/semanticcache/...`,
+  `./internal/promptcache/...` and `./internal/proxy/executor/...` are green.
+- Prior art: CLIProxyAPI (router-for-me) `36c837c64253b5dacff228921c274fca7c9d6ae7`
+  (PR `#8214`) applies the same accept/omit rule to the same three controls in
+  `internal/translator/openai/claude/openai_claude_request.go`. This is CLIProxyAPI
+  prior art, **not** `decolua/9router` parity; only the contract is ported, the Go
+  implementation is typed and native.
+
+### Bug fixes
+
+- **Omit empty tool `description` in `normalizeTools`** (Bifrost prior art `maximhq/bifrost@8b159112ed371a1c585410438bd59343825a9081`, PR `#10464` — **not** `decolua/9router` parity). `normalizeTools` in `internal/translator/openai_filter_messages.go` set `"description"` from `stringField` unconditionally, so a tool with no description, or with `""`, was normalized to `"description": ""` — which Bedrock Converse rejects with HTTP 400. All three branches (`input_schema`, `description`-only, `functionDeclarations`) now build the function map through `openAIToolFunction`, which sets `"description"` only for a non-empty value; `cache_control`, `parameters`, and non-empty descriptions are unchanged. Verified with table-driven tests in `internal/translator/openai_filter_test.go` that fail on the base commit, plus `gofmt -l`, `go vet ./internal/translator/...`, and `go test -count=1 ./internal/translator/...`.
+
+### fix(translator): roleless Gemini content defaults to `user` instead of being dropped
+
+- `NormalizeGeminiContentsForModel` (`internal/translator/gemini.go`) skipped every `GeminiContent` with an empty `Role`, even when it carried valid `Parts`. Roleless items are legitimate input from the Responses/multi-agent path (a subagent `agent_message`, a roleless `function_call`), so the subagent answer silently vanished from the upstream request. A blank role now defaults to `"user"` before the merge/append decision; empty-parts skipping, empty-part filtering, the Gemini 4 `functionResponse` ordering and the leading/trailing user brackets are unchanged.
+- Prior art: `maximhq/bifrost` `main` `fb3d1c192e35eb217b4b97c2dfd5f3a5d7e02517` (PR `#10258`). **Bifrost prior art, NOT decolua parity.** Bifrost assigns the role in `convertResponsesMessagesToGeminiContents`; this repo has no such converter, so the fix lands at the shared normalization choke point every Gemini lane uses (`gemini.go:483`, `antigravity.go:1066`).
+- Verified red-then-green with a table-driven test in `internal/translator/gemini_roleless_test.go` (roleless-with-parts → `user` and merged, whitespace-only role → `user`, roleless-with-empty-parts still dropped, normal user/model sequence untouched): fails on `3fe21ac04`, passes with the fix. `gofmt -l`, `go vet ./internal/translator/...` and `go test -count=1 ./internal/translator/...` all clean.
+
+### fix(commandcode): relay large valid SSE frames instead of truncating the answer
+
+- `handleCommandcodeStream` capped an upstream NDJSON line at 256 KiB
+  (`scanner.Buffer(make([]byte, 256*1024), 256*1024)`), while the shared SSE
+  policy every other provider streams through (`proxy.scanEvents`) accepts
+  lines up to 10 MiB. A CommandCode `text-delta` frame larger than 256 KiB —
+  ordinary long-form content, a pasted file, a large tool argument — made the
+  scanner return `bufio.Scanner: token too long` mid-answer: the client got a
+  truncated stream that still ended in `data: [DONE]`, so the truncation was
+  invisible, and the non-streaming lane folded the same partial output into a
+  `chat.completion`.
+- The CommandCode scanner now uses the shared bound (64 KiB initial buffer,
+  10 MiB ceiling), matching `internal/proxy/sse_scanner.go`. No new policy: the
+  ceiling is the one the gateway already applies to every other SSE path, so a
+  frame larger than 10 MiB is still refused rather than buffered without limit,
+  and the initial allocation stays at 64 KiB instead of the 256 KiB the old call
+  preallocated.
+- Verified red/green on `TestHandleCommandcodeStream_FrameSizeBounds` and
+  `TestHandleCommandcodeNonStream_LargeValidFrame`: on the base revision the
+  large-frame cases fail with `bufio.Scanner: token too long`, and pass with the
+  new bound; the over-ceiling case keeps failing on both, which is the bound
+  still holding. `gofmt`, `go vet ./internal/proxy/executor/`,
+  `go test ./internal/proxy/executor/` and `go test ./internal/proxy/` are green.
+- Prior art: CLIProxyAPI (router-for-me) sizes every streaming scanner at 50 MiB
+  (`helps.StreamScannerBuffer = 52_428_800`, used by the Kimi, Claude, xAI, Meta
+  and Gemini executors) for the same reason — a line limit below the frame size a
+  provider legitimately emits cuts a valid answer. This change deliberately keeps
+  9router-go's own 10 MiB shared ceiling rather than importing that number.
+
+### Fixed
+
+- Model and deployment ids stay inside one upstream URL segment on Azure OpenAI, Vertex AI and the Gemini native lane (`/`, `?` and `#` percent-encoded; empty, `.` and `..` refused with a request-scoped 422 before dialing). Ordinary ids keep byte-identical URLs, and provider routing, action syntax and query semantics are unchanged. Prior art: agent-router `b5063c45` (`internal/translator/model_path.go`), not decolua parity. Verified with `go test ./internal/proxy/ ./internal/proxy/executor/ ./internal/handlers/chat/ -count=1`, `gofmt` and `go vet`.
+
+### Fixed
+- Gateway-owned credential, secret and catalog files are now persisted through a temp file in the target directory (`internal/atomicfile`, `WriteFile`): `Chmod` on the handle (the create perm is umask-masked), `Write`, `Sync`, `Close`, then `os.Rename` over the target, with a deferred temp removal that runs on every path including success and a best-effort directory sync on POSIX. An interrupted write can no longer truncate the file the gateway depends on: `DATA_DIR/jwt-secret`, `DATA_DIR/machine-id` and `DATA_DIR/auth/cli-secret` (a half-written secret changes every derived CLI token), `<DATA_DIR>/model-catalog.json` (a truncated catalog fails to decode on the next boot), agy's file-backed OAuth credential and ACP auth state, the MITM root CA and leaf cert/key pairs, the tunnel `state.json` and `cloudflared.pid`, the headroom PID file, the trimmed daemon log, and the Hermes `.env`/`config.yaml` and pi `models.json` written from the dashboard.
+- An existing file keeps the mode it already has (a `0640` credential does not silently become `0600`, and a `0600` secret does not become group-readable); a new file gets the caller's perm, and a missing parent directory is created `0700`. The private `writeFileAtomic` in `internal/acp/agy/credentials.go` — which had no temp sync and no directory sync — is removed in favour of the shared writer, so there is one implementation rather than two.
+- Prior art is CLIProxyAPI `6021aba94` (`internal/misc/credentials.go` `WriteFileAtomic`, used by its auth token stores), a merged sibling-gateway commit, not decolua parity. A failed write returns an error and leaves the previous content byte-for-byte intact; there is deliberately no fallback to writing the target in place, and no file content is ever logged (a leftover temp is named by path only).
+
+### Verification
+- `go test -count=1 ./internal/atomicfile/... ./internal/config/... ./internal/auth/... ./internal/acp/... ./internal/daemon/... ./internal/headroom/... ./internal/mitm/... ./internal/providers/... ./internal/handlers/media/...` — all pass.
+- `go test -count=1 -race ./internal/atomicfile/... ./internal/acp/agy/... ./internal/tunnel/... -run 'Atomic|WriteFile|SaveState|SavePID|WriteCredentials'` — pass.
+- `gofmt -l` clean and `go vet` clean on every touched package; `go build ./...` succeeds.
+- New tests are synthetic temp files only and cover: requested mode for a new file under umask `0277`, zero perm falling back to `0600`, an existing mode preserved under umask `0277`, a real rename failure leaving the original untouched with no temp left, whole-content replacement, a missing parent created `0700`, and the empty-path refusal. Each touched package pins the same contract for its own file (mode preserved, no temp left, content readable back).
+- Mutation-checked: a non-atomic in-place variant, a chmod-free variant, and a variant that leaks the temp each fail the suite; the restored implementation passes.
+- `internal/tunnel`'s `TestNetworkFingerprintIgnoresVirtualInterfaces` fails on this host both with and without this change (it sees the operator's real `wt0`/`snx-tun` interfaces); unrelated and pre-existing.
+
+### Added
+
+- Safe deterministic cleanup token saver (`safeCleanupEnabled`, default off): merges blank-line runs and strips trailing line whitespace outside fenced code blocks (``` / ~~~ fences pass byte-identical, so a minified-JSON line or aligned code is never reformatted) and drops a later `system`/`developer` message whose normalized text repeats an earlier one — a framework that re-prepends the global system prompt every turn stops paying for it twice. Ports the two lossless techniques of OmniRoute `lite` mode (`open-sse/services/compression/lite.ts` — `collapseWhitespace`, `dedupSystemPrompt`, per issue #1594; the fence-awareness is the issue's own stricter requirement, not part of the OmniRoute contract). Tool messages, tool-result blocks, `function_call_output` items and array-shaped content are never touched; a no-op returns the original bytes untouched so provider prompt caches keep hitting. Accounted with the same estimator and cumulative log line as RTK/dedup/compact, resolves as `cleanup` in the usage-page mode breakdown, and has a dashboard toggle (`Safe whitespace cleanup`), an e2e toggle test, and integration coverage plus a saver-off control.
+
+### Verification
+
+- `go test -count=1 ./internal/tokensaver/...` — pass: blank-run merge, trailing-whitespace strip, fence byte-identity (including a deeper-indented pseudo-close), tilde fences, dedup key = trimmed first 200 runes, developer role, tool/array/function_call_output skips, Responses `input[]` walk, determinism, no-op byte identity, garbage passthrough.
+- `go test -tags integration -count=1 -run 'SafeCleanup' ./internal/integration/` — pass: saver-on folds and dedups through the real router (log: `safe cleanup folded whitespace and duplicate system prompts orig_est=82 compressed_est=67 saved_est=15`), saver-off control forwards the padding byte for byte.
+- `go test -count=1 -run TestResolveCompressionMode ./internal/handlers/chat/` — pass.
+- New test files fail on the base tree (`undefined: ApplySafeCleanup`), proving the coverage is new.
+
+### Fixed
+
+- **Gemini tool schemas no longer carry `null` or blank `enum` members.** A
+  `null` member was stringified to the literal `"null"` and a whitespace-only
+  member (`"   "`, `"\t"`) survived verbatim, so both reached Gemini's Schema
+  validator, which rejects them with `enum[N]: cannot be empty` and fails the
+  whole function-declaration request with `400 INVALID_ARGUMENT`. `cleanEnum` in
+  `internal/translator/schema.go` now skips `nil` members and members that are
+  empty after `strings.TrimSpace`, and still removes the `enum` key when no
+  valid member remains and still sets `type: "string"` when the key survives
+  without a declared type. Valid members and the `anyOf`/`oneOf` flatten path
+  are unchanged; the flatten path re-runs `cleanEnum`, so an enum re-injected
+  from a merged branch is cleaned the same way. The gap was visible only for
+  `null` and whitespace members — empty strings were already dropped by PR
+  #933.
+
+Verification: `go test ./internal/translator/` passes (8.120s), as do the
+caller suites `./internal/handlers/chat/` and `./internal/proxy/...`.
+`TestCleanGeminiSchema_StripsNullAndBlankEnumMembers` is the regression guard:
+on `origin/main` its mixed case produced `[open null closed    ]` and its
+null-only case kept `["null","null"]`; with the fix all five cases pass.
+`gofmt -l` and `go vet ./internal/translator/` are clean. Prior art is the
+merged sibling gateway CLIProxyAPI `54ed2ba2016642abd897456f48d84b9f0fee6632`
+(`internal/util/gemini_schema.go`), not a decolua parity claim.
+
+### Fixed
+
+- A trailing SSE chunk with an empty, whitespace-only, `null` or absent `finish_reason` no longer erases the terminal reason an earlier chunk reported in the Chat (`sseToClaudeJSON`) and CodeBuddy (`sseToOpenAIJSON`) non-streaming folds; a real `SAFETY` / `MAX_TOKENS` / `tool_calls` reason was previously masked as an empty string or `"stop"`. A nonempty reason still latches and a stream that never reported one still folds to `"stop"` (prior art: CLIProxyAPI `0b29bf1`).
+
+### Fixed
+- "Check Latest Models" (and every dashboard path that reads `GET /api/providers/{id}/models`) no longer logs the operator out when the provider itself rejects the connection's credential. The endpoint mirrored the upstream status verbatim, so an expired Antigravity token came back as HTTP 401, and the SPA's API client reads any 401 as an expired dashboard session: it navigated to the login screen and, after the re-login, landed on the endpoint tab — the click silently threw the operator off the provider page instead of showing the fetch failure. A 401 written by this handler is now served as 502; the body still names the upstream status (`failed to fetch models: 401`, `no valid token found`), so the panel reports the rejection in place. Any other upstream status (429, 404, …) mirrors unchanged, and a genuine dashboard session expiry is still answered by the auth middleware before the handler runs, so the login bounce is unaffected.
+
+### Verification
+- `go test -count=1 -run TestConnectionModels ./internal/handlers/dashboard/` — pass, including the new table `TestConnectionModels_ProviderRejectionIsNotSessionError` (upstream 401 -> 502 with the status kept in the body; missing-token guard -> 502; a 429 still mirrors unchanged).
+- New test on a pristine `origin/main` worktree — fails with `401 makes the SPA log the operator out; got 401`, proving it pins the fix.
+- `cd web && bun test e2e/antigravityCheckLatestModels.test.ts` with the real gateway binary — pass: a seeded Antigravity connection with a rejected token, one click on Check Latest Models, and the operator stays on `/dashboard/providers/antigravity` with `failed to fetch models: 401` in the panel. Same test on the pre-fix binary ends on `/dashboard/endpoint`.
+
+### Deliberate divergence from upstream
+
+- Upstream `decolua/9router` (`src/app/api/providers/[id]/models/route.js`) answers 401 for "No valid token found" and mirrors the upstream probe status verbatim; this port deliberately serves 502 for a handler-written 401. Reason: this gateway's SPA reads any 401 as an expired dashboard session (`handleUnauthorized` in `web/src/api/runtime.ts` sends the operator to `/login`), so a provider credential rejection was indistinguishable from a session death on the wire. Only 401 written by this handler is rewritten — every other upstream status mirrors as upstream does, and a real session expiry is still answered by the auth middleware before the handler runs.
+
+### Playground: replies render as markdown, with the raw text one click away
+
+- A model answer is markdown in practice, and the Playground showed it as
+  source text: the asterisks, the backticks and the `-` bullets were all
+  visible. The reply is now rendered as markdown, and a `Markdown`/`Raw`
+  toggle in the Playground's control row switches between the rendered form
+  and the exact text the model wrote. Raw stays available because rendering is
+  lossy: the source is what goes back to the model on the next turn and what
+  the operator copies.
+- The rendering is safe by construction, which matters because a reply is
+  untrusted input on the dashboard's own origin, where the session cookie
+  lives. `web/src/lib/markdown.ts` escapes raw HTML in the source instead of
+  running it, and drops any link or image whose scheme is not http, https or
+  mailto — `marked` alone does neither.
+- The re-parse during a stream is throttled to 10 renders a second, so a long
+  answer costs work proportional to its length rather than to its token count.
+- One `.markdown-body` class carries the styling, so a rendered reply reads
+  like the changelog and the update notes rather than like a wall of asterisks.
+- Verified with `bun test src/lib/markdown.test.ts` (16 unit tests over the
+  renderer's escaping and URL rules) and `web/e2e/playgroundMarkdown.test.ts`,
+  which drives the real gateway binary in Chromium: the reply renders as
+  bold, italic, a list and a link; the raw HTML in the reply appears as text
+  and does not execute; and the `Raw` toggle shows the source. The e2e test
+  was confirmed to fail on the base commit before the change.
+
+### Fixed
+
+- `promptEstimateFor` (`internal/translator/usage.go`) now takes `statesMu` before
+  reading and deleting from `promptEstimates`. Both call sites run after their caller
+  has released the mutex, so under concurrent streams an unlocked delete raced
+  `pruneStaleStatesLocked`'s iteration of the same map into a process-fatal
+  `concurrent map iteration and map write` (issue #1632, found while verifying the
+  #1629 prune window).
+- New regression tests: the accessor contract (seed → return once → forget) and a
+  concurrent seed/prune/accessor storm that the CI race job flags red on the pre-fix
+  code and green with the lock.
+
+### Fixed
+
+- Opt-in quota auto-ping **On reset** (`claudeAutoPing.connections` / `codexAutoPing.connections`) is dispatched again. The scheduler only walked anchored schedules, so the reactive pass never ran and a connection switched to "On reset" never pinged. The new pass asks the quota window the connection itself reports and pings once per new window:
+  - **Codex**: the first observation only seeds the cache (no ping); a later ping fires when the reported reset deadline slides by **≥30s** against the previously observed deadline, with a **10m minimum interval** between pings. Reset keys are minute-normalized so sub-minute jitter is one window. A spent session window suppresses the ping; a spent blocking window suppresses it only when the account actually reports one (`HasWeekly`), so a missing weekly window is not treated as exhausted.
+  - **Claude**: no minimum interval; pings inside the **5s lead**, dedupes per reset, and catches up a cached deadline that came due unpinged even when the tick already reports the next window. A failed ping consumes nothing: the caught-up deadline stays pending and cached, so it fires again after the cooldown; only a successful ping marks it. Usage is refetched only within **5m** of the cached reset (refresh-ahead, enforced after a successful ping too). A **429** sets the next eligibility to `max(15m, Retry-After)` (delta-seconds or HTTP-date; invalid or overflowing values fall back to the 15m floor). Claude eligibility is the session window alone — the blocking-window rule is Codex-only upstream, so a spent Claude weekly window does not suppress a session ping.
+  - **Both**: only **active OAuth** connections are eligible (the connection row decides, not the settings map); a failed OAuth refresh, usage read or ping enters the failure cooldown; `FailedAt` stores the earliest retry instant. Markers and cached observations for removed/disabled connections are pruned once per pass against the full enabled set, so one connection's tick never deletes a peer's baseline. Reads go through the connection's own proxy-scoped client and the chat handler's single-flight OAuth refresh. Scheduled mode is unchanged.
+- Verified with fake-only regression tests in `internal/schedule/autoping_reactive_test.go` (exact upstream boundary values: 30s drift, 10m interval, late Claude catch-up, unconditional same-minute dedupe, invalid-timestamp rejection) and adapter-level tests in `internal/handlers/dashboard/usage_reactive_test.go` (inactive/non-OAuth skip with a zero-hit assertion, refresh-ahead, usage-failure cooldown, the Codex cache-first-observation → 30s slide → 10m interval → ping sequence, multi-connection baseline retention with removal pruning, Claude caught-up deadline surviving a failed ping across an A→B rollover with exact marker/cache assertions, 429 Retry-After boundary, and `parseRetryAfter` edge cases), plus `go test -race ./internal/schedule`.
+- Deliberate divergence from upstream, and a limit: the reactive decision is shared by the scheduler seam and the production adapter (`schedule.ShouldReactivePing`) rather than duplicated, and the first Codex observation is cache-only. Markers and cached observations live in memory only, so a restart forgets every baseline and the first tick after a restart is cache-only. Upstream reference: `decolua/9router` `src/shared/services/quotaAutoPing.js` @ `5ae63d228`; not a claim of full parity. Closes #1648.
+
+### Added
+
+- **`expiry-first` combo routing strategy** (OmniRoute@v3.8.54 parity, `open-sse/services/combo/quotaScoring.ts` `scoreExpiryFirstQuota`, legacy branch — the gateway stores no burn telemetry). A combo on this strategy is ordered so the account whose quota is about to be thrown away is tried first: `score = usable / hoursUntilDeadline`, where `usable` is the tightest finite remaining fraction across the account's windows (nested windows all decrement together, so the most constrained one bounds what can be spent) and an exhausted finite window scores `0`. The deadline is the nearest reset of a non-session window when one reports a reset — a 5h session refills many times before a weekly cap resets, so its reset only sets the deadline when it is the only window or no longer window reports one (upstream #18541). `hours` is floored at 0.25 so an imminent reset cannot divide by ~0; with no reset anywhere the score is the bare leftover; with no usable window it is `nil`, which ranks neutral `0.5` exactly like `OrderByTokenmaxxingScores`. Verified with `go test ./internal/handlers/chat/...` and `web/e2e/combo_expiry_first.test.ts`, which fails on `15da69d3c` (the option is absent from `COMBO_STRATEGIES`) and passes with the change.
+- The dashboard's combo card hides "respect stored order" for `tokenmaxxing` and `expiry-first`, which rank the models themselves — the backend already exempted both from the stored order.
+
+### Changed
+
+- The connection → `[]QuotaWindow` collection in `tokenmaxxing.go` moved into `resolveProviderTokenmaxxingQuotas`, now shared by the tokenmaxxing and expiry-first scorers so the two strategies cannot drift apart on how a window is read. No behaviour change to `tokenmaxxing`.
+
+### Divergences from OmniRoute@v3.8.54
+
+Deliberate departures from `scoreExpiryFirstQuota`, recorded per AGENTS.md §1
+("OmniRoute is secondary") and §7.6:
+
+- **Past resets are dropped.** OmniRoute scores a window whose `resetAt <= now`
+  with a negative `msLeft` clamped by the 0.25h floor; here that window is
+  discarded, since a reset already behind us says nothing about what is about to
+  be thrown away.
+- **Stable descending sort, no 5% tie band, no LRU rotation.** OmniRoute
+  shuffles near-equal scores and rotates the winner; here equal scores keep the
+  stored model order.
+- **Legacy `usable / hours` branch only.** The gateway persists no burn
+  telemetry, so OmniRoute's burn-aware branch has no input and is not ported.
+
+A `nil` score (no usable window) ranks neutral `0.5`, matching
+`OrderByTokenmaxxingScores`.
+
+### Added
+- Qoder CN prompt anti-queue rewrites ported from `magpie-community/plugins` `main`: `qoderNeutralKimi` (commit `39bc3afe5`, qoder 0.2.81) rewrites a line-start Kimi Code identity opener to a neutral coding-agent line so Qoder CN stops parking the request in the never-moving 10605 / p2 / RESOURCE_LIMIT queue; `qoderNameAlone` (commit `577aedc9d`, qoder 0.2.79) splits a capitalized agent name written before a comma into two sentences (`You are ZCode, an interactive agent` -> `You are ZCode. You are an interactive agent`), leaving any name whose first token is Qoder/Lingma/QwenWork (`You are Qoder Code, an agent`), lowercase forms, and non-descriptor clauses unchanged. Composition is `nameAlone(harnessComma(asAgentSDK(neutralKimi(given))))`; user messages are never rewritten.
+- Qoder silent first-event watchdog (commit `9e507465e`, qoder 0.2.76): each attempt runs in a child context with a `time.AfterFunc` that closes the response body through an `atomic.Pointer` and cancels the attempt, so a call that sends headers (or nothing) and then no first SSE event within `qoderSilentTimeout` (120s default, package-level test seam) answers 504 `UpstreamError` promptly. The timer is stopped as soon as the first frame is read and the attempt context is released by `defer cancelAttempt()` only when the attempt ends, so a progressive stream that pauses after its first frame is never killed.
+
+### Verification
+- `go test -count=1 -race ./internal/proxy/executor/... -run TestQoder` — pass.
+- `go test -count=1 ./internal/proxy/executor/...` — pass.
+- `go vet ./...` — clean.
+- New tests cover each rewrite, the pipeline order, untouched user messages, `qoderNameAlone` idempotency, and the watchdog: a headers hang -> 504, a server that flushes `200 OK` and then blocks forever on `<-r.Context().Done()` (never self-closing) -> 504 in under 500ms with the body closed by the watchdog, and a progressive stream that flushes frame 1, pauses 180ms, then flushes frame 2 under a 3s watchdog -> full stream succeeds with no `context canceled`.
+
 ## [v1.9.18-exp.5] - 2026-11-30
 
 ### fix(opencode): restore the free-lane harness CWD the gate accepts

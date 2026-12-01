@@ -53,6 +53,18 @@ export function planLabel(plan: string | null | undefined): string | null {
       return 'Enterprise'
     case 'edu':
       return 'Edu'
+    // Antigravity paid tiers. Ultra and Ultra Lite are distinct entitlements
+    // and must never collapse into one label.
+    case 'ultra':
+    case 'g1ultratier':
+      return 'Ultra'
+    case 'ultralite':
+    case 'g1ultralitetier':
+      return 'Ultra Lite'
+    // Free and Plus share baseline quotas, so the server sends both.
+    case 'freeplus':
+    case 'freeorplus':
+      return 'Free/Plus'
     // Claude seats: the server already sends the multiplier ("Max 20x").
     case 'max':
       return 'Max'

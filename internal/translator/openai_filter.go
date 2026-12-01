@@ -205,6 +205,24 @@ func stringField(m map[string]any, key string) string {
 	return s
 }
 
+// openAIToolFunction builds the Chat Completions `{type:"function",function:{…}}`
+// tool. "description" is set only for a non-empty value: Bedrock Converse
+// rejects a tool declaration whose description is "" with HTTP 400, and an MCP
+// tool with no description is common.
+func openAIToolFunction(name, description string, parameters any) map[string]any {
+	fn := map[string]any{
+		"name":       name,
+		"parameters": parameters,
+	}
+	if description != "" {
+		fn["description"] = description
+	}
+	return map[string]any{
+		"type":     openaiBlockFunction,
+		"function": fn,
+	}
+}
+
 func parametersField(m map[string]any, key string) any {
 	p, ok := m[key]
 	if ok && p != nil {

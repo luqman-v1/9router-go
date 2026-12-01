@@ -246,15 +246,15 @@ func (h *ChatHandler) applyExpiryFirstRouting(ctx context.Context, modelsList []
 // resolveProviderTokenmaxxingQuotas collects the quota windows one provider's
 // connections report, shared by the tokenmaxxing and expiry-first scorers so the
 // two strategies cannot drift apart on how a window is read.
-func (h *ChatHandler) resolveProviderTokenmaxxingQuotas(canonicalProvider string, now time.Time, allTableConns *[]*models.ProviderConnection, allTableConnsFetched *bool) [][]QuotaWindow {
+func (h *ChatHandler) resolveProviderTokenmaxxingQuotas(ctx context.Context, canonicalProvider string, now time.Time, allTableConns *[]*models.ProviderConnection, allTableConnsFetched *bool) [][]QuotaWindow {
 	if h.Repo == nil {
 		return nil
 	}
-	conns, err := h.Repo.GetProviderConnections(canonicalProvider, true)
+	conns, err := h.Repo.ProviderConnectionsForRequest(ctx, canonicalProvider, true)
 	if err != nil || len(conns) == 0 {
 		if !*allTableConnsFetched {
 			*allTableConnsFetched = true
-			if conns2, err2 := h.Repo.GetProviderConnections("", true); err2 == nil {
+			if conns2, err2 := h.Repo.ProviderConnectionsForRequest(ctx, "", true); err2 == nil {
 				*allTableConns = conns2
 			}
 		}
@@ -356,7 +356,7 @@ func (h *ChatHandler) resolveProviderTokenmaxxingQuotas(canonicalProvider string
 
 func (h *ChatHandler) resolveProviderExpiryFirstScore(ctx context.Context, canonicalProvider string, now time.Time, allTableConns *[]*models.ProviderConnection, allTableConnsFetched *bool) *float64 {
 	var best *float64
-	for _, quotas := range h.resolveProviderTokenmaxxingQuotas(canonicalProvider, now, allTableConns, allTableConnsFetched) {
+	for _, quotas := range h.resolveProviderTokenmaxxingQuotas(ctx, canonicalProvider, now, allTableConns, allTableConnsFetched) {
 		sc := ScoreExpiryFirstQuotas(quotas, now)
 		if sc != nil && (best == nil || *sc > *best) {
 			best = sc

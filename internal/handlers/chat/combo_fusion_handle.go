@@ -136,7 +136,7 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 		return
 	}
 
-	modelInfo := h.resolveModelEntry(judgeModel)
+	modelInfo := h.resolveModelEntry(ctx, judgeModel)
 	if modelInfo == nil {
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("unresolved judge model: %s", judgeModel))
 		return

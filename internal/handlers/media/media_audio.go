@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	json "encoding/json/v2"
 	"fmt"
@@ -48,7 +49,7 @@ func (h *MediaHandler) isMiMoSpeech(body []byte) bool {
 	if err := json.Unmarshal(body, &reqBody); err != nil || reqBody.Model == "" {
 		return false
 	}
-	info, err := h.ChatH.ResolveModel(reqBody.Model)
+	info, err := h.ChatH.ResolveModel(context.TODO(), reqBody.Model)
 	return err == nil && info != nil && info.Provider == "xiaomi-mimo"
 }
 
@@ -96,7 +97,7 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	modelInfo, err := h.ChatH.ResolveModel(req.Model)
+	modelInfo, err := h.ChatH.ResolveModel(r.Context(), req.Model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return

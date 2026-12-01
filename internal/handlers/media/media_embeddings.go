@@ -35,7 +35,7 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 	if !h.ChatH.EnforceModelAccess(w, r, reqBody.Model) {
 		return
 	}
-	modelInfo, err := h.ChatH.ResolveModel(reqBody.Model)
+	modelInfo, err := h.ChatH.ResolveModel(r.Context(), reqBody.Model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -87,7 +87,7 @@ func (h *MediaHandler) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	if !h.ChatH.EnforceModelAccess(w, r, reqBody.Model) {
 		return
 	}
-	modelInfo, err := h.ChatH.ResolveModel(reqBody.Model)
+	modelInfo, err := h.ChatH.ResolveModel(r.Context(), reqBody.Model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return

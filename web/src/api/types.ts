@@ -421,6 +421,13 @@ export interface Settings {
   outboundNoProxy?: string
   providerStrategies?: Record<string, ProviderStrategyConfig>
   /**
+   * Codex plan order: rank eligible Codex connections by the operator's tier
+   * list before the manual `priority` order. Off by default; the stored
+   * priority rows are never rewritten (internal/handlers/chat/codex_plan_order.go).
+   */
+  codexPlanOrderEnabled?: boolean
+  codexPlanOrderTiers?: string[]
+  /**
    * Sidebar layout: the entry ids the operator hid, and the arrangement they
    * moved the entries into. The canonical id list lives in web/src/lib/nav.ts;
    * the server only checks the shape
@@ -846,6 +853,8 @@ export interface ConnectionQuotaInfo {
 
 export interface ConnectionUsageResponse {
   plan?: string
+  /** Server's own flag: the provider cannot separate the seats behind this label. */
+  planAmbiguous?: boolean
   message?: string
   quotas?: Record<string, ConnectionQuotaInfo> | ConnectionQuotaInfo[]
   error?: string

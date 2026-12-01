@@ -16,10 +16,12 @@ import (
 	"9router/proxy/internal/usagetracker"
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -94,7 +96,7 @@ func (h *ChatHandler) persistAutoclawCredentials(ctx context.Context, connection
 // Only used when no go connection exists at all; resolution goes through the
 // standard connection path so health, stickiness and token refresh apply.
 func (h *ChatHandler) borrowZenKeyForGo(ctx context.Context, model string) (connID, connName, connEmail, apiKey string, err error) {
-	zenConns, err := h.Repo.GetProviderConnections("opencode-zen", true)
+	zenConns, err := h.Repo.ProviderConnectionsForRequest(ctx, "opencode-zen", true)
 	if err != nil {
 		return "", "", "", "", err
 	}
@@ -145,14 +147,14 @@ func (h *ChatHandler) handleAccountFallback(
 		return opencodeClosureError(provider, model, h.walkPoolOnFreeTierRefusal(pinnedParams, connObj, err))
 	}
 
-	if !handlerutil.IsProbeContext(ctx) && !h.Repo.IsProviderAvailable(ctx, provider, model) {
+	if !handlerutil.IsProbeContext(ctx) && !h.Repo.ProviderAvailableForRequest(ctx, provider, model) {
 		log.Warn("fallback", "skip unhealthy", "provider", provider, "model", model)
 		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
 	}
 
 	observ.IncFallback(provider, model, observ.FallbackReasonUnhealthy)
 
-	allConns, err := h.Repo.GetProviderConnections(provider, true)
+	allConns, err := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 	if err != nil || len(allConns) == 0 {
 		// opencode-go shares its backend account with opencode-zen: with no
 		// go connection configured, borrow the key from an active zen
@@ -208,7 +210,8 @@ func (h *ChatHandler) handleAccountFallback(
 	// The request's settings holder, not a fresh row read: the rotation
 	// strategy is one of the many consumers of the one settings read per
 	// request.
-	if settings := h.settingsForRequest(ctx); settings != nil {
+	settings := h.settingsForRequest(ctx)
+	if settings != nil {
 		strat = connRotationStrategy(settings, provider)
 		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
 	}
@@ -220,8 +223,16 @@ func (h *ChatHandler) handleAccountFallback(
 	// "all excluded / all in cooldown" answer still applies.
 	allConns = filterCodexQuotaExhausted(provider, allConns)
 
+	// Codex plan order ranks the candidates by tier and replaces the strategy
+	// sweep for Codex, the same trade the direct selection path makes: the
+	// operator opted into tier order instead of rotation spread. Pins and
+	// eligible session affinity still win, so the affinity hoist below runs
+	// against the ranked list.
+	ranked, planOrdered := h.rankCodexCandidatesByPlan(provider, allConns, settings)
+	allConns = ranked
+
 	// Apply provider connection routing strategy (round-robin, sticky, random) or session affinity
-	if len(allConns) > 1 && strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
+	if !planOrdered && len(allConns) > 1 && strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
 		sessionID := handlerutil.GetSessionID(ctx)
 		hasAffinity := false
 		if sessionID != "" && affinityEligible {
@@ -803,13 +814,20 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if err != nil {
 		return fmt.Errorf("get config for %s/%s: %w", provider, model, err)
 	}
-	// anthropic-compatible nodes fronting a Claude model need Anthropic-Beta flags (parity #3797)
+	// A provider that publishes a second, Messages-shaped endpoint (upstream
+	// registry transports[]) serves this request on it, so a /v1/messages
+	// caller keeps its own wire end to end instead of being converted to Chat
+	// Completions and back. The OpenAI lane is untouched: BaseURL and headers
+	// are only rewritten when the request arrived on the Messages endpoint.
+	if claudeMessagesRequest(endpoint) {
+		providerCfg = withClaudeMessagesLane(providerCfg, connData)
+	}
+	// anthropic-compatible nodes fronting a Claude model need Anthropic-Beta flags (parity #3797).
+	// WithStaticHeader copies the config and the map, so the shared registry entry is never mutated.
 	if (provider == "claude" || strings.HasPrefix(provider, "anthropic-compatible-") || strings.HasPrefix(provider, "anthropic")) && strings.HasPrefix(model, "claude-") {
-		if providerCfg.StaticHeaders == nil {
-			providerCfg.StaticHeaders = make(map[string]string)
-		}
 		if _, ok := providerCfg.StaticHeaders["Anthropic-Beta"]; !ok {
-			providerCfg.StaticHeaders["Anthropic-Beta"] = "prompt-caching-scope-2026-01-05, context-management-2025-06-27"
+			providerCfg = providers.WithStaticHeader(providerCfg, "Anthropic-Beta",
+				"prompt-caching-scope-2026-01-05, context-management-2025-06-27")
 		}
 	}
 
@@ -891,13 +909,18 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	claudeNative := messagesClient && (isAnthropic ||
 		provider == "claude" || provider == "anthropic" ||
 		executor.ServesMessagesEndpoint(provider, model) ||
-		servesClaudeMessages(provider, providerCfg))
+		servesClaudeMessages(provider, providerCfg) ||
+		// A provider that moved this request onto its Messages endpoint: the
+		// body is Claude-shaped because the lane was chosen for this request,
+		// not because the provider's registry entry declares one format.
+		providerCfg.ClaudeMessagesURL != "")
 
 	// upstreamClaude is what the executor needs to translate the Claude reply
 	// back for a Chat Completions client. Anthropic's own API and a third-party
-	// Messages endpoint both answer in Claude, but only Anthropic's wants the
-	// beta query, the OAuth cloaking and the beta-flag merge below.
-	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg)
+	// Messages endpoint both answer in Claude, so both take the caller's
+	// anthropic-beta merge below; only Anthropic's own wants the beta query and
+	// the OAuth cloaking, which stay on isAnthropic alone.
+	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg) || providerCfg.ClaudeMessagesURL != ""
 	compressStart := time.Now()
 	pipedBody, origTokens, savedTokens, savedPct := h.applyTokenSavers(ctx, body, claudeNative, provider, model)
 	compressDurMs := int(time.Since(compressStart).Milliseconds())
@@ -965,18 +988,28 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		)
 	}
 
-	if isAnthropic {
-		// The caller's own beta flags are merged into the upstream request
-		// instead of being dropped: a client asking for a beta the gateway does
-		// not list would be refused without ever being told why. The registry
-		// header map is shared, so this edits a request-local copy.
-		if clientBeta := handlerutil.GetClientAnthropicBeta(ctx); clientBeta != "" {
-			merged := providers.MergeAnthropicBeta(providerCfg.StaticHeaders["Anthropic-Beta"], clientBeta)
-			if merged != "" {
-				providerCfg.StaticHeaders = providers.WithAnthropicBeta(providerCfg.StaticHeaders, merged)
-			}
+	// The caller's own beta flags are merged into the upstream request instead of
+	// being dropped: a client asking for a beta the gateway does not list would be
+	// refused without ever being told why. The registry header map is shared, so
+	// this edits a request-local copy (WithAnthropicBeta clones it).
+	//
+	// The gate is the wire, not the host: the Anthropic Messages lanes merge —
+	// anthropic-compatible-* nodes, a claude/anthropic connection on a custom or
+	// relay base URL, bedrock (UpstreamIsAnthropic), opencode-zen/go Claude lanes —
+	// because a beta-gated field is refused there exactly as at api.anthropic.com.
+	// MiniMax Code is the exception: mavis pins its own header set and must not
+	// receive a caller-injected Anthropic-Beta, so both provider ids stay out.
+	// Prior art: BerriAI/litellm 505f16fe8c6c6bb01ac64bd330b7c816ddcb7aab
+	// (PR #55113) — LiteLLM prior art, NOT decolua parity. MergeAnthropicBeta
+	// de-duplicates, so a flag the registry already sends is never repeated.
+	if clientBeta := handlerutil.GetClientAnthropicBeta(ctx); clientBeta != "" && (isAnthropic || upstreamClaude) && !isMinimaxCodeProvider(provider) {
+		merged := providers.MergeAnthropicBeta(providerCfg.StaticHeaders["Anthropic-Beta"], clientBeta)
+		if merged != "" {
+			providerCfg.StaticHeaders = providers.WithAnthropicBeta(providerCfg.StaticHeaders, merged)
 		}
+	}
 
+	if isAnthropic {
 		// Claude OAuth wants x-claude-code-session-id to agree with the
 		// metadata.user_id the cloak generates, otherwise the API sees two
 		// different sessions for one request.
@@ -2303,41 +2336,229 @@ func clampResetDuration(dur time.Duration) time.Duration {
 	return dur
 }
 
+// maxRetryHintDelay bounds a relative retry hint. A per-request throttle is
+// seconds, and a quota window that names a length rather than an instant is not
+// something a client can schedule against past a day — an adversarial or
+// malformed upstream must not be able to park an account for a week (OmniRoute
+// MAX_SHORT_RETRY_HINT_MS).
+const maxRetryHintDelay = 24 * time.Hour
+
+// maxRetryAfterInstant is how far ahead an absolute reset instant may sit.
+// A quota window is hours at most; an instant years out is a malformed or
+// hostile value, and reading one produced a header and a body naming two
+// different dates (the wait overflowed int64 on its way to the header).
+const maxRetryAfterInstant = 365 * 24 * time.Hour
+
 // extractRetryAfter extracts a retryAfter ISO timestamp from an upstream error JSON body.
-// Checks quotaResetDelay, "Resets in X", or common field names: retryAfter, retry_after, resetsAt, resets_at.
-// Returns "" when not found or not parseable.
+// The quota-reset forms (quotaResetDelay, "Resets in X", the CodeBuddy date) win, as
+// they always have. Failing those, the common field names are read in whatever shape
+// the upstream sent them: an RFC3339 string, a Unix epoch in seconds or milliseconds,
+// a numeric string, or a relative delay in seconds or milliseconds. The field names
+// and their precedence follow OmniRoute main 332e93b95
+// `open-sse/services/retryAfterJson.ts` (secondary reference, not decolua parity).
+//
+// Returns "" when nothing usable is found: a timestamp already in the past, a
+// non-finite number, or a relative delay past maxRetryHintDelay.
 func extractRetryAfter(body []byte) string {
 	if dur, ok := extractResetDuration(body); ok {
 		return time.Now().UTC().Add(dur).Format(time.RFC3339)
 	}
 	var parsed struct {
-		RetryAfter string `json:"retryAfter"`
-		RetryAlt   string `json:"retry_after"`
-		ResetsAt   string `json:"resetsAt"`
-		ResetsAlt  string `json:"resets_at"`
-		Error      struct {
-			RetryAfter string `json:"retryAfter"`
+		ResetsAt     jsontext.Value `json:"resetsAt"`
+		ResetsAlt    jsontext.Value `json:"resets_at"`
+		RetryAfter   jsontext.Value `json:"retryAfter"`
+		RetryAlt     jsontext.Value `json:"retry_after"`
+		RetryAfterMs jsontext.Value `json:"retryAfterMs"`
+		RetryAltMs   jsontext.Value `json:"retry_after_ms"`
+		Error        struct {
+			ResetsAt     jsontext.Value `json:"resetsAt"`
+			ResetsAlt    jsontext.Value `json:"resets_at"`
+			RetryAfter   jsontext.Value `json:"retryAfter"`
+			RetryAlt     jsontext.Value `json:"retry_after"`
+			RetryAfterMs jsontext.Value `json:"retryAfterMs"`
+			RetryAltMs   jsontext.Value `json:"retry_after_ms"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return ""
 	}
-	if parsed.RetryAfter != "" {
-		return parsed.RetryAfter
+	// An absolute instant beats a relative delay: it names the moment the window
+	// ends, while a delay is only a length measured from a clock the upstream does
+	// not share.
+	for _, raw := range []jsontext.Value{
+		parsed.ResetsAt, parsed.ResetsAlt, parsed.Error.ResetsAt, parsed.Error.ResetsAlt,
+	} {
+		if ts, ok := retryAfterResetInstant(raw); ok {
+			return ts
+		}
 	}
-	if parsed.RetryAlt != "" {
-		return parsed.RetryAlt
+	// The string carriers are returned exactly as the upstream wrote them: the
+	// grammar behind them (RFC3339, a Go duration, bare seconds) belongs to
+	// retryAfterWait's parseRetryAfterValue, and re-encoding a duration as an
+	// instant here is what truncated a sub-second wait away (#491).
+	for _, raw := range []jsontext.Value{
+		parsed.RetryAfter, parsed.RetryAlt, parsed.Error.RetryAfter, parsed.Error.RetryAlt,
+	} {
+		if s, ok := unquoteJSON(raw); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
 	}
-	if parsed.ResetsAt != "" {
-		return parsed.ResetsAt
+	for _, raw := range []jsontext.Value{
+		parsed.RetryAfterMs, parsed.RetryAltMs, parsed.Error.RetryAfterMs, parsed.Error.RetryAltMs,
+	} {
+		if ts, ok := retryAfterDelayInstant(raw, time.Millisecond); ok {
+			return ts
+		}
 	}
-	if parsed.ResetsAlt != "" {
-		return parsed.ResetsAlt
-	}
-	if parsed.Error.RetryAfter != "" {
-		return parsed.Error.RetryAfter
+	// `retry_after` / `retryAfter` in whole seconds is a distinct carrier from
+	// `retry_after_ms` / `retryAfterMs` (routerai and similar gateways); the
+	// string form was already read above as an instant.
+	for _, raw := range []jsontext.Value{
+		parsed.RetryAlt, parsed.Error.RetryAlt, parsed.RetryAfter, parsed.Error.RetryAfter,
+	} {
+		if ts, ok := retryAfterDelayInstant(raw, time.Second); ok {
+			return ts
+		}
 	}
 	return ""
+}
+
+// retryAfterResetInstant reads an absolute reset instant: an RFC3339 string, a
+// Unix epoch in seconds or milliseconds, or a numeric string of either.
+func retryAfterResetInstant(raw jsontext.Value) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	if raw.Kind() == '"' {
+		s, ok := unquoteJSON(raw)
+		if !ok {
+			return "", false
+		}
+		s = strings.TrimSpace(s)
+		if ts, err := time.Parse(time.RFC3339, s); err == nil {
+			return retryAfterInstantString(ts)
+		}
+		raw = jsontext.Value(strconv.Quote(s))
+	}
+	return retryAfterEpochInstant(raw)
+}
+
+// retryAfterEpochInstant reads a Unix epoch in seconds or milliseconds, written
+// as a number or as an all-digit string. A value at or before now carries no wait,
+// and neither does a number too large to be a date.
+func retryAfterEpochInstant(raw jsontext.Value) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	if raw.Kind() == '"' {
+		s, ok := unquoteJSON(raw)
+		if !ok {
+			return "", false
+		}
+		s = strings.TrimSpace(s)
+		if s == "" || strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+			return "", false
+		}
+		raw = jsontext.Value(s)
+	}
+	secs, frac, ok := retryAfterNumber(raw)
+	if !ok {
+		return "", false
+	}
+	// Past the second scale the value is milliseconds. Anything larger is
+	// refused by the horizon in retryAfterInstantString, which is what keeps a
+	// far-future date from overflowing the wait.
+	if secs >= 1e12 {
+		secs /= 1000
+	}
+	instant := time.Unix(secs, 0).UTC()
+	if frac != "" {
+		if ns, err := strconv.ParseInt(frac, 10, 64); err == nil {
+			instant = instant.Add(time.Duration(ns))
+		}
+	}
+	return retryAfterInstantString(instant)
+}
+
+// unquoteJSON reads a JSON string value.
+func unquoteJSON(raw jsontext.Value) (string, bool) {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// retryAfterDelayInstant reads a relative hint — a number, or a numeric string,
+// in milliseconds or seconds — and returns the instant it ends at, capped at
+// maxRetryHintDelay.
+func retryAfterDelayInstant(raw jsontext.Value, unit time.Duration) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	if raw.Kind() == '"' {
+		s, ok := unquoteJSON(raw)
+		if !ok {
+			return "", false
+		}
+		raw = jsontext.Value(strings.TrimSpace(s))
+	}
+	secs, frac, ok := retryAfterNumber(raw)
+	if !ok {
+		return "", false
+	}
+	d := time.Duration(secs) * unit
+	if frac != "" {
+		if scaled, err := strconv.ParseInt(frac, 10, 64); err == nil {
+			// The fractional digits are a fraction of the unit, so they scale by
+			// the unit's own precision, not by nanoseconds.
+			d += time.Duration(scaled) * unit / time.Duration(pow10Int(len(frac)))
+		}
+	}
+	if d <= 0 || d > maxRetryHintDelay {
+		return "", false
+	}
+	return time.Now().UTC().Add(d).Format(time.RFC3339), true
+}
+
+// retryAfterNumber reads a JSON number as whole units plus its fractional digits.
+// It rejects what is not a finite positive number, so 1e999, -1 and a bare word
+// all read as "no hint".
+func retryAfterNumber(raw jsontext.Value) (int64, string, bool) {
+	if len(raw) == 0 || raw.Kind() == '"' {
+		return 0, "", false
+	}
+	f, err := strconv.ParseFloat(string(raw), 64)
+	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) || f <= 0 {
+		return 0, "", false
+	}
+	whole, frac, _ := strings.Cut(string(raw), ".")
+	secs, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil || secs <= 0 {
+		return 0, "", false
+	}
+	return secs, frac, true
+}
+
+func pow10Int(n int) int64 {
+	p := int64(1)
+	for range n {
+		p *= 10
+	}
+	return p
+}
+
+// retryAfterInstantString accepts an instant only while it is still ahead and
+// inside maxRetryAfterInstant, and reports it in UTC. The horizon is what keeps
+// the header, the body's reset_at and the upstream's own instant in agreement:
+// an unbounded wait overflowed ceilSeconds, so the client read "retry in 1
+// second" beside a reset dated centuries out.
+func retryAfterInstantString(ts time.Time) (string, bool) {
+	now := time.Now()
+	if !ts.After(now) || ts.Sub(now) > maxRetryAfterInstant {
+		return "", false
+	}
+	return ts.UTC().Format(time.RFC3339), true
 }
 
 // formatRetryAfter formats an ISO timestamp into a human-readable "reset after Xm Ys" string.
@@ -2685,6 +2906,14 @@ func claudeBodyForNonClaudeUpstream(body []byte, upstreamSpeaksClaude bool, prov
 		return converted
 	}
 	return out
+}
+
+// isMinimaxCodeProvider reports whether provider is one of the two MiniMax Code
+// lanes. Both speak Messages on MiniMax's mavis gateway and pin their own header
+// set, so a caller-injected Anthropic-Beta must not reach them (AGENTS.md §3.A:
+// the two sites are never aliased onto each other, and neither is aliased here).
+func isMinimaxCodeProvider(provider string) bool {
+	return provider == "minimax-code" || provider == "minimax-code-global"
 }
 
 // bodySpeaksClaudeMessages reports whether body is an Anthropic Messages

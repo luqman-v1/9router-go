@@ -111,7 +111,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 		// relative order behind it.
 		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
 			prefixToNode, _ := h.nodePrefixToIDMap()
-			models = prefs.reorder(models, prefixToNode)
+			models = prefs.reorder(models, prefixToNode, h.providerSortMetrics(prefs.Sort))
 		}
 	}
 
@@ -139,17 +139,17 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 
 		// See the chat loop: the entry tried last is the last one this pass
 		// can actually send a request for, not the last one stored.
-		lastTried := newComboLastTried(h, models)
+		lastTried := newComboLastTried(ctx, h, models)
 
 		for i, entry := range models {
-			modelInfo := h.resolveModelEntry(entry)
+			modelInfo := h.resolveModelEntry(ctx, entry)
 			if modelInfo == nil {
 				continue
 			}
 			isLastModel := i == lastTried.index(excludeIDs)
 
 			// Skip unavailable (model-locked) providers
-			if !h.Repo.IsProviderAvailable(ctx, modelInfo.Provider, modelInfo.Model) {
+			if !h.Repo.ProviderAvailableForRequest(ctx, modelInfo.Provider, modelInfo.Model) {
 				log.Warn("combo", "skip unhealthy", "provider", modelInfo.Provider, "model", modelInfo.Model)
 				if lastErr == nil {
 					lastErr = &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`)}
@@ -267,7 +267,9 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				if cfg, err := h.getProviderConfigCtx(candidateCtx, modelInfo.Provider, nil); err == nil {
 					providerCfg = cfg
 				}
-				upstreamClaude := modelInfo.Provider == "claude" || modelInfo.Provider == "anthropic" || servesClaudeMessages(modelInfo.Provider, providerCfg)
+				upstreamClaude := modelInfo.Provider == "claude" || modelInfo.Provider == "anthropic" ||
+					servesClaudeMessages(modelInfo.Provider, providerCfg) ||
+					(providerCfg != nil && providerCfg.ClaudeMessagesURL != "")
 				translateResp := !upstreamClaude && !translator.IsResponsesClient(ctx)
 
 				attemptStart := time.Now()
@@ -518,7 +520,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 						continue
 					}
 				}
-				flattened, err := h.flattenComboModels(fbModels)
+				flattened, err := h.flattenComboModels(ctx, fbModels)
 				if err != nil || len(flattened) == 0 {
 					continue
 				}

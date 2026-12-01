@@ -82,7 +82,7 @@ func (h *MediaHandler) HandleSystemone(w http.ResponseWriter, r *http.Request) {
 // forwardSystemoneRequest resolves model, rotates across candidate connections on
 // retryable failures, and forwards the body to the provider systemone endpoint.
 func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Request, body []byte, model string) {
-	modelInfo, err := h.ChatH.ResolveModel(model)
+	modelInfo, err := h.ChatH.ResolveModel(r.Context(), model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
