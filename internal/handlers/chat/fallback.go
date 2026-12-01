@@ -812,6 +812,14 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if err != nil {
 		return fmt.Errorf("get config for %s/%s: %w", provider, model, err)
 	}
+	// A provider that publishes a second, Messages-shaped endpoint (upstream
+	// registry transports[]) serves this request on it, so a /v1/messages
+	// caller keeps its own wire end to end instead of being converted to Chat
+	// Completions and back. The OpenAI lane is untouched: BaseURL and headers
+	// are only rewritten when the request arrived on the Messages endpoint.
+	if claudeMessagesRequest(endpoint) {
+		providerCfg = withClaudeMessagesLane(providerCfg, connData)
+	}
 	// anthropic-compatible nodes fronting a Claude model need Anthropic-Beta flags (parity #3797).
 	// WithStaticHeader copies the config and the map, so the shared registry entry is never mutated.
 	if (provider == "claude" || strings.HasPrefix(provider, "anthropic-compatible-") || strings.HasPrefix(provider, "anthropic")) && strings.HasPrefix(model, "claude-") {
@@ -899,14 +907,18 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	claudeNative := messagesClient && (isAnthropic ||
 		provider == "claude" || provider == "anthropic" ||
 		executor.ServesMessagesEndpoint(provider, model) ||
-		servesClaudeMessages(provider, providerCfg))
+		servesClaudeMessages(provider, providerCfg) ||
+		// A provider that moved this request onto its Messages endpoint: the
+		// body is Claude-shaped because the lane was chosen for this request,
+		// not because the provider's registry entry declares one format.
+		providerCfg.ClaudeMessagesURL != "")
 
 	// upstreamClaude is what the executor needs to translate the Claude reply
 	// back for a Chat Completions client. Anthropic's own API and a third-party
 	// Messages endpoint both answer in Claude, so both take the caller's
 	// anthropic-beta merge below; only Anthropic's own wants the beta query and
 	// the OAuth cloaking, which stay on isAnthropic alone.
-	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg)
+	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg) || providerCfg.ClaudeMessagesURL != ""
 	compressStart := time.Now()
 	pipedBody, origTokens, savedTokens, savedPct := h.applyTokenSavers(ctx, body, claudeNative, provider, model)
 	compressDurMs := int(time.Since(compressStart).Milliseconds())

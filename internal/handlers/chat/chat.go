@@ -463,7 +463,12 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	if cfg, err := h.getProviderConfigCtx(r.Context(), modelInfo.Provider, nil); err == nil {
 		providerCfg = cfg
 		if !claudeNative {
-			claudeNative = cfg != nil && cfg.Format == providers.FormatClaude
+			claudeNative = cfg != nil && (cfg.Format == providers.FormatClaude ||
+				// A provider with a second, Messages-shaped endpoint serves a
+				// /v1/messages caller on it (upstream transports[]), so the
+				// body stays Claude instead of being converted to Chat and
+				// back. The OpenAI lane declares no such endpoint.
+				cfg.ClaudeMessagesURL != "")
 		}
 	}
 	// A multi-lane provider (opencode-zen, kimi, commandcode-goat, …) has no
