@@ -19,6 +19,13 @@ import (
 // the ledger is read through the same three-way attribution the token quota
 // uses, so one key can never see another key's rows.
 
+// meNow is the clock the usage windows are computed from. It is a variable so a
+// test can pin it: the windows are calendar-relative (today, this week, this
+// month) and the assertions that read them have to seed rows in each, so a test
+// that ran against the real clock could only be correct on some days of the
+// month. Production never reassigns it.
+var meNow = func() time.Time { return time.Now().UTC() }
+
 // meAuthKey resolves the authenticated key, or nil when the caller is
 // unauthenticated. An empty id is the env-key case upstream answers 401 for.
 func meAuthKey(r *http.Request) *models.APIKey {
@@ -109,7 +116,7 @@ func (h *ChatHandler) HandleMeStatus(w http.ResponseWriter, r *http.Request) {
 	repo := h.Repo
 	ctx := r.Context()
 
-	now := time.Now().UTC()
+	now := meNow()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	thisWeek := today.AddDate(0, 0, -int((today.Weekday()+6)%7))
 	thisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)

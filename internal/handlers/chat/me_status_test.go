@@ -117,13 +117,26 @@ func TestHandleMeStatusPayload(t *testing.T) {
 		t.Fatalf("SetAllowedModels: %v", err)
 	}
 
-	now := time.Now().UTC()
+	// Pinned, not time.Now(): the three windows below are calendar-relative, and
+	// the rows have to be seeded so that one lands in today, one in this week and
+	// this month but not today, and the totals differ per window. Against the real
+	// clock that arrangement does not exist on every day — on the 1st of a month
+	// whose 1st is not a Monday, the week's only earlier day is in the previous
+	// month, so "in this week and this month but not today" has no date at all.
+	// 2026-03-11 is a Wednesday in the middle of a month, where it does.
+	now := time.Date(2026, time.March, 11, 9, 0, 0, 0, time.UTC)
+	restore := meNow
+	meNow = func() time.Time { return now }
+	t.Cleanup(func() { meNow = restore })
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	weekStart := today.AddDate(0, 0, -int((today.Weekday()+6)%7))
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-
+	inWeek := weekStart.Add(-24 * time.Hour)
+	if inWeek.Before(monthStart) {
+		t.Fatalf("pinned date %s puts the week's earlier day in the previous month", now.Format(time.DateOnly))
+	}
 	seedMeUsage(t, repo, key, today.Add(2*time.Hour).Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 100, 50, 0.5)
-	seedMeUsage(t, repo, key, weekStart.Add(-24*time.Hour).Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 7, 3, 0.07)
+	seedMeUsage(t, repo, key, inWeek.Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 7, 3, 0.07)
 
 	rec := httptest.NewRecorder()
 	h.HandleMeStatus(rec, meRequest(&key.APIKey, "/v1/me/status"))
