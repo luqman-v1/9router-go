@@ -2102,11 +2102,11 @@ func clampResetDuration(dur time.Duration) time.Duration {
 // MAX_SHORT_RETRY_HINT_MS).
 const maxRetryHintDelay = 24 * time.Hour
 
-// maxRetryAfterEpochSeconds is the largest epoch-seconds value read as an
-// instant: the epoch-millisecond scale (1e12) plus a day of slack, so a
-// millisecond value that lost its last three digits still names the date it
-// meant while a number too large to be any date is refused.
-const maxRetryAfterEpochSeconds = 1e12 + 86400
+// maxRetryAfterInstant is how far ahead an absolute reset instant may sit.
+// A quota window is hours at most; an instant years out is a malformed or
+// hostile value, and reading one produced a header and a body naming two
+// different dates (the wait overflowed int64 on its way to the header).
+const maxRetryAfterInstant = 365 * 24 * time.Hour
 
 // extractRetryAfter extracts a retryAfter ISO timestamp from an upstream error JSON body.
 // The quota-reset forms (quotaResetDelay, "Resets in X", the CodeBuddy date) win, as
@@ -2169,10 +2169,12 @@ func extractRetryAfter(body []byte) string {
 			return ts
 		}
 	}
-	// `retry_after` in whole seconds is a distinct carrier from
-	// `retry_after_ms` (routerai and similar gateways); the string form was
-	// already read above as an instant.
-	for _, raw := range []jsontext.Value{parsed.RetryAlt, parsed.Error.RetryAlt} {
+	// `retry_after` / `retryAfter` in whole seconds is a distinct carrier from
+	// `retry_after_ms` / `retryAfterMs` (routerai and similar gateways); the
+	// string form was already read above as an instant.
+	for _, raw := range []jsontext.Value{
+		parsed.RetryAlt, parsed.Error.RetryAlt, parsed.RetryAfter, parsed.Error.RetryAfter,
+	} {
 		if ts, ok := retryAfterDelayInstant(raw, time.Second); ok {
 			return ts
 		}
@@ -2222,12 +2224,11 @@ func retryAfterEpochInstant(raw jsontext.Value) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	// Past the second scale the value is milliseconds; past that it is not an
-	// instant at all.
+	// Past the second scale the value is milliseconds. Anything larger is
+	// refused by the horizon in retryAfterInstantString, which is what keeps a
+	// far-future date from overflowing the wait.
 	if secs >= 1e12 {
 		secs /= 1000
-	} else if secs > maxRetryAfterEpochSeconds {
-		return "", false
 	}
 	instant := time.Unix(secs, 0).UTC()
 	if frac != "" {
@@ -2306,10 +2307,14 @@ func pow10Int(n int) int64 {
 	return p
 }
 
-// retryAfterInstantString accepts an instant only while it is still ahead, and
-// reports it in UTC.
+// retryAfterInstantString accepts an instant only while it is still ahead and
+// inside maxRetryAfterInstant, and reports it in UTC. The horizon is what keeps
+// the header, the body's reset_at and the upstream's own instant in agreement:
+// an unbounded wait overflowed ceilSeconds, so the client read "retry in 1
+// second" beside a reset dated centuries out.
 func retryAfterInstantString(ts time.Time) (string, bool) {
-	if !ts.After(time.Now()) {
+	now := time.Now()
+	if !ts.After(now) || ts.Sub(now) > maxRetryAfterInstant {
 		return "", false
 	}
 	return ts.UTC().Format(time.RFC3339), true

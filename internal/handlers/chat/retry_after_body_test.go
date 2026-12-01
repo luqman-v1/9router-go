@@ -87,6 +87,8 @@ func TestExtractRetryAfterNumericCarriers(t *testing.T) {
 		{name: "retry_after_ms number", body: `{"retry_after_ms":90000}`, want: time.Now().UTC().Add(90 * time.Second)},
 		{name: "retryAfterMs numeric string", body: `{"error":{"retryAfterMs":"90000"}}`, want: time.Now().UTC().Add(90 * time.Second)},
 		{name: "retry_after numeric seconds", body: `{"retry_after":90}`, want: time.Now().UTC().Add(90 * time.Second)},
+		{name: "retryAfter numeric seconds", body: `{"retryAfter":90}`, want: time.Now().UTC().Add(90 * time.Second)},
+		{name: "nested retryAfter numeric seconds", body: `{"error":{"retryAfter":90}}`, want: time.Now().UTC().Add(90 * time.Second)},
 		// A numeric string `retryAfter` is a delay in seconds, and
 		// parseRetryAfterValue reads bare digits as seconds too.
 		{name: "retryAfter numeric string seconds", body: `{"error":{"retryAfter":"90"}}`, wantVerbatim: "90"},
@@ -106,6 +108,13 @@ func TestExtractRetryAfterNumericCarriers(t *testing.T) {
 		{name: "negative epoch", body: `{"resets_at":-1000}`, wantEmpty: true},
 		{name: "oversized epoch", body: `{"resets_at":99999999999999999999}`, wantEmpty: true},
 		{name: "non finite epoch", body: `{"resets_at":1e999}`, wantEmpty: true},
+		// A legal RFC3339 date far past any quota window is not a hint: reading
+		// it overflowed the wait, so the header said 1 second beside a reset
+		// dated centuries out.
+		{name: "epoch at the far edge of the RFC3339 range", body: `{"resets_at":253402300799}`, wantEmpty: true},
+		{name: "epoch a year and a day out", body: `{"resets_at":` + strconv.FormatInt(time.Now().UTC().Add(maxRetryAfterInstant+24*time.Hour).Unix(), 10) + `}`, wantEmpty: true},
+		{name: "ISO string far in the future", body: `{"resets_at":"9999-12-31T23:59:59Z"}`, wantEmpty: true},
+		{name: "retry_after far past the horizon", body: `{"retry_after":31536001}`, wantEmpty: true},
 		{name: "retry_after_ms past the cap", body: `{"retry_after_ms":172800001}`, wantEmpty: true},
 		{name: "retry_after seconds past the cap", body: `{"retry_after":172800}`, wantEmpty: true},
 		{name: "retry_after_ms zero", body: `{"retry_after_ms":0}`, wantEmpty: true},
@@ -153,6 +162,8 @@ func TestRetryAfterWaitReadsNumericCarriers(t *testing.T) {
 		{"resets_at epoch seconds", `{"error":{"resets_at":` + strconv.FormatInt(time.Now().UTC().Add(30*time.Second).Unix(), 10) + `}}`, 30 * time.Second},
 		{"retry_after_ms", `{"retry_after_ms":45000}`, 45 * time.Second},
 		{"retry_after numeric seconds", `{"retry_after":20}`, 20 * time.Second},
+		{"retryAfter numeric seconds", `{"retryAfter":20}`, 20 * time.Second},
+		{"nested retryAfter numeric seconds", `{"error":{"retryAfter":20}}`, 20 * time.Second},
 	}
 
 	for _, tt := range tests {
@@ -166,5 +177,21 @@ func TestRetryAfterWaitReadsNumericCarriers(t *testing.T) {
 				t.Errorf("retryAfterWait = %v, want %v (+/-2s)", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestRetryAfterWaitFarFutureIsNoWait pins the horizon on the path the client
+// sees: an instant past it is no hint at all, so no header and no reset_at can
+// disagree about when to retry.
+func TestRetryAfterWaitFarFutureIsNoWait(t *testing.T) {
+	for _, body := range []string{
+		`{"resets_at":253402300799}`,
+		`{"resets_at":"9999-12-31T23:59:59Z"}`,
+		`{"error":{"resets_at":253402300799}}`,
+	} {
+		ue := &upstreamError{StatusCode: 429, Body: []byte(body)}
+		if got, ok := retryAfterWait(ue); ok {
+			t.Errorf("retryAfterWait(%s) = %v, want no wait past the horizon", body, got)
+		}
 	}
 }
