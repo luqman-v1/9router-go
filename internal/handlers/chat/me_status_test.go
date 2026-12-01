@@ -123,7 +123,14 @@ func TestHandleMeStatusPayload(t *testing.T) {
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 
 	seedMeUsage(t, repo, key, today.Add(2*time.Hour).Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 100, 50, 0.5)
-	seedMeUsage(t, repo, key, weekStart.Add(-24*time.Hour).Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 7, 3, 0.07)
+	// The second row sits a day before the week starts, which is what makes it
+	// a week-window miss. It only also lands in the month window when the month
+	// began more than a day before this week did - on the first days of a month
+	// the week starts in the previous month, and asserting a hardcoded 2 then
+	// fails on a calendar boundary rather than on a behaviour change.
+	beforeWeek := weekStart.Add(-24 * time.Hour)
+	monthIncludesBeforeWeek := !beforeWeek.Before(monthStart)
+	seedMeUsage(t, repo, key, beforeWeek.Format(time.RFC3339), "openai", "gpt-4o", "/v1/chat/completions", 7, 3, 0.07)
 
 	rec := httptest.NewRecorder()
 	h.HandleMeStatus(rec, meRequest(&key.APIKey, "/v1/me/status"))
@@ -178,8 +185,14 @@ func TestHandleMeStatusPayload(t *testing.T) {
 		t.Errorf("usage.thisWeek = %v, want only the in-week row", weekTotals)
 	}
 	monthTotals, _ := usage["thisMonth"].(map[string]any)
-	if monthTotals["requests"] != float64(2) {
-		t.Errorf("usage.thisMonth = %v, want both rows (month start %s)", monthTotals, monthStart)
+	wantMonthRequests := float64(1)
+	if monthIncludesBeforeWeek {
+		wantMonthRequests = 2
+	}
+	if monthTotals["requests"] != wantMonthRequests {
+		t.Errorf("usage.thisMonth = %v, want %v requests (month start %s, second row %s)",
+			monthTotals, wantMonthRequests, monthStart.Format(time.RFC3339),
+			beforeWeek.Format(time.RFC3339))
 	}
 	lifetime, _ := usage["lifetime"].(map[string]any)
 	if lifetime["requests"] != float64(2) {
