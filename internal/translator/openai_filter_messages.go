@@ -285,14 +285,7 @@ func normalizeTools(body map[string]any, opts FilterOptions) bool {
 				cc = nil
 			}
 			if _, has := tool["input_schema"]; has {
-				fn := map[string]any{
-					"type": openaiBlockFunction,
-					"function": map[string]any{
-						"name":        name,
-						"description": stringField(tool, "description"),
-						"parameters":  parametersField(tool, "input_schema"),
-					},
-				}
+				fn := openAIToolFunction(name, stringField(tool, "description"), parametersField(tool, "input_schema"))
 				if cc != nil {
 					fn["cache_control"] = cc
 				}
@@ -301,14 +294,8 @@ func normalizeTools(body map[string]any, opts FilterOptions) bool {
 				continue
 			}
 			if _, has := tool["description"]; has {
-				fn := map[string]any{
-					"type": openaiBlockFunction,
-					"function": map[string]any{
-						"name":        name,
-						"description": stringField(tool, "description"),
-						"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
-					},
-				}
+				fn := openAIToolFunction(name, stringField(tool, "description"),
+					map[string]any{"type": "object", "properties": map[string]any{}})
 				if cc != nil {
 					fn["cache_control"] = cc
 				}
@@ -324,14 +311,7 @@ func normalizeTools(body map[string]any, opts FilterOptions) bool {
 					continue
 				}
 				name, _ := fn["name"].(string)
-				norm = append(norm, map[string]any{
-					"type": openaiBlockFunction,
-					"function": map[string]any{
-						"name":        name,
-						"description": stringField(fn, "description"),
-						"parameters":  parametersField(fn, "parameters"),
-					},
-				})
+				norm = append(norm, openAIToolFunction(name, stringField(fn, "description"), parametersField(fn, "parameters")))
 			}
 			changed = true
 			continue
