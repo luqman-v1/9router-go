@@ -19,5 +19,6 @@
 - New regression tests: exactness against a reference ledger sum across the whole
   life cycle (cold read, appends, quiet intervals, reset, prune, a prune that
   removes rows above the watermark, unknown node), a NULL reset mark reading as
-  never-reset, warm-path reuse, concurrent readers and writers, and the two
-  benchmarks.
+  never-reset, a TTL-cadence test that heals an out-of-band row deletion within
+  one interval, the bounded cache map, concurrent readers and writers, and the
+  two benchmarks.
