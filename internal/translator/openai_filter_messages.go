@@ -237,7 +237,14 @@ func pruneEmptyMessages(msgs []any) ([]any, bool) {
 				changed = true
 			}
 		default:
-			kept = append(kept, m)
+			// A non-tool turn (and an assistant turn without tool_calls) with nil or
+			// missing content fails strict validators such as Command Code's Provider
+			// API; drop it like an empty string.
+			if content == nil {
+				changed = true
+			} else {
+				kept = append(kept, m)
+			}
 		}
 	}
 	return kept, changed

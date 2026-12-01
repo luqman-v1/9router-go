@@ -223,6 +223,9 @@ func convertClaudeMessage(msg ClaudeMessage, preserveCacheControl bool) ([]OpenA
 
 	var simpleContent string
 	if err := json.Unmarshal(msg.Content, &simpleContent); err == nil {
+		if role == "user" && strings.TrimSpace(simpleContent) == "" {
+			return nil, nil
+		}
 		return []OpenAIMessage{{Role: role, Content: simpleContent}}, nil
 	}
 
@@ -353,12 +356,19 @@ func convertClaudeMessage(msg ClaudeMessage, preserveCacheControl bool) ([]OpenA
 		return []OpenAIMessage{msg}, nil
 	}
 	if len(textParts) > 0 {
+		collapsed := collapseTextParts(textParts)
+		if s, ok := collapsed.(string); ok && role == "user" && strings.TrimSpace(s) == "" {
+			return nil, nil
+		}
 		return []OpenAIMessage{{
 			Role:    role,
-			Content: collapseTextParts(textParts),
+			Content: collapsed,
 		}}, nil
 	}
 	if len(blocks) == 0 {
+		if role == "user" {
+			return nil, nil
+		}
 		return []OpenAIMessage{{Role: role, Content: ""}}, nil
 	}
 	return nil, nil
