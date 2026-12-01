@@ -43,6 +43,15 @@ type providerPreferences struct {
 	// the ceiling fails rather than routes to a provider the client
 	// declared too expensive.
 	MaxPrice *maxPriceCeiling `json:"max_price"`
+	// Sort ranks the candidates Order left unpinned by one measured
+	// metric: "price" (cheapest blended rate first), "latency" (lowest
+	// mean request latency first) or "throughput" (highest measured
+	// tokens/second first). It is a ranking, never a filter: nothing is
+	// removed, and a candidate with no measurement for the metric ranks
+	// after every measured one. A value the gateway does not know is
+	// dropped at parse, so a typo leaves the request exactly where the
+	// operator's strategy put it.
+	Sort string `json:"sort,omitempty"`
 	// RequireParameters, when true, drops every candidate whose declared
 	// capabilities do not cover the parameters this request actually
 	// carries — the tools it sent, the modalities in its trailing turn.
@@ -246,6 +255,10 @@ func takeProviderPreferences(body []byte) (providerPreferences, []byte) {
 			prefs.MaxPrice = &ceiling
 		}
 	}
+	// normalizeSort arms only a metric the gateway can measure; anything
+	// else is dropped so a misspelled field reads exactly like an absent
+	// one, the same fail-open shape the ceiling above uses.
+	prefs.Sort = normalizeSort(prefs.Sort)
 	if prefs.RequireParameters {
 		prefs.Requirements = DetectRequiredCapabilities(body)
 	}
@@ -395,7 +408,8 @@ func (p providerPreferences) canonical() []byte {
 // its parameters cannot be served a response cached for one that did not.
 func (p providerPreferences) active() bool {
 	return len(p.Order) > 0 || len(p.Only) > 0 || len(p.Ignore) > 0 ||
-		p.AllowFallbacks != nil || p.MaxPrice.armed() || p.RequireParameters
+		p.AllowFallbacks != nil || p.MaxPrice.armed() || p.RequireParameters ||
+		p.Sort != ""
 }
 
 // filterCandidates applies the preferences to a resolved candidate list —
@@ -698,15 +712,24 @@ func withProviderPreferences(ctx context.Context, prefs providerPreferences) con
 // reorder applies just the ordering half of the preferences to an already
 // filtered candidate list. The combo fallback loop runs the operator's
 // strategy (smart, tokenmaxxing, cascade, rotation) after resolution, and
-// any of them can reorder again — the client's order is the
+// any of them can reorder again — the client's steer is the
 // highest-priority rule, so it is reapplied last. A prefix-map failure
 // degrades to the strategy's order: ordering is a preference, not a
 // safety property, and the exclusion checks already ran fail-closed.
-func (p providerPreferences) reorder(candidates []string, prefixToNode map[string]string) []string {
-	if !p.active() || len(p.Order) == 0 || len(candidates) < 2 {
+//
+// metrics carries the sort measurements the caller pre-fetched (empty
+// unless the request armed sort: "latency" or "throughput"); see
+// provider_sort.go. Order is applied first, then sort ranks only the
+// candidates Order left unpinned.
+func (p providerPreferences) reorder(candidates []string, prefixToNode map[string]string, metrics sortMetrics) []string {
+	if !p.active() || len(candidates) < 2 {
 		return candidates
 	}
-	return orderCandidates(candidates, providerIDList(p.Order), prefixToNode)
+	ordered := orderCandidates(candidates, providerIDList(p.Order), prefixToNode)
+	if p.Sort == "" {
+		return ordered
+	}
+	return sortTailByMetric(ordered, p.Order, prefixToNode, p.Sort, metrics)
 }
 
 // splitProviderModel splits a "provider/model" entry into its two parts.
