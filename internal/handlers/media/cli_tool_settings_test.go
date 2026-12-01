@@ -397,7 +397,7 @@ func TestCLIToolPostResolvesMissingKeyToTheFirstActiveKey(t *testing.T) {
 		want string
 	}{
 		{name: "crush writes the active key", id: "crush", body: `{"baseUrl":"http://x"}`, want: "sk-active"},
-		{name: "omp writes the active key", id: "omp", body: `{"baseUrl":"http://x","model":"m1"}`, seed: "# user comment\nkeepMe: \"yes\"\n", want: "sk-active"},
+		{name: "omp writes the active key", id: "omp", body: `{"baseUrl":"http://x","model":"m1"}`, seed: "# user comment\nkeepMe: \"yes\"\n", dir: filepath.Join(".omp", "agent"), want: "sk-active"},
 		{name: "opencode writes the active key", id: "opencode", body: `{"baseUrl":"http://x"}`, want: "sk-active"},
 		{name: "kilo writes the active key", id: "kilo", body: `{"baseUrl":"http://x"}`, want: "sk-active"},
 		{name: "the placeholder is replaced", id: "crush", body: `{"baseUrl":"http://x","apiKey":"sk_9router"}`, want: "sk-active"},
