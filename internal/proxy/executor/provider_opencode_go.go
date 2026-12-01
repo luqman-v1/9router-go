@@ -17,6 +17,12 @@ import (
 	"9router/proxy/internal/translator"
 )
 
+// isOpencodeResponsesModel ports the upstream free-executor lane rule
+// (open-sse/executors/opencode.js isResponsesModel): the two curated free ids
+// plus any Muse Spark model (upstream isMuseSparkModel:
+// /^muse[-_]?spark(?:$|[-_:.\s])/i), so future free Spark ids keep the
+// Responses lane without a code change. Paid lanes must not share this
+// predicate — opencode-go routes on the catalog (goTargetFormat).
 func isOpencodeResponsesModel(model string) bool {
 	base := model
 	if parenIdx := strings.IndexByte(base, '('); parenIdx != -1 {

@@ -601,10 +601,3 @@ func normalizeClaudeBlocks(c any) []any {
 		return []any{map[string]any{"type": "text", "text": fmt.Sprint(v)}}
 	}
 }
-
-// isOpencodeResponsesModel ports the upstream free-executor lane rule
-// (open-sse/executors/opencode.js isResponsesModel): the two curated free ids
-// plus any Muse Spark model (upstream isMuseSparkModel:
-// /^muse[-_]?spark(?:$|[-_:.\s])/i), so future free Spark ids keep the
-// Responses lane without a code change. Paid lanes must not share this
-// predicate — opencode-go routes on the catalog (goTargetFormat).
