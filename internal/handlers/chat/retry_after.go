@@ -17,6 +17,22 @@ const (
 	maxRetryJitterMs = 400
 )
 
+// retryAfterEligibleStatuses are the rate-limit-class statuses a synthesized
+// retry-after may decorate. A config-class terminal (422, 400, 401, 403, 404,
+// ...) must never receive a reset window that came from a different member's
+// response body.
+var retryAfterEligibleStatuses = map[int]bool{
+	http.StatusTooManyRequests:    true, // 429
+	http.StatusServiceUnavailable: true, // 503
+}
+
+// isRetryAfterEligibleStatus reports whether a final combo status is
+// rate-limit-class and may carry the pass-wide reset window. Ported from
+// OmniRoute open-sse/services/combo/unavailableRetryGate.ts (#8486 Part B).
+func isRetryAfterEligibleStatus(status int) bool {
+	return retryAfterEligibleStatuses[status]
+}
+
 // addRetryJitter adds a random jitter between minRetryJitterMs and maxRetryJitterMs
 // to a positive duration to prevent thundering-herd collisions on retry.
 func addRetryJitter(d time.Duration) time.Duration {
@@ -190,7 +206,10 @@ func (p *passRetry) writeError(cw *committedResponseWriter, lastErr *upstreamErr
 	// too. The upstream content type is not trusted here: a 429 served as
 	// text/html is what makes an SDK report a parse crash instead of a quota.
 	cw.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-	if p.earliest > 0 {
+	// earliest is the minimum across every member of the pass, so it only
+	// describes lastErr when lastErr is itself rate-limit-class. A config-class
+	// terminal must not inherit another member's window.
+	if p.earliest > 0 && isRetryAfterEligibleStatus(lastErr.StatusCode) {
 		sec := max(ceilSeconds(p.earliest), 1)
 		cw.Header().Set("Retry-After", strconv.Itoa(sec))
 		retryAt := time.Now().UTC().Add(p.earliest)
