@@ -160,6 +160,84 @@ func TestCleanGeminiSchema_EnumGetsStringTypeWhenMissing(t *testing.T) {
 	}
 }
 
+// TestCleanGeminiSchema_StripsNullAndBlankEnumMembers pins the Wave 2 #8 gap:
+// null members stringify to "null" and whitespace-only members survive, so both
+// reach Gemini as bogus enum values. Only empty strings were dropped before.
+func TestCleanGeminiSchema_StripsNullAndBlankEnumMembers(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string // expected enum JSON, or "" when enum key removed
+	}{
+		{
+			name:  "drops null and blank strings keeps valid members",
+			input: `{"type":"string","enum":["open",null,"closed","   "]}`,
+			want:  `["open","closed"]`,
+		},
+		{
+			name:  "all null and blank -> enum key removed",
+			input: `{"type":"string","enum":[null,"","  "]}`,
+			want:  "",
+		},
+		{
+			name:  "null only -> enum key removed",
+			input: `{"type":"string","enum":[null,null]}`,
+			want:  "",
+		},
+		{
+			name:  "valid members untouched",
+			input: `{"type":"string","enum":["a","b"]}`,
+			want:  `["a","b"]`,
+		},
+		{
+			name:  "null dropped after anyOf flatten",
+			input: `{"enum":["x",null],"anyOf":[{"enum":[null,"y"]}]}`,
+			want:  `["y"]`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := CleanParametersSchema([]byte(tt.input))
+			var got map[string]any
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("unmarshal output: %v\n%s", err, out)
+			}
+			if tt.want == "" {
+				if _, has := got["enum"]; has {
+					t.Errorf("expected enum key removed, got: %s", out)
+				}
+				return
+			}
+			var wantArr []string
+			if err := json.Unmarshal([]byte(tt.want), &wantArr); err != nil {
+				t.Fatalf("bad want JSON: %v", err)
+			}
+			gotArr, ok := got["enum"].([]any)
+			if !ok {
+				t.Fatalf("expected enum array, got: %s", out)
+			}
+			gotStrs := make([]string, 0, len(gotArr))
+			for _, v := range gotArr {
+				s, ok := v.(string)
+				if !ok {
+					t.Fatalf("enum member not a string: %v in %s", v, out)
+				}
+				gotStrs = append(gotStrs, s)
+			}
+			if len(gotStrs) != len(wantArr) {
+				t.Errorf("enum mismatch:\n got: %s\nwant: %s", gotStrs, wantArr)
+				return
+			}
+			for i := range gotStrs {
+				if gotStrs[i] != wantArr[i] {
+					t.Errorf("enum mismatch at %d:\n got: %s\nwant: %s", i, gotStrs, wantArr)
+				}
+			}
+		})
+	}
+}
+
 // jsonEqual compares two decoded JSON values structurally via stable marshaling.
 func jsonEqual(a, b any) bool {
 	return marshalT(a) == marshalT(b)

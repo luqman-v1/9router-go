@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"9router/proxy/internal/atomicfile"
+
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
 	"encoding/json/jsontext"
@@ -507,13 +509,13 @@ func strAny(v any) string {
 }
 
 // writePiConfig marshals with the two-space indent pi's own tooling writes and
-// hands the file back with the same permissions upstream writes it with.
+// hands the file back atomically, keeping whatever mode the file already had.
 func writePiConfig(path string, config map[string]any) error {
 	out, err := json.Marshal(config, jsontext.WithIndent("  "))
 	if err != nil {
 		return fmt.Errorf("marshal pi models.json: %w", err)
 	}
-	if err := os.WriteFile(path, out, 0o644); err != nil {
+	if err := atomicfile.WriteFile(path, out, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

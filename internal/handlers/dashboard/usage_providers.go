@@ -375,6 +375,13 @@ var usageHTTPClient = &http.Client{Transport: proxy.NewFallbackTransport(http.De
 const usageUserAgent = "9router-go"
 
 func usageDo(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, http.Header, []byte, error) {
+	return usageDoWithClient(ctx, usageHTTPClient, method, rawURL, headers, body)
+}
+
+// usageDoWithClient is usageDo over a caller-scoped client, so a connection
+// bound to a proxy pool is read through that pool instead of the shared
+// direct client.
+func usageDoWithClient(ctx context.Context, client *http.Client, method, rawURL string, headers map[string]string, body []byte) (int, http.Header, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, usageHTTPTimeout)
 	defer cancel()
 	var reader io.Reader
@@ -391,7 +398,7 @@ func usageDo(ctx context.Context, method, rawURL string, headers map[string]stri
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", usageUserAgent)
 	}
-	resp, err := usageHTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
 	}

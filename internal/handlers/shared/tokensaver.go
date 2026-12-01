@@ -40,6 +40,7 @@ type TokenSaverConfig struct {
 	reaAllowEnabled         bool
 	toolDedupEnabled        bool
 	compactEnabled          bool
+	safeCleanupEnabled      bool
 	promptCacheEnabled      bool
 	semanticCacheEnabled    bool
 	semanticCacheTTL        int
@@ -96,6 +97,7 @@ func NewTokenSaverConfig(rtk, caveman, ponytail bool) *TokenSaverConfig {
 		// like headroom and the semantic cache.
 		toolDedupEnabled:   false,
 		compactEnabled:     false,
+		safeCleanupEnabled: false,
 		promptCacheEnabled: false,
 		// Off by default. The URL is a default the panel fills in, not a
 		// decision, so it starts "not configured" and stays that way until an
@@ -410,6 +412,7 @@ func (c *TokenSaverConfig) UpdateFromSettings(s *db.SettingsData) {
 	c.reaAllowEnabled = s.ReaAllowEnabled
 	c.toolDedupEnabled = s.ToolDedupEnabled
 	c.compactEnabled = s.CompactEnabled
+	c.safeCleanupEnabled = s.SafeCleanupEnabled
 	c.semanticCacheEnabled = s.SemanticCacheEnabled
 	c.promptCacheEnabled = s.PromptCacheEnabled
 	if s.SemanticCacheTTL > 0 {
@@ -469,6 +472,21 @@ func (c *TokenSaverConfig) SetCompact(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.compactEnabled = v
+}
+
+// SafeCleanupEnabled reports whether the lossless whitespace fold and
+// duplicate-system-message cleanup is on.
+func (c *TokenSaverConfig) SafeCleanupEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.safeCleanupEnabled
+}
+
+// SetSafeCleanup toggles the safe deterministic cleanup stage.
+func (c *TokenSaverConfig) SetSafeCleanup(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.safeCleanupEnabled = v
 }
 
 // PromptCacheEnabled reports whether the exact-match response cache is armed.
