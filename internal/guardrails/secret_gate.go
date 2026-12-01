@@ -33,10 +33,9 @@ var secretGateLiterals = func() [][]byte {
 		// Scheme and labels the bearer/labelled detectors carry.
 		"bearer", "password", "passwd", "secret",
 		"pi_key", "pikey", "pi-key",
-		"access_key", "access-key", "access_token", "access-token",
-		"auth_token", "auth-token",
-		"refresh_token", "refresh-token",
-		"private_token", "private-token",
+"access_key", "access-key", "accesskey", "access_token", "access-token", "authtoken",
+		"refresh_token", "refresh-token", "refreshtoken",
+		"private_token", "private-token", "privatetoken",
 	}
 	out := make([][]byte, len(literals))
 	for i, literal := range literals {
