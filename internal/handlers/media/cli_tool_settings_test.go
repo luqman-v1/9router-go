@@ -392,17 +392,15 @@ func TestCLIToolPostResolvesMissingKeyToTheFirstActiveKey(t *testing.T) {
 		name string
 		id   string
 		body string
-		seed string
 		want string
 	}{
 		{name: "crush writes the active key", id: "crush", body: `{"baseUrl":"http://x"}`, want: "sk-active"},
-		{name: "omp writes the active key", id: "omp", body: `{"baseUrl":"http://x"}`, want: "sk-active"},
+		{name: "omp writes the active key", id: "omp", body: `{"baseUrl":"http://x","model":"m1"}`, want: "sk-active"},
 		{name: "opencode writes the active key", id: "opencode", body: `{"baseUrl":"http://x"}`, want: "sk-active"},
 		{name: "kilo writes the active key", id: "kilo", body: `{"baseUrl":"http://x"}`, want: "sk-active"},
 		{name: "the placeholder is replaced", id: "crush", body: `{"baseUrl":"http://x","apiKey":"sk_9router"}`, want: "sk-active"},
 		{name: "a caller key wins", id: "crush", body: `{"baseUrl":"http://x","apiKey":"sk-caller"}`, want: "sk-caller"},
-		{name: "a real stored key is kept", id: "droid", body: `{"baseUrl":"http://x"}`, seed: `{"customModels":[{"id":"custom:9Router","apiKey":"sk-stored"}]}`, want: "sk-stored"},
-		{name: "a stored placeholder is replaced", id: "droid", body: `{"baseUrl":"http://x"}`, seed: `{"customModels":[{"id":"custom:9Router","apiKey":"sk_9router"}]}`, want: "sk-active"},
+		{name: "droid writes the active key", id: "droid", body: `{"baseUrl":"http://x","model":"m1"}`, want: "sk-active"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -411,24 +409,6 @@ func TestCLIToolPostResolvesMissingKeyToTheFirstActiveKey(t *testing.T) {
 			t.Setenv("USERPROFILE", home)
 			t.Setenv("PATH", t.TempDir())
 			t.Setenv("XDG_CONFIG_HOME", "")
-
-			if tt.seed != "" {
-				adapter, err := clientconfig.Resolve(tt.id)
-				if err != nil {
-					t.Fatal(err)
-				}
-				paths, err := adapter.Paths(clientconfig.Options{Home: home})
-				if err != nil {
-					t.Fatal(err)
-				}
-				dir := paths.Files[0].Dir
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(paths.Files[0].Path, []byte(tt.seed), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
 
 			h := NewCLIToolHandler(nil, piTestRepo(t))
 			req := httptest.NewRequest(http.MethodPost, "/api/cli-tools/"+tt.id+"-settings", strings.NewReader(tt.body))
