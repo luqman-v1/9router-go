@@ -389,11 +389,11 @@ func TestCLIToolDelete_PassesGatewayURLAndResets(t *testing.T) {
 // the first active dashboard key must be.
 func TestCLIToolPostResolvesMissingKeyToTheFirstActiveKey(t *testing.T) {
 	tests := []struct {
-		name   string
-		id     string
-		body   string
-		seed   string
-		want   string
+		name string
+		id   string
+		body string
+		seed string
+		want string
 	}{
 		{name: "crush writes the active key", id: "crush", body: `{"baseUrl":"http://x"}`, want: "sk-active"},
 		{name: "omp writes the active key", id: "omp", body: `{"baseUrl":"http://x"}`, want: "sk-active"},

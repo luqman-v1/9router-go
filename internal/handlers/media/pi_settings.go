@@ -28,10 +28,6 @@ import (
 
 const piProviderName = "9router"
 
-// piPlaceholderKey was the fake key old clients sent when they could not read
-// the stored one back; cliPlaceholderKey (cli_api_key.go) is the shared name.
-const piPlaceholderKey = cliPlaceholderKey
-
 // PiHandler serves the pi settings API. repo backs the API-key fallback for a
 // caller that sends none.
 type PiHandler struct {
