@@ -93,4 +93,19 @@ func TestEnforceBlockedIP(t *testing.T) {
 	if recFailOpen.Code != http.StatusOK {
 		t.Errorf("fail-open got %d, want 200", recFailOpen.Code)
 	}
+
+	// A resolved IP that is not a parseable address makes IsIPBlocked return an
+	// error; the middleware must fail open on that path too, not only on a closed
+	// database. The peer-token branch of LoginClientIP is the one caller-controlled
+	// way to reach it.
+	t.Setenv("NINEROUTER_PEER_TOKEN", "test-peer-token")
+	reqBadIP := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	reqBadIP.RemoteAddr = "198.51.100.55:12345"
+	reqBadIP.Header.Set("x-9r-peer-token", "test-peer-token")
+	reqBadIP.Header.Set("x-9r-real-ip", "not-an-ip")
+	recBadIP := httptest.NewRecorder()
+	handler.ServeHTTP(recBadIP, reqBadIP)
+	if recBadIP.Code != http.StatusOK {
+		t.Errorf("unparseable ip fail-open got %d, want 200", recBadIP.Code)
+	}
 }
