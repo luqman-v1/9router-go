@@ -5,71 +5,71 @@ import (
 	"testing"
 )
 
-// Fixture values are assembled from two literals so the file never carries a
-// whole credential shape: GitHub push protection scans every push, and it reads
-// a test fixture exactly as it reads a live key. Splitting costs nothing here —
-// the engine sees the same bytes either way.
+// secretDetectorSamples carries one credential per secret detector, each
+// assembled from two literals so the file never carries a whole credential
+// shape: GitHub push protection scans every push, and it reads a test fixture
+// exactly as it reads a live key. Splitting costs nothing here — the engine
+// sees the same bytes either way.
+var secretDetectorSamples = []struct {
+	name     string
+	text     string
+	detector string
+}{
+	{
+		name:     "openai key",
+		text:     "here is my key: " + "sk-proj" + "1234567890abcdefghijklmnop",
+		detector: "openai_key",
+	},
+	{
+		name:     "anthropic key",
+		text:     "sk-ant-" + "api03-1234567890abcdefghijklmnopqrstuvwx",
+		detector: "anthropic_key",
+	},
+	{
+		name:     "openrouter key",
+		text:     "sk-or-" + "v1-0123456789abcdef0123456789abcdef",
+		detector: "openrouter_key",
+	},
+	{
+		name:     "google api key",
+		text:     "AIza" + strings.Repeat("A1b2", 8) + "AAA",
+		detector: "google_api_key",
+	},
+	{
+		name:     "hugging face token",
+		text:     "hf_" + strings.Repeat("a1b2", 9),
+		detector: "huggingface_token",
+	},
+	{
+		name:     "github personal access token",
+		text:     "ghp_" + strings.Repeat("a1B2", 12),
+		detector: "github_token",
+	},
+	{
+		name:     "slack bot token",
+		text:     "xoxb-" + strings.Repeat("f1", 12),
+		detector: "slack_token",
+	},
+	{
+		name:     "aws long-term access key id",
+		text:     "AKIA" + "A1B2A1B2A1B2A1B2",
+		detector: "aws_access_key_id",
+	},
+	{
+		name:     "authorization header",
+		text:     "Authorization: Bearer " + "abcdefghijklmnopqrstuvwx",
+		detector: "bearer_token",
+	},
+	{
+		name:     "labelled secret in json",
+		text:     `{"api_key": "` + "s3cr3t-value-1234567890" + `", "model": "gpt-4o"}`,
+		detector: "labelled_secret",
+	},
+}
 
 func TestSecretDetectorsFire(t *testing.T) {
-	tests := []struct {
-		name     string
-		text     string
-		detector string
-	}{
-		{
-			name:     "openai key",
-			text:     "here is my key: " + "sk-proj" + "1234567890abcdefghijklmnop",
-			detector: "openai_key",
-		},
-		{
-			name:     "anthropic key",
-			text:     "sk-ant-" + "api03-1234567890abcdefghijklmnopqrstuvwx",
-			detector: "anthropic_key",
-		},
-		{
-			name:     "openrouter key",
-			text:     "sk-or-" + "v1-0123456789abcdef0123456789abcdef",
-			detector: "openrouter_key",
-		},
-		{
-			name:     "google api key",
-			text:     "AIza" + strings.Repeat("A1b2", 8) + "AAA",
-			detector: "google_api_key",
-		},
-		{
-			name:     "hugging face token",
-			text:     "hf_" + strings.Repeat("a1b2", 9),
-			detector: "huggingface_token",
-		},
-		{
-			name:     "github personal access token",
-			text:     "ghp_" + strings.Repeat("a1B2", 12),
-			detector: "github_token",
-		},
-		{
-			name:     "slack bot token",
-			text:     "xoxb-" + strings.Repeat("f1", 12),
-			detector: "slack_token",
-		},
-		{
-			name:     "aws long-term access key id",
-			text:     "AKIA" + "A1B2A1B2A1B2A1B2",
-			detector: "aws_access_key_id",
-		},
-		{
-			name:     "authorization header",
-			text:     "Authorization: Bearer " + "abcdefghijklmnopqrstuvwx",
-			detector: "bearer_token",
-		},
-		{
-			name:     "labelled secret in json",
-			text:     `{"api_key": "` + "s3cr3t-value-1234567890" + `", "model": "gpt-4o"}`,
-			detector: "labelled_secret",
-		},
-	}
-
 	engine := NewEngine([]string{"secrets"}, ActionBlock)
-	for _, tt := range tests {
+	for _, tt := range secretDetectorSamples {
 		t.Run(tt.name, func(t *testing.T) {
 			d := engine.Scan(tt.text)
 			var found string
