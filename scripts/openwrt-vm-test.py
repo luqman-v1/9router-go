@@ -461,6 +461,44 @@ def main():
         check("uci config present",
               ok and out.strip().splitlines()[-1].strip().isdigit(), out)
 
+        # The page's listen-interface selector stores a UCI network *name*, and
+        # the init script turns that name into the address the gateway binds.
+        # The name is not a kernel device ("lan" is the bridge "br-lan"), so this
+        # fails on the bug where the script asked `ip addr show dev lan` directly:
+        # the lookup came back empty, the gateway bound every address instead,
+        # and the log line said the opposite of what happened. The expected
+        # address is read from the guest rather than assumed, so a DHCP lease
+        # that moves cannot make the assertion tautological.
+        ok, out = ser.command_retry(
+            "ip=$(ubus call network.interface.lan status 2>/dev/null "
+            "| jsonfilter -e '@[\"ipv4-address\"][0].address'); "
+            "uci set 9router-go.main.interface=lan; "
+            "uci set 9router-go.main.host=all; uci commit 9router-go; "
+            "/etc/init.d/9router-go restart >/dev/null 2>&1; sleep 3; "
+            "netstat -ltn 2>/dev/null | grep -q \"$ip:20130\" "
+            "&& echo bound_match=yes || echo bound_match=no ip=$ip",
+            r"bound_match=yes", 4, timeout=300)
+        check("listen interface resolves to the interface address", ok, out)
+
+        # An explicit address still wins over the interface name, which is what
+        # keeps a loopback-only install loopback-only.
+        ok, out = ser.command_retry(
+            "uci set 9router-go.main.host=127.0.0.1; uci commit 9router-go; "
+            "/etc/init.d/9router-go restart >/dev/null 2>&1; sleep 3; "
+            "netstat -ltn 2>/dev/null | grep -q '127.0.0.1:20130' "
+            "&& echo loop_match=yes || echo loop_match=no",
+            r"loop_match=yes", 4, timeout=300)
+        check("an explicit listen address wins over the interface", ok, out)
+
+        # Back to the default so every check after this one sees every address.
+        ok, out = ser.command_retry(
+            "uci set 9router-go.main.host=all; uci set 9router-go.main.interface=all; "
+            "uci commit 9router-go; /etc/init.d/9router-go restart >/dev/null 2>&1; "
+            "sleep 3; netstat -ltn 2>/dev/null | grep -qE '(:{3}|0\\.0\\.0\\.0):?20130' "
+            "&& echo any_match=yes || echo any_match=no",
+            r"any_match=yes", 4, timeout=300)
+        check("listen on every address is the default", ok, out)
+
         # --- the helper scripts run without error ---
         ok, out = ser.command("9router-go-backup save >/dev/null 2>&1; echo rc=$?", "#")
         check("9router-go-backup save", ok and "rc=0" in out, out)
