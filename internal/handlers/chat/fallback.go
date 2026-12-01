@@ -208,7 +208,8 @@ func (h *ChatHandler) handleAccountFallback(
 	// The request's settings holder, not a fresh row read: the rotation
 	// strategy is one of the many consumers of the one settings read per
 	// request.
-	if settings := h.settingsForRequest(ctx); settings != nil {
+	settings := h.settingsForRequest(ctx)
+	if settings != nil {
 		strat = connRotationStrategy(settings, provider)
 		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
 	}
@@ -220,8 +221,16 @@ func (h *ChatHandler) handleAccountFallback(
 	// "all excluded / all in cooldown" answer still applies.
 	allConns = filterCodexQuotaExhausted(provider, allConns)
 
+	// Codex plan order ranks the candidates by tier and replaces the strategy
+	// sweep for Codex, the same trade the direct selection path makes: the
+	// operator opted into tier order instead of rotation spread. Pins and
+	// eligible session affinity still win, so the affinity hoist below runs
+	// against the ranked list.
+	ranked, planOrdered := h.rankCodexCandidatesByPlan(provider, allConns, settings)
+	allConns = ranked
+
 	// Apply provider connection routing strategy (round-robin, sticky, random) or session affinity
-	if len(allConns) > 1 && strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
+	if !planOrdered && len(allConns) > 1 && strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
 		sessionID := handlerutil.GetSessionID(ctx)
 		hasAffinity := false
 		if sessionID != "" && affinityEligible {

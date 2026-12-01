@@ -253,6 +253,10 @@
   let forceFallback = $state(false)
   let qoderCheckin = $state(false)
   let minimaxCheckin = $state(false)
+  // Codex plan order: off by default, and the tier list is empty until the
+  // operator fills it, so an untouched install keeps today's routing.
+  let codexPlanOrderEnabled = $state(false)
+  let codexPlanOrderTiers = $state<string[]>([])
 
   // Feature Visibility: ids of the sidebar entries this deployment hides. The
   // entry list itself lives in web/src/lib/nav.ts, shared with the sidebar.
@@ -336,6 +340,12 @@
       if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
       if (typeof settings.qoderCheckin === 'boolean') qoderCheckin = settings.qoderCheckin
       if (typeof settings.minimaxCheckin === 'boolean') minimaxCheckin = settings.minimaxCheckin
+      if (typeof settings.codexPlanOrderEnabled === 'boolean') {
+        codexPlanOrderEnabled = settings.codexPlanOrderEnabled
+      }
+      if (Array.isArray(settings.codexPlanOrderTiers)) {
+        codexPlanOrderTiers = settings.codexPlanOrderTiers.filter((t) => typeof t === 'string')
+      }
 
       // Global system prompt
       enableSystemPrompt = !!settings.systemPromptEnabled
@@ -388,6 +398,12 @@
         if (typeof s.comboMemberAttemptCap === 'number') comboMemberAttemptCap = s.comboMemberAttemptCap
         if (typeof s.totalRequestTimeoutMs === 'number') totalRequestTimeoutMs = s.totalRequestTimeoutMs
         if (typeof s.forceFallback === 'boolean') forceFallback = s.forceFallback
+        if (typeof s.codexPlanOrderEnabled === 'boolean') {
+          codexPlanOrderEnabled = s.codexPlanOrderEnabled
+        }
+        if (Array.isArray(s.codexPlanOrderTiers)) {
+          codexPlanOrderTiers = s.codexPlanOrderTiers.filter((t) => typeof t === 'string')
+        }
         enableSystemPrompt = !!s.systemPromptEnabled
         if (typeof s.systemPromptPrefix === 'string') systemPromptPrefix = s.systemPromptPrefix
         if (typeof s.systemPromptSuffix === 'string') systemPromptSuffix = s.systemPromptSuffix
@@ -570,6 +586,8 @@
         forceFallback,
         qoderCheckin,
         minimaxCheckin,
+        codexPlanOrderEnabled,
+        codexPlanOrderTiers,
         systemPromptEnabled: enableSystemPrompt,
         systemPromptPrefix,
         systemPromptSuffix,
@@ -1325,6 +1343,50 @@
           Claim MiniMax Code daily check-in credits automatically every 30 minutes.
           Last result per account is available at <code>GET /api/minimax/checkins</code>.
         </p>
+
+        <Toggle
+          checked={codexPlanOrderEnabled}
+          size="sm"
+          label="Codex plan order"
+          onChange={(v: boolean) => (codexPlanOrderEnabled = v)}
+        />
+        <p class="text-[11px] text-text-subtle">
+          Rank eligible Codex connections by the tier order below before the manual
+          priority order. <strong>Off (default) changes nothing.</strong> While on, it
+          replaces the rotation strategy for Codex: tier order instead of round-robin
+          spread. Explicit pins and session affinity still win, and stored priorities
+          are never rewritten.
+        </p>
+
+        {#if codexPlanOrderEnabled}
+          <div class="space-y-1">
+            <label for="codex-plan-order-tiers" class="block font-semibold text-text-main"
+              >Codex tier order (most preferred first)</label
+            >
+            <input
+              id="codex-plan-order-tiers"
+              type="text"
+              value={codexPlanOrderTiers.join(', ')}
+              onchange={(e: Event) => {
+                const raw = (e.currentTarget as HTMLInputElement).value
+                codexPlanOrderTiers = raw
+                  .split(',')
+                  .map((t) => t.trim().toLowerCase())
+                  .filter((t) => t.length > 0)
+                markUnsaved()
+              }}
+              placeholder="pro, plus, free"
+              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
+            />
+            <p class="text-[11px] text-text-subtle">
+              Comma-separated tiers, most preferred first. Known tiers:
+              <code>free</code>, <code>plus</code>, <code>pro</code>, <code>team</code>,
+              <code>enterprise</code>, <code>edu</code>, and <code>go</code> for accounts
+              whose own stored plan says so. Tiers you leave out stay eligible and rank
+              after the listed ones, in manual order.
+            </p>
+          </div>
+        {/if}
 
       </div>
     </Card>
