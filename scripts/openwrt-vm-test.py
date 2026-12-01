@@ -1041,14 +1041,20 @@ def main():
         ser.command("opkg remove luci-app-9router-go 2>&1 | tail -2", "#")
         ok, out = ser.command("opkg remove 9router-go 2>&1 | tail -3", "#")
         check("opkg remove 9router-go", ok and "Collected errors" not in out, out)
-        ok, out = ser.command(
-            f"wget -qO- http://127.0.0.1:{args.port}/health >/dev/null 2>&1; echo rc=$?", "#")
+        # Markers, not `splitlines()[-1]`: an empty serial transcript made that
+        # index raise IndexError, which took the whole harness down after every
+        # other check had passed - the run reported FAIL with no failing check
+        # named, because the crash was in the reporting itself.
+        ok, out = ser.command_retry(
+            f"wget -qO- http://127.0.0.1:{args.port}/health >/dev/null 2>&1; "
+            f"echo healthrc=$?", r"healthrc=\d", 4, timeout=240)
         check("removal stops the gateway",
-              "rc=0" not in out.strip().splitlines()[-1], out)
-        ok, out = ser.command(
-            "grep -q 9router-go-healthcheck /etc/crontabs/root; echo rc=$?", "#")
+              "healthrc=0" not in out, out)
+        ok, out = ser.command_retry(
+            "grep -q 9router-go-healthcheck /etc/crontabs/root; echo cronrc=$?",
+            r"cronrc=\d", 4, timeout=240)
         check("removal clears the probe cron entry",
-              "rc=1" in out.strip().splitlines()[-1], out)
+              "cronrc=1" in out, out)
         ok, out = ser.command(
             "uci show firewall | grep -c 9router-go-allow-lan", "#")
         check("removal clears the LAN rule",

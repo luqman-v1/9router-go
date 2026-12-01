@@ -47,7 +47,11 @@
 - Checks that read a bare command's last line now use a marker plus a retry.
   An empty serial transcript was being read as a value (`after=''` for a cron
   line that was present, `rc` for a helper that had answered), which reported
-  working behaviour as broken.
+  working behaviour as broken. Two checks indexed the last line directly
+  (`out.strip().splitlines()[-1]`), which raised `IndexError` on an empty
+  transcript and took the whole harness down *after* every check had passed -
+  the run then reported FAIL without naming a failing check, because the crash
+  was in the reporting.
 - Chromium against the running VM: badge `running` -> **Stop** `stopped` /
   `no process` -> **Start** `running` / new PID -> **Restart** `running` / new
   PID, with an empty console.
