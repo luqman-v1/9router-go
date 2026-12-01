@@ -1924,6 +1924,39 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 			out = next
 		}
 	}
+	// Safe deterministic cleanup folds whitespace and drops duplicate system
+	// prompts: the two lossless techniques of OmniRoute's lite mode. It runs
+	// after the content savers (so it polishes what they left) and before the
+	// persona prompts (which only append, and must not be folded into a
+	// message they did not write). Fenced code passes byte-identical, so a
+	// provider prompt cache still hits on the folded bytes.
+	if h.TokenSaver.SafeCleanupEnabled() {
+		if next, did := tokensaver.ApplySafeCleanup(out); did {
+			nextOrig := len(out) / 4
+			nextCompressed := len(next) / 4
+			nextSaved := nextOrig - nextCompressed
+			if nextSaved > 0 {
+				// Same cumulative accounting as the savers above: the totals
+				// describe the body the provider is about to be billed for.
+				if nextOrig > origTokens {
+					origTokens = nextOrig
+				}
+				savedTokens += nextSaved
+				if origTokens > 0 {
+					savedPct = (savedTokens * 100) / origTokens
+				}
+				log.Info(
+					"token_saver", "safe cleanup folded whitespace and duplicate system prompts",
+					"orig_est", nextOrig,
+					"compressed_est", nextCompressed,
+					"saved_est", nextSaved,
+					"total_saved_est", savedTokens,
+					"saved_pct", fmt.Sprintf("%d%%", savedPct),
+				)
+			}
+			out = next
+		}
+	}
 	inject := tokensaver.InjectSystemPrompt
 	if claudeNative {
 		inject = tokensaver.InjectSystemPromptClaude

@@ -503,7 +503,10 @@ func sseToOpenAIJSON(raw []byte) ([]byte, bool) {
 		if r := reasoningTextFromDeltaMap(delta); r != "" {
 			reasoningParts = append(reasoningParts, r)
 		}
-		if fr, ok := choice["finish_reason"].(string); ok {
+		// Only a nonempty reason latches: a trailing blank/null frame must not
+		// mask the terminal reason an earlier chunk reported (prior art
+		// CLIProxyAPI 0b29bf1).
+		if fr, ok := choice["finish_reason"].(string); ok && strings.TrimSpace(fr) != "" {
 			finishReason = fr
 		}
 		if tcs, ok := delta["tool_calls"].([]any); ok {

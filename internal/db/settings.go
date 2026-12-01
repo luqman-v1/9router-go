@@ -216,6 +216,12 @@ type SettingsData struct {
 	// serving model's context budget. Off by default: like the other lossy
 	// savers, it rewrites request content, so the operator turns it on.
 	CompactEnabled bool `json:"compactEnabled"`
+	// SafeCleanupEnabled merges blank-line runs, strips trailing line
+	// whitespace (fenced code stays byte-identical) and drops a later
+	// system/developer message equal to an earlier one. Lossless formatting
+	// cleanup ported from OmniRoute's lite mode; off by default like every
+	// stage that rewrites request content, so the operator turns it on.
+	SafeCleanupEnabled bool `json:"safeCleanupEnabled"`
 	// PromptCacheEnabled arms the exact-match response cache on its own
 	// switch. It used to be reachable only through SemanticCacheEnabled, which
 	// made the safest cache layer hostage to the riskiest one; every reference

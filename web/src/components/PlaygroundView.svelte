@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type APIKey } from '../api/client'
   import Button from '../lib/ui/Button.svelte'
+  import { renderMarkdown } from '../lib/markdown'
 
   /**
    * The Playground: a conversation with any model the gateway routes, from the
@@ -28,6 +29,8 @@
   interface Turn {
     role: 'user' | 'assistant'
     content: string
+    /** The rendered markdown of an assistant turn, kept beside the source. */
+    html?: string
     reasoning?: string
     /** Set on an assistant turn while its stream is still arriving. */
     pending?: boolean
@@ -39,12 +42,30 @@
     finish?: string
   }
 
+  /**
+   * How an assistant reply is shown: as the model wrote it, or as the
+   * markdown it wrote it in.
+   *
+   * Markdown is the default because a model answer is markdown in practice,
+   * and the raw asterisks and backticks are noise. Raw stays one click away
+   * because rendering is lossy: the exact text is what goes back to the model
+   * on the next turn and what the operator copies.
+   */
+  type ReplyView = 'markdown' | 'raw'
+
+  /** The two ways a reply can be read, in the order they are offered. */
+  const REPLY_VIEWS: { value: ReplyView; label: string }[] = [
+    { value: 'markdown', label: 'Markdown' },
+    { value: 'raw', label: 'Raw' },
+  ]
+
   let { classes = '' }: Props = $props()
 
   let modelId = $state('')
   let keyId = $state('')
   let prompt = $state('')
   let turns = $state<Turn[]>([])
+  let replyView = $state<ReplyView>('markdown')
   let streaming = $state(false)
   let error = $state('')
   let controller: AbortController | null = null
@@ -90,9 +111,62 @@
 
   function reset(): void {
     if (streaming) stop()
+    if (renderTimer !== null) {
+      clearTimeout(renderTimer)
+      renderTimer = null
+    }
     turns = []
     error = ''
   }
+
+  /**
+   * The rendered form of an assistant turn.
+   *
+   * The raw text is what the model produced and what goes back to it on the
+   * next turn; the rendered form is only ever a view of it.
+   */
+  function renderTurn(turn: Turn): void {
+    turn.html = renderMarkdown(turn.content)
+  }
+
+  /**
+   * Re-rendering on every delta would re-parse the whole answer per token,
+   * which is quadratic on a long reply. The parse is throttled to a fixed
+   * rate instead: the reply keeps up with the stream, and the cost stays
+   * proportional to the length rather than to the number of tokens.
+   */
+  const RENDER_INTERVAL_MS = 100
+  let lastRenderAt = 0
+  let renderTimer: ReturnType<typeof setTimeout> | null = null
+
+  function scheduleRender(turn: Turn): void {
+    if (renderTimer !== null) return
+    const wait = Math.max(0, RENDER_INTERVAL_MS - (performance.now() - lastRenderAt))
+    renderTimer = setTimeout(() => {
+      renderTimer = null
+      lastRenderAt = performance.now()
+      renderTurn(turn)
+    }, wait)
+  }
+
+  function flushRender(turn: Turn | undefined): void {
+    if (renderTimer !== null) {
+      clearTimeout(renderTimer)
+      renderTimer = null
+    }
+    if (turn) renderTurn(turn)
+  }
+
+  // A pending render must not outlive the page: the timer is cleared when
+  // the component goes away.
+  $effect(() => {
+    return () => {
+      if (renderTimer !== null) {
+        clearTimeout(renderTimer)
+        renderTimer = null
+      }
+    }
+  })
 
   async function send(): Promise<void> {
     const text = prompt.trim()
@@ -129,12 +203,15 @@
             // a per-token array copy would be O(n²) over a long answer.
             const last = turns[turns.length - 1]
             if (!last || !last.pending) return
-            if (kind === 'content') last.content += chunk
-            else last.reasoning = (last.reasoning || '') + chunk
+            if (kind === 'content') {
+              last.content += chunk
+              scheduleRender(last)
+            } else last.reasoning = (last.reasoning || '') + chunk
           },
         },
       )
       const last = turns[turns.length - 1]
+      flushRender(last)
       if (last) {
         last.pending = false
         last.model = result.model || modelId.trim()
@@ -146,6 +223,7 @@
       }
     } catch (e) {
       const last = turns[turns.length - 1]
+      flushRender(last)
       if (ac.signal.aborted) {
         // Stop is a user action, not a failure: keep what arrived and say so.
         if (last) {
@@ -217,6 +295,29 @@
     </datalist>
 
     {#if turns.length > 0}
+      <!-- One control for one decision: whether a reply is read as the model
+           wrote it or as the markdown it wrote it in. Raw is kept because the
+           markdown view is a rendering of the text, not the text. -->
+      <div
+        class="flex gap-1 rounded-[8px] border border-border-subtle bg-surface-2 p-0.5"
+        role="group"
+        aria-label="Reply view"
+      >
+        {#each REPLY_VIEWS as option (option.value)}
+          <button
+            type="button"
+            aria-pressed={replyView === option.value}
+            onclick={() => (replyView = option.value)}
+            class="rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer {replyView ===
+            option.value
+              ? 'bg-surface text-text-main shadow-sm'
+              : 'text-text-muted hover:text-text-main'}"
+          >
+            {option.label}
+          </button>
+        {/each}
+      </div>
+
       <Button variant="ghost" size="sm" onclick={reset} icon="add" title="Start a new conversation">
         New
       </Button>
@@ -250,7 +351,18 @@
               </span>
             {/if}
           </div>
-          <p class="text-sm whitespace-pre-wrap break-words text-text-main">{turn.content}</p>
+          {#if turn.role === 'user'}
+            <p class="text-sm whitespace-pre-wrap break-words text-text-main">{turn.content}</p>
+          {:else if replyView === 'markdown'}
+            <!-- The rendered form. `turn.html` is the sanitized parse of
+                 `turn.content`, produced by the markdown renderer; it is
+                 never the model's own HTML. -->
+            <div class="markdown-body text-sm break-words text-text-main">
+              {@html turn.html ?? ''}
+            </div>
+          {:else}
+            <p class="text-sm whitespace-pre-wrap break-words text-text-main">{turn.content}</p>
+          {/if}
           {#if turn.reasoning}
             <details class="text-xs text-text-muted">
               <summary class="cursor-pointer select-none">Reasoning</summary>
@@ -264,7 +376,7 @@
           {/if}
         </div>
       {/each}
-    </div>
+      </div>
   {/if}
 
   <label class="block space-y-1.5">

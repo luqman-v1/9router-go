@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/handlerutil"
 	json "encoding/json/v2"
 )
@@ -431,7 +432,7 @@ func writeHermesConfig(home hermesHome, yaml string) error {
 			return fmt.Errorf("writeHermesConfig mkdir: %w", err)
 		}
 	}
-	if err := os.WriteFile(home.ConfigPath, []byte(yaml), 0o644); err != nil {
+	if err := atomicfile.WriteFile(home.ConfigPath, []byte(yaml), 0o644); err != nil {
 		return fmt.Errorf("writeHermesConfig %s: %w", home.ConfigPath, err)
 	}
 	return nil
@@ -453,7 +454,7 @@ func writeHermesEnv(home hermesHome, apiKey string) error {
 		return err
 	}
 	env := upsertEnvVar(current, hermesAPIKeyEnv, apiKey)
-	if err := os.WriteFile(home.EnvPath, []byte(env), 0o600); err != nil {
+	if err := atomicfile.WriteFile(home.EnvPath, []byte(env), 0o600); err != nil {
 		return fmt.Errorf("writeHermesEnv %s: %w", home.EnvPath, err)
 	}
 	return nil

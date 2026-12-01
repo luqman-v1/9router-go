@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strconv"
+	"strings"
 
 	"9router/proxy/internal/log"
 )
@@ -75,15 +76,20 @@ func cleanGeminiSchema(schema map[string]any) {
 		}
 	}
 
-	// cleanEnum coerces enum to a string array, drops empty entries, removes the
-	// key when nothing remains, and sets type="string" when missing. Called both
-	// before and after anyOf/oneOf flattening because a merged branch can re-inject
-	// an enum (with empty strings) that the first pass already cleaned.
+	// cleanEnum coerces enum to a string array, drops null and blank members,
+	// removes the key when nothing remains, and sets type="string" when missing.
+	// Called both before and after anyOf/oneOf flattening because a merged branch
+	// can re-inject an enum (with null/blank members) that the first pass already
+	// cleaned. Null members stringify to "null" and blank members to spaces, both
+	// of which Gemini's Schema validator rejects ("enum[N]: cannot be empty").
 	cleanEnum := func() {
 		if enumRaw, hasEnum := schema["enum"]; hasEnum {
 			if enumArr, ok := enumRaw.([]any); ok {
 				strArr := make([]string, 0, len(enumArr))
 				for _, item := range enumArr {
+					if item == nil {
+						continue // null member: no string form is valid
+					}
 					var s string
 					if itemStr, ok := item.(string); ok {
 						s = itemStr
@@ -94,8 +100,8 @@ func cleanGeminiSchema(schema map[string]any) {
 							s = string(b)
 						}
 					}
-					if s == "" {
-						continue // filter out empty strings from enum
+					if strings.TrimSpace(s) == "" {
+						continue // drop empty and whitespace-only members
 					}
 					strArr = append(strArr, s)
 				}

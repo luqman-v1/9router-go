@@ -1,0 +1,10 @@
+### Added
+
+- Safe deterministic cleanup token saver (`safeCleanupEnabled`, default off): merges blank-line runs and strips trailing line whitespace outside fenced code blocks (``` / ~~~ fences pass byte-identical, so a minified-JSON line or aligned code is never reformatted) and drops a later `system`/`developer` message whose normalized text repeats an earlier one — a framework that re-prepends the global system prompt every turn stops paying for it twice. Ports the two lossless techniques of OmniRoute `lite` mode (`open-sse/services/compression/lite.ts` — `collapseWhitespace`, `dedupSystemPrompt`, per issue #1594; the fence-awareness is the issue's own stricter requirement, not part of the OmniRoute contract). Tool messages, tool-result blocks, `function_call_output` items and array-shaped content are never touched; a no-op returns the original bytes untouched so provider prompt caches keep hitting. Accounted with the same estimator and cumulative log line as RTK/dedup/compact, resolves as `cleanup` in the usage-page mode breakdown, and has a dashboard toggle (`Safe whitespace cleanup`), an e2e toggle test, and integration coverage plus a saver-off control.
+
+### Verification
+
+- `go test -count=1 ./internal/tokensaver/...` — pass: blank-run merge, trailing-whitespace strip, fence byte-identity (including a deeper-indented pseudo-close), tilde fences, dedup key = trimmed first 200 runes, developer role, tool/array/function_call_output skips, Responses `input[]` walk, determinism, no-op byte identity, garbage passthrough.
+- `go test -tags integration -count=1 -run 'SafeCleanup' ./internal/integration/` — pass: saver-on folds and dedups through the real router (log: `safe cleanup folded whitespace and duplicate system prompts orig_est=82 compressed_est=67 saved_est=15`), saver-off control forwards the padding byte for byte.
+- `go test -count=1 -run TestResolveCompressionMode ./internal/handlers/chat/` — pass.
+- New test files fail on the base tree (`undefined: ApplySafeCleanup`), proving the coverage is new.
