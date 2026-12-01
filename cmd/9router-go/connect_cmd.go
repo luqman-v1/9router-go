@@ -47,6 +47,7 @@ func connectRun(cCtx *cli.Context) error {
 		out = os.Stdout
 	}
 	report, err := clientconfig.RunConnect(connectArgv(cCtx), clientconfig.ConnectOptions{
+		Context:       cCtx.Context,
 		Out:           out,
 		DryRun:        cCtx.Bool("dry-run"),
 		AllowInsecure: cCtx.Bool("allow-insecure"),

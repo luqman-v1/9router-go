@@ -1,6 +1,7 @@
 package clientconfig
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -30,6 +31,11 @@ import (
 // ConnectOptions are the inputs a caller supplies. Every field has a safe zero
 // value: no dry-run, no insecure allowance, the real SSRF guard, os.Stdin.
 type ConnectOptions struct {
+	// Context is the cancellation scope for every request the run makes. nil
+	// means context.Background, so a library caller with no scope still gets a
+	// usable default.
+	Context context.Context
+
 	// Home is the directory the client paths resolve against. Empty means
 	// os.UserHomeDir; tests set t.TempDir() so a run never touches the
 	// developer's own ~/.claude (§9 of the schema matrix).
@@ -232,6 +238,11 @@ func RunConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 }
 
 func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	if err := RejectPasswordFlag(argv); err != nil {
 		return ConnectReport{}, err
 	}
@@ -288,7 +299,7 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	client := NewConnectClient(opts.Transport, endpoint, opts.AssertPublic)
 	apiKey := strings.TrimSpace(opts.APIKey)
 	if apiKey == "" {
-		apiKey, report, err = connectLogin(client, server, args, opts, report)
+		apiKey, report, err = connectLogin(ctx, client, server, args, opts, report)
 		if err != nil {
 			return report, err
 		}
@@ -298,7 +309,7 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	// The server's own model choices are best-effort: a server that will not
 	// answer the dashboard route leaves the tables empty, which is the "keep
 	// the client's own default" case.
-	serverModels := connectServerModels(client, server, adapters)
+	serverModels := connectServerModels(ctx, client, server, adapters)
 
 	shared := serverModels["opencode"]
 	for _, a := range adapters {
@@ -319,7 +330,7 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 			APIKey:      apiKey,
 			Model:       strings.TrimSpace(model),
 			Tiers:       args.tiers,
-			ServerTiers: connectClaudeTiers(client, server),
+			ServerTiers: connectClaudeTiers(ctx, client, server),
 		}
 		res, err := a.Apply(o)
 		if err != nil {
@@ -381,7 +392,7 @@ func connectPlan(adapters []Adapter, home, server string) []string {
 
 // connectLogin runs the dashboard login and returns the API key to use. The
 // saved password is written only when --save was given.
-func connectLogin(client *http.Client, server string, args connectArgs, opts ConnectOptions, report ConnectReport) (string, ConnectReport, error) {
+func connectLogin(ctx context.Context, client *http.Client, server string, args connectArgs, opts ConnectOptions, report ConnectReport) (string, ConnectReport, error) {
 	password := opts.Password
 	saved := ""
 	if password == "" {
@@ -403,7 +414,7 @@ func connectLogin(client *http.Client, server string, args connectArgs, opts Con
 		password = pw
 	}
 
-	cookie, err := connectDoLogin(client, server, password)
+	cookie, err := connectDoLogin(ctx, client, server, password)
 	if err != nil {
 		if saved != "" {
 			return "", report, fmt.Errorf("%w (saved password may be stale; delete %s or pass %s)",
@@ -423,7 +434,7 @@ func connectLogin(client *http.Client, server string, args connectArgs, opts Con
 	if name == "" {
 		name = connectDefaultKeyName(opts.Env)
 	}
-	key, err := connectGetOrCreateKey(client, server, cookie, name)
+	key, err := connectGetOrCreateKey(ctx, client, server, cookie, name)
 	if err != nil {
 		return "", report, err
 	}
@@ -433,14 +444,14 @@ func connectLogin(client *http.Client, server string, args connectArgs, opts Con
 // connectDoLogin posts the password and returns the session cookie. The body is
 // JSON, so the redirect policy's body check is what keeps the password from
 // following a cross-origin hop.
-func connectDoLogin(client *http.Client, server, password string) (string, error) {
+func connectDoLogin(ctx context.Context, client *http.Client, server, password string) (string, error) {
 	body, err := json.Marshal(struct {
 		Password string `json:"password"`
 	}{Password: password})
 	if err != nil {
 		return "", fmt.Errorf("%w: encode login: %w", ErrInvalidURL, err)
 	}
-	req, err := http.NewRequest(http.MethodPost, server+"/api/auth/login", strings.NewReader(string(body)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server+"/api/auth/login", strings.NewReader(string(body)))
 	if err != nil {
 		return "", fmt.Errorf("%w: build login: %w", ErrInvalidURL, err)
 	}
@@ -465,8 +476,8 @@ func connectDoLogin(client *http.Client, server, password string) (string, error
 // connectGetOrCreateKey reuses the named key when the server lists it,
 // otherwise creates it. Only the name travels; the key never leaves the
 // response body.
-func connectGetOrCreateKey(client *http.Client, server, cookie, name string) (string, error) {
-	status, body, err := connectRequest(client, http.MethodGet, server+"/api/keys", cookie, nil)
+func connectGetOrCreateKey(ctx context.Context, client *http.Client, server, cookie, name string) (string, error) {
+	status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/keys", cookie, nil)
 	if err != nil {
 		return "", err
 	}
@@ -494,7 +505,7 @@ func connectGetOrCreateKey(client *http.Client, server, cookie, name string) (st
 	if err != nil {
 		return "", fmt.Errorf("%w: encode key create: %w", ErrInvalidURL, err)
 	}
-	status, body, err = connectRequest(client, http.MethodPost, server+"/api/keys", cookie, payload)
+	status, body, err = connectRequest(ctx, client, http.MethodPost, server+"/api/keys", cookie, payload)
 	if err != nil {
 		return "", err
 	}
@@ -513,7 +524,7 @@ func connectGetOrCreateKey(client *http.Client, server, cookie, name string) (st
 // connectServerModels reads the model choices the operator already made on the
 // server. Only model ids are taken — never the server's baseUrl or apiKey,
 // which belong to that host.
-func connectServerModels(client *http.Client, server string, adapters []Adapter) map[string]string {
+func connectServerModels(ctx context.Context, client *http.Client, server string, adapters []Adapter) map[string]string {
 	out := map[string]string{}
 	const cookie = "" // dashboard routes need the session cookie, which only the login path has
 	for _, a := range adapters {
@@ -521,7 +532,7 @@ func connectServerModels(client *http.Client, server string, adapters []Adapter)
 		if id != "claude" && id != "opencode" {
 			continue
 		}
-		status, body, err := connectRequest(client, http.MethodGet, server+"/api/cli-tools/"+id+"-settings", cookie, nil)
+		status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/cli-tools/"+id+"-settings", cookie, nil)
 		if err != nil || status != http.StatusOK {
 			continue
 		}
@@ -541,9 +552,9 @@ func connectServerModels(client *http.Client, server string, adapters []Adapter)
 }
 
 // connectClaudeTiers reads the four Claude tier models the server has set.
-func connectClaudeTiers(client *http.Client, server string) map[string]string {
+func connectClaudeTiers(ctx context.Context, client *http.Client, server string) map[string]string {
 	out := map[string]string{}
-	status, body, err := connectRequest(client, http.MethodGet, server+"/api/cli-tools/claude-settings", "", nil)
+	status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/cli-tools/claude-settings", "", nil)
 	if err != nil || status != http.StatusOK {
 		return out
 	}
@@ -563,35 +574,13 @@ func connectClaudeTiers(client *http.Client, server string) map[string]string {
 	return out
 }
 
-// connectAvailableModels lists the server's model ids, or nil when the server
-// would not answer. A nil set means "unknown", never "nothing exists".
-func connectAvailableModels(client *http.Client, server string) map[string]bool {
-	status, body, err := connectRequest(client, http.MethodGet, server+"/v1/models", "", nil)
-	if err != nil || status != http.StatusOK {
-		return nil
-	}
-	var resp struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil
-	}
-	out := make(map[string]bool, len(resp.Data))
-	for _, m := range resp.Data {
-		out[m.ID] = true
-	}
-	return out
-}
-
 // connectRequest is the one send path: build, send through DoConnect, drain.
-func connectRequest(client *http.Client, method, rawURL, cookie string, body []byte) (int, []byte, error) {
+func connectRequest(ctx context.Context, client *http.Client, method, rawURL, cookie string, body []byte) (int, []byte, error) {
 	var rdr io.Reader
 	if body != nil {
 		rdr = strings.NewReader(string(body))
 	}
-	req, err := http.NewRequest(method, rawURL, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, rdr)
 	if err != nil {
 		return 0, nil, fmt.Errorf("%w: build request: %w", ErrInvalidURL, err)
 	}
