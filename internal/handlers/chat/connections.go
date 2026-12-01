@@ -522,7 +522,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			// picks, so a Codex account parked until its quota reset must not
 			// consume the rotation slot before this loop skips it again.
 			connections = filterCodexQuotaExhausted(provider, connections)
-			if len(connections) > 1 && hasStrat {
+			// Plan order replaces the strategy sweep for Codex when the
+			// operator opted in: round-robin/random/least-busy reorder across
+			// tiers and would undo the ranking. Pins and eligible session
+			// affinity already ran above, so they still win.
+			ranked, planOrdered := h.rankCodexCandidatesByPlan(provider, connections, settings)
+			connections = ranked
+			if !planOrdered && len(connections) > 1 && hasStrat {
 				effectiveStrat := strat
 				if sessionID != "" && affinityEligible {
 					effectiveStrat.StickyLimit = 1
