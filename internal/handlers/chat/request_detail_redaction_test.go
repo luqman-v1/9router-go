@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -209,8 +210,11 @@ func TestRedactStoredSecretsKeepsCleanTypedPayload(t *testing.T) {
 		t.Fatalf("payload replaced: got %d keys, want %d", len(got), len(payload))
 	}
 	for key, want := range payload {
-		if string(mustJSON(want)) != string(mustJSON(got[key])) {
-			t.Fatalf("key %q changed on the clean fast path", key)
+		// Compare values, not marshaled bytes: this harness's json marshal
+		// orders map keys nondeterministically, so two marshals of the same
+		// clean map can differ in key order while holding identical content.
+		if !reflect.DeepEqual(got[key], want) {
+			t.Fatalf("key %q changed on the clean fast path: %#v != %#v", key, got[key], want)
 		}
 	}
 	if _, ok := got["request"].(map[string]any)["messages"].([]map[string]string); !ok {
