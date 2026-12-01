@@ -28,11 +28,6 @@ import (
 
 const piProviderName = "9router"
 
-// piPlaceholderKey is the fake key old clients sent when they could not read
-// the stored one back. It was never a real credential and must never be
-// written into a config.
-const piPlaceholderKey = "sk_9router"
-
 // PiHandler serves the pi settings API. repo backs the API-key fallback for a
 // caller that sends none.
 type PiHandler struct {
@@ -474,39 +469,13 @@ func piIntOr(v any, fallback int) int {
 	return fallback
 }
 
-// resolveAPIKey ports resolveCliApiKey (resolveApiKey.js): the caller's key,
-// then the previously stored one, then the first active dashboard key, then ""
-// — a deployment without requireApiKey works with no key at all, and the
-// placeholder is never written.
+// resolveAPIKey is PiHandler's entry to the shared resolveCLIKey: the caller's
+// key, then the previously stored one, then the first active dashboard key,
+// then "".
 func (h *PiHandler) resolveAPIKey(caller, stored any) string {
-	if key := strings.TrimSpace(strAny(caller)); key != "" && key != piPlaceholderKey {
-		return key
-	}
-	if key := strings.TrimSpace(strAny(stored)); key != "" && key != piPlaceholderKey {
-		return key
-	}
-	if h.repo == nil {
-		return ""
-	}
-	keys, err := h.repo.GetApiKeys()
-	if err != nil {
-		return ""
-	}
-	for _, k := range keys {
-		if k.IsActive == 1 {
-			if key := strings.TrimSpace(k.Key); key != "" {
-				return key
-			}
-		}
-	}
-	return ""
+	return resolveCLIKey(h.repo, caller, stored)
 }
 
-// strAny reads the string a config value decodes to, "" otherwise.
-func strAny(v any) string {
-	s, _ := v.(string)
-	return s
-}
 
 // writePiConfig marshals with the two-space indent pi's own tooling writes and
 // hands the file back atomically, keeping whatever mode the file already had.
