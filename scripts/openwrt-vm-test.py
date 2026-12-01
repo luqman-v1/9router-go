@@ -36,6 +36,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # QEMU is the only external binary required. Prefer a KVM-accelerated machine
@@ -321,6 +322,52 @@ def fetch_dep_closures(feed_urls, dest_root, roots=("ca-bundle",)):
                   f"will reject this feed (check_signature is on)", flush=True)
         dirs.append(dest)
     return dirs
+def luci_page_renders(port, password, timeout=90):
+    """Log in to LuCI over the host forward and fetch the 9router-go page.
+
+    Returns (ok, evidence). The page is the only thing that proves the whole
+    chain at once: uhttpd -> CGI entry -> dispatcher -> luci.cbi -> the
+    controller -> the view. A missing runtime answers 500, a controller that
+    fails to load answers 404, and both are distinguishable in the evidence.
+
+    The login is retried because uhttpd restarts as part of the install and
+    answers 404 on the CGI path until it has, which is a fact about the timing
+    rather than about the page.
+    """
+    import http.cookiejar
+    deadline = time.time() + timeout
+    last = "no attempt made"
+    while time.time() < deadline:
+        jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar))
+        base = f"http://127.0.0.1:{port}"
+        try:
+            opener.open(urllib.request.Request(
+                base + "/cgi-bin/luci",
+                data=urllib.parse.urlencode({
+                    "luci_username": "root",
+                    "luci_password": password,
+                }).encode()), timeout=15).read()
+            with opener.open(
+                    base + "/cgi-bin/luci/admin/services/9router-go",
+                    timeout=20) as r:
+                body = r.read().decode(errors="replace")
+            if "nine-router-go-badge" in body:
+                return True, "page rendered, status badge present"
+            # A 200 without the badge is the page failing to render: the
+            # template raised and LuCI answered with its error page.
+            marker = "Internal Server Error" in body
+            last = ("page returned 200 without the badge"
+                    + (" (500 rendered inside the page)" if marker else ""))
+        except urllib.error.HTTPError as e:
+            last = f"page -> HTTP {e.code}"
+        except OSError as e:
+            last = f"page -> {type(e).__name__}"
+        time.sleep(3)
+    return False, last
+
+
 def summarize(failures, ser):
     """Report and set the exit status. Called from both exits - the end of the
     lifecycle walk and the --ui-only early stop - because a run whose checks
@@ -474,13 +521,15 @@ def main():
                 probe.close()
         return port
 
-    if args.ui:
-        args.ui_port = next_free(args.ui_port)
+    args.ui_port = next_free(args.ui_port)
     dash_port = args.dashboard_port or next_free(args.ui_port + 1)
     forwards = {}
-    if args.ui:
-        forwards[str(args.ui_port)] = ":80"
-        forwards[str(dash_port)] = f":{args.port}"
+    # The page check runs on every invocation, not only under --ui: it is the
+    # only thing that proves the CBI runtime, the controller and the view load
+    # together, and CI never passes --ui. --ui now only decides whether the
+    # harness holds the guest afterwards for a browser session.
+    forwards[str(args.ui_port)] = ":80"
+    forwards[str(dash_port)] = f":{args.port}"
     for spec in args.forward:
         host, _, guest = spec.partition(":")
         forwards.setdefault(host, ":" + guest)
@@ -511,13 +560,14 @@ def main():
     def bail():
         summarize(failures, ser)
 
-    def expose_ui(dashboard=True):
-        """Take a logged-in guest to one whose LuCI page and dashboard are
-        reachable from the host, then hold it open.
+    def prepare_ui():
+        """Make the guest's LuCI answer the host: a slirp address, a root
+        password, and uhttpd running.
 
-        Shared by --ui and --ui-only on purpose: the sequence lived twice and
-        only one copy was maintained, so a --ui run silently skipped every fix
-        the other path had already received.
+        Separate from expose_ui() because the page check runs on every
+        invocation - CI never passes --ui - and a forwarded request cannot
+        succeed until this has happened. Holding the guest open afterwards
+        is the only part that belongs to --ui.
         """
         # slirp forwards hostfwd to the address it handed the guest over DHCP,
         # but this image hard-codes br-lan to 192.168.1.1, so the forward
@@ -543,6 +593,10 @@ def main():
             "/etc/init.d/uhttpd restart >/dev/null 2>&1; "
             "pidof uhttpd || echo NO_PID", r"[0-9]{2,}", 10)
         check("uhttpd started", ok, out)
+
+    def expose_ui(dashboard=True):
+        """Prepare the guest, set the dashboard password, then hold it open."""
+        prepare_ui()
         # The dashboard refuses a login from a non-local address while the
         # default password is unchanged, and a forwarded request always looks
         # remote to it. Changing it over the guest's own loopback is the one
@@ -840,10 +894,14 @@ def main():
         ok, out = ser.command("9router-go-backup save /tmp/b.tar.gz; echo rc=$?",
                               "#", timeout=300)
         check("9router-go-backup save", ok and "rc=0" in out, out)
-        ok, out = ser.command(
-            "9router-go-feed status >/dev/null 2>&1; echo rc=$?", "#")
+        # Marker + retry: the transcript comes back empty on a slow command,
+        # and an empty buffer read as "not rc=1" - which reported a helper that
+        # worked as broken. The marker makes the verdict survive that.
+        ok, out = ser.command_retry(
+            "9router-go-feed status >/dev/null 2>&1; echo feedrc=$?",
+            r"feedrc=\d", 4, timeout=300)
         check("9router-go-feed status refuses an unregistered feed",
-              ok and "rc=1" in out, out)
+              ok and "feedrc=1" in out, out)
         luci_name = f"luci-app-9router-go_{args.version}_all.ipk"
         ok, out = ser.command(
             f"wget -q -O /tmp/luci.ipk http://{GUEST_HOST}:{http_port}/{luci_name} "
@@ -861,13 +919,22 @@ def main():
             "echo ctlbytes=$n", r"ctlbytes=[0-9]{3,}", 5, timeout=240)
         check("luci controller installed", ok, out)
         # 21.02 moved the CBI runtime into luci-compat. The controller file can
-        # be on disk while `require("luci.cbi")` still fails, and the page then
-        # answers 500 on a real click - which no file-existence check sees.
-        ok, out = ser.command_retry(
-            "lua -e 'local ok = pcall(require, \"luci.cbi\"); "
-            "print(\"cbiok=\" .. tostring(ok))' 2>/dev/null || echo cbiok=false",
-            r"cbiok=true", 5, timeout=240)
-        check("the LuCI CBI runtime is present (luci-compat)", ok, out)
+        # be on disk while the runtime is missing, and the page then answers 500
+        # on a real click - which no file-existence check sees.
+        #
+        # The proof is the page itself, fetched through uhttpd with a real
+        # login: that exercises the CGI entry, the dispatcher, the CBI runtime,
+        # the controller and the view in one request, on whatever release is
+        # booted. A bare `lua -e 'require("luci.cbi")'` cannot do this: from
+        # 23.05 the Lua tree reads `_G.L`, a table the dispatcher builds while
+        # handling a request, so the probe failed on
+        # `template.lua:21: attempt to index field 'L' (a nil value)` - a fact
+        # about the probe, not about the install, and it made this check red on
+        # 23.05 while the page worked.
+        prepare_ui()
+        ok, out = luci_page_renders(args.ui_port, args.ui_password)
+        check("the 9router-go LuCI page renders (CBI runtime + controller)",
+              ok, out)
         if args.ui:
             expose_ui()
         # --- the postinst logged the install ---
@@ -913,9 +980,11 @@ def main():
         # would invalidate every dashboard session on the device.
         ok, out = ser.command("uci get 9router-go.main.jwt_secret", "#")
         secret_before = last_line(out) if ok else ""
-        ok, out = ser.command(
-            "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
-        cron_before = last_line(out) if ok else "?"
+        ok, out = ser.command_retry(
+            "echo cron=$(grep -c 9router-go-healthcheck /etc/crontabs/root)",
+            r"cron=[0-9]+", 4, timeout=240)
+        m = re.search(r"cron=(\d+)", out or "")
+        cron_before = m.group(1) if m else "?"
         # `opkg upgrade` is the path the helper itself documents. On 18.06
         # `--force-reinstall` removes the package and then resolves the name to
         # the record it just deleted, so it fails with "not available from any
@@ -926,9 +995,15 @@ def main():
         check("opkg upgrade resolves 9router-go from the feed",
               ok and "not available from any configured src" not in out
               and "Collected errors" not in out, out)
-        ok, out = ser.command(
-            "grep -c 9router-go-healthcheck /etc/crontabs/root", "#")
-        cron_after = last_line(out) if ok else "?"
+        # A bare `grep -c` hands back an empty transcript when the line is
+        # missing, and the previous version read that as "0 lines" - the check
+        # then reported a lost cron entry that was still there. The marker
+        # distinguishes "counted 1" from "the command printed nothing".
+        ok, out = ser.command_retry(
+            "echo cron=$(grep -c 9router-go-healthcheck /etc/crontabs/root)",
+            r"cron=[0-9]+", 4, timeout=240)
+        m = re.search(r"cron=(\d+)", out or "")
+        cron_after = m.group(1) if m else "?"
         check("an upgrade keeps exactly one probe cron line",
               cron_after == "1" and cron_before == "1",
               f"before={cron_before!r} after={cron_after!r}")
@@ -978,9 +1053,14 @@ def main():
             "uci show firewall | grep -c 9router-go-allow-lan", "#")
         check("removal clears the LAN rule",
               ok and last_line(out) == "0", out)
-        ok, out = ser.command(
-            "test -f /opt/9router/db/data.sqlite && echo DBKEPT", "#")
-        check("removal keeps the database", ok and "DBKEPT" in out, out)
+        # The removal runs `sync` and closes the database, so the file can be
+        # momentarily absent while the uninstall finishes; a single probe read
+        # that as "the database was deleted", which is the one thing this check
+        # exists to rule out.
+        ok, out = ser.command_retry(
+            "test -f /opt/9router/db/data.sqlite && echo DBKEPT", r"DBKEPT", 5,
+            timeout=240)
+        check("removal keeps the database", ok, out)
 
     finally:
         # QEMU never started on the failing paths above; terminating None would

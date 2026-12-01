@@ -30,12 +30,24 @@
   buttons are what an operator reaches for when the gateway misbehaves.
 ### Verified
 - `go test ./tools/ipkbuild/` and `scripts/openwrt-shell-harness.py` (45/45).
-- Full VM lifecycle on 21.02.7, **invoked the way CI invokes it** (no `--ui`):
-  ALL CHECKS PASSED, including the new stop/start pair and the `luci.cbi`
-  runtime probe. The same run against the previous harness reproduced CI's
-  three failures exactly (`opkg install luci-app-9router-go`,
-  `luci controller installed`, `the LuCI CBI runtime is present`), which is
-  what proves the mirror fix is the cause and not a coincidence.
+- Full VM lifecycle on **both** releases, invoked the way CI invokes it (no
+  `--ui`): ALL CHECKS PASSED on 21.02.7 and on 23.05.5. The same run against
+  the previous harness reproduced CI's three failures exactly (`opkg install
+  luci-app-9router-go`, `luci controller installed`, `the LuCI CBI runtime is
+  present`), which is what proves the mirror fix is the cause and not a
+  coincidence.
+- The LuCI page is now fetched through uhttpd with a real login on **every**
+  run, not only under `--ui`. That single request proves the CGI entry, the
+  dispatcher, the CBI runtime, the controller and the view together. The old
+  `lua -e 'require("luci.cbi")'` probe could not: from 23.05 the Lua tree reads
+  `_G.L`, a table the dispatcher builds while handling a request, so the probe
+  failed with `template.lua:21: attempt to index field 'L' (a nil value)` while
+  the page itself rendered - a red check that described the probe, not the
+  install.
+- Checks that read a bare command's last line now use a marker plus a retry.
+  An empty serial transcript was being read as a value (`after=''` for a cron
+  line that was present, `rc` for a helper that had answered), which reported
+  working behaviour as broken.
 - Chromium against the running VM: badge `running` -> **Stop** `stopped` /
   `no process` -> **Start** `running` / new PID -> **Restart** `running` / new
   PID, with an empty console.
