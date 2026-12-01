@@ -179,6 +179,10 @@ class ReachabilitySection(
         hintText.setText(R.string.tunnel_hint_quick)
         modeGroup.check(R.id.tunnel_mode_quick)
         tailscaleLoginGroup.check(R.id.tunnel_ts_login_link)
+        // The one auto-start this section is allowed: a visit, not a resume.
+        // onResume refreshes with autoStart = false so an operator who stopped
+        // the tunnel and came back does not find it published again.
+        refresh()
     }
     // ---------------------------------------------------------------- state
     /**

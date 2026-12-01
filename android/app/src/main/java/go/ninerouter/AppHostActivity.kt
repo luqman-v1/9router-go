@@ -22,11 +22,14 @@ import com.google.android.material.navigation.NavigationView
  * Svelte bundle in a WebView. A bar with five items would be a menu wearing a
  * bottom bar's clothes, and on a phone the labels shrink to unreadable.
  *
- * Both tabs swap content into one container, and the fragment for the tab the
- * operator left is kept: switching to the dashboard and back keeps its history
- * and scroll position rather than reloading the gateway on every switch. That
- * is the whole reason this is one host and not two activities - an activity per
- * tab is a tab that loses its state every time it is not the one showing.
+ * Both tabs swap content into one container with `replace()`, so the fragment
+ * for the tab the operator left is destroyed: the dashboard WebView is
+ * re-created and reloads the gateway on every return to that tab. That is
+ * accepted rather than worked around - a hidden WebView kept alive across a tab
+ * switch holds a renderer and a socket for a screen nobody is looking at, and
+ * the reload is what re-reads state the gateway may have changed meanwhile.
+ * The reason this is one host and not two activities is the shared app bar and
+ * drawer, not state retention.
  *
  * The drawer is scoped by tab rather than absent from the dashboard. On the
  * dashboard tab there is no hamburger to open it, so the operator can never

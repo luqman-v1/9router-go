@@ -14,7 +14,9 @@
     returns to it.
   - **Home** carries the gateway's status, its addresses, the reachability
     section and the tunnels, so the things an operator acts on are on the screen
-    the launcher opens.
+    the launcher opens. The quick tunnel is offered once per visit and never on
+    a resume: an operator who stopped it and came back to Home does not find it
+    published again to a public `*.trycloudflare.com` URL.
   - **Settings** carries what the gateway reads on start — bind host and port,
     data directories, the dashboard password, the update channel — plus the
     token savers, which are 28 rows of prompt compression and were the reason

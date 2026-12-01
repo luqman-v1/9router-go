@@ -184,9 +184,13 @@ class HomeFragment : Fragment() {
         addSystemRow(telemetryList, getString(R.string.telemetry_go_runtime), BuildConfig.GATEWAY_VERSION)
         addSystemRow(telemetryList, getString(R.string.telemetry_sqlite), "modernc.org/sqlite")
         addSystemRow(telemetryList, getString(R.string.telemetry_abi), telemetry.abi())
+        // viewLifecycleOwner, not lifecycleScope: the section is rebuilt with
+        // the view, and its coroutines write to views that the fragment scope
+        // would outlive. AboutFragment and SettingsFragment already follow the
+        // same rule.
         reachability = ReachabilitySection(
             requireActivity(),
-            lifecycleScope,
+            viewLifecycleOwner.lifecycleScope,
             view.findViewById(R.id.reachability),
         )
         reachability.attach()
@@ -412,7 +416,13 @@ class HomeFragment : Fragment() {
         // Re-read on every resume: the connector can be started or stopped from
         // the dashboard, and an address that was published while this screen
         // was in the background is the one thing here that must not be stale.
-        reachability.refresh()
+        //
+        // autoStart is off here. The section's contract is that the quick
+        // tunnel is offered once per visit, not re-created over an operator's
+        // own choice — and a resume is not a visit: an operator who stopped the
+        // tunnel, switched tabs and came back would have it published again to
+        // a public *.trycloudflare.com URL. attach() keeps the one-time offer.
+        reachability.refresh(autoStart = false)
     }
     override fun onPause() {
         super.onPause()
@@ -451,14 +461,13 @@ class HomeFragment : Fragment() {
         applyStatus(GatewayService.isRunning.get())
     }
     /**
-     * Writes the address the operator typed, and restarts the gateway when it
-     * is already running.
+     * Writes the address the operator typed.
      *
-     * The restart is the point of the button: a host or port change only takes
-     * effect on the next boot, so saving one while the gateway runs would leave
-     * the dashboard answering on the old address with no sign that anything had
-     * been written. Restarting is what the operator asked for by pressing
-     * "Save address" after editing it.
+     * It does not restart the gateway: a host or port change only takes effect
+     * on the next boot, and the operator applies it with the restart button
+     * next to this one. Saying otherwise in the toast would report an action
+     * that did not happen — Settings' bind card does restart, so the claim was
+     * true one screen over and false here.
      */
     private fun save() {
         val problem = validate()
@@ -472,7 +481,7 @@ class HomeFragment : Fragment() {
         config.port = portInput.text.toString().trim()
         Toast.makeText(
             requireContext(),
-            "Address saved." + if (wasRunning) " The gateway is restarting." else "",
+            "Address saved." + if (wasRunning) " Restart the gateway to use it." else "",
             Toast.LENGTH_SHORT,
         ).show()
         refreshValidation()

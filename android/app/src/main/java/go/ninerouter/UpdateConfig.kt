@@ -33,21 +33,6 @@ class UpdateConfig(context: Context) {
         get() = prefs.getString(KEY_CHANNEL, CHANNEL_STABLE) ?: CHANNEL_STABLE
         set(value) = prefs.edit().putString(KEY_CHANNEL, value).apply()
 
-    /**
-     * Whether the app should look for updates on its own.
-     *
-     * Off by default. An automatic download on a metered connection is the
-     * kind of thing an operator has to opt into, and the check itself costs
-     * nothing to run on demand.
-     */
-    var autoCheck: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_CHECK, false)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_CHECK, value).apply()
-
-    /** The last version the operator dismissed, so it is not offered again. */
-    var dismissedVersion: String
-        get() = prefs.getString(KEY_DISMISSED, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_DISMISSED, value).apply()
 
     /**
      * True when [candidate] is a build this channel should offer.
@@ -64,8 +49,6 @@ class UpdateConfig(context: Context) {
         const val CHANNEL_EXPERIMENTAL = "experimental"
 
         private const val KEY_CHANNEL = "channel"
-        private const val KEY_AUTO_CHECK = "auto_check"
-        private const val KEY_DISMISSED = "dismissed_version"
 
         /**
          * The channel rule, as a pure function.

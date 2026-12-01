@@ -103,7 +103,10 @@ class AppHostLayoutTest {
     fun `the dashboard is not a drawer row`() {
         val (_, navView) = hostViews()
         val titles = drawerTitles(navView)
-        assert(getString(R.string.nav_dashboard) !in titles) {
+        // Asserted by label, not by string resource: `nav_dashboard` was removed
+        // with the other unused strings, so there is no resource left to compare
+        // against — but the rule it protected still holds.
+        assert(titles.none { it.equals("Dashboard", ignoreCase = true) }) {
             "the dashboard is a bottom tab, not a drawer row"
         }
         assert(navView.menu.size() == 4) {

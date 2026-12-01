@@ -5,11 +5,8 @@
          has to name what the app is and offer the gateway without opening the
          dashboard, because the dashboard is the thing that needs a running
          gateway behind it. -->
-    <string name="launcher_subtitle">AI gateway on this device</string>
     <string name="launcher_status_running">Gateway running</string>
     <string name="launcher_status_stopped">Gateway stopped</string>
-    <string name="launcher_open_dashboard">Open dashboard</string>
-    <string name="launcher_settings">Gateway settings</string>
     <!-- The address card. One row per address the gateway answers on, because
          "where do I open the dashboard" has a different answer from this device
          than it does from another one on the network, and a third once a
@@ -72,7 +69,7 @@
          above, and what it does with it is sign in to the dashboard so the
          password is not typed on every open. -->
     <string name="field_auto_login">Sign in to the dashboard automatically</string>
-    <string name="auto_login_hint">Stores the password on this device so the dashboard opens already signed in. The session cookie is unreadable by the app, so this is the only way it can sign in for you. It is stored in the app\'s own settings and is included in the device backup. Turn it off to type the password on every open instead.</string>
+    <string name="auto_login_hint">Stores the password on this device so the dashboard opens already signed in. The session cookie is unreadable by the app, so this is the only way it can sign in for you. It is stored in the app\'s own settings and is not included in the device backup. Turn it off to type the password on every open instead.</string>
     <string name="password_reset_confirm">This clears the stored password and returns the dashboard to the default. You will have to sign in with the default, and the gateway will ask you to change it before remote access. Continue?</string>
     <string name="password_reset_needs_gateway">Reset needs a running gateway: start it, then try again.</string>
     <!-- About -->
@@ -167,7 +164,6 @@
     -->
     <string name="tunnel_section_cloudflare">Cloudflare</string>
     <string name="tunnel_section_tailscale">Tailscale</string>
-    <string name="tunnel_cf_mode_title">How to be reachable</string>
     <string name="tunnel_ts_login_title">How to log in</string>
     <string name="tunnel_connector_running">running</string>
     <string name="tunnel_connector_off">off</string>
@@ -234,8 +230,6 @@
     <string name="tunnel_token_required">A named tunnel needs its connector token. Paste it above.</string>
     <string name="tunnel_cfapi_required">Auto-provisioning needs a Cloudflare API token. Paste it above.</string>
     <!-- Updates -->
-    <string name="settings_title">Settings</string>
-    <string name="log_title">Logs</string>
     <string name="log_tab_gateway">Gateway</string>
     <string name="log_tab_app">App</string>
     <string name="log_empty">No log yet. Start the gateway and it will write here.</string>
@@ -308,7 +302,6 @@
     <!-- Side navigation. The drawer is the app's shared navigation, so its
          labels name destinations rather than actions: "Logs" is a place,
          "Refresh" is something done inside it. -->
-    <string name="nav_dashboard">Dashboard</string>
     <string name="nav_home">Home</string>
     <string name="nav_settings">Settings</string>
     <string name="nav_logs">Logs</string>
@@ -340,8 +333,6 @@
     <string name="telemetry_go_runtime">Go Runtime</string>
     <string name="telemetry_sqlite">SQLite Engine</string>
     <string name="telemetry_abi">Architecture</string>
-    <string name="telemetry_wal">WAL mode (clean)</string>
-    <string name="telemetry_npu">NPU Acceleration</string>
     <!-- RTK Optimization card, read from /api/analytics/compression. -->
     <string name="rtk_heading">RTK Optimization</string>
     <string name="rtk_tokens_saved">Tokens Saved</string>
@@ -352,13 +343,9 @@
     <string name="rtk_off">Optimization off</string>
     <string name="rtk_unavailable">No compression data yet</string>
     <!-- Edge Publishing card, read from /api/tunnel/status. -->
-    <string name="publishing_heading">Edge Publishing</string>
-    <string name="publishing_active">Active (%1$s)</string>
-    <string name="publishing_off">No tunnel published</string>
     <string name="nav_about">About</string>
     <!-- app %1$s, gateway binary %2$s. The gateway half carries the `-exp`
          channel marker, which is why both are shown rather than one. -->
-    <string name="nav_brand_version">App %1$s · Gateway %2$s</string>
     <!-- Appearance. The switcher changes this app only; the dashboard's own
          theme is a separate setting on the profile page, and this app cannot
          reach it because the dashboard session cookie is httpOnly. -->

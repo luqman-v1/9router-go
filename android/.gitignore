@@ -1,0 +1,19 @@
+# Gradle and the Android build tree. None of this is source: it is regenerated
+# by `./gradlew`, and committing it is how a 100 MB APK and a 72 MB gateway
+# binary end up in a pull request.
+.gradle/
+build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# The gateway and cloudflared binaries the APK bundles. They are build output
+# from `make cross-android-arm64` and the cloudflared release, not source, and
+# together they are ~100 MB. The APK build fails loudly when they are missing,
+# which is the right failure: they have to be produced, not checked in.
+app/src/main/jniLibs/
+
+# IDE state.
+.idea/
+*.iml

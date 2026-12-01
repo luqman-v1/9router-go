@@ -73,7 +73,6 @@ android/
       GatewayService.kt               foreground service, owns the child process
       GatewayStop.kt                  stop via endpoint + derived CLI token
       GatewayNotification.kt          persistent notification + stop action
-      TunnelDaemon.kt                 runs cloudflared / tailscaled as children
       InAppUpdater.kt                 APK update from GitHub Releases
       ApiClient.kt                    OkHttp + CLI token, dashboard REST calls
       DashboardAuthClient.kt          sign-in, stored password
@@ -88,8 +87,8 @@ android/
       CliToken.kt                     derives the gateway CLI token
       AppLog.kt                       file-backed app log
     src/main/res/                      layout, strings, theme, vector icon
-    src/main/jniLibs/arm64-v8a/        lib9router.so, libcloudflared.so (built, gitignored)
-    src/test/java/go/ninerouter/       16 Robolectric + JVM test suites
+    src/main/jniLibs/arm64-v8a/        lib9router.so, libcloudflared.so (build output, gitignored)
+    src/test/java/go/ninerouter/       21 Robolectric + JVM test suites
 ```
 
 ## One host, two tabs
@@ -161,9 +160,9 @@ processes, exactly like the gateway — `nativeLibraryDir` is the only writable
 path an app may `exec()` from.
 
 - **Cloudflare** (`libcloudflared.so`): a quick tunnel, which needs no account
-  and no token. It prints a `*.trycloudflare.com` URL on start, which
-  [TunnelDaemon] scrapes from the log with a bounded wait, because cloudflared
-  has no structured way to report it. Built from source in
+  and no token. It prints a `*.trycloudflare.com` URL on start, which the
+  gateway's `internal/tunnel` package scrapes from the child's output with a
+  bounded wait, because cloudflared has no structured way to report it. Built from source in
   `scripts/build-android.sh` — its module carries `replace` directives, so
   `go install` refuses to work with it.
 - **Tailscale** (`libtailscaled.so`, opt-in via `TAILSCALE=1`): runs

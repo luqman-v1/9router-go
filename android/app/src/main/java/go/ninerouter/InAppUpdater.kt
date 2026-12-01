@@ -56,9 +56,20 @@ class InAppUpdater(private val context: Context) {
         // Every release this channel accepts, newest first. Filtered for an
         // installable APK only after the ordering, so that a channel whose
         // releases all lack an APK can still report what the newest one was.
+        //
+        // Ordered numerically, not lexicographically: `v1.9.x` sorts above
+        // `v1.10.x` as a string, so a string compare reports the older release
+        // as the newest once any component reaches two digits. isNewer already
+        // splits on dots and compares integers; this reuses that ordering.
         val onChannel = releases
             .filter { config.accepts(it.tagName) }
-            .sortedWith(compareByDescending { it.tagName })
+            .sortedWith { a, b ->
+                when {
+                    isNewer(a.tagName, b.tagName) -> -1
+                    isNewer(b.tagName, a.tagName) -> 1
+                    else -> 0
+                }
+            }
         val latest = onChannel.firstOrNull { it.androidAsset != null }
             ?: return@withContext UpdateCheck.NoApkOnThisChannel(
                 channel = config.channel,

@@ -324,11 +324,6 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun save() {
-        updateConfig.channel = channelInput.text.toString().trim()
-        Toast.makeText(requireContext(), R.string.settings_saved, Toast.LENGTH_SHORT).show()
-        refreshStatus()
-    }
     /**
      * Reveals the save bar only while there is something unsaved.
      *
@@ -1148,7 +1143,11 @@ class SettingsFragment : Fragment() {
         passwordStatus.text = getString(R.string.password_resetting)
         viewLifecycleOwner.lifecycleScope.launch {
             val url = GatewayConfig(requireContext()).dashboardUrl() + "api/auth/reset-password"
-            val body = "{}".toRequestBody("application/json".toMediaType())
+            // The route requires an explicit confirmation body: a bare POST is
+            // what a cross-site form or a link prefetch sends, and it answers
+            // 400. Every press of the button counted against the per-peer rate
+            // limiter before this, so the button failed and burned budget.
+            val body = """{"confirm":true}""".toRequestBody("application/json".toMediaType())
             val request = Request.Builder().url(url).post(body).build()
             val outcome = runCatching {
                 OkHttpClient().newCall(request).execute().use { resp ->
@@ -1169,13 +1168,6 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun afterTextChanged(block: () -> Unit): TextWatcher {
-        return object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = block()
-        }
-    }
     companion object {
         // Request code for the folder picker. Arbitrary but unique within this
         // activity, which is the only scope that sees it.

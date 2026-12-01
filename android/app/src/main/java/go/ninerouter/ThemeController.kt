@@ -45,12 +45,15 @@ class ThemeController(context: Context) {
         )
     }
 
-    /** What the Settings screen prints beside the switcher. */
-    fun dashboardThemeNote(): String = when (mode) {
-        MODE_LIGHT -> "Dashboard keeps its own theme. Set it in Dashboard \u2192 Settings."
-        MODE_DARK -> "Dashboard keeps its own theme. Set it in Dashboard \u2192 Settings."
-        else -> "Dashboard keeps its own theme. Set it in Dashboard \u2192 Settings."
-    }
+    /**
+     * What the Settings screen prints beside the switcher.
+     *
+     * One string for every mode: the dashboard is a page the gateway serves, so
+     * it carries its own theme setting and this one never reaches it. A
+     * per-mode sentence would suggest otherwise.
+     */
+    fun dashboardThemeNote(): String =
+        "Dashboard keeps its own theme. Set it in Dashboard \u2192 Settings."
 
     companion object {
         const val MODE_SYSTEM = "system"
@@ -73,11 +76,12 @@ class ThemeController(context: Context) {
 /**
  * Applies the theme preference before any activity is created.
  *
- * A per-activity call would work too, but there are fifteen activities and the
- * choice has to be read once at process start to be right: an activity that
- * reads it after `super.onCreate` has already inflated the wrong theme's
- * attributes, which on this app means the dark surface colours for the
- * half-second before the activity recreates itself.
+ * A per-activity call would work too, but the choice has to be read once at
+ * process start to be right: an activity that reads it after `super.onCreate`
+ * has already inflated the wrong theme's attributes, which on this app means
+ * the dark surface colours for the half-second before the activity recreates
+ * itself. Applying it here covers every activity the process creates, including
+ * the ones a notification or a deep link starts cold.
  */
 class App : Application() {
     override fun onCreate() {

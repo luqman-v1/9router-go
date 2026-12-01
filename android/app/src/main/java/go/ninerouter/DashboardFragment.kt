@@ -1,5 +1,6 @@
 package go.ninerouter.app
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -31,10 +32,11 @@ import androidx.fragment.app.Fragment
  * Both surface as a load error here, so the retry button restarts the service
  * and the status line says which of the two is being retried.
  *
- * A fragment rather than an activity because it is one tab of the host, and a
- * WebView that is its own activity is a WebView that reloads the gateway on
- * every switch away and back. The host keeps it attached, so its history and
- * scroll position survive.
+ * A fragment rather than an activity because it is one tab of the host, which
+ * owns the app bar and the drawer for every screen. The host swaps fragments
+ * with `replace()`, so this one is destroyed when the operator leaves the tab
+ * and the WebView reloads the gateway on return; that is deliberate, and it is
+ * why nothing here depends on surviving a tab switch.
  */
 class DashboardFragment : Fragment() {
     private lateinit var webView: WebView
@@ -42,8 +44,21 @@ class DashboardFragment : Fragment() {
     private lateinit var errorView: View
     private lateinit var errorText: TextView
     private lateinit var retryButton: Button
+    /**
+     * The URL the WebView loads, resolved from the application context.
+     *
+     * Deliberately not `requireContext()`: the waiter below is a plain thread
+     * that outlives the view, and a tab switch is a `replace()`, so the
+     * fragment can be detached while that thread is still in its 20 s probe.
+     * `requireContext()` there throws `IllegalStateException` on an uncaught
+     * daemon thread, which takes the process down. The application context
+     * lives as long as the process, so it is safe to hold across the wait.
+     */
+    private val appContext: Context
+        get() = requireContext().applicationContext
+
     private val dashboardUrl: String
-        get() = GatewayConfig(requireContext()).dashboardUrl()
+        get() = GatewayConfig(appContext).dashboardUrl()
     private companion object {
         const val TAG = "DashboardFragment"
     }
@@ -154,15 +169,19 @@ class DashboardFragment : Fragment() {
     private fun loadDashboardWhenReady() {
         progress.visibility = View.VISIBLE
         errorView.visibility = View.GONE
+        // Captured on the main thread, before the waiter exists. Everything the
+        // thread touches that needs a Context takes this one, so a detach during
+        // the wait can no longer reach requireContext().
+        val context = appContext
         Thread {
-            val ready = waitForListener()
+            val ready = waitForListener(context)
             // The sign-in happens before the navigation, and only when there is
             // a credential to send. The cookie the login sets is httpOnly, so
             // the WebView cannot be handed one after the fact: it either goes
             // out with a session already established, or it lands on the
             // dashboard's own login form. Both are usable, but only the first
             // is what the auto-login toggle promises.
-            if (ready) signInIfNeeded()
+            if (ready) signInIfNeeded(context)
             view?.post {
                 if (ready) {
                     progress.visibility = View.GONE
@@ -190,7 +209,7 @@ class DashboardFragment : Fragment() {
      * moment before the router is serving, and that window produces the same
      * ERR_CONNECTION_REFUSED in the WebView.
      */
-    private fun waitForListener(timeoutMs: Long = 20_000): Boolean {
+    private fun waitForListener(context: Context, timeoutMs: Long = 20_000): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             var conn: java.net.HttpURLConnection? = null
@@ -243,10 +262,10 @@ class DashboardFragment : Fragment() {
      * operator out of the dashboard they are trying to open. The next open
      * shows the dashboard's own login form, which is the honest outcome.
      */
-    private fun signInIfNeeded() {
-        val store = DashboardPasswordStore(requireContext())
+    private fun signInIfNeeded(context: Context) {
+        val store = DashboardPasswordStore(context)
         if (!store.hasCredential()) return
-        val client = DashboardAuthClient(requireContext())
+        val client = DashboardAuthClient(context)
         when (kotlinx.coroutines.runBlocking { client.login(store.password) }) {
             is DashboardAuthClient.LoginResult.Done -> Unit
             is DashboardAuthClient.LoginResult.Rejected -> {

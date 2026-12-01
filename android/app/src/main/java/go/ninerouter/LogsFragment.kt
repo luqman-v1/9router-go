@@ -148,11 +148,20 @@ class LogsFragment : Fragment() {
         val target = File(requireContext().externalCacheDir ?: requireContext().cacheDir, tab.exportName)
         Thread {
             val error = try {
-                // The exported file leaves the app the same way a share does, so
-                // it is redacted too: a credential in a saved log is the same
-                // disclosure as one pasted into a chat.
-                val text = source.readLines()
-                target.writeText(LogRedactor.redact(text).joinToString("\n"))
+                // Streamed a line at a time, not read whole: `gateway.log` is
+                // unbounded by design, so an install that has been running for
+                // months would be a full-file read in memory on a phone. The
+                // redaction still applies — the exported file leaves the app the
+                // same way a share does, and a credential in a saved log is the
+                // same disclosure as one pasted into a chat.
+                source.bufferedReader().use { reader ->
+                    target.bufferedWriter().use { writer ->
+                        reader.forEachLine { line ->
+                            writer.write(LogRedactor.redact(line))
+                            writer.newLine()
+                        }
+                    }
+                }
                 null
             } catch (e: IOException) {
                 e.message ?: e.javaClass.simpleName
