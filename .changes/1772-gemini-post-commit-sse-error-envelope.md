@@ -1,0 +1,5 @@
+### fix(gemini): one native Google RPC error envelope for post-commit SSE failures
+
+- A `/v1beta` stream that failed after the `200` committed was closed with an OpenAI-shaped `event: error` frame plus `[DONE]`; `google.golang.org/genai` decodes any non-`data:` frame as a Google RPC `APIError`, so that frame arrived as `invalid stream chunk` and the client could not tell a dropped stream from a served turn.
+- The Gemini lane now emits a bare Google RPC error object (integer `code`, `message`, `status`), preserving an upstream envelope and its `details` and normalizing plain text, an OpenAI error object or a one-element array into the same shape; the copier carries the client format so its abort and error-only close paths agree.
+- OpenAI and Claude lanes keep their existing frames and the pre-commit path still answers JSON with the real status; verified with synthetic red/green tests, `go vet`, focused `-race` and the package suites (CLIProxyAPI `249ea68d` prior art, not decolua parity).
