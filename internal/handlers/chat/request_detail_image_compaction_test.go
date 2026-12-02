@@ -33,27 +33,31 @@ const testImageMime = "image/png"
 // syntheticImageBase64 is a deterministic, valid-base64 stand-in for image
 // bytes. It is generated, never a real image, and no assertion depends on its
 // content beyond length and the leading magic the head keeps.
+//
+// The bytes are a full-period LCG over the 64-symbol base64 alphabet, so every
+// 64-char window is distinct. A repeating alphabet would let a long probe
+// string recur by coincidence and report a leak that is not there.
 func syntheticImageBase64(n int) string {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 	var b strings.Builder
 	b.Grow(n)
-	for i := range n {
-		b.WriteByte(alphabet[i%len(alphabet)])
+	x := uint32(0x9e3779b9)
+	for range n {
+		x = x*1664525 + 1013904223
+		b.WriteByte(alphabet[x>>26])
 	}
 	return b.String()
 }
 
-// leakedBase64Slice returns a slice of b64 that the 64-char head cannot contain,
-// so "the reference kept it" proves raw payload leaked. A fixed offset is not
-// enough: the head is 64 bytes of the same repeating alphabet, so a low slice
-// can coincide with it for some lengths.
+// leakedBase64Slice returns a slice of b64 the 64-char head cannot contain, so
+// "the reference kept it" proves raw payload leaked. It starts past the head;
+// the fixture's full-period sequence keeps the slice from recurring elsewhere.
 func leakedBase64Slice(b64 string) string {
-	const headLen = 64
-	start := headLen + 64
-	if start+128 > len(b64) {
-		start = len(b64) - 128
+	const start, length = 128, 128
+	if start+length > len(b64) {
+		return b64[len(b64)-length:]
 	}
-	return b64[start : start+128]
+	return b64[start : start+length]
 }
 
 // storedPayloadLeaksBase64 reports whether any string anywhere in a stored
