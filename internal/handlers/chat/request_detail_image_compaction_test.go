@@ -1,13 +1,17 @@
 package chat
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"testing"
 
+	json "encoding/json/v2"
+
 	"9router/proxy/internal/constants"
+	"9router/proxy/internal/db"
+	"9router/proxy/internal/translator"
 )
 
 // Oversized inline image compaction on the stored request-detail path.
@@ -18,8 +22,10 @@ import (
 // being head/tail-truncated into a corrupt half-image. The reference keeps only
 // a 64-char head, never the base64 payload.
 //
-// The redaction engine runs before compaction (see logUsage/LogFailure), so
-// these pin compaction on the already-redacted payload, with the existing
+// Compaction runs inside extractContent, ahead of the per-message truncation
+// that would otherwise cut an image to 500 bytes, and again over the whole
+// redacted payload (see logUsage/LogFailure). The redaction engine masks
+// credentials before the second pass, so these pin compaction with the existing
 // credential mask intact.
 
 const testImageMime = "image/png"
@@ -35,6 +41,53 @@ func syntheticImageBase64(n int) string {
 		b.WriteByte(alphabet[i%len(alphabet)])
 	}
 	return b.String()
+}
+
+// leakedBase64Slice returns a slice of b64 that the 64-char head cannot contain,
+// so "the reference kept it" proves raw payload leaked. A fixed offset is not
+// enough: the head is 64 bytes of the same repeating alphabet, so a low slice
+// can coincide with it for some lengths.
+func leakedBase64Slice(b64 string) string {
+	const headLen = 64
+	start := headLen + 64
+	if start+128 > len(b64) {
+		start = len(b64) - 128
+	}
+	return b64[start : start+128]
+}
+
+// storedPayloadLeaksBase64 reports whether any string anywhere in a stored
+// payload contains stretch, a slice of the image's base64 the 64-char head
+// cannot hold.
+//
+// The check walks the decoded payload instead of substring-matching the whole
+// row: a raw slice can appear inside a longer stored string (a truncated
+// message, an echoed response body), and only the reference's own head is
+// allowed to carry image bytes. The stretch starts past the head, so a hit is
+// always payload the reference must not have kept.
+func storedPayloadLeaksBase64(t *testing.T, payload any, stretch string) bool {
+	t.Helper()
+	var walk func(v any) bool
+	walk = func(v any) bool {
+		switch t := v.(type) {
+		case string:
+			return strings.Contains(t, stretch)
+		case map[string]any:
+			for _, val := range t {
+				if walk(val) {
+					return true
+				}
+			}
+		case []any:
+			for _, val := range t {
+				if walk(val) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(payload)
 }
 
 func imageRefFields(t *testing.T, ref any) map[string]any {
@@ -115,8 +168,7 @@ func TestCollapseOversizedDataURLForLog(t *testing.T) {
 				if !strings.HasPrefix(head, "data:"+tt.wantMime+";base64,") {
 					t.Errorf("head does not carry the data-url prefix: %q", head)
 				}
-				raw, _ := json.Marshal(ref)
-				if strings.Contains(string(raw), b64[256:384]) {
+				if storedPayloadLeaksBase64(t, ref, leakedBase64Slice(b64)) {
 					t.Errorf("reference leaked raw base64 payload beyond the head")
 				}
 			}
@@ -149,7 +201,11 @@ func TestRedactStoredSecretsCompactsOversizedImage(t *testing.T) {
 	}
 	// The reference keeps only the documented 64-char head; the base64
 	// payload beyond it must be gone.
-	if strings.Contains(string(raw), b64[256:384]) {
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("redacted payload is not JSON: %v", err)
+	}
+	if storedPayloadLeaksBase64(t, decoded, leakedBase64Slice(b64)) {
 		t.Fatalf("redacted payload retained raw base64 image bytes beyond the head")
 	}
 	if !strings.Contains(string(raw), "_omniroute_image_ref") {
@@ -179,5 +235,154 @@ func TestRedactStoredSecretsKeepsSmallImageInline(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "_omniroute_image_ref") {
 		t.Fatalf("small inline image was compacted: %s", raw)
+	}
+}
+
+// storedDetailData runs one real logging pass over a request body and returns
+// the row text the Recent Requests tab would persist. It is the boundary the
+// old tests never reached: they handed redactStoredSecrets an already-built
+// payload, so the per-message truncation that runs first was never exercised.
+func storedDetailData(t *testing.T, messages []map[string]any) string {
+	t.Helper()
+	database, cleanup := setupChatTestDB(t)
+	t.Cleanup(cleanup)
+	handler := NewChatHandler(db.NewRepo(database))
+
+	body, err := json.Marshal(map[string]any{"model": "gpt-test", "messages": messages})
+	if err != nil {
+		t.Fatalf("marshal request body: %v", err)
+	}
+	handler.LogUsage(context.Background(),
+		&UsageLogInfo{Provider: "openai", Model: "gpt-test", ConnectionID: "conn-1", Endpoint: "/v1/chat/completions"},
+		&translator.OpenAIUsage{PromptTokens: 7, CompletionTokens: 3},
+		42, body, nil,
+	)
+
+	var data string
+	if err := database.QueryRow(`SELECT data FROM requestDetails WHERE status = 'success'`).Scan(&data); err != nil {
+		t.Fatalf("read stored detail: %v", err)
+	}
+	return data
+}
+
+// TestStoredDetailCompactsOversizedImage covers the shape the issue reports: an
+// array-content image_url block. The block used to be dropped at extractContent
+// before redaction ever ran, so the row kept no trace of the image at all.
+func TestStoredDetailCompactsOversizedImage(t *testing.T) {
+	b64 := syntheticImageBase64(constants.MaxMessageContentLen + 2000)
+	data := storedDetailData(t, []map[string]any{{
+		"role": "user",
+		"content": []any{
+			map[string]any{"type": "text", "text": "look at this"},
+			map[string]any{"type": "image_url", "image_url": map[string]any{
+				"url": "data:" + testImageMime + ";base64," + b64,
+			}},
+		},
+	}})
+
+	if !strings.Contains(data, "_omniroute_image_ref") {
+		t.Fatalf("stored detail carries no image reference: %s", data)
+	}
+	// The reference is nested inside the message content string, so the row is
+	// decoded before the leak check walks it.
+	var row map[string]any
+	if err := json.Unmarshal([]byte(data), &row); err != nil {
+		t.Fatalf("stored detail is not JSON: %v", err)
+	}
+	if storedPayloadLeaksBase64(t, row, leakedBase64Slice(b64)) {
+		t.Fatalf("stored detail retained raw base64 image bytes: %s", data)
+	}
+	// The reference describes the whole image, not the 500-byte fragment the
+	// message truncation used to leave behind. Parse the row rather than
+	// substring-match it: the reference is nested inside the message content
+	// string, so the numbers are read back out of it.
+	req, _ := getJSONMap(row, "request")["messages"].([]any)
+	if len(req) == 0 {
+		t.Fatalf("stored detail carries no messages: %s", data)
+	}
+	msg, _ := req[0].(map[string]any)
+	text, _ := msg["content"].(string)
+	start := strings.Index(text, `{"_omniroute_image_ref"`)
+	if start < 0 {
+		// json.Marshal emits fields in map order; the marker may not be first.
+		anchor := strings.Index(text, `"_omniroute_image_ref"`)
+		if anchor < 0 {
+			t.Fatalf("message content carries no image reference: %q", text)
+		}
+		start = strings.LastIndexByte(text[:anchor], '{')
+	}
+	var ref map[string]any
+	if err := json.Unmarshal([]byte(text[start:]), &ref); err != nil {
+		t.Fatalf("image reference is not JSON: %v (%q)", err, text[start:])
+	}
+	if got, want := len(b64), int(ref["base64Bytes"].(float64)); got != want {
+		t.Errorf("base64Bytes = %d, want the full image length %d", want, got)
+	}
+	sum := sha256.Sum256([]byte(b64))
+	if want := hex.EncodeToString(sum[:])[:16]; ref["sha256"] != want {
+		t.Errorf("sha256 = %v, want %q", ref["sha256"], want)
+	}
+	// The row is still a diagnostics row: the text beside the image survives.
+	if !strings.Contains(data, "look at this") {
+		t.Errorf("stored detail lost the text block beside the image: %s", data)
+	}
+}
+
+// TestStoredDetailKeepsOrdinaryTruncation covers everything that is not an
+// oversized image: ordinary text, a non-image data URL and a small inline image
+// all keep the byte truncation they always had.
+func TestStoredDetailKeepsOrdinaryTruncation(t *testing.T) {
+	small := "data:" + testImageMime + ";base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
+	oversize := strings.Repeat("z", constants.MaxMessageContentLen+1000)
+	pdf := "data:application/pdf;base64," + syntheticImageBase64(constants.MaxMessageContentLen+1000)
+
+	data := storedDetailData(t, []map[string]any{
+		{"role": "user", "content": oversize},
+		{"role": "user", "content": pdf},
+		{"role": "user", "content": small},
+	})
+
+	if strings.Contains(data, "_omniroute_image_ref") {
+		t.Fatalf("a non-image oversize value was compacted: %s", data)
+	}
+	if !strings.Contains(data, strings.Repeat("z", constants.MaxMessageContentLen)) {
+		t.Errorf("ordinary text lost its truncation: %s", data)
+	}
+	if !strings.Contains(data, small) {
+		t.Errorf("small inline image was altered: %s", data)
+	}
+}
+
+// TestStoredDetailMasksCredentialBesideImage pins the order: the credential mask
+// still runs, and compaction never resurrects the bytes it removed.
+func TestStoredDetailMasksCredentialBesideImage(t *testing.T) {
+	b64 := syntheticImageBase64(constants.MaxMessageContentLen + 2000)
+	data := storedDetailData(t, []map[string]any{{
+		"role":    "user",
+		"content": "Authorization: " + pastedKey,
+	}, {
+		"role": "user",
+		"content": []any{
+			map[string]any{"type": "image_url", "image_url": map[string]any{
+				"url": "data:" + testImageMime + ";base64," + b64,
+			}},
+		},
+	}})
+
+	if strings.Contains(data, pastedKey) {
+		t.Fatalf("stored detail kept the pasted credential in the clear: %s", data)
+	}
+	if !strings.Contains(data, "[REDACTED]") {
+		t.Errorf("stored detail carries no mask where the credential was: %s", data)
+	}
+	if !strings.Contains(data, "_omniroute_image_ref") {
+		t.Errorf("stored detail lost the image reference: %s", data)
+	}
+	var row map[string]any
+	if err := json.Unmarshal([]byte(data), &row); err != nil {
+		t.Fatalf("stored detail is not JSON: %v", err)
+	}
+	if storedPayloadLeaksBase64(t, row, leakedBase64Slice(b64)) {
+		t.Errorf("stored detail retained raw base64 image bytes: %s", data)
 	}
 }

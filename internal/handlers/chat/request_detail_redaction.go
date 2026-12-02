@@ -72,6 +72,15 @@ var dataImageURL = regexp.MustCompile(`^data:(image/[-\w.+/]+);base64,([\s\S]*)$
 // 332e93b95 (open-sse/handlers/chatCore/logTruncation.ts
 // collapseOversizedDataUrlForLog); strings under the limit and non-image
 // oversize strings keep their existing behavior.
+//
+// The stored-detail path compacts twice on purpose: once inside extractContent,
+// ahead of the per-message truncation that would otherwise cut an image into an
+// undecodable fragment, and again here over the whole payload, which also
+// covers values outside the messages (a response body echoing a data URL). The
+// second pass finds nothing on the message path and stays cheap: length first,
+// and the anchored match only for strings already over the limit. Compaction
+// runs after the mask, so a credential is still masked before anything is
+// dropped.
 func compactOversizedImages(v any) any {
 	switch t := v.(type) {
 	case string:
