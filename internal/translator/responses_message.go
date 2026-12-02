@@ -98,6 +98,21 @@ func (s *ResponsesState) closeReasoning(out *[]ResponsesEvent) {
 // emitTextContent streams answer text, lazily opening the message item and its
 // content part so a tool-only turn never announces an empty message.
 func (s *ResponsesState) emitTextContent(out *[]ResponsesEvent, idx int, content string) {
+	// Prepend any Markdown opener held back from the previous chunk, then hold
+	// back a trailing incomplete opener so a split fence/bold run is emitted in
+	// one piece. The held suffix is flushed on closeMessage.
+	emit, hold := holdMarkdownBoundary(s.MsgHoldBuf[idx] + content)
+	s.MsgHoldBuf[idx] = hold
+	s.emitMarkdownContent(out, idx, emit)
+}
+
+// emitMarkdownContent emits content verbatim (no boundary hold-back) and folds
+// it into the buffered answer text. emitTextContent routes through the splitter
+// first; closeMessage calls this directly to flush a held run.
+func (s *ResponsesState) emitMarkdownContent(out *[]ResponsesEvent, idx int, content string) {
+	if content == "" {
+		return
+	}
 	if !s.MsgItemAdded[idx] {
 		s.MsgItemAdded[idx] = true
 		s.emit(out, "response.output_item.added", map[string]any{
@@ -146,6 +161,15 @@ func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
 		return
 	}
 	s.MsgItemDone[idx] = true
+
+	// Flush any Markdown opener still held as a final delta so the concatenated
+	// output_text.delta stream equals the whole answer. emitMarkdownContent
+	// bypasses the splitter: re-running holdMarkdownBoundary would re-hold the
+	// same trailing run and the bytes would dangle.
+	if hold := s.MsgHoldBuf[idx]; hold != "" {
+		s.MsgHoldBuf[idx] = ""
+		s.emitMarkdownContent(out, idx, hold)
+	}
 
 	fullText := s.MsgTextBuf[idx]
 

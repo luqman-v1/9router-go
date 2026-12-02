@@ -118,6 +118,10 @@ type ResponsesState struct {
 	// by "length" is the output limit, not a dropped connection.
 	FinishReason string
 
+	// MsgHoldBuf carries a trailing incomplete Markdown opener deferred from
+	// the previous chunk so split fences/bold markers emit in one piece.
+	MsgHoldBuf map[int]string
+
 	MsgTextBuf      map[int]string
 	MsgItemAdded    map[int]bool
 	MsgContentAdded map[int]bool
@@ -156,6 +160,7 @@ func InitResponsesState(model string, flushReachesUs bool) *ResponsesState {
 		ResponseID:           fmt.Sprintf("resp_%d", now.UnixMilli()),
 		FlushReachesUs:       flushReachesUs,
 		ReasoningIndex:       -1,
+		MsgHoldBuf:           make(map[int]string),
 		MsgTextBuf:           make(map[int]string),
 		MsgItemAdded:         make(map[int]bool),
 		MsgContentAdded:      make(map[int]bool),
