@@ -299,3 +299,33 @@ func TestGeminiStreamWriter_PostCommitErrorIsAPIErrorEnvelope(t *testing.T) {
 		t.Errorf("message = %q, want the failure reason", envelope.Error.Message)
 	}
 }
+
+// A write that carries the terminal error and trailing content in one call must
+// not let that tail reach the client: the copier's envelope is the last frame.
+func TestGeminiStreamWriter_TerminalErrorDropsTrailingContent(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := newGeminiStreamWriter(context.Background(), rec, "some-model")
+
+	if _, err := sw.Write([]byte("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"some-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")); err != nil {
+		t.Fatalf("Write content: %v", err)
+	}
+	// One write: the error event, then a further content event after it.
+	tail := "data: {\"error\":{\"message\":\"upstream died\",\"type\":\"server_error\",\"code\":\"upstream_error\"}}\n\n" +
+		"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"some-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"AFTER-THE-END\"}}]}\n\n"
+	if _, err := sw.Write([]byte(tail)); err != nil {
+		t.Fatalf("Write error+tail: %v", err)
+	}
+	sw.finish()
+	sw.closeHeartbeat()
+
+	body := rec.Body.String()
+	if strings.Contains(body, "AFTER-THE-END") {
+		t.Fatalf("content after the terminal error reached the client: %q", body)
+	}
+	if strings.Count(body, `"error"`) != 1 {
+		t.Fatalf("error frame count = %d, want exactly 1: %q", strings.Count(body, `"error"`), body)
+	}
+	if strings.Contains(body, "[DONE]") || strings.Contains(body, "event: error") {
+		t.Fatalf("Gemini lane must not emit OpenAI framing: %q", body)
+	}
+}

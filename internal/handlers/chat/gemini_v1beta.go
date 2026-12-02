@@ -347,10 +347,14 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) error {
 	return err
 }
 
-// finish drains the last unterminated line. The copier has already closed a
-// failed turn with the Google RPC envelope, so a healthy turn ends by closing
-// and a failed one gains no second terminal frame.
+// finish drains the last unterminated line. A turn the copier already closed
+// with the Google RPC envelope is terminal: a tail left in lineBuf by the same
+// write that carried the error must not be translated or written after it.
 func (s *geminiStreamWriter) finish() {
+	if s.relayErr != nil {
+		s.lineBuf.Reset()
+		return
+	}
 	if s.lineBuf.Len() > 0 {
 		_ = s.processLine(s.lineBuf.Bytes())
 		s.lineBuf.Reset()
