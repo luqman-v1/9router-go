@@ -74,9 +74,12 @@ func usableTokenCounter(v any) (int, bool) {
 	return 0, false
 }
 
-func evidenceFor(values ...any) usageFieldEvidence {
+// cacheEvidenceFor reports a cache counter as reported only when a positive value
+// is actually present. An absent cache field arrives as a zero and must stay
+// unknown, never reported through that zero.
+func cacheEvidenceFor(values ...any) usageFieldEvidence {
 	for _, v := range values {
-		if _, ok := usableTokenCounter(v); ok {
+		if n, ok := usableTokenCounter(v); ok && n > 0 {
 			return usageFieldEvidence{Source: usageReported}
 		}
 	}
@@ -125,34 +128,43 @@ func joinJSONTail(parts ...string) string {
 	return b.String()
 }
 
-// estimateUsageEvidence fills a zero token counter from the request body or the
-// response text and records which counters were estimated. A counter the
-// upstream reported is never overwritten, and an explicit zero stays reported.
-func estimateUsageEvidence(usage *translator.OpenAIUsage, requestBody []byte, respContent string) usageEvidence {
+// estimateUsageEvidence records where each stored counter came from. usagePresent
+// distinguishes a real upstream receipt (a nonnil *OpenAIUsage) from the no-receipt
+// path (nil usage, as the media handlers pass): only the no-receipt path fills a
+// missing counter from the request body or response text, because a value-struct
+// zero on a receipt is ambiguous and must never be overwritten or claimed reported.
+// A counter that is present and positive is reported; an absent cache field is
+// unknown, never reported through a zero.
+func estimateUsageEvidence(usage *translator.OpenAIUsage, usagePresent bool, requestBody []byte, respContent string) usageEvidence {
 	evidence := usageEvidence{
 		Input:         usageFieldEvidence{Source: usageUnknown},
 		Output:        usageFieldEvidence{Source: usageUnknown},
-		CacheRead:     evidenceFor(usage.GetCachedTokens()),
-		CacheCreation: evidenceFor(usage.CacheCreationInputTokens, usage.CacheCreation5mInputTokens, usage.CacheCreation1hInputTokens),
+		CacheRead:     cacheEvidenceFor(usage.GetCachedTokens()),
+		CacheCreation: cacheEvidenceFor(usage.CacheCreationInputTokens, usage.CacheCreation5mInputTokens, usage.CacheCreation1hInputTokens),
 	}
-	if usage.PromptTokens == 0 && len(requestBody) > 0 {
-		usage.PromptTokens = CountValueChars(requestBody) / 4
-		if usage.PromptTokens == 0 {
-			usage.PromptTokens = 1
+	if !usagePresent {
+		if len(requestBody) > 0 {
+			usage.PromptTokens = CountValueChars(requestBody) / 4
+			if usage.PromptTokens == 0 {
+				usage.PromptTokens = 1
+			}
+			evidence.Input = usageFieldEvidence{Source: usageEstimated, Method: "body_estimate"}
 		}
-		evidence.Input = usageFieldEvidence{Source: usageEstimated, Method: "body_estimate"}
-	}
-	if usage.CompletionTokens == 0 && len(respContent) > 0 {
-		usage.CompletionTokens = CountValueChars(respContent) / 4
-		if usage.CompletionTokens == 0 {
-			usage.CompletionTokens = 1
+		if len(respContent) > 0 {
+			usage.CompletionTokens = CountValueChars(respContent) / 4
+			if usage.CompletionTokens == 0 {
+				usage.CompletionTokens = 1
+			}
+			evidence.Output = usageFieldEvidence{Source: usageEstimated, Method: "response_estimate"}
 		}
-		evidence.Output = usageFieldEvidence{Source: usageEstimated, Method: "response_estimate"}
+		return evidence
 	}
-	if usage.PromptTokens > 0 && evidence.Input.Source != usageEstimated {
+	// A nonnil receipt is authoritative: a positive count is reported, and an
+	// ambiguous zero is left untouched and unknown.
+	if usage.PromptTokens > 0 {
 		evidence.Input = usageFieldEvidence{Source: usageReported}
 	}
-	if usage.CompletionTokens > 0 && evidence.Output.Source != usageEstimated {
+	if usage.CompletionTokens > 0 {
 		evidence.Output = usageFieldEvidence{Source: usageReported}
 	}
 	return evidence
