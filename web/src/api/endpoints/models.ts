@@ -1,4 +1,4 @@
-import type { CustomModelBatchEntry, ModelCaps, ModelDeprecationMap } from '../types'
+import type { CustomModelBatchEntry, ModelCaps, ModelDeprecationMap, ModelInventoryProvider } from '../types'
 import { request } from '../runtime'
 
 const modelsEndpoints = {
@@ -16,6 +16,14 @@ const modelsEndpoints = {
       `/api/models/caps?provider=${encodeURIComponent(provider)}`
     ),
   getDisabledModels: () => request<Record<string, unknown>>('/api/models/disabled'),
+  /**
+   * The Models page's inventory: every model the gateway can publish on
+   * /v1/models, grouped by provider, with the operator's on/off state already
+   * resolved. The server builds it from the same listing the endpoint serves,
+   * so the page cannot drift from what clients actually see.
+   */
+  getModelInventory: () =>
+    request<{ providers: ModelInventoryProvider[] }>('/api/models/inventory'),
   saveCustomModel: (key: string, value: unknown) =>
     request<{ success: boolean }>('/api/models/custom', {
       method: 'POST',

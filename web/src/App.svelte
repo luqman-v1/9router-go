@@ -14,6 +14,7 @@
   import CliToolsView from './components/CliToolsView.svelte'
   import CombosView from './components/combos/CombosView.svelte'
   import ConnectionsView from './components/connections/ConnectionsView.svelte'
+  import ModelsView from './components/ModelsView.svelte'
   import AddProviderFromLinkModal from './components/connections/AddProviderFromLinkModal.svelte'
   import ImportProviderModal from './components/connections/ImportProviderModal.svelte'
   import { parseProviderShareHash, type ProviderShareLink } from './lib/providerShare'
@@ -362,6 +363,7 @@
     endpoint: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
     playground: { title: 'Playground', description: 'One chat turn through the gateway, no key needed' },
     connections: { title: 'Providers & Endpoints', description: 'Manage your AI provider connections' },
+    models: { title: 'Models', description: 'Choose which models /v1/models publishes' },
     combos: { title: 'Combo & Routing', description: 'Model combos and failover strategies' },
     // The two moved tabs are sections of the Usage page, so the TopBar keeps
     // the Usage title and the section's own header below it names the section.
@@ -567,6 +569,8 @@
                 onBackToOverview={() => navigate('connections', false, null)}
                 onImport={() => (isImportOpen = true)}
               />
+            {:else if activeTab === 'models'}
+              <ModelsView onOpenProviders={() => navigate('connections')} />
             {:else if activeTab === 'combos'}
               <CombosView {combos} {connections} {providerNodes} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
             {:else if activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'}

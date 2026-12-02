@@ -498,6 +498,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/models/custom", dashH.HandleSaveCustomModel)
 	r.Delete("/api/models/custom/{key}", dashH.HandleDeleteCustomModel)
 	r.Get("/api/models/disabled", dashH.HandleGetDisabledModels)
+	r.Get("/api/models/inventory", dashH.HandleGetModelInventory)
 	// mediaH needs the chat handler every chat-lane probe is forwarded through,
 	// so it is built with chatH — not the nil-chat relay handler below, whose
 	// probes would panic instead of reaching the provider.

@@ -271,6 +271,26 @@ func (h *ChatHandler) disabledModelIndex() map[string]map[string]bool {
 	return disabled
 }
 
+// modelDisabled reports whether a provider/model pair is parked in the
+// disabledModels index. The index is keyed by both the stored alias and the
+// canonical provider, and a stored id may itself carry a provider prefix, so
+// all three spellings are checked. The Models page writes against the same
+// rule, which is what keeps a toggle there and a toggle on the provider page
+// addressing one list.
+func modelDisabled(disabled map[string]map[string]bool, provider, modelID string) bool {
+	set := disabled[provider]
+	if set == nil {
+		return false
+	}
+	if set[modelID] || set[provider+"/"+modelID] {
+		return true
+	}
+	if slash := strings.IndexByte(modelID, '/'); slash != -1 {
+		return set[modelID[slash+1:]]
+	}
+	return false
+}
+
 // ModelsListMode selects which provider set buildModelsList walks. The zero
 // value is modeListAll, so every existing caller keeps the upstream-faithful
 // behaviour: static catalog dump when no connection rows exist, otherwise one
@@ -446,22 +466,7 @@ func (h *ChatHandler) buildModelsListForMode(
 	seen := make(map[string]bool)
 	disabled := h.disabledModelIndex()
 	isDisabled := func(provider, modelID string) bool {
-		set := disabled[provider]
-		if set == nil {
-			return false
-		}
-		if set[modelID] {
-			return true
-		}
-		if set[provider+"/"+modelID] {
-			return true
-		}
-		if slash := strings.IndexByte(modelID, '/'); slash != -1 {
-			if set[modelID[slash+1:]] {
-				return true
-			}
-		}
-		return false
+		return modelDisabled(disabled, provider, modelID)
 	}
 	filterConnected := mode == modeListConnected && usable != nil
 
