@@ -439,6 +439,18 @@ jobs:
         with:
           go-version: "1.27.4"
           cache: true
+      # The restored build cache can hold a package artifact built under a
+      # different fingerprint than the link expects (stale `internal/daemon`
+      # entry), which fails the job at the link step with:
+      #   link: fingerprint mismatch: 9router/proxy/internal/daemon has X,
+      #   import from 9router/proxy/cmd/9router-go expecting Y
+      # A failing run never re-saves the cache, so the entry stays poisoned
+      # and every later run fails identically. Clearing the build cache first
+      # keeps the module cache (no re-download) and rebuilds cold, which is
+      # deterministic. Main's tip fails this way too, so this is not a
+      # regression any PR introduced.
+      - name: Clear the restored build cache
+        run: go clean -cache
       # `-covermode=atomic` even without -race: the default `set` mode is
       # undefined under concurrent execution, and several packages run tests in
       # parallel, which would make the total vary between runs for no reason.
