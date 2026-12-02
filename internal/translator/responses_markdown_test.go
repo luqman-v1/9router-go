@@ -107,3 +107,30 @@ func TestHoldMarkdownBoundary_PlainTextUnchanged(t *testing.T) {
 		t.Errorf("deltas=%q done=%q, want %q", deltas, done, "hello world")
 	}
 }
+
+// A fence-info run longer than maxMarkdownHold must not grow the held buffer
+// without bound: the overflow is emitted and only the trailing cap is held.
+func TestHoldMarkdownBoundary_FenceInfoCapBoundsHold(t *testing.T) {
+	long := "```" + strings.Repeat("x", maxMarkdownHold*4)
+	emit, hold := holdMarkdownBoundary(long)
+	if len(hold) > maxMarkdownHold {
+		t.Errorf("held %d chars, want <= %d", len(hold), maxMarkdownHold)
+	}
+	if emit+hold != long {
+		t.Errorf("emit+hold = %q, want the whole input %q", emit+hold, long)
+	}
+}
+
+// An inline/asterisk run longer than the cap is a complete run, not a split
+// opener, so it is emitted whole and nothing is held.
+func TestHoldMarkdownBoundary_LongRunEmittedWhole(t *testing.T) {
+	for _, in := range []string{strings.Repeat("`", maxMarkdownHold+1), strings.Repeat("*", maxMarkdownHold+1)} {
+		emit, hold := holdMarkdownBoundary(in)
+		if hold != "" {
+			t.Errorf("input %q held %q, want no hold for a complete run", in, hold)
+		}
+		if emit != in {
+			t.Errorf("input %q emitted %q, want whole", in, emit)
+		}
+	}
+}
