@@ -157,11 +157,12 @@ func (s *ResponsesState) emitMarkdownContent(out *[]ResponsesEvent, idx int, con
 
 // closeMessage finalizes the message item carrying the buffered answer text.
 func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
-	if s.MsgItemDone[idx] {
+	if s.MsgItemDone[idx] || !s.messageItemAnnounced(idx) {
 		return
 	}
-	// The hold flush below opens the item through emitMarkdownContent, so a
-	// stream whose whole answer is a holdable opener still gets an item.
+	// A non-empty hold opens the item through the flush below, so a stream
+	// whose whole answer is a holdable opener still gets an item; with neither
+	// an item nor a hold there is nothing to close (the tool-only call site).
 	s.MsgItemDone[idx] = true
 
 	// Flush any Markdown opener still held as a final delta so the concatenated
@@ -219,10 +220,14 @@ func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
 	s.recordCompletedOutputItem(idx, item)
 }
 
-// openMessageIdxs lists the message items still needing a close: one that was
-// announced, or one whose whole answer is a held Markdown opener and so has no
-// item yet. Iterating MsgItemAdded alone drops the held bytes of a hold-only
-// stream.
+// messageItemAnnounced reports whether idx has an open message item: announced,
+// or holding bytes that only the close flush can emit. Neither means there is
+// nothing to close, which is the tool-only call site's case.
+func (s *ResponsesState) messageItemAnnounced(idx int) bool {
+	return s.MsgItemAdded[idx] || s.MsgHoldBuf[idx] != ""
+}
+
+// openMessageIdxs lists the message items still needing a close, ascending.
 func (s *ResponsesState) openMessageIdxs() []int {
 	open := make(map[int]bool, len(s.MsgItemAdded)+len(s.MsgHoldBuf))
 	for k := range s.MsgItemAdded {

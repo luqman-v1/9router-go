@@ -260,3 +260,117 @@ func TestHoldMarkdownBoundary_LifecycleOrderWithFlush(t *testing.T) {
 		t.Errorf("output_text.done text = %v, want %q", done["text"], "answer **")
 	}
 }
+
+// A complete fence line followed by ordinary trailing text is not an opener:
+// the fence rule must not fire, and the text is emitted whole. Matching the
+// last match without requiring it to end the text held this tail instead.
+func TestHoldMarkdownBoundary_CompletedFenceThenTextEmitted(t *testing.T) {
+	text := "```py\nx = 1\n```\nplain tail"
+	emit, hold := holdMarkdownBoundary(text)
+	if hold != "" {
+		t.Errorf("held %q, want no hold after a completed fence line", hold)
+	}
+	if emit != text {
+		t.Errorf("emit = %q, want the whole input %q", emit, text)
+	}
+}
+
+// A trailing bold opener after a completed fence line is still held: the fence
+// rule must not fire and suppress the asterisk rule.
+func TestHoldMarkdownBoundary_CompletedFenceThenBoldOpenerHeld(t *testing.T) {
+	text := "```py\nx = 1\n```\nbold **"
+	emit, hold := holdMarkdownBoundary(text)
+	if hold != "**" {
+		t.Errorf("hold = %q, want %q", hold, "**")
+	}
+	if emit != "```py\nx = 1\n```\nbold " {
+		t.Errorf("emit = %q, want the text before the opener", emit)
+	}
+}
+
+// A tool-only turn announces no message item and holds nothing, so the
+// tool-transition closeMessage must emit no message lifecycle events at all.
+func TestHoldMarkdownBoundary_ToolOnlyEmitsNoMessageEvents(t *testing.T) {
+	s := respState()
+	events := TranslateOpenAIToResponses(&OpenAIChunk{
+		Choices: []OpenAIChoice{{Delta: OpenAIDelta{ToolCalls: []OpenAIToolCallStream{{
+			Index:    intPtr(0),
+			ID:       "call_1",
+			Function: &OpenAIFunctionStream{Name: "get_weather", Arguments: "{}"},
+		}}}}},
+	}, s)
+
+	// The tool item's own output_item.added is expected; no message item,
+	// content part or text events may appear.
+	for _, name := range []string{
+		"response.content_part.added",
+		"response.output_text.delta",
+		"response.output_text.done",
+		"response.content_part.done",
+	} {
+		if hasEvent(events, name) {
+			t.Errorf("tool-only turn emitted %q", name)
+		}
+	}
+	added := findEvent(t, events, "response.output_item.added")
+	if item := added["item"].(map[string]any); item["type"] != "function_call" {
+		t.Errorf("announced item type = %v, want function_call", item["type"])
+	}
+	want := []string{
+		"response.created",
+		"response.in_progress",
+		"response.output_item.added",
+		"response.function_call_arguments.delta",
+	}
+	if got := eventNames(events); !reflect.DeepEqual(got, want) {
+		t.Errorf("events = %q, want %q", got, want)
+	}
+}
+
+// Text held at the tool transition is flushed before the call is announced,
+// and the message closes exactly once.
+func TestHoldMarkdownBoundary_HoldFlushedBeforeToolCall(t *testing.T) {
+	s := respState()
+	var events []ResponsesEvent
+	events = append(events, TranslateOpenAIToResponses(&OpenAIChunk{
+		Choices: []OpenAIChoice{{Delta: OpenAIDelta{Content: "answer **"}}},
+	}, s)...)
+	events = append(events, TranslateOpenAIToResponses(&OpenAIChunk{
+		Choices: []OpenAIChoice{{Delta: OpenAIDelta{ToolCalls: []OpenAIToolCallStream{{
+			Index:    intPtr(0),
+			ID:       "call_1",
+			Function: &OpenAIFunctionStream{Name: "get_weather", Arguments: "{}"},
+		}}}}},
+	}, s)...)
+
+	want := []string{
+		"response.created",
+		"response.in_progress",
+		"response.output_item.added",
+		"response.content_part.added",
+		"response.output_text.delta",
+		"response.output_text.delta",
+		"response.output_text.done",
+		"response.content_part.done",
+		"response.output_item.done",
+		"response.output_item.added",
+		"response.function_call_arguments.delta",
+	}
+	if got := eventNames(events); !reflect.DeepEqual(got, want) {
+		t.Fatalf("events = %q, want %q", got, want)
+	}
+	if n := len(filterEvents(events, "response.output_text.done")); n != 1 {
+		t.Errorf("output_text.done emitted %d times, want 1", n)
+	}
+}
+
+// filterEvents counts the events with the given name.
+func filterEvents(events []ResponsesEvent, name string) []ResponsesEvent {
+	var out []ResponsesEvent
+	for _, ev := range events {
+		if ev.Event == name {
+			out = append(out, ev)
+		}
+	}
+	return out
+}

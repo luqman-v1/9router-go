@@ -1,6 +1,9 @@
 package translator
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // Markdown boundary hold-back for streaming text deltas.
 //
@@ -50,10 +53,10 @@ func holdMarkdownBoundary(text string) (emit, hold string) {
 	// info string and is emitted (a closing fence must not be glued to text).
 	// The held run is capped at maxMarkdownHold: a longer info string is
 	// emitted whole rather than held, so a broken half-fence is never buffered.
-	// The last match is the one that decides: a chunk can carry a whole code
-	// block plus the next block's partial opener, and only that trailing run is
-	// incomplete.
-	if loc := lastLineMatch(mdFenceInfoRun, text); loc != nil {
+	// Only the final line can be an incomplete opener: a chunk may carry a
+	// whole code block plus the next block's partial opener, and an earlier
+	// complete fence line must not hide the trailing text.
+	if loc := finalLineMatch(mdFenceInfoRun, text); loc != nil {
 		if len(text)-loc[0] <= maxMarkdownHold {
 			return text[:loc[0]], text[loc[0]:]
 		}
@@ -78,20 +81,16 @@ func holdMarkdownBoundary(text string) (emit, hold string) {
 	return text, ""
 }
 
-// lastLineMatch returns the span of the last line-anchored match in text, or nil.
-// Scanning with the offset pinned to the end of the previous match keeps this to
-// one pass without collecting every match.
-func lastLineMatch(re *regexp.Regexp, text string) []int {
-	var last []int
-	for off := 0; off <= len(text); {
-		loc := re.FindStringIndex(text[off:])
-		if loc == nil {
-			return last
-		}
-		last = []int{loc[0] + off, loc[1] + off}
-		off += loc[1]
+// finalLineMatch returns the span of re's match on the last line of text, or
+// nil. Only that line can end mid-opener, so the match is anchored to the last
+// newline instead of scanning and keeping every earlier match.
+func finalLineMatch(re *regexp.Regexp, text string) []int {
+	start := strings.LastIndexByte(text, '\n') + 1
+	loc := re.FindStringIndex(text[start:])
+	if loc == nil || start+loc[1] != len(text) {
+		return nil
 	}
-	return last
+	return []int{start + loc[0], len(text)}
 }
 
 // mdOpenerContext reports whether a delimiter run starting at suffixStart is an
