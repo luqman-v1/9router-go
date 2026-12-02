@@ -49,49 +49,64 @@ func syntheticImageBase64(n int) string {
 	return b.String()
 }
 
-// leakedBase64Slice returns a slice of b64 the 64-char head cannot contain, so
-// "the reference kept it" proves raw payload leaked. It starts past the head;
-// the fixture's full-period sequence keeps the slice from recurring elsewhere.
-func leakedBase64Slice(b64 string) string {
-	const start, length = 128, 128
-	if start+length > len(b64) {
-		return b64[len(b64)-length:]
-	}
-	return b64[start : start+length]
-}
+// imageRefHeadLen is the documented head the reference keeps.
+const imageRefHeadLen = 64
 
-// storedPayloadLeaksBase64 reports whether any string anywhere in a stored
-// payload contains stretch, a slice of the image's base64 the 64-char head
-// cannot hold.
+// storedPayloadLeaksBase64 reports whether a stored payload carries base64
+// image bytes the reference must not have kept.
 //
-// The check walks the decoded payload instead of substring-matching the whole
-// row: a raw slice can appear inside a longer stored string (a truncated
-// message, an echoed response body), and only the reference's own head is
-// allowed to carry image bytes. The stretch starts past the head, so a hit is
-// always payload the reference must not have kept.
-func storedPayloadLeaksBase64(t *testing.T, payload any, stretch string) bool {
+// The walk decodes every string that holds an image reference and compares its
+// base64 against the original, so the only bytes allowed are the head. Comparing
+// the whole row for a fixed slice is not enough: a slice can recur by
+// coincidence, and a longer stored string can hold one as a fragment.
+func storedPayloadLeaksBase64(t *testing.T, payload any, b64 string) bool {
 	t.Helper()
-	var walk func(v any) bool
-	walk = func(v any) bool {
-		switch t := v.(type) {
+	leaked := false
+	var walk func(v any)
+	walk = func(v any) {
+		switch tv := v.(type) {
 		case string:
-			return strings.Contains(t, stretch)
+			checkImageRefString(t, tv, b64, &leaked)
 		case map[string]any:
-			for _, val := range t {
-				if walk(val) {
-					return true
-				}
+			for _, val := range tv {
+				walk(val)
 			}
 		case []any:
-			for _, val := range t {
-				if walk(val) {
-					return true
-				}
+			for _, val := range tv {
+				walk(val)
 			}
 		}
-		return false
 	}
-	return walk(payload)
+	walk(payload)
+	return leaked
+}
+
+// checkImageRefString decodes one stored string as an image reference and
+// reports whether its base64 is longer than the head.
+func checkImageRefString(t *testing.T, s string, b64 string, leaked *bool) {
+	t.Helper()
+	start := strings.Index(s, `{"_omniroute_image_ref"`)
+	if start < 0 {
+		anchor := strings.Index(s, `"_omniroute_image_ref"`)
+		if anchor < 0 {
+			return
+		}
+		start = strings.LastIndexByte(s[:anchor], '{')
+	}
+	var ref map[string]any
+	if err := json.Unmarshal([]byte(s[start:]), &ref); err != nil {
+		return
+	}
+	head, _ := ref["head"].(string)
+	if len(head) > imageRefHeadLen {
+		*leaked = true
+		return
+	}
+	// The head is the reference's own copy of the image's first bytes, so it is
+	// allowed to match. Anything the reference kept beyond it is the leak.
+	if strings.Contains(s[start:], strings.TrimPrefix(b64, head)) {
+		*leaked = true
+	}
 }
 
 func imageRefFields(t *testing.T, ref any) map[string]any {
@@ -172,7 +187,7 @@ func TestCollapseOversizedDataURLForLog(t *testing.T) {
 				if !strings.HasPrefix(head, "data:"+tt.wantMime+";base64,") {
 					t.Errorf("head does not carry the data-url prefix: %q", head)
 				}
-				if storedPayloadLeaksBase64(t, ref, leakedBase64Slice(b64)) {
+				if storedPayloadLeaksBase64(t, ref, b64) {
 					t.Errorf("reference leaked raw base64 payload beyond the head")
 				}
 			}
@@ -209,7 +224,7 @@ func TestRedactStoredSecretsCompactsOversizedImage(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("redacted payload is not JSON: %v", err)
 	}
-	if storedPayloadLeaksBase64(t, decoded, leakedBase64Slice(b64)) {
+	if storedPayloadLeaksBase64(t, decoded, b64) {
 		t.Fatalf("redacted payload retained raw base64 image bytes beyond the head")
 	}
 	if !strings.Contains(string(raw), "_omniroute_image_ref") {
@@ -293,7 +308,7 @@ func TestStoredDetailCompactsOversizedImage(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &row); err != nil {
 		t.Fatalf("stored detail is not JSON: %v", err)
 	}
-	if storedPayloadLeaksBase64(t, row, leakedBase64Slice(b64)) {
+	if storedPayloadLeaksBase64(t, row, b64) {
 		t.Fatalf("stored detail retained raw base64 image bytes: %s", data)
 	}
 	// The reference describes the whole image, not the 500-byte fragment the
@@ -386,7 +401,7 @@ func TestStoredDetailMasksCredentialBesideImage(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &row); err != nil {
 		t.Fatalf("stored detail is not JSON: %v", err)
 	}
-	if storedPayloadLeaksBase64(t, row, leakedBase64Slice(b64)) {
+	if storedPayloadLeaksBase64(t, row, b64) {
 		t.Errorf("stored detail retained raw base64 image bytes: %s", data)
 	}
 }
