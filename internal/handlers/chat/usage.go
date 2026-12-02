@@ -593,6 +593,12 @@ func toolCallSignature(name, args string) string {
 
 // extractContent handles content that is either a string or array of content blocks.
 func extractContent(content any) string {
+	// Compaction runs here, before the per-message truncation the caller
+	// applies, because that truncation cuts by byte: an inline image reaching it
+	// is cut to a corrupt half-image no viewer can read, and its real size and
+	// identity are already gone by the time the stored row is redacted. The
+	// reference takes the full value's place inside the shared budget below.
+	content = compactOversizedImages(content)
 	switch v := content.(type) {
 	case string:
 		return v
@@ -636,6 +642,9 @@ func extractContent(content any) string {
 				thought, _ := m["thinking"].(string)
 				writePreview(&b, "[thinking "+truncateDetailText(thought, 200, "...")+"]")
 			}
+			if preview := imageBlockPreview(m); preview != "" {
+				writePreview(&b, preview)
+			}
 			if text, ok := m["text"].(string); ok {
 				writePreview(&b, truncateDetailText(text, constants.MaxMessageContentLen, "..."))
 			}
@@ -644,6 +653,30 @@ func extractContent(content any) string {
 	default:
 		return fmt.Sprintf("%v", content)
 	}
+}
+
+// imageBlockPreview renders an inline media block as the compact reference
+// compaction produced, or "" when the block carries no inline image.
+// Without it the block loop appended nothing for image_url/file blocks, so an
+// image was dropped from the stored row before redaction ever ran and the row
+// kept no trace of it at all. A block at or under the limit renders nothing
+// here and keeps its ordinary path.
+func imageBlockPreview(m map[string]any) string {
+	if inner, ok := m["image_url"].(map[string]any); ok {
+		if ref, ok := inner["url"].(map[string]any); ok {
+			if raw, err := json.Marshal(ref); err == nil {
+				return string(raw)
+			}
+		}
+	}
+	if inner, ok := m["file"].(map[string]any); ok {
+		if ref, ok := inner["file_data"].(map[string]any); ok {
+			if raw, err := json.Marshal(ref); err == nil {
+				return string(raw)
+			}
+		}
+	}
+	return ""
 }
 
 // writePreview appends one separator-prefixed fragment, cut to whatever is left

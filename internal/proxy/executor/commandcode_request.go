@@ -76,9 +76,13 @@ func commandcodeUserContentBlocks(content any) []any {
 }
 
 // commandcodeParseToolArguments mirrors upstream safeParseJson
-// (open-sse/translator/request/openai-to-commandcode.js:100): a JSON string
-// becomes the parsed object, a non-string value passes through, and a nil or
-// unparseable value becomes {} so input never serialises as null.
+// (open-sse/translator/request/openai-to-commandcode.js:100, aligned with
+// CLI v1.88.5 in decolua/9router@b114fa9f): a JSON string becomes the parsed
+// value, a non-string value passes through, and a nil or blank string becomes
+// {} so input never serialises as null. A string that parses to a scalar is
+// rescued as {value: parsed} and an unparseable string as {raw: s} — the CLI
+// v1.88.5 data bridge crashes on an empty {} input, and the rescue keeps the
+// payload inspectable instead of silently dropping the agent's arguments.
 func commandcodeParseToolArguments(v any) any {
 	if v == nil {
 		return map[string]any{}
@@ -87,18 +91,38 @@ func commandcodeParseToolArguments(v any) any {
 	if !ok {
 		return v
 	}
-	var parsed any
-	if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
 		return map[string]any{}
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return map[string]any{"raw": s}
 	}
 	if parsed == nil {
 		return map[string]any{}
 	}
-	return parsed
+	switch parsed.(type) {
+	case map[string]any, []any:
+		return parsed
+	default:
+		return map[string]any{"value": parsed}
+	}
 }
 
 // commandcodeToolResultMessage converts an OpenAI role:"tool" turn into the
 // tool-result block the provider accepts, on a role:"tool" message.
+//
+// Upstream parity: openai-to-commandcode.js:120-129 emits role ROLE.TOOL with
+// this exact block, aligned with CLI v1.88.5 in decolua/9router@b114fa9f.
+//
+// toolName: standard OpenAI SDK and Claude Code tool turns omit the name on
+// the response message, so the id is resolved through the assistant-turn
+// tool_calls pass (toolCallNames) and falls back to "unknown" — an empty
+// toolName crashes the provider's /alpha/generate validation.
+//
+// output type: a failed execution (is_error, or status "error") is carried as
+// {type:"error-text"} per the CLI wire protocol; everything else stays text.
 //
 // The provider validates params.messages[*] against a union of
 //
@@ -115,16 +139,25 @@ func commandcodeParseToolArguments(v any) any {
 //
 //	Invalid input: expected "tool" at "params.messages[N].role"
 //
-// while the tool-result fields themselves validated. Upstream parity:
-// openai-to-commandcode.js:120-129 emits role ROLE.TOOL with this exact block.
+// while the tool-result fields themselves validated.
 //
 // Superseded (2026-05-07): this used to emit role "user" on the strength of a
 // curl probe that read the schema header's "tool_result blocks (role=user)"
 // note as proof that "tool" is rejected. That read one union branch as the whole
 // schema; every tool turn was rejected as a result.
-func commandcodeToolResultMessage(msg map[string]any) map[string]any {
+func commandcodeToolResultMessage(msg map[string]any, toolCallNames map[string]string) map[string]any {
 	toolCallID, _ := msg["tool_call_id"].(string)
 	toolName, _ := msg["name"].(string)
+	if toolName == "" && toolCallID != "" {
+		toolName = toolCallNames[toolCallID]
+	}
+	if toolName == "" {
+		toolName = "unknown"
+	}
+	outputType := "text"
+	if commandcodeIsFailedToolResult(msg) {
+		outputType = "error-text"
+	}
 	return map[string]any{
 		"role": "tool",
 		"content": []any{map[string]any{
@@ -132,18 +165,47 @@ func commandcodeToolResultMessage(msg map[string]any) map[string]any {
 			"toolCallId": toolCallID,
 			"toolName":   toolName,
 			"output": map[string]any{
-				"type":  "text",
+				"type":  outputType,
 				"value": commandcodeFlattenText(msg["content"]),
 			},
 		}},
 	}
 }
 
+// commandcodeIsFailedToolResult reads the two spellings a failed tool
+// execution carries: the boolean is_error flag (Claude Code) and the
+// status:"error" marker (OpenAI-agents style). Both are written by clients
+// this gateway fronts; a truthy string spelling is accepted alongside the
+// bool because the field rides arbitrary client JSON.
+func commandcodeIsFailedToolResult(msg map[string]any) bool {
+	if v, ok := msg["is_error"]; ok {
+		switch t := v.(type) {
+		case bool:
+			if t {
+				return true
+			}
+		case string:
+			if strings.EqualFold(strings.TrimSpace(t), "true") {
+				return true
+			}
+		}
+	}
+	if status, _ := msg["status"].(string); strings.EqualFold(strings.TrimSpace(status), "error") {
+		return true
+	}
+	return false
+}
+
 // commandcodeAssistantBlocks mirrors upstream convertMessages' assistant branch
-// (openai-to-commandcode.js:130-155): empty content with no tool calls falls back
-// to one empty text block (JS:153); reasoning block (emitted when there is
-// reasoning text OR tool calls, using " " as the placeholder), then text, then
-// one tool-call block per OpenAI tool_call with parsed arguments.
+// (open-sse/translator/request/openai-to-commandcode.js:130-155), aligned with
+// CLI v1.88.5 in decolua/9router@b114fa9f: empty content with no tool calls
+// falls back to one empty text block; a reasoning block is emitted only when
+// there is non-blank reasoning text (the old dummy " " placeholder — and the
+// tool-calls-only emission — are dropped in 1.88.5); then text, then one
+// tool-call block per OpenAI tool_call with parsed arguments. The tool name
+// reads function.name first and falls back to the top-level name, and the
+// input reads function.arguments first and falls back to the top-level input
+// (the OpenAI Responses shape writes the arguments at the top level).
 func commandcodeAssistantBlocks(msg map[string]any) []any {
 	reasoning, _ := msg["reasoning_content"].(string)
 	if reasoning == "" {
@@ -155,10 +217,7 @@ func commandcodeAssistantBlocks(msg map[string]any) []any {
 	toolCalls, _ := msg["tool_calls"].([]any)
 
 	blocks := make([]any, 0, len(toolCalls)+2)
-	if reasoning != "" || len(toolCalls) > 0 {
-		if reasoning == "" {
-			reasoning = " "
-		}
+	if strings.TrimSpace(reasoning) != "" {
 		blocks = append(blocks, map[string]any{"type": "reasoning", "text": reasoning})
 	}
 	if text := commandcodeFlattenText(msg["content"]); text != "" {
@@ -170,19 +229,29 @@ func commandcodeAssistantBlocks(msg map[string]any) []any {
 			continue
 		}
 		toolCallID, _ := call["id"].(string)
-		toolName, _ := call["name"].(string)
 		fn, _ := call["function"].(map[string]any)
-		if toolName == "" && fn != nil {
+		toolName := ""
+		if fn != nil {
 			toolName, _ = fn["name"].(string)
 		}
-		if toolCallID == "" && fn != nil {
+		if toolName == "" {
+			toolName, _ = call["name"].(string)
+		}
+		if fn != nil && toolCallID == "" {
 			toolCallID, _ = fn["id"].(string)
+		}
+		inputArgs := any(nil)
+		if fn != nil {
+			inputArgs = fn["arguments"]
+		}
+		if inputArgs == nil {
+			inputArgs = call["input"]
 		}
 		blocks = append(blocks, map[string]any{
 			"type":       "tool-call",
 			"toolCallId": toolCallID,
 			"toolName":   toolName,
-			"input":      commandcodeParseToolArguments(fn["arguments"]),
+			"input":      commandcodeParseToolArguments(inputArgs),
 		})
 	}
 	if len(blocks) == 0 {
@@ -191,12 +260,90 @@ func commandcodeAssistantBlocks(msg map[string]any) []any {
 	return blocks
 }
 
+// commandcodeEffortLevels maps a client's reasoning-effort spelling onto the
+// level set the provider's schema accepts (upstream
+// decolua/9router@b114fa9f, thinkingUnified applyFormat for the commandcode
+// format, CLI v1.88.5). The two aliased spellings fold onto the set
+// (auto → high, minimal → low); a level outside the set is absent from the
+// map, so it is dropped rather than forwarded to a schema that rejects it.
+var commandcodeEffortLevels = map[string]string{
+	"off":     "off",
+	"low":     "low",
+	"medium":  "medium",
+	"high":    "high",
+	"xhigh":   "xhigh",
+	"max":     "max",
+	"auto":    "high",
+	"minimal": "low",
+}
+
+// commandcodeEffort reads the client's reasoning effort in the three
+// spellings this gateway fronts — the OpenAI reasoning_effort, the Claude
+// output_config.effort, and the nested reasoning.effort — in that precedence
+// (upstream openai-to-commandcode.js:228-236 in decolua/9router@b114fa9f) and
+// returns the clamped provider level. Only a string is read, matching
+// upstream's typeof check; the second spelling is consulted when the first is
+// absent, as upstream's nullish chain does.
+func commandcodeEffort(m map[string]any) (string, bool) {
+	raw, _ := m["reasoning_effort"].(string)
+	if raw == "" {
+		if cfg, ok := m["output_config"].(map[string]any); ok {
+			raw, _ = cfg["effort"].(string)
+		}
+	}
+	if raw == "" {
+		if r, ok := m["reasoning"].(map[string]any); ok {
+			raw, _ = r["effort"].(string)
+		}
+	}
+	level, ok := commandcodeEffortLevels[strings.ToLower(strings.TrimSpace(raw))]
+	return level, ok
+}
+
 // commandcodeConvertMessages mirrors upstream convertMessages
-// (open-sse/translator/request/openai-to-commandcode.js:106). Returns the
-// converted messages plus the joined system prompt ("" when there is none).
+// (open-sse/translator/request/openai-to-commandcode.js:106), aligned with
+// CLI v1.88.5 in decolua/9router@b114fa9f. Returns the converted messages
+// plus the joined system prompt ("" when there is none).
 // Deliberate local divergence from upstream: a developer role feeds the system
 // prompt instead of being downgraded to a user turn.
+//
+// The assistant-turn tool_calls pass runs first, exactly as upstream does:
+// role:"tool" responses from the standard OpenAI SDK and Claude Code omit the
+// tool name, so every assistant turn's tool_calls id → name is collected
+// before the conversion loop and consulted when a tool turn carries no name
+// of its own. Upstream falls back to the literal "unknown" after that, which
+// keeps the provider's toolName non-empty on every tool-result block.
 func commandcodeConvertMessages(rawMsgs []any) (messages []any, system string) {
+	toolCallNames := make(map[string]string, len(rawMsgs))
+	for _, raw := range rawMsgs {
+		msg, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if role, _ := msg["role"].(string); role != "assistant" {
+			continue
+		}
+		toolCalls, _ := msg["tool_calls"].([]any)
+		for _, rawCall := range toolCalls {
+			call, ok := rawCall.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := call["id"].(string)
+			if id == "" {
+				continue
+			}
+			name, _ := call["name"].(string)
+			if name == "" {
+				if fn, ok := call["function"].(map[string]any); ok {
+					name, _ = fn["name"].(string)
+				}
+			}
+			if name != "" {
+				toolCallNames[id] = name
+			}
+		}
+	}
 	converted := make([]any, 0, len(rawMsgs))
 	systemTexts := make([]string, 0, 2)
 	for _, raw := range rawMsgs {
@@ -211,7 +358,7 @@ func commandcodeConvertMessages(rawMsgs []any) (messages []any, system string) {
 				systemTexts = append(systemTexts, text)
 			}
 		case "tool":
-			converted = append(converted, commandcodeToolResultMessage(msg))
+			converted = append(converted, commandcodeToolResultMessage(msg, toolCallNames))
 		case "assistant":
 			converted = append(converted, map[string]any{
 				"role":    "assistant",

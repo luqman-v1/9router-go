@@ -68,7 +68,12 @@ type OpenAIUsage struct {
 	CacheCreation1hInputTokens int                      `json:"cache_creation_1h_input_tokens,omitempty"`
 	PromptTokensDetails        *PromptTokensDetails     `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails    *CompletionTokensDetails `json:"completion_tokens_details,omitempty"`
-	PromptCacheIncluded        bool                     `json:"-"`
+	// CacheWriteTokens is the `cache_write_tokens` spelling several gateways use
+	// for the same count `cache_creation_input_tokens` carries. It is kept apart
+	// from the flat field so the precedence between the two stays explicit.
+	CacheWriteTokens    int                 `json:"cache_write_tokens,omitempty"`
+	InputTokensDetails  *InputTokensDetails `json:"input_tokens_details,omitempty"`
+	PromptCacheIncluded bool                `json:"-"`
 }
 
 // claudeCacheCreation is Anthropic's per-window split of a cache write.
@@ -89,8 +94,40 @@ func (cc *claudeCacheCreation) apply(u *OpenAIUsage) {
 	u.CacheCreation1hInputTokens = cc.Ephemeral1h
 }
 
+// InputTokensDetails carries the Responses-shaped input token detail, including
+// the cache-write counters a provider reports nested rather than flat.
+type InputTokensDetails struct {
+	CachedTokens int `json:"cached_tokens"`
+	// CacheCreationTokens is the nested `cache_creation_tokens` spelling of the
+	// cache write. Zero means "not reported here", never "reported as zero".
+	CacheCreationTokens int `json:"cache_creation_tokens,omitempty"`
+	// CacheCreationInputTokens is the nested `cache_creation_input_tokens`
+	// spelling gateways built on new-api use.
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	// CacheWriteTokens is the nested `cache_write_tokens` alias.
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
+	// CacheCreationInPrompt records whether the write is already inside the
+	// prompt total. Nil means the provider stated no inclusion contract.
+	CacheCreationInPrompt *bool `json:"cache_creation_in_prompt,omitempty"`
+	// CacheCreation5mInputTokens and CacheCreation1hInputTokens carry the
+	// per-window split beside the nested total.
+	CacheCreation5mInputTokens int `json:"cache_creation_5m_input_tokens,omitempty"`
+	CacheCreation1hInputTokens int `json:"cache_creation_1h_input_tokens,omitempty"`
+}
+
 type PromptTokensDetails struct {
 	CachedTokens int `json:"cached_tokens"`
+	// CacheCreationTokens is the nested `cache_creation_tokens` spelling of the
+	// cache write, as chat-shaped upstreams report it.
+	CacheCreationTokens int `json:"cache_creation_tokens,omitempty"`
+	// CacheCreationInputTokens is the nested `cache_creation_input_tokens`
+	// spelling gateways built on new-api use.
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	// CacheWriteTokens is the nested `cache_write_tokens` alias.
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
+	// CacheCreationInPrompt records whether the write is already inside the
+	// prompt total. Nil means the provider stated no inclusion contract.
+	CacheCreationInPrompt *bool `json:"cache_creation_in_prompt,omitempty"`
 }
 
 func (u *OpenAIUsage) GetCachedTokens() int {
