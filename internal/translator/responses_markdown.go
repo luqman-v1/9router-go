@@ -1,9 +1,6 @@
 package translator
 
-import (
-	"regexp"
-	"strings"
-)
+import "regexp"
 
 // Markdown boundary hold-back for streaming text deltas.
 //
@@ -26,9 +23,9 @@ import (
 // a provider that streams a long unbroken info string. Inline (<=2 backticks)
 // and asterisk (<=3) runs are already within the cap.
 //
-// shortcut: opener-context only (no escaped-backtick state). Upgrade to the
-// full scanBacktickState port if a provider needs split escaped-backtick
-// handling.
+// shortcut: opener-context only (no escaped-backtick state), column 0 fences
+// (an indented fence is never held), and no 4+ backtick fence support. Upgrade
+// to the full scanBacktickState port if a provider needs them.
 
 const maxMarkdownHold = 32
 
@@ -53,13 +50,14 @@ func holdMarkdownBoundary(text string) (emit, hold string) {
 	// info string and is emitted (a closing fence must not be glued to text).
 	// The held run is capped at maxMarkdownHold: a longer info string is
 	// emitted whole rather than held, so a broken half-fence is never buffered.
-	if loc := mdFenceInfoRun.FindStringIndex(text); loc != nil && loc[1] == len(text) {
-		if !strings.Contains(text[loc[1]:], "```") && mdOpenerContext(text, loc[0]) {
-			if len(text)-loc[0] <= maxMarkdownHold {
-				return text[:loc[0]], text[loc[0]:]
-			}
-			return text, ""
+	// The last match is the one that decides: a chunk can carry a whole code
+	// block plus the next block's partial opener, and only that trailing run is
+	// incomplete.
+	if loc := lastLineMatch(mdFenceInfoRun, text); loc != nil {
+		if len(text)-loc[0] <= maxMarkdownHold {
+			return text[:loc[0]], text[loc[0]:]
 		}
+		return text, ""
 	}
 	// Trailing backtick run of 1-2 (inline-code opener); a run of 3+ is a
 	// fence delimiter and is emitted (a plain "```" closing fence must not be
@@ -78,6 +76,22 @@ func holdMarkdownBoundary(text string) (emit, hold string) {
 		}
 	}
 	return text, ""
+}
+
+// lastLineMatch returns the span of the last line-anchored match in text, or nil.
+// Scanning with the offset pinned to the end of the previous match keeps this to
+// one pass without collecting every match.
+func lastLineMatch(re *regexp.Regexp, text string) []int {
+	var last []int
+	for off := 0; off <= len(text); {
+		loc := re.FindStringIndex(text[off:])
+		if loc == nil {
+			return last
+		}
+		last = []int{loc[0] + off, loc[1] + off}
+		off += loc[1]
+	}
+	return last
 }
 
 // mdOpenerContext reports whether a delimiter run starting at suffixStart is an

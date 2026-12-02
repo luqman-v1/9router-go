@@ -78,7 +78,7 @@ func TranslateOpenAIToResponses(chunk *OpenAIChunk, s *ResponsesState) []Respons
 		// limit is a different truncation from one cut by a dropped connection,
 		// and closeToolCall needs to tell them apart.
 		s.FinishReason = *choice.FinishReason
-		for _, idx := range sortedIntKeys(s.MsgItemAdded) {
+		for _, idx := range s.openMessageIdxs() {
 			s.closeMessage(&out, idx)
 		}
 		s.closeReasoning(&out)
@@ -149,7 +149,7 @@ func FlushResponses(s *ResponsesState) []ResponsesEvent {
 	}
 
 	var out []ResponsesEvent
-	for _, idx := range sortedIntKeys(s.MsgItemAdded) {
+	for _, idx := range s.openMessageIdxs() {
 		s.closeMessage(&out, idx)
 	}
 	s.closeReasoning(&out)

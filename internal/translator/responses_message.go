@@ -157,9 +157,11 @@ func (s *ResponsesState) emitMarkdownContent(out *[]ResponsesEvent, idx int, con
 
 // closeMessage finalizes the message item carrying the buffered answer text.
 func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
-	if !s.MsgItemAdded[idx] || s.MsgItemDone[idx] {
+	if s.MsgItemDone[idx] {
 		return
 	}
+	// The hold flush below opens the item through emitMarkdownContent, so a
+	// stream whose whole answer is a holdable opener still gets an item.
 	s.MsgItemDone[idx] = true
 
 	// Flush any Markdown opener still held as a final delta so the concatenated
@@ -215,6 +217,23 @@ func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
 		"item":         item,
 	})
 	s.recordCompletedOutputItem(idx, item)
+}
+
+// openMessageIdxs lists the message items still needing a close: one that was
+// announced, or one whose whole answer is a held Markdown opener and so has no
+// item yet. Iterating MsgItemAdded alone drops the held bytes of a hold-only
+// stream.
+func (s *ResponsesState) openMessageIdxs() []int {
+	open := make(map[int]bool, len(s.MsgItemAdded)+len(s.MsgHoldBuf))
+	for k := range s.MsgItemAdded {
+		open[k] = true
+	}
+	for k, hold := range s.MsgHoldBuf {
+		if hold != "" {
+			open[k] = true
+		}
+	}
+	return sortedIntKeys(open)
 }
 
 func (s *ResponsesState) messageItemID(idx int) string {

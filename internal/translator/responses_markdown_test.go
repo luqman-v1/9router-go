@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -152,5 +153,110 @@ func TestHoldMarkdownBoundary_LongRunEmittedWhole(t *testing.T) {
 		if emit != in {
 			t.Errorf("input %q emitted %q, want whole", in, emit)
 		}
+	}
+}
+
+// A stream whose whole answer is a holdable opener holds every byte until the
+// close, so the flush is the only thing that can emit it. Iterating the
+// announced items alone loses the answer: this is the data-loss regression.
+func TestHoldMarkdownBoundary_HoldOnlyStreamFlushedWhole(t *testing.T) {
+	for _, chunks := range [][]string{
+		{"```g"},
+		{"**"},
+		{"`", "`"},
+	} {
+		want := strings.Join(chunks, "")
+		deltas, done := collectTextDeltas(t, chunks)
+		if joined := strings.Join(deltas, ""); joined != want {
+			t.Errorf("chunks %q: concatenated deltas = %q, want %q", chunks, joined, want)
+		}
+		if done != want {
+			t.Errorf("chunks %q: output_text.done = %q, want %q", chunks, done, want)
+		}
+	}
+}
+
+// A chunk that carries a whole fenced block plus the next block's partial
+// opener must hold that trailing run. Matching the leftmost fence line instead
+// lets the partial opener through as its own delta, which is the #1753 symptom.
+func TestHoldMarkdownBoundary_EarlierCompleteFenceStillHoldsTrailingOpener(t *testing.T) {
+	tests := []struct {
+		name   string
+		chunks []string
+		want   string
+		bad    string
+	}{
+		{
+			name:   "one chunk carries block and opener",
+			chunks: []string{"```py\nx = 1\n```p", "y\n```\ndone"},
+			want:   "```py\nx = 1\n```py\n```\ndone",
+			bad:    "```py\nx = 1\n```p",
+		},
+		{
+			name:   "opener split across three chunks",
+			chunks: []string{"```go", "\nx := 1\n```p", "y\n```\ndone"},
+			want:   "```go\nx := 1\n```py\n```\ndone",
+			bad:    "```go\nx := 1\n```p",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			deltas, done := collectTextDeltas(t, tt.chunks)
+			if joined := strings.Join(deltas, ""); joined != tt.want {
+				t.Errorf("concatenated deltas = %q, want %q", joined, tt.want)
+			}
+			if done != tt.want {
+				t.Errorf("output_text.done = %q, want %q", done, tt.want)
+			}
+			for _, d := range deltas {
+				if d == tt.bad {
+					t.Errorf("a partial fence opener was emitted as its own delta: %q", d)
+				}
+			}
+		})
+	}
+}
+
+// Lifecycle order is part of the contract: the flushed hold is a delta inside
+// the open content part, so it must precede output_text.done, and the terminal
+// event stays last. A tool call closes the message before the call is announced.
+func TestHoldMarkdownBoundary_LifecycleOrderWithFlush(t *testing.T) {
+	s := respState()
+	var events []ResponsesEvent
+	for _, c := range []string{"answer **"} {
+		events = append(events, TranslateOpenAIToResponses(&OpenAIChunk{
+			Choices: []OpenAIChoice{{Delta: OpenAIDelta{Content: c}}},
+		}, s)...)
+	}
+	events = append(events, FlushResponses(s)...)
+
+	want := []string{
+		"response.created",
+		"response.in_progress",
+		"response.output_item.added",
+		"response.content_part.added",
+		"response.output_text.delta",
+		"response.output_text.delta",
+		"response.output_text.done",
+		"response.content_part.done",
+		"response.output_item.done",
+		"response.completed",
+	}
+	if got := eventNames(events); !reflect.DeepEqual(got, want) {
+		t.Fatalf("events = %q, want %q", got, want)
+	}
+
+	var deltas []string
+	for _, ev := range events {
+		if ev.Event == "response.output_text.delta" {
+			deltas = append(deltas, ev.Data["delta"].(string))
+		}
+	}
+	if strings.Join(deltas, "") != "answer **" {
+		t.Errorf("deltas = %q, want %q", deltas, "answer **")
+	}
+	if done := findEvent(t, events, "response.output_text.done"); done["text"] != "answer **" {
+		t.Errorf("output_text.done text = %v, want %q", done["text"], "answer **")
 	}
 }
