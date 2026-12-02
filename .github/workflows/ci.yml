@@ -442,8 +442,12 @@ jobs:
       # `-covermode=atomic` even without -race: the default `set` mode is
       # undefined under concurrent execution, and several packages run tests in
       # parallel, which would make the total vary between runs for no reason.
+      # -coverpkg=./... keeps every build in the run in one configuration: without
+      # it the packages importing internal/daemon compile twice (instrumented for
+      # cmd/9router-go's coverage binary, plain elsewhere) and the second link
+      # fails with a fingerprint mismatch. Fix: #1767.
       - name: Test with coverage
-        run: go test -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+        run: go test -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
       - name: Coverage gate
         run: bash scripts/coverage-gate.sh coverage.out
       # Published so a reviewer can see *which* functions moved, not just that
