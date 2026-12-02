@@ -296,10 +296,6 @@ func cacheCreationSplitJSON(usage *translator.OpenAIUsage) string {
 }
 
 func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
-	// usagePresent records whether the caller handed over a real upstream receipt
-	// before the nil guard below replaces it with an empty struct. The evidence
-	// policy differs: only the no-receipt path estimates from the body/response.
-	usagePresent := usage != nil
 	if usage == nil {
 		usage = &translator.OpenAIUsage{}
 	}
@@ -315,7 +311,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		metrics.OutputTokens = usage.CompletionTokens
 	}
 
-	evidence := estimateUsageEvidence(usage, usagePresent, requestBody, respContent)
+	evidence := estimateUsageEvidence(usage, requestBody, respContent)
 
 	totalTokens := usage.PromptTokens + usage.CompletionTokens
 	cachedTokens := usage.GetCachedTokens()

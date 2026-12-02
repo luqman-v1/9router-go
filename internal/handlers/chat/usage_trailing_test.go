@@ -72,64 +72,15 @@ func TestUsageEvidenceJSONRoundTrip(t *testing.T) {
 	}
 }
 
-// TestEstimateUsageEvidence pins the accounting contract for the no-receipt path
-// (usagePresent=false, as logUsage passes for nil usage): a missing counter is
-// filled from the body/response and tagged estimated.
+// TestEstimateUsageEvidence pins the accounting contract: the numeric fill is
+// the legacy behavior (a zero counter is estimated from the body/response), a
+// filled counter is tagged estimated, a positive counter stays reported, and a
+// zero that was not filled is unknown (a typed zero cannot be told from an
+// omitted field).
 func TestEstimateUsageEvidence(t *testing.T) {
-	tests := []struct {
-		name          string
-		usage         *translator.OpenAIUsage
-		body          []byte
-		resp          string
-		wantPrompt    int
-		wantCompleted int
-		wantInput     usageSource
-		wantOutput    usageSource
-	}{
-		{
-			name:          "missing usage is estimated from body and response",
-			usage:         &translator.OpenAIUsage{},
-			body:          []byte(`{"messages":[{"role":"user","content":"hello"}]}`),
-			resp:          "a long enough response text to estimate the output count",
-			wantPrompt:    12,
-			wantCompleted: 14,
-			wantInput:     usageEstimated,
-			wantOutput:    usageEstimated,
-		},
-		{
-			name:       "no body or response stays unknown",
-			usage:      &translator.OpenAIUsage{},
-			wantInput:  usageUnknown,
-			wantOutput: usageUnknown,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := estimateUsageEvidence(tt.usage, false, tt.body, tt.resp)
-			if tt.wantPrompt != 0 && tt.usage.PromptTokens != tt.wantPrompt {
-				t.Errorf("prompt_tokens = %d, want %d", tt.usage.PromptTokens, tt.wantPrompt)
-			}
-			if tt.usage.CompletionTokens != tt.wantCompleted {
-				t.Errorf("completion_tokens = %d, want %d", tt.usage.CompletionTokens, tt.wantCompleted)
-			}
-			if e.Input.Source != tt.wantInput {
-				t.Errorf("input evidence = %q, want %q", e.Input.Source, tt.wantInput)
-			}
-			if e.Output.Source != tt.wantOutput {
-				t.Errorf("output evidence = %q, want %q", e.Output.Source, tt.wantOutput)
-			}
-		})
-	}
-}
-
-// TestEstimateUsageEvidencePresent pins the nonnil-receipt contract: a reported
-// count stays reported, an ambiguous zero is never overwritten and is tagged
-// unknown (never reported), and an absent cache field is unknown rather than
-// reported through a zero.
-func TestEstimateUsageEvidencePresent(t *testing.T) {
-	t.Run("reported counts stay reported", func(t *testing.T) {
+	t.Run("reported usage stays reported", func(t *testing.T) {
 		usage := &translator.OpenAIUsage{PromptTokens: 30, CompletionTokens: 10}
-		e := estimateUsageEvidence(usage, true, []byte(`{"messages":[{"role":"user","content":"hello"}]}`), "a long enough response text to estimate the output count")
+		e := estimateUsageEvidence(usage, []byte(`{"messages":[{"role":"user","content":"hello"}]}`), "a long enough response text to estimate the output count")
 		if usage.PromptTokens != 30 || usage.CompletionTokens != 10 {
 			t.Fatalf("reported counts must not be overwritten: %+v", usage)
 		}
@@ -138,29 +89,37 @@ func TestEstimateUsageEvidencePresent(t *testing.T) {
 		}
 	})
 
-	t.Run("ambiguous zero is not overwritten and not reported", func(t *testing.T) {
+	t.Run("missing usage is estimated from body and response", func(t *testing.T) {
 		usage := &translator.OpenAIUsage{}
-		e := estimateUsageEvidence(usage, true, []byte(`{"messages":[{"role":"user","content":"hello world, long enough to estimate"}]}`), "a long enough response text to estimate the output count")
-		if usage.PromptTokens != 0 || usage.CompletionTokens != 0 {
-			t.Fatalf("a nonnil receipt zero must not be overwritten: %+v", usage)
+		e := estimateUsageEvidence(usage, []byte(`{"messages":[{"role":"user","content":"hello"}]}`), "a long enough response text to estimate the output count")
+		if usage.PromptTokens != 12 || usage.CompletionTokens != 14 {
+			t.Fatalf("numeric estimate changed: %+v", usage)
 		}
-		if e.Input.Source == usageReported || e.Output.Source == usageReported {
-			t.Fatalf("an ambiguous zero must never be claimed reported: %+v", e)
+		if e.Input.Source != usageEstimated || e.Output.Source != usageEstimated {
+			t.Fatalf("filled counters must be estimated: %+v", e)
+		}
+	})
+
+	t.Run("zero with no body or response stays unknown", func(t *testing.T) {
+		usage := &translator.OpenAIUsage{}
+		e := estimateUsageEvidence(usage, nil, "")
+		if usage.PromptTokens != 0 || usage.CompletionTokens != 0 {
+			t.Fatalf("nothing to estimate from: %+v", usage)
 		}
 		if e.Input.Source != usageUnknown || e.Output.Source != usageUnknown {
-			t.Fatalf("an ambiguous zero must be unknown: %+v", e)
+			t.Fatalf("unfilled zero must be unknown: %+v", e)
 		}
 	})
 
 	t.Run("absent cache is unknown, positive cache is reported", func(t *testing.T) {
 		absent := &translator.OpenAIUsage{PromptTokens: 5, CompletionTokens: 2}
-		e := estimateUsageEvidence(absent, true, nil, "")
+		e := estimateUsageEvidence(absent, nil, "")
 		if e.CacheRead.Source != usageUnknown || e.CacheCreation.Source != usageUnknown {
 			t.Fatalf("absent cache must be unknown: %+v", e)
 		}
 
 		present := &translator.OpenAIUsage{PromptTokens: 5, CompletionTokens: 2, CachedTokens: 4, CacheCreationInputTokens: 3}
-		e = estimateUsageEvidence(present, true, nil, "")
+		e = estimateUsageEvidence(present, nil, "")
 		if e.CacheRead.Source != usageReported || e.CacheCreation.Source != usageReported {
 			t.Fatalf("positive cache must be reported: %+v", e)
 		}
@@ -169,13 +128,17 @@ func TestEstimateUsageEvidencePresent(t *testing.T) {
 
 // TestLogUsagePersistsUsageEvidence is the production regression: logUsage must
 // write usage_evidence into the stored usageHistory.tokens blob beside the
-// numeric placeholders. It pins the persisted policy end to end:
+// numeric placeholders, and the numeric accounting (prompt, completion, total)
+// must be identical to the legacy behavior. It pins the persisted policy end to
+// end for empty, partial and positive typed receipts:
 //   - absent cache fields are unknown, not reported through a zero;
 //   - a positive cache count is reported;
-//   - nil usage keeps the existing body/response estimates;
-//   - a nonnil receipt with an ambiguous zero is not overwritten and is not
-//     claimed reported.
+//   - a filled counter is estimated, an unfilled zero is unknown;
+//   - the numeric values match the base estimate for the same input.
 func TestLogUsagePersistsUsageEvidence(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":"hello world, this is a long enough prompt to estimate"}]}`)
+	resp := "a long enough response text to estimate the output count"
+
 	tests := []struct {
 		name       string
 		usage      *translator.OpenAIUsage
@@ -191,7 +154,7 @@ func TestLogUsagePersistsUsageEvidence(t *testing.T) {
 		{
 			name:       "reported usage with absent cache",
 			usage:      &translator.OpenAIUsage{PromptTokens: 30, CompletionTokens: 10},
-			body:       []byte(`{"messages":[{"role":"user","content":"hello"}]}`),
+			body:       body,
 			wantInput:  usageReported,
 			wantOutput: usageReported,
 			wantCacheR: usageUnknown,
@@ -202,7 +165,7 @@ func TestLogUsagePersistsUsageEvidence(t *testing.T) {
 		{
 			name:       "positive cache is reported",
 			usage:      &translator.OpenAIUsage{PromptTokens: 30, CompletionTokens: 10, CachedTokens: 8, CacheCreationInputTokens: 5},
-			body:       []byte(`{"messages":[{"role":"user","content":"hello"}]}`),
+			body:       body,
 			wantInput:  usageReported,
 			wantOutput: usageReported,
 			wantCacheR: usageReported,
@@ -211,28 +174,28 @@ func TestLogUsagePersistsUsageEvidence(t *testing.T) {
 			wantComp:   10,
 		},
 		{
-			name:       "nil usage keeps existing estimates",
-			usage:      nil,
-			body:       []byte(`{"messages":[{"role":"user","content":"hello"}]}`),
-			resp:       "a long enough response text to estimate the output count",
+			name:       "empty receipt keeps legacy estimates",
+			usage:      &translator.OpenAIUsage{},
+			body:       body,
+			resp:       resp,
 			wantInput:  usageEstimated,
 			wantOutput: usageEstimated,
 			wantCacheR: usageUnknown,
 			wantCacheC: usageUnknown,
-			wantPrompt: 12,
+			wantPrompt: 24,
 			wantComp:   14,
 		},
 		{
-			name:       "nonnil ambiguous zero is not overwritten or reported",
-			usage:      &translator.OpenAIUsage{},
-			body:       []byte(`{"messages":[{"role":"user","content":"hello world, long enough to estimate"}]}`),
-			resp:       "a long enough response text to estimate the output count",
-			wantInput:  usageUnknown,
-			wantOutput: usageUnknown,
+			name:       "partial receipt fills only the missing counter",
+			usage:      &translator.OpenAIUsage{PromptTokens: 20},
+			body:       body,
+			resp:       resp,
+			wantInput:  usageReported,
+			wantOutput: usageEstimated,
 			wantCacheR: usageUnknown,
 			wantCacheC: usageUnknown,
-			wantPrompt: 0,
-			wantComp:   0,
+			wantPrompt: 20,
+			wantComp:   14,
 		},
 	}
 
@@ -270,9 +233,10 @@ func TestLogUsagePersistsUsageEvidence(t *testing.T) {
 				t.Fatalf("unmarshal stored tokens: %v (got %q)", err, tokensJSON)
 			}
 
-			// The numeric placeholders must be present and match the policy.
+			// Numeric accounting must be identical to the legacy estimate.
 			assertStoredInt(t, stored, "prompt_tokens", tt.wantPrompt)
 			assertStoredInt(t, stored, "completion_tokens", tt.wantComp)
+			assertStoredInt(t, stored, "total_tokens", tt.wantPrompt+tt.wantComp)
 
 			evidence, ok := stored["usage_evidence"].(map[string]any)
 			if !ok {
