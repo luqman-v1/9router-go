@@ -102,9 +102,14 @@ func checkImageRefString(t *testing.T, s string, b64 string, leaked *bool) {
 		*leaked = true
 		return
 	}
-	// The head is the reference's own copy of the image's first bytes, so it is
-	// allowed to match. Anything the reference kept beyond it is the leak.
-	if strings.Contains(s[start:], strings.TrimPrefix(b64, head)) {
+	// The head is the data-url prefix followed by that many base64 characters.
+	// Only those characters may appear; anything past them is the leak.
+	prefix := "data:" + testImageMime + ";base64,"
+	kept := len(head) - len(prefix)
+	if kept < 0 {
+		kept = 0
+	}
+	if strings.Contains(s[start:], b64[kept:]) {
 		*leaked = true
 	}
 }
