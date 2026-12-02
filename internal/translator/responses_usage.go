@@ -46,18 +46,27 @@ func ParseResponsesUsage(body []byte) *OpenAIUsage {
 	}
 	writeCount, writeReported := cacheCreationTokensFromUsage(raw)
 	if u == nil {
+		// A body carrying only the Chat spellings still has a usage object;
+		// rebuilding it from the raw half keeps the write resolvable.
 		if len(raw) == 0 || string(raw) == "null" {
 			return nil
 		}
-		// A body carrying only the Chat spellings still has a usage object;
-		// rebuilding it from the raw half keeps the write resolvable.
 		u = &ResponsesUsage{}
 		if json.Unmarshal(raw, u) != nil {
 			return nil
 		}
 	}
+	// Reject a usage object that carries no information at all: every counter
+	// zero, no details object, no cache write. This matches base 469edcfa5,
+	// which left the struct zero only when nothing was set, and rejects
+	// malformed values (`{"usage":5}`, `{"usage":"abc"}`,
+	// `{"usage":{"input_tokens":"abc"}}`) that decode to an empty struct.
+	// A present details object (even cached_tokens: 0) or a details-only
+	// reasoning count is a real report and is kept.
 	if u.InputTokens == 0 && u.PromptTokens == 0 && u.OutputTokens == 0 && u.CompletionTokens == 0 &&
-		u.CachedTokens == 0 && u.CacheReadInputTokens == 0 && !writeReported {
+		u.CachedTokens == 0 && u.CacheReadInputTokens == 0 &&
+		u.InputTokensDetails == nil && u.PromptTokensDetails == nil &&
+		u.OutputTokensDetails == nil && u.CompletionTokensDetails == nil && !writeReported {
 		return nil
 	}
 

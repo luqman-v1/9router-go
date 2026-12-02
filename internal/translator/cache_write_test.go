@@ -582,6 +582,49 @@ func TestParseResponsesUsageMalformedReturnsNil(t *testing.T) {
 	}
 }
 
+// TestParseResponsesUsageAllZeroDetails pins that a present usage object whose
+// counters are all zero is still returned, matching base 469edcfa5. The
+// dashboard bills an explicit cached_tokens: 0 and a details-only reasoning
+// count; an over-eager all-zero guard dropped both.
+func TestParseResponsesUsageAllZeroDetails(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		wantCached  int
+		wantDetails bool
+		wantReason  int
+	}{
+		{
+			name:        "explicit cached_tokens zero under input details",
+			body:        `{"usage":{"input_tokens":0,"output_tokens":0,"input_tokens_details":{"cached_tokens":0}}}`,
+			wantCached:  0,
+			wantDetails: true,
+		},
+		{
+			name:       "details-only reasoning with zero tokens",
+			body:       `{"usage":{"input_tokens":0,"output_tokens":0,"output_tokens_details":{"reasoning_tokens":7}}}`,
+			wantReason: 7,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := ParseResponsesUsage([]byte(tt.body))
+			if u == nil {
+				t.Fatal("expected usage, got nil")
+			}
+			if u.CachedTokens != tt.wantCached {
+				t.Errorf("CachedTokens = %d, want %d", u.CachedTokens, tt.wantCached)
+			}
+			if tt.wantDetails && u.PromptTokensDetails == nil {
+				t.Error("expected PromptTokensDetails populated, got nil")
+			}
+			if u.ReasoningTokens() != tt.wantReason {
+				t.Errorf("ReasoningTokens() = %d, want %d", u.ReasoningTokens(), tt.wantReason)
+			}
+		})
+	}
+}
+
 // TestAccumulateClaudeStreamUsageNested verifies Suggestion 5: message_start
 // resolves nested cache-write containers before computing PromptTokens.
 func TestAccumulateClaudeStreamUsageNested(t *testing.T) {
