@@ -26,15 +26,14 @@ import (
 // about itself, so it is always on and not configurable.
 var storedSecretEngine = guardrails.NewEngine([]string{"secrets"}, guardrails.ActionMask)
 
-// redactStoredSecrets masks credential-shaped strings in a request-detail
-// payload.
+// redactStoredSecrets masks credential-shaped strings and compacts oversized
+// inline images in a request-detail payload before it reaches the database.
 //
-// The payload is normalised through JSON first: the logging helpers build
-// typed values ([]map[string]string for the messages, structs for the fallback
-// attempts), and ScanJSON's walker only descends generic maps and slices — a
-// typed one is passed through untouched, which is exactly where a pasted key
-// lives. Decoding and re-encoding erases the types in one pass, and every value
-// here is already JSON-shaped, so nothing is lost.
+// Compaction runs after the mask so a credential is still masked before its
+// bytes are dropped. It runs unconditionally: a payload with no secret shape
+// can still hold an oversized image, and the reference must replace it inside
+// the shared message budget — otherwise the per-message truncation cuts it to
+// a corrupt fragment before redaction ever sees it.
 func redactStoredSecrets(payload map[string]any) map[string]any {
 	if len(payload) == 0 {
 		return payload
