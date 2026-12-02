@@ -19,7 +19,10 @@
 - `TestFreePiForward_SendsSessionHeadersAndLeavesBodyAlone` now stubs
   `/client-version` instead of dialing the live feed, so the header assertion is
   offline and deterministic (AGENTS.md §5.C).
-- Verified with new Go tests: a pinned 429 and a pinned 500 both reach the
-  healthy account behind the pin, and a refused dial on the first account
-  reaches the next one. All three fail on the previous code and pass with the
-  fix; the full `go test ./...` suite is green.
+- Verified with new unit tests and a feature integration case: a pinned 429, a
+  pinned 500 and a refused dial on the first account each reach the healthy
+  account behind the pin. The integration case drives the real router
+  (`internal/integration/pinned_failover_test.go`) rather than calling the
+  handler directly. All of them fail on the previous `fallback.go` and pass
+  with the fix; the full `go test ./...` and `make test-integration` suites are
+  green.
