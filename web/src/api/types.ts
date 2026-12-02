@@ -396,6 +396,12 @@ export interface Settings {
   ssoType?: string
   oidcIssuerUrl?: string
   oidcClientId?: string
+  /**
+   * OIDC client secret for confidential clients. The server strips it from
+   * GET /api/settings responses, so it is write-only here: the form never
+   * pre-fills it and only sends it when the operator typed a new value.
+   */
+  oidcClientSecret?: string
   oidcScopes?: string
   oidcLoginLabel?: string
   samlEntryPoint?: string
