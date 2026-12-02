@@ -984,6 +984,13 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		r.Get("/api/cli-tools/pi-settings", piH.HandleGet)
 		r.Post("/api/cli-tools/pi-settings", piH.HandlePost)
 		r.Delete("/api/cli-tools/pi-settings", piH.HandleDelete)
+		// Codex CLI per-profile model selection: one
+		// ~/.codex/<name>.config.toml per profile, used as `codex -p <name>`.
+		// It writes into the operator's home like the handlers above.
+		codexProfilesH := media.NewCodexProfilesHandler()
+		r.Get("/api/cli-tools/codex-profiles", codexProfilesH.HandleProfiles)
+		r.Post("/api/cli-tools/codex-profiles", codexProfilesH.HandleCreateProfile)
+		r.Delete("/api/cli-tools/codex-profiles", codexProfilesH.HandleDeleteProfile)
 		// The nine clientconfig adapters (claude, codex, opencode, droid,
 		// crush, kilo, cline, pi, omp) each answer the same three verbs.
 		// Upstream gives every client its own Next route; here one handler
