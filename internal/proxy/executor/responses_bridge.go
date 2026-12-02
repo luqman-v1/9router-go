@@ -325,7 +325,7 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 	// declared, which is the same class of break the fitting exists to avoid.
 	if req.IsStream {
 		hw := proxy.NewHeartbeatWriterResponses(req.Ctx, w, 0)
-		defer hw.Close()
+		defer func() { _ = hw.Close() }()
 		return sseStream(sseStreamOpts{
 			W: hw, Upstream: upstream, Translate: false,
 			StartTime: req.StartTime, TTFT: req.TTFT, Buf: req.ResponseBuf, Ctx: req.Ctx,
