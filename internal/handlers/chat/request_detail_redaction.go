@@ -42,12 +42,16 @@ func redactStoredSecrets(payload map[string]any) map[string]any {
 	if err != nil {
 		return payload
 	}
-	// Fast path: a payload with no secret-detector literal in its wire bytes
-	// cannot produce a finding, so the decode and the recursive walk are skipped.
-	// The walk only rewrites a payload when a detector fires, and the caller
-	// marshals this payload straight into a JSON column, so returning the typed
-	// map here is byte-identical downstream to the walked-and-untouched one.
+	// Compaction runs first: a payload with no secret-detector literal can
+	// still hold an oversized inline image, and the reference has to replace it
+	// before the per-message truncation cuts it to a corrupt fragment. It is
+	// cheap — length first, anchored match only for strings already over the
+	// limit — and the fast path below then applies to the compacted payload.
+	compacted := compactOversizedImages(payload)
 	if !guardrails.HasSecretShape(raw) {
+		if m, ok := compacted.(map[string]any); ok {
+			return m
+		}
 		return payload
 	}
 	var generic map[string]any
@@ -55,7 +59,7 @@ func redactStoredSecrets(payload map[string]any) map[string]any {
 		return payload
 	}
 	mutated, _ := storedSecretEngine.ScanJSON(generic)
-	compacted := compactOversizedImages(mutated)
+	compacted = compactOversizedImages(mutated)
 	masked, ok := compacted.(map[string]any)
 	if !ok {
 		return payload
