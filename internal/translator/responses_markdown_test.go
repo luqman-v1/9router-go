@@ -86,10 +86,15 @@ func TestHoldMarkdownBoundary_SplitMarkersAreNeverPartialDeltas(t *testing.T) {
 	}
 }
 
-// A plain "```" closing fence is emitted, not held, so it is not glued to the
-// following text; a trailing marker with no following chunk is flushed whole.
+// A plain "```" closing fence is emitted as its own delta, not held, so it is
+// not glued to the following chunk; a trailing marker with no following chunk
+// is flushed whole. Asserting deltas[0] == "```" is the regression guard: a
+// cap that holds a 3-backtick run (maxMarkdownHold < 3) fails here.
 func TestHoldMarkdownBoundary_ClosingFenceAndTrailingFlush(t *testing.T) {
 	deltas, done := collectTextDeltas(t, []string{"```", "plain text"})
+	if len(deltas) == 0 || deltas[0] != "```" {
+		t.Fatalf("closing fence: deltas[0] = %q, want %q (a 3-backtick run must be emitted, not held)", deltas, "```")
+	}
 	if joined := strings.Join(deltas, ""); joined != "```plain text" || done != "```plain text" {
 		t.Errorf("closing fence: deltas=%q done=%q, want %q", deltas, done, "```plain text")
 	}
@@ -97,6 +102,21 @@ func TestHoldMarkdownBoundary_ClosingFenceAndTrailingFlush(t *testing.T) {
 	deltas, done = collectTextDeltas(t, []string{"done **"})
 	if joined := strings.Join(deltas, ""); joined != "done **" || done != "done **" {
 		t.Errorf("trailing marker: deltas=%q done=%q, want %q", deltas, done, "done **")
+	}
+}
+
+// A fence-info opener split as "before\n```g" + "o\n..." must hold "```g"
+// intact: no delta may be a bare "`" or "“" fragment of the fence delimiter.
+func TestHoldMarkdownBoundary_FenceInfoHeldIntact(t *testing.T) {
+	deltas, done := collectTextDeltas(t, []string{"before\n```g", "o\nx := 1\n```\nafter"})
+	for _, d := range deltas {
+		if d == "`" || d == "``" {
+			t.Errorf("fence delimiter split into a partial delta: %q (deltas=%q)", d, deltas)
+		}
+	}
+	want := "before\n```go\nx := 1\n```\nafter"
+	if joined := strings.Join(deltas, ""); joined != want || done != want {
+		t.Errorf("fence-info: deltas=%q done=%q, want %q", deltas, done, want)
 	}
 }
 
@@ -108,16 +128,16 @@ func TestHoldMarkdownBoundary_PlainTextUnchanged(t *testing.T) {
 	}
 }
 
-// A fence-info run longer than maxMarkdownHold must not grow the held buffer
-// without bound: the overflow is emitted and only the trailing cap is held.
-func TestHoldMarkdownBoundary_FenceInfoCapBoundsHold(t *testing.T) {
+// A fence-info run longer than maxMarkdownHold is emitted whole rather than
+// held, so no broken half-fence is buffered and the hold cannot grow unbounded.
+func TestHoldMarkdownBoundary_FenceInfoCapEmitsWhole(t *testing.T) {
 	long := "```" + strings.Repeat("x", maxMarkdownHold*4)
 	emit, hold := holdMarkdownBoundary(long)
-	if len(hold) > maxMarkdownHold {
-		t.Errorf("held %d chars, want <= %d", len(hold), maxMarkdownHold)
+	if hold != "" {
+		t.Errorf("held %q, want no hold for an over-cap info run", hold)
 	}
-	if emit+hold != long {
-		t.Errorf("emit+hold = %q, want the whole input %q", emit+hold, long)
+	if emit != long {
+		t.Errorf("emit = %q, want the whole input %q", emit, long)
 	}
 }
 
