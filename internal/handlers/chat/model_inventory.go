@@ -27,7 +27,10 @@ type ModelVisibilityProvider struct {
 	Provider string `json:"provider"`
 	// ID is the canonical provider id. It can differ from Provider, the storage
 	// alias: freebuff is identified as "freebuff" and stored as "fb".
-	ID        string                 `json:"id"`
+	ID string `json:"id"`
+	// Kind marks a synthetic group rather than a provider. Empty for provider
+	// groups; "combos" for the combo names /v1/models publishes alongside them.
+	Kind      string                 `json:"kind,omitempty"`
 	Label     string                 `json:"label,omitempty"`
 	Connected bool                   `json:"connected"`
 	Active    bool                   `json:"active"`
@@ -115,7 +118,18 @@ func (h *ChatHandler) ModelInventory() []ModelVisibilityProvider {
 		}
 	}
 
-	out := make([]ModelVisibilityProvider, 0, len(groups))
+	out := make([]ModelVisibilityProvider, 0, len(groups)+1)
+	if combos := h.inventoryComboModels(disabled); len(combos) > 0 {
+		out = append(out, ModelVisibilityProvider{
+			Provider:  CombosModelBucket,
+			ID:        CombosModelBucket,
+			Kind:      CombosModelBucket,
+			Label:     "Combos",
+			Connected: true,
+			Active:    true,
+			Models:    combos,
+		})
+	}
 	for key, group := range groups {
 		groupModels := inventoryModels(key, group, disabled)
 		// A noAuth provider that publishes no chat models (an image or TTS
@@ -134,6 +148,11 @@ func (h *ChatHandler) ModelInventory() []ModelVisibilityProvider {
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
+		// /v1/models pushes combos before the provider entries, so the page
+		// shows the same order.
+		if (out[i].Kind == CombosModelBucket) != (out[j].Kind == CombosModelBucket) {
+			return out[i].Kind == CombosModelBucket
+		}
 		if out[i].Active != out[j].Active {
 			return out[i].Active
 		}
@@ -142,6 +161,32 @@ func (h *ChatHandler) ModelInventory() []ModelVisibilityProvider {
 		}
 		return strings.ToLower(out[i].Label) < strings.ToLower(out[j].Label)
 	})
+	return out
+}
+
+// inventoryComboModels lists the combo names /v1/models publishes as a
+// synthetic group. A combo is a row an operator can switch off like a model,
+// so it belongs on the page; the write still goes through the same
+// disabledModels store, under the CombosModelBucket bucket.
+func (h *ChatHandler) inventoryComboModels(disabled map[string]map[string]bool) []ModelVisibilityEntry {
+	if h.Repo == nil {
+		return nil
+	}
+	combos, err := h.Repo.GetCombos()
+	if err != nil {
+		return nil
+	}
+	out := make([]ModelVisibilityEntry, 0, len(combos))
+	for _, combo := range combos {
+		if !publishedLLMCombo(combo) {
+			continue
+		}
+		out = append(out, ModelVisibilityEntry{
+			ID:       combo.Name,
+			Disabled: modelDisabled(disabled, CombosModelBucket, combo.Name),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 

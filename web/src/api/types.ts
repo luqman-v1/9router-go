@@ -127,6 +127,8 @@ export interface ModelInventoryEntry {
 export interface ModelInventoryProvider {
   provider: string
   id: string
+  /** "combos" for the synthetic combo group; absent for a provider group. */
+  kind?: 'combos' | string
   label?: string
   connected: boolean
   active: boolean

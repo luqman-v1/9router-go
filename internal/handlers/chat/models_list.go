@@ -471,7 +471,7 @@ func (h *ChatHandler) buildModelsListForMode(
 	filterConnected := mode == modeListConnected && usable != nil
 
 	// 1. Combos first (upstream pushes them before provider models).
-	data = h.appendCombos(data, seen)
+	data = h.appendCombos(data, seen, isDisabled)
 
 	// 2. Nothing to scope to: static catalog dump + custom models, so a fresh
 	// install still has a usable picker (upstream connections.length === 0).
@@ -1330,10 +1330,29 @@ func foldWindowRange(minWindow, maxWindow, maxOutput, candidateWindow, candidate
 	return minWindow, maxWindow, maxOutput
 }
 
+// CombosModelBucket is the disabledModels bucket combo names are filed under.
+// /v1/models publishes a combo as a bare model id rather than under a provider
+// prefix, so it needs its own bucket instead of borrowing a provider's.
+const CombosModelBucket = "combos"
+
+// publishedLLMCombo reports whether /v1/models (the LLM list) publishes this
+// combo. No kind, or an explicit "llm" kind, means an LLM combo;
+// webSearch/webFetch combos only appear under /v1/models/web.
+func publishedLLMCombo(combo *models.Combo) bool {
+	if combo == nil || combo.Name == "" {
+		return false
+	}
+	if combo.Kind == nil {
+		return true
+	}
+	kind := strings.TrimSpace(*combo.Kind)
+	return kind == "" || kind == "llm"
+}
+
 // appendCombos lists combo names with the union of their leaf capabilities,
 // matching upstream aggregateComboCapabilities, plus the combo-wide token
 // limits upstream comboSeatLimits derives.
-func (h *ChatHandler) appendCombos(data []ModelInfoObject, seen map[string]bool) []ModelInfoObject {
+func (h *ChatHandler) appendCombos(data []ModelInfoObject, seen map[string]bool, isDisabled func(provider, modelID string) bool) []ModelInfoObject {
 	if h.Repo == nil {
 		return data
 	}
@@ -1363,17 +1382,14 @@ func (h *ChatHandler) appendCombos(data []ModelInfoObject, seen map[string]bool)
 	}
 	index := loadComboIndex(combos)
 	for _, combo := range combos {
-		if combo == nil || combo.Name == "" || seen[combo.Name] {
+		if !publishedLLMCombo(combo) || seen[combo.Name] {
 			continue
 		}
-		// Upstream comboMatchesKinds: this endpoint is the LLM list
-		// (kindFilter ["llm"]), so webSearch/webFetch combos are excluded —
-		// they only appear under /v1/models/web. No kind (or an explicit
-		// "llm" kind) means an LLM combo.
-		if combo.Kind != nil {
-			if kind := strings.TrimSpace(*combo.Kind); kind != "" && kind != "llm" {
-				continue
-			}
+		// Combos are part of the published list, so they are switchable on the
+		// Models page like any other row. The bucket is separate because the
+		// id is bare and belongs to no provider prefix.
+		if isDisabled != nil && isDisabled(CombosModelBucket, combo.Name) {
+			continue
 		}
 		seen[combo.Name] = true
 

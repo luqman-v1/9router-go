@@ -111,7 +111,55 @@ func TestModelInventory_DisabledIDSurvivesAnAbsentCatalogEntry(t *testing.T) {
 	}
 }
 
-// TestModelInventory_PinnedEnabledModelsReplaceTheCatalog pins that the page
+// TestModelInventory_IncludesCombos pins that a combo is a row on the page.
+// /v1/models publishes combo names as bare ids, so an operator who can switch a
+// provider model off must be able to switch a combo off the same way.
+func TestModelInventory_IncludesCombos(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM combos`); err != nil {
+		t.Fatalf("clear combos: %v", err)
+	}
+	if _, err := database.Exec(`DELETE FROM kv WHERE scope = 'disabledModels'`); err != nil {
+		t.Fatalf("clear disabledModels: %v", err)
+	}
+	if _, err := database.Exec(
+		`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES
+		 ('combo-on', 'combo-on', NULL, '["ds/deepseek-chat"]', '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z'),
+		 ('combo-off', 'combo-off', 'llm', '["ds/deepseek-reasoner"]', '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z'),
+		 ('combo-web', 'combo-web', 'webSearch', '[]', '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`,
+	); err != nil {
+		t.Fatalf("seed combos: %v", err)
+	}
+	if _, err := database.Exec(
+		`INSERT INTO kv (scope, key, value) VALUES ('disabledModels', 'combos', '["combo-off"]')`,
+	); err != nil {
+		t.Fatalf("seed disabledModels: %v", err)
+	}
+
+	inv := NewChatHandler(db.NewRepo(database)).ModelInventory()
+	group := inventoryProvider(t, inv, CombosModelBucket)
+	if group.Kind != CombosModelBucket || group.Label != "Combos" {
+		t.Errorf("combo group must be labelled and marked, got %+v", group)
+	}
+	if inv[0].Provider != CombosModelBucket {
+		t.Errorf("combos must sort first like /v1/models, got %q first", inv[0].Provider)
+	}
+	if inventoryEntry(t, group, "combo-on").Disabled {
+		t.Errorf("combo-on must start enabled")
+	}
+	if !inventoryEntry(t, group, "combo-off").Disabled {
+		t.Errorf("combo-off must report disabled")
+	}
+	// A webSearch combo only appears under /v1/models/web, so it is not a row
+	// this page can control.
+	for _, m := range group.Models {
+		if m.ID == "combo-web" {
+			t.Errorf("webSearch combo must not appear on the LLM models page: %+v", group.Models)
+		}
+	}
+}
+
 // shows the model set the connection actually publishes. A connection with an
 // explicit enabledModels list does not consult the static catalog, so offering
 // the rest of the catalog here would be toggles that change nothing.
