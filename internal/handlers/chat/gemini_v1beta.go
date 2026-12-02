@@ -307,21 +307,31 @@ func (s *geminiStreamWriter) closeHeartbeat() {
 	}
 }
 
-// processLine turns one OpenAI `data:` line into a Gemini frame. The copier's
-// terminal frame is not used here — the Gemini lane ends by closing — so the
-// only thing this type adds is the error envelope on a failed turn.
+// processLine turns one OpenAI `data:` line into a Gemini frame. A payload the
+// copier classifies as a provider-injected error is handed to the copier
+// instead of ChatChunkToGemini — the translator has no error envelope to give,
+// and the copier turns it into the terminal frame this lane needs. The copier is
+// fed one complete event at a time and owns the close, so the first terminal
+// error ends the turn: nothing after it is translated or written.
 func (s *geminiStreamWriter) processLine(lineBytes []byte) error {
 	line := strings.TrimSpace(string(lineBytes))
 	if !strings.HasPrefix(line, "data:") {
 		return nil
 	}
 	payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-	// Drop the OpenAI sentinel: Gemini ends by closing.
+	// Drop the OpenAI sentinel: the copier's own close is the only terminal.
 	if payload == "" || payload == "[DONE]" {
 		return nil
 	}
+	if s.hw == nil {
+		return nil
+	}
+	if _, _, found := internalproxy.DetectInbandSSEError([]byte(payload)); found {
+		s.relayErr = internalproxy.SSECopyFormat(s.hw, strings.NewReader("data: "+payload+"\n\n"), s.hw, internalproxy.SSEFormatGemini, nil)
+		return s.relayErr
+	}
 	frame, ok := translator.ChatChunkToGemini([]byte(payload), s.model)
-	if !ok || s.hw == nil {
+	if !ok {
 		return nil
 	}
 	// One hw.Write for the whole frame: the heartbeat takes the same lock per
@@ -337,8 +347,9 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) error {
 	return err
 }
 
-// finish drains the last unterminated line. The Gemini lane ends by closing, so
-// a healthy turn gains no terminal frame; a failed one is closed by fail.
+// finish drains the last unterminated line. The copier has already closed a
+// failed turn with the Google RPC envelope, so a healthy turn ends by closing
+// and a failed one gains no second terminal frame.
 func (s *geminiStreamWriter) finish() {
 	if s.lineBuf.Len() > 0 {
 		_ = s.processLine(s.lineBuf.Bytes())
@@ -350,7 +361,13 @@ func (s *geminiStreamWriter) finish() {
 // JSON body with the status; after it, the status can no longer change, so the
 // only shape left is the bare Google RPC object the SDK decodes as
 // *genai.APIError (CLIProxyAPI 249ea68d prior art — not decolua parity).
+//
+// A turn the copier already closed (relayErr) is left alone: its envelope is
+// the terminal frame and a second one would be a second terminal.
 func (s *geminiStreamWriter) fail(status int, message string) {
+	if s.relayErr != nil {
+		return
+	}
 	if s.status == http.StatusOK && s.headersSent && s.hw != nil {
 		if s.lineBuf.Len() > 0 {
 			_ = s.processLine(s.lineBuf.Bytes())

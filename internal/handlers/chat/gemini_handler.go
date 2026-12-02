@@ -804,17 +804,9 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 
 	var totalChunks int
 	var totalBytesWritten int
-	// A provider-injected error event on an HTTP 200 stream is the committed
-	// failure this lane has to report: the status can no longer change, so the
-	// only shape left is the native Google RPC envelope (CLIProxyAPI 249ea68d).
-	inbandCode, inbandMsg := 0, ""
 	err := proxy.ScanStream(upstream, func(chunk []byte) {
 		chunkStr := strings.TrimSpace(string(chunk))
 		if chunkStr == "" || chunkStr == "[DONE]" {
-			return
-		}
-		if code, msg, found := proxy.DetectInbandSSEError(chunk); found && inbandCode == 0 {
-			inbandCode, inbandMsg = code, msg
 			return
 		}
 
@@ -876,16 +868,8 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 		bridge.Close()
 	}
 	if !translateResponse && bridge == nil {
-		if inbandCode != 0 {
-			// The turn was killed by the provider after the 200 committed. The
-			// Gemini lane ends by closing, so the envelope is the last frame —
-			// no [DONE], which the SDK would read as a payload.
-			n, _ := hw.Write(append(append([]byte("data: "), proxy.BuildStreamErrorBytes(inbandCode, inbandMsg, proxy.SSEFormatGemini)...), '\n', '\n'))
-			totalBytesWritten += n
-		} else {
-			n, _ := hw.Write([]byte("data: [DONE]\n\n"))
-			totalBytesWritten += n
-		}
+		n, _ := hw.Write([]byte("data: [DONE]\n\n"))
+		totalBytesWritten += n
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -899,11 +883,6 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 		}
 	} else if geminiState.Usage != nil {
 		translator.SetUsage(ctx, geminiState.Usage)
-	}
-	if err == nil && inbandCode != 0 {
-		// The answer stands as a failure the fallback layer must see: the
-		// account is not billed for a turn the provider killed.
-		return proxy.UpstreamFailure(inbandCode, inbandMsg)
 	}
 	return err
 }
