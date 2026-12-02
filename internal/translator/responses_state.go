@@ -42,6 +42,11 @@ const (
 	// output limit cut short, used when finish_reason says the truncation was
 	// "length" rather than a dropped stream.
 	responsesIncompleteMaxOutputTokens = "max_output_tokens"
+
+	// responsesIncompleteContentFilter is upstream's reason for a turn the
+	// provider's content filter cut short (finish_reason "content_filter"). The
+	// output was withheld, not completed, so the terminal event must report it.
+	responsesIncompleteContentFilter = "content_filter"
 )
 
 // ResponsesEvent is one server-sent event of the OpenAI Responses API stream:
