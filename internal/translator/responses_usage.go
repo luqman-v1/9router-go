@@ -44,18 +44,20 @@ func ParseResponsesUsage(body []byte) *OpenAIUsage {
 			raw = nil
 		}
 	}
+	writeCount, writeReported := cacheCreationTokensFromUsage(raw)
 	if u == nil {
+		if len(raw) == 0 || string(raw) == "null" {
+			return nil
+		}
 		// A body carrying only the Chat spellings still has a usage object;
 		// rebuilding it from the raw half keeps the write resolvable.
 		u = &ResponsesUsage{}
-		if len(raw) > 0 {
-			_ = json.Unmarshal(raw, u)
+		if json.Unmarshal(raw, u) != nil {
+			return nil
 		}
 	}
-	if u == nil {
-		return nil
-	}
-	if u.InputTokens == 0 && u.PromptTokens == 0 && u.OutputTokens == 0 && u.CompletionTokens == 0 && len(raw) == 0 {
+	if u.InputTokens == 0 && u.PromptTokens == 0 && u.OutputTokens == 0 && u.CompletionTokens == 0 &&
+		u.CachedTokens == 0 && u.CacheReadInputTokens == 0 && !writeReported {
 		return nil
 	}
 
@@ -95,8 +97,8 @@ func ParseResponsesUsage(body []byte) *OpenAIUsage {
 	}
 	// The write can arrive nested under either details object, and a
 	// Responses-native upstream is the shape most likely to nest it.
-	if n, ok := cacheCreationTokensFromUsage(raw); ok {
-		out.CacheCreationInputTokens = n
+	if writeReported {
+		out.CacheCreationInputTokens = writeCount
 	}
 
 	// Reasoning tokens are nested under output_tokens on the Responses wire but

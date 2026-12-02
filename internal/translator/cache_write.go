@@ -43,6 +43,10 @@ func cacheWriteSource(usage *OpenAIUsage) cacheWriteSources {
 		if src.namedWrite == nil && d.CacheCreationInputTokens != 0 {
 			src.namedWrite = new(d.CacheCreationInputTokens)
 		}
+		if src.aliasWrite == nil && d.CacheWriteTokens != 0 {
+			src.aliasWrite = new(d.CacheWriteTokens)
+			src.nestedAlias = true
+		}
 		if d.CacheCreationInPrompt != nil {
 			src.inPrompt = d.CacheCreationInPrompt
 		}
@@ -95,7 +99,11 @@ func cacheCreationInPrompt(usage *OpenAIUsage) *bool {
 	if src.flat != nil || src.namedWrite != nil {
 		return nil
 	}
-	// Only a nested alias has a known inclusive total.
+	// Only a nested alias is treated as having a known inclusive total per
+	// issue #1729 and OmniRoute resolveCacheCreationInPrompt(). Caveat: if a
+	// future gateway nests cache_write_tokens with an exclusive prompt total,
+	// it must state cache_creation_in_prompt: false explicitly or the
+	// Responses boundary fold will be skipped.
 	if src.nestedAlias {
 		return new(true)
 	}
@@ -174,14 +182,15 @@ func cacheCreationTokensFromUsage(raw jsontext.Value) (int, bool) {
 		return 0, false
 	}
 	usage := &OpenAIUsage{}
-	flatReported := u.CacheCreationInputTokens != nil
-	if flatReported {
+	reported := u.CacheCreationInputTokens != nil || u.CacheWriteTokens != nil
+	if u.CacheCreationInputTokens != nil {
 		usage.CacheCreationInputTokens = *u.CacheCreationInputTokens
 	}
 	if u.CacheWriteTokens != nil {
 		usage.CacheWriteTokens = *u.CacheWriteTokens
 	}
 	if d := u.PromptTokensDetails; d != nil {
+		reported = reported || d.CacheCreationTokens != nil || d.CacheCreationInputTokens != nil || d.CacheWriteTokens != nil
 		usage.PromptTokensDetails = &PromptTokensDetails{
 			CachedTokens:          d.CachedTokens,
 			CacheCreationInPrompt: d.CacheCreationInPrompt,
@@ -197,6 +206,7 @@ func cacheCreationTokensFromUsage(raw jsontext.Value) (int, bool) {
 		}
 	}
 	if d := u.InputTokensDetails; d != nil {
+		reported = reported || d.CacheCreationTokens != nil || d.CacheCreationInputTokens != nil || d.CacheWriteTokens != nil
 		usage.InputTokensDetails = &InputTokensDetails{
 			CachedTokens:          d.CachedTokens,
 			CacheCreationInPrompt: d.CacheCreationInPrompt,
@@ -214,9 +224,9 @@ func cacheCreationTokensFromUsage(raw jsontext.Value) (int, bool) {
 	if n := cacheCreationTokens(usage); n != nil {
 		return *n, true
 	}
-	// An explicit flat zero is a reported count; the struct alone cannot tell
-	// it from an absent key.
-	if flatReported {
+	// An explicit zero in any container is a reported count; the struct alone
+	// cannot tell it from an absent key.
+	if reported {
 		return 0, true
 	}
 	return 0, false

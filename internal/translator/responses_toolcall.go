@@ -203,8 +203,15 @@ func toResponsesUsage(u *OpenAIUsage) *ResponsesUsage {
 	// The write is resolved from whichever container carried it, so the
 	// Responses client sees the count the dashboard bills from.
 	creation := u.CacheCreationInputTokens
+	if n := cacheCreationTokens(u); n != nil {
+		creation = *n
+	}
 	if cached > 0 || creation != 0 {
-		details := &ResponsesInputDetails{CachedTokens: cached}
+		details := &ResponsesInputDetails{
+			CachedTokens:               cached,
+			CacheCreation5mInputTokens: u.CacheCreation5mInputTokens,
+			CacheCreation1hInputTokens: u.CacheCreation1hInputTokens,
+		}
 		if creation != 0 {
 			details.CacheCreationTokens = creation
 			if inPrompt := cacheCreationInPrompt(u); inPrompt != nil {

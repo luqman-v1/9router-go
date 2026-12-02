@@ -78,6 +78,18 @@ func TestCacheCreationTokensFromUsage(t *testing.T) {
 			wantSet: false,
 		},
 		{
+			name:    "nested prompt alias cache_write_tokens",
+			raw:     `{"prompt_tokens":5000,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":1911}}`,
+			want:    1911,
+			wantSet: true,
+		},
+		{
+			name:    "nested input alias cache_write_tokens",
+			raw:     `{"input_tokens":5000,"input_tokens_details":{"cache_write_tokens":1911}}`,
+			want:    1911,
+			wantSet: true,
+		},
+		{
 			name:    "empty payload",
 			raw:     ``,
 			want:    0,
@@ -89,8 +101,19 @@ func TestCacheCreationTokensFromUsage(t *testing.T) {
 			want:    0,
 			wantSet: false,
 		},
+		{
+			name:    "explicit nested zero is a reported value",
+			raw:     `{"prompt_tokens_details":{"cache_creation_tokens":0}}`,
+			want:    0,
+			wantSet: true,
+		},
+		{
+			name:    "explicit nested alias zero is a reported value",
+			raw:     `{"input_tokens_details":{"cache_write_tokens":0}}`,
+			want:    0,
+			wantSet: true,
+		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, ok := cacheCreationTokensFromUsage([]byte(tt.raw))
@@ -136,6 +159,16 @@ func TestCacheCreationInPrompt(t *testing.T) {
 			name: "named write states no contract",
 			raw:  `{"prompt_tokens_details":{"cache_creation_tokens":20}}`,
 			want: nil,
+		},
+		{
+			name: "nested prompt alias is inclusive",
+			raw:  `{"prompt_tokens_details":{"cache_write_tokens":20}}`,
+			want: new(true),
+		},
+		{
+			name: "nested input alias is inclusive",
+			raw:  `{"input_tokens_details":{"cache_write_tokens":20}}`,
+			want: new(true),
 		},
 		{
 			name: "top level alias states no contract",
@@ -338,6 +371,16 @@ func TestParseResponseUsageNestedCacheWrite(t *testing.T) {
 			want: 4800,
 		},
 		{
+			name: "nested prompt alias",
+			body: `{"usage":{"prompt_tokens":5000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":4800}}}`,
+			want: 4800,
+		},
+		{
+			name: "nested input alias",
+			body: `{"usage":{"prompt_tokens":5000,"completion_tokens":20,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":4800}}}`,
+			want: 4800,
+		},
+		{
 			name: "nested input cache_creation_input_tokens",
 			body: `{"usage":{"input_tokens":5000,"output_tokens":20,"input_tokens_details":{"cached_tokens":0,"cache_creation_input_tokens":1911}}}`,
 			want: 1911,
@@ -468,5 +511,92 @@ func TestToResponsesUsageKeepsInclusiveWrite(t *testing.T) {
 	out := toResponsesUsage(usage)
 	if out.InputTokens != 130 || out.TotalTokens != 137 {
 		t.Errorf("usage = %d/%d, want 130/137", out.InputTokens, out.TotalTokens)
+	}
+}
+
+// TestParseClaudeUsageNestedCacheWriteFold verifies Blocker 2: nested writes
+// are resolved before NormalizeClaudeUsage so prompt_tokens is cache-inclusive.
+func TestParseClaudeUsageNestedCacheWriteFold(t *testing.T) {
+	tests := []struct {
+		name       string
+		body       string
+		wantPrompt int
+		wantCreate int
+		wantCached int
+	}{
+		{
+			name:       "nested prompt cache_creation_tokens folded into prompt_tokens",
+			body:       `{"usage":{"input_tokens":1000,"output_tokens":50,"prompt_tokens_details":{"cached_tokens":200,"cache_creation_tokens":5000}}}`,
+			wantPrompt: 6200,
+			wantCreate: 5000,
+			wantCached: 200,
+		},
+		{
+			name:       "nested input alias folded into prompt_tokens",
+			body:       `{"usage":{"input_tokens":1000,"output_tokens":50,"input_tokens_details":{"cached_tokens":200,"cache_write_tokens":5000}}}`,
+			wantPrompt: 6200,
+			wantCreate: 5000,
+			wantCached: 200,
+		},
+		{
+			name:       "flat key still folds into prompt_tokens",
+			body:       `{"usage":{"input_tokens":1000,"output_tokens":50,"cache_creation_input_tokens":5000,"cache_read_input_tokens":200}}`,
+			wantPrompt: 6200,
+			wantCreate: 5000,
+			wantCached: 200,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := ParseClaudeUsage([]byte(tt.body))
+			if u == nil {
+				t.Fatal("ParseClaudeUsage returned nil")
+			}
+			if u.PromptTokens != tt.wantPrompt {
+				t.Errorf("PromptTokens = %d, want %d", u.PromptTokens, tt.wantPrompt)
+			}
+			if u.CacheCreationInputTokens != tt.wantCreate {
+				t.Errorf("CacheCreationInputTokens = %d, want %d", u.CacheCreationInputTokens, tt.wantCreate)
+			}
+			if u.CachedTokens != tt.wantCached {
+				t.Errorf("CachedTokens = %d, want %d", u.CachedTokens, tt.wantCached)
+			}
+		})
+	}
+}
+
+// TestParseResponsesUsageMalformedReturnsNil verifies Suggestion 4: malformed
+// usage payloads return nil instead of a zero-valued usage record.
+func TestParseResponsesUsageMalformedReturnsNil(t *testing.T) {
+	bodies := []string{
+		`{"usage":5}`,
+		`{"usage":"abc"}`,
+		`{"usage":{"input_tokens":"abc"}}`,
+		`{"usage":{}}`,
+	}
+	for _, b := range bodies {
+		if u := ParseResponsesUsage([]byte(b)); u != nil {
+			t.Errorf("ParseResponsesUsage(%q) = %+v, want nil", b, u)
+		}
+	}
+}
+
+// TestAccumulateClaudeStreamUsageNested verifies Suggestion 5: message_start
+// resolves nested cache-write containers before computing PromptTokens.
+func TestAccumulateClaudeStreamUsageNested(t *testing.T) {
+	payload := []byte(`{"type":"message_start","message":{"usage":{"input_tokens":1000,"cache_read_input_tokens":200,"prompt_tokens_details":{"cache_creation_tokens":5000}}}}`)
+	u := AccumulateClaudeStreamUsage(nil, payload)
+	if u == nil {
+		t.Fatal("expected non-nil usage")
+	}
+	if u.PromptTokens != 6200 {
+		t.Errorf("PromptTokens = %d, want 6200", u.PromptTokens)
+	}
+	if u.CacheCreationInputTokens != 5000 {
+		t.Errorf("CacheCreationInputTokens = %d, want 5000", u.CacheCreationInputTokens)
+	}
+	if u.CachedTokens != 200 {
+		t.Errorf("CachedTokens = %d, want 200", u.CachedTokens)
 	}
 }
