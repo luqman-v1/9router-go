@@ -202,10 +202,12 @@ func TestIsEventErrorLine(t *testing.T) {
 	}
 }
 
-// An error-only stream must fail loudly: the provider chunk is swallowed
-// (never relayed), the gateway's own error frame closes the stream, and
-// SSECopy reports the failure so the combo locks the sick connection out of
-// rotation instead of logging a served success.
+// An error-only stream must fail loudly: SSECopy reports the failure so the
+// combo locks the sick connection out of rotation instead of logging a served
+// success. The original provider frame is relayed (a downstream peeker
+// re-classifies it — billing-quota codes survive only in the raw frame); the
+// gateway frame is the fallback for an event-labelled error, which carries no
+// data line to relay.
 func TestSSECopy_InbandErrorOnlyStreamFails(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -241,19 +243,18 @@ func TestSSECopy_InbandErrorOnlyStreamFails(t *testing.T) {
 			}
 
 			out := rec.String()
-			// The raw provider chunk is gone: its identifying fields
-			// (provider name, metadata) never reach the client. The gateway
-			// frame deliberately quotes the provider message text, so that
-			// substring alone is not asserted absent.
-			if strings.Contains(out, "Stealth") || strings.Contains(out, "provider_unavailable") {
-				t.Errorf("provider error chunk must be swallowed, got %q", out)
+			// The provider payload is relayed raw so a downstream peeker
+			// can re-classify it (billing-quota codes survive only in the
+			// raw frame). The event label itself is swallowed.
+			if strings.Contains(tt.stream, "Stealth") {
+				if !strings.Contains(out, "Stealth") || !strings.Contains(out, "provider_unavailable") {
+					t.Errorf("raw provider error chunk must be relayed, got %q", out)
+				}
+			} else if !strings.Contains(out, "overloaded_error") {
+				t.Errorf("raw provider error payload must be relayed, got %q", out)
 			}
-			frame, ok := errorFrame(t, out)
-			if !ok {
-				t.Fatalf("no gateway error frame in %q", out)
-			}
-			if frame.Error.Code != "upstream_error" {
-				t.Errorf("frame code = %q, want upstream_error", frame.Error.Code)
+			if strings.Contains(out, "event: error") {
+				t.Errorf("event label must be swallowed, got %q", out)
 			}
 			if strings.Contains(out, "network_error") || strings.Contains(out, "finish_reason") {
 				t.Errorf("error-only turn must not fabricate a terminal: %q", out)

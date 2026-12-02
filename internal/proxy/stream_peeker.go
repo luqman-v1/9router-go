@@ -18,20 +18,34 @@ var ErrStreamingZeroContent = errors.New("streaming upstream finished without co
 // fail over to the next combo member.
 var ErrStreamingInbandError = errors.New("streaming upstream carried an in-band error")
 
-// inbandFinishError wraps ErrStreamingInbandError while keeping the provider's
+// InbandFinishError wraps ErrStreamingInbandError while keeping the provider's
 // message for logging. errors.Is against ErrStreamingInbandError reports true.
-type inbandFinishError struct {
+type InbandFinishError struct {
 	msg string
+	// preOutput marks an in-band error that arrived before any client-visible
+	// content committed the stream: the failure is still reversible.
+	preOutput bool
+	// billingQuota marks a structured billing-quota exhaustion code on that
+	// pre-output error (credential-scoped, so the caller rotates the account).
+	billingQuota bool
 }
 
-func (e *inbandFinishError) Error() string {
+func (e *InbandFinishError) Error() string {
 	if e.msg != "" {
 		return ErrStreamingInbandError.Error() + ": " + e.msg
 	}
 	return ErrStreamingInbandError.Error()
 }
 
-func (e *inbandFinishError) Unwrap() error { return ErrStreamingInbandError }
+func (e *InbandFinishError) Unwrap() error { return ErrStreamingInbandError }
+
+// InbandPreOutput reports whether the in-band error arrived before the stream
+// was committed, so the caller may still fail over instead of relaying.
+func (e *InbandFinishError) InbandPreOutput() bool { return e.preOutput }
+
+// InbandBillingQuota reports whether the pre-output in-band error carried a
+// structured billing-quota exhaustion code.
+func (e *InbandFinishError) InbandBillingQuota() bool { return e.billingQuota }
 
 // bannerHoldLimit bounds how many bytes the peeker holds while waiting for a
 // split frame to complete. A frame that never parses within this budget is
@@ -125,6 +139,16 @@ type StreamContentPeeker struct {
 	sawContent     bool
 	sawInbandError bool
 	inbandMsg      string
+	// inbandPreOutput records that the in-band error frame arrived before any
+	// client-visible content: the stream was never committed, so the failure is
+	// still reversible and the caller may fail over. Once output commits the
+	// stream this stays false and the error is terminal (no replay).
+	inbandPreOutput bool
+	// inbandBillingQuota marks a structured billing-quota exhaustion code
+	// (insufficient_quota / credit_balance_exhausted) carried by the pre-output
+	// in-band error. It is credential-scoped, so the caller rotates the account
+	// instead of parking the model.
+	inbandBillingQuota bool
 	// bannerText accumulates the assistant text of frames held open because
 	// they look like an upstream fault banner (see IsBannerSuspect).
 	bannerText string
@@ -170,18 +194,35 @@ func (p *StreamContentPeeker) Write(b []byte) (int, error) {
 	defer p.mu.Unlock()
 
 	if p.committed {
+		// Output already committed the stream. An in-band error frame is
+		// relayed as-is: the client has seen the turn and replay is forbidden,
+		// so record the failure for Finish and stop the chain (no failover).
+		for _, line := range bytes.Split(b, []byte("\n")) {
+			if _, msg, isErr := DetectInbandSSEError(line); isErr {
+				p.sawInbandError = true
+				p.inbandMsg = msg
+				return p.ResponseWriter.Write(b)
+			}
+		}
 		return p.ResponseWriter.Write(b)
 	}
 
-	// An in-band error frame is an explicit failure signal; commit and emit it directly
-	// so the caller/client receives the in-band error frame as intended (e.g. TestComboSkipsInbandErrorOnRetry).
+	// An in-band error frame is an explicit failure signal. Commit and emit it
+	// directly only when content already committed the stream: the client must
+	// see the frame and the chain must stop (no replay). Before any output the
+	// stream is still uncommitted, so the failure is reversible — record that
+	// and let the caller decide whether to fail over.
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		if _, msg, isErr := DetectInbandSSEError(line); isErr {
 			p.sawContent = true
 			p.sawInbandError = true
 			p.inbandMsg = msg
-			p.commitLocked()
-			return p.ResponseWriter.Write(b)
+			if p.committed {
+				return p.ResponseWriter.Write(b)
+			}
+			p.inbandPreOutput = true
+			p.inbandBillingQuota = inbandBillingQuota(line)
+			return len(b), nil
 		}
 	}
 
@@ -353,12 +394,31 @@ func (p *StreamContentPeeker) commitLocked() {
 	}
 }
 
+// InbandBillingQuotaPreOutput reports whether the in-band error that ended the
+// turn arrived before any client-visible content and carried a structured
+// billing-quota exhaustion code (insufficient_quota / credit_balance_exhausted).
+// The stream was never committed in that case, so the failure is reversible and
+// credential-scoped: the caller may fail over to another account rather than
+// parking the model. It is false once output committed the stream (no replay)
+// and for any other in-band error.
+func (p *StreamContentPeeker) InbandBillingQuotaPreOutput() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sawInbandError && p.inbandPreOutput && p.inbandBillingQuota
+}
+
 func (p *StreamContentPeeker) Finish() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if p.sawInbandError {
-		return &inbandFinishError{msg: p.inbandMsg}
+		if p.inbandPreOutput {
+			// Pre-output: the stream was never committed, so the failure is
+			// reversible. Wrap the sentinel with the peeker so the caller can
+			// read the classification (billing quota vs generic in-band).
+			return &InbandFinishError{msg: p.inbandMsg, preOutput: true, billingQuota: p.inbandBillingQuota}
+		}
+		return &InbandFinishError{msg: p.inbandMsg}
 	}
 	if !p.sawContent {
 		// A frame held because its JSON never completed: the upstream stopped

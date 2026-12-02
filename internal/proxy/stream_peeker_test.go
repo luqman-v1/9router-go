@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -48,21 +49,21 @@ func TestStreamContentPeeker_ZeroContentReturnsError(t *testing.T) {
 	}
 }
 
-func TestStreamContentPeeker_InbandErrorCommitsAndFinishReturnsInbandError(t *testing.T) {
+func TestStreamContentPeeker_InbandErrorPreOutputIsReversible(t *testing.T) {
 	tests := []struct {
 		name  string
 		chunk string
 	}{
 		{
-			name:  "OpenAI in-band error object commits",
+			name:  "OpenAI in-band error object before output",
 			chunk: `data: {"id":"gen-1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"error":{"code":502,"message":"sick downstream unavailable"}}` + "\n\n",
 		},
 		{
-			name:  "Anthropic event error commits",
+			name:  "Anthropic event error before output",
 			chunk: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
 		},
 		{
-			name:  "OpenAI data error key commits",
+			name:  "OpenAI data error key before output",
 			chunk: `data: {"error":{"message":"invalid api key"}}` + "\n\n",
 		},
 	}
@@ -74,18 +75,94 @@ func TestStreamContentPeeker_InbandErrorCommitsAndFinishReturnsInbandError(t *te
 			peeker.Header().Set("Content-Type", "text/event-stream")
 
 			_, _ = peeker.Write([]byte(tc.chunk))
-			if rec.Body.Len() == 0 {
-				t.Fatalf("peeker should have committed the in-band error frame to the underlying writer")
+			if rec.Body.Len() != 0 {
+				t.Fatalf("pre-output in-band error must not commit the stream, got body: %s", rec.Body.String())
 			}
 
 			err := peeker.Finish()
 			if !errors.Is(err, ErrStreamingInbandError) {
 				t.Fatalf("expected Finish() to return ErrStreamingInbandError, got %v", err)
 			}
-			if errors.Is(err, ErrStreamingZeroContent) {
-				t.Fatalf("Finish() must not return ErrStreamingZeroContent for an in-band error")
+			var ibe *InbandFinishError
+			if !errors.As(err, &ibe) || !ibe.InbandPreOutput() {
+				t.Fatalf("expected a pre-output in-band error, got %v", err)
+			}
+			if ibe.InbandBillingQuota() {
+				t.Fatalf("a non-quota code must not classify as billing quota")
+			}
+			if peeker.InbandBillingQuotaPreOutput() {
+				t.Fatalf("InbandBillingQuotaPreOutput must be false for a non-quota code")
 			}
 		})
+	}
+}
+
+func TestStreamContentPeeker_InbandBillingQuotaPreOutputIsReversible(t *testing.T) {
+	tests := []struct {
+		name  string
+		chunk string
+	}{
+		{
+			name:  "insufficient_quota error.code",
+			chunk: `data: {"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}` + "\n\n",
+		},
+		{
+			name:  "credit_balance_exhausted error.type",
+			chunk: `data: {"error":{"type":"credit_balance_exhausted","message":"balance spent"}}` + "\n\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			peeker := NewStreamContentPeeker(rec)
+			peeker.Header().Set("Content-Type", "text/event-stream")
+
+			_, _ = peeker.Write([]byte(tc.chunk))
+			if rec.Body.Len() != 0 {
+				t.Fatalf("pre-output billing-quota error must not commit the stream, got body: %s", rec.Body.String())
+			}
+
+			err := peeker.Finish()
+			if !errors.Is(err, ErrStreamingInbandError) {
+				t.Fatalf("expected Finish() to return ErrStreamingInbandError, got %v", err)
+			}
+			if !peeker.InbandBillingQuotaPreOutput() {
+				t.Fatalf("expected InbandBillingQuotaPreOutput to report the classification")
+			}
+			var ibe *InbandFinishError
+			if !errors.As(err, &ibe) || !ibe.InbandPreOutput() || !ibe.InbandBillingQuota() {
+				t.Fatalf("expected a pre-output billing-quota in-band error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestStreamContentPeeker_InbandErrorAfterOutputCommitsAndStopsChain(t *testing.T) {
+	rec := httptest.NewRecorder()
+	peeker := NewStreamContentPeeker(rec)
+	peeker.Header().Set("Content-Type", "text/event-stream")
+
+	_, _ = peeker.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n"))
+	if rec.Body.Len() == 0 {
+		t.Fatalf("real content must commit the stream")
+	}
+
+	_, _ = peeker.Write([]byte(`data: {"error":{"code":"insufficient_quota","message":"spent"}}` + "\n\n"))
+	if !strings.Contains(rec.Body.String(), "insufficient_quota") {
+		t.Fatalf("post-output in-band error frame must reach the client, got: %s", rec.Body.String())
+	}
+
+	err := peeker.Finish()
+	if !errors.Is(err, ErrStreamingInbandError) {
+		t.Fatalf("expected Finish() to return ErrStreamingInbandError, got %v", err)
+	}
+	var ibe *InbandFinishError
+	if errors.As(err, &ibe) && ibe.InbandPreOutput() {
+		t.Fatalf("post-output in-band error must not be reversible")
+	}
+	if peeker.InbandBillingQuotaPreOutput() {
+		t.Fatalf("InbandBillingQuotaPreOutput must be false once output committed")
 	}
 }
 

@@ -117,10 +117,15 @@ type sseCopier struct {
 	patchers []func([]byte) []byte
 	// seenInbandError tracks a provider-injected error event swallowed from
 	// the relay. inbandCode/Msg hold the first one seen; the turn fails only
-	// when no completion preceded it (inbandFailure).
-	seenInbandError bool
-	inbandCode      int
-	inbandMsg       string
+	// when no completion preceded it (inbandFailure). inbandBillingQuota
+	// marks a structured billing-quota exhaustion code on that error, which
+	// is credential-scoped (the caller rotates the account). inbandRawLine
+	// keeps the original frame so a downstream peeker can re-classify it.
+	seenInbandError    bool
+	inbandCode         int
+	inbandMsg          string
+	inbandBillingQuota bool
+	inbandRawLine      []byte
 }
 
 // feed observes a raw read, forwards complete lines, and holds back the
@@ -298,6 +303,8 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 	if !c.seenInbandError {
 		c.seenInbandError = true
 		c.inbandCode, c.inbandMsg = code, msg
+		c.inbandBillingQuota = inbandBillingQuota(line)
+		c.inbandRawLine = append([]byte(nil), line...)
 	}
 	return true
 }
@@ -308,6 +315,9 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 // as successful as before.
 func (c *sseCopier) inbandFailure() error {
 	if c.seenInbandError && !c.hasTerminal {
+		if c.inbandBillingQuota {
+			return UpstreamFailure(http.StatusTooManyRequests, c.inbandMsg)
+		}
 		return UpstreamFailure(c.inbandCode, c.inbandMsg)
 	}
 	return nil
@@ -321,13 +331,25 @@ func (c *sseCopier) writeErrorClose() error {
 	if err := c.ensureBlank(); err != nil {
 		return err
 	}
-	if err := c.writeRaw(BuildStreamErrorBytes(c.inbandCode, c.inbandMsg, SSEFormatOpenAI)); err != nil {
+	// Relay the original frame when one was recorded: a downstream peeker
+	// re-classifies it (billing-quota codes survive only in the raw frame).
+	// The synthesized frame is the fallback for an event-labelled error,
+	// which carries no data line to relay. Either way the stream closes
+	// with exactly one [DONE] sentinel.
+	frame := c.inbandRawLine
+	if len(frame) == 0 {
+		frame = BuildStreamErrorBytes(c.inbandCode, c.inbandMsg, SSEFormatOpenAI)
+	} else if !bytes.HasSuffix(frame, []byte(sseDoneFrame)) {
+		frame = append(frame, []byte(sseDoneFrame)...)
+	}
+	if err := c.writeRaw(frame); err != nil {
 		return err
 	}
 	// Build the failure before marking the stream closed: inbandFailure only
 	// fires while no completion was recorded, and the flags below would
-	// disarm it.
-	failure := UpstreamFailure(c.inbandCode, c.inbandMsg)
+	// disarm it. A billing-quota code is credential-scoped (429) so the
+	// caller rotates the account; every other code keeps its own status.
+	failure := c.inbandFailure()
 	c.hasTerminal = true
 	c.hasDone = true
 	return failure
