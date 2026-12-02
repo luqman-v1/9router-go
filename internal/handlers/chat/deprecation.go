@@ -97,6 +97,13 @@ func (h *ChatHandler) recordModelCooldown(ctx context.Context, provider, model, 
 	if ue.Local {
 		return
 	}
+	// A classified pre-output 502 (empty completion, early EOF, readiness
+	// timeout) is not a verdict on the model either: the upstream produced
+	// nothing before the first token, so the model stays available and the
+	// account stays in rotation (OmniRoute `332e93b95`).
+	if isClassifiedEmptyContentError(ue) {
+		return
+	}
 
 	isGatewayFault := ue.StatusCode >= 500 && ue.StatusCode <= 504
 	errorText := extractErrorText(ue.Body)
