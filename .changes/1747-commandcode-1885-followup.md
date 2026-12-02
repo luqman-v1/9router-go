@@ -19,6 +19,11 @@ decolua/9router@b114fa9f (the request bridge shipped separately).
   is read-only and sits behind the dashboard session like the kiro and cursor
   auto-import routes.
 
+Two existing assertions pinned the old `x-command-code-version 1.88.0` identity
+and are re-scoped to 1.88.5 with the upstream citation (AGENTS.md §5.C.5): the
+chat handler's header test and the integration NDJSON responder's identity
+gate.
+
 Deliberate divergences: upstream's `passthroughModels` flag has no Go
 equivalent — this tree exposes the same "all upstream models" behaviour
 through the provider's live `ModelsFetcher`; and the Claude
