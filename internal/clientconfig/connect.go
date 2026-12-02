@@ -7,11 +7,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
-	"9router/proxy/internal/atomicfile"
-	"9router/proxy/internal/constants"
+	"github.com/samber/lo"
 )
 
 // The `connect` runner: one command that points the local CLI tools at a
@@ -149,6 +147,7 @@ type connectArgs struct {
 	reset         bool
 	save          bool
 	allowInsecure bool
+	dryRun        bool
 }
 
 // parseConnectArgs reads the command line. A password flag is refused by
@@ -168,13 +167,22 @@ func parseConnectArgs(argv []string) (connectArgs, error) {
 		switch {
 		case a == "--":
 			return out, nil
+		case a == "--help" || a == "-h":
+			// The CLI renders the flag table; the library must not refuse it.
+			continue
 		case a == "--reset":
 			out.reset = true
 		case a == "--save":
 			out.save = true
 		case a == "--dry-run":
-			// Dry-run is an Options field: the CLI sets it from its own flag
-			// table, a test from ConnectOptions.
+			// The CLI passes DryRun through ConnectOptions as well; recording it
+			// here keeps a library caller that only passes the flag from making
+			// requests it asked not to make.
+			out.dryRun = true
+			continue
+		case a == "--print-env":
+			// The CLI prints the exports from the same argv; the library only
+			// has to not refuse the flag.
 			continue
 		case a == "--allow-insecure":
 			out.allowInsecure = true
@@ -250,6 +258,7 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	if err != nil {
 		return ConnectReport{}, err
 	}
+	dryRun := opts.DryRun || args.dryRun
 	if args.url == "" && !args.reset {
 		return ConnectReport{}, fmt.Errorf("%w: 9router connect <server-url>", ErrInvalidURL)
 	}
@@ -258,13 +267,9 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	if len(names) == 0 {
 		names = []string{"claude"}
 	}
-	adapters := make([]Adapter, 0, len(names))
-	for _, n := range names {
-		a, err := Resolve(n)
-		if err != nil {
-			return ConnectReport{}, err
-		}
-		adapters = append(adapters, a)
+	adapters, err := ResolveAll(names)
+	if err != nil {
+		return ConnectReport{}, err
 	}
 
 	home := opts.Home
@@ -277,12 +282,12 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	}
 
 	if args.reset {
-		return runConnectReset(adapters, home, opts.Out)
+		return runConnectReset(adapters, home)
 	}
 
 	endpoint, err := ValidateConnectURL(args.url, ConnectURLOptions{
 		AllowInsecure: opts.AllowInsecure || args.allowInsecure,
-		DryRun:        opts.DryRun,
+		DryRun:        dryRun,
 		AssertPublic:  opts.AssertPublic,
 	})
 	if err != nil {
@@ -291,15 +296,21 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	server := endpoint.URL.String()
 	report := ConnectReport{BaseURL: withV1(server)}
 
-	if opts.DryRun {
+	if dryRun {
 		report.Plan = connectPlan(adapters, home, server)
+		if endpoint.Step8Skipped {
+			report.Plan = append(report.Plan, DryRunStep8Notice)
+		}
 		return report, nil
 	}
 
 	client := NewConnectClient(opts.Transport, endpoint, opts.AssertPublic)
-	apiKey := strings.TrimSpace(opts.APIKey)
+	// --api-key is a library input too: a caller that spells it in argv must
+	// reach the same "skip the login" path as ConnectOptions.APIKey.
+	apiKey, _ := lo.Coalesce(strings.TrimSpace(args.apiKey), strings.TrimSpace(opts.APIKey))
+	cookie := ""
 	if apiKey == "" {
-		apiKey, report, err = connectLogin(ctx, client, server, args, opts, report)
+		cookie, apiKey, report, err = connectLogin(ctx, client, server, args, opts, report)
 		if err != nil {
 			return report, err
 		}
@@ -309,9 +320,12 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	// The server's own model choices are best-effort: a server that will not
 	// answer the dashboard route leaves the tables empty, which is the "keep
 	// the client's own default" case.
-	serverModels := connectServerModels(ctx, client, server, adapters)
+	serverModels := connectServerModels(ctx, client, server, cookie, adapters)
 
 	shared := serverModels["opencode"]
+	// One read for the whole run: claude is the only client with tiers, and the
+	// route is the same one connectServerModels already skipped for it.
+	claudeTiers := connectClaudeTiers(ctx, client, server, cookie)
 	for _, a := range adapters {
 		model := args.model
 		if model == "" {
@@ -330,7 +344,7 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 			APIKey:      apiKey,
 			Model:       strings.TrimSpace(model),
 			Tiers:       args.tiers,
-			ServerTiers: connectClaudeTiers(ctx, client, server),
+			ServerTiers: claudeTiers,
 		}
 		res, err := a.Apply(o)
 		if err != nil {
@@ -341,6 +355,9 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	}
 	if len(report.Failed) > 0 {
 		return report, fmt.Errorf("connect: %d tool(s) failed: %s", len(report.Failed), strings.Join(report.Failed, "; "))
+	}
+	if len(report.Skipped) > 0 {
+		return report, fmt.Errorf("connect: %d tool(s) skipped: %s", len(report.Skipped), strings.Join(report.Skipped, ", "))
 	}
 	return report, nil
 }
@@ -353,7 +370,10 @@ func needsConnectModel(a Adapter) bool {
 	return id != "claude" && id != "omp"
 }
 
-func runConnectReset(adapters []Adapter, home string, out io.Writer) (ConnectReport, error) {
+// runConnectReset removes what a previous connect wrote. It returns the report
+// and prints nothing: the CLI renders every report in one place, so a second
+// writer here printed the summary twice.
+func runConnectReset(adapters []Adapter, home string) (ConnectReport, error) {
 	var report ConnectReport
 	for _, a := range adapters {
 		res, err := a.Reset(Options{Home: home})
@@ -365,7 +385,6 @@ func runConnectReset(adapters []Adapter, home string, out io.Writer) (ConnectRep
 			report.Configured = append(report.Configured, ToolResult{ID: a.ID(), Changed: true, Backups: res.Backups})
 		}
 	}
-	_, _ = fmt.Fprint(out, report.Summary())
 	if len(report.Failed) > 0 {
 		return report, fmt.Errorf("connect --reset: %d tool(s) failed", len(report.Failed))
 	}
@@ -375,24 +394,22 @@ func runConnectReset(adapters []Adapter, home string, out io.Writer) (ConnectRep
 // connectPlan renders what a run would write without touching the disk. A
 // client whose config directory does not exist yet has nothing to plan.
 func connectPlan(adapters []Adapter, home, server string) []string {
-	var out []string
-	for _, a := range adapters {
+	return lo.FlatMap(adapters, func(a Adapter, _ int) []string {
 		plans, err := a.Plan(Options{Home: home, BaseURL: server})
 		if err != nil {
-			continue
+			return nil
 		}
-		for _, p := range plans {
-			for _, e := range p.Edits {
-				out = append(out, p.File.Path+": "+strings.Join(e.KeyPath, "."))
-			}
-		}
-	}
-	return out
+		return lo.FlatMap(plans, func(p FilePlan, _ int) []string {
+			return lo.Map(p.Edits, func(e Edit, _ int) string {
+				return p.File.Path + ": " + strings.Join(e.KeyPath, ".")
+			})
+		})
+	})
 }
 
-// connectLogin runs the dashboard login and returns the API key to use. The
-// saved password is written only when --save was given.
-func connectLogin(ctx context.Context, client *http.Client, server string, args connectArgs, opts ConnectOptions, report ConnectReport) (string, ConnectReport, error) {
+// connectLogin runs the dashboard login and returns the session cookie and the
+// API key to use. The saved password is written only when --save was given.
+func connectLogin(ctx context.Context, client *http.Client, server string, args connectArgs, opts ConnectOptions, report ConnectReport) (string, string, ConnectReport, error) {
 	password := opts.Password
 	saved := ""
 	if password == "" {
@@ -409,7 +426,7 @@ func connectLogin(ctx context.Context, client *http.Client, server string, args 
 			Warn:  opts.Out,
 		})
 		if err != nil {
-			return "", report, err
+			return "", "", report, err
 		}
 		password = pw
 	}
@@ -417,15 +434,15 @@ func connectLogin(ctx context.Context, client *http.Client, server string, args 
 	cookie, err := connectDoLogin(ctx, client, server, password)
 	if err != nil {
 		if saved != "" {
-			return "", report, fmt.Errorf("%w (saved password may be stale; delete %s or pass %s)",
+			return "", "", report, fmt.Errorf("%w (saved password may be stale; delete %s or pass %s)",
 				err, connectSavedPath(opts.Env), PasswordEnvVar)
 		}
-		return "", report, err
+		return "", "", report, err
 	}
 	if args.save && password != saved {
 		path, err := connectSavePassword(server, password, opts.Env)
 		if err != nil {
-			return "", report, err
+			return "", "", report, err
 		}
 		report.SavedPasswordFile = path
 	}
@@ -436,9 +453,9 @@ func connectLogin(ctx context.Context, client *http.Client, server string, args 
 	}
 	key, err := connectGetOrCreateKey(ctx, client, server, cookie, name)
 	if err != nil {
-		return "", report, err
+		return "", "", report, err
 	}
-	return key, report, nil
+	return cookie, key, report, nil
 }
 
 // connectDoLogin posts the password and returns the session cookie. The body is
@@ -522,39 +539,48 @@ func connectGetOrCreateKey(ctx context.Context, client *http.Client, server, coo
 }
 
 // connectServerModels reads the model choices the operator already made on the
-// server. Only model ids are taken — never the server's baseUrl or apiKey,
-// which belong to that host.
-func connectServerModels(ctx context.Context, client *http.Client, server string, adapters []Adapter) map[string]string {
-	out := map[string]string{}
-	const cookie = "" // dashboard routes need the session cookie, which only the login path has
-	for _, a := range adapters {
+// server, one route per selected client. Only model ids are taken — never the
+// server's baseUrl or apiKey, which belong to that host.
+//
+// The cookie is the dashboard session the login just obtained; a caller that
+// skipped the login (--api-key) has none, and the route then answers 401 and
+// the table stays empty.
+func connectServerModels(ctx context.Context, client *http.Client, server, cookie string, adapters []Adapter) map[string]string {
+	pairs := lo.FilterMap(adapters, func(a Adapter, _ int) (lo.Entry[string, string], bool) {
 		id := a.ID()
-		if id != "claude" && id != "opencode" {
-			continue
+		if id == "claude" {
+			return lo.Entry[string, string]{}, false // claude takes its models per tier, read by connectClaudeTiers
 		}
-		status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/cli-tools/"+id+"-settings", cookie, nil)
-		if err != nil || status != http.StatusOK {
-			continue
-		}
-		var resp struct {
-			CurrentConfig struct {
-				Model string `json:"model"`
-			} `json:"currentConfig"`
-		}
-		if err := json.Unmarshal(body, &resp); err != nil {
-			continue
-		}
-		if m := strings.TrimPrefix(resp.CurrentConfig.Model, "9router/"); m != "" {
-			out[id] = m
-		}
+		m, ok := connectToolModel(ctx, client, server, cookie, id)
+		return lo.Entry[string, string]{Key: id, Value: m}, ok
+	})
+	return lo.FromEntries(pairs)
+}
+
+// connectToolModel is one client's own settings route, reduced to the model id
+// the operator already chose there. The "9router/" prefix is opencode's, and a
+// server that does not answer leaves ok false.
+func connectToolModel(ctx context.Context, client *http.Client, server, cookie, id string) (string, bool) {
+	status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/cli-tools/"+id+"-settings", cookie, nil)
+	if err != nil || status != http.StatusOK {
+		return "", false
 	}
-	return out
+	var resp struct {
+		CurrentConfig struct {
+			Model string `json:"model"`
+		} `json:"currentConfig"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return "", false
+	}
+	m := strings.TrimPrefix(resp.CurrentConfig.Model, "9router/")
+	return m, m != ""
 }
 
 // connectClaudeTiers reads the four Claude tier models the server has set.
-func connectClaudeTiers(ctx context.Context, client *http.Client, server string) map[string]string {
+func connectClaudeTiers(ctx context.Context, client *http.Client, server, cookie string) map[string]string {
 	out := map[string]string{}
-	status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/cli-tools/claude-settings", "", nil)
+	status, body, err := connectRequest(ctx, client, http.MethodGet, server+"/api/cli-tools/claude-settings", cookie, nil)
 	if err != nil || status != http.StatusOK {
 		return out
 	}
@@ -600,106 +626,4 @@ func connectRequest(ctx context.Context, client *http.Client, method, rawURL, co
 		return 0, nil, fmt.Errorf("%w: read response: %w", ErrInvalidURL, err)
 	}
 	return resp.StatusCode, b, nil
-}
-
-// maskConnectKey never reveals the middle of the key.
-func maskConnectKey(key string) string {
-	if key == "" {
-		return ""
-	}
-	r := []rune(key)
-	if len(r) <= 12 {
-		return "****"
-	}
-	return string(r[:6]) + "…" + string(r[len(r)-4:])
-}
-
-// connectDefaultKeyName is "cli-<hostname>", capped so a long hostname cannot
-// produce a name the server refuses.
-func connectDefaultKeyName(env func(string) string) string {
-	host, err := os.Hostname()
-	if err != nil || strings.TrimSpace(host) == "" {
-		host = "localhost"
-	}
-	name := "cli-" + host
-	if len(name) > 64 {
-		name = name[:64]
-	}
-	return name
-}
-
-// connectSavedPath is the dotenv file --save writes. DATA_DIR wins so a
-// container and the CLI agree on one location.
-func connectSavedPath(env func(string) string) string {
-	if env == nil {
-		env = os.Getenv
-	}
-	if dir := strings.TrimSpace(env("DATA_DIR")); dir != "" {
-		return filepath.Join(dir, "connect.env")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".9router", "connect.env")
-	}
-	return filepath.Join(home, ".9router", "connect.env")
-}
-
-// connectSavedPassword returns the stored password only for the server it was
-// saved against, so a password is never sent to a different host.
-func connectSavedPassword(server string, env func(string) string) string {
-	if env == nil {
-		env = os.Getenv
-	}
-	b, err := os.ReadFile(connectSavedPath(env))
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok {
-			continue
-		}
-		if strings.TrimSpace(k) != "NINE_ROUTER_SERVER" {
-			continue
-		}
-		var saved string
-		if err := json.Unmarshal([]byte(strings.TrimSpace(v)), &saved); err != nil {
-			saved = strings.TrimSpace(v)
-		}
-		if saved != server {
-			return ""
-		}
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok || strings.TrimSpace(k) != PasswordEnvVar {
-			continue
-		}
-		var pw string
-		if err := json.Unmarshal([]byte(strings.TrimSpace(v)), &pw); err != nil {
-			pw = strings.TrimSpace(v)
-		}
-		return pw
-	}
-	return ""
-}
-
-// connectSavePassword writes the server-bound dotenv file, owner-only. It is
-// the only unsolicited-looking write in the command, which is why it happens
-// only under --save.
-func connectSavePassword(server, password string, env func(string) string) (string, error) {
-	path := connectSavedPath(env)
-	body := "NINE_ROUTER_SERVER=" + jsonQuote(server) + "\n" + PasswordEnvVar + "=" + jsonQuote(password) + "\n"
-	if err := atomicfile.WriteFile(path, []byte(body), os.FileMode(constants.FilePermKey)); err != nil {
-		return "", fmt.Errorf("connect: save password: %w", err)
-	}
-	return path, nil
-}
-
-func jsonQuote(s string) string {
-	b, err := json.Marshal(s)
-	if err != nil {
-		return `""`
-	}
-	return string(b)
 }

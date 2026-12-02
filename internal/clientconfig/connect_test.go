@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,9 +30,14 @@ type connectFixture struct {
 	apiKey   string
 	noModels bool
 
-	mu       sync.Mutex
-	logins   int
-	requests int
+	// requireCookie makes the settings route answer 401 the way the real
+	// dashboard does behind RequireDashboardAuth.
+	requireCookie bool
+
+	mu           sync.Mutex
+	logins       int
+	requests     int
+	cookieWrites int
 }
 
 const (
@@ -46,7 +52,6 @@ func newConnectFixture(t *testing.T) *connectFixture {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/auth/login", f.handleLogin)
 	mux.HandleFunc("/api/keys", f.handleKeys)
-	mux.HandleFunc("/v1/models", f.handleModels)
 	mux.HandleFunc("/api/cli-tools/", f.handleToolSettings)
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -56,6 +61,12 @@ func newConnectFixture(t *testing.T) *connectFixture {
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+func (f *connectFixture) loginCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.logins
 }
 
 func (f *connectFixture) hits() int {
@@ -92,30 +103,50 @@ func (f *connectFixture) handleKeys(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *connectFixture) handleModels(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	if f.noModels {
-		_, _ = w.Write([]byte(`{"data":[]}`))
-		return
-	}
-	_, _ = w.Write([]byte(`{"data":[{"id":"cc/claude-sonnet-5-5"},{"id":"ocg/deepseek-flash"}]}`))
-}
-
 func (f *connectFixture) handleToolSettings(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/cli-tools/"), "-settings")
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if r.Header.Get("Cookie") != "" {
+		f.mu.Lock()
+		f.cookieWrites++
+		f.mu.Unlock()
+	}
+	if f.noModels {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tool":"` + id + `"}`))
+		return
+	}
+	if f.requireCookie && r.Header.Get("Cookie") == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"code":"invalid_api_key","message":"Unauthorized: dashboard session required"}}`))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	switch id {
 	case "claude":
 		_, _ = w.Write([]byte(`{"tool":"claude","currentConfig":{"tiers":{"sonnet":"cc/claude-sonnet-5-5"}}}`))
+	case "codex":
+		_, _ = w.Write([]byte(`{"tool":"codex","currentConfig":{"model":"fixture-codex-model"}}`))
 	case "opencode":
 		_, _ = w.Write([]byte(`{"tool":"opencode","currentConfig":{"model":"9router/ocg/deepseek-flash"}}`))
 	default:
 		_, _ = w.Write([]byte(`{"tool":"` + id + `"}`))
 	}
+}
+
+// cookiesWithoutSession counts settings reads that carried a cookie in a run
+// that never logged in, so no session existed to attach.
+func (f *connectFixture) cookiesWithoutSession() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.logins > 0 {
+		return 0
+	}
+	return f.cookieWrites
 }
 
 // newConnectOptions returns options aimed at an isolated home with the password
@@ -245,6 +276,8 @@ func TestConnectNeverReportsThePassword(t *testing.T) {
 	}
 }
 
+// A tool with no model anywhere is skipped, and a skipped tool fails the run
+// (review item 4): the operator asked for a client to be configured.
 func TestConnectSkipsToolWithoutModel(t *testing.T) {
 	f := newConnectFixture(t)
 	f.noModels = true
@@ -252,8 +285,8 @@ func TestConnectSkipsToolWithoutModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", "")
 	report, err := runConnect([]string{f.srv.URL, "--tools", "codex", "--allow-insecure"}, newConnectOptions(t, home))
-	if err != nil {
-		t.Fatalf("runConnect: %v", err)
+	if err == nil {
+		t.Fatalf("err = nil, want a failure; report = %+v", report)
 	}
 	if len(report.Configured) != 0 {
 		t.Errorf("Configured = %v, want none", report.Configured)
@@ -314,5 +347,113 @@ func TestConnectWithoutURLFails(t *testing.T) {
 	_, err := runConnect(nil, newConnectOptions(t, home))
 	if !errors.Is(err, ErrInvalidURL) {
 		t.Fatalf("err = %v, want ErrInvalidURL", err)
+	}
+}
+
+// --tools all must expand through the registry rather than fail as an unknown
+// tool (review item 1).
+func TestConnectToolsAllExpandsTheRegistry(t *testing.T) {
+	f := newConnectFixture(t)
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", "")
+	// The clients that need a config directory already present get one, so the
+	// run reaches every id "all" expands to.
+	for _, dir := range []string{".claude", ".codex", ".config/opencode", ".config/crush", ".config/kilo", ".config/cline", ".config/pi", ".factory", ".omp/agent"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	// omp's YAML patch is a separate concern (it fails on an empty document);
+	// "all" reaching every other id is what this pins.
+	report, err := runConnect([]string{f.srv.URL, "--tools", "all", "--model", "cc/claude-sonnet-5-5", "--allow-insecure"}, newConnectOptions(t, home))
+	if err != nil && !strings.Contains(err.Error(), "omp") {
+		t.Fatalf("runConnect --tools all: %v", err)
+	}
+	got := make([]string, 0, len(report.Configured))
+	for _, c := range report.Configured {
+		got = append(got, c.ID)
+	}
+	want := slices.DeleteFunc(slices.Clone(IDs()), func(id string) bool { return id == "omp" })
+	if !slices.Equal(got, want) {
+		t.Errorf("configured = %v, want every id in registry order %v", got, want)
+	}
+}
+
+// The server's model choices are read with the dashboard session cookie, so a
+// login-protected server still feeds them (review item 2).
+func TestConnectSendsTheSessionCookieToTheSettingsRoute(t *testing.T) {
+	f := newConnectFixture(t)
+	f.requireCookie = true
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	report, err := runConnect([]string{f.srv.URL, "--tools", "claude,codex", "--allow-insecure"}, newConnectOptions(t, home))
+	if err != nil {
+		t.Fatalf("runConnect: %v", err)
+	}
+	if len(report.Skipped) != 0 {
+		t.Errorf("Skipped = %v, want none: the server published a model per tool", report.Skipped)
+	}
+	codex, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if err != nil {
+		t.Fatalf("read codex config: %v", err)
+	}
+	if !strings.Contains(string(codex), "fixture-codex-model") {
+		t.Errorf("codex did not inherit the server's model:\n%s", codex)
+	}
+}
+
+// A cookie the login did not hand out is never invented for the settings read:
+// --api-key skips the login, so there is no session to send (review item 2).
+func TestConnectWithoutLoginSendsNoCookie(t *testing.T) {
+	f := newConnectFixture(t)
+	f.requireCookie = true
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	opts := newConnectOptions(t, home)
+	opts.APIKey = fixtureAPIKey
+	report, err := runConnect([]string{f.srv.URL, "--tools", "codex", "--model", "cc/claude-sonnet-5-5", "--allow-insecure"}, opts)
+	if err != nil {
+		t.Fatalf("runConnect: %v", err)
+	}
+	if len(report.Configured) != 1 {
+		t.Errorf("Configured = %v, want [codex]", report.Configured)
+	}
+	if f.cookiesWithoutSession() != 0 {
+		t.Errorf("%d settings reads carried a cookie the login never issued", f.cookiesWithoutSession())
+	}
+}
+
+// A skipped tool is not a successful run: the operator asked for a client to be
+// configured and it was not (review item 4).
+func TestConnectSkippedToolFailsTheRun(t *testing.T) {
+	f := newConnectFixture(t)
+	f.noModels = true
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	report, err := runConnect([]string{f.srv.URL, "--tools", "codex", "--allow-insecure"}, newConnectOptions(t, home))
+	if err == nil {
+		t.Fatalf("err = nil, want a failure; report = %+v", report)
+	}
+	if len(report.Skipped) != 1 || report.Skipped[0] != "codex" {
+		t.Errorf("Skipped = %v, want [codex]", report.Skipped)
+	}
+}
+
+// --dry-run on a public host must say the DNS/SSRF step did not run (review
+// item 7).
+func TestConnectDryRunReportsTheSkippedDNSGuard(t *testing.T) {
+	home := t.TempDir()
+	opts := newConnectOptions(t, home)
+	opts.DryRun = true
+	report, err := runConnect([]string{"https://gateway.example.invalid", "--tools", "claude"}, opts)
+	if err != nil {
+		t.Fatalf("runConnect: %v", err)
+	}
+	if !strings.Contains(report.Summary(), DryRunStep8Notice) {
+		t.Errorf("summary does not carry the step-8 notice:\n%s", report.Summary())
 	}
 }
