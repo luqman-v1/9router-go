@@ -607,6 +607,7 @@ func mountOAuthRoutes(r interface {
 	r.Post("/api/oauth/kiro/import", oauthH.HandleKiroImport)
 	r.Post("/api/oauth/kiro/import-cli-proxy", oauthH.HandleKiroImportCliProxy)
 	r.Get("/api/oauth/kiro/auto-import", oauthH.HandleKiroAutoImport)
+	r.Get("/api/oauth/commandcode/auto-import", oauthH.HandleCommandcodeAutoImport)
 	r.Post("/api/oauth/kiro/api-key", oauthH.HandleKiroAPIKey)
 	r.Post("/api/oauth/codex/bulk-import", oauthH.HandleOAuthCodexBulkImport)
 	r.Post("/api/oauth/grok-cli/bulk-import", oauthH.HandleOAuthGrokCliBulkImport)
