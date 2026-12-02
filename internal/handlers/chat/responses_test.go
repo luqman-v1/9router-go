@@ -739,3 +739,34 @@ func TestHandleResponsesCompact_NonObjectBodyIsABadRequest(t *testing.T) {
 		})
 	}
 }
+
+// TestHandleResponses_AllowedToolsFailClosed is the end-to-end contract for a
+// Responses allowed_tools choice that admits no declared tool: the gateway
+// answers 4xx locally and never contacts the provider.
+func TestHandleResponses_AllowedToolsFailClosed(t *testing.T) {
+	capture := &upstreamCapture{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		capture.record(raw)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer upstream.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	seedConnDB(t, database, "bn", "conn-allowed-tools", "sk-at", upstream.URL)
+	handler := NewChatHandler(db.NewRepo(database))
+
+	body := `{"model":"bn/claude-sonnet-4.5","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"tools":[{"type":"function","name":"get_weather","parameters":{"type":"object"}}],"tool_choice":{"type":"allowed_tools","mode":"auto","tools":[]}}`
+	req := httptest.NewRequest("POST", "/v1/responses", bytes.NewReader([]byte(body)))
+	rec := httptest.NewRecorder()
+	handler.HandleResponses(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected HTTP 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if capture.got() != "" {
+		t.Errorf("provider was contacted despite fail-closed filter: %s", capture.got())
+	}
+}

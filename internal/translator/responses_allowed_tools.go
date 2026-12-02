@@ -1,0 +1,155 @@
+package translator
+
+import (
+	"strings"
+)
+
+// allowed_tools is a Responses `tool_choice` variant that restricts the model
+// to a named subset of the declared tools. The Chat Completions dialect has no
+// such shape, so the request is narrowed here — at the supported translation
+// seam — before the body is rewritten: the declared tools are filtered down to
+// the allowed set and the choice is mapped onto the Chat `tool_choice` values.
+//
+// Contract (ported from CLIProxyAPI 7075ec9e, MIT):
+//   - absent tool_choice: nothing changes;
+//   - empty tools list, an undeclared name or an unknown mode: fail closed with
+//     ErrInvalidToolChoice (the caller answers 4xx);
+//   - mode "none" maps to "none", "any"/"required" to "required", everything
+//     else (including an omitted mode) to "auto".
+func applyAllowedToolsFilter(envelope map[string]any) error {
+	choice, ok := envelope["tool_choice"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	if typ, _ := choice["type"].(string); typ != "allowed_tools" {
+		return nil
+	}
+
+	mode, entries := extractAllowedToolsChoice(choice)
+	switch mode {
+	case "", "auto", "required", "any", "none":
+	default:
+		return ErrInvalidToolChoice
+	}
+
+	declared, _ := envelope["tools"].([]any)
+	allowed := filterAllowedTools(declared, entries)
+	if len(allowed) == 0 {
+		return ErrInvalidToolChoice
+	}
+	envelope["tools"] = allowed
+
+	switch mode {
+	case "none":
+		envelope["tool_choice"] = "none"
+	case "any", "required":
+		envelope["tool_choice"] = "required"
+	default:
+		envelope["tool_choice"] = "auto"
+	}
+	return nil
+}
+
+// extractAllowedToolsChoice reads the mode and the tool entries from either the
+// flat (`mode`/`tools`) or the nested (`allowed_tools.mode`/`allowed_tools.tools`)
+// shape.
+func extractAllowedToolsChoice(choice map[string]any) (string, []any) {
+	mode, _ := choice["mode"].(string)
+	if mode == "" {
+		if nested, ok := choice["allowed_tools"].(map[string]any); ok {
+			mode, _ = nested["mode"].(string)
+		}
+	}
+	if entries, ok := choice["tools"].([]any); ok {
+		return strings.ToLower(strings.TrimSpace(mode)), entries
+	}
+	if nested, ok := choice["allowed_tools"].(map[string]any); ok {
+		if entries, ok := nested["tools"].([]any); ok {
+			return strings.ToLower(strings.TrimSpace(mode)), entries
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(mode)), nil
+}
+
+// filterAllowedTools returns the declared tools (already flattened, so
+// namespace children appear as bare functions) that at least one allowed_tools
+// entry admits. A hosted tool with no function declaration is never admitted.
+func filterAllowedTools(declared []any, entries []any) []any {
+	allowed := make([]any, 0, len(declared))
+	for _, raw := range declared {
+		tool, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		fn, ok := tool["function"].(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := fn["name"].(string)
+		if name == "" {
+			continue
+		}
+		if matchesAllowedTool(name, entries) {
+			allowed = append(allowed, tool)
+		}
+	}
+	return allowed
+}
+
+// matchesAllowedTool reports whether one declared tool is admitted by any entry.
+// The declared tools are already flattened to Chat functions (custom tools
+// become functions, namespaces are unwrapped, hosted tools are dropped), so a
+// match is by the entry's tool name alone.
+func matchesAllowedTool(name string, entries []any) bool {
+	for _, raw := range entries {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if matchesAllowedToolEntry(name, entry) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesAllowedToolEntry(name string, entry map[string]any) bool {
+	entryType, _ := entry["type"].(string)
+	entryType = strings.ToLower(strings.TrimSpace(entryType))
+
+	switch entryType {
+	case "web_search", "web_search_2025_08_26", "web_search_preview", "web_search_preview_2025_03_11":
+		// A hosted web_search declaration carries no function and is dropped by
+		// the Chat conversion, so it can never match a declared tool.
+		return false
+	case "namespace":
+		// Namespace children are flattened to bare functions, so a namespace
+		// entry admits every declared function.
+		ns, _ := entry["name"].(string)
+		if ns == "" {
+			ns, _ = entry["namespace"].(string)
+		}
+		return strings.TrimSpace(ns) != ""
+	default:
+		fn := allowedEntryName(entry)
+		return fn != "" && name == fn
+	}
+}
+
+// allowedEntryName reads the tool name from any of the shapes an entry may use.
+func allowedEntryName(entry map[string]any) string {
+	if fn, ok := entry["function"].(map[string]any); ok {
+		if name, _ := fn["name"].(string); name != "" {
+			return strings.TrimSpace(name)
+		}
+	}
+	if custom, ok := entry["custom"].(map[string]any); ok {
+		if name, _ := custom["name"].(string); name != "" {
+			return strings.TrimSpace(name)
+		}
+	}
+	if name, _ := entry["name"].(string); name != "" {
+		return strings.TrimSpace(name)
+	}
+	return ""
+}

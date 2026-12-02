@@ -10,6 +10,12 @@ import (
 // fails the request locally instead of spending the call.
 var ErrNoMessages = errors.New("the request carries no messages")
 
+// ErrInvalidToolChoice reports that a Responses request's `tool_choice:
+// {"type":"allowed_tools", ...}` admitted no declared tool. The request is
+// answered with a 4xx locally instead of forwarding a body the provider would
+// reject, matching the fail-closed contract.
+var ErrInvalidToolChoice = errors.New("allowed_tools matched no declared tool")
+
 // OpenAI content/message block types missing from the package's existing
 // sets (claude_blocks.go, responses_request.go), mirroring
 // open-sse/translator/schema/blocks.js.
