@@ -968,10 +968,11 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{
-			// Static identity headers of command-code@1.88.0
-			// buildCommandAuthHeaders() (upstream decolua/9router b1effa03).
+			// Static identity headers of command-code@1.88.5
+			// buildCommandAuthHeaders() (upstream decolua/9router b1effa03,
+			// version aligned to CLI v1.88.5 in decolua/9router@b114fa9f).
 			"User-Agent":             "cli",
-			"x-command-code-version": "1.88.0",
+			"x-command-code-version": "1.88.5",
 			"x-cli-environment":      "production",
 			"x-cli-surface":          "cli",
 			"x-taste-learning":       "false",

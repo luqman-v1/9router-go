@@ -290,10 +290,10 @@ func forwardCommandcodeOnce(ctx context.Context, w http.ResponseWriter, req *Req
 	// x-session-id mirrors the body's threadId, as the official CLI does.
 	r.Header.Set("x-session-id", threadID)
 	r.Header.Set("x-project-slug", commandcodeProjectSlug)
-	// Defaults mirror the registry StaticHeaders (command-code@1.88.0);
+	// Defaults mirror the registry StaticHeaders (command-code@1.88.5);
 	// the loop below lets a configured value win.
 	r.Header.Set("User-Agent", "cli")
-	r.Header.Set("x-command-code-version", "1.88.0")
+	r.Header.Set("x-command-code-version", "1.88.5")
 	r.Header.Set("x-cli-environment", "production")
 	r.Header.Set("x-cli-surface", "cli")
 	r.Header.Set("x-taste-learning", "false")

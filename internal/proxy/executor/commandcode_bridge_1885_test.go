@@ -275,3 +275,113 @@ func normalizeJSON(t *testing.T, b []byte) string {
 	}
 	return string(out)
 }
+
+// Cache reads and writes arrive on the CLI v1.88.5 wire nested under
+// inputTokenDetails (upstream decolua/9router@b114fa9f, usage.js commandcode
+// extractor). The flat pre-1.88.5 spelling stays readable, and the nested
+// spelling wins when both are present.
+func TestCommandcodeUsageInputTokenDetails(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		usage      map[string]any
+		wantCached int
+		wantWrite  int
+	}{
+		{
+			name:       "nested cache read",
+			usage:      map[string]any{"inputTokens": 100.0, "inputTokenDetails": map[string]any{"cacheReadTokens": 90.0}},
+			wantCached: 90,
+		},
+		{
+			name:      "nested cache write",
+			usage:     map[string]any{"inputTokens": 100.0, "inputTokenDetails": map[string]any{"cacheWriteTokens": 40.0}},
+			wantWrite: 40,
+		},
+		{
+			name: "nested read and write",
+			usage: map[string]any{
+				"inputTokens":       100.0,
+				"inputTokenDetails": map[string]any{"cacheReadTokens": 90.0, "cacheWriteTokens": 40.0},
+			},
+			wantCached: 90,
+			wantWrite:  40,
+		},
+		{
+			name:       "legacy flat spelling stays readable",
+			usage:      map[string]any{"inputTokens": 100.0, "cachedInputTokens": 64.0},
+			wantCached: 64,
+		},
+		{
+			name: "nested wins over flat",
+			usage: map[string]any{
+				"inputTokens":       100.0,
+				"cachedInputTokens": 64.0,
+				"inputTokenDetails": map[string]any{"cacheReadTokens": 90.0},
+			},
+			wantCached: 90,
+		},
+		{
+			// json/v2 decodes a JSON integer as int, not float64: the
+			// reader must accept both spellings.
+			name:       "integer-typed counts",
+			usage:      map[string]any{"inputTokens": 100, "inputTokenDetails": map[string]any{"cacheReadTokens": 90, "cacheWriteTokens": 40}},
+			wantCached: 90,
+			wantWrite:  40,
+		},
+		{
+			name:  "no cache fields",
+			usage: map[string]any{"inputTokens": 100.0},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			u := commandcodeUsage(&CommandcodeStreamState{
+				ToolIndexByID: map[string]int{},
+				Usage:         tt.usage,
+			})
+			if got := u.GetCachedTokens(); got != tt.wantCached {
+				t.Errorf("cached tokens = %d, want %d", got, tt.wantCached)
+			}
+			if got := u.CacheCreationInputTokens; got != tt.wantWrite {
+				t.Errorf("cache-creation tokens = %d, want %d", got, tt.wantWrite)
+			}
+			if tt.wantCached > 0 && u.PromptTokensDetails == nil {
+				t.Error("prompt_tokens_details missing on a cached turn")
+			}
+		})
+	}
+}
+
+// The finish chunk carries the nested spelling through to the client-visible
+// usage: prompt_tokens_details.cached_tokens and cache_creation_input_tokens.
+func TestCommandcodeFinishCarriesInputTokenDetailsUsage(t *testing.T) {
+	state := &CommandcodeStreamState{ToolIndexByID: map[string]int{}}
+	out := ProcessCommandcodeEvent(map[string]any{
+		"type": "finish", "finishReason": "stop",
+		"totalUsage": map[string]any{
+			"inputTokens":       3033.0,
+			"outputTokens":      20.0,
+			"inputTokenDetails": map[string]any{"cacheReadTokens": 2944.0, "cacheWriteTokens": 128.0},
+		},
+	}, "finish", state)
+	if len(out) == 0 {
+		t.Fatal("no chunk")
+	}
+	var chunk struct {
+		Usage struct {
+			PromptTokens             int `json:"prompt_tokens"`
+			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+			PromptTokensDetails      struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal([]byte(out[0]), &chunk); err != nil {
+		t.Fatal(err)
+	}
+	if chunk.Usage.PromptTokensDetails.CachedTokens != 2944 {
+		t.Errorf("cached_tokens = %d, want 2944", chunk.Usage.PromptTokensDetails.CachedTokens)
+	}
+	if chunk.Usage.CacheCreationInputTokens != 128 {
+		t.Errorf("cache_creation_input_tokens = %d, want 128", chunk.Usage.CacheCreationInputTokens)
+	}
+}
