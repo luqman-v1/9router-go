@@ -1,6 +1,7 @@
 package tokensaver
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -231,9 +232,44 @@ func CompressMessages(body []byte) ([]byte, bool) {
 	return CompressMessagesWithConfig(body, DefaultRTKConfig())
 }
 
+// rtkGateLiterals are the fixed bytes every compressible shape carries: a
+// message with role "tool", a Claude tool_result block, or a Responses
+// function_call_output item. A body whose wire bytes contain none of them
+// has nothing this stage can compress — the walk below would decode the
+// body twice, build the tool-call map, and return (body, false) — so the
+// caller's exact bytes are returned with changed=false without that work.
+//
+// A body carrying any backslash byte is never gated off: JSON \uXXXX escapes
+// decode to bytes the raw body does not contain (a "tool" value spelled
+// "tool" must still take the walk), and an escaped spelling always
+// carries a backslash. The same rule the thinking-wire gates apply.
+var rtkGateLiterals = [][]byte{
+	[]byte("tool"),                 // role "tool" messages and Claude tool_result blocks
+	[]byte("function_call_output"), // Responses tool output items
+}
+
+// bodyMentionsToolOutput reports whether body may carry a tool output this
+// stage compresses. It never reports false on a body with a compressible
+// shape; it may report true on a body without one (a request describing
+// tools in a "tools" array carries the "tool" bytes and walks).
+func bodyMentionsToolOutput(body []byte) bool {
+	if bytes.IndexByte(body, '\\') >= 0 {
+		return true
+	}
+	for _, literal := range rtkGateLiterals {
+		if bytes.Contains(body, literal) {
+			return true
+		}
+	}
+	return false
+}
+
 // CompressMessagesWithConfig compresses tool_result content in LLM request bodies in-place using RTKConfig.
 // Returns modified body and true if any compression was applied.
 func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
+	if !bodyMentionsToolOutput(body) {
+		return body, false
+	}
 	var rawMap map[string]jsontext.Value
 	if err := json.Unmarshal(body, &rawMap); err != nil {
 		return body, false
