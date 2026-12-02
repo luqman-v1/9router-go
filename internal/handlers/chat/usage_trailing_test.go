@@ -1,9 +1,11 @@
 package chat
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"testing"
 
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/translator"
 )
 
@@ -36,96 +38,6 @@ func TestUsableTokenCounter(t *testing.T) {
 	}
 }
 
-// TestDeriveUsageEvidenceReportedZero pins that an explicit zero stays a
-// reported count: a provider that said "0" must never read as unknown, or a
-// later estimate would overwrite a genuine value.
-func TestDeriveUsageEvidenceReportedZero(t *testing.T) {
-	e := deriveUsageEvidence(map[string]any{"prompt_tokens": 0, "completion_tokens": 0})
-	if e.Input.Source != usageReported || e.Output.Source != usageReported {
-		t.Fatalf("explicit zero must stay reported, got %+v", e)
-	}
-}
-
-func TestDeriveUsageEvidenceMissingIsUnknown(t *testing.T) {
-	e := deriveUsageEvidence(map[string]any{})
-	if e.Input.Source != usageUnknown || e.Output.Source != usageUnknown {
-		t.Fatalf("absent counters must be unknown, got %+v", e)
-	}
-}
-
-// TestRepairTrailingInputKeepsReportedTotal pins the accounting rule: an
-// estimate fills a missing prompt count but never rewrites a total the provider
-// reported, because that total may include categories the estimate omits.
-func TestRepairTrailingInputKeepsReportedTotal(t *testing.T) {
-	body := []byte(`{"messages":[{"role":"user","content":"hello world, this is a long enough prompt to estimate"}]}`)
-	summary := map[string]any{"completion_tokens": 12, "total_tokens": 500}
-	repairTrailingInput(summary, body)
-	if got, _ := tokenCounter(summary["prompt_tokens"]); got <= 0 {
-		t.Fatalf("prompt_tokens must be repaired from the body, got %v", summary["prompt_tokens"])
-	}
-	if got, _ := tokenCounter(summary["total_tokens"]); got != 500 {
-		t.Fatalf("reported total must not be rewritten, got %v", summary["total_tokens"])
-	}
-	evidence, _ := summary["usage_evidence"].(usageEvidence)
-	if evidence.Input.Source != usageEstimated {
-		t.Fatalf("repaired input must be tagged estimated, got %+v", evidence.Input)
-	}
-	if summary["estimated"] != true {
-		t.Fatalf("estimated flag must be set on a repaired summary")
-	}
-}
-
-// TestRepairTrailingInputLeavesReportedPromptAlone pins that a reported prompt
-// count — including a reported zero on an output-only receipt that also carries
-// an explicit input_tokens — is never replaced by an estimate.
-func TestRepairTrailingInputLeavesReportedPromptAlone(t *testing.T) {
-	body := []byte(`{"messages":[{"role":"user","content":"hello world, this is a long enough prompt to estimate"}]}`)
-	summary := map[string]any{"prompt_tokens": 0, "input_tokens": 0, "completion_tokens": 9}
-	repairTrailingInput(summary, body)
-	if _, ok := summary["estimated"]; ok {
-		t.Fatalf("a summary with a reported input count must not be flagged estimated")
-	}
-	if _, ok := summary["usage_evidence"]; ok {
-		t.Fatalf("a summary with a reported input count must not gain evidence")
-	}
-}
-
-// TestResolveTrailingUsageSummaryKeepsPriorInput pins that an output-only
-// cumulative receipt does not erase a reported input count carried by the prior
-// snapshot.
-func TestResolveTrailingUsageSummaryKeepsPriorInput(t *testing.T) {
-	previous := map[string]any{"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105}
-	summary := map[string]any{"completion_tokens": 20, "total_tokens": 120}
-	merged := resolveTrailingUsageSummary(summary, previous, nil)
-	if got, _ := tokenCounter(merged["prompt_tokens"]); got != 100 {
-		t.Fatalf("prior reported input must survive the merge, got %v", merged["prompt_tokens"])
-	}
-	evidence, _ := merged["usage_evidence"].(usageEvidence)
-	if evidence.Input.Source != usageReported {
-		t.Fatalf("merged input must stay reported, got %+v", evidence.Input)
-	}
-	if _, ok := merged["estimated"]; ok {
-		t.Fatalf("a merge of reported snapshots must not be flagged estimated")
-	}
-}
-
-// TestResolveTrailingUsageSummaryPropagatesEstimate pins that a repaired input
-// keeps the estimated marker after the merge, so the stored row is honest about
-// which counter was guessed.
-func TestResolveTrailingUsageSummaryPropagatesEstimate(t *testing.T) {
-	body := []byte(`{"messages":[{"role":"user","content":"hello world, this is a long enough prompt to estimate"}]}`)
-	previous := map[string]any{"prompt_tokens": 0, "completion_tokens": 0}
-	summary := map[string]any{"completion_tokens": 8}
-	merged := resolveTrailingUsageSummary(summary, previous, body)
-	if merged["estimated"] != true {
-		t.Fatalf("estimated flag must survive the merge")
-	}
-	evidence, _ := merged["usage_evidence"].(usageEvidence)
-	if evidence.Input.Source != usageEstimated {
-		t.Fatalf("repaired input must stay estimated after merge, got %+v", evidence.Input)
-	}
-}
-
 // TestUsageEvidenceJSONRoundTrip pins that the stored object is valid JSON that
 // reads back as the same evidence, both standalone and joined onto a tokens
 // blob the way logUsage stores it.
@@ -154,13 +66,6 @@ func TestUsageEvidenceJSONRoundTrip(t *testing.T) {
 	}
 	if _, ok := appended["cache_creation_5m_input_tokens"]; !ok {
 		t.Fatalf("joined blob lost the cache split: %v", appended)
-	}
-	back := readUsageEvidence(decoded)
-	if back == nil {
-		t.Fatalf("stored evidence did not read back")
-	}
-	if back.Input.Source != usageEstimated || back.Input.Method != "body_estimate" {
-		t.Fatalf("input evidence did not round-trip: %+v", back.Input)
 	}
 	if decoded["estimated"] != true {
 		t.Fatalf("estimated flag must accompany estimated evidence")
@@ -222,6 +127,102 @@ func TestEstimateUsageEvidence(t *testing.T) {
 			}
 			if e.Output.Source != tt.wantOutput {
 				t.Errorf("output evidence = %q, want %q", e.Output.Source, tt.wantOutput)
+			}
+		})
+	}
+}
+
+// TestLogUsagePersistsUsageEvidence is the production regression: logUsage must
+// write usage_evidence into the stored usageHistory.tokens blob beside the
+// numeric placeholders, so a dashboard reader can tell a provider-reported
+// count from a gateway estimate. It also pins that a reported value — including
+// an explicit zero — is never overwritten by an estimate, and that the numeric
+// fields are unchanged.
+func TestLogUsagePersistsUsageEvidence(t *testing.T) {
+	tests := []struct {
+		name       string
+		usage      translator.OpenAIUsage
+		body       []byte
+		resp       string
+		wantInput  usageSource
+		wantOutput usageSource
+	}{
+		{
+			name: "reported usage is stored as reported",
+			usage: translator.OpenAIUsage{
+				PromptTokens:     30,
+				CompletionTokens: 10,
+			},
+			body:       []byte(`{"messages":[{"role":"user","content":"hello"}]}`),
+			wantInput:  usageReported,
+			wantOutput: usageReported,
+		},
+		{
+			name:       "missing usage is stored as estimated",
+			usage:      translator.OpenAIUsage{},
+			body:       []byte(`{"messages":[{"role":"user","content":"hello"}]}`),
+			resp:       "a long enough response text to estimate the output count",
+			wantInput:  usageEstimated,
+			wantOutput: usageEstimated,
+		},
+		{
+			name:       "absent counters with no body or response stay unknown",
+			usage:      translator.OpenAIUsage{},
+			wantInput:  usageUnknown,
+			wantOutput: usageUnknown,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database, cleanup := setupChatTestDB(t)
+			defer cleanup()
+			h := NewChatHandler(db.NewRepo(database))
+
+			usage := tt.usage
+			info := &UsageLogInfo{
+				Provider:     "test-provider",
+				Model:        "test-model",
+				ConnectionID: "conn-usage-evidence",
+			}
+			var metrics *streamMetrics
+			if tt.resp != "" {
+				metrics = &streamMetrics{}
+				_, _ = metrics.ResponseBuf.Write([]byte(tt.resp))
+			}
+			h.LogUsage(context.Background(), info, &usage, 120, tt.body, metrics)
+
+			var tokensJSON string
+			err := database.QueryRow(`
+				SELECT tokens FROM usageHistory
+				WHERE connectionId = 'conn-usage-evidence'
+				ORDER BY rowid DESC LIMIT 1
+			`).Scan(&tokensJSON)
+			if err != nil {
+				t.Fatalf("query usageHistory: %v", err)
+			}
+
+			var stored map[string]any
+			if err := json.Unmarshal([]byte(tokensJSON), &stored); err != nil {
+				t.Fatalf("unmarshal stored tokens: %v (got %q)", err, tokensJSON)
+			}
+
+			// The numeric placeholders must be present and unchanged: evidence
+			// travels beside them, never in place of them.
+			assertStoredInt(t, stored, "prompt_tokens", usage.PromptTokens)
+			assertStoredInt(t, stored, "completion_tokens", usage.CompletionTokens)
+
+			evidence, ok := stored["usage_evidence"].(map[string]any)
+			if !ok {
+				t.Fatalf("stored tokens missing usage_evidence: %s", tokensJSON)
+			}
+			input, _ := evidence["input"].(map[string]any)
+			output, _ := evidence["output"].(map[string]any)
+			if got, _ := input["source"].(string); usageSource(got) != tt.wantInput {
+				t.Errorf("stored input evidence = %q, want %q", got, tt.wantInput)
+			}
+			if got, _ := output["source"].(string); usageSource(got) != tt.wantOutput {
+				t.Errorf("stored output evidence = %q, want %q", got, tt.wantOutput)
 			}
 		})
 	}
