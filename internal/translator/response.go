@@ -172,11 +172,17 @@ func ParseClaudeUsage(body []byte) *OpenAIUsage {
 	if err := json.Unmarshal(raw.Usage, &u); err != nil {
 		return nil
 	}
+	cacheCreate := u.CacheCreationInputTokens
+	// A gateway that reports the write nested rather than flat still has to
+	// have it counted before NormalizeClaudeUsage folds the write into prompt_tokens.
+	if n, ok := cacheCreationTokensFromUsage(raw.Usage); ok {
+		cacheCreate = n
+	}
 	usage := NormalizeClaudeUsage(&OpenAIUsage{
 		PromptTokens:             u.InputTokens,
 		CompletionTokens:         u.OutputTokens,
 		CachedTokens:             CachedTokensFromJSON(raw.Usage),
-		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		CacheCreationInputTokens: cacheCreate,
 	})
 	u.CacheCreation.apply(usage)
 	return usage
@@ -198,6 +204,12 @@ func ParseResponseUsage(body []byte) *OpenAIUsage {
 		return nil
 	}
 	usage.CachedTokens = CachedTokensFromJSON(raw.Usage)
+	// Resolve the write from the nested spellings too, so an OpenAI-shaped
+	// payload that carries only `prompt_tokens_details.cache_creation_tokens`
+	// (or the `cache_write_tokens` alias) is still billed and charted.
+	if n, ok := cacheCreationTokensFromUsage(raw.Usage); ok {
+		usage.CacheCreationInputTokens = n
+	}
 	usage.PromptCacheIncluded = true
 	return &usage
 }
@@ -210,12 +222,7 @@ func AccumulateClaudeStreamUsage(curr *OpenAIUsage, chunk []byte) *OpenAIUsage {
 	var raw struct {
 		Type    string `json:"type"`
 		Message *struct {
-			Usage *struct {
-				InputTokens              int                  `json:"input_tokens"`
-				CacheCreationInputTokens int                  `json:"cache_creation_input_tokens"`
-				CacheReadInputTokens     int                  `json:"cache_read_input_tokens"`
-				CacheCreation            *claudeCacheCreation `json:"cache_creation"`
-			} `json:"usage"`
+			Usage jsontext.Value `json:"usage"`
 		} `json:"message"`
 		Usage *struct {
 			OutputTokens int `json:"output_tokens"`
@@ -234,12 +241,23 @@ func AccumulateClaudeStreamUsage(curr *OpenAIUsage, chunk []byte) *OpenAIUsage {
 	}
 	switch raw.Type {
 	case "message_start":
-		if raw.Message != nil && raw.Message.Usage != nil {
-			u := raw.Message.Usage
-			next.CachedTokens = u.CacheReadInputTokens
-			next.CacheCreationInputTokens = u.CacheCreationInputTokens
-			next.PromptTokens = u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
-			u.CacheCreation.apply(&next)
+		if raw.Message != nil && len(raw.Message.Usage) > 0 && string(raw.Message.Usage) != "null" {
+			var u struct {
+				InputTokens              int                  `json:"input_tokens"`
+				CacheCreationInputTokens int                  `json:"cache_creation_input_tokens"`
+				CacheReadInputTokens     int                  `json:"cache_read_input_tokens"`
+				CacheCreation            *claudeCacheCreation `json:"cache_creation"`
+			}
+			if json.Unmarshal(raw.Message.Usage, &u) == nil {
+				cacheCreate := u.CacheCreationInputTokens
+				if n, ok := cacheCreationTokensFromUsage(raw.Message.Usage); ok {
+					cacheCreate = n
+				}
+				next.CachedTokens = u.CacheReadInputTokens
+				next.CacheCreationInputTokens = cacheCreate
+				next.PromptTokens = u.InputTokens + u.CacheReadInputTokens + cacheCreate
+				u.CacheCreation.apply(&next)
+			}
 		}
 	case "message_delta":
 		if raw.Usage != nil {
