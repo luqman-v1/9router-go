@@ -1,0 +1,7 @@
+### fix(chat): a canceled stream records one failure row, not a billed success
+
+- A client that disconnected after the stream had already delivered tokens was promoted to `completed` as soon as the response buffer was non-empty, so the turn was billed as a served `success` in `usageHistory` and `requestDetails` for a reply the client never received.
+- `tryForwardWithConnection` now leaves a pre-terminal cancel a failure: exactly one `requestDetails` row with status `error` and the 499 the response carries, no `usageHistory` row, and no daily error bucket — the daily error classification is unchanged because `upsertDailyUsageError` returns on `"canceled"`.
+- A cancel that lands after the terminal frame is still a served turn and stays a success; no schema, quota, or billing rule changed.
+- Prior art: CLIProxyAPI `27e298cff4a191bce48706da0adab64d0502e8b0` (*fix(executor): report canceled and truncated streams as failures*), verified as an ancestor of that repository's published `main` (0 ahead / 98 behind), MIT. The contract is ported, not the code.
+- Verified with synthetic upstreams only: `TestClientCancelAfterPartialOutputRecordsOneCanceledRow` fails on base (`requestDetails.status = "success"`, one billed `usageHistory` row) and passes with the fix; `TestClientCancelAfterTerminalFrameStaysSuccess` pins the post-terminal case; `go test ./internal/handlers/chat/`, `go vet`, focused `-race`, and `gofmt` all clean.
