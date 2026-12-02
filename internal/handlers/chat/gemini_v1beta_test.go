@@ -254,3 +254,48 @@ func TestGeminiStreamGenerateContent_ErrorPathHasNoKeepAlive(t *testing.T) {
 		t.Errorf("status = %d, want 429 (body %q)", rec.Code, body)
 	}
 }
+
+// Issue #31: a Gemini stream that fails after the 200 committed must carry one
+// native Google RPC error envelope, not an OpenAI `event: error` frame the SDK
+// reads as "invalid stream chunk" (CLIProxyAPI 249ea68d prior art).
+func TestGeminiStreamWriter_PostCommitErrorIsAPIErrorEnvelope(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := newGeminiStreamWriter(context.Background(), rec, "some-model")
+
+	if _, err := sw.Write([]byte("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"some-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	sw.WriteHeader(http.StatusBadGateway)
+	sw.fail(http.StatusBadGateway, "upstream connection lost")
+	sw.closeHeartbeat()
+
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want the committed 200", rec.Code)
+	}
+	if strings.Contains(body, "event: error") || strings.Contains(body, "[DONE]") {
+		t.Fatalf("Gemini lane must not emit OpenAI framing: %q", body)
+	}
+	if !strings.Contains(body, "hi") {
+		t.Errorf("content before the failure must survive: %q", body)
+	}
+
+	var envelope struct {
+		Error struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+			Status  string `json:"status"`
+		} `json:"error"`
+	}
+	frames := strings.Split(strings.TrimSpace(body), "\n\n")
+	last := frames[len(frames)-1]
+	if err := json.Unmarshal([]byte(last), &envelope); err != nil {
+		t.Fatalf("terminal frame is not one JSON envelope: %q (err=%v)", last, err)
+	}
+	if envelope.Error.Code != http.StatusBadGateway || envelope.Error.Status != "UNAVAILABLE" {
+		t.Errorf("envelope = %+v, want 502 UNAVAILABLE", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "upstream connection lost") {
+		t.Errorf("message = %q, want the failure reason", envelope.Error.Message)
+	}
+}

@@ -160,11 +160,11 @@ func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http
 		}()
 
 		if sw.status == 0 {
-			writeGeminiError(w, http.StatusBadGateway, "INTERNAL", "upstream produced no response")
+			sw.fail(http.StatusBadGateway, "upstream produced no response")
 			return
 		}
 		if sw.status != http.StatusOK {
-			writeGeminiError(w, sw.status, geminiStatusName(sw.status), strings.TrimSpace(sw.errBuf.String()))
+			sw.fail(sw.status, strings.TrimSpace(sw.errBuf.String()))
 			return
 		}
 		sw.finish()
@@ -207,22 +207,19 @@ func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http
 	_, _ = w.Write(converted)
 }
 
-// geminiStreamWriter streams translated Gemini SSE frames directly to the client
-// as chunks arrive from upstream, without buffering the entire body.
-//
-// After the 200 commits, every downstream write and flush goes through hb and
-// never through w: the heartbeat ticker writes the same response from its own
-// goroutine, and two writers on one http.ResponseWriter with no shared lock is
-// a data race on the response's own state. hb is that lock.
+// geminiStreamWriter relays the Chat pipeline's OpenAI SSE stream as native
+// Gemini frames: each `data:` payload becomes one Gemini chunk, and a turn the
+// pipeline failed carries the bare Google RPC error envelope the SDK decodes
+// (internalproxy.SSEFormatGemini). The copier owns SSE framing and the
+// synthesized terminal frame, so this type only translates.
 type geminiStreamWriter struct {
 	w      http.ResponseWriter
+	hw     *internalproxy.HeartbeatWriter
 	model  string
 	header http.Header
 
 	status      int
 	headersSent bool
-	hb          *internalproxy.HeartbeatWriter
-	ctx         context.Context
 	lineBuf     bytes.Buffer
 	errBuf      bytes.Buffer
 }
@@ -232,7 +229,7 @@ func newGeminiStreamWriter(ctx context.Context, w http.ResponseWriter, model str
 		w:      w,
 		model:  model,
 		header: make(http.Header),
-		ctx:    ctx,
+		hw:     internalproxy.NewHeartbeatWriterWithFrame(ctx, w, 0, geminiSSEKeepAliveFrame),
 	}
 }
 
@@ -245,14 +242,13 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		s.status = status
 	}
 	if status == http.StatusOK && !s.headersSent {
-		s.w.Header().Set("Content-Type", "text/event-stream")
-		s.w.Header().Set("Cache-Control", "no-cache")
-		s.w.Header().Set("Connection", "keep-alive")
+		s.hw.Header().Set("Content-Type", "text/event-stream")
+		s.hw.Header().Set("Cache-Control", "no-cache")
+		s.hw.Header().Set("Connection", "keep-alive")
 		// The heartbeat owns the downstream writer from here on, so the 200 is
 		// committed through it — the same critical section every later frame
 		// and the header flush take.
-		s.hb = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, 0, geminiSSEKeepAliveFrame)
-		s.hb.WriteHeader(http.StatusOK)
+		s.hw.WriteHeader(http.StatusOK)
 		s.headersSent = true
 		// The heartbeat starts only once 200 is committed. A pre-header tick
 		// would put bytes on the wire ahead of WriteHeader, and net/http would
@@ -262,7 +258,7 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		// shortcut: a 200 that commits and then fails mid-stream cannot become a
 		// JSON error anyway, and the empty frame costs such a client nothing.
 		// Upgrade only if a Gemini keep-alive ever has to carry a payload.
-		s.hb.Flush()
+		s.hw.Flush()
 	}
 }
 
@@ -295,9 +291,9 @@ func (s *geminiStreamWriter) Write(b []byte) (int, error) {
 // closeHeartbeat stops the keep-alive ticker. Called on every exit from the
 // streaming path, including the error returns that never committed headers.
 func (s *geminiStreamWriter) closeHeartbeat() {
-	if s.hb != nil {
-		_ = s.hb.Close()
-		s.hb = nil
+	if s.hw != nil {
+		_ = s.hw.Close()
+		s.hw = nil
 	}
 }
 
@@ -315,7 +311,7 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) {
 	if !ok {
 		return
 	}
-	// One hb.Write for the whole frame: the heartbeat takes the same lock per
+	// One hw.Write for the whole frame: the heartbeat takes the same lock per
 	// tick, so a keep-alive can never land between "data: ", the payload and the
 	// blank line that terminates the SSE event. The lock is held for one write,
 	// not three plus a flush, so a slow client cannot starve the ticker.
@@ -323,15 +319,35 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) {
 	out = append(out, "data: "...)
 	out = append(out, frame...)
 	out = append(out, "\n\n"...)
-	_, _ = s.hb.Write(out)
-	s.hb.Flush()
+	_, _ = s.hw.Write(out)
+	s.hw.Flush()
 }
 
+// finish drains the last unterminated line. The copier's terminal frame is not
+// needed here: the Gemini lane ends by closing, and the only frame the copier
+// would add is the error envelope, which the error paths below already write.
 func (s *geminiStreamWriter) finish() {
 	if s.lineBuf.Len() > 0 {
 		s.processLine(s.lineBuf.Bytes())
 		s.lineBuf.Reset()
 	}
+}
+
+// fail ends the turn with the error envelope. Before the 200 commits it is a
+// JSON body with the status; after it, the status can no longer change, so the
+// only shape left is the bare Google RPC object the SDK decodes as
+// *genai.APIError (CLIProxyAPI 249ea68d prior art — not decolua parity).
+func (s *geminiStreamWriter) fail(status int, message string) {
+	if s.status == http.StatusOK && s.headersSent {
+		if s.lineBuf.Len() > 0 {
+			s.processLine(s.lineBuf.Bytes())
+			s.lineBuf.Reset()
+		}
+		_, _ = s.hw.Write(internalproxy.BuildStreamErrorBytes(status, message, internalproxy.SSEFormatGemini))
+		s.hw.Flush()
+		return
+	}
+	writeGeminiError(s.w, status, geminiStatusName(status), message)
 }
 
 // geminiCaptureWriter records what the Chat pipeline wrote so it can be

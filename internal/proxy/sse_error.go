@@ -15,6 +15,11 @@ type SSEClientFormat uint8
 const (
 	SSEFormatOpenAI SSEClientFormat = iota
 	SSEFormatClaude
+	// SSEFormatGemini is the native /v1beta lane. The frame is a bare Google
+	// RPC APIError JSON object, not an SSE `data:` event: that is the only
+	// shape google.golang.org/genai's iterateResponseStream decodes as
+	// *genai.APIError (CLIProxyAPI 249ea68d prior art — not decolua parity).
+	SSEFormatGemini
 )
 
 type sseErrorPayload struct {
@@ -44,6 +49,9 @@ func sseErrorInfo(code int) (string, string) {
 }
 
 func BuildStreamErrorBytes(code int, message string, format SSEClientFormat) []byte {
+	if format == SSEFormatGemini {
+		return BuildGeminiStreamErrorBytes(code, message)
+	}
 	typ, errCode := sseErrorInfo(code)
 	payload := sseErrorPayload{Error: sseErrorDetail{Message: message, Type: typ, Code: errCode}}
 	encoded, err := json.Marshal(payload)
