@@ -47,6 +47,77 @@ func (h *ChatHandler) shouldLogRequestDetail(ctx context.Context, isError bool) 
 
 var dailyUsageMu sync.Mutex
 
+// dailyUsageMemo caches the parsed daily aggregate for the date this process is
+// writing, guarded by the mutex that already serializes the per-request update.
+// Reading the row and decoding its JSON cost 23MB of the request path in the
+// measured rig (17.5MB of it the single row read), once per request, for a row
+// that this process's own writes are what change.
+//
+// It is a cache, not the source of truth: every write goes through to the
+// database, a write failure drops the memo so the next request re-reads instead
+// of merging onto a row the database never accepted, and the entry expires
+// after dailyUsageMemoTTL so a second process writing the same day still
+// converges. That widens the read-modify-write window a concurrent writer can
+// lose from one read latency to the TTL; the retention rollup never writes a
+// day that already has a row, so the live day is the only one this touches.
+var (
+	dailyUsageMemoDateKey string
+	dailyUsageMemoData    map[string]any
+	dailyUsageMemoAt      time.Time
+)
+
+// dailyUsageMemoTTL bounds how long the memo may answer before the row is
+// re-read. A var so tests can compress it.
+var dailyUsageMemoTTL = time.Second
+
+// readDailyUsageForUpdate returns the daily row to merge increments into: from
+// the memo when it is fresh, from the database otherwise. Callers hold
+// dailyUsageMu.
+func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) map[string]any {
+	if dailyUsageMemoData != nil && dailyUsageMemoDateKey == dateKey &&
+		time.Since(dailyUsageMemoAt) < dailyUsageMemoTTL {
+		return dailyUsageMemoData
+	}
+	existing, err := h.Repo.GetUsageDaily(dateKey)
+	if err != nil {
+		// An unreadable row starts the merge empty, exactly as the uncached
+		// path did with the "" the error handed it, and it is not memoized: a
+		// transient read failure must not cache an empty day.
+		return make(map[string]any)
+	}
+	memo := parseDailyData(existing)
+	dailyUsageMemoDateKey = dateKey
+	dailyUsageMemoData = memo
+	dailyUsageMemoAt = time.Now()
+	return memo
+}
+
+// writeDailyUsageForUpdate writes the merged row and re-seats the memo on it.
+// A failed write drops the memo. Callers hold dailyUsageMu.
+func (h *ChatHandler) writeDailyUsageForUpdate(dateKey string, data map[string]any) {
+	dataJSON, err := json.Marshal(data)
+	if err != nil {
+		log.Error("usage", "marshal daily usage failed", "error", err)
+		return
+	}
+	if err := h.Repo.UpsertUsageDaily(dateKey, string(dataJSON)); err != nil {
+		log.Error("usage", "upsert daily usage failed", "error", err)
+		dropDailyUsageMemo()
+		return
+	}
+	dailyUsageMemoDateKey = dateKey
+	dailyUsageMemoData = data
+	dailyUsageMemoAt = time.Now()
+}
+
+// dropDailyUsageMemo forces the next read to hit the database. Tests call it to
+// isolate one case from the memo a previous case left behind.
+func dropDailyUsageMemo() {
+	dailyUsageMemoDateKey = ""
+	dailyUsageMemoData = nil
+	dailyUsageMemoAt = time.Time{}
+}
+
 const maxPersistedErrorLen = 512
 
 // LogFailure persists a bounded, credential-free diagnostic for a failed or
@@ -712,9 +783,7 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	defer dailyUsageMu.Unlock()
 
 	dateKey := time.Now().UTC().Format("2006-01-02")
-	existing, _ := h.Repo.GetUsageDaily(dateKey)
-
-	data := parseDailyData(existing)
+	data := h.readDailyUsageForUpdate(dateKey)
 
 	data["requests"] = getJSONInt(data, "requests") + 1
 	data["promptTokens"] = getJSONInt(data, "promptTokens") + promptTokens
@@ -831,14 +900,7 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	providers[provider] = pd
 	data["providers"] = providers
 
-	dataJSON, err := json.Marshal(data)
-	if err != nil {
-		log.Error("usage", "marshal daily usage failed", "error", err)
-		return
-	}
-	if err := h.Repo.UpsertUsageDaily(dateKey, string(dataJSON)); err != nil {
-		log.Error("usage", "upsert daily usage failed", "error", err)
-	}
+	h.writeDailyUsageForUpdate(dateKey, data)
 }
 
 // parseDailyData parses an existing daily JSON string into a mutable map.
@@ -853,21 +915,31 @@ func parseDailyData(raw string) map[string]any {
 	return m
 }
 
-// getJSONInt extracts an int from a JSON map (stored as float64 after unmarshal).
+// getJSONInt extracts an int from a JSON map. Straight from a parse the value is
+// float64; an increment this same code wrote back into the memo's map is an int,
+// and the memo keeps that map across requests where a re-parse per request used
+// to normalise every value back to float64. Reading only float64 here froze
+// every counter at its first increment, so both are read.
 func getJSONInt(m map[string]any, key string) int {
-	if v, ok := m[key]; ok {
-		if n, ok := v.(float64); ok {
-			return int(n)
-		}
+	switch v := m[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
 	}
 	return 0
 }
 
 func getJSONFloat(m map[string]any, key string) float64 {
-	if v, ok := m[key]; ok {
-		if n, ok := v.(float64); ok {
-			return n
-		}
+	switch v := m[key].(type) {
+	case float64:
+		return v
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
 	}
 	return 0
 }
@@ -990,8 +1062,7 @@ func (h *ChatHandler) upsertDailyUsageError(provider, model, endpoint, connectio
 	dailyUsageMu.Lock()
 	defer dailyUsageMu.Unlock()
 	dateKey := time.Now().UTC().Format("2006-01-02")
-	existing, _ := h.Repo.GetUsageDaily(dateKey)
-	data := parseDailyData(existing)
+	data := h.readDailyUsageForUpdate(dateKey)
 	data["requests"] = getJSONInt(data, "requests") + 1
 	data["totalRequests"] = getJSONInt(data, "totalRequests") + 1
 	data["errors"] = getJSONInt(data, "errors") + 1
@@ -1017,9 +1088,5 @@ func (h *ChatHandler) upsertDailyUsageError(provider, model, endpoint, connectio
 	byModel[modelKey] = mm
 	data["byModel"] = byModel
 
-	updatedJSON, err := json.Marshal(data)
-	if err != nil {
-		return
-	}
-	_ = h.Repo.UpsertUsageDaily(dateKey, string(updatedJSON))
+	h.writeDailyUsageForUpdate(dateKey, data)
 }
