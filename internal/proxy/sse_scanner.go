@@ -5,9 +5,25 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// maxScanLineSize bounds one SSE line (a tool call or an inline image can be
+// megabytes), replacing the literal the Buffer call used to carry.
+const maxScanLineSize = 10 * 1024 * 1024
+
+// scanBufPool recycles the scanner's read buffer. Every relayed stream pays
+// one scanEvents call (a usage re-scan pays another), so allocating a fresh
+// 64KB buffer per call churns megabytes per second of stream traffic and runs
+// the GC every couple of dozen streams. A stream whose line exceeds 64KB
+// still grows past it up to the 10MB bound: the scanner swaps in its own
+// larger buffer and leaves the pooled one untouched.
+var scanBufPool = sync.Pool{New: func() any {
+	b := make([]byte, 64*1024)
+	return &b
+}}
 
 // PendingCompletionFlushTimeout bounds the wait for a deferred terminal event.
 //
@@ -137,8 +153,12 @@ func (w *idleWatch) scan(scanner *bufio.Scanner, r io.Reader) bool {
 // scanEvents is the shared ScanStream body.
 func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 	scanner := bufio.NewScanner(r)
-	buf := make([]byte, 64*1024)
-	scanner.Buffer(buf, 10*1024*1024) // Allow lines up to 10MB (tool calls, multimodal data)
+	bufp := scanBufPool.Get().(*[]byte)
+	defer func() {
+		*bufp = (*bufp)[:cap(*bufp)]
+		scanBufPool.Put(bufp)
+	}()
+	scanner.Buffer(*bufp, maxScanLineSize) // Allow lines up to 10MB (tool calls, multimodal data)
 
 	// With a bound in place the first line is read before the watch arms,
 	// otherwise a stream that has already delivered its first event would wait
