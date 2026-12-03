@@ -52,12 +52,18 @@ const (
 // locked out of rotation. Detection is inline per line — no holdback, so the
 // first content byte still reaches the client as fast as before.
 func SSECopy(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, onChunk func([]byte), patchers ...func([]byte) []byte) error {
+	return SSECopyFormat(w, upstream, flusher, SSEFormatOpenAI, onChunk, patchers...)
+}
+
+// SSECopyFormat is SSECopy for a lane whose terminal frame is not OpenAI-shaped:
+// the native Gemini lane needs the bare Google RPC error envelope.
+func SSECopyFormat(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, format SSEClientFormat, onChunk func([]byte), patchers ...func([]byte) []byte) error {
 	// Allocate a local buffer instead of using the shared pool. The buffer is
 	// alive for the entire read loop, so there is no safe point to return it
 	// to the pool, and the pool would add a race window between ReleaseByteSlice
 	// and the next iteration's write/flush completing.
 	buf := make([]byte, 4096)
-	c := &sseCopier{w: w, flusher: flusher, trailingNL: 2, toolFill: NewStreamToolCallIDFill(), patchers: patchers}
+	c := &sseCopier{w: w, flusher: flusher, trailingNL: 2, toolFill: NewStreamToolCallIDFill(), patchers: patchers, format: format}
 	for {
 		n, err := upstream.Read(buf)
 		if n > 0 {
@@ -121,6 +127,9 @@ type sseCopier struct {
 	seenInbandError bool
 	inbandCode      int
 	inbandMsg       string
+	// format is the client wire format for a terminal frame this copier
+	// synthesizes; the Gemini lane needs the bare Google RPC envelope.
+	format SSEClientFormat
 }
 
 // feed observes a raw read, forwards complete lines, and holds back the
@@ -321,7 +330,7 @@ func (c *sseCopier) writeErrorClose() error {
 	if err := c.ensureBlank(); err != nil {
 		return err
 	}
-	if err := c.writeRaw(BuildStreamErrorBytes(c.inbandCode, c.inbandMsg, SSEFormatOpenAI)); err != nil {
+	if err := c.writeRaw(BuildStreamErrorBytes(c.inbandCode, c.inbandMsg, c.format)); err != nil {
 		return err
 	}
 	// Build the failure before marking the stream closed: inbandFailure only
@@ -389,10 +398,11 @@ func (c *sseCopier) abort(cause error) {
 	}
 	code, message := ClassifyStreamAbort(cause)
 	_ = c.ensureBlank()
-	// OpenAI shape only: SSECopy only ever serves OpenAI-format clients. The
-	// Claude-named path terminates in the executor that already owns that
-	// translation, and sends its own event: error frame.
-	_ = c.writeRaw(BuildStreamErrorBytes(code, message, SSEFormatOpenAI))
+	// The copier's own client format: OpenAI for every OpenAI lane, the bare
+	// Google RPC envelope for the native Gemini lane. The Claude-named path
+	// terminates in the executor that already owns that translation, and sends
+	// its own event: error frame.
+	_ = c.writeRaw(BuildStreamErrorBytes(code, message, c.format))
 	c.hasTerminal = true
 	c.hasDone = true
 }

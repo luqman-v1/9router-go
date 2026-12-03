@@ -5,7 +5,7 @@
   // Claude throttling, provider/account filters, codex sort, expiring-first,
   // bulk turn off empty / on available, quota hide/show via settings,
   // and per-connection refresh/toggle/delete actions.
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import ClaudeCacheTtl from './quota/ClaudeCacheTtl.svelte'
   import {
     api,
@@ -209,41 +209,30 @@
   let intervalTimer: ReturnType<typeof setInterval> | null = null
   let countdownTimer: ReturnType<typeof setInterval> | null = null
   let tickCount = 0
-  let initialLoadDone = false
+  let mounted = $state(false)
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
 
-  // The controller of the quota cycle currently in flight, if any. Kept out of
-  // $state: it is a cancellation handle, not something the view renders, so
-  // putting it in the reactive graph would only add renders nobody reads.
+  // One controller covers both the connection list and its quota requests.
   let quotaCycleController: AbortController | null = null
 
-  // Runs one full pass over `targets`. Starting a pass supersedes any pass
-  // still running: its reads are aborted and its late answers are dropped, so
-  // a page change mid-refresh cannot leave rows blank or overwrite the new page.
   async function fetchQuotasFor(
     targets: QuotaFetchTarget[],
     visible: ProviderConnection[],
-    force = false,
+    force: boolean,
+    signal: AbortSignal,
   ): Promise<void> {
     quotaErrors = filterQuotaStateByConnections(quotaErrors, visible)
     quotaData = filterQuotaStateByConnections(quotaData, visible)
     quotaLoading = buildLoadingState(targets)
 
-    // Supersede the pass in flight before starting this one. Its reads are
-    // aborted, so the browser stops waiting on answers no row will use and the
-    // late ones can no longer overwrite the rows below.
-    quotaCycleController?.abort()
-    const controller = new AbortController()
-    quotaCycleController = controller
-
     await runQuotaFetchCycle<ConnectionUsageResponse>({
       targets,
-      signal: controller.signal,
+      signal,
       concurrency: QUOTA_FETCH_CONCURRENCY,
       force,
       fetch: (target, isForced) =>
-        api.getConnectionUsage(target.id, isForced, controller.signal),
+        api.getConnectionUsage(target.id, isForced, signal),
       onResult: (target, data) => {
         const quotaEntry: QuotaEntry = {
           quotas: parseQuotaData(target.provider, data),
@@ -263,10 +252,6 @@
         // not a failure worth showing on a row that is about to disappear.
         if (message.toLowerCase().includes('not found')) return
         quotaErrors = { ...quotaErrors, [target.id]: message || 'Failed to fetch quota' }
-      },
-      onComplete: () => {
-        if (quotaCycleController === controller) quotaCycleController = null
-        refreshingAll = false
       },
     })
   }
@@ -631,7 +616,7 @@
     if (!editingConnection) return
     await api.updateConnection(editingConnection.id, payload)
     editingConnection = null
-    await fetchConnections(page)
+    await loadQuotaPage()
   }
 
   function copyArn(text?: string, id?: string) {
@@ -665,7 +650,7 @@
     return conn.name?.trim() || conn.email?.trim() || conn.displayName?.trim() || null
   }
   // ─── Data loading ──────────────────────────────────────────────────────────
-  async function fetchConnections(targetPage = page): Promise<ProviderConnection[]> {
+  async function fetchConnections(targetPage: number, signal: AbortSignal): Promise<ProviderConnection[]> {
     try {
       const params = new URLSearchParams({
         page: String(targetPage),
@@ -676,7 +661,8 @@
       if (providerFilter !== 'all') {
         params.set('provider', providerFilter)
       }
-      const data = await api.getProvidersClientPage(params.toString())
+      const data = await api.getProvidersClientPage(params.toString(), signal)
+      if (signal.aborted) return []
       const connectionList = data.connections || []
       connections = connectionList
       providerOptions = getProviderOptions(data.providerOptions)
@@ -685,6 +671,7 @@
       page = data.pagination?.page || targetPage
       return connectionList
     } catch (error) {
+      if (signal.aborted) return []
       console.error('Error fetching connections:', error)
       connections = []
       providerOptions = []
@@ -777,24 +764,42 @@
     }
   }
 
+  async function loadQuotaPage(
+    force = false,
+    shouldFetch?: (conn: ProviderConnection) => boolean,
+  ): Promise<void> {
+    quotaCycleController?.abort()
+    const controller = new AbortController()
+    quotaCycleController = controller
+    const { signal } = controller
+
+    try {
+      const visible = await fetchConnections(page, signal)
+      if (signal.aborted) return
+      connectionsLoading = false
+      const targets = shouldFetch ? visible.filter(shouldFetch) : visible
+      await fetchQuotasFor(targets, visible, force, signal)
+    } catch (error) {
+      console.error('Error loading quota page:', error)
+    } finally {
+      if (quotaCycleController === controller) {
+        quotaCycleController = null
+        refreshingAll = false
+      }
+    }
+  }
+
   async function refreshAll(force = false): Promise<void> {
-    if (refreshingAll) return
+    if (refreshingAll || (!force && quotaCycleController)) return
     refreshingAll = true
     countdown = REFRESH_INTERVAL_MS / 1000
 
     // Throttle Claude: poll its quota every Nth auto-tick (manual force bypasses)
     const tick = ++tickCount
     const claudeEvery = Math.round(CLAUDE_REFRESH_INTERVAL_MS / REFRESH_INTERVAL_MS)
-    const shouldFetch = (conn: ProviderConnection) =>
-      force || conn.provider !== 'claude' || tick % claudeEvery === 0
-
-    try {
-      const visibleConnections = await fetchConnections(page)
-      await fetchQuotasFor(visibleConnections.filter(shouldFetch), visibleConnections, force)
-    } catch (error) {
-      console.error('Error refreshing all providers:', error)
-      refreshingAll = false
-    }
+    await loadQuotaPage(force, (conn) =>
+      force || conn.provider !== 'claude' || tick % claudeEvery === 0,
+    )
   }
 
   // ─── Connection actions ────────────────────────────────────────────────────
@@ -813,7 +818,7 @@
         }
       }
       // Reconcile page after delete (stay on page or move back if empty)
-      await fetchConnections(page)
+      await loadQuotaPage()
     } catch (error) {
       console.error('Error deleting connection:', error)
     } finally {
@@ -1003,29 +1008,25 @@
     return () => stopTimers()
   })
 
-  // Refetch connections when pagination/filter inputs change (skip first run;
-  // the initial load happens in onMount)
+  // Like upstream, load quotas for the visible accounts on mount and whenever
+  // pagination or filters change.
   $effect(() => {
+    if (!mounted) return
     void page
     void pageSize
     void accountFilter
     void providerFilter
-    if (!initialLoadDone) return
-    void fetchConnections(page)
+    untrack(() => {
+      void loadQuotaPage()
+    })
   })
-
-  onMount(() => {
-    // Seed from props to avoid a flash of empty state
-    if (initialConns.length > 0 && connections.length === 0) {
-      connections = initialConns
-    }
 
   // A filter is not navigation, so the URL is rewritten rather than pushed:
   // the back button must not walk through every provider the operator clicked
   // through. 'all' removes the parameter instead of pinning it.
   $effect(() => {
     void providerFilter
-    if (!initialLoadDone || typeof window === 'undefined') return
+    if (!mounted) return
     const url = new URL(window.location.href)
     if (providerFilter && providerFilter !== 'all') {
       url.searchParams.set('provider', providerFilter)
@@ -1040,11 +1041,17 @@
   // An unknown provider yields an empty list and an empty dropdown, so the
   // deep link is released once the real option list is known.
   $effect(() => {
-    if (!initialLoadDone || providerFilter === 'all') return
+    if (!mounted || providerFilter === 'all') return
     if (providerOptions.length === 0) return
     if (providerOptions.includes(providerFilter)) return
     providerFilter = 'all'
   })
+
+  onMount(() => {
+    // Seed from props to avoid a flash of empty state
+    if (initialConns.length > 0 && connections.length === 0) {
+      connections = initialConns
+    }
 
     // A ?provider= deep link must survive a reload and be shareable, so the
     // filter starts from the URL rather than always 'all'. An unknown value is
@@ -1083,15 +1090,8 @@
       })
       .catch(() => {})
 
-    // Initial data load
-    void (async () => {
-      connectionsLoading = true
-      const visibleConnections = await fetchConnections(page)
-      connectionsLoading = false
-      initialLoadDone = true
-      await fetchQuotasFor(visibleConnections, visibleConnections)
-      void loadMiniMaxCheckins()
-    })()
+    mounted = true
+    void loadMiniMaxCheckins()
 
     // Pause auto-refresh when tab hidden (Page Visibility API)
     function handleVisibilityChange(): void {
@@ -1125,6 +1125,7 @@
     window.addEventListener('scroll', repositionProviderPanel, true)
 
     return () => {
+      quotaCycleController?.abort()
       stopTimers()
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       document.removeEventListener('click', handleDocClick)

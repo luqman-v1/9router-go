@@ -1517,7 +1517,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Category:     CategoryAPIKey,
 		Color:        "#ffffffff",
 		Icon:         "cloud",
-		ServiceKinds: []string{"llm", "tts"},
+		ServiceKinds: []string{"llm", "tts", "embedding"},
 		Website:      "https://ollama.com",
 	},
 	"ollama-search": {

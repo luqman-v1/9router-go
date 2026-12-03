@@ -213,6 +213,16 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 		fetch = func(ctx context.Context, token string) []LiveModel {
 			return h.fetchAnthropicLiveCatalog(ctx, conn, connData, token)
 		}
+	case providerID == "claude":
+		// The Claude Code OAuth connection lists models with the OAuth
+		// bearer and the oauth-2025-04-20 beta header, not the x-api-key
+		// lane the "anthropic" case uses (upstream decolua/9router@43bc940e:
+		// its separate `claude` entry). The token the caller resolved is
+		// the OAuth access token first, so a newly released Claude model
+		// appears without waiting for a release.
+		fetch = func(ctx context.Context, token string) []LiveModel {
+			return h.fetchClaudeLiveCatalog(ctx, conn, connData, token)
+		}
 	case providerID == "qoder" || providerID == "qoder-cn" || providerID == "qoder-team":
 		// Qoder signs its model list per account (COSY), so there is no
 		// anonymous /v1/models feed. Fetch the account's own list the same way
@@ -802,6 +812,46 @@ func firstPositiveInt(item map[string]any, keys ...string) int {
 
 // anthropicCatalogURL is the live catalog endpoint for the Anthropic provider.
 var anthropicCatalogURL = "https://api.anthropic.com/v1/models?limit=1000"
+
+// fetchClaudeLiveCatalog is the OAuth lane of the Anthropic models listing
+// (upstream decolua/9router@43bc940e): the Claude Code OAuth token
+// (sk-ant-oat) authenticates as a bearer and must carry the oauth-2025-04-20
+// beta header; the x-api-key spelling answers 401 for it. Same endpoint, same
+// parse, same fail-open to the static registry on any error.
+func (h *ChatHandler) fetchClaudeLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, accessToken string) []LiveModel {
+	if accessToken == "" {
+		return nil
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, liveCatalogFastHTTP)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, anthropicCatalogURL, nil)
+	if err != nil {
+		log.Warn("models", "claude catalog request failed", "conn", conn.ID, "error", err)
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set(constants.HeaderUserAgent, constants.DefaultClientUserAgent)
+
+	resp, err := h.Client.Do(req)
+	if err != nil {
+		log.Warn("models", "claude catalog fetch failed", "conn", conn.ID, "error", err)
+		return nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		log.Warn("models", "claude catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil
+	}
+	return parseAnthropicLiveModels(body)
+}
 
 // fetchAnthropicLiveCatalog ports upstream's Anthropic models listing: it calls
 // https://api.anthropic.com/v1/models with x-api-key and anthropic-version

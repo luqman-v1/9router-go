@@ -42,6 +42,11 @@ const (
 	// output limit cut short, used when finish_reason says the truncation was
 	// "length" rather than a dropped stream.
 	responsesIncompleteMaxOutputTokens = "max_output_tokens"
+
+	// responsesIncompleteContentFilter is upstream's reason for a turn the
+	// provider's content filter cut short (finish_reason "content_filter"). The
+	// output was withheld, not completed, so the terminal event must report it.
+	responsesIncompleteContentFilter = "content_filter"
 )
 
 // ResponsesEvent is one server-sent event of the OpenAI Responses API stream:
@@ -51,9 +56,23 @@ type ResponsesEvent struct {
 	Data  map[string]any
 }
 
-// ResponsesInputDetails carries Responses-shaped prompt token detail.
+// ResponsesInputDetails carries Responses-shaped prompt token detail, including
+// the cache-write counters a provider reports nested rather than flat.
 type ResponsesInputDetails struct {
 	CachedTokens int `json:"cached_tokens"`
+	// CacheCreationTokens is the cache write counted beside the reads. It is
+	// what a Responses client needs to see the full context size.
+	CacheCreationTokens int `json:"cache_creation_tokens,omitempty"`
+	// CacheWriteTokens is the nested `cache_write_tokens` alias.
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
+	// CacheCreationInPrompt records whether the write is already inside
+	// input_tokens. Nil means the provider stated no inclusion contract; false
+	// is what makes the boundary fold the write back in exactly once.
+	CacheCreationInPrompt *bool `json:"cache_creation_in_prompt,omitempty"`
+	// CacheCreation5mInputTokens and CacheCreation1hInputTokens carry the
+	// per-window split beside the nested total.
+	CacheCreation5mInputTokens int `json:"cache_creation_5m_input_tokens,omitempty"`
+	CacheCreation1hInputTokens int `json:"cache_creation_1h_input_tokens,omitempty"`
 }
 
 // ResponsesOutputDetails carries Responses-shaped completion token detail.
@@ -118,6 +137,10 @@ type ResponsesState struct {
 	// by "length" is the output limit, not a dropped connection.
 	FinishReason string
 
+	// MsgHoldBuf carries a trailing incomplete Markdown opener deferred from
+	// the previous chunk so split fences/asterisk markers emit in one piece.
+	MsgHoldBuf map[int]string
+
 	MsgTextBuf      map[int]string
 	MsgItemAdded    map[int]bool
 	MsgContentAdded map[int]bool
@@ -156,6 +179,7 @@ func InitResponsesState(model string, flushReachesUs bool) *ResponsesState {
 		ResponseID:           fmt.Sprintf("resp_%d", now.UnixMilli()),
 		FlushReachesUs:       flushReachesUs,
 		ReasoningIndex:       -1,
+		MsgHoldBuf:           make(map[int]string),
 		MsgTextBuf:           make(map[int]string),
 		MsgItemAdded:         make(map[int]bool),
 		MsgContentAdded:      make(map[int]bool),

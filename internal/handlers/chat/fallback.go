@@ -6,6 +6,7 @@ import (
 	"9router/proxy/internal/headroom"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/models"
 	"9router/proxy/internal/observ"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/executor"
@@ -28,6 +29,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/samber/lo"
 
 	internalproxy "9router/proxy/internal/proxy"
 )
@@ -131,31 +134,35 @@ func (h *ChatHandler) handleAccountFallback(
 	// dispatch path (this one, the combo loops, fusion) calls: one choke
 	// point instead of one per path.
 	body = repairToolCallIDsInJSON(body)
+	// A pinned connection is the account the caller named, not the only one
+	// allowed to serve: a provider-node prefix that resolves to one account
+	// still fronts the node's whole rotation, so a retryable refusal on the
+	// pin must reach the rest of it. The pin is kept as the first candidate
+	// below instead of being attempted in a one-shot branch.
+	//
+	// A probe is the exception: it exists to report what one account does
+	// right now, so it stays pinned to that account.
+	var pinnedConn *models.ProviderConnection
 	if pinnedConnectionID != "" {
-		connObj, connData, err := h.getBestConnectionWithContext(ctx, provider, pinnedConnectionID, nil, model)
+		connObj, _, err := h.getBestConnectionWithContext(ctx, provider, pinnedConnectionID, nil, model)
 		if err != nil {
 			return fmt.Errorf("pinned connection %s: %w", pinnedConnectionID, err)
 		}
+		pinnedConn = connObj
 		log.Debug("fallback", "pinned", "pinnedConn", pinnedConnectionID, "connObj", connObj.ID)
-		pinnedParams := forwardRequestParams{
-			Ctx: ctx, W: w, Provider: provider, Model: model,
-			ConnectionID: connObj.ID, ConnName: connObjName(connObj), ConnEmail: connObjEmail(connObj),
-			ConnData: connData, Body: body, Attempts: 1,
-			IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
-		}
-		err = h.tryForwardWithConnection(pinnedParams)
-		return opencodeClosureError(provider, model, h.walkPoolOnFreeTierRefusal(pinnedParams, connObj, err))
 	}
 
-	if !handlerutil.IsProbeContext(ctx) && !h.Repo.ProviderAvailableForRequest(ctx, provider, model) {
+	if pinnedConn == nil && !handlerutil.IsProbeContext(ctx) && !h.Repo.ProviderAvailableForRequest(ctx, provider, model) {
 		log.Warn("fallback", "skip unhealthy", "provider", provider, "model", model)
 		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
 	}
 
-	observ.IncFallback(provider, model, observ.FallbackReasonUnhealthy)
+	if pinnedConn == nil {
+		observ.IncFallback(provider, model, observ.FallbackReasonUnhealthy)
+	}
 
 	allConns, err := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
-	if err != nil || len(allConns) == 0 {
+	if pinnedConn == nil && (err != nil || len(allConns) == 0) {
 		// opencode-go shares its backend account with opencode-zen: with no
 		// go connection configured, borrow the key from an active zen
 		// connection (key only — provider, BaseURL and lanes stay go).
@@ -275,6 +282,20 @@ func (h *ChatHandler) handleAccountFallback(
 		ctx = internalproxy.WithSeatBudget(ctx, seatBudgetMs)
 	}
 
+	// The strategy above ordered the rest of the rotation. The pin goes in
+	// front of it so the named account is tried first; the remaining accounts
+	// stay behind it for a retryable failure on the pin.
+	if pinnedConn != nil {
+		if handlerutil.IsProbeContext(ctx) {
+			allConns = []*models.ProviderConnection{pinnedConn}
+		} else {
+			others := lo.Filter(allConns, func(c *models.ProviderConnection, _ int) bool {
+				return c != nil && c.ID != pinnedConn.ID
+			})
+			allConns = append([]*models.ProviderConnection{pinnedConn}, others...)
+		}
+	}
+
 	var excludeIDs []string
 	// Pools already refused by an OpenCode free-tier gate in this turn. The
 	// resolver filters them out, so the retry walks to the next egress instead
@@ -354,6 +375,15 @@ func (h *ChatHandler) handleAccountFallback(
 				}
 			}
 		}
+		// A pinned connection whose assigned egress cannot serve must fail
+		// closed: nothing left the process, and advancing to another account
+		// would send the request over an egress the operator did not choose
+		// for this request.
+		if pinnedConn != nil && connObj.ID == pinnedConn.ID && isProxyEgressRefusal(lastErr) {
+			log.Warn("fallback", "pinned egress refused, failing closed",
+				"provider", provider, "model", model, "conn", connObj.ID)
+			return lastErr
+		}
 		// A node-state refusal (contract ended, lifetime quota spent) answers 403, which
 		// is a retryable status, so without this it would fall into the generic branch
 		// below and park the connection for two minutes on the model *and* on the
@@ -397,6 +427,9 @@ func (h *ChatHandler) handleAccountFallback(
 		if modelScoped || (errors.As(lastErr, &ue) && providers.RetryableStatusCodes[ue.StatusCode]) {
 			if handlerutil.IsProbeContext(ctx) {
 				excludeIDs = append(excludeIDs, connObj.ID)
+				continue
+			}
+			if h.skipClassifiedEmptyContent(ctx, &excludeIDs, connObj.ID, provider, model, ue) {
 				continue
 			}
 			// A free-tier refusal says nothing about the account or the model:
@@ -495,12 +528,68 @@ func (h *ChatHandler) handleAccountFallback(
 			excludeIDs = append(excludeIDs, connObj.ID)
 			continue
 		}
+		// A transport failure or an unlisted 5xx (500, 501, …) says nothing
+		// about the request: another account may hold a working credential or
+		// a working egress. Try it, but write no lock — a provider-wide outage
+		// is not a credential fault, and parking every account would turn one
+		// bad minute into a full rotation outage. A committed writer, a client
+		// hangup or the gateway's own deadline is not retryable at all.
+		if failoverWithoutPark(ctx, w, lastErr) {
+			log.Warn("fallback", "failure, trying next account without parking", append([]any{
+				"conn", connObj.ID, "provider", provider, "model", model, "error", lastErr,
+			}, connIdentityKV(connObj)...)...)
+			excludeIDs = append(excludeIDs, connObj.ID)
+			continue
+		}
 		return lastErr
 	}
 	if lastErr != nil {
 		return opencodeClosureError(provider, model, lastErr)
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
+}
+
+// isProxyEgressRefusal reports the local "pool assigned but unusable"
+// refusal tryForwardWithConnection builds before anything is dialed. Its body
+// is written by this gateway, so the marker cannot come from an upstream echo.
+func isProxyEgressRefusal(err error) bool {
+	if errors.Is(err, internalproxy.ErrStrictProxyRequired) {
+		return true
+	}
+	var ue *upstreamError
+	return errors.As(err, &ue) &&
+		ue.StatusCode == http.StatusBadGateway &&
+		bytes.Contains(ue.Body, []byte(`"type":"proxy_error"`))
+}
+
+// failoverWithoutPark reports whether one account's failure is worth retrying
+// on the next account of the same provider even though it is not one of the
+// retryable statuses that parks the credential.
+//
+// The class is deliberately narrow. A request-scoped 4xx is the same answer on
+// every account, so it stays terminal. A policy block is final for the whole
+// turn. A transport failure or an unclassified 5xx is worth one attempt
+// elsewhere because the credential, the connection or the egress may be what
+// failed — but it never cools an account, since the next account may be the
+// one that proves the provider itself is down.
+func failoverWithoutPark(ctx context.Context, w http.ResponseWriter, err error) bool {
+	if err == nil || writerCommitted(w) || isClientCanceled(ctx, err) || isGuardrailBlock(err) {
+		return false
+	}
+	if isRequestDeadline(ctx) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return false
+	}
+	var ue *upstreamError
+	if !errors.As(err, &ue) {
+		// Transport failure (reset, TLS, DNS, proxy dial): no HTTP verdict at
+		// all, so the account never answered and another path may.
+		return true
+	}
+	if ue.Local {
+		// A refusal this gateway produced itself never exercised the account.
+		return false
+	}
+	return ue.StatusCode >= 500 && ue.StatusCode < 600 && !providers.RetryableStatusCodes[ue.StatusCode]
 }
 
 // opencodeClosureError turns a free-tier refusal that survived the executor's

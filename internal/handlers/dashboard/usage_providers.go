@@ -101,6 +101,8 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchKiroUsage(ctx, kiroUsageToken(accessToken, apiKey, psd), psd), true
 	case "grok-cli":
 		return fetchGrokCliUsage(ctx, accessToken, psd), true
+	case "cursor":
+		return fetchCursorUsage(ctx, firstNonEmptyStr(accessToken, apiKey), psd), true
 	case "codex":
 		return fetchCodexUsageFor(ctx, firstNonEmptyStr(accessToken, apiKey), psdStr(psd, "chatgptAccountId")), true
 	case "claude":

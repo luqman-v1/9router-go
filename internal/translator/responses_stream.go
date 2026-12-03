@@ -78,7 +78,12 @@ func TranslateOpenAIToResponses(chunk *OpenAIChunk, s *ResponsesState) []Respons
 		// limit is a different truncation from one cut by a dropped connection,
 		// and closeToolCall needs to tell them apart.
 		s.FinishReason = *choice.FinishReason
-		for _, idx := range sortedIntKeys(s.MsgItemAdded) {
+		// A filtered or length-truncated turn is incomplete regardless of
+		// whether a tool call was involved, so the terminal event carries the
+		// reason. closeToolCall keeps its own more specific tool-argument
+		// reason and never overwrites an already-set Incomplete.
+		s.applyFinishReasonIncomplete()
+		for _, idx := range s.openMessageIdxs() {
 			s.closeMessage(&out, idx)
 		}
 		s.closeReasoning(&out)
@@ -149,7 +154,7 @@ func FlushResponses(s *ResponsesState) []ResponsesEvent {
 	}
 
 	var out []ResponsesEvent
-	for _, idx := range sortedIntKeys(s.MsgItemAdded) {
+	for _, idx := range s.openMessageIdxs() {
 		s.closeMessage(&out, idx)
 	}
 	s.closeReasoning(&out)
@@ -199,4 +204,22 @@ func (s *ResponsesState) sendCompleted(out *[]ResponsesEvent) {
 		"type":     event,
 		"response": response,
 	})
+}
+
+// applyFinishReasonIncomplete maps the upstream Chat finish_reason onto the
+// Responses incomplete_details.reason, mirroring upstream
+// responsesTerminalStatus.ts finalizeResponsesTerminalStatus: "length" is
+// max_output_tokens and "content_filter" is content_filter; any other reason
+// (including "stop") is a genuine completion and leaves Incomplete empty. An
+// already-set Incomplete (a truncated tool call, #747) is never overwritten.
+func (s *ResponsesState) applyFinishReasonIncomplete() {
+	if s.Incomplete != "" {
+		return
+	}
+	switch s.FinishReason {
+	case "length":
+		s.Incomplete = responsesIncompleteMaxOutputTokens
+	case "content_filter":
+		s.Incomplete = responsesIncompleteContentFilter
+	}
 }
