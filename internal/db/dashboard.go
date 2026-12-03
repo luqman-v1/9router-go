@@ -709,15 +709,29 @@ func (r *Repo) invalidateKVScope(scope string) {
 
 // GetSettingsRaw reads settings row id=1 data JSON into map[string]any.
 // Returns an empty map if no settings row exists.
+//
+// The returned map is a shallow copy: the parse itself is cached on the row's
+// raw string and shared with the request-path readers, so a caller that writes
+// into what it is handed — the settings writers merge updates into it — cannot
+// corrupt the cache every other reader sees.
 func (r *Repo) GetSettingsRaw() (map[string]any, error) {
-	return r.readSettingsRawRow()
+	shared, err := r.readSettingsRawRow()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, len(shared))
+	for k, v := range shared {
+		out[k] = v
+	}
+	return out, nil
 }
 
 // readSettingsRawRow is GetSettingsRaw's body, split out so the per-request
 // raw memo (SettingsRawForRequest) and the plain reader share one code path.
 // The parse is cached on the row's raw string exactly like the typed settings
 // parse, so a caller without a request holder still pays one unmarshal per row
-// content, not one per call.
+// content, not one per call. What it returns is shared, so a caller that writes
+// must go through GetSettingsRaw's copy.
 func (r *Repo) readSettingsRawRow() (map[string]any, error) {
 	var rawData string
 	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)

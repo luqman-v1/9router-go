@@ -143,6 +143,40 @@ func TestSettingsRawCacheInvalidatesOnNewContent(t *testing.T) {
 	}
 }
 
+// TestSettingsWritersDoNotMutateTheSharedRawParse pins the other callers of the
+// cached parse. The CI race detector caught the settings write path merging into
+// the map GetSettingsRaw handed back once that map became the shared cached
+// parse; this makes it a deterministic test. A map captured before a write must
+// keep its old value, and the next read must see the new one.
+func TestSettingsWritersDoNotMutateTheSharedRawParse(t *testing.T) {
+	r := openSettingsRawTestRepo(t)
+	seedSettingsRow(t, r, "")
+
+	before, err := r.settingsRawShared(WithRequestSettings(context.Background()))
+	if err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	if got := settingsInt(before["defaultRpm"]); got != 42 {
+		t.Fatalf("first read defaultRpm = %v, want 42", before["defaultRpm"])
+	}
+
+	if err := r.UpdateSettingsRaw(map[string]any{"defaultRpm": 99}); err != nil {
+		t.Fatalf("UpdateSettingsRaw: %v", err)
+	}
+
+	if got := settingsInt(before["defaultRpm"]); got != 42 {
+		t.Fatalf("the write mutated the shared parse a reader already held: defaultRpm is now %v", before["defaultRpm"])
+	}
+
+	after, err := r.settingsRawShared(WithRequestSettings(context.Background()))
+	if err != nil {
+		t.Fatalf("read after write: %v", err)
+	}
+	if got := settingsInt(after["defaultRpm"]); got != 99 {
+		t.Fatalf("after the write defaultRpm = %v, want 99 (a stale cache)", after["defaultRpm"])
+	}
+}
+
 // TestRequestPathReadersShareTheRawParse pins the other half of the change:
 // the three request-path helpers read the same memoized parse, and the exported
 // writer path still gets a map it may mutate without touching the memo.
