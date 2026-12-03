@@ -1059,6 +1059,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 			})
 		}
 		state.FinishReason = *choice.FinishReason
+		state.ToolsFlushed = true
 		if state.Usage != nil {
 			// Usage arrived on the finish chunk itself: close the message now.
 			state.TerminalSent = true
@@ -1132,24 +1133,30 @@ func EnsureStreamClosed(sessionKey string) []byte {
 	flushDSML(state, &results)
 	stopTextBlock(state, &results)
 
-	for idx, toolInfo := range state.ToolCalls {
-		buffered := state.ToolArgBuffers[idx]
-		if buffered == "" {
-			log.Debug("translator", "tool call carries no arguments", "tool", toolInfo.Name, "id", toolInfo.ID)
+	// The finish chunk already emitted these blocks when it carried a
+	// finish_reason; re-emitting them here would send content_block_delta after
+	// content_block_stop, which Claude Code rejects as a malformed stream.
+	if !state.ToolsFlushed {
+		state.ToolsFlushed = true
+		for idx, toolInfo := range state.ToolCalls {
+			buffered := state.ToolArgBuffers[idx]
+			if buffered == "" {
+				log.Debug("translator", "tool call carries no arguments", "tool", toolInfo.Name, "id", toolInfo.ID)
+			}
+			sanitized := sanitizeToolArgs(toolInfo.Name, buffered)
+			results = append(results, map[string]any{
+				"type":  "content_block_delta",
+				"index": toolInfo.BlockIndex,
+				"delta": map[string]any{
+					"type":         "input_json_delta",
+					"partial_json": sanitized,
+				},
+			})
+			results = append(results, map[string]any{
+				"type":  "content_block_stop",
+				"index": toolInfo.BlockIndex,
+			})
 		}
-		sanitized := sanitizeToolArgs(toolInfo.Name, buffered)
-		results = append(results, map[string]any{
-			"type":  "content_block_delta",
-			"index": toolInfo.BlockIndex,
-			"delta": map[string]any{
-				"type":         "input_json_delta",
-				"partial_json": sanitized,
-			},
-		})
-		results = append(results, map[string]any{
-			"type":  "content_block_stop",
-			"index": toolInfo.BlockIndex,
-		})
 	}
 
 	results = append(results, claudeTerminalEvents(state)...)
