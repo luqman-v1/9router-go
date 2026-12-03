@@ -566,6 +566,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/tunnel/status", dashH.HandleTunnelStatus)
 	r.Post("/api/tunnel/enable", dashH.HandleTunnelEnable)
 	r.Post("/api/tunnel/disable", dashH.HandleTunnelDisable)
+	// The origin-repair action, registered here rather than left to
+	// dashboard.RegisterRoutes: that table is mounted by tests only, so a route
+	// declared in it alone answers a unit test and 404s the real server. The
+	// dashboard has called this route (web/src/api/endpoints/tunnel.ts) since
+	// the handler landed, so the button was answering "404 page not found" on
+	// every gateway while the unit tests stayed green.
+	r.Post("/api/tunnel/repair-origin", dashH.HandleTunnelRepairOrigin)
 	r.Get("/api/tunnel/tailscale-check", dashH.HandleTailscaleCheck)
 	r.Post("/api/tunnel/tailscale-enable", dashH.HandleTailscaleEnable)
 	r.Post("/api/tunnel/tailscale-disable", dashH.HandleTailscaleDisable)
