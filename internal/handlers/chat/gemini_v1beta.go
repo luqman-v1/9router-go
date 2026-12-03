@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
@@ -112,6 +114,24 @@ func (h *ChatHandler) HandleGeminiListModels(w http.ResponseWriter, r *http.Requ
 // (CLIProxyAPI 173baf1de prior art — not decolua parity). Every OpenAI/Claude
 // lane keeps ": keep-alive\n\n".
 var geminiSSEKeepAliveFrame = []byte("\n\n")
+
+// geminiKeepAliveIntervalNs overrides the /v1beta keep-alive period; 0 keeps
+// internalproxy.DefaultHeartbeatInterval. Test-only.
+//
+// The tick loop skips a tick whose stream was written within the interval, so a
+// 15s period emits the first keep-alive on the *second* tick, ~30s in — which
+// was exactly the deadline the keep-alive test waited out. Under -race on a
+// loaded runner that write lands after the deadline and the test fails on
+// timing rather than on behaviour. Letting the test drive the period to
+// milliseconds keeps it off the wall clock without changing the shipped 15s
+// heartbeat. Atomic because a stream from the previous test may still be
+// reading it while the next test installs a value.
+var geminiKeepAliveIntervalNs atomic.Int64
+
+// geminiKeepAliveInterval is the period to hand the heartbeat writer.
+func geminiKeepAliveInterval() time.Duration {
+	return time.Duration(geminiKeepAliveIntervalNs.Load())
+}
 
 // HandleGeminiGenerateContent serves the two POST actions.
 func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http.Request) {
@@ -251,7 +271,7 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		// The heartbeat owns the downstream writer from here on, so the 200 is
 		// committed through it — the same critical section every later frame
 		// and the header flush take.
-		s.hb = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, 0, geminiSSEKeepAliveFrame)
+		s.hb = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, geminiKeepAliveInterval(), geminiSSEKeepAliveFrame)
 		s.hb.WriteHeader(http.StatusOK)
 		s.headersSent = true
 		// The heartbeat starts only once 200 is committed. A pre-header tick
