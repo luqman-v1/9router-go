@@ -36,6 +36,8 @@ func main(){
    fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"protocolVersion\":1}}\n",id)
   case "session/new":
    fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"sessionId\":\"s-1\"}}\n",id)
+  case "session/set_model":
+   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{}}\n",id)
   case "session/prompt":
    p,_:=m["params"].(map[string]any)
    prompt,_:=p["prompt"].([]any)
@@ -93,6 +95,20 @@ func TestRunTurnBannerIsError(t *testing.T) {
 			name:   "quota banner is quota",
 			banner: "⚠ quota exhausted for this account",
 			want:   ErrQuota,
+		},
+		{
+			// Live capture 2026-12-03, agy 1.5.23: Google reports a
+			// permanent account ban as a "⚠" line plus end_turn. Without
+			// this marker the turn was billed as model output and the
+			// failover loop kept re-dialling the banned account.
+			name:   "google account ban is policy",
+			banner: "\n⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.\n",
+			want:   ErrPolicy,
+		},
+		{
+			name:   "missing license is policy",
+			banner: "⚠ You do not have a valid license of this product.",
+			want:   ErrPolicy,
 		},
 	}
 	for _, tt := range tests {
