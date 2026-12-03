@@ -22,6 +22,7 @@
   import Input from '../lib/ui/Input.svelte'
   import { api, getAuthHeaders, responseErrorMessage, type DatabaseStats, type Settings } from '../api/client'
   import { isCompactUnitsEnabled, isProviderTogglePersistent, setCompactUnits, setProviderTogglePersistent } from '../lib/compactNumber'
+  import { oidcClientSecretUpdate } from '../lib/oidcSettings'
   import {
     isAdvancedSettingsVisible,
     isDetailsExpandedByDefault,
@@ -299,6 +300,11 @@
   let authMode = $state<'password' | 'oidc' | 'saml'>('password')
   let oidcIssuerUrl = $state('')
   let oidcClientId = $state('')
+  // The client secret is write-only: GET /api/settings strips it, so it is
+  // never loaded into this field (see the loadSettings SSO block, which
+  // deliberately has no oidcClientSecret line). A blank field keeps the
+  // stored secret; typing a value replaces it.
+  let oidcClientSecret = $state('')
   let oidcScopes = $state('openid profile email')
   let oidcLoginLabel = $state('Sign in with OIDC')
 
@@ -601,6 +607,7 @@
         authMode,
         oidcIssuerUrl,
         oidcClientId,
+        ...oidcClientSecretUpdate(oidcClientSecret),
         oidcScopes,
         oidcLoginLabel,
         navVisibility: { hidden: hiddenNav, order: navOrder },
@@ -614,6 +621,9 @@
       // the settings it was edited alongside have been kept.
       if (usagePanelsDirty()) saveUsagePanels()
       saveSuccess = true
+      // The secret was just stored server-side; clear it from the form so a
+      // later save does not resend it (and it never sits in the page state).
+      oidcClientSecret = ''
       showSaveHint = false
       if (saveHintTimer) clearTimeout(saveHintTimer)
       saveHintTimer = null
@@ -1168,6 +1178,18 @@
                 placeholder="client-id"
                 class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
               />
+            </div>
+            <div class="space-y-1">
+              <label for="oidc-client-secret" class="block font-semibold text-text-muted">Client Secret</label>
+              <input
+                id="oidc-client-secret"
+                type="password"
+                autocomplete="new-password"
+                bind:value={oidcClientSecret}
+                placeholder="Leave blank to keep the saved secret"
+                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
+              />
+              <p class="text-text-subtle">Required for confidential clients. The saved secret is never shown; leave this blank to keep it, or type a new value to replace it.</p>
             </div>
             <div class="space-y-1">
               <label for="oidc-scopes" class="block font-semibold text-text-muted">Scopes</label>
