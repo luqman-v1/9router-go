@@ -131,9 +131,27 @@ func matchesAllowedToolEntry(name string, entry map[string]any) bool {
 		// admit every declared function on an unverifiable claim.
 		return false
 	default:
+		// A namespace qualifier on the entry is an ownership claim that cannot
+		// be verified after flattening (unpackTool drops the namespace), so a
+		// qualified selector is denied rather than matched on its bare name.
+		if hasNamespaceQualifier(entry) {
+			return false
+		}
 		fn := allowedEntryName(entry)
 		return fn != "" && name == fn
 	}
+}
+
+// hasNamespaceQualifier reports whether the entry carries a namespace
+// qualifier in any spelling the Responses dialect uses. The declared tools are
+// flattened to bare functions, so no qualifier can be checked against them.
+func hasNamespaceQualifier(entry map[string]any) bool {
+	for _, key := range []string{"namespace", "namespace_name", "namespaceName"} {
+		if v, _ := entry[key].(string); strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // allowedEntryName reads the tool name from any of the shapes an entry may use.

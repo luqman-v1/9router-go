@@ -86,14 +86,6 @@ func TestResponsesToChatRequest_AllowedToolsFiltersAndMaps(t *testing.T) {
 			wantTools:  []string{"exec"},
 		},
 		{
-			// A function entry carrying a namespace field still names the tool,
-			// so it is admitted on that name alone.
-			name:       "namespaced function entry matches on name",
-			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"js","namespace":"mcp__node_repl"}]}`,
-			wantChoice: "auto",
-			wantTools:  []string{"js"},
-		},
-		{
 			// A hosted web_search tool is dropped by the Chat conversion (it has
 			// no function), so an allowed_tools entry naming only it fails closed.
 			name:       "web_search only fails closed",
@@ -165,6 +157,17 @@ func TestResponsesToChatRequest_AllowedToolsFailsClosed(t *testing.T) {
 			// Same denial when the namespace is carried in the namespace field.
 			name:       "namespace field entry blocks all",
 			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"namespace","namespace":"mcp__node_repl"}]}`,
+		},
+		{
+			// A function entry carrying a namespace qualifier claims ownership
+			// that flattening cannot verify, so it is denied (fail closed).
+			name:       "namespaced function entry blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"js","namespace":"mcp__node_repl"}]}`,
+		},
+		{
+			// Same denial for the namespace_name spelling.
+			name:       "namespace_name function entry blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"js","namespace_name":"mcp__node_repl"}]}`,
 		},
 	}
 
