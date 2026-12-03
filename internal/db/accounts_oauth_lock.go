@@ -5,6 +5,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"9router/proxy/internal/providers"
@@ -45,17 +46,51 @@ func OAuthLockDelay(failures int) time.Duration {
 	return delay
 }
 
+// connDataBlobCache memoizes decoded connection data blobs, keyed on the row's
+// raw JSON. The connection selector asks five different helpers (cooldown,
+// reauth, ignore-rate-limit, OAuth lock, account lock) for one field each from
+// the same blob on every request, and each used to pay its own json.Unmarshal:
+// 16.5MB of the request path in the measured rig, for rows whose content
+// changes only when a write touches them.
+//
+// Every caller of parseConnData is a reader — the connection writers go through
+// SQL's json_set, not through this function — so the cached map is shared and
+// must be treated as read-only. The bound keeps a long-lived process from
+// accumulating one entry per distinct blob it has ever seen; a full cache is
+// dropped, because a dropped entry costs one parse.
+var connDataBlobCache = struct {
+	mu      sync.RWMutex
+	entries map[string]map[string]any
+}{entries: make(map[string]map[string]any, 64)}
+
+// connDataBlobCacheMaxBounds the memo: connection rows number in the tens, and
+// every distinct blob a process can see is bounded by row churn.
+const connDataBlobCacheMax = 512
+
 // parseConnData decodes a connection data blob, reporting false when it cannot
-// be read at all.
+// be read at all. The decoded map is the cached one when the blob has been seen
+// before, so callers must read it and never write into it.
 func parseConnData(rawData string) (map[string]any, bool) {
 	if rawData == "" {
 		return nil, false
 	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
+	connDataBlobCache.mu.RLock()
+	raw, ok := connDataBlobCache.entries[rawData]
+	connDataBlobCache.mu.RUnlock()
+	if ok {
+		return raw, true
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(rawData), &parsed); err != nil {
 		return nil, false
 	}
-	return raw, true
+	connDataBlobCache.mu.Lock()
+	if len(connDataBlobCache.entries) >= connDataBlobCacheMax {
+		connDataBlobCache.entries = make(map[string]map[string]any, connDataBlobCacheMax)
+	}
+	connDataBlobCache.entries[rawData] = parsed
+	connDataBlobCache.mu.Unlock()
+	return parsed, true
 }
 
 // readTimestampField reads an RFC3339 timestamp field, failing open on a
