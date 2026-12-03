@@ -457,50 +457,52 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		startedAtUsage = now.Add(-time.Duration(latencyMs) * time.Millisecond)
 	}
 
-	detailPayload := map[string]any{
-		"id":             reqID,
-		"provider":       info.Provider,
-		"model":          info.Model,
-		"requestedModel": info.RequestedModel,
-		"connectionId":   info.ConnectionID,
-		"connName":       info.ConnName,
-		"connEmail":      info.ConnEmail,
-		"account":        info.AccountLabel(),
-		"apiKey":         maskAPIKey(info.APIKey),
-		"combo":          info.ComboName,
-		"protocol":       info.Protocol,
-		"cacheSource":    info.CacheSource,
-		"status":         "success",
-		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
-		"startedAt":      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
-		"endedAt":        now.Format("2006-01-02T15:04:05.000Z"),
-		"latency":        map[string]int64{"ttft": ttftMs, "total": latencyMs},
-		"tokens":         tokensMap,
-		"cost":           cost,
-		"request":        map[string]any{"messages": reqMsgs},
-		"response":       map[string]any{"content": respContent},
+	row := requestDetailRow{
+		ID:             reqID,
+		Provider:       info.Provider,
+		Model:          info.Model,
+		RequestedModel: info.RequestedModel,
+		ConnectionID:   info.ConnectionID,
+		ConnName:       info.ConnName,
+		ConnEmail:      info.ConnEmail,
+		Account:        info.AccountLabel(),
+		APIKey:         maskAPIKey(info.APIKey),
+		Combo:          info.ComboName,
+		Protocol:       info.Protocol,
+		CacheSource:    info.CacheSource,
+		Status:         "success",
+		Timestamp:      now.Format("2006-01-02T15:04:05.000Z"),
+		StartedAt:      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
+		EndedAt:        now.Format("2006-01-02T15:04:05.000Z"),
+		Latency:        map[string]int64{"ttft": ttftMs, "total": latencyMs},
+		Tokens:         tokensMap,
+		Cost:           cost,
+		Response:       requestDetailResponse{Content: collapseOversizedDataURLForLog(respContent)},
 	}
+	row.Request.Messages = reqMsgs
 	if len(findings) > 0 {
-		detailPayload["anomalies"] = findings
+		row.Anomalies = findings
 		loopWarning = findings[0].Message
 	}
 	if rec := FallbackAttemptRecorderFrom(ctx); rec != nil {
 		if attempts := rec.Snapshot(); len(attempts) > 0 {
-			detailPayload["attempts"] = attempts
+			row.Attempts = attempts
 		}
 	}
 	// The settings read decides the row's fate: the mask runs only when a row
 	// will actually be written, so "off"/"errors_only" on a success pays no
 	// scan for a payload that is never stored. The row goes to disk, so a
-	// credential the client pasted is masked out of it before the marshal.
+	// credential the client pasted is masked out of it before the write.
 	logDetail := h.shouldLogRequestDetail(ctx, false)
-	if logDetail {
-		detailPayload = redactStoredSecrets(detailPayload)
-	}
-	reqData, err := json.Marshal(detailPayload)
+	reqData, err := json.Marshal(row)
 	if err != nil {
 		log.Error("usage", "marshal request detail failed", "error", err)
 		return
+	}
+	if logDetail {
+		if masked, changed := redactStoredDetailBytes(reqData); changed {
+			reqData = masked
+		}
 	}
 	// Only the write leaves.
 	if logDetail {
