@@ -216,10 +216,11 @@ func DeepSeekWebUserAgent() string { return deepSeekWebUserAgent }
 
 // deepSeekWebClientVersion is the version the current web build sends.
 //
-// The live site sends 2.5.0. The 2.0.0 stamp this provider shipped with is
-// stale, and the site reports a stale client through an `event: toast` error
-// frame that says the client must be updated.
-const deepSeekWebClientVersion = "2.5.0"
+// The live site sends 2.10.0 (captured 2026-12-02; DeepSeek raised its
+// minimum and now answers a stale client with code 40005
+// CLIENT_VERSION_TOO_LOW — #1748). The 2.5.0 stamp this provider shipped
+// with since #538 is below that floor, so every deepseek-web turn failed.
+const deepSeekWebClientVersion = "2.10.0"
 
 // deepSeekBrowserHeaders is the header set the current chat.deepseek.com web
 // client sends on a chat call, in stealth mode.
