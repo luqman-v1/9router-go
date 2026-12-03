@@ -322,20 +322,12 @@ docker:
 docker-build:
 	docker build -t $(BINARY_NAME) .
 
-## wiki-build — generate the project page + wiki into _site/
-## Two versions are passed on purpose. -version is the build being developed
-## (VERSION, an experimental line such as 1.9.15-exp.16); -stable-version is the
-## release the docs describe, read from version.json — the manifest `9router-go
-## update` advertises, which for an experimental build is still the last stable
-## one. Rendering the build instead told readers the docs described a release
-## nobody had. The release workflow requires the two to differ.
-wiki-build:
-	go run ./tools/sitegen -out _site -version "$(VERSION)" -stable-version "$(STABLE_VERSION)"
-	@echo "Site written to _site/ — serve with: cd _site && python -m http.server 8000"
+## The documentation site is generated and published from the 9router-go/wiki
+## repository, not from here: the wiki pages, the generator and the Pages
+## workflow all live there, and that repository pulls this one's changes in.
+## The STABLE_VERSION wiring below that used to feed the wiki's "new" badges
+## stays because version.json is still what `9router-go update` advertises.
 
-## wiki-serve — generate and serve the site locally on :8000
-wiki-serve: wiki-build
-	cd _site && python -m http.server 8000
 ## audit-file-size — report code files above THRESHOLD LOC (non-blocking review signal)
 audit-file-size:
 	@python3 scripts/audit-file-size.py --threshold $(or $(THRESHOLD),500) --exemptions .github/file-size-exemptions.txt

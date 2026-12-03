@@ -30,9 +30,11 @@
   } = $props()
 
   // The group invite rotates. Everything user-facing points at the redirect
-  // page instead, so a revoked link is repaired by editing site/tg.html alone
-  // and every already-installed dashboard follows the new one.
-  const TELEGRAM_GROUP_URL = 'https://luqman-v1.github.io/9router-go/tg'
+  // page instead, so a revoked link is repaired by editing the wiki repository's
+  // site/tg.html alone and every already-installed dashboard follows the new one.
+  // The documentation and its redirect moved to the 9router-go/wiki repository,
+  // which publishes the site this URL resolves on.
+  const TELEGRAM_GROUP_URL = 'https://9router-go.github.io/wiki/tg'
 
   // Theme state
   let isDark = $state(true)
