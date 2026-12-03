@@ -715,6 +715,9 @@ func (r *Repo) GetSettingsRaw() (map[string]any, error) {
 
 // readSettingsRawRow is GetSettingsRaw's body, split out so the per-request
 // raw memo (SettingsRawForRequest) and the plain reader share one code path.
+// The parse is cached on the row's raw string exactly like the typed settings
+// parse, so a caller without a request holder still pays one unmarshal per row
+// content, not one per call.
 func (r *Repo) readSettingsRawRow() (map[string]any, error) {
 	var rawData string
 	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
@@ -727,6 +730,9 @@ func (r *Repo) readSettingsRawRow() (map[string]any, error) {
 	if rawData == "" {
 		return make(map[string]any), nil
 	}
+	if c := r.rawSettingsCache.Load(); c != nil && c.raw == rawData {
+		return c.value, nil
+	}
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
 		return nil, fmt.Errorf("unmarshal settings data: %w", err)
@@ -734,6 +740,7 @@ func (r *Repo) readSettingsRawRow() (map[string]any, error) {
 	if raw == nil {
 		raw = make(map[string]any)
 	}
+	r.rawSettingsCache.Store(&cachedRawSettings{raw: rawData, value: raw})
 	return raw, nil
 }
 
