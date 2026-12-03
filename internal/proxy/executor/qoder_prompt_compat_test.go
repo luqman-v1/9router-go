@@ -141,10 +141,14 @@ func TestQoderPromptLeavesUserMessageUntouched(t *testing.T) {
 		t.Fatalf("system opener not neutralized: %s", sys)
 	}
 	msgs, _ := built.Payload["messages"].([]any)
-	if len(msgs) != 1 {
-		t.Fatalf("messages = %d, want 1 (system hoisted)", len(msgs))
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %d, want 2 (leading system + user)", len(msgs))
 	}
-	m, _ := msgs[0].(map[string]any)
+	sysMsg, _ := msgs[0].(map[string]any)
+	if sysMsg["role"] != "system" || sysMsg["content"] != sys {
+		t.Fatalf("messages[0] = %v, want role:system matching rewritten system %q", sysMsg, sys)
+	}
+	m, _ := msgs[1].(map[string]any)
 	if got, _ := m["content"].(string); got != "You are ZCode, an interactive agent" {
 		t.Fatalf("user message rewritten: %q", got)
 	}

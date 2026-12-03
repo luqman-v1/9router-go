@@ -98,6 +98,21 @@ func (s *ResponsesState) closeReasoning(out *[]ResponsesEvent) {
 // emitTextContent streams answer text, lazily opening the message item and its
 // content part so a tool-only turn never announces an empty message.
 func (s *ResponsesState) emitTextContent(out *[]ResponsesEvent, idx int, content string) {
+	// Prepend any Markdown opener held back from the previous chunk, then hold
+	// back a trailing incomplete opener so a split fence/bold run is emitted in
+	// one piece. The held suffix is flushed on closeMessage.
+	emit, hold := holdMarkdownBoundary(s.MsgHoldBuf[idx] + content)
+	s.MsgHoldBuf[idx] = hold
+	s.emitMarkdownContent(out, idx, emit)
+}
+
+// emitMarkdownContent emits content verbatim (no boundary hold-back) and folds
+// it into the buffered answer text. emitTextContent routes through the splitter
+// first; closeMessage calls this directly to flush a held run.
+func (s *ResponsesState) emitMarkdownContent(out *[]ResponsesEvent, idx int, content string) {
+	if content == "" {
+		return
+	}
 	if !s.MsgItemAdded[idx] {
 		s.MsgItemAdded[idx] = true
 		s.emit(out, "response.output_item.added", map[string]any{
@@ -142,10 +157,22 @@ func (s *ResponsesState) emitTextContent(out *[]ResponsesEvent, idx int, content
 
 // closeMessage finalizes the message item carrying the buffered answer text.
 func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
-	if !s.MsgItemAdded[idx] || s.MsgItemDone[idx] {
+	if s.MsgItemDone[idx] || !s.messageItemAnnounced(idx) {
 		return
 	}
+	// A non-empty hold opens the item through the flush below, so a stream
+	// whose whole answer is a holdable opener still gets an item; with neither
+	// an item nor a hold there is nothing to close (the tool-only call site).
 	s.MsgItemDone[idx] = true
+
+	// Flush any Markdown opener still held as a final delta so the concatenated
+	// output_text.delta stream equals the whole answer. emitMarkdownContent
+	// bypasses the splitter: re-running holdMarkdownBoundary would re-hold the
+	// same trailing run and the bytes would dangle.
+	if hold := s.MsgHoldBuf[idx]; hold != "" {
+		s.MsgHoldBuf[idx] = ""
+		s.emitMarkdownContent(out, idx, hold)
+	}
 
 	fullText := s.MsgTextBuf[idx]
 
@@ -191,6 +218,27 @@ func (s *ResponsesState) closeMessage(out *[]ResponsesEvent, idx int) {
 		"item":         item,
 	})
 	s.recordCompletedOutputItem(idx, item)
+}
+
+// messageItemAnnounced reports whether idx has an open message item: announced,
+// or holding bytes that only the close flush can emit. Neither means there is
+// nothing to close, which is the tool-only call site's case.
+func (s *ResponsesState) messageItemAnnounced(idx int) bool {
+	return s.MsgItemAdded[idx] || s.MsgHoldBuf[idx] != ""
+}
+
+// openMessageIdxs lists the message items still needing a close, ascending.
+func (s *ResponsesState) openMessageIdxs() []int {
+	open := make(map[int]bool, len(s.MsgItemAdded)+len(s.MsgHoldBuf))
+	for k := range s.MsgItemAdded {
+		open[k] = true
+	}
+	for k, hold := range s.MsgHoldBuf {
+		if hold != "" {
+			open[k] = true
+		}
+	}
+	return sortedIntKeys(open)
 }
 
 func (s *ResponsesState) messageItemID(idx int) string {

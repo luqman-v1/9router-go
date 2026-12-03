@@ -282,17 +282,17 @@ func addCacheCreationSplit(tokens map[string]int, usage *translator.OpenAIUsage)
 	}
 }
 
-// cacheCreationSplitJSON renders the split as trailing JSON fields, or "" when
-// the upstream never reported it.
+// cacheCreationSplitJSON renders the split as comma-free JSON members, or ""
+// when the upstream never reported it. joinJSONTail adds the separators.
 func cacheCreationSplitJSON(usage *translator.OpenAIUsage) string {
-	out := ""
+	var parts []string
 	if usage.CacheCreation5mInputTokens > 0 {
-		out += fmt.Sprintf(`,"cache_creation_5m_input_tokens":%d`, usage.CacheCreation5mInputTokens)
+		parts = append(parts, fmt.Sprintf(`"cache_creation_5m_input_tokens":%d`, usage.CacheCreation5mInputTokens))
 	}
 	if usage.CacheCreation1hInputTokens > 0 {
-		out += fmt.Sprintf(`,"cache_creation_1h_input_tokens":%d`, usage.CacheCreation1hInputTokens)
+		parts = append(parts, fmt.Sprintf(`"cache_creation_1h_input_tokens":%d`, usage.CacheCreation1hInputTokens))
 	}
-	return out
+	return strings.Join(parts, ",")
 }
 
 func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
@@ -311,19 +311,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		metrics.OutputTokens = usage.CompletionTokens
 	}
 
-	// Fallback token estimation if upstream emitted zero tokens
-	if usage.PromptTokens == 0 && len(requestBody) > 0 {
-		usage.PromptTokens = CountValueChars(requestBody) / 4
-		if usage.PromptTokens == 0 {
-			usage.PromptTokens = 1
-		}
-	}
-	if usage.CompletionTokens == 0 && len(respContent) > 0 {
-		usage.CompletionTokens = CountValueChars(respContent) / 4
-		if usage.CompletionTokens == 0 {
-			usage.CompletionTokens = 1
-		}
-	}
+	evidence := estimateUsageEvidence(usage, requestBody, respContent)
 
 	totalTokens := usage.PromptTokens + usage.CompletionTokens
 	cachedTokens := usage.GetCachedTokens()
@@ -371,7 +359,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	// reasoning_tokens belongs here for the same reason as the cache figures:
 	// the stored row is what the dashboard bills and charts from, so omitting
 	// it makes every reasoning turn look cheaper than it was.
-	tokensJSON := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"cache_creation_input_tokens":%d,"reasoning_tokens":%d%s}`, usage.PromptTokens, usage.CompletionTokens, totalTokens, cachedTokens, cacheCreationTokens, usage.ReasoningTokens(), cacheCreationSplitJSON(usage))
+	tokensJSON := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"cache_creation_input_tokens":%d,"reasoning_tokens":%d%s}`,
+		usage.PromptTokens, usage.CompletionTokens, totalTokens, cachedTokens, cacheCreationTokens,
+		usage.ReasoningTokens(), joinJSONTail(cacheCreationSplitJSON(usage), usageEvidenceJSON(evidence)))
 	// The caller is recorded beside the upstream credential (#365). A per-key
 	// token budget is measured from what THAT client spent, and
 	// usageHistory.apiKey holds the provider credential — which attributed every
@@ -467,50 +457,52 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		startedAtUsage = now.Add(-time.Duration(latencyMs) * time.Millisecond)
 	}
 
-	detailPayload := map[string]any{
-		"id":             reqID,
-		"provider":       info.Provider,
-		"model":          info.Model,
-		"requestedModel": info.RequestedModel,
-		"connectionId":   info.ConnectionID,
-		"connName":       info.ConnName,
-		"connEmail":      info.ConnEmail,
-		"account":        info.AccountLabel(),
-		"apiKey":         maskAPIKey(info.APIKey),
-		"combo":          info.ComboName,
-		"protocol":       info.Protocol,
-		"cacheSource":    info.CacheSource,
-		"status":         "success",
-		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
-		"startedAt":      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
-		"endedAt":        now.Format("2006-01-02T15:04:05.000Z"),
-		"latency":        map[string]int64{"ttft": ttftMs, "total": latencyMs},
-		"tokens":         tokensMap,
-		"cost":           cost,
-		"request":        map[string]any{"messages": reqMsgs},
-		"response":       map[string]any{"content": respContent},
+	row := requestDetailRow{
+		ID:             reqID,
+		Provider:       info.Provider,
+		Model:          info.Model,
+		RequestedModel: info.RequestedModel,
+		ConnectionID:   info.ConnectionID,
+		ConnName:       info.ConnName,
+		ConnEmail:      info.ConnEmail,
+		Account:        info.AccountLabel(),
+		APIKey:         maskAPIKey(info.APIKey),
+		Combo:          info.ComboName,
+		Protocol:       info.Protocol,
+		CacheSource:    info.CacheSource,
+		Status:         "success",
+		Timestamp:      now.Format("2006-01-02T15:04:05.000Z"),
+		StartedAt:      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
+		EndedAt:        now.Format("2006-01-02T15:04:05.000Z"),
+		Latency:        map[string]int64{"ttft": ttftMs, "total": latencyMs},
+		Tokens:         tokensMap,
+		Cost:           cost,
+		Response:       requestDetailResponse{Content: collapseOversizedDataURLForLog(respContent)},
 	}
+	row.Request.Messages = reqMsgs
 	if len(findings) > 0 {
-		detailPayload["anomalies"] = findings
+		row.Anomalies = findings
 		loopWarning = findings[0].Message
 	}
 	if rec := FallbackAttemptRecorderFrom(ctx); rec != nil {
 		if attempts := rec.Snapshot(); len(attempts) > 0 {
-			detailPayload["attempts"] = attempts
+			row.Attempts = attempts
 		}
 	}
 	// The settings read decides the row's fate: the mask runs only when a row
 	// will actually be written, so "off"/"errors_only" on a success pays no
 	// scan for a payload that is never stored. The row goes to disk, so a
-	// credential the client pasted is masked out of it before the marshal.
+	// credential the client pasted is masked out of it before the write.
 	logDetail := h.shouldLogRequestDetail(ctx, false)
-	if logDetail {
-		detailPayload = redactStoredSecrets(detailPayload)
-	}
-	reqData, err := json.Marshal(detailPayload)
+	reqData, err := json.Marshal(row)
 	if err != nil {
 		log.Error("usage", "marshal request detail failed", "error", err)
 		return
+	}
+	if logDetail {
+		if masked, changed := redactStoredDetailBytes(reqData); changed {
+			reqData = masked
+		}
 	}
 	// Only the write leaves.
 	if logDetail {
@@ -593,6 +585,12 @@ func toolCallSignature(name, args string) string {
 
 // extractContent handles content that is either a string or array of content blocks.
 func extractContent(content any) string {
+	// Compaction runs here, before the per-message truncation the caller
+	// applies, because that truncation cuts by byte: an inline image reaching it
+	// is cut to a corrupt half-image no viewer can read, and its real size and
+	// identity are already gone by the time the stored row is redacted. The
+	// reference takes the full value's place inside the shared budget below.
+	content = compactOversizedImages(content)
 	switch v := content.(type) {
 	case string:
 		return v
@@ -636,6 +634,9 @@ func extractContent(content any) string {
 				thought, _ := m["thinking"].(string)
 				writePreview(&b, "[thinking "+truncateDetailText(thought, 200, "...")+"]")
 			}
+			if preview := imageBlockPreview(m); preview != "" {
+				writePreview(&b, preview)
+			}
 			if text, ok := m["text"].(string); ok {
 				writePreview(&b, truncateDetailText(text, constants.MaxMessageContentLen, "..."))
 			}
@@ -644,6 +645,30 @@ func extractContent(content any) string {
 	default:
 		return fmt.Sprintf("%v", content)
 	}
+}
+
+// imageBlockPreview renders an inline media block as the compact reference
+// compaction produced, or "" when the block carries no inline image.
+// Without it the block loop appended nothing for image_url/file blocks, so an
+// image was dropped from the stored row before redaction ever ran and the row
+// kept no trace of it at all. A block at or under the limit renders nothing
+// here and keeps its ordinary path.
+func imageBlockPreview(m map[string]any) string {
+	if inner, ok := m["image_url"].(map[string]any); ok {
+		if ref, ok := inner["url"].(map[string]any); ok {
+			if raw, err := json.Marshal(ref); err == nil {
+				return string(raw)
+			}
+		}
+	}
+	if inner, ok := m["file"].(map[string]any); ok {
+		if ref, ok := inner["file_data"].(map[string]any); ok {
+			if raw, err := json.Marshal(ref); err == nil {
+				return string(raw)
+			}
+		}
+	}
+	return ""
 }
 
 // writePreview appends one separator-prefixed fragment, cut to whatever is left

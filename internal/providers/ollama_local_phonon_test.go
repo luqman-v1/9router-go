@@ -10,12 +10,20 @@ func TestOllamaLocalPhononClassifiedAsTTS(t *testing.T) {
 	InvalidateCapabilitiesCache()
 	t.Cleanup(InvalidateCapabilitiesCache)
 
-	models := GetProviderModels("ollama-local")
-	if len(models) == 0 {
-		t.Fatal("GetProviderModels(\"ollama-local\") is empty; the phonon family was not registered")
+	// The phonon family explicitly, not "every ollama-local model": the
+	// catalog also carries the embedding families (upstream
+	// decolua/9router@10cd6c08), and those are kind "embedding" by design.
+	// The per-model assertions below stay exactly as strict as they were.
+	models := []string{
+		"phonon:latest", "phonon", "phonon:multilingual", "phonon:40m-multilingual",
+		"phonon:en", "phonon:31m-en", "phonon:40m-en", "phonon:de", "phonon:40m-de",
+		"phonon:es", "phonon:40m-es", "phonon:fr", "phonon:40m-fr", "phonon:pt", "phonon:40m-pt",
 	}
 	if len(models) < 15 {
-		t.Errorf("GetProviderModels(\"ollama-local\") returned %d models, want at least 15 phonon tags", len(models))
+		t.Errorf("phonon tag list = %d, want at least 15", len(models))
+	}
+	if registered := GetProviderModels("ollama-local"); len(registered) < len(models) {
+		t.Fatalf("GetProviderModels(\"ollama-local\") returned %d models, want at least the %d phonon tags", len(registered), len(models))
 	}
 
 	for _, model := range models {

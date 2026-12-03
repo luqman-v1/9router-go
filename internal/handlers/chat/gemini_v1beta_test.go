@@ -115,6 +115,13 @@ func TestGeminiStreamWriter_ErrorBuffering(t *testing.T) {
 // response has to be read off a real listener: httptest.ResponseRecorder is not
 // goroutine-safe and would race the ticker.
 func TestGeminiStreamGenerateContent_KeepAliveIsEmptyFrame(t *testing.T) {
+	// Drive the heartbeat at 50ms instead of the shipped 15s. The tick loop
+	// skips a tick whose stream was written within the interval, so 15s emits
+	// the first keep-alive on the second tick — ~30s, the whole deadline this
+	// test used to spend waiting. At 50ms the second frame arrives in ~100ms and
+	// the assertion measures the frame's shape, not the runner's speed.
+	geminiKeepAliveIntervalNs.Store(int64(50 * time.Millisecond))
+	t.Cleanup(func() { geminiKeepAliveIntervalNs.Store(0) })
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 
@@ -173,7 +180,8 @@ func TestGeminiStreamGenerateContent_KeepAliveIsEmptyFrame(t *testing.T) {
 
 	// The upstream holds the stream open after the first data frame, so every
 	// later frame is the gateway's keep-alive. Read frames until a second one
-	// arrives; 30s covers the 15s heartbeat interval with room to spare.
+	// arrives. The 5s deadline is a hundred ticks of the 50ms period installed
+	// above: it bounds a hang without measuring how loaded the runner is.
 	frames := make(chan string, 8)
 	go func() {
 		defer close(frames)
@@ -185,7 +193,7 @@ func TestGeminiStreamGenerateContent_KeepAliveIsEmptyFrame(t *testing.T) {
 
 	var body strings.Builder
 	second := ""
-	deadline := time.After(30 * time.Second)
+	deadline := time.After(5 * time.Second)
 	for second == "" {
 		select {
 		case line, ok := <-frames:
@@ -252,5 +260,80 @@ func TestGeminiStreamGenerateContent_ErrorPathHasNoKeepAlive(t *testing.T) {
 	}
 	if rec.Code != http.StatusTooManyRequests {
 		t.Errorf("status = %d, want 429 (body %q)", rec.Code, body)
+	}
+}
+
+// Issue #31: a Gemini stream that fails after the 200 committed must carry one
+// native Google RPC error envelope, not an OpenAI `event: error` frame the SDK
+// reads as "invalid stream chunk" (CLIProxyAPI 249ea68d prior art).
+func TestGeminiStreamWriter_PostCommitErrorIsAPIErrorEnvelope(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := newGeminiStreamWriter(context.Background(), rec, "some-model")
+
+	if _, err := sw.Write([]byte("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"some-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	sw.WriteHeader(http.StatusBadGateway)
+	sw.fail(http.StatusBadGateway, "upstream connection lost")
+	sw.closeHeartbeat()
+
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want the committed 200", rec.Code)
+	}
+	if strings.Contains(body, "event: error") || strings.Contains(body, "[DONE]") {
+		t.Fatalf("Gemini lane must not emit OpenAI framing: %q", body)
+	}
+	if !strings.Contains(body, "hi") {
+		t.Errorf("content before the failure must survive: %q", body)
+	}
+
+	var envelope struct {
+		Error struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+			Status  string `json:"status"`
+		} `json:"error"`
+	}
+	frames := strings.Split(strings.TrimSpace(body), "\n\n")
+	last := frames[len(frames)-1]
+	if err := json.Unmarshal([]byte(last), &envelope); err != nil {
+		t.Fatalf("terminal frame is not one JSON envelope: %q (err=%v)", last, err)
+	}
+	if envelope.Error.Code != http.StatusBadGateway || envelope.Error.Status != "UNAVAILABLE" {
+		t.Errorf("envelope = %+v, want 502 UNAVAILABLE", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "upstream connection lost") {
+		t.Errorf("message = %q, want the failure reason", envelope.Error.Message)
+	}
+}
+
+// A write that carries the terminal error and trailing content in one call must
+// not let that tail reach the client: the copier's envelope is the last frame.
+func TestGeminiStreamWriter_TerminalErrorDropsTrailingContent(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := newGeminiStreamWriter(context.Background(), rec, "some-model")
+
+	if _, err := sw.Write([]byte("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"some-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")); err != nil {
+		t.Fatalf("Write content: %v", err)
+	}
+	// One write: the error event, then a further content event after it.
+	tail := "data: {\"error\":{\"message\":\"upstream died\",\"type\":\"server_error\",\"code\":\"upstream_error\"}}\n\n" +
+		"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"some-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"AFTER-THE-END\"}}]}\n\n"
+	if _, err := sw.Write([]byte(tail)); err != nil {
+		t.Fatalf("Write error+tail: %v", err)
+	}
+	sw.finish()
+	sw.closeHeartbeat()
+
+	body := rec.Body.String()
+	if strings.Contains(body, "AFTER-THE-END") {
+		t.Fatalf("content after the terminal error reached the client: %q", body)
+	}
+	if strings.Count(body, `"error"`) != 1 {
+		t.Fatalf("error frame count = %d, want exactly 1: %q", strings.Count(body, `"error"`), body)
+	}
+	if strings.Contains(body, "[DONE]") || strings.Contains(body, "event: error") {
+		t.Fatalf("Gemini lane must not emit OpenAI framing: %q", body)
 	}
 }

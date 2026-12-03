@@ -31,8 +31,10 @@ import (
 // to the model's own max_output_tokens and the client's request.
 const qoderDefaultMaxTokens = 32_768
 
-// qoderSystemRole is the OpenAI role that carries the system prompt, which
-// Qoder rejects inside `messages`.
+// qoderSystemRole and qoderDeveloperRole carry system instructions in OpenAI
+// requests. Qoder's agent_chat_generation rejects role:developer (400
+// invalid_parameter) and ignores top-level system on format=openai models,
+// reading system instructions from a leading role:system entry in messages.
 const (
 	qoderSystemRole    = "system"
 	qoderDeveloperRole = "developer"
@@ -391,8 +393,10 @@ func qoderNameAlone(text string) string {
 	})
 }
 
-// qoderNormalizedMessages hoists role:system out of the array (Qoder rejects
-// system in messages) and flattens multipart content, except image blocks.
+// qoderNormalizedMessages extracts role:system and role:developer messages into
+// one combined systemText (so developer is never sent raw and prompt rewrites
+// run once before prepending a single leading role:system message) and flattens
+// multipart content, except image blocks.
 func qoderNormalizedMessages(messages []any) ([]any, string) {
 	if len(messages) == 0 {
 		return []any{}, ""
@@ -510,12 +514,24 @@ func buildQoderChatRequestWithAttachments(ctx context.Context, body []byte, mode
 	}
 	messages, systemText := qoderNormalizedMessages(incoming)
 	systemText = qoderNameAlone(qoderHarnessComma(qoderAsAgentSDK(qoderNeutralKimi(systemText))))
+	// Keep systemText in top-level "system" AND prepend a single leading
+	// role:system message so format=openai Qoder models (which ignore top-level
+	// system and reject role:developer) receive the prompt without double-counting.
+	wireMessages := messages
+	if systemText != "" {
+		wireMessages = make([]any, 0, len(messages)+1)
+		wireMessages = append(wireMessages, map[string]any{
+			"role":    qoderSystemRole,
+			"content": systemText,
+		})
+		wireMessages = append(wireMessages, messages...)
+	}
 	tools, _ := request["tools"].([]any)
 
 	maxTokens := qoderResolveMaxTokens(modelConfig, request)
 	lastUser := qoderLastUserText(messages)
 	sessionID := qoderStableHash("qoder-session", creds.UserID, qoderKey)
-	recordID := qoderStableChatRecordId(qoderKey, messages, tools, maxTokens)
+	recordID := qoderStableChatRecordId(qoderKey, wireMessages, tools, maxTokens)
 
 	payload := map[string]any{
 		"request_id":     uuid.NewString(),
@@ -538,7 +554,7 @@ func buildQoderChatRequestWithAttachments(ctx context.Context, body []byte, mode
 		"image_urls":       nil,
 		"aliyun_user_type": "",
 		"system":           systemText,
-		"messages":         messages,
+		"messages":         wireMessages,
 		"tools":            orEmptySlice(tools),
 		"parameters":       map[string]any{"max_tokens": maxTokens},
 		"chat_context": map[string]any{

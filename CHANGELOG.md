@@ -1,5 +1,505 @@
 # Changelog
 
+## [v1.9.18-exp.7] - 2026-12-03
+
+### fix(ci): one coverage configuration per test run
+
+The Coverage job failed every run — main's own tip included — at the link
+step with:
+
+\`\`\`
+link: fingerprint mismatch: 9router/proxy/internal/daemon has X,
+import from 9router/proxy/cmd/9router-go expecting Y
+FAIL 9router/proxy/cmd/9router-go [build failed]
+\`\`\`
+
+Without \`-coverpkg\`, one \`go test ./...\` run compiles the packages that
+import \`internal/daemon\` in two configurations: instrumented for
+\`cmd/9router-go\`'s own coverage build, plain for every other test binary.
+The second link fails. \`-coverpkg=./...\` lists every package once, so every
+build in the run shares one configuration and the daemon artifact is built a
+single way.
+
+Not a cache artifact — reproduced on the pristine tree with a cold build
+cache, fixed by the flag on the same tree (only the two known
+host-environment tests remain locally, both identical on base):
+a running gateway holds the doctor test's port, and the chat package's
+local-gateway opt-in test needs a clean host.
+
+### feat(claude): live model list over the OAuth lane
+
+Upstream decolua/9router@43bc940e parity (the commit's second half — the
+auto-updating CLI version was already carried here): a Claude Code OAuth
+connection now lists models through Anthropic's `/v1/models` with the OAuth
+bearer and the `oauth-2025-04-20` beta header, as a `claude` case beside the
+existing `anthropic` x-api-key case.
+
+The x-api-key spelling answers 401 for an `sk-ant-oat` token, which is why
+upstream split the two entries; the api-key lane is unchanged and a test pins
+that it never carries the beta header. A newly released Claude model appears
+on /v1/models without waiting for a release.
+
+### feat(cli-tools): Codex CLI model profiles
+
+Upstream decolua/9router@0249464d parity: one `~/.codex/<name>.config.toml`
+per model profile, selected with `codex -p <name>`.
+
+- `GET /api/cli-tools/codex-profiles` lists the profiles (name, model,
+  `codex -p <name>` command), excluding `config.toml`, sorted by name; a
+  missing `~/.codex` answers an empty list.
+- `POST` writes the exact upstream file (`# codex -p <name>`, `model`,
+  `model_provider = "9router"`) atomically at mode 0600; `DELETE` removes it
+  and answers 404 when it is absent.
+- The name validation (`^[a-zA-Z0-9_-]+$`, ≤ 64, never `config`) doubles as
+  the path-containment rule, and the model validation rejects the quote, CR
+  and LF characters that would break the TOML string.
+
+The dashboard card over this route (upstream's CodexToolCard half) follows as
+its own PR with an e2e test per §6.H.
+
+### feat(usage): read Cursor IDE quota from the DashboardService
+
+Upstream decolua/9router@3ef4d8e3 parity (#4689): a Cursor connection now has
+a live quota reader on its provider card.
+
+- `GetCurrentPeriodUsage` (Connect JSON POST on api2.cursor.sh) carries the
+  plan spend buckets: `Plan (USD)` in 2-decimal USD from cents,
+  `Included usage` when no limit is published, `Auto models (%)` and
+  `Named models (%)`, `On-demand (USD)` for an individual spend limit and
+  `Team on-demand (USD)` for a pooled one, with the cycle end as resetAt.
+- Enterprise plans report nothing on the period payload; they fall back to
+  the `/auth/usage` request buckets, which become `<key> requests` rows.
+- The request identity mirrors the IDE: the stored `method::` prefix is
+  stripped from the token, the machine id is the connection's own or its
+  sha256 derivation, the session id is uuidv5 over the token, and
+  `x-cursor-checksum` is the IDE's Jyh cipher over the machine id.
+- 401/403 answer the reconnect message; an empty payload falls back to
+  `/auth/usage` and then to the provider's `displayMessage`; the plan label
+  is a best-effort `GetPlanInfo` read that fails open.
+
+The Jyh-cipher checksum is pinned against an independent transcription of the
+upstream algorithm for five fixed minute-stamp/machine-id pairs, and the new
+tests fail to compile on base (`undefined: cursorChecksumAt`).
+
+### Combo: a classified pre-output 502 must not cool a healthy account
+
+- A combo member that fails with `502` and a structured `error.code` of
+  `empty_content`, `STREAM_EARLY_EOF` or `STREAM_READINESS_TIMEOUT` produced no
+  output before its first token. That is a verdict on the attempt, not on the
+  credential or the model, but the combo cooldown path read the bare `502` and
+  wrote both a per-model lock (`providers.ModelCooldownSec`) and an
+  account-scoped `rateLimitedUntil`, parking a healthy account for the rest of
+  the window. A single request that walked three healthy accounts parked all
+  three.
+- `internal/handlers/chat/combo_fallback.go` adds `isClassifiedEmptyContentError`
+  (structured `error.code` only, never prose, and never a `Local` refusal) plus
+  the `comboSkipClassifiedEmptyContent` / `skipClassifiedEmptyContent` gates, and
+  `recordModelCooldown` returns early for the same shapes. The connection is
+  still excluded for the rest of the pass, so the turn does not re-dial it; the
+  next request selects it again. Ported from OmniRoute `main` `332e93b95`
+  (`open-sse/services/combo/emptyContentRetry.ts`, `comboPredicates.ts`) as
+  prior art, not decolua parity.
+- An ordinary `502` keeps its existing lock and cooldown, a `Local` refusal keeps
+  its existing exclude-only handling, and the repeat-pass retry budget is
+  untouched: a classified fault carries no `Retry-After`, so no pass is repeated
+  on it, while a `429` still earns its bounded pass.
+- Verified with `go test ./internal/handlers/chat/` (all pass), focused
+  `-race` over the new and neighbouring cooldown tests, `go vet` and `gofmt`.
+
+### Responses terminal status maps content_filter/length to response.incomplete
+
+- `/v1/responses` now reports a plain text turn cut by `finish_reason` `content_filter` or `length` as `response.incomplete` with `incomplete_details.reason` (`content_filter` / `max_output_tokens`), mirroring the OpenAI Responses contract and upstream OmniRoute `responsesTerminalStatus.ts` (`332e93b95`, secondary prior art).
+- A shared `applyFinishReasonIncomplete` helper runs before items close so streaming and non-streaming (`ChatResponseToResponses`) agree; it never overwrites the existing #747 truncated-tool-argument reason.
+- Verified: table-driven red/green in `responses_incomplete_test.go`, focused `-race`, and full `internal/translator` package green.
+
+### feat(commandcode): CLI v1.88.5 usage cache fields, identity headers and CLI auto-import
+
+The response-side and operator-facing half of upstream
+decolua/9router@b114fa9f (the request bridge shipped separately).
+
+- Usage carries the CLI v1.88.5 cache counts: `inputTokenDetails.cacheReadTokens`
+  feeds `prompt_tokens_details.cached_tokens` and
+  `inputTokenDetails.cacheWriteTokens` feeds `cache_creation_input_tokens`, on
+  both the streamed record and the finish chunk. The pre-1.88.5 flat
+  `cachedInputTokens` spelling stays readable and the nested spelling wins
+  when both are present. Integer-typed counts are read as well as floats —
+  the previous float64-only assertions silently dropped JSON integers.
+- The identity headers move to CLI v1.88.5 (`x-command-code-version`) on the
+  executor, the compatible-node forwarder and the registry default.
+- `GET /api/oauth/commandcode/auto-import` reads
+  `~/.commandcode/auth.json` (plus the Windows roaming profile) on the server
+  host and returns the credential fields, which the Add-connection modal's
+  "Auto-import from this host" button fills into the API-key form. The route
+  is read-only and sits behind the dashboard session like the kiro and cursor
+  auto-import routes.
+
+Two existing assertions pinned the old `x-command-code-version 1.88.0` identity
+and are re-scoped to 1.88.5 with the upstream citation (AGENTS.md §5.C.5): the
+chat handler's header test and the integration NDJSON responder's identity
+gate.
+
+Deliberate divergences: upstream's `passthroughModels` flag has no Go
+equivalent — this tree exposes the same "all upstream models" behaviour
+through the provider's live `ModelsFetcher`; and the Claude
+`output_config.effort → reasoning_effort` mapping is already a superset of
+upstream's in `internal/translator/request.go`.
+
+### feat(commandcode): align the data bridge with CLI v1.88.5
+
+Upstream decolua/9router@b114fa9f parity (v0.5.116): the CommandCode request
+bridge carries the CLI v1.88.5 fixes for the data-path crashes coding agents
+hit when they execute tools.
+
+- A `role:"tool"` turn resolves its `toolName` through the assistant turn's
+  `tool_calls` id and falls back to the literal `"unknown"` — the OpenAI SDK
+  and Claude Code omit the name, and an empty `toolName` crashes the
+  provider's /alpha/generate.
+- A failed tool execution (`is_error`, or `status:"error"`) is carried as
+  `{type:"error-text"}`, per the CLI wire protocol.
+- The dummy `" "` reasoning block is gone: a reasoning block is emitted only
+  for non-blank reasoning text.
+- Tool arguments are rescued — unparseable → `{raw: s}`, scalar-parseable →
+  `{value: parsed}` — instead of being cleared to `{}`; `function.arguments`
+  is read first with the top-level `input` (Responses shape) second.
+- The envelope gains `memory: null`, `taste: null`, `skills: null` and
+  `permissionMode: "standard"`.
+- Reasoning effort is read from `reasoning_effort ?? output_config.effort ??
+  reasoning.effort` (string only) and clamped to the provider's level set
+  (`auto` → `high`, `minimal` → `low`, anything outside the set dropped).
+
+The `max_tokens` fallback stays 1024, not upstream 64000: the free tier the
+provider bills against rejects a larger budget (documented divergence).
+
+Three existing assertions were scoped to the old contract and are updated with
+the upstream citation (AGENTS.md §5.C.5): the tool-result table's empty
+`toolName`, the tool-call turn's `" "` reasoning placeholder, and the
+placeholder test itself — now a table pinning kept/dropped/absent reasoning.
+Every new contract has a test that fails on base.
+
+### perf(tokensaver): skip the RTK decode when the body carries no tool output
+
+`CompressMessagesWithConfig` runs on every request (`RTKEnabled` defaults
+to true) and on every combo fallback attempt, and it decoded the body twice
+plus built the tool-call map before concluding a tool-free turn had nothing
+to compress.
+
+- A two-literal gate (`tool`, `function_call_output`) returns the caller's
+  exact bytes with `changed=false` when neither literal and no backslash
+  byte is present — the result the walk already returned for those bodies.
+  A backslash byte keeps JSON `\uXXXX` escape spellings on the walk path.
+- Every compressible shape (OpenAI `role:"tool"`, Claude `tool_result`,
+  Responses `function_call_output`) is pinned by a fixture that gates true
+  and still compresses end to end.
+
+Measured (Legion5, go1.27.4, `-benchmem -count=5`): plain 460 B chat body
+~11.9 µs / 2666 B / 38 allocs → ~0.57 µs / 0 B / 0 allocs; the tool-body
+walk path is unchanged (~73 µs, +0.5 µs gate).
+
+### perf(tokensaver): gate the injection scan on body literals
+
+`DetectInjection` runs on every request (the guard is on by default) and
+paid a full body decode plus nine `(?i)` regexps over every message string
+before it could conclude a clean body was clean — the same
+decode-plus-walk shape #1737 measured at ~10.8% of gateway CPU.
+
+- A per-pattern literal-group gate (`injectionGatePattern`) skips the walk
+  when no pattern can match: a pattern only matches when the body carries
+  one literal from every group of its entry. Pattern 4 is the reason the
+  gate is per-group rather than one flat list — it needs a
+  reveal/show/print/output verb AND a system-prompt object, and an ordinary
+  "show me…" message must keep the fast path.
+- Any body carrying a backslash byte takes the walk: JSON `\uXXXX` escapes
+  decode to bytes the raw body does not contain, so a pure literal scan
+  would under-approximate.
+- The skip path returns the empty result the walk returns for those bodies;
+  flagged bodies pay the gate first, then run the walk unchanged.
+
+Measured (Legion5, go1.27.4, `-benchmem -count=5`): clean 460 B body
+~103 µs / 2142 B / 38 allocs → ~5.9 µs / 480 B / 1 alloc; flagged body
++2.7 µs gate before the unchanged walk. `TestInjectionGateMatchesEveryPattern`
+keeps the gate sound against every pattern, and the 14 existing
+`DetectInjection_*` tests pass unchanged as the end-to-end proof.
+
+### feat(ollama-local): serve /v1/embeddings from the local daemon
+
+Upstream decolua/9router@10cd6c08 parity: a local Ollama daemon now answers
+`/v1/embeddings` alongside the Phonon TTS catalog this fork already serves.
+
+- `ollama-local` gains the `embedding` service kind and the 97 embedding model
+  ids from ollama.com/search?c=embedding across the 14 upstream families, all
+  classified `embedding` so they stay out of the LLM list.
+- The lane resolves the daemon's `/v1/embeddings` URL from any stored host
+  spelling: trailing slashes, a trailing `/v1`, a trailing `/v1/embeddings` and
+  the chat-completions default the lane resolves every host to are all
+  normalized, so no saved host dials `/v1/v1/embeddings` or
+  `/v1/embeddings/embeddings`.
+- `dimensions` is forwarded only when it is a positive number; a non-positive or
+  non-numeric value is dropped rather than rejected upstream.
+- A keyless local connection no longer 401s on the JSON media lane: the
+  local-by-design provider is dialed without an Authorization header (matching
+  upstream, which sends Content-Type alone), and the request context is marked
+  loopback-safe so the SSRF dial guard does not refuse it under
+  `ALLOW_PRIVATE_NETWORKING=false` — the same marker the chat lane already
+  sets for local-by-design providers.
+- The existing phonon-family test now scopes itself to the phonon tags
+  explicitly: the catalog carries a second family, and "every ollama-local
+  model is TTS" stopped being a true contract. The per-model assertions are
+  unchanged.
+
+Verification: new unit tests cover the URL table, the dimensions gate, the
+keyless-no-Authorization case and the catalog wiring; they fail to compile on
+base (`undefined: buildOllamaEmbeddingsURL`). `TestTargetPrivate_RespectsAllowPrivateNetworking`
+(media) and `TestLocalGatewayConnectionPermittedWithOptIn` (chat) fail
+identically on a pristine origin/main worktree on this host (host resolver maps
+names into 198.18.0.0/15).
+
+### Fixed
+
+- **The stored-secret gate covers every labelled-secret spelling** (guardrails). `labelledSecretRe` accepts its labels with an optional `_` or `-` separator, so `access[_-]?token` covers `access_token`, `access-token` **and** `accesstoken` — and the first pass of the PR #1737 gate shipped the samples, not the grammar: `accesstoken` and the auth family's separated spellings were missing, so a stored request detail carrying either skipped the walk and persisted the credential in cleartext. The literal list now matches the grammar exactly, pinned by `TestSecretGateCoversEveryLabelledSpelling`, which walks all 26 spellings and asserts each one both fires the detector and fires the gate — a future regex edit that stops matching a spelling, or a literal dropped from the list, fails CI.
+
+### Verification
+
+- `go test -count=5 ./internal/handlers/chat/ -run 'Redact|Secret|PastedCredential'` — pass repeatedly: masking of every credential shape, the clean fast path keeping its typed values, and the LogUsage detail rows.
+- The spelling test fails on merged `main` with `accesstoken`/`auth_token`/`auth-token` reported as gate misses — that is the leak this PR closes.
+- Fixes a flaky assertion in the clean-path test shipped by #1737: it compared two marshals of the same map, and this harness's json marshal orders map keys nondeterministically, so it passed or failed on map-iteration luck. `reflect.DeepEqual` is order-independent and still fails if the walk runs.
+- `go vet` clean; all `CROSS_TARGETS` pairs build with cgo off; the full suite shows only this host's catalogued environmental failures.
+
+### Changed
+
+- **Stored request details skip the secret scan when no credential shape is present** (performance). `redactStoredSecrets` decoded every stored request detail into a generic tree and ran the whole secrets detector set over every string in it; a 25s pprof run at concurrency 50 put that walk at ~10.8% of gateway CPU, on payloads that overwhelmingly carry no credential. The payload's wire bytes are now checked against the fixed literals every secret detector requires (`sk-`, `AIza`, `hf_`, `gh[pousr]_`/`github_pat_`, `xox[abpr]-`, `AKIA`/`ASIA`, `bearer`, and the credential labels), and a payload with no hit keeps the typed values the logging helpers built — no database row loses a mask, because the gate is a strict over-approximation pinned by a test that walks every detector fixture. Ordinary request bodies (`max_tokens` is in every one) stay on the fast path; a credential in any spelling still goes through the full walk. The gate is plain byte scans over lowercaped bytes, not one alternation regexp — the `(?i)` alternation form measured ~200us on a 350-byte payload, twice the cost of the walk it was meant to replace. Benchmarked on the clean path: ~93us/op and 49 allocs before, ~7.5us/op and 13 allocs after.
+
+### Verification
+
+- `go test -count=1 ./internal/guardrails/` — pass: every detector fixture gates true (the sync test that caught the AWS literal `[KS]IA` needing `KIA`/`SIA`, not `[ak]sia`), case variants gate true, and ordinary bodies (`max_tokens`, tool definitions, `stream`) stay clean.
+- `go test -count=1 ./internal/handlers/chat/ -run 'Redact|Secret|PastedCredential|Detail|Observability'` — pass: `sk-`/bearer/AKIA/labelled/typed-slice payloads still come back masked with the pasted key absent from the stored bytes, the clean fast path keeps the typed `[]map[string]string` messages identity and content, and the four end-to-end LogUsage rows still mask or skip exactly as before.
+- The clean-payload test fails on a pristine base worktree — the walk ran and the typed messages lost their type — proving the fast path is new behaviour, not a re-pinned old result. The masking cases pass on base as they should: only the skip is new.
+- `go vet ./...` clean; all `CROSS_TARGETS` pairs build with cgo off.
+
+### Added
+
+- `alitp-intl` (Alibaba Token Plan) now serves the Claude Messages wire on the endpoint the provider publishes for it (`https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1/messages`), so a `/v1/messages` request keeps the caller's Claude body end to end instead of being converted to Chat Completions and back. The OpenAI lane (`/compatible-mode/v1/chat/completions`) is unchanged: same URL, same `Authorization: Bearer` header, and no `anthropic-version` on the wire.
+- `providers.ProviderConfig.ClaudeMessagesURL` declares that second endpoint, and `providers.AnthropicAPIVersion` names the version header the lane requires. Selection is per request and provider-local: the endpoint the caller reached decides the lane, so nothing in the registry changes shape and no sibling Alibaba provider (`qwencloud`, `alicode*`, `alims-intl`) gains a lane it does not publish.
+
+### Why
+
+- Upstream decolua/9router declares both endpoints in `open-sse/providers/registry/alitp-intl.js` (`transports[]`, added by merged commit `dbe446d05ff2c4b5221dba2685c7545121346a01`) and picks the one matching the client's source format in `resolveTransport` (`open-sse/services/provider.js`). Go read only the OpenAI endpoint, so the Claude lane was unreachable.
+
+### Verification
+
+- `go test ./internal/handlers/chat/ ./internal/providers/`, `go test -race ./internal/handlers/chat/ -run 'Alitp|Claude|Combo'`, `go vet`, `gofmt`.
+- New `internal/handlers/chat/alitp_claude_transport_test.go` drives both lanes against a fake upstream: the Messages lane dials `/apps/anthropic/v1/messages` with `Authorization: Bearer` and `anthropic-version: 2023-06-01` and a Claude-shaped body (top-level `system`, no OpenAI-only keys); the Chat lane still dials `/compatible-mode/v1/chat/completions` with no version header. It also pins `KnownProviders["alitp-intl"].Format == ""`, that `qwencloud` declares no Claude endpoint, and the effective catalog window for `qwen4-max` (`GetCapabilitiesDetailForModel` → 1000000/393216).
+
+### `9router connect` CLI command (Wave 5 #25)
+
+- Add `9router connect <server-url>`: logs into the dashboard, reuses or creates a named API key, reads the model choices the operator already set on the server, and writes each selected client's own config file via the existing `internal/clientconfig` adapters. Ports the merged upstream contract (decolua/9router `31704db7`, `8a90d3c9`) without transliterating the JavaScript.
+- `--tools all` expands through the existing registry (`ResolveAll`) instead of failing as an unknown tool, and the flags are accepted on either side of the URL (`connect <url> --allow-insecure`).
+- The server model read now carries the dashboard session cookie the login just obtained, and asks each selected client's own `/api/cli-tools/<id>-settings` route, so a login-protected server still feeds the run; `--api-key` (no login) sends no cookie and the tables stay empty.
+- A run that skipped a tool exits non-zero, `--reset` prints its summary once and no "restart"/"undo" trailer, and `--dry-run` on a public host prints the step-8 notice that the DNS/SSRF check did not run.
+- `--dry-run` makes zero HTTP requests and zero disk writes; `--save` writes `<data-dir>/connect.env` (mode 600, bound to one server) only when asked; the dashboard password is never read from argv (`RejectPasswordFlag`) and never printed, and the API key is masked in every line of output.
+- Verified with `go test ./internal/clientconfig/ ./cmd/9router-go/`, `go test -race ./internal/clientconfig/ -run TestConnect`, `gofmt -l`, and `go vet` on both packages; tests use isolated `t.TempDir()` homes and a loopback `httptest` fixture with synthetic credentials.
+
+### CLI tools: resolve a missing API key instead of writing a placeholder
+
+- The nine CLI-tool settings routes wrote `""` (or the literal placeholder
+  `sk_9router` when an old client sent it) when the dashboard form had no key to
+  send — the form cannot read a stored `Authorization` header back. On a
+  deployment with `requireApiKey=true` every CLI request then failed with
+  `401 Invalid API key` (decolua/9router#4399).
+- `internal/handlers/media/cli_api_key.go` ports upstream's `resolveApiKey.js`
+  (decolua/9router@06eda8b08): the caller's key, then the previously stored
+  one, then the first active dashboard key, then `""` — a deployment without
+  `requireApiKey` works with no key at all. The placeholder is never written,
+  and the resolved key is only handed to the config write: never logged, never
+  echoed in a response.
+- Pi already had this fallback inline (`pi_settings.go`); it now shares the same
+  helper, so the two paths cannot disagree. The other eight adapters get it
+  through `CLIToolHandler`, which takes the dashboard repo.
+- Verified with `internal/handlers/media` tests covering every adapter shape
+  (JSON, JSONC, TOML, YAML), the placeholder-in / placeholder-out cases, the
+  stored-key precedence, and a deployment with no dashboard key at all.
+
+### Fixed
+
+- Resolve prompt cache-creation (write) tokens from every supported container shape instead of only the flat Anthropic `cache_creation_input_tokens`. A write nested under `prompt_tokens_details` / `input_tokens_details` (the `cache_creation_tokens`, `cache_creation_input_tokens`, and `cache_write_tokens` spellings) is now billed and charted, so a model that reports a real count natively no longer shows "Cache Write: N/A". The "not reported" vs "reported as zero" distinction is preserved across flat and nested containers, and only nested details carry the `cache_creation_in_prompt` inclusion contract — a top-level alias stays unmarked.
+- Resolve nested cache writes before `NormalizeClaudeUsage` on the Claude non-streaming and `message_start` paths so `prompt_tokens` includes the write and cost accounting does not under-count uncached input. Guard `ParseResponsesUsage` against malformed usage payloads (`{"usage":5}`, `{"usage":"abc"}`, `{"usage":{"input_tokens":"abc"}}`) so they return `nil` rather than a zero-valued usage record.
+- Fold an excluded cache write back into the Responses context size exactly once, at the Responses boundary only. `input_tokens` and `total_tokens` now include a write the upstream marked `cache_creation_in_prompt: false` across both flat and nested spellings, and the result is marked inclusive so a second pass cannot double-count. Chat-shaped accounting keeps the upstream units.
+
+Ported from OmniRoute `main` `332e93b95be914b8258ff96f3514ee60b7788c4e` (`open-sse/utils/pickCacheCreationTokens.ts`, `open-sse/utils/cacheWriteUsage.ts`, `open-sse/utils/normalizeResponsesContextUsage.ts`) as secondary prior art; no decolua parity claim. Verified red/green on synthetic fixtures, focused `-race`, `go vet`, `gofmt`, and the full `internal/translator` suite. No SQL changes.
+
+### fix(chat): gate synthesized combo retry metadata to rate-limit terminals
+
+- A fully-failed combo pass decorates its terminal error with a retry window
+  synthesized from the pass-wide `earliest` `Retry-After` — the **minimum**
+  across every member, tracked by `passRetry.note`. The terminal error is
+  chosen independently (`combo.go`: the first request-scoped 400/404/422, else
+  the last failure), so a config-class terminal inherited the reset window of a
+  different, genuinely rate-limited member. The client was told to wait out a
+  quota window for a request whose parameter was wrong.
+- `passRetry.writeError` now publishes the synthesized window only when the
+  terminal status is itself rate-limit-class (`429`, `503`), via the new
+  `isRetryAfterEligibleStatus`. A config-class terminal is forwarded with its
+  own message and no `Retry-After` header, `reset_at`, `retry_after` or
+  `(reset after …)` suffix.
+- Genuine rate-limit behavior is unchanged: a 429/503 terminal still carries
+  the earliest window the pass collected, and a real upstream `Retry-After`
+  header on a non-combo path is still forwarded untouched. Cooldowns,
+  `comboLockRetryable`, `recordModelCooldown` and request-scoped terminal
+  selection are untouched — this gates the response projection only.
+- Verified red/green on `TestComboFinalNonRateLimitErrorHasNoBorrowedReset` and
+  `TestComboFinalRateLimitErrorKeepsReset`
+  (`internal/handlers/chat/combo_exhausted_test.go`): with the gate removed the
+  first test fails on all four borrowed fields (`Retry-After: "150"`,
+  `reset_at`, `retry_after: 150`, `missing_project_id (reset after 2m 30s)`);
+  with it, both pass. `gofmt -l`, `go vet ./internal/handlers/chat/`,
+  `go build ./...`, the full `go test ./internal/handlers/chat/` (175.766s) and
+  the focused `-race` run are green.
+- Prior art: OmniRoute `main`
+  `332e93b95be914b8258ff96f3514ee60b7788c4e`,
+  `open-sse/services/combo/unavailableRetryGate.ts` (#8486 Part B), which gates
+  the same decoration on `RETRY_AFTER_ELIGIBLE_STATUSES = {429, 503}`. This is
+  OmniRoute prior art, **not** `decolua/9router` parity; only the contract is
+  ported, the Go implementation is native.
+
+### Fixed
+
+- An oversized inline image (`data:image/*;base64,...`) in a stored request detail is now compacted before the per-message truncation instead of after it. The 500-byte message cap used to cut the image into an undecodable fragment and discard its real size and identity, so the row kept the dead weight and lost the image; the compact reference now carries the full image's `mime`, `base64Bytes`, `sha256` fingerprint and a 64-char `head`, and never the raw bytes.
+- Array-content `image_url` blocks no longer vanish from the stored row. `extractContent` appended nothing for them, so the compaction pass that runs at redaction time never saw them; compaction now runs at that boundary too, ahead of the truncation.
+- Non-image values keep their existing behavior: ordinary text, non-image data URLs (including `data:application/pdf;base64,...`), uppercase or parameterized `data:` schemes, and small inline images are stored exactly as before, and the credential mask still runs before anything is dropped.
+
+### Fixed
+
+- **Remaining OAuth import and special connection vault sealing**: `saveFreePiConnection`, `HandleOAuthGrokCliBulkImport`, `saveKiroAPIKeyConnection`, `saveSpecialConnection`, `HandleOAuthImport`, `HandleOAuthKiroSocialExchange`, and `HandleOAuthCodexBulkImport` now persist connections through `Repo` vault APIs so credentials are sealed at rest when `ROUTER_MASTER_KEY` is configured.
+
+### Fixed
+
+- **Model health operator-disable ownership**: `Loop.disable` now leaves already-disabled models untouched instead of claiming `DisabledByScheduler` ownership, preventing auto-enable from turning back on models disabled by the operator.
+
+### Fixed
+
+- **Background OAuth refresh race**: `refreshBackgroundConnection` now acquires `WithRefreshLock` and re-reads/re-evaluates the stored connection row before calling `Refresh`, preventing concurrent chat refreshes from racing on single-use refresh tokens and parking healthy accounts.
+
+### Fixed
+- Drop empty `user` and `system` turns during Claude-to-OpenAI translation, OpenAI request filtering, and `commandcode-goat` chat sanitization instead of forwarding `{"role":"user"}` or empty content strings that strict OpenAI-compatible upstreams reject with HTTP 400.
+
+### Added
+
+- **Codex connection plan order (opt-in, default off).** Codex account rotation can now
+  rank eligible connections by ChatGPT plan tier before the manual `priority` order, so a
+  Pro seat is tried ahead of a Free one without the operator renumbering rows by hand.
+  - New typed settings `codexPlanOrderEnabled` (bool, default `false`) and
+    `codexPlanOrderTiers` (ordered tier labels), served by the existing settings API and
+    stored in the settings row — no schema migration. The tier list is normalized on read
+    and on write, so an unknown label can never sit in the row ranking nothing.
+  - `internal/codexplan` is the single plan resolver (token `chatgpt_plan_type` claim
+    first, stored `providerSpecificData.chatgptPlanType` second). The image lane's
+    package-private copy moved there; chat rotation reads the same answer.
+  - `rankCodexCandidatesByPlan` orders candidates stably by (tier rank, manual priority).
+    Tiers the operator left out, unknown plans, and a token whose workspace id differs
+    from the row's stored account id all rank after the listed tiers, in manual order. A
+    workspace mismatch is never allowed to borrow another seat's entitlement.
+  - While enabled the ranking replaces the rotation-strategy sweep for eligible Codex
+    candidates in both direct selection (`GetBestConnectionWithContext`) and the 429
+    failover pass. Explicit pins and eligible session affinity still win; stored
+    priorities are never rewritten; other providers, combo member order, quota, cooldown
+    and allowlist behaviour are untouched (AGENTS.md §3 — the helper is a no-op for any
+    provider other than `codex`).
+  - Dashboard: a "Codex plan order" toggle plus tier-list editor in Profile Settings, and
+    a display-only plan badge on each Codex connection row (absent when the tier is
+    unknown — the badge never guesses).
+  - Verified with unit tests covering direct selection, failover, the disabled default,
+    pin and session-affinity precedence, another provider keeping its manual order, combo
+    order, and a settings round-trip through `PUT/GET /api/settings`; plus a live-browser
+    e2e test (`web/e2e/codexPlanOrder.test.ts`) proving the tier list survives a reload
+    and the badge renders for a known plan only.
+
+Implements #1715, from the RFC in #1638.
+
+### Fixed
+
+- The Antigravity quota card no longer labels every account "Antigravity". `currentTier.name` is the same generic string on free, Plus and paid accounts, so the badge now prefers `paidTier`: the verified ids `g1-pro-tier` => `Pro`, `g1-ultra-tier` => `Ultra` and `g1-ultra-lite-tier` => `Ultra Lite` (kept distinct), an unknown paid id keeps the provider's own `paidTier.name`, and `g1-plus-tier` is deliberately unmapped because no source verifies it. When there is no paid tier and `currentTier.id == "free-tier"`, the badge reads `Free/Plus` with a keyboard- and screen-reader-reachable explanation, because Google's own docs give Free and Plus the same baseline quotas and this response cannot separate them; the explanation is a real button with `aria-describedby`, and the ambiguity metadata survives the quota read's error, 401, 403 and other-status returns so the tooltip does not vanish when quotas do. Display-only: `paidTier.id` still gates quota parsing, and routing, auth and the database are untouched. Verified with table-driven Go tests (`internal/handlers/dashboard/usage_antigravity_plan_test.go`, including a red-green error-state case), a live Chromium E2E (`web/e2e/antigravityPlanBadge.test.ts`) that fails on the base build, `make vet-svelte`, `bun run build`, `bun test src scripts` and `go test ./web/...`.
+
+### perf(db): read a quota node's token spend incrementally
+
+- `ProviderTokenUsage` (`internal/db/provider_quota.go`) re-summed a node's whole
+  `usageHistory` on every read. The chat dispatch gate calls it on every request of
+  a node carrying a `tokenQuota`, and the dashboard node list calls it once per node
+  per poll, so the cost grew with the ledger instead of the traffic. On the
+  profiling rig (real gateway, real SQLite, the repo's mock upstream, 50 workers x
+  20000 streamed requests) it was 61.1 s of 97.4 s total CPU (62.8%) — the largest
+  single cost in the request path — and the gateway served 274.3 RPS (p99 465 ms)
+  on the 18k-row ledger.
+- The read now keeps a per-node base (reset mark, carried spend, watermark row id)
+  and sums only the rows appended past the watermark through `idx_uh_prov_tok`.
+  The ledger stays the only truth — no counter is written anywhere — and a quota
+  reset or a retention prune changes the base's key, so both re-derive it. A
+  bounded `nodeSpendCacheTTL` (5 s) self-heals any drift this package cannot see.
+- Same rig after the change: 904 RPS (p99 201 ms) on a larger ledger, 20000/20000
+  successes. A 20k-row ledger reads in 32.6 us warm against 16.1 ms for the old
+  full re-sum (`BenchmarkProviderTokenUsage` / `...ColdRebuild`).
+- New regression tests: exactness against a reference ledger sum across the whole
+  life cycle (cold read, appends, quiet intervals, reset, prune, a prune that
+  removes rows above the watermark, unknown node), a NULL reset mark reading as
+  never-reset, a TTL-cadence test that heals an out-of-band row deletion within
+  one interval, the bounded cache map, concurrent readers and writers, and the
+  two benchmarks.
+
+### Added
+
+- **Advisory rate-limit headers on admitted requests.** A key with any armed axis (RPM, RPH, RPD, TPM, concurrency) now receives its remaining headroom on every 2xx, before the handler writes the body — so streaming responses carry them too. Names follow the vocabulary the 429 path already emits (`X-RateLimit-Limit-RPM`, `X-RateLimit-Remaining-RPM`, `X-RateLimit-Limit-TPM`, `X-RateLimit-Remaining-TPM`, `X-RateLimit-Limit-Concurrency`, `X-RateLimit-Remaining-Concurrency`, plus the RFC-draft standard `X-RateLimit-Limit` / `X-RateLimit-Remaining` mirroring RPM and `X-RateLimit-Reset` as the epoch the tightest armed request window next frees), so one client parser serves both responses. The counts include the request just admitted (the stamp and the TPM charge the admit path already recorded are what is read — no second accounting layer; the TPM read performs the same lazy refill `checkTPM` performs), remaining never reports negative, and a key with no armed axis — the common case on a fresh install — takes no lock and receives no header at all. Anthropic's Messages API and LiteLLM both return remaining-quota headers on the 2xx path for the same reason: a client that can see its headroom paces itself instead of colliding with the ceiling to learn its budget. The refusal path is untouched.
+
+### Verification
+
+- `go test -count=1 ./internal/middleware/ -run TestRemainingQuota` — pass: the in-flight request is counted (RPM 5, two spent, 3 left with a future reset epoch), the TPM axis reflects the post-charge bucket, the concurrency axis tracks `ReleaseConcurrency`, unarmed limits return an empty quota and write no header, and an over-ceiling window reports zero rather than an underflow.
+- `go test -tags integration -count=1 -run 'TestAdmitted|TestRateLimit' ./internal/integration/` — pass through the real router: a key with `rateLimitRpm: 3` gets `X-RateLimit-Limit-RPM: 3` / `X-RateLimit-Remaining-RPM: 2` on the first admitted request and `1` on the second, the 429 still answers `X-RateLimit-Remaining: 0`, and a key with no configured ceiling receives none of the new headers.
+- New test files fail on a pristine base worktree — unit tests `undefined: RemainingQuota` / `writeRemainingRateLimitHeaders`, and the integration test fails with every new header empty — proving the coverage is new.
+- `go vet ./...` clean; `golangci-lint run --new-from-rev=<merge-base>` reports `0 issues.`; all `CROSS_TARGETS` pairs build with cgo off.
+
+### Added
+
+- **`provider.sort` — client-side candidate ranking** (price / latency / throughput), completing the OpenRouter provider-preferences object `docs/provider-preferences.md` had reserved. `sort` ranks a combo's members that `order` left unpinned, by one measured metric: `price` (blended list rate from the in-memory pricing table, cheapest first — no database read), `latency` (mean `latency.total` over the retained requestDetails ring, lowest first), `throughput` (tokens/second over a trailing 24h window, highest first). It ranks only, never filters: an unmeasured candidate sorts after every measured one and stays eligible. `order` still outranks it, the sort is stable (equal ranks keep the strategy's order), a misspelled metric is dropped at parse and the request keeps its historical path, latency/throughput are one TTL-cached fold per minute shared by every steered request, and the metric rides both cache keys so two differently-ranked requests never share an answer. Not an upstream parity port: OpenRouter's contract is the spec; implementation is native Go. New surface is zero-cost for every request that does not send `sort` (one string compare), and no wire contract, dashboard endpoint, or SQLite schema changes.
+
+### Verification
+
+- `go test -count=1 ./internal/handlers/chat/ -run 'TestSort|TestNormalizeSort|TestProviderSortMetrics|TestParseProviderPreferences|TestProviderPreferencesReorder'` — pass: metric normalization (unknown values inert), price ranking with an unpriced candidate ranked last, `order` head preserved ahead of the metric, unmeasured candidates never shuffled, throughput sorted highest-first via the negated value, snapshot key remapping, TTL serving one fold per window then re-folding after expiry, price taking no database path, nil-source inertness, and the sort field reaching the canonical cache key.
+- `go test -tags integration -count=1 -run 'TestSort' ./internal/integration/` — pass through the real router: `sort:"price"` routes the first request to the combo's cheaper member (expensive upstream receives zero requests), `order` still wins over the metric, a misspelled metric changes nothing, and an unpriced single-model candidate is still served.
+- New test files fail on a pristine base worktree — unit tests `undefined: sortTailByMetric/sortMetricPrice/sortMetrics`, and the price integration test fails with the cheap upstream receiving 0 requests — proving the coverage is new. `TestSortOrderOutranksTheMetric`, `TestSortMisspelledMetricFailsOpen` and `TestSortNeverDropsAnUnpricedCandidate` are fail-open/order controls that hold on base as well.
+- `go vet ./...` clean; all `CROSS_TARGETS` pairs build with cgo off; the ratcheted lint reports nothing new on the diff.
+
+### Performance
+
+- **Per-request memo for the provider-connection list** (Closes #1702): one chat request read the `providerConnections` table several times — measured with a counting driver on `main`, a bare model id (`gpt-4o-mini`) paid 4 connection-list reads plus 1 availability probe (5 reads total), and a bare provider id (`openai`) paid 5 list reads plus 1 probe (6 total), because model resolution, the access gate, the health pre-check and the dispatcher each ran their own query. `db.WithRequestConnections` installs a holder next to the existing settings holder (`withRequestMemos`), and `ProviderConnectionsForRequest` / `ProviderAvailableForRequest` answer from it: one list read per distinct `(provider, activeOnly)` and one availability probe per request, fresh on the next request so a dashboard change is never served stale. Handouts are shallow struct copies, so the round-robin winner stamp (`LastUsedAt`/`ConsecutiveUseCount`, `connections.go`) cannot leak into the memo. Verified by the counting-driver tests in `request_reads_test.go` (prefixed model: 1 → 1 list read, 2 → 2 total with the probe; bare model: 4 → 3 list reads, probe 1; bare provider: 5 → 3 list reads, probe 1) — the new tests fail to compile on `main` (`undefined: ProviderConnectionsForRequest`). The media handlers' dispatch lookup (`buildProviderCtx`) also runs on the request ctx, so it reuses the holder's connection read instead of paying a second, holderless one.
+
+- **No wire or behaviour change**: the unexported resolution chain (`resolveModel`, `resolveModelEntry`, `resolvePrefixProvider`, `flattenComboModels`, …) and the exported `ResolveModel` gained a leading `context.Context` parameter, so dashboard and background callers without a request context fall through to the plain per-call read, exactly as before.
+
+### Fixed
+
+- Numeric `resets_at` / `resetsAt` (epoch seconds, epoch milliseconds, numeric string, ISO-8601) and `retry_after_ms` / `retryAfterMs` plus numeric `retry_after` / `retryAfter` retry hints are parsed by `extractRetryAfter` instead of silently decoding to `""`, so a rate-limited account is actually parked and the client gets a `Retry-After`. The quota-reset forms (`quotaResetDelay`, "Resets in X", the CodeBuddy date) still win; past, non-finite and oversized values are still no hint; a relative hint is capped at 24h.
+- An absolute reset instant is now read only while it is inside a one-year horizon. A legal but far-future date (`{"resets_at":253402300799}`) used to overflow the wait, so the client read `Retry-After: 1` beside a `reset_at` dated centuries out; it is now no hint at all, and the header, the body and the upstream's own instant cannot disagree.
+- Deliberate change for existing traffic: a body carrying both a relative `retry_after` string and an absolute `resets_at`, e.g. `{"retry_after":"90s","resets_at":<epoch>}`, now schedules against `resets_at`. An absolute instant names the moment the window ends, while a delay is a length measured from a clock the upstream does not share; this is the OmniRoute precedence (`resets_at` before `retryAfter`).
+- Deliberate extension beyond the OmniRoute reference: a numeric `retryAfter` is read as seconds. `diegosouzapw/OmniRoute` `main` `332e93b95` `open-sse/services/retryAfterJson.ts` reads the camelCase spelling as an ISO string only, but issue #1699 item 3 names `retryAfter` beside `retry_after` for the seconds carrier, so both spellings are accepted here. Field names, the precedence above and the 24h relative cap otherwise follow that reference (secondary reference, not decolua parity).
+
+### Changed
+
+- Split `internal/translator/request.go` into same-package files by domain: core Claude→OpenAI request translation, single-message conversion, cache_control preservation/capping/anchoring, inbound Claude body sanitation, Claude Code identity banner handling, argumentless tool calls and inline tool edits, and mid-array system turn lifting. No behavior or wire-contract change; translator tests are unchanged and pass.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/proxy/executor/providers.go` into same-package files by provider family/lane: codex, iflow/kimchi, kiro, azure, commandcode, opencode, claude-messages conversion, and opencode-go. No behavior, provider routing, or contract change; all executor tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/chat/combo.go` into same-package files by domain: capability detection and ordering, strategy/rotation, the OpenAI-chat fallback loop, the Anthropic-Messages fallback loop, shared fallback helpers, fusion handling, and sticky state lifecycle. Also drop three dead capability helpers (`visionProviders`, `pdfProviders`, `modelHasCapability`) that nothing referenced. No behavior or contract change; chat tests are unchanged and pass.
+
+Refs #1516
+
+### Added
+
+- **Non-blocking file-size audit report** (`make audit-file-size`): a review signal that lists the repository's oversized source files so a split can be planned. It reports; it does not enforce a limit, and it is not a required check. Refs #1516.
+
 ## [v1.9.18-exp.6] - 2026-12-01
 
 ### Fixed
