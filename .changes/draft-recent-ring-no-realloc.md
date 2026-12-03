@@ -1,0 +1,7 @@
+### Performance
+
+- **The recent-requests ring no longer reallocates on every push** (Closes #1792): `PushRecent` prepended with `append([]RecentRequest{req}, t.recentRing[:ringCap-1]...)`, which at the ring's capacity of 50 allocated a fresh 50-element slice and copied every entry into it — on the path every completed request takes. Measured on `main` with the repo's mock-upstream rig (2000 streamed requests at concurrency 25): 8,484 bytes and 4 allocations per push, and 11.59MB of the 223.58MB the request path allocated (5.18%, the 4th-largest site). The 49-entry copy also ran under the tracker's write lock.
+- The ring now shifts its existing entries one slot down inside the same backing array and overwrites the head, growing by append only while it is still filling. Newest-first order, the 50-entry bound, the DB seed path and the broadcast are untouched.
+- Measured after the change, same rig: `PushRecent` 11.59MB → 0 (gone from the profile), total allocated 223.58MB → 208.09MB (−6.9%), GCs 49 → 46 per 2000 streamed requests, RSS 73.9MB → 70.0MB, RPS 1185.0 → 1220.3.
+- `TestPushRecentPrependsInPlaceWithoutAllocating` pins the steady state by bytes per push (one ring array is ~7.2KB; a push must stay under 2KB, which the broadcast timer satisfies). It fails on `main` at 8,484 bytes/call. Two order tests cover the below-capacity and first-push paths, so the in-place shift cannot silently reorder the ring.
+- No wire, API or schema change: `GetRecent`, `buildPayloadLocked` and the SSE payload see the same newest-first slice they did before.
