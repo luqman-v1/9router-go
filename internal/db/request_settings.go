@@ -137,9 +137,27 @@ func (r *Repo) SettingsForRequest(ctx context.Context) *SettingsData {
 // with the memo, so callers must read, not write. With no holder installed it
 // behaves like GetSettingsRaw for this one call.
 func (r *Repo) SettingsRawForRequest(ctx context.Context) (map[string]any, error) {
+	shared, err := r.settingsRawShared(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, len(shared))
+	for k, v := range shared {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// settingsRawShared returns the memoized raw map for this request without
+// copying it. The request-path readers use it: they read one key, so the
+// per-caller copy the exported SettingsRawForRequest pays for the settings
+// writers — which merge changes back into a copy they own — is pure overhead
+// for them. The returned map is shared with the request memo and the repo's
+// cache, so callers must read and never write.
+func (r *Repo) settingsRawShared(ctx context.Context) (map[string]any, error) {
 	holder, ok := ctx.Value(requestSettingsKey{}).(*requestSettingsHolder)
 	if !ok || holder == nil {
-		return r.GetSettingsRaw()
+		return r.readSettingsRawRow()
 	}
 	holder.mu.Lock()
 	defer holder.mu.Unlock()
@@ -150,17 +168,18 @@ func (r *Repo) SettingsRawForRequest(ctx context.Context) (map[string]any, error
 	if holder.raw == nil {
 		if holder.rawStr == "" {
 			holder.raw = map[string]any{}
+		} else if c := r.rawSettingsCache.Load(); c != nil && c.raw == holder.rawStr {
+			holder.raw = c.value
 		} else if err := json.Unmarshal([]byte(holder.rawStr), &holder.raw); err != nil {
 			return nil, fmt.Errorf("unmarshal settings data: %w", err)
-		} else if holder.raw == nil {
-			holder.raw = map[string]any{}
+		} else {
+			if holder.raw == nil {
+				holder.raw = map[string]any{}
+			}
+			r.rawSettingsCache.Store(&cachedRawSettings{raw: holder.rawStr, value: holder.raw})
 		}
 	}
-	out := make(map[string]any, len(holder.raw))
-	for k, v := range holder.raw {
-		out[k] = v
-	}
-	return out, nil
+	return holder.raw, nil
 }
 
 // readSettingsRow is GetSettings' body: read row 1, parse it, and hand back a
