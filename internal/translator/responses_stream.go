@@ -83,7 +83,7 @@ func TranslateOpenAIToResponses(chunk *OpenAIChunk, s *ResponsesState) []Respons
 		// reason. closeToolCall keeps its own more specific tool-argument
 		// reason and never overwrites an already-set Incomplete.
 		s.applyFinishReasonIncomplete()
-		for _, idx := range sortedIntKeys(s.MsgItemAdded) {
+		for _, idx := range s.openMessageIdxs() {
 			s.closeMessage(&out, idx)
 		}
 		s.closeReasoning(&out)
@@ -154,7 +154,7 @@ func FlushResponses(s *ResponsesState) []ResponsesEvent {
 	}
 
 	var out []ResponsesEvent
-	for _, idx := range sortedIntKeys(s.MsgItemAdded) {
+	for _, idx := range s.openMessageIdxs() {
 		s.closeMessage(&out, idx)
 	}
 	s.closeReasoning(&out)
