@@ -402,20 +402,25 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	})
 	metaJSON := fmt.Sprintf(`{"provider":"%s","model":"%s","connectionId":"%s"}`, info.Provider, info.Model, info.ConnectionID)
 
-	usageKVs := []any{
-		"provider", info.Provider, "model", info.Model,
-		"prompt", usage.PromptTokens, "completion", usage.CompletionTokens, "cached", cachedTokens,
-		"cache_creation", cacheCreationTokens, "cache_creation_5m", usage.CacheCreation5mInputTokens,
-		"cache_creation_1h", usage.CacheCreation1hInputTokens,
-		"ttft_ms", ttftMs, "latency_ms", latencyMs, "cost", cost,
+	// Built only when an Info line will actually be emitted: at LOG_LEVEL=error
+	// — the level most deployments run at — the slice, the two metric calls and
+	// the formatted compression summary were all discarded by shouldLog.
+	if log.InfoEnabled() {
+		usageKVs := []any{
+			"provider", info.Provider, "model", info.Model,
+			"prompt", usage.PromptTokens, "completion", usage.CompletionTokens, "cached", cachedTokens,
+			"cache_creation", cacheCreationTokens, "cache_creation_5m", usage.CacheCreation5mInputTokens,
+			"cache_creation_1h", usage.CacheCreation1hInputTokens,
+			"ttft_ms", ttftMs, "latency_ms", latencyMs, "cost", cost,
+		}
+		if metrics != nil {
+			usageKVs = append(usageKVs, "tok_per_sec", metrics.TokPerSec(), "max_gap_ms", metrics.MaxGapMs)
+		}
+		if info.SavedTokens > 0 {
+			usageKVs = append(usageKVs, "compressed", fmt.Sprintf("%d->%d (%d%% saved)", info.OriginalInputTokens, info.OriginalInputTokens-info.SavedTokens, info.SavedPercent))
+		}
+		log.Info("usage", "logged", append(usageKVs, info.ConnIdentityKV()...)...)
 	}
-	if metrics != nil {
-		usageKVs = append(usageKVs, "tok_per_sec", metrics.TokPerSec(), "max_gap_ms", metrics.MaxGapMs)
-	}
-	if info.SavedTokens > 0 {
-		usageKVs = append(usageKVs, "compressed", fmt.Sprintf("%d->%d (%d%% saved)", info.OriginalInputTokens, info.OriginalInputTokens-info.SavedTokens, info.SavedPercent))
-	}
-	log.Info("usage", "logged", append(usageKVs, info.ConnIdentityKV()...)...)
 
 	// Reconcile the limiter's TPM reservation against what the turn actually
 	// cost. Without this the bucket is charged an estimate forever: a key whose

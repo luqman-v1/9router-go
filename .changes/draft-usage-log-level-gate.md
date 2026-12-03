@@ -1,0 +1,5 @@
+### Performance
+
+- **The per-request usage log line builds its key-values only when an Info line will actually be emitted** (Closes #1819): at `LOG_LEVEL=error` — the level most deployments run at — the router allocated a slice of ten boxed pairs, two metrics calls, a `fmt.Sprintf` of the compression summary and `ConnIdentityKV()` per request, only for `log.Info`'s `shouldLog` to discard them: 4MB of the request path in the measured rig (2.7%). `log.InfoEnabled()` gates it, and `logUsage`'s own allocation line halves (4MB → 2MB) with RPS 1092.2 → 1128.4 and RSS 76.4 → 74.4MB on the paired runs (the rig's ±10% spread is why the allocation line and the test carry the claim).
+- At `LOG_LEVEL=info` nothing changes: the gate passes and the same line emits with the same keys, order and values. `TestInfoEnabledFollowsTheLevel` pins the gate at both levels.
+- `metrics.TokPerSec()` is a method and `metrics.MaxGapMs` is a field; the original call shapes are preserved exactly, because a refactor that drops the parentheses still compiles and logs a function value instead of the number.
