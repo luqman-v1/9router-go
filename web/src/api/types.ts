@@ -111,6 +111,30 @@ export interface ModelCaps {
   free?: boolean
 }
 
+/** One model row on the Models page. */
+export interface ModelInventoryEntry {
+  id: string
+  name?: string
+  custom?: boolean
+  disabled: boolean
+}
+
+/**
+ * One provider group on the Models page. `provider` is the storage alias the
+ * disabledModels list is written under — the same key the provider detail page
+ * uses, so both surfaces edit one list.
+ */
+export interface ModelInventoryProvider {
+  provider: string
+  id: string
+  /** "combos" for the synthetic combo group; absent for a provider group. */
+  kind?: 'combos' | string
+  label?: string
+  connected: boolean
+  active: boolean
+  models: ModelInventoryEntry[]
+}
+
 /**
  * A model the gateway has confirmed is gone upstream.
  *

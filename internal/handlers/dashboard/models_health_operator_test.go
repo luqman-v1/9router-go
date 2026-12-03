@@ -10,6 +10,7 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/dbtest"
+	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/modelhealth"
 )
 
@@ -201,4 +202,34 @@ func decodeFailuresForTest(t *testing.T, raw string) modelhealth.Failures {
 		t.Fatalf("decode failures %q: %v", raw, err)
 	}
 	return f
+}
+
+// A combo is a published model id, not a provider seat. Its toggle lives in the
+// "combos" bucket, and filing it there must not feed the per-model breaker a
+// provider that does not exist — nor run the smart-combo reconciler against a
+// combo name as if it were a model.
+func TestSaveDisabledModelsSkipsHealthActionsForCombos(t *testing.T) {
+	repo, cleanup := setupDisabledModelsRepo(t)
+	defer cleanup()
+
+	loop := modelhealth.NewLoop(
+		modelhealth.RepoStore{Repo: repo},
+		func(ctx context.Context, provider, model string) modelhealth.Verdict {
+			return modelhealth.Verdict{OK: true}
+		},
+		func() []modelhealth.Candidate { return nil },
+		nil,
+	)
+	h := NewDashboardHandler(repo)
+	h.ModelHealth = loop
+
+	rec := putDisabledWith(t, repo, h, chat.CombosModelBucket, []string{"fast-cheap"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT combos = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	for _, entry := range readAudit(t, repo) {
+		if entry.Provider == chat.CombosModelBucket {
+			t.Fatalf("combos toggle recorded a model-health action: %+v", entry)
+		}
+	}
 }
