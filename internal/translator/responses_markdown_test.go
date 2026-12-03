@@ -376,30 +376,63 @@ func filterEvents(events []ResponsesEvent, name string) []ResponsesEvent {
 }
 
 // A held opener flushes before a named length truncation closes the message.
+// Without usage the finish chunk closes the item but defers the terminal event
+// to FlushResponses, which is the lifecycle a client sees.
 func TestHoldMarkdownBoundary_FlushesBeforeLengthTerminal(t *testing.T) {
 	s := respState()
 	events := TranslateOpenAIToResponses(&OpenAIChunk{
 		Choices: []OpenAIChoice{{Delta: OpenAIDelta{Content: "answer **"}}},
 	}, s)
+	// "answer " is emittable; the trailing "**" opener is what must be held.
+	if got := strings.Join(textDeltas(events), ""); got != "answer " {
+		t.Fatalf("deltas before flush = %q, want %q", got, "answer ")
+	}
+	if hold := s.MsgHoldBuf[0]; hold != "**" {
+		t.Fatalf("held suffix = %q, want %q", hold, "**")
+	}
 	finish := "length"
 	events = append(events, TranslateOpenAIToResponses(&OpenAIChunk{
 		Choices: []OpenAIChoice{{FinishReason: &finish}},
 	}, s)...)
-
-	var deltas []string
-	for _, ev := range events {
-		if ev.Event == "response.output_text.delta" {
-			deltas = append(deltas, ev.Data["delta"].(string))
-		}
+	if hasEvent(events, "response.incomplete") || hasEvent(events, "response.completed") {
+		t.Fatalf("terminal event emitted before the flush: %q", eventNames(events))
 	}
-	if joined := strings.Join(deltas, ""); joined != "answer **" {
-		t.Errorf("deltas = %q, want %q", deltas, "answer **")
+	events = append(events, FlushResponses(s)...)
+
+	if joined := strings.Join(textDeltas(events), ""); joined != "answer **" {
+		t.Errorf("deltas = %q, want %q", joined, "answer **")
 	}
 	if done := findEvent(t, events, "response.output_text.done"); done["text"] != "answer **" {
 		t.Errorf("output_text.done = %v, want %q", done["text"], "answer **")
+	}
+	names := eventNames(events)
+	doneIdx, terminalIdx := indexOfEvent(names, "response.output_text.done"), indexOfEvent(names, "response.incomplete")
+	if doneIdx < 0 || terminalIdx < 0 || doneIdx > terminalIdx {
+		t.Errorf("event order = %q, want output_text.done before response.incomplete", names)
 	}
 	details := findEvent(t, events, "response.incomplete")["response"].(map[string]any)["incomplete_details"].(map[string]any)
 	if details["reason"] != responsesIncompleteMaxOutputTokens {
 		t.Errorf("incomplete reason = %v, want %v", details["reason"], responsesIncompleteMaxOutputTokens)
 	}
+}
+
+// indexOfEvent returns the position of name in events, or -1.
+func indexOfEvent(events []string, name string) int {
+	for i, ev := range events {
+		if ev == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// textDeltas returns the payload of every text delta in events.
+func textDeltas(events []ResponsesEvent) []string {
+	var out []string
+	for _, ev := range events {
+		if ev.Event == "response.output_text.delta" {
+			out = append(out, ev.Data["delta"].(string))
+		}
+	}
+	return out
 }
