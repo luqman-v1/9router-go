@@ -1,8 +1,0 @@
-### `9router connect` CLI command (Wave 5 #25)
-
-- Add `9router connect <server-url>`: logs into the dashboard, reuses or creates a named API key, reads the model choices the operator already set on the server, and writes each selected client's own config file via the existing `internal/clientconfig` adapters. Ports the merged upstream contract (decolua/9router `31704db7`, `8a90d3c9`) without transliterating the JavaScript.
-- `--tools all` expands through the existing registry (`ResolveAll`) instead of failing as an unknown tool, and the flags are accepted on either side of the URL (`connect <url> --allow-insecure`).
-- The server model read now carries the dashboard session cookie the login just obtained, and asks each selected client's own `/api/cli-tools/<id>-settings` route, so a login-protected server still feeds the run; `--api-key` (no login) sends no cookie and the tables stay empty.
-- A run that skipped a tool exits non-zero, `--reset` prints its summary once and no "restart"/"undo" trailer, and `--dry-run` on a public host prints the step-8 notice that the DNS/SSRF check did not run.
-- `--dry-run` makes zero HTTP requests and zero disk writes; `--save` writes `<data-dir>/connect.env` (mode 600, bound to one server) only when asked; the dashboard password is never read from argv (`RejectPasswordFlag`) and never printed, and the API key is masked in every line of output.
-- Verified with `go test ./internal/clientconfig/ ./cmd/9router-go/`, `go test -race ./internal/clientconfig/ -run TestConnect`, `gofmt -l`, and `go vet` on both packages; tests use isolated `t.TempDir()` homes and a loopback `httptest` fixture with synthetic credentials.

@@ -1,5 +1,0 @@
-### Fixed
-
-- An oversized inline image (`data:image/*;base64,...`) in a stored request detail is now compacted before the per-message truncation instead of after it. The 500-byte message cap used to cut the image into an undecodable fragment and discard its real size and identity, so the row kept the dead weight and lost the image; the compact reference now carries the full image's `mime`, `base64Bytes`, `sha256` fingerprint and a 64-char `head`, and never the raw bytes.
-- Array-content `image_url` blocks no longer vanish from the stored row. `extractContent` appended nothing for them, so the compaction pass that runs at redaction time never saw them; compaction now runs at that boundary too, ahead of the truncation.
-- Non-image values keep their existing behavior: ordinary text, non-image data URLs (including `data:application/pdf;base64,...`), uppercase or parameterized `data:` schemes, and small inline images are stored exactly as before, and the credential mask still runs before anything is dropped.
