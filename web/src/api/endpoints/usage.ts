@@ -40,13 +40,14 @@ const usageEndpoints = {
     request<{ status: string }>(`/admin/health/reset?provider=${encodeURIComponent(provider)}${model ? `&model=${encodeURIComponent(model)}` : ''}`, {
       method: 'POST',
     }),
-  getProvidersClient: async (): Promise<{ connections: ProviderConnection[] }> => {
+  getProvidersClient: async (signal?: AbortSignal): Promise<{ connections: ProviderConnection[] }> => {
     try {
-      const res = await request<{ connections: ProviderConnection[] }>('/api/providers/client')
+      const res = await request<{ connections: ProviderConnection[] }>('/api/providers/client', { signal })
       if (res && res.connections) {
         return { ...res, connections: res.connections.map(normalizeConnection) }
       }
     } catch {}
+    signal?.throwIfAborted()
     const conns = await connectionsEndpoints.getConnections().catch(() => [])
     return { connections: conns }
   },
@@ -54,6 +55,7 @@ const usageEndpoints = {
   // The Go backend currently returns the full list; pagination is applied client-side.
   getProvidersClientPage: async (
     query: string,
+    signal?: AbortSignal,
   ): Promise<{
     connections: ProviderConnection[]
     providerOptions?: string[]
@@ -66,12 +68,13 @@ const usageEndpoints = {
         providerOptions?: string[]
         pagination?: { page: number; pageSize: number; total: number; totalPages: number }
         totals?: { eligibleConnections: number; providerFilteredConnections: number }
-      }>(`/api/providers/client${query ? `?${query}` : ''}`)
+      }>(`/api/providers/client${query ? `?${query}` : ''}`, { signal })
       if (res && res.connections) {
         return { ...res, connections: res.connections.map(normalizeConnection) }
       }
     } catch {}
-    const fallback = await usageEndpoints.getProvidersClient()
+    signal?.throwIfAborted()
+    const fallback = await usageEndpoints.getProvidersClient(signal)
     return { connections: fallback.connections }
   },
   // The quota tracker cancels a superseded pass with `signal`: the reading it
