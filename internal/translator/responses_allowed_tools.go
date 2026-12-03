@@ -73,7 +73,9 @@ func extractAllowedToolsChoice(choice map[string]any) (string, []any) {
 
 // filterAllowedTools returns the declared tools (already flattened, so
 // namespace children appear as bare functions) that at least one allowed_tools
-// entry admits. A hosted tool with no function declaration is never admitted.
+// entry admits by exact name. A hosted tool with no function declaration is
+// never admitted, and neither is a namespace entry: its children were
+// flattened without their namespace, so membership is unverifiable.
 func filterAllowedTools(declared []any, entries []any) []any {
 	allowed := make([]any, 0, len(declared))
 	for _, raw := range declared {
@@ -97,9 +99,9 @@ func filterAllowedTools(declared []any, entries []any) []any {
 }
 
 // matchesAllowedTool reports whether one declared tool is admitted by any entry.
-// The declared tools are already flattened to Chat functions (custom tools
-// become functions, namespaces are unwrapped, hosted tools are dropped), so a
-// match is by the entry's tool name alone.
+// Matching is exact and positive: an entry admits a declared tool only when it
+// names that tool. Attribution that cannot be verified against the flattened
+// declaration is denied, never assumed.
 func matchesAllowedTool(name string, entries []any) bool {
 	for _, raw := range entries {
 		entry, ok := raw.(map[string]any)
@@ -123,13 +125,11 @@ func matchesAllowedToolEntry(name string, entry map[string]any) bool {
 		// the Chat conversion, so it can never match a declared tool.
 		return false
 	case "namespace":
-		// Namespace children are flattened to bare functions, so a namespace
-		// entry admits every declared function.
-		ns, _ := entry["name"].(string)
-		if ns == "" {
-			ns, _ = entry["namespace"].(string)
-		}
-		return strings.TrimSpace(ns) != ""
+		// Namespace children are flattened to bare functions and the namespace
+		// name is discarded (responses_request_tools.go unpackTool), so the
+		// attribution cannot be verified after flattening. Deny rather than
+		// admit every declared function on an unverifiable claim.
+		return false
 	default:
 		fn := allowedEntryName(entry)
 		return fn != "" && name == fn

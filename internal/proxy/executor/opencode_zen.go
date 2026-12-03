@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -142,9 +143,17 @@ func ForwardOpencodeZen(w http.ResponseWriter, req *Request) error {
 // zenChatLaneBody converts a Responses payload for a model the /responses lane
 // does not serve. Without it the Messages and Chat endpoints reject the
 // unknown "input" key.
+//
+// A fail-closed allowed_tools filter is a client error, not an upstream fault:
+// it is mapped to a 400 *proxy.UpstreamError so the lane's forwarder-error path
+// surfaces 4xx instead of the generic 502. Every other conversion failure keeps
+// its own error and stays a 502.
 func zenChatLaneBody(body []byte) ([]byte, error) {
 	converted, err := translator.ResponsesToChatRequest(body)
 	if err != nil {
+		if errors.Is(err, translator.ErrInvalidToolChoice) {
+			return nil, &proxy.UpstreamError{StatusCode: http.StatusBadRequest, Body: []byte(err.Error()), Local: true}
+		}
 		return nil, err
 	}
 	return converted.Body, nil

@@ -80,10 +80,18 @@ func TestResponsesToChatRequest_AllowedToolsFiltersAndMaps(t *testing.T) {
 			wantTools:  []string{"get_weather"},
 		},
 		{
-			name:       "custom and namespace entries match",
-			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"custom","name":"exec"},{"type":"function","name":"js","namespace":"mcp__node_repl"}]}`,
+			name:       "custom entry matches by name",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"custom","name":"exec"}]}`,
 			wantChoice: "auto",
-			wantTools:  []string{"exec", "js"},
+			wantTools:  []string{"exec"},
+		},
+		{
+			// A function entry carrying a namespace field still names the tool,
+			// so it is admitted on that name alone.
+			name:       "namespaced function entry matches on name",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"js","namespace":"mcp__node_repl"}]}`,
+			wantChoice: "auto",
+			wantTools:  []string{"js"},
 		},
 		{
 			// A hosted web_search tool is dropped by the Chat conversion (it has
@@ -145,6 +153,18 @@ func TestResponsesToChatRequest_AllowedToolsFailsClosed(t *testing.T) {
 		{
 			name:       "unknown web_search typo blocks all",
 			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"web_search_preview_typo"}]}`,
+		},
+		{
+			// Blocker regression: a namespace-type entry must not admit every
+			// declared function. Namespace children are flattened without their
+			// namespace, so the attribution is unverifiable and is denied.
+			name:       "namespace entry blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"namespace","name":"mcp__node_repl"}]}`,
+		},
+		{
+			// Same denial when the namespace is carried in the namespace field.
+			name:       "namespace field entry blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"namespace","namespace":"mcp__node_repl"}]}`,
 		},
 	}
 
