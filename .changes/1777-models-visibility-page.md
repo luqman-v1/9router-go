@@ -46,4 +46,3 @@
   back, confirms the ids left `/v1/models`, reloads to prove the toggle state
   came from storage, and exercises the per-provider and toolbar bulk actions in
   both directions.
-- Version bumped to `1.9.18-exp.7`.
