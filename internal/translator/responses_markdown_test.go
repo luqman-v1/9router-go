@@ -374,3 +374,32 @@ func filterEvents(events []ResponsesEvent, name string) []ResponsesEvent {
 	}
 	return out
 }
+
+// A held opener flushes before a named length truncation closes the message.
+func TestHoldMarkdownBoundary_FlushesBeforeLengthTerminal(t *testing.T) {
+	s := respState()
+	events := TranslateOpenAIToResponses(&OpenAIChunk{
+		Choices: []OpenAIChoice{{Delta: OpenAIDelta{Content: "answer **"}}},
+	}, s)
+	finish := "length"
+	events = append(events, TranslateOpenAIToResponses(&OpenAIChunk{
+		Choices: []OpenAIChoice{{FinishReason: &finish}},
+	}, s)...)
+
+	var deltas []string
+	for _, ev := range events {
+		if ev.Event == "response.output_text.delta" {
+			deltas = append(deltas, ev.Data["delta"].(string))
+		}
+	}
+	if joined := strings.Join(deltas, ""); joined != "answer **" {
+		t.Errorf("deltas = %q, want %q", deltas, "answer **")
+	}
+	if done := findEvent(t, events, "response.output_text.done"); done["text"] != "answer **" {
+		t.Errorf("output_text.done = %v, want %q", done["text"], "answer **")
+	}
+	details := findEvent(t, events, "response.incomplete")["response"].(map[string]any)["incomplete_details"].(map[string]any)
+	if details["reason"] != responsesIncompleteMaxOutputTokens {
+		t.Errorf("incomplete reason = %v, want %v", details["reason"], responsesIncompleteMaxOutputTokens)
+	}
+}

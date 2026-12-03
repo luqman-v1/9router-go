@@ -138,7 +138,7 @@ type ResponsesState struct {
 	FinishReason string
 
 	// MsgHoldBuf carries a trailing incomplete Markdown opener deferred from
-	// the previous chunk so split fences/bold markers emit in one piece.
+	// the previous chunk so split fences/asterisk markers emit in one piece.
 	MsgHoldBuf map[int]string
 
 	MsgTextBuf      map[int]string

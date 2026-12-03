@@ -15,10 +15,10 @@ import (
 // emitted in one piece.
 //
 // This is a bounded port of the opener-context rules in upstream OmniRoute
-// open-sse/translator/helpers/markdownBoundary.ts (332e93b95, secondary prior
+// open-sse/translator/helpers/markdownBoundary.ts (1b39873e, secondary prior
 // art): 1-2 trailing backticks (inline-code opener) or 1-3 trailing asterisks
 // in an opener context are held; a plain "```" closing fence is emitted so it
-// is not glued to the following text.
+// is not glued to the following text. Underscore emphasis is outside this scope.
 //
 // Every held suffix is bounded by maxMarkdownHold (OmniRoute MAX_HOLD_CHARS):
 // a fence-info run longer than the cap is emitted whole rather than held, so a
