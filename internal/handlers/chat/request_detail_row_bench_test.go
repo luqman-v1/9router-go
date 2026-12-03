@@ -33,9 +33,9 @@ func benchRowFixture() requestDetailRow {
 		Cost:     0.0001,
 		Response: requestDetailResponse{Content: "Hello world"},
 	}
-	row.Request.Messages = []map[string]string{
-		{"role": "user", "content": "Hello"},
-		{"role": "assistant", "content": "Hi there"},
+	row.Request.Messages = []loggedMessage{
+		{Role: "user", Content: "Hello"},
+		{Role: "assistant", Content: "Hi there"},
 	}
 	return row
 }

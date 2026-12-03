@@ -26,7 +26,7 @@ func detailRowFixture() requestDetailRow {
 		Tokens:       map[string]int{"prompt_tokens": 7, "completion_tokens": 3},
 		Response:     requestDetailResponse{Content: "Hello world"},
 	}
-	row.Request.Messages = []map[string]string{{"role": "user", "content": "hi"}}
+	row.Request.Messages = []loggedMessage{{Role: "user", Content: "hi"}}
 	return row
 }
 
@@ -135,7 +135,7 @@ func TestRequestDetailRowStillMasksAPastedCredential(t *testing.T) {
 	pasted := "sk-" + "live-" + "abcdefghijklmnopqrstuvwxyz012345"
 	row := detailRowFixture()
 	row.Response.Content = "use my key " + pasted
-	row.Request.Messages = []map[string]string{{"role": "user", "content": "Authorization: " + pasted}}
+	row.Request.Messages = []loggedMessage{{Role: "user", Content: "Authorization: " + pasted}}
 	raw, err := json.Marshal(row)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)

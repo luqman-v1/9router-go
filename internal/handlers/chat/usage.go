@@ -611,7 +611,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 }
 
 // extractRequestMessages extracts truncated messages from the request body for logging.
-func extractRequestMessages(body []byte) []map[string]string {
+func extractRequestMessages(body []byte) []loggedMessage {
 	var req translator.OpenAIRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil
@@ -619,21 +619,21 @@ func extractRequestMessages(body []byte) []map[string]string {
 	return extractMessagesForLogging(req.Messages)
 }
 
-func extractMessagesForLogging(messages []translator.OpenAIMessage) []map[string]string {
+func extractMessagesForLogging(messages []translator.OpenAIMessage) []loggedMessage {
 	if len(messages) == 0 {
 		return nil
 	}
-	msgs := make([]map[string]string, 0, len(messages))
+	msgs := make([]loggedMessage, 0, len(messages))
 	for _, m := range messages {
 		content := extractContent(m.Content)
 		content = truncateDetailText(content, constants.MaxMessageContentLen, "...")
-		entry := map[string]string{"role": m.Role, "content": content}
+		entry := loggedMessage{Role: m.Role, Content: content}
 		if len(m.ToolCalls) > 0 {
 			names := make([]string, 0, len(m.ToolCalls))
 			for _, tc := range m.ToolCalls {
 				names = append(names, toolCallSignature(tc.Function.Name, tc.Function.Arguments))
 			}
-			entry["tool_calls"] = strings.Join(names, ",")
+			entry.ToolCalls = strings.Join(names, ",")
 		}
 		msgs = append(msgs, entry)
 	}
