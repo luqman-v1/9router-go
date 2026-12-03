@@ -1,5 +1,502 @@
 # Changelog
 
+## [v1.9.18-exp.8] - 2026-12-04
+
+### Performance
+
+- **The per-request usage log line builds its key-values only when an Info line will actually be emitted** (Closes #1819): at `LOG_LEVEL=error` — the level most deployments run at — the router allocated a slice of ten boxed pairs, two metrics calls, a `fmt.Sprintf` of the compression summary and `ConnIdentityKV()` per request, only for `log.Info`'s `shouldLog` to discard them: 4MB of the request path in the measured rig (2.7%). `log.InfoEnabled()` gates it, and `logUsage`'s own allocation line halves (4MB → 2MB) with RPS 1092.2 → 1128.4 and RSS 76.4 → 74.4MB on the paired runs (the rig's ±10% spread is why the allocation line and the test carry the claim).
+- At `LOG_LEVEL=info` nothing changes: the gate passes and the same line emits with the same keys, order and values. `TestInfoEnabledFollowsTheLevel` pins the gate at both levels.
+- `metrics.TokPerSec()` is a method and `metrics.MaxGapMs` is a field; the original call shapes are preserved exactly, because a refactor that drops the parentheses still compiles and logs a function value instead of the number.
+
+### Performance
+
+- **The row's `latency` and `tokens` objects are structs, not maps built per request** (Closes #1813): the map pair measured 768 B/op and 11 allocs against 400 B/op and 3 allocs for the structs (−48% bytes, −73% allocs, −57% time), on every logged request. This was the last map pair left in the row.
+- **json/v2 landmine, pinned by test:** `omitempty` does not drop a zero int — the member is kept, unlike encoding/json v1 — so the row's six optional token keys carry `omitzero`. `TestRequestDetailTokensKeepsTheStoredShape` asserts the five base keys are always present at zero, all eleven keys in the full shape, and that the two differ, so swapping the tag back fails the test rather than filling every stored row with zero-valued optional keys.
+- `TestRequestDetailLatencyKeepsTheStoredShape` pins the latency object. The failure path's tokens map is untouched (failures are not hot).
+- No behaviour change: the existing row key-set, secret-gate, compaction, truncation and masking suites pass unchanged, and the whole `internal/handlers/chat` package is green.
+- Member order inside the two objects moves from json/v2's sorted map order to struct declaration order; no consumer reads it, and the members and their presence are identical.
+
+### Performance
+
+- **The request-detail row's logged messages are a struct slice, not a map per message** (Closes #1811): `extractMessagesForLogging` used to box every message into its own `map[string]string`, which for a twenty-message request is 7200 B and 61 allocations on every request and scales with conversation length. Measured here, same fixture either way: **7200 B/op + 61 allocs → 1344 B/op + 21 allocs** (−81% bytes, −66% allocs, −55% time).
+- The stored shape is pinned, not assumed: `TestLoggedMessagesKeepTheStoredShape` compares the exact marshaled bytes for a plain message, an assistant turn with a tool call, and a tool turn without one (the omitempty half), so `request.messages` keeps its members and its omitempty behaviour.
+- `TestLoggedMessagesStayTypedThroughTheFastPath` and the existing redaction suite pin that clean rows stay on the byte-level fast path — the typed slice must reach it as its own type rather than being re-encoded. That assertion caught a real consequence of this change in `TestRedactStoredSecretsKeepsCleanTypedPayload`.
+- Everything else the function did is unchanged: content extraction, truncation at `constants.MaxMessageContentLen` with the same suffix, the `tool_calls` signature join, the `MaxLoggedMessages` tail trim, plus the existing ASCII/CJK/emoji/rune-straddling truncation tests, which guard the regression that once broke the whole row marshal.
+- Behaviour note, stated rather than hidden: member order inside a message object moves from json/v2's sorted map order to struct declaration order (role before content). No consumer reads that order; the row's JSON is otherwise byte-identical.
+- The one-message-per-request rig does not measure this (it is below its ±10% noise floor), so the two new benchmarks carry the claim in-tree.
+
+### Performance
+
+- **The per-request daily usage update reads and decodes the aggregate row once per TTL window instead of once per request** (Closes #1809): `upsertDailyUsage` used to read the day's raw JSON from SQLite, unmarshal it to a map, apply ~30 increments, marshal it back and write it — one read and one decode per request for a row this process's own writes are what change. Paired rig runs: profile total 164.44MB → 158.93MB (−3.4%), `queryDC` 20.50 → 19.50MB, `unmarshalObjectAny` 12.50 → 10.50MB, and one fewer serialized SQL round-trip per request.
+- The memo (`dailyUsageMemo`) is guarded by the `dailyUsageMu` that already serializes the update, expires after 1s, is never seated by an unreadable row, and is dropped by a failed write so the next request re-reads instead of merging onto a row the database never accepted. `TestDailyUsageMemoAnswersFromItsCache`, `TestDailyUsageMemoReReadsAfterTheTTL` and `TestDailyUsageMemoDropForcesARead` pin each limb.
+- **Bug the memo exposed and this PR fixes:** the parsed map now survives across requests, so the value a previous increment wrote is what the next read sees. `getJSONInt`/`getJSONFloat` accepted only `float64` (what a fresh parse produces) and froze every daily counter at its first value while `cost` kept accumulating. Both readers now take `float64`, `int` and `int64` — the row JSON is unchanged, the old code already wrote ints. Regression test: `TestGetJSONIntReadsWhatTheMemoWroteBack`.
+- Behaviour pinned by `TestDailyUsageUpdateStillAccumulatesIntoTheRow`: three successes plus three error rows inside one memo window land in the stored row as requests 6, totalRequests 6, promptTokens 300, completionTokens 60, errors 3, and the nested `byProvider` entry intact.
+- Durability unchanged: every update still writes the row; only the read is cached, for 1s, and a failed write invalidates it. Two processes writing the same database can lose each other's increments for up to the TTL, stated at the memo; the retention rollup never writes a day that already has a row.
+- Local suite: `internal/handlers/chat` green in full (165s) with the existing usage-write and latency-probe suites; `go vet` and `gofmt -s` clean.
+
+### Performance
+
+- **The model pricing matcher walks the pattern in place instead of splitting and lowering it** (Closes #1807): `matchPricingPattern` runs twice per request and paid `strings.Split` plus a `strings.ToLower` per segment — 3–4 allocations per call, ~4MB of the request path in the measured rig (`strings.genSplit` 2.37%, out of the top 300 after this change).
+- Because a rewritten matcher is only safe if provably identical: `TestMatchPricingPatternAgreesWithTheSplitVersion` runs the previous implementation and the new one over 22 patterns × 17 model ids (multi-star, empty segments, leading/trailing stars, bare `*`, mixed case) and fails on any disagreement; `TestMatchPricingPatternDoesNotAllocate` pins 0 allocations for wildcard pairs.
+- No behaviour change: the existing parity table and the whole `internal/pricing` suite pass unchanged; `go vet` and `gofmt -s` clean.
+
+### fix(tunnel): register the origin-repair route on the production router
+
+- `POST /api/tunnel/repair-origin` was registered only in `dashboard.RegisterRoutes`, which `SetupServerRouter` does not mount, so the route answered `404 page not found` on every gateway while the handler's unit tests stayed green.
+- The registration now lives in the tunnel group beside the other `/api/tunnel/*` routes; `TestSetupServerRouter_TunnelRepairOriginIsLive` pins it on the router the server actually mounts.
+
+### Performance
+
+**The connection selector decodes the same JSON blob once, not five times per request** (Closes #1804): five package-level helpers (cooldown, reauth, ignore-rate-limit, OAuth lock, account lock) each paid their own `json.Unmarshal` of a connection's `data` blob on every request — 16.5MB of the request path (8.17%, 3rd largest site) in the measured rig, growing with the number of connections. `parseConnData` now memoizes the decode in a bounded RWMutex cache keyed on the blob's bytes, the same pattern the settings row already used.
+- Paired rig runs, same seed: `parseConnData` 16.50MB → out of the top 200, `reflect.mapassign_faststr0` 20.01MB → ~6MB, request-path profile total ~199MB → ~169MB. The rig's ±10% run-to-run spread is why the allocation profile and the tests carry the claim (RPS on that pair was 996 → 1101, not claimed as a result).
+- Keyed on content, so a row rewrite re-parses on the next read and never serves a stale field: `TestParseConnDataIsKeyedOnContent`.
+- Read-only by contract: every caller reads (the writers use SQL's `json_set`), and the five hot readers are pinned against one blob by `TestConnectionFieldReadersSeeTheBlobValues`.
+- RED proof on base: `TestParseConnDataDecodesTheBlobOnce` fails (>2 allocations per call against a repeated blob); GREEN here at ≤2.
+- Local suite: 77 packages ok, 3 failures — this host's catalogued environmental set (port-20130 daemon, host resolver), each reproduced on a pristine base worktree.
+
+### Performance
+
+- **The stored request-detail row is a typed struct marshalled once, not a map built, cloned and marshalled twice** (Closes #1801): the success path in `logUsage` built the row as a 20-key `map[string]any`, cloned the whole map to take the `apiKey` member out for the secret gate, and ran two reflection marshals of that map — one for the gate, one for storage. The row is now a struct with the same key set, marshalled once, with the gate run on the marshalled bytes.
+- Measured in isolation (this host, `go test -bench -benchmem -count=5`, the same fixture either way): **7302 B/op and 124 allocs/op → 4230 B/op and 24 allocs/op** (−42% bytes, −80% allocations), ~40–43µs → ~23–26µs per row. Against the whole request path that is ~3KB of the ~130KB a logged request allocates, which is below the rig's run-to-run noise (±10% of the profile) — the benchmark is the honest proof, and the rig's total moved inside its noise band.
+- The gate's `pikey` literal matches the row's own `apiKey` **field name**, so the value alone cannot be spliced out: `stripJSONMember` removes the whole member from the copy the gate reads, exactly as the map path used to omit the key. It declines on any shape it cannot handle safely (a value needing JSON escapes, a non-string value), which costs the walk and never a leak — `TestStripJSONMemberCoversItsEdgeCases` pins both the splice and the declines.
+- Stored-row shape is unchanged: `TestRequestDetailRowKeepsTheStoredKeySet` pins all 20 keys plus the conditional `anomalies`/`attempts` keys, and the existing end-to-end row tests (`TestStoredDetailCompactsOversizedImage`, `TestStoredDetailKeepsOrdinaryTruncation`, `TestStoredDetailMasksCredentialBesideImage`) pass unchanged — including the oversized-image reference in `response.content`, which the field now accepts as either the string or the reference object.
+- Controls: `TestRequestDetailRowStillMasksAPastedCredential` proves a real pasted key is still masked (the gate is not weakened), and `TestRequestDetailRowSkipsTheWalkWhenOnlyItsMaskedKeyCarriesALiteral` proves a clean row comes back byte-identical to its marshal. The failure path still builds its row as a map and still runs `redactStoredSecrets` — failures are not hot and that path is untouched.
+- No wire, API or schema change: the stored row keeps its key set and values; only the field order in the JSON normalises, which the dashboard does not depend on.
+
+### Performance
+
+- **The request path reads the settings row without cloning it per helper** (Closes #1799): `SettingsForRequest` handed every caller a full deep copy of the settings row, and the nine request-path helpers each read one field from it — nine clones per request, ~1.3–1.8KB each, 10.51–16.51MB of the request path in the measured rig (5.2–7.1% of everything the request allocated). No request-path caller writes into the row.
+- `SettingsSharedForRequest` returns the memoized row without copying it, under an explicit read-only contract, and the chat handler's `settingsForRequest` wrapper takes it. This is the same split the raw-map readers got: the exported `SettingsForRequest` still clones per caller for anyone that mutates, and the no-holder fallback still returns a clone. Nothing can be stale — the value is per-request — and nothing can be mutated for another reader, because a mutated field would have to be written into the memo by a caller that holds it, which the contract forbids and the tests pin.
+- Measured on the repo's own mock-upstream rig (1500 streamed requests at concurrency 25, three runs per side): `db.cloneSettings` 10.51–16.51MB (5.2–7.1%) → **gone**, median total allocated 230.45MB → 192.42MB.
+- `TestSettingsForRequestHandsOutTheSharedValue` pins the call site by pointer identity (a clone is a different pointer) and fails with the wrapper back on the cloning path; `TestSettingsSharedForRequestHandsOutOneValue` pins that the exported path still hands out a private copy per caller and that a write into one clone does not leak into the shared value; `TestSettingsSharedForRequestIsFreshPerRequest` pins that a dashboard write between two requests is visible to the next one and never changes the value an in-flight request already holds.
+- No wire, API or schema change: every helper reads the same values from the same row, and the settings writers read-merge-write through their own copy.
+
+### fix(keys): a new key starts from a plain default, not a buyer preset
+
+`Create Key` opened with the first buyer preset already selected, and the dialog
+applied that preset after minting the row. Every ordinary key was therefore
+issued the preset's resale policy — the allowlist `*/deepseek-chat`,
+`*/gpt-5.5-mini`, `*/claude-sonnet*`, a spend cap and a 30-day expiry — without
+the operator choosing anything.
+
+That made a key for the operator's own active model unusable: `GET /v1/models`
+is filtered by the calling key's allowlist (`filterModelsByAccess`) and dispatch
+enforces the same list, so the key listed no models and every request for the
+served model was refused with `This API key is not allowed to use model "…"`.
+Neither symptom had anything to do with model health.
+
+The dialog now offers an explicit **Plain key — no preset** choice and opens on
+it. A plain key keeps the defaults `POST /api/keys` has always had: no
+allowlist, no spend cap, no expiry, and the create flow skips the policy write
+entirely. Presets still apply exactly when the operator selects one, and an
+unknown preset id still degrades to the restricted default instead of silently
+minting an unrestricted resale key.
+
+Verified: `bun test src/components/keys/buyerKeyPresets.test.ts` (14 pass),
+`bun test src scripts` (1147 pass), `bun run ratchet:svelte` (0 errors),
+`bunx oxlint --deny-warnings` clean, and `bun test e2e/plainKeyDefault.test.ts`
+passes with the fix and fails on the base by receiving the preset's three
+patterns and a non-empty `expiresAt`.
+
+### Performance
+
+- **The request-path settings readers stop unmarshaling and copying the settings row per request** (Closes #1796): `RateLimitDefaultsForRequest` (rate-limit defaults), `GuardrailsEnabledForRequest` (the guardrails kill-switch) and `GetProviderOverrideForRequest` (a provider's header overrides) each read one key from the row, and all three went through `SettingsRawForRequest`, which unmarshals the whole row into `map[string]any` once per request and shallow-copies the entire map per caller. On the repo's own mock-upstream rig (1500 streamed requests at concurrency 25) that was the #4 site in the request path: 38.06MB of 264.24MB allocated (14.40%), of which 12.01MB was one `json.Unmarshal` of the row per request and 16.03MB was the per-caller copies. One reader call cost 13,129 bytes against a 2,080-byte row read.
+- The raw-map parse is now cached on the row's raw string, exactly like the typed parse already was, and the three readers take the memoized map without the per-caller copy. The exported `SettingsRawForRequest` keeps its copy: the settings writers merge changes back into a copy they own. The row read itself stays once per request by design — a dashboard write between two requests is never served stale — and the cache is keyed on the row's raw string, so a write invalidates it immediately.
+- Measured after, same rig: `db.SettingsRawForRequest` 38.06MB → 0 (the site disappears from the profile), total allocated 264.24MB → 196.02MB (−25.8%), one reader call 13,129 → ~2,100 bytes (the row read and nothing else).
+- `TestSettingsRawSharedIsContentCached` pins it by measuring a reader call against this machine's own row-read and unmarshal costs, so the assertion is "the reader costs the row read, not the parse" rather than a magic byte count. It fails on `main` at 13,129 bytes per call. `TestSettingsRawCacheInvalidatesOnNewContent` proves a write between two requests is never served stale, and `TestRequestPathReadersShareTheRawParse` proves the exported writer path still gets a map it may mutate without touching the memo.
+- No wire, API or schema change: the readers return the same values from the same row, and the settings writers still read-merge-write through their own copy.
+
+### Performance
+
+- **The recent-requests ring no longer reallocates on every push** (Closes #1792): `PushRecent` prepended with `append([]RecentRequest{req}, t.recentRing[:ringCap-1]...)`, which at the ring's capacity of 50 allocated a fresh 50-element slice and copied every entry into it — on the path every completed request takes. Measured on `main` with the repo's mock-upstream rig (2000 streamed requests at concurrency 25): 8,484 bytes and 4 allocations per push, and 11.59MB of the 223.58MB the request path allocated (5.18%, the 4th-largest site). The 49-entry copy also ran under the tracker's write lock.
+- The ring now shifts its existing entries one slot down inside the same backing array and overwrites the head, growing by append only while it is still filling. Newest-first order, the 50-entry bound, the DB seed path and the broadcast are untouched.
+- Measured after the change, same rig: `PushRecent` 11.59MB → 0 (gone from the profile), total allocated 223.58MB → 208.09MB (−6.9%), GCs 49 → 46 per 2000 streamed requests, RSS 73.9MB → 70.0MB, RPS 1185.0 → 1220.3.
+- `TestPushRecentPrependsInPlaceWithoutAllocating` pins the steady state by bytes per push (one ring array is ~7.2KB; a push must stay under 2KB, which the broadcast timer satisfies). It fails on `main` at 8,484 bytes/call. Two order tests cover the below-capacity and first-push paths, so the in-place shift cannot silently reorder the ring.
+- No wire, API or schema change: `GetRecent`, `buildPayloadLocked` and the SSE payload see the same newest-first slice they did before.
+
+### Fixed
+
+- The quota tracker now fetches usage on filter and pagination changes, so newly visible Kiro accounts show their credit limits without waiting for an auto-refresh. This follows the dashboard flow in upstream `decolua/9router` commit `5f925cf`. Verified with a Chromium regression test and a live AWS Builder ID quota read.
+
+### fix(translator): Kiro rejects the whole request when a tool_use has no result in the next turn
+
+**The current message was peeled from anywhere in history.** `kiroConvertMessages` scanned
+`history` backwards for the last `userInputMessage` and lifted it out as
+`currentMessage`. A transcript that ends on an assistant turn — the normal shape after a
+tool call whose result the client has already consumed and then asked a follow-up on, and
+every `/v1/messages` request Claude Code sends — therefore lost the mid-conversation
+tool-result turn: it moved into `currentMessage` while the assistant turn that carried the
+`toolUses` stayed in `history` as the final entry. Kiro answered
+`400 TOOL_USE_RESULT_MISMATCH: messages.2: 'tool_use' ids were found without
+'tool_result' blocks immediately after`.
+
+Only a *trailing* user turn is peeled now. A conversation that ends on an assistant turn
+gets a fresh placeholder user turn instead.
+
+**The upstream contract is enforced locally.** `repairKiroToolPairing` now runs over the
+finished turn list and does what Kiro requires before the request leaves the process: a
+`toolUse` with no result in the immediately following turn gets a synthetic
+`status: "error"` result, an assistant turn followed directly by another assistant turn
+gets the user turn it is missing, and a `toolResult` answering nothing is dropped.
+Previously a transcript with an unanswered call (a tool that never returned, or a
+client-side cancel) spent an upstream 400 and failed the request; now it is answered as a
+failed tool and the turn runs.
+
+The `/v1/responses` CreateResponse fallback builds its `function_call` /
+`function_call_output` items from this same `conversationState`, so both lanes get the
+repair from one place.
+
+Verified: `go test ./internal/translator/ ./internal/proxy/executor/ -count=1` green,
+`go vet ./...` clean, `go test -tags=integration -count=1 ./internal/integration/...`
+green, and a 300-transcript generated matrix (contiguous results, missing results, orphan
+results, back-to-back assistant turns) satisfies the pairing invariant for every
+`toolUses` → next-turn `toolResults` edge.
+
+### fix(translator): stop closing a tool_use block twice on the Claude stream
+
+**The terminal re-emitted blocks the finish chunk had already closed.** The
+finish chunk emits each `tool_use` with its `input_json_delta` and
+`content_block_stop`. `EnsureStreamClosed` then closes a stream whose usage
+trailer never arrived — and it emitted the same blocks a second time. That puts
+a `content_block_delta` after a `content_block_stop`, which the Anthropic stream
+contract forbids; Claude Code answers "The response stream was malformed. The
+response above may be incomplete."
+
+Kiro never sends a usage trailer, so every Kiro tool turn closed through that
+path and every one of them was malformed.
+
+`StreamState.ToolsFlushed` records that the finish chunk already emitted the
+blocks; `EnsureStreamClosed` skips them when it did. A stream that dies before
+any `finish_reason` still emits them, exactly once.
+
+Verified: `go test ./internal/translator/ ./internal/proxy/executor/ -count=1`
+green, `go vet ./...` clean, `go test -tags=integration -count=1
+./internal/integration/...` green, and a Kiro EventStream replay with
+reasoning + text + tool_use now closes every content block exactly once before
+`message_stop`.
+
+### fix(executor): keep the OpenAI [DONE] sentinel out of a Claude client's stream
+
+**A Messages-compatible upstream leaked `data: [DONE]` to Claude Code.**
+`commandcode-goat` answers `/v1/messages` with Anthropic events and then appends
+the OpenAI `data: [DONE]` sentinel after `message_stop`. The `ClaudeClient`
+passthrough in `handleClaudeMessagesStream` forwarded every frame verbatim, so
+Claude Code received a non-JSON, non-Anthropic event and reported "The response
+stream was malformed. The response above may be incomplete." The gateway log
+showed `status=200` for every one of them.
+
+The passthrough now drops the sentinel. It also tracks `message_stop`: a stream
+that ends without one (upstream truncated or aborted mid-turn) now gets an
+Anthropic `event: error` frame instead of a silently cut-off body, the same
+in-band report the translated paths already send.
+
+Verified: `go test ./internal/proxy/executor/ ./internal/handlers/chat/ -count=1`
+green, `go vet ./...` clean, `go test -tags=integration` green. A scan of the
+stored `/v1/messages` responses since the previous deploy found 7 of 8
+commandcode-goat streams ending in `data: [DONE]` and 1 ending without
+`message_stop`.
+
+### fix(agy-acp): honour the requested model and fail loudly on a banned account
+
+Two agy-acp defects surfaced while validating the provider against the real
+`agy` 1.5.23 CLI (live capture 2026-12-03):
+
+- **The requested model was ignored.** agy opens a session on the account
+  default and ignores the `model` field of `session/new`; every turn therefore
+  ran on `gemini-4-hydrogen-high` whatever the caller asked for. The
+  connector now sends the standard ACP `session/set_model` right after
+  `session/new` (and after the pool's background refill), so
+  `agcpy/gemini-4-hydrogen-medium` really runs on the Medium level. A model
+  the account does not offer is refused with a clear error instead of
+  silently serving the default; an agy without `session/set_model` keeps
+  working.
+- **A banned account was billed as model output.** Google reports a
+  permanent account ban as a `⚠` line followed by `end_turn`. That banner was
+  not in the diagnostic marker set, so the turn was billed as a successful
+  answer and the failover loop kept re-dialling the banned account. The ban
+  banner and the missing-license banner are now recognised as faults and
+  mapped to the policy error, which parks the account on the escalating
+  lockout ladder and lets the router move on to the next one.
+
+Verified live against the running gateway: a request for the banned account
+is now parked for 24 h (`accountBanFailureCount=1`) and the next account
+answers instead, and a mixed `high → medium → low → medium` sequence each
+reach the requested level in the agy log.
+
+### Performance
+
+- **A stored request detail no longer runs the secrets walk because of the gateway's own masked key** (Closes #1787): `redactStoredSecrets` gates the walk on `guardrails.HasSecretShape`, which scans the payload's wire bytes for the literals every secret detector requires — and `maskAPIKey` keeps a stored key's first 8 runes, so the row's own `sk-…` masked apiKey carries the `sk-` literal. With detail logging on (the default) the gate therefore fired on every request that had any connection key, and the decode-plus-detector walk ran over a payload holding no credential: ~6.6KB per logged request, 11.17MB of 458.12MB allocated (2.44%) over a 1700-request profile at concurrency 25, while the walk found nothing.
+- The gate now runs on the payload with its already-masked `apiKey` field removed. The masked key cannot hold an unmasked secret, so nothing can hide there; the walk still receives the full payload bytes and still masks a credential a client pasted. Same rig after the change: `chat.redactStoredSecrets` 25.18MB → 12.01MB (the marshal and the oversized-image compaction stay), `guardrails.Engine.ScanJSON` 11.17MB → 0, total allocated 458.12MB → 438.73MB.
+- **No wire, schema or dashboard behaviour change**: the stored row bytes are identical — the masked key, the request/response content, the compaction reference and the anomaly list are all produced by the same code. A payload with a real credential still takes the walk, masked exactly as before.
+- `TestRedactStoredSecretsSkipsWalkWhenOnlyTheMaskedKeyCarriesALiteral` pins the fast path by allocation cost (it fails on `main` at 6,264 bytes per call against 995 for one marshal), and `TestRedactStoredSecretsStillMasksAPastedCredential` is the control that keeps a real pasted key masked.
+
+### Performance
+
+- **The per-stream SSE scanner buffer is recycled, not allocated** (Closes #1785): `scanEvents` built a new `bufio.Scanner` plus a fresh `make([]byte, 64*1024)` on every scan, and every translated lane pays one scan per relayed stream (the usage re-scan pays another), so that single allocation site was 44.5% of all bytes the request path allocated under stream load — roughly 170 MB/s of heap churn at 1.3k streams/sec and a GC every ~20 streams. A `sync.Pool` now hands the same 64KB buffer to each scan, matching the `slicePool` pattern in `internal/handlerutil/buffer_pool.go`. A stream whose line exceeds 64KB still grows to the 10 MiB bound: `bufio.Scanner.Buffer` swaps in its own larger buffer and leaves the pooled slice alone, so no long-line stream changes behaviour.
+- Measured on the repo's own mock-upstream rig (identical upstream, 2000 streamed requests at concurrency 25, `GODEBUG=gctrace=1`): **99 GCs → 52 GCs**, RSS 74.0 MB → 71.5 MB, RPS 1325.7 → 1361.4, p50 17.7 ms → 16.9 ms, p99 39.36 ms → 39.26 ms. `BenchmarkScanStreamParse` and `BenchmarkScanStreamMultiLineData`: 65,608 B/op → 73 B/op and ~2.5x faster per scan (mostly the 64KB zeroing); `BenchmarkSSECopyPassthrough` is unchanged — that lane runs its own 4KB loop, not the shared scanner.
+- **No wire or behaviour change**: the line bound, event framing, multi-line `data:` join, CRLF handling, comment/keep-alive skipping and the idle-watch deadline semantics are all untouched. `TestScanStreamDoesNotAllocateScannerBufferPerCall` pins steady-state bytes per scan — it fails on `main` at 65,617 bytes/call.
+
+### fix(deepseek-web): send the site's current client version (2.10.0)
+
+- Why: DeepSeek raised the minimum web client version and now answers a stale one with `code 40005: CLIENT_VERSION_TOO_LOW`, so every deepseek-web turn failed on release 1.9.18-exp.6 (#1748).
+- What: `deepSeekWebClientVersion` moves from the 2.5.0 stamp shipped since #538 to 2.10.0, the version the live chat.deepseek.com bundle sends as of the 2026-12-02 capture; both header spellings (`X-Client-Version`, `x-client-version`) read the same const.
+- How verified: `go test -count=1 ./internal/proxy/executor/ -run DeepSeek` green (the browser-parity tests pin the const and the site's header block); `go vet` clean; all six `CROSS_TARGETS` pairs build with `CGO_ENABLED=0`. Live end-to-end not provable on this host — the stored deepseek-web userToken is expired (401), so the wire proof is the pinned header block, not a real turn.
+
+### fix(chat): a vendor-qualified custom-node seat reaches the node lane like a direct request
+
+`filterAvailableComboModels` matched a combo seat against the node's
+`disabledModels` row by exact string comparison on the whole tail after the
+first slash. For a seat spelled `<node-prefix>/<vendor>/<model>` that tail is
+vendor-qualified — the shape a custom provider node serves ad hoc — and the row
+stores ids as the node published them, so the seat was silently dropped and the
+combo answered 503 `all combo models are currently disabled or unavailable` in
+milliseconds, with no upstream call and no per-seat log line. A direct request
+for the same id never consults `disabledModels` and returned 200.
+
+`disabledModels` is a listing-scoped row (upstream reads it only inside the
+`/v1/models` builders), so the combo gate now applies it only to the canonical
+single-slash `<provider>/<model>` shape and a vendor-qualified tail can never
+match it. A combo seat and a direct request for the same id now resolve to the
+same `ModelInfo`, while an operator's dashboard disable still removes
+single-slash seats from combos.
+
+Verified: `go test -count=1 ./internal/handlers/chat/` green, and the new
+`TestComboAvailability_VendorQualifiedNodeSeatServedNotSilentlyDropped` fails on
+pristine `origin/main` with the 503 body above and passes on this branch.
+
+### fix(qoder): preserve folded system prompt as leading role:system message
+
+- Qoder's `agent_chat_generation` endpoint ignores the top-level `"system"` field on `format=openai` models (all catalog entries on both `qoder-cn` and `qoder`) and rejects raw `role: "developer"` messages with HTTP 200 envelope status `400` (`developer is not one of ['system', 'assistant', 'user', 'tool', 'function']`). Hoisting `role: "system"` out of `messages[]` caused system prompts to contribute `0` prompt tokens and never reach the model.
+- `buildQoderChatRequestWithAttachments` now continues folding `system` and `developer` messages into one anti-queue-rewritten `systemText` in top-level `"system"`, and also prepends a single leading `{"role": "system", "content": systemText}` entry to `payload.messages` when non-empty. `resolveQoderContextTier` still estimates against the non-system slice so tokens are not double-counted, and `chat_record_id` hashes `wireMessages` so distinct system prompts do not collide on one record ID.
+- Verified with `go vet ./...`, `go test -count=1 ./internal/proxy/...`, `go test -count=1 ./web/...`, and live requests against `qoder-cn` and `qoder` (`dfmodel`, `qfmodel`, `gfmodel`).
+
+### docs(a2a): design the A2A endpoint surface
+
+Issue #1624 asked for an A2A (Agent2Agent) protocol endpoint and was filed as a
+design sketch. This lands the design as `docs/a2a-endpoint-rfc.md`: the agent card
+(`/.well-known/agent.json`, one skill per model the calling key may use), the four
+v0.3 JSON-RPC methods (`message/send`, `message/stream`, `tasks/get`,
+`tasks/cancel`), the message/artifact mapping onto the existing
+`/v1/chat/completions` and `/v1/messages` lanes through a synthetic request, auth
+through the existing API-key group with no new credential path, and the error
+mapping onto the `errclass` taxonomy and the `handlerutil` error envelope.
+
+Every A2A turn is one existing dispatch — the same in-process pattern the
+dashboard playground and the Gemini v1beta surface already use — so no second
+routing path, no `/v1/*` contract change, no schema change and no dashboard
+change. v1 keeps tasks in a bounded in-memory registry; the document states the
+AGENTS.md §4.H dual-engine obligation explicitly for the case where the owner
+chooses durable tasks.
+
+Not upstream parity: `decolua/9router` has no A2A implementation, so there is
+nothing to port and no TypeScript to transliterate. OmniRoute is a secondary
+reference only. Six scope decisions (public vs keyed agent card, skills
+granularity, durable tasks, non-text parts, roadmap listing, non-blocking mode)
+are escalated to the owner in §13.
+
+### docs(readme): front-door docs link and computed catalog counts
+
+- Why: the README's first screen buried the wiki behind features/upstream sections, and the provider/model headline numbers were hand-typed claims with no regeneration path.
+- What: a consolidated `📚 Docs` link to the wiki site now sits first in the top nav row, a note under the headline documents `go run ./scripts/count-catalog` as the regeneration command, and that command prints provider/model/free counts computed from `internal/providers` (`ProviderRegistry` + `GetProviderModels`) instead of any hand-edited value.
+- How verified: `go run ./scripts/count-catalog` prints `providers: 163`, `models (distinct ids): 1044`, `models (provider/model pairs): 1630`, `free providers: 29` — the headline floors (`150+`, `1000+`) hold; `go build ./...` and `go vet ./scripts/count-catalog` pass; the docs link returns HTTP 200.
+
+### test: make two timing-dependent tests deterministic again
+
+**free-pi dialled the live version feed.** `ResolveFreePiClientVersion`
+refreshes `GET /client-version` before it answers, and two of the three free-pi
+test files in `internal/proxy/executor` never installed
+`providers.SetFreePiClientVersionEndpointForTesting`. The package therefore
+dialled api.freepi.ai, and
+`TestFreePiForward_SendsSessionHeadersAndLeavesBodyAlone` compared the header
+built from that live answer against the compiled
+`providers.FreePiClientVersion`. The feed moved from `0.6.28` to `latest:
+0.6.29`, so an unchanged tree started reporting `x-client-version = "0.6.29",
+want "0.6.28"` and failed `test`, `Coverage` and `Race detector` for every
+branch cut from `main`.
+
+A `TestMain` in the package now points the refresh at a closed local port: the
+refresh fails, the resolver falls back to the compiled constant, and the
+assertion tracks that constant instead of pinning a second copy of the version
+number. `free_pi_version_test.go` still stubs the endpoint where it needs a
+real snapshot and restores the `TestMain` one.
+
+**The Gemini keep-alive test waited out its own deadline.**
+`HeartbeatWriter` skips a tick whose stream was written within the interval, so
+the shipped 15s period emits the first keep-alive on the *second* tick — about
+30s — and `TestGeminiStreamGenerateContent_KeepAliveIsEmptyFrame` waited for it
+with a 30s deadline. Whether the frame beat the deadline came down to runner
+speed: green on the un-raced `test` job, red twice under `-race`.
+
+That is not a race and not a bug in the gateway; it is a test measuring the
+clock. The keep-alive period is now a package-level value the test drives to
+50ms (the shipped 15s default is unchanged), and the deadline drops to 5s — a
+hundred ticks of headroom instead of a coin flip. The test went from 30.2s to
+0.12s.
+
+Verified: `go test ./internal/proxy/executor/ -count=1` green (31.3s),
+`go test ./internal/handlers/chat/ -count=1` green (180.1s), `go vet` clean on
+both packages, and the previously failing free-pi assertion still fails on a
+clean `luqman/main` worktree — so the new files are what fix it.
+
+### Models page: choose what `/v1/models` publishes
+
+- Added a **Models** dashboard page that lists every model the gateway can
+  publish, grouped by publisher, and lets an operator switch each one on or off.
+  A disabled model is hidden from `/v1/models` (so pickers and clients stop
+  offering it) while remaining callable by id, which is the behaviour the
+  existing per-provider toggle already had — this is the aggregate surface for
+  it.
+- Combo names are included. `/v1/models` publishes each LLM combo as a bare
+  model id, so the page shows a **Combos** group and files its toggles in a
+  dedicated `combos` bucket of `disabledModels`; the listing skips a disabled
+  combo exactly as it skips a disabled provider model. Web-search/web-fetch
+  combos stay out because they are only published under `/v1/models/web`.
+- The page is one dense grouped list, not a card per provider: an install can
+  carry dozens of providers and hundreds of models, so each source is a
+  foldable header row (`enable/total`, status dot, `n off`) with compact model
+  rows underneath. Search matches model id/name or provider name, the
+  All/Enabled/Disabled filter carries live counts, and bulk enable/disable acts
+  on every row the current search and filter show. Each provider header also
+  carries its own enable-all/disable-all pair, and a bulk hide of more than one
+  model asks for confirmation before it writes. Provider headers fold.
+- The toolbar is laid out for both widths: phones get a compact search field
+  and three 32px icon actions (enable shown, disable shown, refresh) on one
+  line, while pointer layouts show the labelled versions beside the summary.
+  Nothing overflows at 390px, and the filter chips read the same counts the
+  desktop summary does.
+- Added `GET /api/models/inventory`, built by the chat handler that owns the
+  listing, so the page cannot drift from what `/v1/models` actually serves. It
+  reports each model's disabled state, custom-model rows, a pinned
+  `enabledModels` list (which replaces the catalog for that connection), the
+  cached live catalog, and provider connection status. Ids already in
+  `disabledModels` stay listed even when the static catalog no longer carries
+  them, so a live-catalog model can be switched back on.
+- Writes go through the existing `PUT /api/models/disabled/{provider}` and the
+  same storage alias the provider detail page uses, so both surfaces edit one
+  list. The read path resolves the stored alias, the canonical id, and the
+  published model prefix, so a row written under any spelling is reflected —
+  `freebuff` stores as `fb` while publishing as `freebuff`. Toggles update
+  optimistically and roll back on a failed write.
+- Verified with Go unit tests for the inventory (disabled state, custom rows,
+  pinned `enabledModels`, storage-alias vs published prefix, combos, and a
+  disabled id absent from the catalog), a dashboard test that a combos write
+  records no model-health action, a listing test that a disabled combo leaves
+  `/v1/models`, and a Chromium e2e test that folds a provider, switches a
+  provider model and a combo off, reads both stored `disabledModels` buckets
+  back, confirms the ids left `/v1/models`, reloads to prove the toggle state
+  came from storage, and exercises the per-provider and toolbar bulk actions in
+  both directions.
+
+### Fail over when a pinned account is rate-limited or the upstream errors
+
+- A provider-node prefix resolves to one connection and pins the request to it.
+  That pin used to be a one-shot attempt: a 429 (or a 5xx) on the account the
+  prefix resolved to ended the turn even when the node fronted a three-account
+  rotation. The pin is now the **first** candidate of the normal account loop
+  instead of a bypass of it, so a retryable refusal walks the remaining
+  accounts. Probe requests stay pinned to the account they are testing.
+- A transport failure (connection reset, TLS, DNS, refused dial) and an
+  unclassified 5xx such as 500 now retry the next account of the same provider
+  for that request. Neither parks the credential: a provider-wide outage is not
+  an account fault, and parking every account would turn one bad minute into a
+  full rotation outage. Retryable statuses keep their existing cooldown and
+  locking behaviour, and a committed response writer, a client hangup or the
+  gateway's own deadline still ends the request immediately.
+- That transport/unclassified-5xx rule is not restricted to pinned requests: it
+  runs in the shared account loop for every provider, because the same dial,
+  TLS, DNS or egress failure can make one account unusable while its siblings
+  still work. It is bounded by the request deadline and the connection count,
+  and it only fires while the response writer has no committed bytes; a read
+  timeout after the upstream accepted the request can still bill that turn
+  twice, the same ambiguity the existing retryable-status path carries. Stated
+  here so the broader scope is a deliberate trade-off, not an accident.
+- A pinned connection whose assigned proxy pool cannot serve keeps failing
+  closed. Nothing left the process, so advancing to another account would send
+  the request over an egress the operator did not choose for that request; the
+  new test pins that the healthy sibling is never tried.
+- `TestFreePiForward_SendsSessionHeadersAndLeavesBodyAlone` now stubs
+  `/client-version` instead of dialing the live feed, so the header assertion is
+  offline and deterministic (AGENTS.md §5.C).
+- Verified with new unit tests and a feature integration case: a pinned 429, a
+  pinned 500 and a refused dial on the first account each reach the healthy
+  account behind the pin, while a pinned account whose assigned pool cannot
+  serve returns its refusal without touching the healthy sibling. The
+  integration case drives the real router
+  (`internal/integration/pinned_failover_test.go`) rather than calling the
+  handler directly. All of them fail on the previous `fallback.go` and pass
+  with the fix; the full `go test ./...` and `make test-integration` suites are
+  green.
+
+### chore(openwrt): drop the OpenWrt package, LuCI app and opkg feed
+
+The OpenWrt packaging is out of scope for this repository, so it is gone
+rather than left to rot. Removed whole: the `openwrt/` package recipes and
+`luci-app-9router-go/`, the `tools/ipkbuild` `.ipk` writer with its test
+suite, the `openwrt-vm-test.yml` QEMU job and its `scripts/openwrt-*`
+harness, the `opkg-feed.yml` Pages feed, `docs/OPENWRT.md`, the OpenWrt
+install sections of `README.md` and `wiki/installation.md`, the four LuCI
+screenshots, and the `Makefile`'s `ipk`/`ipk-bins` targets with their `IPK_*`
+variables.
+
+`release.yml` no longer builds or publishes `ipk-assets/*`, and
+`.gitattributes` no longer pins `openwrt/**` to LF.
+
+Nothing in the Go gateway, the dashboard or the `/v1` contract referenced any
+of it. `tools/ipkbuild` imported the standard library only, so `go.mod` and
+`go.sum` are untouched; `CHANGELOG.md` keeps its release history.
+
+Verified: `go build ./...` and `go vet ./...` clean, `make help` exits 0 with
+no `ipk` target, `actionlint` v1.7.12 reports no findings on the edited
+workflows, and `grep -ri openwrt` over the tree returns nothing outside
+`CHANGELOG.md`.
+
+### fix(gemini): one native Google RPC error envelope for post-commit SSE failures
+
+- A `/v1beta` stream that failed after the `200` committed was closed with an OpenAI-shaped `event: error` frame plus `[DONE]`; `google.golang.org/genai` decodes any non-`data:` frame as a Google RPC `APIError`, so that frame arrived as `invalid stream chunk` and the client could not tell a dropped stream from a served turn.
+- The Gemini lane now relays a provider-injected error payload through the copier instead of `ChatChunkToGemini` (which has no error envelope to give), so the copier's own close emits one bare Google RPC error object — integer `code`, `message`, `status` — and normalizes plain text, an OpenAI error object or a one-element array into that shape. The copier's in-band reader keeps only `code` and `message`, so an upstream envelope's `details` array is not carried through; a client that needs the full upstream detail must read the pre-commit JSON path, which still relays the provider body verbatim. The first terminal error ends the turn: a tail left in the same write is dropped, nothing after it is translated or written, and `fail` no longer writes a second terminal frame for a turn the copier already closed.
+- The `/v1beta` keep-alive ticker is created when the `200` commits rather than in the writer's constructor, and every heartbeat use is nil-guarded; a pre-header tick could otherwise put an empty frame on the wire first and make `net/http` answer `200` while the caller still believed it could send a JSON error with a real status.
+- OpenAI, Claude and Responses lanes are untouched and the pre-commit path still answers JSON with the real status; verified with a synthetic red/green test that drives the real client boundary (`HandleGeminiGenerateContent` with a fake upstream that streams content before the error) — it fails on the base with `envelope count = 0` and passes after — plus `go vet`, focused `-race` and both package suites (CLIProxyAPI `249ea68d` prior art, not decolua parity).
+
+### fix(chat): a canceled stream records one failure row, not a billed success
+
+- A client that disconnected after the stream had already delivered tokens was promoted to `completed` as soon as the response buffer was non-empty, so the turn was billed as a served `success` in `usageHistory` and `requestDetails` for a reply the client never received.
+- `tryForwardWithConnection` now leaves a pre-terminal cancel a failure: exactly one `requestDetails` row with status `error` and the 499 the response carries, no `usageHistory` row, and no daily error bucket — the daily error classification is unchanged because `upsertDailyUsageError` returns on `"canceled"`.
+- A cancel that lands after the terminal frame is still a served turn and stays a success; no schema, quota, or billing rule changed.
+- Prior art: CLIProxyAPI `27e298cff4a191bce48706da0adab64d0502e8b0` (*fix(executor): report canceled and truncated streams as failures*), verified as an ancestor of that repository's published `main` (0 ahead / 98 behind), MIT. The contract is ported, not the code.
+- Verified with synthetic upstreams only: `TestClientCancelAfterPartialOutputRecordsOneCanceledRow` fails on base (`requestDetails.status = "success"`, one billed `usageHistory` row) and passes with the fix; `TestClientCancelAfterTerminalFrameStaysSuccess` pins the post-terminal case; `go test ./internal/handlers/chat/`, `go vet`, focused `-race`, and `gofmt` all clean.
+
+### Fixed
+
+- The SSO settings form now has an OIDC client secret field (issue #1749). The backend already required `oidcClientSecret` for `oidcConfigured`, but the dashboard only offered Issuer URL, Client ID and Scopes, so a confidential-client setup could not be completed from the dashboard — the login page reported the OIDC configuration incomplete. The new field is a password input; the saved secret is never returned or pre-filled (GET /api/settings already strips it), a blank field keeps the stored secret, and typing a value replaces it. A blank or whitespace-only secret in a PUT /api/settings payload is now dropped before the write as well, so no client can wipe the stored secret by sending `""` — previously `UpdateSettingsRaw` merged key by key and would have overwritten it with blank. Covered by a table-driven Go test (`TestHandleUpdateSettings_BlankOidcClientSecretPreservesStored`: blank and whitespace-only preserve, non-empty replaces) and a Bun test for the payload helper (`web/src/lib/oidcSettings.test.ts`: secret sent only when non-empty, 5 passing). The Go test could not be executed in the author's environment (no Go toolchain there); run `go test ./internal/handlers/dashboard/` before merging.
+
+### Fixed
+
+- A stored usage row now records where each token counter came from. `logUsage` writes a `usage_evidence` source (`reported` / `estimated` / `unknown`) beside each numeric placeholder in the existing `tokens` JSON column, so the usage page can tell a provider-reported count from a gateway estimate.
+- The evidence tags are presence-aware without changing any number. A counter the gateway filled from the request body or response text is `estimated`; a positive counter the upstream reported is `reported`; a zero the gateway did not fill is `unknown`. An absent cache field (a zero) is `unknown`, not `reported` through that zero; a positive cache count is `reported`.
+- The numeric estimation, `total_tokens`, cost, TPM settlement and daily aggregates are byte-for-byte the legacy behavior: the fill conditions and values are unchanged, so a typed receipt that omits a field still gets the same per-counter fallback the cost and quota paths already used.
+
+### Why
+
+- Upstream OmniRoute `main` pin `332e93b95be914b8258ff96f3514ee60b7788c4e` (`open-sse/utils/usageEvidence.ts`) records the same evidence. Go had the estimate path but no evidence, so a guessed counter was indistinguishable from a measured one.
+- No schema change: the evidence rides in the existing `tokens` JSON column, so SQLite and PostgreSQL are untouched.
+
+### Verification
+
+- `go test ./internal/handlers/chat/ -run 'TestUsableTokenCounter|TestEstimateUsageEvidence|TestUsageEvidenceJSONRoundTrip|TestLogUsagePersistsUsageEvidence'`, `go test -race` on the same set plus the usage-writer tests, `go vet`, `gofmt`.
+- `TestLogUsagePersistsUsageEvidence` drives the real `logUsage` path against a temporary SQLite database and reads the stored `usageHistory.tokens` blob back for empty, partial and positive typed receipts: absent cache is `unknown`, a positive cache count is `reported`, a filled counter is `estimated`, an unfilled zero is `unknown`, and the numeric prompt/completion/total match the legacy estimate. The cache and unfilled-zero assertions are red on the prior commit (absent cache read as `reported` through a zero).
+
+### Scope
+
+- This change records evidence on the row `logUsage` writes. It does not add a trailing-usage cumulative-receipt merge: the gateway's production usage path accumulates a typed `*translator.OpenAIUsage` (via `ParseResponseUsage` / `AccumulateClaudeStreamUsage`) and has no map-based cumulative-receipt merge to repair, so the `repairTrailingInput` / `resolveTrailingUsageSummary` prior art from OmniRoute `passthroughTrailingUsage.ts` has no production caller here and is not ported.
+- A typed `int` zero cannot be distinguished from an omitted field, so the original explicit-zero-preservation and cumulative-receipt requirements remain open and are not claimed closed by this change.
+
+### Responses stream holds back split Markdown fence/bold boundaries
+
+- `/v1/responses` streaming `text_delta` emission now defers a trailing incomplete Markdown opener (1-2 backticks, ```+info string, or 1-3 asterisks in an opener context) to the next chunk, so a fence or bold marker split across chunks is emitted in one piece; `closeMessage` flushes any held run as a final delta so the concatenated output equals the whole answer with no dangling run. Underscore emphasis is outside this scope.
+- Every held suffix is bounded by `maxMarkdownHold`: an inline/asterisk run longer than the cap is emitted whole, and a fence-info run longer than the cap is emitted whole rather than held, so the buffer cannot grow unbounded.
+- Mirrors upstream OmniRoute `markdownBoundary.ts` (`1b39873e`, secondary prior art). Non-stream and JSON-mode paths untouched; existing #747 tool/JSON deltas unaffected.
+- Verified: table-driven red/green in `responses_markdown_test.go` (split markers, closing fence, trailing flush, cap bounds), focused `-race`, and full `internal/translator` package green.
+
 ## [v1.9.18-exp.7] - 2026-12-03
 
 ### fix(ci): one coverage configuration per test run
