@@ -508,19 +508,23 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	var loopWarning string
 	reqMsgs := extractMessagesForLogging(openaiReq.Messages)
 
-	tokensMap := map[string]int{
-		"prompt_tokens":               usage.PromptTokens,
-		"completion_tokens":           usage.CompletionTokens,
-		"cached_tokens":               cachedTokens,
-		"cache_creation_input_tokens": cacheCreationTokens,
-		"reasoning_tokens":            usage.ReasoningTokens(),
+	// The five base keys are always stored, zero included; the rest stay zero
+	// unless the upstream or the compressor reported them, which the omitzero
+	// tags turn into absence — the same shape the map's conditional inserts gave.
+	tokensMap := requestDetailTokens{
+		PromptTokens:          usage.PromptTokens,
+		CompletionTokens:      usage.CompletionTokens,
+		CachedTokens:          cachedTokens,
+		CacheCreationInTokens: cacheCreationTokens,
+		ReasoningTokens:       usage.ReasoningTokens(),
 	}
-	addCacheCreationSplit(tokensMap, usage)
+	tokensMap.CacheCreation5mIn = usage.CacheCreation5mInputTokens
+	tokensMap.CacheCreation1hIn = usage.CacheCreation1hInputTokens
 	if info.SavedTokens > 0 {
-		tokensMap["original_input_tokens"] = info.OriginalInputTokens
-		tokensMap["compressed_input_tokens"] = info.OriginalInputTokens - info.SavedTokens
-		tokensMap["saved_tokens"] = info.SavedTokens
-		tokensMap["saved_percent"] = info.SavedPercent
+		tokensMap.OriginalInputTokens = info.OriginalInputTokens
+		tokensMap.CompressedInputTokens = info.OriginalInputTokens - info.SavedTokens
+		tokensMap.SavedTokens = info.SavedTokens
+		tokensMap.SavedPercent = info.SavedPercent
 	}
 
 	startedAtUsage := info.StartedAt
@@ -545,7 +549,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		Timestamp:      now.Format("2006-01-02T15:04:05.000Z"),
 		StartedAt:      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
 		EndedAt:        now.Format("2006-01-02T15:04:05.000Z"),
-		Latency:        map[string]int64{"ttft": ttftMs, "total": latencyMs},
+		Latency:        requestDetailLatency{Ttft: ttftMs, Total: latencyMs},
 		Tokens:         tokensMap,
 		Cost:           cost,
 		Response:       requestDetailResponse{Content: collapseOversizedDataURLForLog(respContent)},

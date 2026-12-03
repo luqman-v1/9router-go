@@ -22,8 +22,8 @@ func detailRowFixture() requestDetailRow {
 		Timestamp:    "2026-12-03T00:00:00.000Z",
 		StartedAt:    "2026-12-03T00:00:00.000Z",
 		EndedAt:      "2026-12-03T00:00:01.000Z",
-		Latency:      map[string]int64{"ttft": 5, "total": 42},
-		Tokens:       map[string]int{"prompt_tokens": 7, "completion_tokens": 3},
+		Latency:      requestDetailLatency{Ttft: 5, Total: 42},
+		Tokens:       requestDetailTokens{PromptTokens: 7, CompletionTokens: 3},
 		Response:     requestDetailResponse{Content: "Hello world"},
 	}
 	row.Request.Messages = []map[string]string{{"role": "user", "content": "hi"}}
