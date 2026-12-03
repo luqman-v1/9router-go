@@ -120,6 +120,7 @@
   let formDefaultModel = $state('')
   let formPriority = $state(1)
   let formProxyPoolId = $state(NONE_PROXY_POOL_VALUE)
+  let formIgnoreRateLimit = $state(false)
   let formOllamaHostUrl = $state('')
   let azureData = $state({
     azureEndpoint: '',
@@ -146,6 +147,8 @@
   let saving = $state(false)
   /** The throwaway-browser sign-in is running, or its outcome. */
   let browserLogin = $state<'running' | 'done' | 'failed' | null>(null)
+  let commandcodeImport = $state<'running' | 'done' | 'failed' | null>(null)
+  let commandcodeImportNote = $state('')
   let browserLoginNote = $state('')
   /** The session read out of a browser that was already signed in. */
   let chromeImport = $state<'running' | 'done' | 'failed' | null>(null)
@@ -187,6 +190,7 @@
     formDefaultModel = ''
     formPriority = 1
     formProxyPoolId = NONE_PROXY_POOL_VALUE
+    formIgnoreRateLimit = false
     formOllamaHostUrl = ''
     azureData = { azureEndpoint: '', apiVersion: '2024-10-01-preview', deployment: '', organization: '' }
     cloudflareAccountId = ''
@@ -293,6 +297,32 @@
    * taken from a browser that keeps running is a session that expires, and
    * a sign-out that looks unexplained.
    */
+  /**
+   * Command Code CLI credential (upstream decolua/9router@b114fa9f): the
+   * gateway reads ~/.commandcode/auth.json on its own host and returns the
+   * apiKey, which lands in the form above for the operator to save.
+   */
+  async function handleCommandcodeAutoImport() {
+    commandcodeImport = 'running'
+    commandcodeImportNote = ''
+    try {
+      const res = await api.commandcodeAutoImport()
+      const r = res as { found?: boolean; apiKey?: string; error?: string } | null
+      if (!r || r.error || !r.found || !r.apiKey) {
+        commandcodeImport = 'failed'
+        commandcodeImportNote = r?.error || ''
+      } else {
+        formApiKey = r.apiKey
+        validation = null
+        validationNote = ''
+        commandcodeImport = 'done'
+      }
+    } catch (err) {
+      commandcodeImport = 'failed'
+      commandcodeImportNote = err instanceof Error ? err.message : String(err)
+    }
+  }
+
   async function handleBrowserLogin() {
     browserLogin = 'running'
     browserLoginNote = 'A browser window is opening — sign in to Google there. It closes by itself.'
@@ -427,6 +457,7 @@
         apiKey: formApiKey,
         priority: formPriority,
         proxyPoolId: formProxyPoolId === NONE_PROXY_POOL_VALUE ? null : formProxyPoolId,
+        ignoreRateLimit: formIgnoreRateLimit,
         testStatus: isValid ? 'active' : 'unknown',
         providerSpecificData: providerSpecificDataForSave(),
         ...(isCompatible ? { defaultModel: formDefaultModel.trim() } : {}),
@@ -457,6 +488,7 @@
           name: entry.name,
           apiKey: entry.apiKey,
           priority: 1,
+          ignoreRateLimit: formIgnoreRateLimit,
           testStatus: res.supported && res.valid ? 'active' : 'unknown',
           ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
         })
@@ -659,6 +691,29 @@
                     {validating ? 'Checking...' : 'Check'}
                   </Button>
                 </div>
+              </div>
+            {/if}
+
+            {#if providerId === 'commandcode'}
+              <div class="flex flex-col gap-1.5">
+                <div class="flex gap-2">
+                  <Button
+                    variant="secondary"
+                    onclick={handleCommandcodeAutoImport}
+                    disabled={commandcodeImport === 'running' || saving}
+                  >
+                    {commandcodeImport === 'running' ? 'Reading…' : 'Auto-import from this host'}
+                  </Button>
+                </div>
+                <p class="text-xs {commandcodeImport === 'failed' ? 'text-red-500' : 'text-text-muted'}">
+                  {#if commandcodeImport === 'failed'}
+                    {commandcodeImportNote || 'Auto-import failed. Run \'commandcode login\' in a terminal on this host first.'}
+                  {:else if commandcodeImport === 'done'}
+                    Key found in ~/.commandcode/auth.json and filled in above — save the connection.
+                  {:else}
+                    Reads the Command Code CLI credential from ~/.commandcode/auth.json on the machine running the gateway.
+                  {/if}
+                </p>
               </div>
             {/if}
 
@@ -1079,6 +1134,22 @@
                 No active proxy pools available. Create one in Proxy Pools page first.
               </p>
             {/if}
+
+            <div>
+              <label class="flex items-center gap-2 text-xs text-text-main">
+                <input
+                  type="checkbox"
+                  checked={formIgnoreRateLimit}
+                  onchange={() => (formIgnoreRateLimit = !formIgnoreRateLimit)}
+                  class="accent-primary"
+                />
+                <span class="font-medium">Ignore rate limit</span>
+              </label>
+              <p class="mt-1 text-[11px] text-text-subtle">
+                Keep serving this connection while its rate-limit cooldown is active, instead of
+                waiting the window out. Model locks and OAuth re-login parks still apply.
+              </p>
+            </div>
 
             <div class="flex gap-2">
               <Button type="submit" fullWidth disabled={saveDisabled}>

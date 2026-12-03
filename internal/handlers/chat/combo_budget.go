@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+
 	"time"
 
 	"9router/proxy/internal/db"
@@ -163,10 +165,10 @@ type comboBudgetCounter struct {
 // resolveModelEntry as well: it expands the nested combo and returns its first
 // concrete model, which is what the client's own request for that name would
 // have produced.
-func (h *ChatHandler) singleModelFromCombo(info *ModelInfo, augmented []string) *ModelInfo {
+func (h *ChatHandler) singleModelFromCombo(ctx context.Context, info *ModelInfo, augmented []string) *ModelInfo {
 	out := &ModelInfo{ComboModels: nil, Strategy: "", StickyLimit: 0, JudgeModel: ""}
 	if len(augmented) > 0 {
-		if resolved := h.resolveModelEntry(augmented[0]); resolved != nil {
+		if resolved := h.resolveModelEntry(ctx, augmented[0]); resolved != nil {
 			out.Provider = resolved.Provider
 			out.Model = resolved.Model
 			out.ConnectionID = resolved.ConnectionID

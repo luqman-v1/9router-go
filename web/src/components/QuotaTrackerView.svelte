@@ -293,6 +293,19 @@
       'Auto-starts the next 5h Command Code window after reset by sending a tiny request. Consumes a small amount of quota.',
   }
 
+  // Antigravity names every account "Antigravity" in currentTier, so the label
+  // comes from paidTier. Free and Plus share baseline quotas: when the provider
+  // reports no paid tier the response cannot separate them, and the badge says
+  // so instead of picking one.
+  const ANTIGRAVITY_AMBIGUOUS_PLAN_TIP =
+    'Antigravity reports Free or Plus; this response does not distinguish them.'
+
+  // isAmbiguousPlan reads the server's own flag; the badge never re-derives the
+  // uncertainty from the display text.
+  function isAmbiguousPlan(raw: unknown): boolean {
+    return (raw as { planAmbiguous?: unknown } | undefined)?.planAmbiguous === true
+  }
+
   // Auto-ping was oauth-only because claude and codex are. Command Code
   // authenticates with a bearer key, so its row is eligible without oauth.
   function supportsAutoPing(conn: ProviderConnection): boolean {
@@ -1426,22 +1439,41 @@
                   {#if getConnectionSecondaryLabel(conn)}
                     <p class="truncate text-[11px] text-text-muted/80">{formatEmailLabel(getConnectionSecondaryLabel(conn), $emailPrivacy)}</p>
                   {/if}
-                  {#if conn.provider === 'codex' || conn.provider === 'claude'}
+                  {#if conn.provider === 'codex' || conn.provider === 'claude' || conn.provider === 'antigravity' || conn.provider === 'agy-acp'}
                     {@const badge = planBadgeOf(conn.id)}
                     {@const tierLabel = planLabel(badge?.plan)}
                     {@const expiry = formatPlanExpiry(badge?.expiresAt)}
+                    {@const tierAmbiguous = isAmbiguousPlan(quotaData[conn.id]?.raw)}
                     {#if tierLabel || expiry.absolute}
                       <p
                         data-plan-badge
                         class="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-text-muted/80"
                       >
                         {#if tierLabel}
-                          <span
-                            class="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300"
-                            title="Plan tier"
-                          >
-                            {tierLabel}
-                          </span>
+                          {#if tierAmbiguous}
+                            <!-- A button, not a focusable span: the explanation
+                                 must be reachable by keyboard and screen reader
+                                 without a pointer, and the trigger says so. -->
+                            <button
+                              type="button"
+                              class="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300 transition-colors hover:bg-violet-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+                              title={ANTIGRAVITY_AMBIGUOUS_PLAN_TIP}
+                              data-plan-ambiguous
+                              aria-describedby="agy-plan-tip-{conn.id}"
+                            >
+                              {tierLabel}
+                            </button>
+                            <span id="agy-plan-tip-{conn.id}" role="tooltip" class="sr-only">
+                              {ANTIGRAVITY_AMBIGUOUS_PLAN_TIP}
+                            </span>
+                          {:else}
+                            <span
+                              class="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300"
+                              title="Plan tier"
+                            >
+                              {tierLabel}
+                            </span>
+                          {/if}
                         {/if}
                         {#if expiry.absolute}
                           <span title={expiry.expired ? 'This plan has ended' : 'Plan end date'}>

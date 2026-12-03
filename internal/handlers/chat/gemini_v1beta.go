@@ -2,12 +2,16 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/translator"
 )
 
@@ -104,6 +108,31 @@ func (h *ChatHandler) HandleGeminiListModels(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, out)
 }
 
+// geminiSSEKeepAliveFrame is the empty SSE frame the native Gemini lane sends
+// while it waits: google.golang.org/genai's iterateResponseStream skips empty
+// frames but aborts with "invalid stream chunk" on an SSE comment line
+// (CLIProxyAPI 173baf1de prior art — not decolua parity). Every OpenAI/Claude
+// lane keeps ": keep-alive\n\n".
+var geminiSSEKeepAliveFrame = []byte("\n\n")
+
+// geminiKeepAliveIntervalNs overrides the /v1beta keep-alive period; 0 keeps
+// internalproxy.DefaultHeartbeatInterval. Test-only.
+//
+// The tick loop skips a tick whose stream was written within the interval, so a
+// 15s period emits the first keep-alive on the *second* tick, ~30s in — which
+// was exactly the deadline the keep-alive test waited out. Under -race on a
+// loaded runner that write lands after the deadline and the test fails on
+// timing rather than on behaviour. Letting the test drive the period to
+// milliseconds keeps it off the wall clock without changing the shipped 15s
+// heartbeat. Atomic because a stream from the previous test may still be
+// reading it while the next test installs a value.
+var geminiKeepAliveIntervalNs atomic.Int64
+
+// geminiKeepAliveInterval is the period to hand the heartbeat writer.
+func geminiKeepAliveInterval() time.Duration {
+	return time.Duration(geminiKeepAliveIntervalNs.Load())
+}
+
 // HandleGeminiGenerateContent serves the two POST actions.
 func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
@@ -133,7 +162,8 @@ func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http
 	}
 
 	if stream {
-		sw := newGeminiStreamWriter(w, model)
+		sw := newGeminiStreamWriter(r.Context(), w, model)
+		defer sw.closeHeartbeat()
 		inner := r.Clone(r.Context())
 		inner.Body = io.NopCloser(bytes.NewReader(chatBody))
 		inner.ContentLength = int64(len(chatBody))
@@ -199,25 +229,30 @@ func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http
 
 // geminiStreamWriter streams translated Gemini SSE frames directly to the client
 // as chunks arrive from upstream, without buffering the entire body.
+//
+// After the 200 commits, every downstream write and flush goes through hb and
+// never through w: the heartbeat ticker writes the same response from its own
+// goroutine, and two writers on one http.ResponseWriter with no shared lock is
+// a data race on the response's own state. hb is that lock.
 type geminiStreamWriter struct {
-	w       http.ResponseWriter
-	flusher http.Flusher
-	model   string
-	header  http.Header
+	w      http.ResponseWriter
+	model  string
+	header http.Header
 
 	status      int
 	headersSent bool
+	hb          *internalproxy.HeartbeatWriter
+	ctx         context.Context
 	lineBuf     bytes.Buffer
 	errBuf      bytes.Buffer
 }
 
-func newGeminiStreamWriter(w http.ResponseWriter, model string) *geminiStreamWriter {
-	flusher, _ := w.(http.Flusher)
+func newGeminiStreamWriter(ctx context.Context, w http.ResponseWriter, model string) *geminiStreamWriter {
 	return &geminiStreamWriter{
-		w:       w,
-		flusher: flusher,
-		model:   model,
-		header:  make(http.Header),
+		w:      w,
+		model:  model,
+		header: make(http.Header),
+		ctx:    ctx,
 	}
 }
 
@@ -233,11 +268,21 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		s.w.Header().Set("Content-Type", "text/event-stream")
 		s.w.Header().Set("Cache-Control", "no-cache")
 		s.w.Header().Set("Connection", "keep-alive")
-		s.w.WriteHeader(http.StatusOK)
+		// The heartbeat owns the downstream writer from here on, so the 200 is
+		// committed through it — the same critical section every later frame
+		// and the header flush take.
+		s.hb = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, geminiKeepAliveInterval(), geminiSSEKeepAliveFrame)
+		s.hb.WriteHeader(http.StatusOK)
 		s.headersSent = true
-		if s.flusher != nil {
-			s.flusher.Flush()
-		}
+		// The heartbeat starts only once 200 is committed. A pre-header tick
+		// would put bytes on the wire ahead of WriteHeader, and net/http would
+		// answer 200 with an empty body while the caller still believed it could
+		// send a JSON error — the shape the Gemini SDK cannot parse.
+		//
+		// shortcut: a 200 that commits and then fails mid-stream cannot become a
+		// JSON error anyway, and the empty frame costs such a client nothing.
+		// Upgrade only if a Gemini keep-alive ever has to carry a payload.
+		s.hb.Flush()
 	}
 }
 
@@ -267,6 +312,15 @@ func (s *geminiStreamWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// closeHeartbeat stops the keep-alive ticker. Called on every exit from the
+// streaming path, including the error returns that never committed headers.
+func (s *geminiStreamWriter) closeHeartbeat() {
+	if s.hb != nil {
+		_ = s.hb.Close()
+		s.hb = nil
+	}
+}
+
 func (s *geminiStreamWriter) processLine(lineBytes []byte) {
 	line := strings.TrimSpace(string(lineBytes))
 	if !strings.HasPrefix(line, "data:") {
@@ -281,12 +335,16 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) {
 	if !ok {
 		return
 	}
-	_, _ = s.w.Write([]byte("data: "))
-	_, _ = s.w.Write(frame)
-	_, _ = s.w.Write([]byte("\n\n"))
-	if s.flusher != nil {
-		s.flusher.Flush()
-	}
+	// One hb.Write for the whole frame: the heartbeat takes the same lock per
+	// tick, so a keep-alive can never land between "data: ", the payload and the
+	// blank line that terminates the SSE event. The lock is held for one write,
+	// not three plus a flush, so a slow client cannot starve the ticker.
+	out := make([]byte, 0, len(frame)+len("data: \n\n"))
+	out = append(out, "data: "...)
+	out = append(out, frame...)
+	out = append(out, "\n\n"...)
+	_, _ = s.hb.Write(out)
+	s.hb.Flush()
 }
 
 func (s *geminiStreamWriter) finish() {

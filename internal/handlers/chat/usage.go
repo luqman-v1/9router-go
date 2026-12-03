@@ -163,6 +163,16 @@ func (h *ChatHandler) LogFailure(
 			failurePayload["attempts"] = attempts
 		}
 	}
+	// The settings read decides whether a row is written at all, so the mask
+	// runs only then: observability "off" pays no scan for a payload that is
+	// never stored. A failed request is the one an operator re-reads most, and
+	// its row goes to disk like any other — mask the pasted credentials out of
+	// it before the marshal.
+	logDetail := h.shouldLogRequestDetail(ctx, true)
+	if logDetail {
+		failurePayload = redactStoredSecrets(failurePayload)
+	}
+
 	reqData, marshalErr := json.Marshal(failurePayload)
 	if marshalErr != nil {
 		return
@@ -175,8 +185,6 @@ func (h *ChatHandler) LogFailure(
 	failureModel, failureConn := info.Model, info.ConnectionID
 	failureData := string(reqData)
 	failureAPIKey, failureEndpoint := info.APIKey, info.Endpoint
-
-	logDetail := h.shouldLogRequestDetail(ctx, true)
 
 	enqueueUsageWrite(func() {
 		if logDetail {
@@ -491,13 +499,21 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 			detailPayload["attempts"] = attempts
 		}
 	}
+	// The settings read decides the row's fate: the mask runs only when a row
+	// will actually be written, so "off"/"errors_only" on a success pays no
+	// scan for a payload that is never stored. The row goes to disk, so a
+	// credential the client pasted is masked out of it before the marshal.
+	logDetail := h.shouldLogRequestDetail(ctx, false)
+	if logDetail {
+		detailPayload = redactStoredSecrets(detailPayload)
+	}
 	reqData, err := json.Marshal(detailPayload)
 	if err != nil {
 		log.Error("usage", "marshal request detail failed", "error", err)
 		return
 	}
-	// The settings read decides the row's fate now; only the write leaves.
-	if h.shouldLogRequestDetail(ctx, false) {
+	// Only the write leaves.
+	if logDetail {
 		detailRepo := h.Repo
 		detailID, detailProvider := reqID, info.Provider
 		detailModel, detailConn := info.Model, info.ConnectionID
@@ -577,6 +593,12 @@ func toolCallSignature(name, args string) string {
 
 // extractContent handles content that is either a string or array of content blocks.
 func extractContent(content any) string {
+	// Compaction runs here, before the per-message truncation the caller
+	// applies, because that truncation cuts by byte: an inline image reaching it
+	// is cut to a corrupt half-image no viewer can read, and its real size and
+	// identity are already gone by the time the stored row is redacted. The
+	// reference takes the full value's place inside the shared budget below.
+	content = compactOversizedImages(content)
 	switch v := content.(type) {
 	case string:
 		return v
@@ -620,6 +642,9 @@ func extractContent(content any) string {
 				thought, _ := m["thinking"].(string)
 				writePreview(&b, "[thinking "+truncateDetailText(thought, 200, "...")+"]")
 			}
+			if preview := imageBlockPreview(m); preview != "" {
+				writePreview(&b, preview)
+			}
 			if text, ok := m["text"].(string); ok {
 				writePreview(&b, truncateDetailText(text, constants.MaxMessageContentLen, "..."))
 			}
@@ -628,6 +653,30 @@ func extractContent(content any) string {
 	default:
 		return fmt.Sprintf("%v", content)
 	}
+}
+
+// imageBlockPreview renders an inline media block as the compact reference
+// compaction produced, or "" when the block carries no inline image.
+// Without it the block loop appended nothing for image_url/file blocks, so an
+// image was dropped from the stored row before redaction ever ran and the row
+// kept no trace of it at all. A block at or under the limit renders nothing
+// here and keeps its ordinary path.
+func imageBlockPreview(m map[string]any) string {
+	if inner, ok := m["image_url"].(map[string]any); ok {
+		if ref, ok := inner["url"].(map[string]any); ok {
+			if raw, err := json.Marshal(ref); err == nil {
+				return string(raw)
+			}
+		}
+	}
+	if inner, ok := m["file"].(map[string]any); ok {
+		if ref, ok := inner["file_data"].(map[string]any); ok {
+			if raw, err := json.Marshal(ref); err == nil {
+				return string(raw)
+			}
+		}
+	}
+	return ""
 }
 
 // writePreview appends one separator-prefixed fragment, cut to whatever is left
@@ -865,6 +914,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	hasPonytail := false
 	hasADHD := false
 	hasHeadroom := false
+	hasDedup := false
+	hasCompact := false
+	hasCleanup := false
 
 	if ts != nil {
 		hasRTK = ts.RTKEnabled()
@@ -872,6 +924,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 		hasPonytail = ts.PonytailEnabled()
 		hasADHD = ts.ADHDEnabled()
 		hasHeadroom = ts.HeadroomEnabled()
+		hasDedup = ts.DedupEnabled()
+		hasCompact = ts.CompactEnabled()
+		hasCleanup = ts.SafeCleanupEnabled()
 	}
 
 	personaCount := 0
@@ -886,9 +941,18 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	}
 
 	// "stacked" means more than one distinct stage acted on the same request:
-	// RTK, headroom and the style prompts are all separate stages.
+	// RTK, dedup, headroom and the style prompts are all separate stages.
 	stageCount := personaCount
 	if hasRTK {
+		stageCount++
+	}
+	if hasDedup {
+		stageCount++
+	}
+	if hasCompact {
+		stageCount++
+	}
+	if hasCleanup {
 		stageCount++
 	}
 	if hasHeadroom {
@@ -902,6 +966,15 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	}
 	if hasRTK {
 		return "rtk"
+	}
+	if hasDedup {
+		return "dedup"
+	}
+	if hasCompact {
+		return "compact"
+	}
+	if hasCleanup {
+		return "cleanup"
 	}
 	if hasCaveman {
 		return "caveman"

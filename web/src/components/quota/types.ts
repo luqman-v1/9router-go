@@ -733,6 +733,7 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
 
       case 'qoder':
       case 'qoder-cn':
+      case 'qoder-team':
         if (d.quotas) {
           Object.entries(d.quotas).forEach(([quotaType, quota]) => {
             if (quotaType === 'organization' && (!quota || (Number(quota.total) || 0) === 0)) {

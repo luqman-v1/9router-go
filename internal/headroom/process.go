@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/proc"
 )
@@ -73,7 +74,7 @@ func writePid(dataDir string, pid int) error {
 	if err := os.MkdirAll(headroomDir(dataDir), constants.FilePermDir); err != nil {
 		return err
 	}
-	return os.WriteFile(pidFile(dataDir), []byte(strconv.Itoa(pid)), constants.FilePermFile)
+	return atomicfile.WriteFile(pidFile(dataDir), []byte(strconv.Itoa(pid)), constants.FilePermFile)
 }
 
 func clearPid(dataDir string) {

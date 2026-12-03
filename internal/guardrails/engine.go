@@ -145,6 +145,27 @@ func (e *Engine) ScanJSON(payload any) (any, *Decision) {
 			return t
 		case map[string]any:
 			for k, val := range t {
+				// A string value is scanned with its key in front of it: the
+				// labelled detector needs "client_secret" to be in the scanned
+				// text to fire, and a structured body presents the value alone.
+				// The value is masked from its own findings, never sliced out
+				// of the mutated join: a detector that fires inside the key
+				// shortens the join, and slicing at the original key length
+				// then runs past the end of the shortened text.
+				if s, ok := val.(string); ok {
+					prefix := len(k) + len(": ")
+					d := e.Scan(k + ": " + s)
+					worst = StrictestAction(worst, d.Action)
+					findings, spans := splitMapFindings(prefix, d.Findings)
+					all = append(all, findings...)
+					if d.Action == ActionMask {
+						if masked := maskFindings(s, spans); masked != s {
+							mutated = true
+							t[k] = masked
+						}
+					}
+					continue
+				}
 				t[k] = walk(val)
 			}
 			return t
@@ -170,4 +191,51 @@ func boolMutated(b bool) string {
 		return "1"
 	}
 	return ""
+}
+
+// splitMapFindings splits the findings of a map value that was scanned
+// together with its key into the audit entries and the mask spans.
+//
+// The findings carry offsets into the joined "key: value" text, so the key's
+// own matches and the value's matches have to be told apart before anything
+// is rewritten: a match inside the key says nothing about the value's bytes,
+// and a match that starts in the key and runs into the value — the labelled
+// detector firing on "client_secret: <value>" — redacts only the value's half
+// of it, because the label itself stays in the key.
+//
+// Key matches keep their key-relative offsets in the audit entries but never
+// become mask spans: a JSON key is request structure, and renaming it would
+// change the shape of the request the provider receives. Value matches are
+// rebased onto the value. Spans are ordered widest-first at the same start, so
+// the span covering more of the value wins the overlap instead of leaving a
+// tail of it unmasked.
+func splitMapFindings(prefix int, findings []Finding) ([]Finding, []Finding) {
+	if len(findings) == 0 {
+		return nil, nil
+	}
+	var kept []Finding
+	var spans []Finding
+	for _, f := range findings {
+		start := f.Start - prefix
+		end := f.End - prefix
+		switch {
+		case end <= 0:
+			// Wholly inside the key: audited, left alone.
+			kept = append(kept, f)
+		case start < 0:
+			// Starts in the key, runs into the value: the label lives in the
+			// key, so the value's half is masked flat.
+			kept = append(kept, Finding{Detector: f.Detector, Entity: f.Entity, Start: 0, End: end, Severity: f.Severity, Redacted: redactMask})
+			spans = append(spans, Finding{Start: 0, End: end, Redacted: redactMask})
+		default:
+			kept = append(kept, Finding{Detector: f.Detector, Entity: f.Entity, Start: start, End: end, Severity: f.Severity, Redacted: f.Redacted})
+			spans = append(spans, Finding{Start: start, End: end, Redacted: f.Redacted})
+		}
+	}
+	for i := 1; i < len(spans); i++ {
+		for j := i; j > 0 && (spans[j].Start < spans[j-1].Start || spans[j].Start == spans[j-1].Start && spans[j].End > spans[j-1].End); j-- {
+			spans[j], spans[j-1] = spans[j-1], spans[j]
+		}
+	}
+	return kept, spans
 }

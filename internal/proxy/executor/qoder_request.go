@@ -324,7 +324,7 @@ func qoderModelKey(model string) string {
 	key := strings.TrimSpace(model)
 	if prefix, rest, found := strings.Cut(key, "/"); found {
 		switch providers.ResolveAlias(prefix) {
-		case "qoder", "qoder-cn":
+		case "qoder", "qoder-cn", "qoder-team":
 			key = rest
 		}
 	}
@@ -345,6 +345,50 @@ var qoderHarnessCommaRe = regexp.MustCompile(`(?i)(\bYou are (?:an?|the)\s[^\n.,
 
 func qoderHarnessComma(text string) string {
 	return qoderHarnessCommaRe.ReplaceAllString(text, "$1, $2")
+}
+
+// qoderNeutralKimi rewrites Kimi Code's identity opener to a neutral coding
+// agent line. Qoder CN parks a request whose system prompt opens with "You
+// are Kimi Code, ..." in the never-moving 10605 / p2 / RESOURCE_LIMIT queue;
+// the same request with a neutral opening answers at once. The match is the
+// identity at the start of a line only, so later mentions of Kimi Code and the
+// user's own messages go as written. Port of upstream's neutralKimi
+// (magpie-community/plugins packages/qoder 0.2.81, commit 39bc3afe5).
+var qoderNeutralKimiRe = regexp.MustCompile(`(?im)^([ \t]*)You\s+are\s+Kimi(?:\s+Code)?\b`)
+
+func qoderNeutralKimi(text string) string {
+	return qoderNeutralKimiRe.ReplaceAllString(text, "${1}You are a coding agent")
+}
+
+// qoderNameAlone splits a capitalized agent name written before a comma into
+// two sentences. Qoder CN parks "You are ZCode, an interactive agent" in the
+// same never-moving queue; "You are ZCode. You are an interactive agent" is
+// answered at once. Any name whose first token is one of Qoder's own
+// (Qoder, Lingma, QwenWork) is left unchanged, multiword or not ("You are
+// Qoder Code, an agent"), matching upstream's `(?!Qoder\b|Lingma\b|QwenWork\b)`
+// negative lookahead. Lowercase forms ("You are opencode, ...") and
+// non-descriptor clauses ("You are Dev, and...") are also left unchanged. Port
+// of upstream's nameAlone (magpie-community/plugins packages/qoder 0.2.79,
+// commit 577aedc9d); Go RE2 has no lookahead, so the follower is captured and
+// re-emitted.
+var qoderNameAloneRe = regexp.MustCompile(`\bYou are ([A-Z][\w.+-]*(?:[ \t][A-Z][\w.+-]*){0,2}),[ \t]*(an?|the|based|built|powered|running|made|created|developed|trained)\b`)
+
+func qoderNameAlone(text string) string {
+	return qoderNameAloneRe.ReplaceAllStringFunc(text, func(match string) string {
+		sub := qoderNameAloneRe.FindStringSubmatch(match)
+		if len(sub) != 3 {
+			return match
+		}
+		name := sub[1]
+		if i := strings.IndexAny(name, " \t"); i >= 0 {
+			name = name[:i]
+		}
+		switch name {
+		case "Qoder", "Lingma", "QwenWork":
+			return match
+		}
+		return "You are " + name + ". You are " + sub[2]
+	})
 }
 
 // qoderNormalizedMessages hoists role:system out of the array (Qoder rejects
@@ -465,7 +509,7 @@ func buildQoderChatRequestWithAttachments(ctx context.Context, body []byte, mode
 		log.Warn("qoder", "attachment rewrite failed, sending the request as-is", "error", err)
 	}
 	messages, systemText := qoderNormalizedMessages(incoming)
-	systemText = qoderHarnessComma(qoderAsAgentSDK(systemText))
+	systemText = qoderNameAlone(qoderHarnessComma(qoderAsAgentSDK(qoderNeutralKimi(systemText))))
 	tools, _ := request["tools"].([]any)
 
 	maxTokens := qoderResolveMaxTokens(modelConfig, request)

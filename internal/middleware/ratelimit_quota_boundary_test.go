@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,10 +50,10 @@ func TestQuotaAndTPMCoexistOnOneRequest(t *testing.T) {
 func TestGlobalDefaultsNeverInjectQuota(t *testing.T) {
 	// A Defaults closure that (wrongly, defensively) returns a quota-like zero
 	// for the shared fields; limitsFor must not surface TokenQuota from it.
-	defaults := func() Limits {
+	defaults := func(context.Context) Limits {
 		return Limits{RPM: 100, TPM: 5000, Concurrency: 2}
 	}
-	limits := limitsFor(&models.APIKey{}, defaults, nil)
+	limits := limitsFor(context.Background(), &models.APIKey{}, defaults, nil)
 
 	if limits.RPM != 100 || limits.TPM != 5000 || limits.Concurrency != 2 {
 		t.Errorf("global defaults not applied: %+v", limits)
@@ -62,7 +63,7 @@ func TestGlobalDefaultsNeverInjectQuota(t *testing.T) {
 	}
 
 	// And a key that sets its own quota still resolves it.
-	withQuota := limitsFor(&models.APIKey{TokenQuota: new(999)}, defaults, nil)
+	withQuota := limitsFor(context.Background(), &models.APIKey{TokenQuota: new(999)}, defaults, nil)
 	if withQuota.TokenQuota != 999 {
 		t.Errorf("per-key TokenQuota = %d, want 999", withQuota.TokenQuota)
 	}

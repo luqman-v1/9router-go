@@ -179,3 +179,82 @@ func TestProviderOverridesRejectedWriteKeepsPrevious(t *testing.T) {
 		t.Errorf("headers = %v, want only the accepted X-Keep", got.Headers)
 	}
 }
+
+// Saving headers must not disturb the other fields stored on the same entry.
+//
+// The entry holds seatBudgetMs and the combo member attempt cap beside the
+// headers, and the provider modal only ever writes headers. Replacing the
+// whole map on save dropped a per-provider cap silently: the operator set it
+// from Settings, then edited one header, and the cap reverted to the global
+// value with no message anywhere.
+func TestProviderOverridesSaveKeepsCapOverride(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	if err := repo.UpdateSettingsRaw(map[string]any{
+		"comboMemberAttemptCap": 3,
+		"providerOverrides": map[string]any{
+			"deepseek": map[string]any{"comboMemberAttemptCap": 1},
+		},
+	}); err != nil {
+		t.Fatalf("seed override: %v", err)
+	}
+
+	putRec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/api/providers/deepseek/overrides",
+		strings.NewReader(`{"headers":{"X-Tenant":"acme"}}`))
+	overridesRouter(repo).ServeHTTP(putRec, req)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d: %s", putRec.Code, putRec.Body.String())
+	}
+
+	settings, err := repo.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if got := db.ComboMemberAttemptCapFor(settings, "deepseek"); got != 1 {
+		t.Errorf("per-provider cap after a header save = %d, want 1 (the global setting is %d)",
+			got, settings.ComboMemberAttemptCap)
+	}
+	if got := settings.ProviderOverrides["deepseek"].Headers["X-Tenant"]; got != "acme" {
+		t.Errorf("headers = %v, want the pair just written", settings.ProviderOverrides["deepseek"].Headers)
+	}
+}
+
+// Clearing the headers must leave the cap in place for the same reason, and
+// must still remove an entry that carries nothing else.
+func TestProviderOverridesClearKeepsCapOverride(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	if err := repo.UpdateSettingsRaw(map[string]any{
+		"providerOverrides": map[string]any{
+			"deepseek": map[string]any{
+				"headers":               map[string]any{"X-Tenant": "acme"},
+				"comboMemberAttemptCap": 2,
+			},
+		},
+	}); err != nil {
+		t.Fatalf("seed override: %v", err)
+	}
+
+	clearRec := httptest.NewRecorder()
+	clearReq := httptest.NewRequest(http.MethodPut, "/api/providers/deepseek/overrides",
+		strings.NewReader(`{"headers":{}}`))
+	overridesRouter(repo).ServeHTTP(clearRec, clearReq)
+	if clearRec.Code != http.StatusOK {
+		t.Fatalf("clear PUT status = %d: %s", clearRec.Code, clearRec.Body.String())
+	}
+
+	settings, err := repo.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	entry := settings.ProviderOverrides["deepseek"]
+	if len(entry.Headers) != 0 {
+		t.Errorf("headers after clear = %v, want none", entry.Headers)
+	}
+	if entry.ComboMemberAttemptCap == nil || *entry.ComboMemberAttemptCap != 2 {
+		t.Errorf("cap after clear = %v, want 2", entry.ComboMemberAttemptCap)
+	}
+}

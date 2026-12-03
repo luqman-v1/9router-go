@@ -80,3 +80,55 @@ func TestQoderNullExpiryConnectionStillUsable(t *testing.T) {
 		t.Errorf("selected %q, want qoder-legacy", conn.ID)
 	}
 }
+
+// seedQoderTeamConn inserts an active qoder-team OAuth connection, the Teams
+// sibling of seedQoderConn.
+func seedQoderTeamConn(t *testing.T, database *sql.DB, id string, expiresAt time.Time) {
+	t.Helper()
+	data := map[string]any{
+		"accessToken": "tok-" + id,
+		"providerSpecificData": map[string]any{
+			"userId": "u-" + id,
+			"orgId":  "org-1",
+		},
+		"expiresAt": expiresAt.UTC().Format(time.RFC3339),
+	}
+	blob, err := json.Marshal(data)
+	if err != nil {
+		t.Fatalf("marshal qoder-team data: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO providerConnections
+		(id, provider, authType, name, priority, isActive, data, createdAt, updatedAt)
+		VALUES (?, 'qoder-team', 'oauth', ?, 1, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`,
+		id, id, string(blob)); err != nil {
+		t.Fatalf("seed qoder-team connection %s: %v", id, err)
+	}
+}
+
+// An expired Teams credential is terminal, exactly like qoder/qoder-cn: it must
+// be skipped at selection time.
+func TestQoderTeamExpiredConnectionSkippedOnUse(t *testing.T) {
+	repo := newTestRepo(t)
+	seedQoderTeamConn(t, repo.RawDB(), "qoder-team-expired", time.Now().Add(-time.Hour))
+
+	h := &ChatHandler{Repo: repo}
+	conn, _, err := h.GetBestConnection("qoder-team", "", nil, "qoder-team-model")
+	if err == nil {
+		t.Fatalf("expected the expired qoder-team credential to be skipped, got %q", conn.ID)
+	}
+}
+
+// A live Teams row is selectable.
+func TestQoderTeamLiveConnectionSelected(t *testing.T) {
+	repo := newTestRepo(t)
+	seedQoderTeamConn(t, repo.RawDB(), "qoder-team-live", time.Now().Add(time.Hour))
+
+	h := &ChatHandler{Repo: repo}
+	conn, _, err := h.GetBestConnection("qoder-team", "", nil, "qoder-team-model")
+	if err != nil {
+		t.Fatalf("live qoder-team connection rejected: %v", err)
+	}
+	if conn.ID != "qoder-team-live" {
+		t.Errorf("selected %q", conn.ID)
+	}
+}

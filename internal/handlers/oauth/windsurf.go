@@ -189,7 +189,6 @@ func (h *OAuthHandler) HandleWindsurfExchange(w http.ResponseWriter, r *http.Req
 		connName = "Windsurf"
 	}
 	connID := "windsurf-" + shortHash(apiKey)
-	now := currentTimestamp()
 	dataMap := map[string]any{"apiKey": apiKey, "accessToken": apiKey}
 	if email != "" {
 		dataMap["email"] = email
@@ -204,24 +203,9 @@ func (h *OAuthHandler) HandleWindsurfExchange(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal connection data")
 		return
 	}
-	if h.Repo != nil && h.Repo.RawDB() != nil {
-		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
-		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-				connName, string(dataBytes), now, connID,
-			)
-		} else {
-			_, err = h.Repo.RawDB().Exec(
-				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
-				connID, "windsurf", connName, string(dataBytes), now, now,
-			)
-		}
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
-			return
-		}
+	if err := h.upsertOAuthExchangeConnection(r.Context(), connID, "windsurf", connName, dataMap, dataBytes, false); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
+		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "authorized", "id": connID, "connectionId": connID,

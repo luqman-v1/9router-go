@@ -21,11 +21,12 @@ import (
 // no policy applies. A nil engine means the response path stays completely
 // untouched, which is what keeps guardrails free when the feature is not
 // configured.
-func (h *ChatHandler) resolveGuardrailEngine(keyID, model string) *guardrails.Engine {
+func (h *ChatHandler) resolveGuardrailEngine(ctx context.Context, keyID, model string) *guardrails.Engine {
 	if h == nil || h.Repo == nil {
 		return nil
 	}
-	engine, err := guardrails.Resolve(
+	engine, err := guardrails.ResolveForRequest(
+		ctx,
 		guardrails.NewStore(h.Repo.RawDB()),
 		guardrails.Target{APIKeyID: keyID, Model: model},
 	)
@@ -91,8 +92,9 @@ func (h *ChatHandler) withOutboundPolicy(ctx context.Context) context.Context {
 	// response path to stop too, and neither tap should be able to outlive the
 	// other's decision.
 	ctx = guardrails.WithSwitch(ctx, h.guardrailSwitch())
+	ctx = guardrails.WithResolveMemo(ctx)
 	target := guardrailTarget(ctx)
-	engine := h.resolveGuardrailEngine(target.APIKeyID, target.Model)
+	engine := h.resolveGuardrailEngine(ctx, target.APIKeyID, target.Model)
 	if engine == nil {
 		return ctx
 	}
@@ -106,11 +108,14 @@ func (h *ChatHandler) withOutboundPolicy(ctx context.Context) context.Context {
 // guardrailSwitch reads the global kill-switch from settings. It defaults to on
 // when the row cannot be read: an operator who configured a policy would rather
 // eat a transient lookup error than silently lose their filter.
+//
+// The switch is context-aware: Enabled(ctx) reads the flag through the
+// request's settings holder — one row read per request, not one per tap.
 func (h *ChatHandler) guardrailSwitch() guardrails.Switch {
 	if h == nil || h.Repo == nil {
 		return nil
 	}
-	return func() bool { return h.Repo.GetGuardrailsEnabled() }
+	return func(ctx context.Context) bool { return h.Repo.GuardrailsEnabledForRequest(ctx) }
 }
 
 // guardrailAudit records an outbound decision. The row is written best-effort:
@@ -182,8 +187,8 @@ func (h *ChatHandler) rateLimitDefaults() middleware.Defaults {
 	if h == nil || h.Repo == nil {
 		return nil
 	}
-	return func() middleware.Limits {
-		d := h.Repo.GetRateLimitDefaults()
+	return func(ctx context.Context) middleware.Limits {
+		d := h.Repo.RateLimitDefaultsForRequest(ctx)
 		if !d.Enabled {
 			return middleware.Limits{}
 		}

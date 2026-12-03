@@ -79,6 +79,38 @@ describe('planBulkAdd: cloudflare-ai (name|apiKey|accountId)', () => {
   })
 })
 
+describe('planBulkAdd: opaque LLM|id|secret (Muse keys)', () => {
+  it('keeps LLM|id|secret whole and auto-names it LLM 1', () => {
+    const out = planBulkAdd(['LLM|id-1|secret-1'], [])
+    assert.strictEqual(out[0].name, 'LLM 1')
+    assert.strictEqual(out[0].apiKey, 'LLM|id-1|secret-1')
+  })
+
+  it('matches the LLM| prefix case-insensitively', () => {
+    const out = planBulkAdd(['llm|id-2|secret-2'], [])
+    assert.strictEqual(out[0].name, 'LLM 1')
+    assert.strictEqual(out[0].apiKey, 'llm|id-2|secret-2')
+  })
+
+  it('auto-names several LLM| lines LLM 1, LLM 2 without gap-filling a gap', () => {
+    const out = planBulkAdd(['LLM|a|b', 'LLM|c|d', 'llm|e|f'], [])
+    assert.deepStrictEqual(out.map((o) => o.name), ['LLM 1', 'LLM 2', 'LLM 3'])
+    assert.deepStrictEqual(out.map((o) => o.apiKey), ['LLM|a|b', 'LLM|c|d', 'llm|e|f'])
+  })
+
+  it('gap-fills LLM names around existing connections', () => {
+    const out = planBulkAdd(['LLM|a|b'], ['LLM 1'])
+    assert.strictEqual(out[0].name, 'LLM 2')
+  })
+
+  it('cloudflare 3-part line still splits name|apiKey|accountId', () => {
+    const out = planBulkAdd(['LLM|sk-key1|acc123'], [], { isCloudflareAi: true })
+    assert.strictEqual(out[0].name, 'LLM 1')
+    assert.strictEqual(out[0].apiKey, 'sk-key1')
+    assert.deepStrictEqual(out[0].providerSpecificData, { accountId: 'acc123' })
+  })
+})
+
 describe('planBulkAdd: robustness', () => {
   it('returns [] for no input', () => {
     assert.deepStrictEqual(planBulkAdd([], []), [])

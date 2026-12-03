@@ -51,7 +51,7 @@ func ForwardOpenAI(ctx context.Context, client *http.Client, cfg *providers.Prov
 	if isStream && !hasHeaderFold(headers, "Accept-Encoding") {
 		headers["Accept-Encoding"] = "identity"
 	}
-	resp, err := DoRequest(ctx, client, "POST", cfg.BaseURL, headers, body)
+	resp, err := DoRequestWithGzip(ctx, client, "POST", cfg.BaseURL, headers, body)
 	if err != nil {
 		return nil, fmt.Errorf("forward to %s: %w", cfg.BaseURL, err)
 	}

@@ -144,6 +144,10 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	// Display currency stores a code plus a rate table, so the payload is
 	// normalized here: a cost surface must never read a NaN rate (currency.go).
 	applyDisplayCurrencyUpdate(updates)
+	// The Codex tier list is ranked against a fixed label set, so it is
+	// normalized here: an unknown label would otherwise sit in the stored
+	// list forever, ranking nothing and never being cleaned up.
+	applyCodexPlanOrderUpdate(updates)
 
 	// Auto-ping schedules are merged against the stored value rather than
 	// written through: a client that sends only `connections` would otherwise

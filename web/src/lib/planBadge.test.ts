@@ -21,6 +21,15 @@ describe('planLabel', () => {
     expect(planLabel('chatgptfreeplan')).toBe('Free')
   })
 
+  // Antigravity sends the verified paid-tier label. Ultra and Ultra Lite are
+  // separate entitlements, so the folding must keep them apart.
+  it('keeps the antigravity tiers distinct', () => {
+    expect(planLabel('Pro')).toBe('Pro')
+    expect(planLabel('Ultra')).toBe('Ultra')
+    expect(planLabel('Ultra Lite')).toBe('Ultra Lite')
+    expect(planLabel('Free/Plus')).toBe('Free/Plus')
+  })
+
   it('draws nothing for an absent tier rather than a raw code', () => {
     expect(planLabel(null)).toBeNull()
     expect(planLabel('')).toBeNull()
@@ -68,5 +77,26 @@ describe('getPlanBadge', () => {
     })
     expect(getPlanBadge({ quotas: {} })).toBeNull()
     expect(getPlanBadge(undefined)).toBeNull()
+  })
+})
+
+// Antigravity reports its tier as the top-level `plan` string and never an end
+// date; an older server sent the literal "Unknown" when the provider reported
+// nothing, and that must not reach the screen as a plan called Unknown.
+describe('getPlanBadge for a top-level plan', () => {
+  it('reads the tier Antigravity reports', () => {
+    expect(getPlanBadge({ plan: 'Ultra', quotas: {} })).toEqual({ plan: 'Ultra', expiresAt: null })
+  })
+
+  it('treats the Unknown placeholder as no tier', () => {
+    expect(getPlanBadge({ plan: 'Unknown', quotas: {} })).toBeNull()
+    expect(getPlanBadge({ plan: ' unknown ', quotas: {} })).toBeNull()
+  })
+
+  it('prefers the subscription block when both are present', () => {
+    expect(getPlanBadge({ plan: 'Ultra', subscription: { plan: 'Max 20x' } })).toEqual({
+      plan: 'Max 20x',
+      expiresAt: null,
+    })
   })
 })

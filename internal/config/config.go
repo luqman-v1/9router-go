@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/log"
 )
@@ -294,7 +295,7 @@ func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	}
 
 	generated := hex.EncodeToString(bytes)
-	if err := os.WriteFile(secretFile, []byte(generated), constants.FilePermKey); err != nil {
+	if err := atomicfile.WriteFile(secretFile, []byte(generated), constants.FilePermKey); err != nil {
 		log.Warn("config", "write JWT secret failed", "file", secretFile, "error", err)
 	}
 	return generated

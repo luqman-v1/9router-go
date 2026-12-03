@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/proxy/oauth"
+	"9router/proxy/internal/vault"
 )
 
 func TestResolveACPCredentialsCopyMode(t *testing.T) {
@@ -106,5 +108,113 @@ func TestResolveACPCredentialsWrongProvider(t *testing.T) {
 	_, _, _, err := h.resolveACPCredentials(context.Background(), map[string]any{"sourceConnection": "other"}, "agcpy-2")
 	if err == nil {
 		t.Fatal("expected error for non-antigravity source")
+	}
+}
+
+func registerMockOAuthRefresher(t *testing.T, provider string, fn oauth.Refresher) {
+	t.Helper()
+	oauth.ResetRefreshCache()
+	oauth.ResetRefreshSlots()
+	prev := oauth.Get(provider)
+	oauth.Register(provider, fn)
+	t.Cleanup(func() {
+		oauth.ResetRefreshCache()
+		oauth.ResetRefreshSlots()
+		if prev != nil {
+			oauth.Register(provider, prev)
+			return
+		}
+		oauth.Unregister(provider)
+	})
+}
+
+func TestResolveACPCredentialsReferenceModeRefreshesAndReturnsRotatedGrant(t *testing.T) {
+	registerMockOAuthRefresher(t, "antigravity", func(context.Context, *oauth.Params) (*oauth.TokenResult, error) {
+		return &oauth.TokenResult{
+			AccessToken:  "rotated-src-at",
+			RefreshToken: "rotated-src-rt",
+			ExpiresIn:    3600,
+		}, nil
+	})
+
+	database, cleanup := setupChatTestDB(t)
+	t.Cleanup(cleanup)
+	v, err := vault.New([]byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("build vault: %v", err)
+	}
+	repo := db.NewRepo(database)
+	repo.SetVault(v)
+	h := NewChatHandler(repo)
+
+	pastExpiry := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	data, _ := json.Marshal(map[string]any{
+		"accessToken":  "expired-src-at",
+		"refreshToken": "initial-src-rt",
+		"expiresAt":    pastExpiry,
+		"apiKey":       "expired-src-at",
+	})
+	if err := repo.CreateProviderConnectionFull(context.Background(), "ag-source", "antigravity", "oauth", "source", nil, string(data)); err != nil {
+		t.Fatal(err)
+	}
+
+	access, refresh, gotExpiry, err := h.resolveACPCredentials(context.Background(), map[string]any{"sourceConnection": "ag-source"}, "agcpy-ref")
+	if err != nil {
+		t.Fatalf("resolveACPCredentials reference refresh failed: %v", err)
+	}
+	if access != "rotated-src-at" {
+		t.Fatalf("expected rotated access token (len=%d)", len(access))
+	}
+	if refresh != "rotated-src-rt" {
+		t.Fatalf("expected rotated refresh token instead of stale single-use grant (len=%d)", len(refresh))
+	}
+	if !gotExpiry.After(time.Now().Add(30 * time.Minute)) {
+		t.Fatalf("expected refreshed future expiry, got %v", gotExpiry)
+	}
+}
+
+func TestResolveACPCredentialsOwnRowRefreshesWhenExpired(t *testing.T) {
+	registerMockOAuthRefresher(t, "agy-acp", func(context.Context, *oauth.Params) (*oauth.TokenResult, error) {
+		return &oauth.TokenResult{
+			AccessToken:  "rotated-own-at",
+			RefreshToken: "rotated-own-rt",
+			ExpiresIn:    3600,
+		}, nil
+	})
+
+	database, cleanup := setupChatTestDB(t)
+	t.Cleanup(cleanup)
+	v, err := vault.New([]byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("build vault: %v", err)
+	}
+	repo := db.NewRepo(database)
+	repo.SetVault(v)
+	h := NewChatHandler(repo)
+
+	pastExpiry := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	data, _ := json.Marshal(map[string]any{
+		"accessToken":  "expired-own-at",
+		"refreshToken": "initial-own-rt",
+		"expiresAt":    pastExpiry,
+		"apiKey":       "expired-own-at",
+	})
+	if err := repo.CreateProviderConnectionFull(context.Background(), "agcpy-exp", "agy-acp", "oauth", "own-expired", nil, string(data)); err != nil {
+		t.Fatal(err)
+	}
+
+	requestPath := map[string]any{"apiKey": "expired-own-at", "accessToken": "expired-own-at"}
+	access, refresh, gotExpiry, err := h.resolveACPCredentials(context.Background(), requestPath, "agcpy-exp")
+	if err != nil {
+		t.Fatalf("resolveACPCredentials own-row refresh failed: %v", err)
+	}
+	if access != "rotated-own-at" {
+		t.Fatalf("expected rotated own access token (len=%d)", len(access))
+	}
+	if refresh != "rotated-own-rt" {
+		t.Fatalf("expected rotated own refresh token (len=%d)", len(refresh))
+	}
+	if !gotExpiry.After(time.Now().Add(30 * time.Minute)) {
+		t.Fatalf("expected refreshed own future expiry, got %v", gotExpiry)
 	}
 }

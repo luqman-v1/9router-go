@@ -98,9 +98,44 @@ func ConnectionRequiresReauth(rawData string) bool {
 	return status == providers.StatusReauthRequired
 }
 
+// ConnectionIgnoresRateLimit reports whether the operator flagged this
+// connection to keep serving while it is rate limited (the dashboard
+// "ignore rate limit" toggle). It is honoured on exactly one park: the
+// account-scoped quota cooldown the selector reads through
+// ConnectionAccountCooldownUntil. A model lock, an OAuth reauth park, an
+// account-ban lockout and a quota cache stay binding, because waiting those
+// out cannot help — the upstream answer is already known.
+func ConnectionIgnoresRateLimit(rawData string) bool {
+	raw, ok := parseConnData(rawData)
+	if !ok {
+		return false
+	}
+	v, ok := raw["ignoreRateLimit"].(bool)
+	return ok && v
+}
+
+// ConnectionAccountCooldownUntil returns the account-scoped rate-limit
+// cooldown only — the field LockConnectionRateLimit writes — so a caller that
+// must bypass exactly that park asks a narrower question than
+// ConnectionBlockedUntil.
+func ConnectionAccountCooldownUntil(rawData string) (time.Time, bool) {
+	raw, ok := parseConnData(rawData)
+	if !ok {
+		return time.Time{}, false
+	}
+	return readTimestampField(raw, "rateLimitedUntil")
+}
+
 // ConnectionBlockedUntil returns the earliest instant the account becomes
 // selectable again across the account-scoped cooldowns, so the selector can
 // ask one question instead of one per park.
+//
+// Every park it folds in is answered by waiting it out — the quota window, a
+// rejected grant's backoff, an account-ban lockout — so this helper carries no
+// operator bypass. A caller that must bypass one of them reads that park's own
+// helper instead (ConnectionAccountCooldownUntil for the quota cooldown the
+// operator can flag through ignoreRateLimit), which keeps the bypass from
+// leaking into callers nobody wrote it for.
 func ConnectionBlockedUntil(rawData string) (time.Time, bool) {
 	raw, ok := parseConnData(rawData)
 	if !ok {

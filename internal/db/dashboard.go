@@ -1,6 +1,7 @@
 package db
 
 import (
+	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"context"
 	"database/sql"
@@ -333,6 +334,8 @@ func (r *Repo) CreateApiKey(id, key, name, machineID string) error {
 
 // DeleteApiKey deletes a client API key by its ID.
 func (r *Repo) DeleteApiKey(id string) error {
+	// Land any pending request count before the row disappears.
+	r.FlushApiKeyUsage(id)
 	_, err := r.db.Exec(`DELETE FROM apiKeys WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete api key %s: %w", id, err)
@@ -342,6 +345,9 @@ func (r *Repo) DeleteApiKey(id string) error {
 
 // SetApiKeyStatus updates the isActive status of a client API key.
 func (r *Repo) SetApiKeyStatus(id string, isActive bool) error {
+	// Land any pending request count before the status flips, so a key the
+	// dashboard disables still reports what it served.
+	r.FlushApiKeyUsage(id)
 	activeInt := 0
 	if isActive {
 		activeInt = 1
@@ -353,12 +359,89 @@ func (r *Repo) SetApiKeyStatus(id string, isActive bool) error {
 	return nil
 }
 
-// UpdateApiKeyUsage increments usedCount and sets lastUsedAt.
-func (r *Repo) UpdateApiKeyUsage(keyID string) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+// RecordApiKeyUsage counts one served request against a key. The count is
+// accumulated in memory and flushed to apiKeys as a single delta at most once
+// per apiKeyUsageFlushInterval per key, so a burst of N requests costs one
+// UPDATE instead of N — SQLite serialises writes, and the auth middleware runs
+// on every request.
+//
+// The flush happens synchronously when the interval has elapsed, so a flushed
+// count is durable as before; only the timing of the dashboard-visible
+// usedCount/lastUsedAt moves (by at most the interval). A crash loses at most
+// one interval of counts — the same undercount a failed write already
+// produces. Best-effort: a failed flush only means the bookkeeping undercounts.
+func (r *Repo) RecordApiKeyUsage(keyID string) {
+	if keyID == "" {
+		return
+	}
+	now := time.Now()
+	r.keyUsageMu.Lock()
+	if r.keyUsage == nil {
+		r.keyUsage = make(map[string]*keyUsageDelta)
+	}
+	d, ok := r.keyUsage[keyID]
+	if !ok {
+		d = &keyUsageDelta{lastFlush: now}
+		r.keyUsage[keyID] = d
+	}
+	d.count++
+	d.lastUsedAt = now.UTC().Format(time.RFC3339)
+	if now.Sub(d.lastFlush) < apiKeyUsageFlushInterval {
+		r.keyUsageMu.Unlock()
+		return
+	}
+	// Due: flush this key's delta while holding the lock. The write is one
+	// indexed UPDATE and happens at most once per interval per key, so the
+	// critical section other Record calls wait on stays short.
+	count, lastUsed := d.count, d.lastUsedAt
+	d.count, d.lastFlush = 0, now
+	r.keyUsageMu.Unlock()
+	if err := r.flushApiKeyUsage(keyID, count, lastUsed); err != nil {
+		log.Warn("auth", "api key usage flush failed", "key", keyID, "error", err)
+	}
+}
+
+// FlushApiKeyUsage persists any pending count for one key now. Deactivate and
+// delete call it so the final count lands before the row changes state.
+func (r *Repo) FlushApiKeyUsage(keyID string) {
+	r.keyUsageMu.Lock()
+	d, ok := r.keyUsage[keyID]
+	if !ok || d.count == 0 {
+		r.keyUsageMu.Unlock()
+		return
+	}
+	count, lastUsed := d.count, d.lastUsedAt
+	d.count = 0
+	d.lastFlush = time.Now()
+	r.keyUsageMu.Unlock()
+	if err := r.flushApiKeyUsage(keyID, count, lastUsed); err != nil {
+		log.Warn("auth", "api key usage flush failed", "key", keyID, "error", err)
+	}
+}
+
+// FlushAllApiKeyUsage persists every pending count. Called on shutdown so a
+// clean stop loses nothing.
+func (r *Repo) FlushAllApiKeyUsage() {
+	r.keyUsageMu.Lock()
+	pending := r.keyUsage
+	r.keyUsage = make(map[string]*keyUsageDelta)
+	r.keyUsageMu.Unlock()
+	for keyID, d := range pending {
+		if d.count == 0 {
+			continue
+		}
+		if err := r.flushApiKeyUsage(keyID, d.count, d.lastUsedAt); err != nil {
+			log.Warn("auth", "api key usage flush failed", "key", keyID, "error", err)
+		}
+	}
+}
+
+// flushApiKeyUsage writes one accumulated delta. usedCount grows by the
+// delta, so coalescing never loses a count — it only batches the writes.
+func (r *Repo) flushApiKeyUsage(keyID string, count int, lastUsedAt string) error {
 	_, err := r.db.Exec(
-		`UPDATE apiKeys SET lastUsedAt = ?, usedCount = usedCount + 1 WHERE id = ?`,
-		now, keyID,
+		`UPDATE apiKeys SET lastUsedAt = ?, usedCount = COALESCE(usedCount, 0) + ? WHERE id = ?`,
+		lastUsedAt, count, keyID,
 	)
 	if err != nil {
 		return fmt.Errorf("update api key usage %s: %w", keyID, err)
@@ -627,6 +710,12 @@ func (r *Repo) invalidateKVScope(scope string) {
 // GetSettingsRaw reads settings row id=1 data JSON into map[string]any.
 // Returns an empty map if no settings row exists.
 func (r *Repo) GetSettingsRaw() (map[string]any, error) {
+	return r.readSettingsRawRow()
+}
+
+// readSettingsRawRow is GetSettingsRaw's body, split out so the per-request
+// raw memo (SettingsRawForRequest) and the plain reader share one code path.
+func (r *Repo) readSettingsRawRow() (map[string]any, error) {
 	var rawData string
 	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
 	if err != nil {

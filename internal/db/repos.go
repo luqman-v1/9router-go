@@ -30,6 +30,14 @@ type Repo struct {
 	// Every jailbreak write stores nil to invalidate it. Like activePoolIDs
 	// it lives on the Repo because the answer belongs to one database.
 	jbRules atomic.Value // *jailbreakRuleset
+	// nodeSpend caches the incremental spend base of a custom provider node's
+	// lifetime token quota (ProviderTokenUsage). Like activePoolIDs it lives on
+	// the Repo: the base is only true for the database it was summed from, so
+	// two Repos over different handles must not share one. Map plus mutex
+	// rather than atomic.Value because a read updates the entry it found
+	// (watermark and total) instead of replacing a whole snapshot.
+	nodeSpendMu sync.Mutex
+	nodeSpend   map[string]nodeSpendEntry
 	// jbBuild serialises snapshot rebuilds so concurrent first requests after
 	// a write build it once.
 	jbBuild sync.Mutex
@@ -59,7 +67,24 @@ type Repo struct {
 	extraBody      atomic.Pointer[extraBodySnapshot]
 	extraBodyGen   atomic.Uint64
 	extraBodyBuild sync.Mutex
+	// keyUsage accumulates per-key request counts in memory and flushes them
+	// to apiKeys as one delta at most once per flush interval, instead of one
+	// UPDATE per request on the auth hot path. usedCount/lastUsedAt are
+	// dashboard bookkeeping, so a crash loses at most one interval of counts.
+	keyUsageMu sync.Mutex
+	keyUsage   map[string]*keyUsageDelta
 }
+
+// keyUsageDelta is the not-yet-persisted usage of one API key.
+type keyUsageDelta struct {
+	count      int
+	lastUsedAt string
+	lastFlush  time.Time
+}
+
+// apiKeyUsageFlushInterval bounds how long request counts sit in memory
+// before they are written. A var so tests can shorten it.
+var apiKeyUsageFlushInterval = 5 * time.Second
 
 // cachedSettings is one parsed settings row and the row content it was
 // parsed from.

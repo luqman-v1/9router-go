@@ -65,6 +65,16 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// Request-level provider preferences (the OpenRouter-style "provider"
+	// object). Parsed and stripped here, once, so every later stage — cache
+	// keys, resolution, translation, upstream dispatch — sees one body that
+	// no longer carries the client-only field.
+	prefs, body := takeProviderPreferences(body)
+	// The steer's canonical bytes: both cache keys fold them in, so a
+	// request steered away from a provider can never be answered by an
+	// entry that provider produced.
+	steer := prefs.canonical()
+
 	// A "(level)" suffix is a request override, not part of the model id: it
 	// comes off the name before the name is resolved against the aliases and
 	// the combos, and the intent it carries travels on the context.
@@ -94,6 +104,14 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
+	// One settings read, one model resolution, one jailbreak lookup per
+	// request: every later helper that needs any of them takes it from these
+	// holders instead of querying SQLite again.
+	ctx = withRequestMemos(ctx)
+	// The access gate reads the holders off the request context, so the
+	// request has to carry the context that holds them.
+	r = r.WithContext(ctx)
 	// Per-key model policy runs after the bypass path — synthetic warmup and
 	// keepalive traffic never reaches a provider, so it is not an access
 	// request — and before resolveModel, so a denied model never reaches
@@ -101,11 +119,6 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}
-
-	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
-	// One settings read per request: every later helper that needs the row
-	// takes it from this holder instead of querying SQLite again.
-	ctx = withRequestSettingsHolder(ctx)
 	// The end-to-end bound goes on first, so every later stage shares it: a
 	// request parked in a combo fallback or a slow upstream still expires.
 	ctx, cancelDeadline := WithTotalRequestDeadline(ctx, h.totalRequestTimeout(ctx))
@@ -142,6 +155,16 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// must not depend on the model resolving. resolveModel below is what turns
 	// an unknown model into a 400, and a cached answer for a model that has
 	// since been retired is still the answer this client already paid for.
+	//
+	// The steer rides ctx so both keys below separate steers: a request
+	// steered away from a provider must never be answered by an entry that
+	// provider produced. The parsed preferences ride the same context so
+	// the combo fallback loop can reapply the client's order after the
+	// operator's strategy has ranked.
+	if len(steer) > 0 {
+		ctx = semanticcache.WithSteer(ctx, steer)
+	}
+	ctx = withProviderPreferences(ctx, prefs)
 	if !reqBody.Stream && h.SemanticCache != nil && h.SemanticCache.Enabled() {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {
@@ -167,14 +190,15 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// Exact-prompt cache: a second, cheaper layer for a byte-identical request.
 	// The semantic layer above answers "close enough"; this one answers
 	// "identical", which is what makes its footprint predictable enough to
-	// bound in bytes. Both are gated on the same setting because they are two
-	// halves of one feature.
+	// bound in bytes. Each has its own switch: the exact layer can serve an
+	// operator who wants no similarity matching at all, and the semantic
+	// layer an operator who wants both.
 	//
 	// Only non-streaming requests: a streamed answer cannot be replayed as a
 	// whole, and hashing it would mean buffering the response this layer exists
 	// to avoid.
-	if !reqBody.Stream && h.PromptCache != nil && h.SemanticCache != nil && h.SemanticCache.Enabled() {
-		if key, ok := promptcache.HashRequest(reqBody.Model, body); ok {
+	if !reqBody.Stream && h.PromptCache != nil && h.TokenSaver != nil && h.TokenSaver.PromptCacheEnabled() {
+		if key, ok := promptcache.HashRequest(reqBody.Model, body, steer); ok {
 			if entry, hit := h.PromptCache.Get(key); hit {
 				w.Header().Set("Content-Type", entry.ContentType)
 				w.Header().Set("X-Cache", "HIT")
@@ -202,7 +226,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	modelInfo, err := h.resolveModel(modelName)
+	modelInfo, err := h.resolveModelForRequest(ctx, prefs, modelName)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -225,6 +249,14 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 
 	if len(modelInfo.ComboModels) > 0 {
 		augmented, comboStrategy, injected := h.applyCapacityAdapter(modelInfo.ComboModels, requiredCaps, modelInfo.Strategy, reqBody.Model, requestKeyID(r))
+		// The capacity pool can prepend a capable model from a provider the
+		// client excluded, so the augmented list faces the same preference
+		// filter the combo's own members already passed.
+		filtered, stop := h.enforcePrefs(w, prefs, augmented)
+		if stop {
+			return
+		}
+		augmented = filtered
 		if modelInfo.Strategy == "fusion" {
 			// Upstream hands the fusion panel the combo's own models, never the
 			// augmented list: a capacity-adapter model is a serial fallback, and
@@ -245,7 +277,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 			// same shape the request would have had without the combo.
 			log.Info("combo", "budget ceiling reached, combo withheld", "combo", reqBody.Model)
 			h.recordComboBudgetCall(reqBody.Model)
-			h.handleSingleModel(ctx, w, body, h.singleModelFromCombo(modelInfo, augmented), reqBody.Stream, false)
+			h.handleSingleModel(ctx, w, body, h.singleModelFromCombo(ctx, modelInfo, augmented), reqBody.Stream, false)
 			return
 		}
 		h.recordComboBudgetCall(reqBody.Model)
@@ -259,6 +291,14 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		targetEntry = modelInfo.Provider + "/" + modelInfo.Model
 	}
 	augmented, strat := h.AugmentModelsWithCapacityAdapter([]string{targetEntry}, requiredCaps, requestKeyID(r))
+	// The capacity pool can prepend a capable model from a provider the
+	// client excluded, so the augmented list faces the same preference
+	// filter the target already passed.
+	filtered, stop := h.enforcePrefs(w, prefs, augmented)
+	if stop {
+		return
+	}
+	augmented = filtered
 	body = maybeStripLegacyMediaBytes(body, augmented)
 	if len(augmented) > 1 {
 		injected := augmented[:len(augmented)-1]
@@ -364,6 +404,11 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Request-level provider preferences, same contract as the chat lane:
+	// parsed and stripped before translation so the client-only field never
+	// rides the translated body upstream.
+	prefs, body := takeProviderPreferences(body)
+
 	// A "(level)" suffix is a request override, not part of the model id: it
 	// comes off the name before the name is resolved against the aliases and
 	// the combos, and the intent it carries travels on the context.
@@ -376,6 +421,11 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 
 	// Per-key model policy: 403 before any translation work or connection
 	// selection.
+	// Same holders as the Chat Completions path: one settings row read, one
+	// model resolution, and one jailbreak lookup per request, shared by the
+	// access gate below and the dispatcher — installed on the request context
+	// so the gate sees them.
+	r = r.WithContext(withRequestMemos(r.Context()))
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}
@@ -394,7 +444,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	modelInfo, err := h.resolveModel(modelName)
+	modelInfo, err := h.resolveModelForRequest(r.Context(), prefs, modelName)
 	if err != nil {
 		log.Error("chat", "resolve model failed", "error", err, "model", reqBody.Model)
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
@@ -410,10 +460,15 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// gateway (open-sse/config/providers.js transport.format).
 	claudeNative := modelInfo.Provider == "claude" || modelInfo.Provider == "anthropic"
 	var providerCfg *providers.ProviderConfig
-	if cfg, err := h.GetProviderConfig(modelInfo.Provider, nil); err == nil {
+	if cfg, err := h.getProviderConfigCtx(r.Context(), modelInfo.Provider, nil); err == nil {
 		providerCfg = cfg
 		if !claudeNative {
-			claudeNative = cfg != nil && cfg.Format == providers.FormatClaude
+			claudeNative = cfg != nil && (cfg.Format == providers.FormatClaude ||
+				// A provider with a second, Messages-shaped endpoint serves a
+				// /v1/messages caller on it (upstream transports[]), so the
+				// body stays Claude instead of being converted to Chat and
+				// back. The OpenAI lane declares no such endpoint.
+				cfg.ClaudeMessagesURL != "")
 		}
 	}
 	// A multi-lane provider (opencode-zen, kimi, commandcode-goat, …) has no
@@ -487,6 +542,9 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// policy scoped to it. A keyless caller leaves it unset and the tap stays
 	// inert.
 	ctx = withGuardrailKey(ctx, requestKeyID(r))
+	// The parsed provider preferences ride ctx so the combo fallback loop
+	// can reapply the client's order after the operator's strategy ranked.
+	ctx = withProviderPreferences(ctx, prefs)
 	// Body-size input estimate for streams whose upstream ignores
 	// include_usage: the translator falls back to it in the terminal usage
 	// block so the client's meter still moves. Inline base64 media makes the
@@ -515,6 +573,14 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 
 	if len(modelInfo.ComboModels) > 0 {
 		augmented, comboStrategy, injected := h.applyCapacityAdapter(modelInfo.ComboModels, requiredCaps, modelInfo.Strategy, reqBody.Model, requestKeyID(r))
+		// The capacity pool can prepend a capable model from a provider the
+		// client excluded, so the augmented list faces the same preference
+		// filter the combo's own members already passed.
+		filtered, stop := h.enforcePrefs(w, prefs, augmented)
+		if stop {
+			return
+		}
+		augmented = filtered
 		if modelInfo.Strategy == "fusion" {
 			bodyJSON, err := json.Marshal(workingBody)
 			if err != nil {
@@ -537,7 +603,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 			// first member serves the turn as a plain single-model request.
 			log.Info("combo", "budget ceiling reached, combo withheld", "combo", reqBody.Model)
 			h.recordComboBudgetCall(reqBody.Model)
-			h.handleMessagesSingleModel(ctx, w, workingBody, h.singleModelFromCombo(modelInfo, augmented), reqBody.Stream, translateResponse)
+			h.handleMessagesSingleModel(ctx, w, workingBody, h.singleModelFromCombo(ctx, modelInfo, augmented), reqBody.Stream, translateResponse)
 			return
 		}
 		h.recordComboBudgetCall(reqBody.Model)
@@ -551,6 +617,14 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		targetEntry = modelInfo.Provider + "/" + modelInfo.Model
 	}
 	augmented, strat := h.AugmentModelsWithCapacityAdapter([]string{targetEntry}, requiredCaps, requestKeyID(r))
+	// The capacity pool can prepend a capable model from a provider the
+	// client excluded, so the augmented list faces the same preference
+	// filter the target already passed.
+	filtered, stop := h.enforcePrefs(w, prefs, augmented)
+	if stop {
+		return
+	}
+	augmented = filtered
 	if cleaned, changed := maybeStripLegacyMedia(workingBody, augmented); changed {
 		workingBody = cleaned
 	}
@@ -817,7 +891,7 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	modelInfo, err := h.resolveModel(modelID)
+	modelInfo, err := h.resolveModel(r.Context(), modelID)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, fmt.Sprintf("model not found: %s", modelID))
 		return

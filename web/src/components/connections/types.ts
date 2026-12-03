@@ -88,6 +88,10 @@ const ICON_ALIASES: Record<string, string> = {
   // served (getIconPath resolves the alias first) and only drifts from the
   // original, so the artwork stays in one place.
   'zcode': 'glm',
+  // Qoder Teams is a distinct provider with its own credentials, but it ships
+  // no separate artwork: it wears the Qoder mark so the tile does not 404.
+  'qoder-team': 'qoder-cn',
+  'qdteam': 'qoder-cn',
 }
 
 export function getIconPath(id?: string | null, apiType?: string): string {

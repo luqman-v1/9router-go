@@ -1,6 +1,10 @@
 package db
 
 import (
+	"slices"
+	"strings"
+
+	"9router/proxy/internal/codexplan"
 	"9router/proxy/internal/handlerutil"
 	json "encoding/json/v2"
 )
@@ -33,6 +37,7 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyComboMemberAttemptCap(s, raw)
 	applyTotalRequestTimeout(s, raw)
 	applyPerModelRateLimit(s, raw)
+	applyCodexPlanOrder(s, raw)
 	return s, true
 }
 
@@ -191,6 +196,15 @@ func applyPromptSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["reaAllowEnabled"].(bool); ok {
 		s.ReaAllowEnabled = v
 	}
+	if v, ok := raw["toolDedupEnabled"].(bool); ok {
+		s.ToolDedupEnabled = v
+	}
+	if v, ok := raw["compactEnabled"].(bool); ok {
+		s.CompactEnabled = v
+	}
+	if v, ok := raw["safeCleanupEnabled"].(bool); ok {
+		s.SafeCleanupEnabled = v
+	}
 }
 
 func applyHeadroomSettings(s *SettingsData, raw map[string]any) {
@@ -221,6 +235,9 @@ func applyHeadroomSettings(s *SettingsData, raw map[string]any) {
 }
 
 func applyCacheSettings(s *SettingsData, raw map[string]any) {
+	if v, ok := raw["promptCacheEnabled"].(bool); ok {
+		s.PromptCacheEnabled = v
+	}
 	if v, ok := raw["semanticCacheEnabled"].(bool); ok {
 		s.SemanticCacheEnabled = v
 	}
@@ -277,4 +294,31 @@ func applyFallbackSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["comboStickyRoundRobinLimit"].(float64); ok && v > 0 {
 		s.ComboStickyRoundRobinLimit = int(v)
 	}
+}
+
+// applyCodexPlanOrder reads the two Codex plan-order keys. The tier list is
+// normalized on read as well as on write: the row is hand-editable through the
+// settings API, and an unknown label would rank nothing while still being
+// echoed back to the dashboard as if it were configured.
+func applyCodexPlanOrder(s *SettingsData, raw map[string]any) {
+	if v, ok := raw["codexPlanOrderEnabled"].(bool); ok {
+		s.CodexPlanOrderEnabled = v
+	}
+	items, ok := raw["codexPlanOrderTiers"].([]any)
+	if !ok {
+		return
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		label, ok := item.(string)
+		if !ok {
+			continue
+		}
+		label = strings.ToLower(strings.TrimSpace(label))
+		if label == "" || slices.Contains(out, label) || !codexplan.IsRankableTier(label) {
+			continue
+		}
+		out = append(out, label)
+	}
+	s.CodexPlanOrderTiers = out
 }

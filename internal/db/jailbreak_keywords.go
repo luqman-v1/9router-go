@@ -411,17 +411,19 @@ func (r *Repo) buildJailbreakRuleset() (*jailbreakRuleset, error) {
 			cfg.PresetID = jailbreakDocKey
 		}
 		modelID := strings.TrimPrefix(k, jailbreakModelPrefix)
-		// Key-scoped bindings are stored as model:<apiKeyID>:<modelID>; the
-		// apiKeyID is a UUID, which never contains ":", so the first segment
-		// is the key and the rest (a model id may itself contain ":") is the
-		// model.
-		if idx := strings.Index(modelID, ":"); idx > 0 {
-			keyID := modelID[:idx]
-			bare := modelID[idx+1:]
-			if rs.keyExact[keyID] == nil {
-				rs.keyExact[keyID] = map[string]JailbreakModelConfig{}
+		// A key-scoped binding is stored as model:<apiKeyID>:<modelID> and
+		// carries its apiKeyID in the value. A global binding for a model id
+		// that itself contains ":" (e.g. "provider/model:free") also has a
+		// colon in its key, so the colon cannot tell the two apart. The
+		// APIKeyID field is set only by the key-scoped writer, so it is the
+		// authoritative signal; the bare model id is the key minus that
+		// prefix.
+		if cfg.APIKeyID != "" {
+			bare := strings.TrimPrefix(modelID, cfg.APIKeyID+":")
+			if rs.keyExact[cfg.APIKeyID] == nil {
+				rs.keyExact[cfg.APIKeyID] = map[string]JailbreakModelConfig{}
 			}
-			rs.keyExact[keyID][bare] = cfg
+			rs.keyExact[cfg.APIKeyID][bare] = cfg
 			continue
 		}
 		rs.exact[modelID] = cfg

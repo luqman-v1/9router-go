@@ -451,7 +451,10 @@ func sseToClaudeJSON(raw []byte) ([]byte, bool) {
 		if r, ok := delta["reasoning_content"].(string); ok && r != "" {
 			reasoningParts = append(reasoningParts, r)
 		}
-		if fr, ok := choice["finish_reason"].(string); ok {
+		// Only a nonempty reason latches. A trailing usage-only or keep-alive
+		// frame carrying "" / whitespace / null must not mask the terminal
+		// reason an earlier chunk reported (prior art CLIProxyAPI 0b29bf1).
+		if fr, ok := choice["finish_reason"].(string); ok && strings.TrimSpace(fr) != "" {
 			finishReason = fr
 		}
 		if u, ok := chunk["usage"]; ok {

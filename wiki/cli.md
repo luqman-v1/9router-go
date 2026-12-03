@@ -57,6 +57,23 @@ and `taskkill` on Windows, `lsof` and `kill` elsewhere), and the process exits
 non-zero, so it works unchanged as a pre-flight gate in a script or a cron job.
 `--port` diagnoses an address other than the one `PORT` resolves.
 
+## Bench
+
+```bash
+9router-go bench                              # local gateway /api/health, c=50 n=1000
+9router-go bench -c 100 -n 5000               # more workers, more requests
+9router-go bench --path /v1/models            # a different path on the same gateway
+9router-go bench --target http://host:port/api/health   # an explicit target
+9router-go bench --method POST --body '{"model":"auto","messages":[]}' --api-key <key>
+```
+
+One command, no scripts: it drives the load profile, then prints total/ok/failed
+requests, throughput in req/s, and min/avg/p50/p95/p99/max latency with the
+status-code tally. It exits non-zero when any request failed, so a scripted
+bench fails loudly. Deeper measurements — SSE time-to-first-token against a
+real chat payload — stay in `benchmark/`, which owns the chat-shaped probes;
+`bench` is the one-command number for the claim the gateway makes.
+
 ## Service (start on boot)
 
 ```bash

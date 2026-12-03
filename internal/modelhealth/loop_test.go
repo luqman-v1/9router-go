@@ -210,6 +210,35 @@ func TestLoopRespectsOperatorDisable(t *testing.T) {
 	}
 }
 
+func TestLoopRespectsOperatorDisableAfterFailingProbes(t *testing.T) {
+	store := newFakeStore()
+	store.disabled["vsllm"] = []string{"m1"}
+	ok := false
+	loop := newTestLoop(store, func(ctx context.Context, provider, model string) Verdict {
+		if ok {
+			return Verdict{OK: true}
+		}
+		return Verdict{Error: "boom"}
+	}, []Candidate{{Provider: "vsllm", Model: "m1"}}, Config{Enabled: true, Threshold: 2, Scope: ScopeHistory, AutoEnable: true})
+
+	loop.pass(context.Background())
+	loop.pass(context.Background())
+	ok = true
+	loop.pass(context.Background())
+
+	if got := store.disabled["vsllm"]; len(got) != 1 || got[0] != "m1" {
+		t.Fatalf("disabled = %v, want operator-disabled [m1] preserved across failure and recovery", got)
+	}
+	f := decodeFailures(mustGet(t, store, ScopeFailures, failureKey("vsllm", "m1")))
+	if f.DisabledByScheduler {
+		t.Fatal("scheduler claimed ownership of operator-disabled model")
+	}
+	rawAudit, _ := store.GetKV(ScopeAudit, "log")
+	if len(DecodeAudit(rawAudit)) != 0 {
+		t.Fatalf("unexpected scheduler audit entries on operator-disabled model: %v", DecodeAudit(rawAudit))
+	}
+}
+
 // TestOperatorEnableClearsSchedulerMark covers the hand-off: once an operator
 // re-enables a row, the loop must stop treating it as its own.
 func TestOperatorEnableClearsSchedulerMark(t *testing.T) {

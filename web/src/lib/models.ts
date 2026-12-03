@@ -26,6 +26,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "alicode-intl": "alicode-intl",
   "alims-intl": "alims-intl",
   "alitp-intl": "alitp-intl",
+  "autoclaw": "autoclaw",
   "qwencloud": "qwencloud",
   "anthropic": "anthropic",
   "antigravity": "ag",
@@ -121,6 +122,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "poolside": "ps",
   "qoder": "qd",
   "qoder-cn": "qdcn",
+  "qoder-team": "qdteam",
   "recraft": "recraft",
   "runwayml": "runway",
   "sambanova": "samba",
@@ -5831,6 +5833,80 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Cantus"
     }
   ],
+  "qdteam": [
+    {
+      "id": "ultimate",
+      "name": "Ultimate"
+    },
+    {
+      "id": "auto",
+      "name": "Auto"
+    },
+    {
+      "id": "performance",
+      "name": "Performance"
+    },
+    {
+      "id": "efficient",
+      "name": "Efficient"
+    },
+    {
+      "id": "lite",
+      "name": "Lite"
+    },
+    {
+      "id": "qmodel_38max",
+      "name": "Qwen3.8-Max"
+    },
+    {
+      "id": "qmodel_latest",
+      "name": "Qwen3.7-Max"
+    },
+    {
+      "id": "qmodel",
+      "name": "Qwen3.7-Plus"
+    },
+    {
+      "id": "qfmodel",
+      "name": "Qwen3.8-Flash"
+    },
+    {
+      "id": "kmodel_latest",
+      "name": "Kimi-K3"
+    },
+    {
+      "id": "kmodel",
+      "name": "Kimi-K2.7-Code"
+    },
+    {
+      "id": "gmodel",
+      "name": "GLM-5.3"
+    },
+    {
+      "id": "gfmodel",
+      "name": "GLM-5.3-Flash"
+    },
+    {
+      "id": "dmodel",
+      "name": "DeepSeek-V4-Pro"
+    },
+    {
+      "id": "dfmodel",
+      "name": "DeepSeek-V4-Flash"
+    },
+    {
+      "id": "mmodel",
+      "name": "MiniMax-M3"
+    },
+    {
+      "id": "smodel",
+      "name": "Sonus"
+    },
+    {
+      "id": "cmodel",
+      "name": "Cantus"
+    }
+  ],
   "recraft": [
     {
       "id": "recraftv3",
@@ -7535,6 +7611,14 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {"id": "deepseek-v4-flash-0731", "name": "DeepSeek V4 Flash 0731"},
     {"id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash"},
     {"id": "deepseek-v4.1-flash-1017", "name": "DeepSeek V4.1 Flash 1017"}
+  ],
+  "autoclaw": [
+    {"id": "zai_auto", "name": "AutoClaw Auto"},
+    {"id": "zai_auto-fast", "name": "AutoClaw Auto-Fast"},
+    {"id": "zai_glm-x-preview", "name": "GLM-5.4 Preview"},
+    {"id": "zaicoding_glm-5.3", "name": "GLM 5.3"},
+    {"id": "zai_glm-5.3-flash", "name": "GLM 5.3 Flash"},
+    {"id": "zai_glm-5.3-flashx-legal", "name": "GLM 5.3 FlashX Legal"}
   ],
   "qwencloud": [
     {"id": "auto", "name": "Auto"},

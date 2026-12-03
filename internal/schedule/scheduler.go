@@ -30,10 +30,12 @@ type Scheduler struct {
 	Source   ConfigSource
 	Ping     PingFunc
 	Now      func() time.Time
+	Reactive ReactiveDeps
 
-	mu      sync.Mutex
-	fired   map[string]time.Time
-	running bool
+	mu       sync.Mutex
+	fired    map[string]time.Time
+	reactive map[string]ReactiveState
+	running  bool
 }
 
 // firedTTL is how long a slot key is remembered. A slot is only reachable
@@ -60,7 +62,7 @@ func NewScheduler(source ConfigSource, ping PingFunc) *Scheduler {
 // on every tick for the whole grace window would hammer a provider that just
 // refused, and the operator sees the log line.
 func (s *Scheduler) Tick(ctx context.Context) []error {
-	if s == nil || s.Source == nil {
+	if s == nil || s.Source == nil || s.Reactive == nil && s.Ping == nil {
 		return nil
 	}
 	now := s.now()
@@ -99,6 +101,7 @@ func (s *Scheduler) Tick(ctx context.Context) []error {
 			}
 		}
 	}
+	errs = append(errs, s.reactiveTick(ctx)...)
 	return errs
 }
 
