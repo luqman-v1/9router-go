@@ -1629,10 +1629,13 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	latencyMs := time.Since(start).Milliseconds()
 
 	// Lightweight request trace for /debug/traces (provider/model latency).
+	//
+	// A client that hung up mid-stream is not a served turn: the failure row
+	// below carries whatever usage the stream had already reported, and the
+	// daily error aggregate skips it (upsertDailyUsageError returns on
+	// "canceled"). Promoting it to `completed` wrote a billed success row for
+	// a reply the client never received.
 	completed := fwdErr == nil
-	if !completed && isClientCanceled(ctx, fwdErr) && metrics != nil && metrics.ResponseBuf.Len() > 0 {
-		completed = true
-	}
 	if !completed && (metrics == nil || metrics.ResponseBuf.Len() == 0) {
 		clearRouteHeaders(w)
 	}
