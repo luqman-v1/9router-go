@@ -92,6 +92,25 @@ func (r *Repo) loadRawStrLocked(holder *requestSettingsHolder) {
 // row is still read fresh on the next request, so a settings change the
 // dashboard writes between two requests is never served stale.
 func (r *Repo) SettingsForRequest(ctx context.Context) *SettingsData {
+	shared := r.SettingsSharedForRequest(ctx)
+	if shared == nil {
+		return nil
+	}
+	return cloneSettings(shared)
+}
+
+// SettingsSharedForRequest returns the same row SettingsForRequest answers with,
+// without copying it. Every request-path reader takes this one: the helpers
+// read one field each, and each used to pay a full deep clone of the row for
+// the privilege — nine clones per request at 9.7KB each in the measured rig.
+//
+// The returned value is shared with the request memo and the repo's parse
+// cache, so callers must read it and never write into it (a nested map handed
+// out here is the memoized one). A caller that mutates goes through
+// SettingsForRequest, which clones. The row is read fresh on the next request,
+// so nothing can be stale, and the value is per-request, so nothing can be
+// mutated for anyone else within one.
+func (r *Repo) SettingsSharedForRequest(ctx context.Context) *SettingsData {
 	holder, ok := ctx.Value(requestSettingsKey{}).(*requestSettingsHolder)
 	if !ok || holder == nil {
 		// No holder installed: behave like GetSettings for this one call.
@@ -123,7 +142,7 @@ func (r *Repo) SettingsForRequest(ctx context.Context) *SettingsData {
 			return nil
 		}
 	}
-	return cloneSettings(holder.settings)
+	return holder.settings
 }
 
 // SettingsRawForRequest returns the raw settings blob for this request, reading
