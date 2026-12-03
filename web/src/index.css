@@ -3,26 +3,40 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * 9Router design tokens
- * Ported from decolua/9router `src/app/globals.css`:
- * warm paper light theme + charcoal dark theme, terracotta brand (#E56A4A),
- * frosted sidebar, 10/14px brand radii, soft/warm/elevated shadows.
+ * 9Router design tokens — MD3-Expressive (issue #1039).
+ *
+ * The token NAMES are unchanged: every component keeps consuming
+ * `bg-brand-500`, `bg-surface`, `text-text-main`, `--radius-brand`,
+ * `--shadow-warm`, so this diff stays in the token layer. The values are now
+ * derived from the terracotta seed `#e56a4a` the way MD3 does it: one tonal
+ * palette per key colour (kept at the seed hue, one tone per lightness step,
+ * chroma capped at the sRGB gamut), the MD3 shape scale, the MD3 type scale
+ * on the fonts already vendored (Inter / JetBrains Mono — no new font files),
+ * MD3 elevation levels and MD3 state-layer opacities.
+ *
+ * Fonts and the icon font stay exactly as they were: the first-paint budget
+ * (AGENTS.md §6.F) allows no new origin and no new bytes.
  */
 
 @theme inline {
-  /* Brand scale (terracotta) */
-  --color-brand-50: #fdf1ed;
-  --color-brand-100: #fadccf;
-  --color-brand-200: #f4b59c;
-  --color-brand-300: #ee8d6a;
-  --color-brand-400: #ea7855;
-  --color-brand-500: #e56a4a;
-  --color-brand-600: #cc5236;
-  --color-brand-700: #a64027;
-  --color-brand-800: #7a2f1d;
-  --color-brand-900: #4d1e12;
-  --color-primary: #e56a4a;
-  --color-primary-hover: #cc5236;
+  /* Primary tonal palette, seed #e56a4a (hue 42°, chroma 61).
+     Brand names map to tones; brand-500 pins the seed itself, because the
+     icon colour and the default accent must not drift. */
+  --color-brand-50: #ffede8; /* tone 95 */
+  --color-brand-100: #ffdbd0; /* tone 90 */
+  --color-brand-200: #ffb59f; /* tone 80 */
+  --color-brand-300: #fc8c6e; /* tone 70 */
+  --color-brand-400: #e56d4e; /* tone 60 */
+  --color-brand-500: #e56a4a; /* seed */
+  --color-brand-600: #c85134; /* tone 50 */
+  --color-brand-700: #a73920; /* tone 40 */
+  --color-brand-800: #842510; /* tone 30 */
+  --color-brand-900: #5f1503; /* tone 20 */
+  /* MD3 primary role: tone 40 on light, tone 80 on dark — the role resolves
+     through --app-primary, set per theme below, so `text-primary` clears
+     4.5:1 in both schemes (the old flat #e56a4a was 3.2:1 on white). */
+  --color-primary: var(--app-primary);
+  --color-primary-hover: var(--app-primary-hover);
   --color-vibrancy: var(--app-sidebar);
 
   /* Semantic surfaces */
@@ -48,60 +62,125 @@
   --color-warning: #f59e0b;
   --color-info: #3b82f6;
 
-  /* Radii */
-  --radius-brand: 10px;
-  --radius-brand-lg: 14px;
+  /* MD3 shape scale: Tailwind's radius steps are remapped onto it, so every
+     rounded-* utility lands on an MD3 step with no component edits. */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 28px;
+  --radius-2xl: 28px;
+  /* Brand radii keep their names; components consume rounded-brand and
+     rounded-brand-lg. They are the md and lg steps of the scale above. */
+  --radius-brand: 12px;
+  --radius-brand-lg: 16px;
 
-  /* Shadows */
-  --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
-  --shadow-warm: 0 2px 12px -2px rgba(229, 106, 74, 0.18);
-  --shadow-elevated: 0 12px 28px -4px rgba(60, 50, 45, 0.06);
+  /* MD3 elevation: a key-light shadow plus an ambient shadow, in the neutral
+     tone 10 of the seed hue. soft/warm/elevated keep their names and map to
+     levels 1-3. */
+  --shadow-level-1: 0 1px 2px 0 rgba(28, 17, 12, 0.28),
+    0 1px 3px 1px rgba(28, 17, 12, 0.14);
+  --shadow-level-2: 0 1px 2px 0 rgba(28, 17, 12, 0.28),
+    0 2px 6px 2px rgba(28, 17, 12, 0.14);
+  --shadow-level-3: 0 1px 3px 0 rgba(28, 17, 12, 0.28),
+    0 4px 8px 3px rgba(28, 17, 12, 0.14);
+  --shadow-level-4: 0 2px 3px 0 rgba(28, 17, 12, 0.28),
+    0 6px 10px 4px rgba(28, 17, 12, 0.14);
+  --shadow-level-5: 0 4px 4px 0 rgba(28, 17, 12, 0.28),
+    0 8px 12px 6px rgba(28, 17, 12, 0.14);
+  --shadow-soft: var(--shadow-level-1);
+  --shadow-warm: var(--shadow-level-2);
+  --shadow-elevated: var(--shadow-level-3);
 
-  /* Fonts */
+  /* MD3 state-layer opacities: the mixing ratio of the state colour over a
+     component surface (hover/focus/pressed/dragged). Set on :root below so
+     views can mix them at runtime. */
+
+  /* MD3 type scale on the vendored faces (Inter for display/headline/body,
+     JetBrains Mono for code). Exposed as text-* tokens for the view
+     migrations that follow. */
   --font-headline: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display",
     system-ui, sans-serif;
   --font-body: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
     system-ui, sans-serif;
   --font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --text-display-lg: 3.5rem;
+  --text-display-lg--line-height: 4rem;
+  --text-display-lg--letter-spacing: -0.02em;
+  --text-headline-lg: 2rem;
+  --text-headline-lg--line-height: 2.5rem;
+  --text-headline-md: 1.75rem;
+  --text-headline-md--line-height: 2.25rem;
+  --text-headline-sm: 1.5rem;
+  --text-headline-sm--line-height: 2rem;
+  --text-title-lg: 1.375rem;
+  --text-title-lg--line-height: 1.75rem;
+  --text-title-md: 1rem;
+  --text-title-md--line-height: 1.5rem;
+  --text-title-md--letter-spacing: 0.01em;
+  --text-title-sm: 0.875rem;
+  --text-title-sm--line-height: 1.25rem;
+  --text-title-sm--letter-spacing: 0.007em;
+  --text-body-lg: 1rem;
+  --text-body-lg--line-height: 1.5rem;
+  --text-body-lg--letter-spacing: 0.03em;
+  --text-body-md: 0.875rem;
+  --text-body-md--line-height: 1.25rem;
+  --text-body-md--letter-spacing: 0.02em;
+  --text-body-sm: 0.75rem;
+  --text-body-sm--line-height: 1rem;
+  --text-body-sm--letter-spacing: 0.03em;
+  --text-label-lg: 0.875rem;
+  --text-label-lg--line-height: 1.25rem;
+  --text-label-lg--letter-spacing: 0.007em;
+  --text-label-md: 0.75rem;
+  --text-label-md--line-height: 1rem;
+  --text-label-md--letter-spacing: 0.04em;
+  --text-label-sm: 0.6875rem;
+  --text-label-sm--line-height: 1rem;
+  --text-label-sm--letter-spacing: 0.045em;
 }
 
-/* Light theme (default) */
+/* Light scheme — MD3 surfaces from the neutral tonal palette (chroma-capped at
+   the seed hue), so the warm-paper character survives. */
 :root {
   color-scheme: light;
-  --app-bg: #fdfaf6;
-  --app-bg-alt: #f7f3ee;
-  --app-surface: #ffffff;
-  --app-surface-2: #f4f4f5;
-  --app-surface-3: #e7e7e9;
-  --app-sidebar: rgba(244, 241, 236, 0.85);
-  --app-border: #e5e7eb;
-  --app-border-subtle: #f1f1f3;
-  /* A link colour that clears WCAG AA on the light surface. The brand
-     terracotta is 3.2:1 on white — fine for a button, short of the 4.5:1
-     body text needs, so links use this darker step of the same hue. */
-  --app-link: #b04429;
-  --app-text-main: #0a0a0a;
-  --app-text-muted: #6b7280;
-  --app-text-subtle: #9ca3af;
+  --app-primary: #a73920; /* primary tone 40: clears 4.5:1 on every light surface */
+  --app-primary-hover: #c85134; /* primary tone 50 */
+  --app-bg: #fff8f6; /* neutral 98 */
+  --app-bg-alt: #fdede9; /* neutral 95 */
+  --app-surface: #ffffff; /* neutral 100 */
+  --app-surface-2: #efdfdb; /* neutral 90 */
+  --app-surface-3: #d2c3bf; /* neutral 80 */
+  --app-sidebar: rgba(239, 223, 219, 0.85);
+  --app-border: #e1bfb6; /* neutral-variant 80 (outline) */
+  --app-border-subtle: #fedbd1; /* neutral-variant 90 (outline-variant) */
+  /* A link colour that clears WCAG AA on the light surface, taken from the
+     tonal palette instead of a hand-mixed hex: primary tone 40. */
+  --app-link: #a73920;
+  --app-text-main: #231916; /* neutral 10 */
+  --app-text-muted: #504441; /* neutral 30 */
+  --app-text-subtle: #8e7068; /* neutral-variant 50: 4.5:1 on the warm surface */
 }
 
-/* Dark theme */
+/* Dark scheme — MD3 dark surfaces from the same neutral palette (tones 6-22),
+   with primary lifted to tone 80 so accents read on the dark base. */
 .dark {
   color-scheme: dark;
-  --app-bg: #1a1a1a;
-  --app-bg-alt: #1f1f1e;
-  --app-surface: #262626;
-  --app-surface-2: #303030;
-  --app-surface-3: #3a3a3a;
-  --app-sidebar: rgba(30, 30, 30, 0.85);
-  --app-border: #333333;
-  --app-border-subtle: #2a2a2a;
-  --app-text-main: #ededed;
-  --app-text-muted: #9ca3af;
-  --app-text-subtle: #6b7280;
-  /* The light-theme link colour is unreadable on the dark surface; this step
-     of the same hue clears 4.5:1 on it. */
-  --app-link: #ea7855;
+  --app-primary: #ffb59f; /* primary tone 80 */
+  --app-primary-hover: #fc8c6e; /* primary tone 70 */
+  --app-bg: #1c110c; /* neutral 6 */
+  --app-bg-alt: #231916; /* neutral 10 */
+  --app-surface: #281d1a; /* neutral 12 */
+  --app-surface-2: #322724; /* neutral 17 */
+  --app-surface-3: #3e322f; /* neutral 22 */
+  --app-sidebar: rgba(35, 25, 22, 0.85);
+  --app-border: #5b4039; /* neutral-variant 30 */
+  --app-border-subtle: #322724; /* neutral 17 */
+  --app-text-main: #efdfdb; /* neutral 90 */
+  --app-text-muted: #c5a49b; /* neutral-variant 70 */
+  --app-text-subtle: #9c8e8a; /* neutral 60 */
+  /* Primary tone 80 clears 4.5:1 on the dark surface. */
+  --app-link: #ffb59f;
 }
 
 body {

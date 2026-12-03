@@ -1,0 +1,5 @@
+### style(web): design tokens migrated to MD3-Expressive
+
+- Why: the dashboard carried the upstream decolua warm-paper tokens unchanged; issue #1039 asked for the MD3-Expressive direction, approved with tokens first and view-by-view migration after (AGENTS.md §6.F budget: no new fonts, no new origins).
+- What: `web/src/index.css` token layer rewritten to MD3 — tonal palettes derived from the terracotta seed `#e56a4a` (primary role tone 40 light / 80 dark for WCAG AA), MD3 shape scale (`--radius-*` remapped), elevation levels 1-5 with the old shadow names kept as aliases, MD3 type scale on the vendored Inter/JetBrains Mono, and state-layer opacities. Token NAMES are unchanged, so no component edits; only the token layer moved.
+- How verified: `bun test src scripts` 1146 pass / 0 fail; `make vet-svelte` 0 unresolved identifiers; `bun run build` pre-compressed total 1905 KB → 395 KB brotli (base) vs 1908 KB → 395 KB (branch) — no budget regression; before/after screenshots (login + dashboard) in `docs/screenshots/`.
