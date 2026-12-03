@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"net/http"
 	"slices"
 	"sort"
@@ -10,6 +11,7 @@ import (
 
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/providers"
+	internalproxy "9router/proxy/internal/proxy"
 )
 
 func isRetryableComboError(ue *upstreamError) bool {
@@ -62,6 +64,21 @@ func noteRequestScoped(slot **upstreamError, ue *upstreamError) {
 	if *slot == nil && isRequestScopedComboError(ue) {
 		*slot = ue
 	}
+}
+
+// preOutputBillingQuotaError reports whether fwdErr is a pre-output in-band
+// streaming failure that carried a structured billing-quota exhaustion code
+// (insufficient_quota / credit_balance_exhausted). The stream was never
+// committed, so the failure is reversible and credential-scoped: the combo
+// must fail over to the next candidate (rotating the account) rather than
+// stopping the chain and parking the model. It is false once output committed
+// the stream — no replay — and for every other in-band error.
+func preOutputBillingQuotaError(fwdErr error) bool {
+	var ibe *internalproxy.InbandFinishError
+	if !errors.As(fwdErr, &ibe) {
+		return false
+	}
+	return ibe.InbandPreOutput() && ibe.InbandBillingQuota()
 }
 
 func (h *ChatHandler) comboFallbackCombos(comboName string) []string {

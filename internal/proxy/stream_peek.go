@@ -221,9 +221,17 @@ func inbandErrorCarried(data []byte) bool {
 }
 
 // inbandEventError turns a provider error frame into the failure the fallback
-// layer retries on, preserving the provider's own status when it gave one.
+// layer retries on, preserving the provider's own status when it gave one. A
+// structured billing-quota exhaustion code (insufficient_quota /
+// credit_balance_exhausted) is credential-scoped, so it is reported as a 429
+// even when the frame carried no numeric status: the combo then rotates the
+// account instead of parking the model.
 func inbandEventError(ev SSEEvent) error {
-	if code, msg, found := DetectInbandSSEError(append([]byte("data: "), ev.Data...)); found {
+	line := append([]byte("data: "), ev.Data...)
+	if code, msg, found := DetectInbandSSEError(line); found {
+		if inbandBillingQuota(line) {
+			code = http.StatusTooManyRequests
+		}
 		return UpstreamFailure(code, msg)
 	}
 	if msg := strings.TrimSpace(string(ev.Data)); msg != "" {

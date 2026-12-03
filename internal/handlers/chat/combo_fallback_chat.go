@@ -301,7 +301,11 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				// would replay the business request.
 				if !isStream {
 					fwdCtx = internalproxy.WithZeroContentProbe(candidateCtx, !isLastModel && !customJSON)
-				} else if !isLastModel && !customJSON {
+				} else if !customJSON {
+					// Every non-customJSON member gets the peeker so a
+					// pre-output in-band failure is still reversible. The
+					// last member only classifies (Finish's zero-content
+					// path); failover branches are unreachable for it.
 					streamPeeker = internalproxy.NewStreamContentPeeker(candidateWriter)
 					targetWriter = streamPeeker
 				}
@@ -346,6 +350,29 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						break
 					}
 					if errors.Is(fwdErr, internalproxy.ErrStreamingInbandError) {
+						if preOutputBillingQuotaError(fwdErr) {
+							// A structured billing-quota rejection
+							// (insufficient_quota / credit_balance_exhausted)
+							// arrived before any output committed the stream.
+							// The failure is reversible and credential-scoped:
+							// rotate the account instead of parking the model,
+							// and never replay committed output.
+							log.Info("combo", "pre-output billing quota, next candidate",
+								"provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+							var qerr *upstreamError
+							if !errors.As(fwdErr, &qerr) {
+								qerr = &upstreamError{
+									StatusCode: http.StatusTooManyRequests,
+									Body:       upstreamErrorBody(fwdErr.Error()),
+								}
+							}
+							retry.note(qerr)
+							lastErr = qerr
+							if isKnownNoAuth {
+								break
+							}
+							continue
+						}
 						// A provider-injected in-band error is an explicit
 						// failure signal. The peeker already committed the
 						// error frame to the client, so stop the chain and

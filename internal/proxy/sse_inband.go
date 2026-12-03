@@ -154,6 +154,71 @@ func parseInbandError(payload []byte) (int, string, bool) {
 	return inbandStatusCode(obj.Code, obj.Status), inbandMessage(msg), true
 }
 
+// inbandBillingQuota reports whether an in-band SSE line carries a structured
+// billing-quota exhaustion code — error.type/error.code of insufficient_quota
+// or credit_balance_exhausted, in the envelope or nested under body/response.
+// It reads the code alone (never prose), so a request that merely quotes the
+// phrase cannot be mistaken for a spent balance. Credential-scoped: the caller
+// rotates the account rather than parking the model.
+func inbandBillingQuota(line []byte) bool {
+	payload := inbandPayload(line)
+	if payload == nil {
+		return false
+	}
+	var env struct {
+		Type jsontext.Value `json:"type"`
+		Body struct {
+			Error struct {
+				Type jsontext.Value `json:"type"`
+				Code jsontext.Value `json:"code"`
+			} `json:"error"`
+		} `json:"body"`
+		Response struct {
+			Error struct {
+				Type jsontext.Value `json:"type"`
+				Code jsontext.Value `json:"code"`
+			} `json:"error"`
+		} `json:"response"`
+		Error struct {
+			Type jsontext.Value `json:"type"`
+			Code jsontext.Value `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(payload, &env, handlerutil.UpstreamBody) != nil {
+		return false
+	}
+	for _, raw := range []jsontext.Value{
+		env.Error.Type, env.Error.Code,
+		env.Body.Error.Type, env.Body.Error.Code,
+		env.Response.Error.Type, env.Response.Error.Code,
+		env.Type,
+	} {
+		if isBillingQuotaCode(raw) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBillingQuotaCode reads a JSON string code and matches it (case-folded)
+// against the two structured billing-quota exhaustion codes. A non-string
+// (numeric status) never matches.
+func isBillingQuotaCode(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return false
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s, handlerutil.UpstreamBody) != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "insufficient_quota", "credit_balance_exhausted":
+		return true
+	}
+	return false
+}
+
 // inbandMessage words the gateway error, keeping the provider text for
 // diagnosis and classification.
 func inbandMessage(providerMsg string) string {
