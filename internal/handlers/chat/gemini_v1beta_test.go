@@ -115,6 +115,13 @@ func TestGeminiStreamWriter_ErrorBuffering(t *testing.T) {
 // response has to be read off a real listener: httptest.ResponseRecorder is not
 // goroutine-safe and would race the ticker.
 func TestGeminiStreamGenerateContent_KeepAliveIsEmptyFrame(t *testing.T) {
+	// Drive the heartbeat at 50ms instead of the shipped 15s. The tick loop
+	// skips a tick whose stream was written within the interval, so 15s emits
+	// the first keep-alive on the second tick — ~30s, the whole deadline this
+	// test used to spend waiting. At 50ms the second frame arrives in ~100ms and
+	// the assertion measures the frame's shape, not the runner's speed.
+	geminiKeepAliveIntervalNs.Store(int64(50 * time.Millisecond))
+	t.Cleanup(func() { geminiKeepAliveIntervalNs.Store(0) })
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 
@@ -173,7 +180,8 @@ func TestGeminiStreamGenerateContent_KeepAliveIsEmptyFrame(t *testing.T) {
 
 	// The upstream holds the stream open after the first data frame, so every
 	// later frame is the gateway's keep-alive. Read frames until a second one
-	// arrives; 30s covers the 15s heartbeat interval with room to spare.
+	// arrives. The 5s deadline is a hundred ticks of the 50ms period installed
+	// above: it bounds a hang without measuring how loaded the runner is.
 	frames := make(chan string, 8)
 	go func() {
 		defer close(frames)
@@ -185,7 +193,7 @@ func TestGeminiStreamGenerateContent_KeepAliveIsEmptyFrame(t *testing.T) {
 
 	var body strings.Builder
 	second := ""
-	deadline := time.After(30 * time.Second)
+	deadline := time.After(5 * time.Second)
 	for second == "" {
 		select {
 		case line, ok := <-frames:
