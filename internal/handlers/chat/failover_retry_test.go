@@ -136,3 +136,66 @@ func TestHandleAccountFallback_TransportFailureWalksRotation(t *testing.T) {
 		t.Errorf("healthy account hits = %d, want 1", got)
 	}
 }
+
+// TestHandleAccountFallback_PinnedEgressRefusalFailsClosed pins the other half
+// of the pinned contract: when the pinned account's assigned proxy pool cannot
+// serve, the request must end there instead of walking to a healthy sibling.
+// Nothing left the process on the pinned attempt, so a second account would
+// send the request over an egress the operator did not choose.
+func TestHandleAccountFallback_PinnedEgressRefusalFailsClosed(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections WHERE provider = 'deepseek'`); err != nil {
+		t.Fatalf("clear seeded connections: %v", err)
+	}
+	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS proxyPools (
+		id TEXT PRIMARY KEY,
+		isActive INTEGER DEFAULT 1,
+		testStatus TEXT,
+		data TEXT NOT NULL,
+		createdAt TEXT NOT NULL,
+		updatedAt TEXT NOT NULL
+	)`); err != nil {
+		t.Fatalf("create proxyPools table: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO proxyPools (id, isActive, testStatus, data, createdAt, updatedAt)
+		VALUES ('pool-inactive', 0, 'unknown', '{"name":"inactive","proxyUrl":"http://127.0.0.1:1"}', '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`); err != nil {
+		t.Fatalf("insert inactive pool: %v", err)
+	}
+
+	siblingHits := &atomic.Int32{}
+	sibling := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siblingHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(upstreamJSON))
+	}))
+	defer sibling.Close()
+
+	seedConnDB(t, database, "deepseek", "conn-pinned", "sk-pinned", "https://api.deepseek.com")
+	seedConnDB(t, database, "deepseek", "conn-sibling", "sk-sibling", sibling.URL)
+	if _, err := database.Exec(`UPDATE providerConnections SET priority = 0 WHERE id = 'conn-pinned'`); err != nil {
+		t.Fatalf("set pinned priority: %v", err)
+	}
+	if _, err := database.Exec(`UPDATE providerConnections SET priority = 1 WHERE id = 'conn-sibling'`); err != nil {
+		t.Fatalf("set sibling priority: %v", err)
+	}
+	if _, err := database.Exec(`UPDATE providerConnections
+		SET data = json_set(data, '$.proxyPoolId', 'pool-inactive') WHERE id = 'conn-pinned'`); err != nil {
+		t.Fatalf("bind pool to pinned connection: %v", err)
+	}
+
+	handler := NewChatHandler(db.NewRepo(database))
+	rec := httptest.NewRecorder()
+	err := handler.handleAccountFallback(context.Background(), rec, "deepseek", "deepseek-chat", "conn-pinned",
+		[]byte(`{"model":"deepseek-chat","messages":[{"role":"user","content":"hello"}]}`), false, false, "/v1/chat/completions")
+	if err == nil {
+		t.Fatal("expected the pinned egress refusal to fail the request closed")
+	}
+	if !isProxyEgressRefusal(err) {
+		t.Errorf("error = %v, want the proxy-egress refusal", err)
+	}
+	if got := siblingHits.Load(); got != 0 {
+		t.Errorf("healthy sibling hits = %d, want 0: the refusal must not walk to another egress", got)
+	}
+}
