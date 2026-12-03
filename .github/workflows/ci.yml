@@ -442,8 +442,20 @@ jobs:
       # `-covermode=atomic` even without -race: the default `set` mode is
       # undefined under concurrent execution, and several packages run tests in
       # parallel, which would make the total vary between runs for no reason.
+      #
+      # `-coverpkg=./...` is load-bearing: without it, the packages that import
+      # `internal/daemon` are compiled in two different configurations during
+      # one `go test ./...` (instrumented for cmd/9router-go's own test binary,
+      # plain for every other test binary that imports it), and the second
+      # link fails with
+      #   link: fingerprint mismatch: 9router/proxy/internal/daemon has X,
+      #   import from 9router/proxy/cmd/9router-go expecting Y
+      # listing all packages once makes every build share one configuration.
+      # This is not cache-related: the pristine tree with a cold build cache
+      # and this exact command fails the same way.
+      # Fix: #1767.
       - name: Test with coverage
-        run: go test -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+        run: go test -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
       - name: Coverage gate
         run: bash scripts/coverage-gate.sh coverage.out
       # Published so a reviewer can see *which* functions moved, not just that

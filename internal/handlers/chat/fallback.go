@@ -399,6 +399,9 @@ func (h *ChatHandler) handleAccountFallback(
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
 			}
+			if h.skipClassifiedEmptyContent(ctx, &excludeIDs, connObj.ID, provider, model, ue) {
+				continue
+			}
 			// A free-tier refusal says nothing about the account or the model:
 			// the gate is not serving this EGRESS at the moment. Exclude the
 			// pool that served the attempt and retry the same account through

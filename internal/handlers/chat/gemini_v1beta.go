@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
@@ -113,6 +115,24 @@ func (h *ChatHandler) HandleGeminiListModels(w http.ResponseWriter, r *http.Requ
 // lane keeps ": keep-alive\n\n".
 var geminiSSEKeepAliveFrame = []byte("\n\n")
 
+// geminiKeepAliveIntervalNs overrides the /v1beta keep-alive period; 0 keeps
+// internalproxy.DefaultHeartbeatInterval. Test-only.
+//
+// The tick loop skips a tick whose stream was written within the interval, so a
+// 15s period emits the first keep-alive on the *second* tick, ~30s in — which
+// was exactly the deadline the keep-alive test waited out. Under -race on a
+// loaded runner that write lands after the deadline and the test fails on
+// timing rather than on behaviour. Letting the test drive the period to
+// milliseconds keeps it off the wall clock without changing the shipped 15s
+// heartbeat. Atomic because a stream from the previous test may still be
+// reading it while the next test installs a value.
+var geminiKeepAliveIntervalNs atomic.Int64
+
+// geminiKeepAliveInterval is the period to hand the heartbeat writer.
+func geminiKeepAliveInterval() time.Duration {
+	return time.Duration(geminiKeepAliveIntervalNs.Load())
+}
+
 // HandleGeminiGenerateContent serves the two POST actions.
 func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
@@ -215,7 +235,7 @@ func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http
 type geminiStreamWriter struct {
 	ctx    context.Context
 	w      http.ResponseWriter
-	hw     *internalproxy.HeartbeatWriter
+	hb     *internalproxy.HeartbeatWriter
 	model  string
 	header http.Header
 
@@ -251,8 +271,8 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		// ticker started before the 200 commits can put an empty frame on the
 		// wire first, and net/http would then answer 200 while the caller
 		// still believed it could send a JSON error with a real status.
-		s.hw = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, 0, geminiSSEKeepAliveFrame)
-		s.hw.WriteHeader(http.StatusOK)
+		s.hb = internalproxy.NewHeartbeatWriterWithFrame(s.ctx, s.w, geminiKeepAliveInterval(), geminiSSEKeepAliveFrame)
+		s.hb.WriteHeader(http.StatusOK)
 		s.headersSent = true
 		// The heartbeat starts only once 200 is committed. A pre-header tick
 		// would put bytes on the wire ahead of WriteHeader, and net/http would
@@ -262,7 +282,7 @@ func (s *geminiStreamWriter) WriteHeader(status int) {
 		// shortcut: a 200 that commits and then fails mid-stream cannot become a
 		// JSON error anyway, and the empty frame costs such a client nothing.
 		// Upgrade only if a Gemini keep-alive ever has to carry a payload.
-		s.hw.Flush()
+		s.hb.Flush()
 	}
 }
 
@@ -301,9 +321,9 @@ func (s *geminiStreamWriter) Write(b []byte) (int, error) {
 // closeHeartbeat stops the keep-alive ticker. Called on every exit from the
 // streaming path, including the error returns that never committed headers.
 func (s *geminiStreamWriter) closeHeartbeat() {
-	if s.hw != nil {
-		_ = s.hw.Close()
-		s.hw = nil
+	if s.hb != nil {
+		_ = s.hb.Close()
+		s.hb = nil
 	}
 }
 
@@ -323,18 +343,18 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) error {
 	if payload == "" || payload == "[DONE]" {
 		return nil
 	}
-	if s.hw == nil {
+	if s.hb == nil {
 		return nil
 	}
 	if _, _, found := internalproxy.DetectInbandSSEError([]byte(payload)); found {
-		s.relayErr = internalproxy.SSECopyFormat(s.hw, strings.NewReader("data: "+payload+"\n\n"), s.hw, internalproxy.SSEFormatGemini, nil)
+		s.relayErr = internalproxy.SSECopyFormat(s.hb, strings.NewReader("data: "+payload+"\n\n"), s.hb, internalproxy.SSEFormatGemini, nil)
 		return s.relayErr
 	}
 	frame, ok := translator.ChatChunkToGemini([]byte(payload), s.model)
 	if !ok {
 		return nil
 	}
-	// One hw.Write for the whole frame: the heartbeat takes the same lock per
+	// One hb.Write for the whole frame: the heartbeat takes the same lock per
 	// tick, so a keep-alive can never land between "data: ", the payload and the
 	// blank line that terminates the SSE event. The lock is held for one write,
 	// not three plus a flush, so a slow client cannot starve the ticker.
@@ -342,8 +362,8 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) error {
 	out = append(out, "data: "...)
 	out = append(out, frame...)
 	out = append(out, "\n\n"...)
-	_, err := s.hw.Write(out)
-	s.hw.Flush()
+	_, err := s.hb.Write(out)
+	s.hb.Flush()
 	return err
 }
 
@@ -372,13 +392,13 @@ func (s *geminiStreamWriter) fail(status int, message string) {
 	if s.relayErr != nil {
 		return
 	}
-	if s.status == http.StatusOK && s.headersSent && s.hw != nil {
+	if s.status == http.StatusOK && s.headersSent && s.hb != nil {
 		if s.lineBuf.Len() > 0 {
 			_ = s.processLine(s.lineBuf.Bytes())
 			s.lineBuf.Reset()
 		}
-		_, _ = s.hw.Write(internalproxy.BuildStreamErrorBytes(status, message, internalproxy.SSEFormatGemini))
-		s.hw.Flush()
+		_, _ = s.hb.Write(internalproxy.BuildStreamErrorBytes(status, message, internalproxy.SSEFormatGemini))
+		s.hb.Flush()
 		return
 	}
 	writeGeminiError(s.w, status, geminiStatusName(status), message)

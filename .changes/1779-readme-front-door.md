@@ -1,0 +1,5 @@
+### docs(readme): front-door docs link and computed catalog counts
+
+- Why: the README's first screen buried the wiki behind features/upstream sections, and the provider/model headline numbers were hand-typed claims with no regeneration path.
+- What: a consolidated `📚 Docs` link to the wiki site now sits first in the top nav row, a note under the headline documents `go run ./scripts/count-catalog` as the regeneration command, and that command prints provider/model/free counts computed from `internal/providers` (`ProviderRegistry` + `GetProviderModels`) instead of any hand-edited value.
+- How verified: `go run ./scripts/count-catalog` prints `providers: 163`, `models (distinct ids): 1044`, `models (provider/model pairs): 1630`, `free providers: 29` — the headline floors (`150+`, `1000+`) hold; `go build ./...` and `go vet ./scripts/count-catalog` pass; the docs link returns HTTP 200.

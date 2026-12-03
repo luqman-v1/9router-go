@@ -206,8 +206,17 @@ func (h *MediaHandler) tryJSONMediaLaneConn(
 	}
 
 	apiKey := chat.ExtractAPIKey(connData)
-	if apiKey == "" {
+	if apiKey == "" && !providers.IsLocalByDesign(modelInfo.Provider) {
 		return &jsonMediaAttemptErr{status: http.StatusUnauthorized, jsonMsg: "no API key found", retryable: true}
+	}
+
+	ctx := r.Context()
+	// A local-by-design provider dials the operator's own loopback daemon.
+	// The chat lane marks that context loopback-safe before dispatch; this
+	// lane must do the same or the SSRF dial guard refuses every request
+	// under ALLOW_PRIVATE_NETWORKING=false.
+	if providers.IsLocalByDesign(modelInfo.Provider) {
+		ctx = proxy.WithAllowLoopback(ctx)
 	}
 
 	targetURL := buildURL(providerCfg.BaseURL)
@@ -226,13 +235,19 @@ func (h *MediaHandler) tryJSONMediaLaneConn(
 		targetURL = strings.Replace(targetURL, "{accountId}", accountID, 1)
 	}
 	targetURL = strings.ReplaceAll(targetURL, "{model}", modelInfo.Model)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(finalBody))
 	if err != nil {
 		return &jsonMediaAttemptErr{status: http.StatusInternalServerError, jsonMsg: fmt.Sprintf("create request: %v", err), retryable: false}
 	}
 
 	req.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
-	handlerutil.SetAuthHeader(req, apiKey, providerCfg.AuthHeader, providerCfg.AuthScheme)
+	// A local-by-design provider may hold no key by design: the daemon on
+	// loopback is unauthenticated, and upstream sends no Authorization header
+	// for it (decolua/9router@10cd6c08). An empty key must not become a
+	// dangling "Bearer " header on that lane.
+	if apiKey != "" {
+		handlerutil.SetAuthHeader(req, apiKey, providerCfg.AuthHeader, providerCfg.AuthScheme)
+	}
 	for k, v := range providerCfg.StaticHeaders {
 		if req.Header.Get(k) == "" {
 			req.Header.Set(k, v)

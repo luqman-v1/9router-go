@@ -199,11 +199,31 @@ func toResponsesUsage(u *OpenAIUsage) *ResponsesUsage {
 		OutputTokens: u.CompletionTokens,
 		TotalTokens:  u.PromptTokens + u.CompletionTokens,
 	}
-	if cached := u.GetCachedTokens(); cached > 0 {
-		out.InputTokensDetails = &ResponsesInputDetails{CachedTokens: cached}
+	cached := u.GetCachedTokens()
+	// The write is resolved from whichever container carried it, so the
+	// Responses client sees the count the dashboard bills from.
+	creation := u.CacheCreationInputTokens
+	if n := cacheCreationTokens(u); n != nil {
+		creation = *n
+	}
+	if cached > 0 || creation != 0 {
+		details := &ResponsesInputDetails{
+			CachedTokens:               cached,
+			CacheCreation5mInputTokens: u.CacheCreation5mInputTokens,
+			CacheCreation1hInputTokens: u.CacheCreation1hInputTokens,
+		}
+		if creation != 0 {
+			details.CacheCreationTokens = creation
+			if inPrompt := cacheCreationInPrompt(u); inPrompt != nil {
+				details.CacheCreationInPrompt = inPrompt
+			}
+		}
+		out.InputTokensDetails = details
 	}
 	if reasoning := u.ReasoningTokens(); reasoning > 0 {
 		out.OutputTokensDetails = &ResponsesOutputDetails{ReasoningTokens: reasoning}
 	}
-	return out
+	// Fold the write back into the context total only at this boundary, and
+	// only when the provider said the prompt total excludes it.
+	return normalizeResponsesContextUsage(out)
 }

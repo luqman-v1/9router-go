@@ -109,6 +109,11 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 				if err == nil {
 					cached := CachedTokensFromJSON(rawUsage)
 					cacheCreate := usageInt(u["cache_creation_input_tokens"])
+					// A gateway that nests the write instead of reporting the
+					// flat Anthropic key still has to have it counted.
+					if n, ok := cacheCreationTokensFromUsage(rawUsage); ok {
+						cacheCreate = n
+					}
 					cache5m, cache1h := claudeCacheCreationFromMap(u["cache_creation"])
 					state.Usage = NormalizeClaudeUsage(&OpenAIUsage{
 						PromptTokens:               usageInt(u["input_tokens"]),
@@ -402,11 +407,20 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 		msgObj["tool_calls"] = toolCalls
 	}
 
+	cacheCreate := raw.Usage.CacheCreationInputTokens
+	var rawEnv struct {
+		Usage jsontext.Value `json:"usage"`
+	}
+	if json.Unmarshal(claudeBody, &rawEnv) == nil {
+		if n, ok := cacheCreationTokensFromUsage(rawEnv.Usage); ok {
+			cacheCreate = n
+		}
+	}
 	usage := NormalizeClaudeUsage(&OpenAIUsage{
 		PromptTokens:             raw.Usage.InputTokens,
 		CompletionTokens:         raw.Usage.OutputTokens,
 		CachedTokens:             raw.Usage.CacheReadInputTokens,
-		CacheCreationInputTokens: raw.Usage.CacheCreationInputTokens,
+		CacheCreationInputTokens: cacheCreate,
 	})
 	raw.Usage.CacheCreation.apply(usage)
 	respObj := map[string]any{
