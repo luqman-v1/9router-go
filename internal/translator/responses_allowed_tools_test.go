@@ -169,6 +169,37 @@ func TestResponsesToChatRequest_AllowedToolsFailsClosed(t *testing.T) {
 			name:       "namespace_name function entry blocks all",
 			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"js","namespace_name":"mcp__node_repl"}]}`,
 		},
+		{
+			// Presence, not a non-empty value: an empty qualifier is still an
+			// ownership claim this gateway cannot verify.
+			name:       "empty namespace qualifier blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"js","namespace":""}]}`,
+		},
+		{
+			// A whitespace-only qualifier is likewise unverifiable.
+			name:       "blank namespace qualifier blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"js","namespace":"   "}]}`,
+		},
+		{
+			// A non-string qualifier is malformed, not absent.
+			name:       "non-string namespace qualifier blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"js","namespace":123}]}`,
+		},
+		{
+			// A qualifier nested in the function object is the same claim.
+			name:       "nested function namespace qualifier blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","function":{"name":"js","namespace":"mcp__node_repl"}}]}`,
+		},
+		{
+			// ...including an empty one.
+			name:       "nested function empty namespace qualifier blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","function":{"name":"js","namespace":""}}]}`,
+		},
+		{
+			// A qualifier nested in a custom object is the same claim.
+			name:       "nested custom namespace qualifier blocks all",
+			toolChoice: `{"type":"allowed_tools","mode":"auto","tools":[{"type":"custom","custom":{"name":"exec","namespace_name":"mcp__node_repl"}}]}`,
+		},
 	}
 
 	for _, tc := range cases {

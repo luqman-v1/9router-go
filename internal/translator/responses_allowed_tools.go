@@ -143,11 +143,19 @@ func matchesAllowedToolEntry(name string, entry map[string]any) bool {
 }
 
 // hasNamespaceQualifier reports whether the entry carries a namespace
-// qualifier in any spelling the Responses dialect uses. The declared tools are
-// flattened to bare functions, so no qualifier can be checked against them.
+// qualifier in any spelling the Responses dialect uses, at the top level or
+// inside the function/custom object. Presence alone is enough: the declared
+// tools are flattened to bare functions, so no qualifier can be checked
+// against them, and a malformed or empty value is still an ownership claim
+// this gateway cannot verify.
 func hasNamespaceQualifier(entry map[string]any) bool {
-	for _, key := range []string{"namespace", "namespace_name", "namespaceName"} {
-		if v, _ := entry[key].(string); strings.TrimSpace(v) != "" {
+	if hasNamespaceQualifierKey(entry) {
+		return true
+			return true
+		}
+	}
+	for _, key := range []string{"function", "custom"} {
+		if nested, ok := entry[key].(map[string]any); ok && hasNamespaceQualifierKey(nested) {
 			return true
 		}
 	}
