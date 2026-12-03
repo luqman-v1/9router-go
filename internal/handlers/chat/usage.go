@@ -451,14 +451,19 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	usageConnID, usageAPIKey, usageEndpoint := info.ConnectionID, info.APIKey, info.Endpoint
 	usagePrompt, usageCompletion := usage.PromptTokens, usage.CompletionTokens
 	usageTotal := totalTokens
-	enqueueUsageWrite(func() {
-		if repo == nil {
-			return
-		}
-		if err := repo.InsertUsageHistory(usageProvider, usageModel, usageConnID, maskAPIKey(usageAPIKey), usageEndpoint, usagePrompt, usageCompletion, cost, "success", usageTotal, metaJSON, tokensJSON, clientKey); err != nil {
-			log.Error("usage", "insert failed", "error", err)
-		}
-	})
+	// The request's rows go into one bundle and one transaction. The detail row
+	// is filled in below when detail logging is on; without it the bundle is a
+	// history row alone, which is what a logs-off deployment writes anyway.
+	// A pointer, not a value: the detail row below is filled in after this
+	// enqueue, and the job must see it. Both writes stay in the same job, so the
+	// bundle is fully built before the worker runs it.
+	bundle := &db.UsageBundleWrite{
+		Provider: usageProvider, Model: usageModel, ConnectionID: usageConnID,
+		APIKey: maskAPIKey(usageAPIKey), Endpoint: usageEndpoint,
+		PromptTokens: usagePrompt, CompletionTkns: usageCompletion,
+		Cost: cost, Status: "success", TotalTokens: usageTotal,
+		Meta: metaJSON, TokensJSON: tokensJSON, ClientKey: clientKey,
+	}
 
 	// Prometheus mirrors the row that was just inserted: a request is counted
 	// once, labelled with the provider/model the usage row names, and never
@@ -581,16 +586,21 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	}
 	// Only the write leaves.
 	if logDetail {
-		detailRepo := h.Repo
-		detailID, detailProvider := reqID, info.Provider
-		detailModel, detailConn := info.Model, info.ConnectionID
-		detailData := string(reqData)
-		enqueueUsageWrite(func() {
-			if err := detailRepo.InsertRequestDetail(detailID, detailProvider, detailModel, detailConn, "success", detailData); err != nil {
-				log.Error("usage", "insert request detail failed", "error", err)
-			}
-		})
+		bundle.DetailID, bundle.DetailData = reqID, string(reqData)
 	}
+
+	// Enqueued here, after the detail fields are set: the async worker runs a
+	// job inline when the writer is in synchronous mode (tests, and the
+	// deploy-time switch), so a bundle enqueued earlier would land without the
+	// detail row beside it.
+	enqueueUsageWrite(func() {
+		if repo == nil {
+			return
+		}
+		if err := repo.WriteUsageBundle(*bundle); err != nil {
+			log.Error("usage", "insert failed", "error", err)
+		}
+	})
 
 	dailyProvider, dailyModel, dailyEndpoint := info.Provider, info.Model, info.Endpoint
 	dailyConn, dailyAPIKey := info.ConnectionID, info.APIKey
