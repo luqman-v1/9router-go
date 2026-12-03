@@ -151,11 +151,22 @@ func matchesAllowedToolEntry(name string, entry map[string]any) bool {
 func hasNamespaceQualifier(entry map[string]any) bool {
 	if hasNamespaceQualifierKey(entry) {
 		return true
-			return true
-		}
 	}
 	for _, key := range []string{"function", "custom"} {
 		if nested, ok := entry[key].(map[string]any); ok && hasNamespaceQualifierKey(nested) {
+			return true
+		}
+	}
+	return false
+}
+
+// namespaceQualifierKeys are the recognized qualifier spellings. A recognized
+// key is denied on presence, whatever its value's type or emptiness.
+var namespaceQualifierKeys = []string{"namespace", "namespace_name", "namespaceName"}
+
+func hasNamespaceQualifierKey(entry map[string]any) bool {
+	for _, key := range namespaceQualifierKeys {
+		if _, ok := entry[key]; ok {
 			return true
 		}
 	}
