@@ -158,6 +158,9 @@ func TestV1ChainReadsSettingsOnceAndSkipsPerRequestKeyWrite(t *testing.T) {
 	if n := cd.countFor("FROM settings WHERE id = 1"); n != 3 {
 		t.Errorf("3 requests read the settings row %d times, want 3 (one per request)", n)
 	}
+	if n := cd.countFor("FROM guardrail_policies"); n != 3 {
+		t.Errorf("3 requests ran %d guardrail policy queries, want 3 (one bulk read per request, memoized)", n)
+	}
 	if n := cd.countFor("UPDATE apiKeys SET lastUsedAt"); n != 0 {
 		t.Errorf("3 authenticated requests produced %d usage UPDATEs, want 0 inside the flush interval", n)
 	}
