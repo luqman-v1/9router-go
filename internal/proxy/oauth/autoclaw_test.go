@@ -2,10 +2,13 @@ package oauth
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/providers"
 )
 
 func TestRefreshAutoclawRoundTrip(t *testing.T) {
@@ -151,5 +154,55 @@ func TestRefreshAutoclawSendsSigningHeaders(t *testing.T) {
 	}
 	if gotSign != autoclawSign(gotTS) {
 		t.Errorf("X-Auth-Sign = %q, want signature over ts %q", gotSign, gotTS)
+	}
+}
+
+func TestRefreshAutoclawErrorsWhenAgentFallbackRepeats400002(t *testing.T) {
+	oldBase := autoclawBaseURL
+	defer func() { autoclawBaseURL = oldBase }()
+
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":400002}`))
+	}))
+	defer srv.Close()
+	autoclawBaseURL = srv.URL
+
+	res, err := refreshAutoclaw(t.Context(), &Params{RefreshToken: "rt-1"})
+	if err == nil {
+		t.Fatalf("expected non-nil error when both primary and fallback return code 400002; got res=%+v, err=nil", res)
+	}
+	if res != nil {
+		t.Fatalf("expected nil result on error, got %+v", res)
+	}
+	if len(paths) != 2 || paths[0] != autoclawRefreshPath || paths[1] != autoclawAgentRefreshPath {
+		t.Fatalf("refresh paths = %v, want primary then agent fallback", paths)
+	}
+}
+
+func TestRefreshAutoclawSurfacesNon2xxAsOAuthRefreshError(t *testing.T) {
+	oldBase := autoclawBaseURL
+	defer func() { autoclawBaseURL = oldBase }()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+	}))
+	defer srv.Close()
+	autoclawBaseURL = srv.URL
+
+	res, err := refreshAutoclaw(t.Context(), &Params{RefreshToken: "rt-1"})
+	if err == nil {
+		t.Fatalf("expected error on 401 status, got res=%+v", res)
+	}
+	var refreshErr *providers.OAuthRefreshError
+	if !errors.As(err, &refreshErr) {
+		t.Fatalf("expected *providers.OAuthRefreshError, got %T: %v", err, err)
+	}
+	if refreshErr.Status != http.StatusUnauthorized {
+		t.Fatalf("OAuthRefreshError.Status = %d, want %d", refreshErr.Status, http.StatusUnauthorized)
 	}
 }
