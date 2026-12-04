@@ -88,8 +88,9 @@ func (c *sqlCountConn) ExecContext(ctx context.Context, query string, args []dri
 // TestV1ChainReadsSettingsOnceAndSkipsPerRequestKeyWrite drives one request
 // through the same middleware stack router.go mounts (holders, RequireApiKey,
 // RequireRateLimit, guardrails.Inbound) and counts the SQLite work: one
-// settings-row read for the whole chain, the guardrail scope queries once,
-// and zero apiKeys usage UPDATEs inside the flush interval.
+// settings-row read for the whole chain, one guardrail policy read per request
+// (#1840 answers the whole scope chain from a single bulk statement instead of
+// one SELECT per link), and zero apiKeys usage UPDATEs inside the flush interval.
 func TestV1ChainReadsSettingsOnceAndSkipsPerRequestKeyWrite(t *testing.T) {
 	cd := &sqlCountDriver{inner: &sqlite.Driver{}, dsn: filepath.Join(t.TempDir(), "data.sqlite"), count: map[string]int{}}
 	conn := sql.OpenDB(cd)
@@ -136,23 +137,26 @@ func TestV1ChainReadsSettingsOnceAndSkipsPerRequestKeyWrite(t *testing.T) {
 
 	// Fire several requests: each is one request, and none may pay a settings
 	// re-read or a key-usage write.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
 			strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("Authorization", "Bearer sk-chain-test")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
+		before := cd.countFor("FROM guardrail_policies")
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("request %d: status = %d, want 200 (body %s)", i, rec.Code, rec.Body.String())
+		}
+		// One statement answers the whole scope chain. A per-scope regression
+		// shows up here as one query per link in the chain, not as one.
+		if n := cd.countFor("FROM guardrail_policies") - before; n != 1 {
+			t.Errorf("request %d ran %d guardrail policy queries, want 1 (one bulk read answers the scope chain)", i, n)
 		}
 	}
 
 	if n := cd.countFor("FROM settings WHERE id = 1"); n != 3 {
 		t.Errorf("3 requests read the settings row %d times, want 3 (one per request)", n)
-	}
-	if n := cd.countFor("FROM guardrail_policies"); n != 6 {
-		t.Errorf("3 requests ran %d guardrail policy queries, want 6 (global+apikey per request, memoized per request)", n)
 	}
 	if n := cd.countFor("UPDATE apiKeys SET lastUsedAt"); n != 0 {
 		t.Errorf("3 authenticated requests produced %d usage UPDATEs, want 0 inside the flush interval", n)
