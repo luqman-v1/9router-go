@@ -66,17 +66,17 @@ func normalizeFlatCacheHitPayload(payload []byte) []byte {
 	if !ok {
 		return payload
 	}
-	if rawDetails, ok := usage["prompt_tokens_details"]; ok {
-		var details map[string]jsontext.Value
-		if json.Unmarshal(rawDetails, &details) == nil {
-			if _, nested := details["cached_tokens"]; nested {
-				return payload
-			}
-		}
-	}
+	// Decode prompt_tokens_details once. An existing value that is not a
+	// JSON object (null, string, number, ...) or is malformed is left
+	// untouched, matching the sanitizer's toRecord() guard.
 	var details map[string]jsontext.Value
 	if rawDetails, exists := usage["prompt_tokens_details"]; exists {
-		_ = json.Unmarshal(rawDetails, &details)
+		if json.Unmarshal(rawDetails, &details) != nil || details == nil {
+			return payload
+		}
+		if _, nested := details["cached_tokens"]; nested {
+			return payload
+		}
 	}
 	if details == nil {
 		details = map[string]jsontext.Value{}

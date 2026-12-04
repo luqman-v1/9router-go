@@ -68,6 +68,21 @@ func TestNormalizeFlatCacheHitPayload(t *testing.T) {
 			wantSame: true,
 		},
 		{
+			name:     "non-object details untouched",
+			payload:  `{"id":"x","choices":[],"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":40,"prompt_tokens_details":"opaque"}}`,
+			wantSame: true,
+		},
+		{
+			name:     "null details untouched",
+			payload:  `{"id":"x","choices":[],"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":40,"prompt_tokens_details":null}}`,
+			wantSame: true,
+		},
+		{
+			name:     "numeric details untouched",
+			payload:  `{"id":"x","choices":[],"usage":{"prompt_tokens":100,"cache_read_input_tokens":25,"prompt_tokens_details":7}}`,
+			wantSame: true,
+		},
+		{
 			name:       "lone zero prompt_cache_hit maps to nested zero",
 			payload:    `{"id":"x","choices":[],"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":0}}`,
 			wantCached: `"cached_tokens":0`,
