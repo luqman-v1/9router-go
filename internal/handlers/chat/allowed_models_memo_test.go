@@ -42,7 +42,7 @@ func TestAllowedModelsForRequestReadsOncePerKey(t *testing.T) {
 		if err != nil {
 			t.Fatalf("memoized read: %v", err)
 		}
-		if &again == nil || len(again) != len(first) {
+		if len(again) != len(first) {
 			t.Fatalf("the memo answered %v after the rows changed, want the %v it first returned", again, first)
 		}
 	}
