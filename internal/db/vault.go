@@ -62,6 +62,7 @@ var providerSpecificSecretFields = []string{
 	// provider. It is a credential: the WAF reads it, and it decides whether
 	// the site's document path answers the router or challenges it.
 	"deepSeekCookie",
+	"firebaseIdToken",
 }
 
 // slotFields maps each sealed slot to the whitelisted data fields it holds.
@@ -343,7 +344,9 @@ func (r *Repo) sealConnectionData(ctx context.Context, id, data string) (string,
 				if plain, err := r.Vault().Open(secretWrapped, secretCt); err == nil {
 					if existingDecoded, ok := decodeObject(plain); ok {
 						for k, v := range existingDecoded {
-							nestedPayload[k] = v
+							if _, exists := nestedPayload[k]; !exists {
+								nestedPayload[k] = v
+							}
 						}
 					}
 				}
