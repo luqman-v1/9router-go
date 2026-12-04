@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -73,16 +74,27 @@ func findPartialJSON(t *testing.T, out []byte) string {
 }
 
 // BenchmarkToolArgBufferGrowth measures allocation growth through the actual
-// accumulation path. Linear buffering keeps allocations flat in chunk count.
+// production translator (TranslateOpenAIToClaudeStreamSession), not a bare
+// Builder: linear buffering keeps per-chunk allocations flat as the argument
+// stream grows (CLIProxyAPI codex_claude_response.go, main c5e4a6d6).
 func BenchmarkToolArgBufferGrowth(b *testing.B) {
-	const chunkSize = 64
-	chunk := strings.Repeat("x", chunkSize)
-	bufs := make(map[int]*strings.Builder)
-	bufs[0] = &strings.Builder{}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		bufs[0].WriteString(chunk)
+	for _, chunks := range []int{1, 100, 2000} {
+		b.Run(fmt.Sprintf("chunks=%d", chunks), func(b *testing.B) {
+			chunk := strings.Repeat("x", 64)
+			session := fmt.Sprintf("bench-%d", chunks)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				ClearStreamState(session)
+				SeedStreamState(session, "m")
+				for range chunks {
+					body := `{"id":"x","model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"fn","arguments":"` + chunk + `"}}]}}]}`
+					if _, err := TranslateOpenAIToClaudeStreamSession(session, []byte(body)); err != nil {
+						b.Fatalf("chunk: %v", err)
+					}
+				}
+				EnsureStreamClosed(session)
+			}
+		})
 	}
-	_ = bufs[0].String()
 }
