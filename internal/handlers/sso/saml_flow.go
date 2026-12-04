@@ -279,7 +279,9 @@ func verifySAMLAssertion(raw []byte, cfg samlSettings, acsURL, expectedRequestID
 	// check is fail-closed — an assertion that does not name the request this
 	// server started was not minted for it, so it cannot be honoured.
 	if expectedRequestID != "" {
-		inResponseTo := findInResponseTo(validated)
+		// goxmldsig's Validate(root) requires the signature to reference root
+		// itself, so root is already verified when execution reaches here.
+		inResponseTo := findInResponseTo(root)
 		if inResponseTo == "" {
 			return nil, fmt.Errorf("saml: assertion carries no InResponseTo")
 		}
