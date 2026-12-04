@@ -969,6 +969,8 @@ func handleKiroStream(w http.ResponseWriter, req *Request, upstream io.Reader) e
 
 	var accumulatedContent strings.Builder
 	var readErr error
+	var credits, contextPct float64
+	var creditUnit string
 
 	for {
 		frame, err := esr.ReadFrame()
@@ -1116,6 +1118,27 @@ func handleKiroStream(w http.ResponseWriter, req *Request, upstream io.Reader) e
 					flusher.Flush()
 				}
 			}
+		case "meteringEvent":
+			// Kiro bills in credits, not tokens; this is the only real cost
+			// figure it sends.
+			var payload struct {
+				Usage float64 `json:"usage"`
+				Unit  string  `json:"unit"`
+			}
+			if json.Unmarshal(frame.Payload, &payload) == nil {
+				credits += payload.Usage
+				creditUnit = payload.Unit
+			}
+		case "contextUsageEvent":
+			// The share of the model's context window this turn filled. It is
+			// the only input-size figure Kiro reports; Kiro sends no token
+			// counts and no cache counts.
+			var payload struct {
+				Percentage float64 `json:"contextUsagePercentage"`
+			}
+			if json.Unmarshal(frame.Payload, &payload) == nil {
+				contextPct = payload.Percentage
+			}
 		}
 	}
 	// Tool calls are only complete once the stream ends, so emit them here with
@@ -1189,14 +1212,37 @@ func handleKiroStream(w http.ResponseWriter, req *Request, upstream io.Reader) e
 		flusher.Flush()
 	}
 
+	// Kiro reports no token counts. contextUsagePercentage of the model's
+	// context window is the closest real input figure; 0 leaves the caller's
+	// body-size estimate in place.
 	inputTokens := 0
+	if window := providers.GetCapabilitiesForModel("kiro", kiroCatalogModel(kiroRequestModel(req))).ContextWindow; window > 0 && contextPct > 0 {
+		inputTokens = int(contextPct / 100 * float64(window))
+	}
 	outputTokens := len(accumulatedContent.String()) / 4
 	translator.SetUsage(req.Ctx, &translator.OpenAIUsage{
 		PromptTokens:     inputTokens,
 		CompletionTokens: outputTokens,
 	})
+	if credits > 0 {
+		// shortcut: credits only reach the log; the usage tables have no
+		// column for them. Add one (schema change) to show them in the dashboard.
+		log.Info("executor", "kiro metering", "credits", credits, "unit", creditUnit,
+			"context_pct", contextPct, "input_tokens", inputTokens)
+	}
 
 	return readErr
+}
+
+// kiroCatalogModel maps the requested model onto its catalog key: the
+// provider prefix and the 9router-only -thinking/-agentic suffixes go, the
+// dashed spelling stays (the dotted upstream alias is not a catalog key).
+func kiroCatalogModel(model string) string {
+	if _, after, ok := strings.Cut(model, "/"); ok {
+		model = after
+	}
+	model = strings.TrimSuffix(model, "-thinking")
+	return strings.TrimSuffix(model, "-agentic")
 }
 
 // sseCollectWriter is an http.ResponseWriter that keeps only the body. It lets
