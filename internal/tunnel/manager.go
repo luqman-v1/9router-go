@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	net "net"
 	"net/http"
@@ -155,6 +156,11 @@ type cancelToken struct {
 
 var svc = &service{cancelToken: &cancelToken{}}
 
+// ErrSpawnInProgress is returned when an enable is already running. It is a
+// distinct sentinel because the dashboard must answer 409 for it, not 500: a
+// start in flight is a retry hint, not a failure.
+var ErrSpawnInProgress = errors.New("tunnel.Enable: a tunnel start is already in progress")
+
 // IsReconnecting reports whether an enable is in flight. The dashboard uses it
 // to show "reconnecting" rather than "stopped".
 func IsReconnecting() bool {
@@ -189,7 +195,7 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 	svc.mu.Lock()
 	if svc.spawnInProgress {
 		svc.mu.Unlock()
-		return nil, fmt.Errorf("tunnel.Enable: a tunnel start is already in progress")
+		return nil, ErrSpawnInProgress
 	}
 	token := &cancelToken{}
 	svc.cancelToken = token
@@ -378,6 +384,10 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 			log.Warn("tunnel", "public URL not ready but the tunnel itself answers; accepting",
 				"publicUrl", public, "tunnelUrl", tunnelURL)
 		} else {
+			// The connector this enable spawned is abandoned, so it is killed
+			// here. Left running it keeps forwarding on a URL no state file
+			// describes, and the next enable has to kill it anyway.
+			Kill(port)
 			// The health failure is the one error an operator cannot diagnose
 			// from the UI alone: the tunnel process is up, the URL resolved,
 			// and the only missing piece is which of those actually failed.

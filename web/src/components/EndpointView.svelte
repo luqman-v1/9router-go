@@ -36,7 +36,7 @@
     BUYER_PRESETS,
     NO_PRESET_ID,
   } from './keys/buyerKeyPresets'
-  import { api, type APIKey, type Settings, type TunnelStatusResponse } from '../api/client'
+  import { api, ApiError, type APIKey, type Settings, type TunnelStatusResponse } from '../api/client'
   import { parseTokenAmount } from '../lib/tokenUnits'
   import type { ActiveTab } from '../lib/router'
   interface Props {
@@ -90,6 +90,9 @@
   let tunnelEnabled = $state(false)
   let tunnelRunning = $state(false)
   let tunnelReachable = $state(false)
+  // A start is running server-side (up to 90s). Any Start/Restart press while
+  // this is true is rejected with 409, so the controls are disabled instead.
+  let tunnelStarting = $state(false)
   let tunnelEverReachable = $state(false)
   let tunnelMissCount = 0
   let tunnelUrl = $state('')
@@ -336,6 +339,7 @@
       tunnelPreviousUrl = status.tunnel.previousUrl || ''
       tunnelRotatedAt = status.tunnel.rotatedAt || ''
       tunnelConnectionState = status.tunnel.state || ''
+      tunnelStarting = !!status.tunnel.reconnecting
       currentTunnelMode = status.tunnel.mode || 'quick'
       // Seed the mapping-service field with what the gateway is actually using.
       // An empty field reads as "nothing configured", which sends the operator
@@ -529,6 +533,7 @@
   // dead is stuck — that last one is what the origin repair fixes, and telling
   // the operator to "wait" would waste their time.
   let tunnelConnectingLabel = $derived.by(() => {
+    if (tunnelStarting) return 'Tunnel start in progress...'
     if (tunnelEverReachable) return 'Tunnel reconnecting...'
     if (tunnelConnectionState === 'connecting' && tunnelRunning) return 'Tunnel connected but not answering — check the origin port'
     return 'Tunnel checking...'
@@ -690,6 +695,10 @@
   // looking at the change they made, so a second modal only adds a layer
   // between them and the button they need.
   async function doStartTunnel() {
+    // A second press during the up-to-90-second URL wait is rejected by the
+    // backend with 409, but each attempt still races for the spawn slot and a
+    // click storm is what earns a Cloudflare 429. Guard it here too.
+    if (isTunnelLoading || tunnelStarting) return
     isTunnelLoading = true
     tunnelStatusText = 'Creating tunnel...'
     tunnelError = null
@@ -713,6 +722,7 @@
         return
       }
       if (res.tunnelUrl) {
+        tunnelStarting = false
         tunnelUrl = res.tunnelUrl
         publicUrl = res.publicUrl || ''
         tunnelEnabled = true
@@ -736,7 +746,13 @@
         }
       }
     } catch (err) {
-      tunnelError = err instanceof Error ? err.message : String(err)
+      if (err instanceof ApiError && err.status === 409) {
+        // A start is already running server-side. Not an error to shout
+        // about: mark it and let the status poll report the outcome.
+        tunnelStarting = true
+      } else {
+        tunnelError = err instanceof Error ? err.message : String(err)
+      }
     } finally {
       isTunnelLoading = false
       tunnelStatusText = ''
@@ -1141,7 +1157,7 @@
            whose tunnel is answering slowly, or who just wants a clean connector,
            has no change to make and no way to say so. The gate turned a
            legitimate action into a dead menu item labelled "no changes". -->
-      <MenuItem label="Restart" icon="restart_alt" onSelect={doStartTunnel} />
+      <MenuItem label="Restart" icon="restart_alt" disabled={isTunnelLoading || tunnelStarting} onSelect={doStartTunnel} />
       <MenuItem label="Settings" icon="tune" onSelect={() => openTunnelSettings('cloudflare')} />
       <div class="my-1 border-t border-border-subtle" role="separator"></div>
       <MenuItem
@@ -1151,7 +1167,7 @@
         onSelect={() => (showDisableTunnelModal = true)}
       />
     {:else}
-      <MenuItem label="Enable" icon="shield" onSelect={doStartTunnel} />
+      <MenuItem label="Enable" icon="shield" disabled={isTunnelLoading || tunnelStarting} onSelect={doStartTunnel} />
     {/if}
   </Menu>
 {/snippet}
@@ -2509,7 +2525,7 @@
               <button
                 type="button"
                 onclick={doStartTunnel}
-                disabled={isTunnelLoading}
+                disabled={isTunnelLoading || tunnelStarting}
                 class="flex-1 py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isTunnelLoading ? 'Restarting…' : 'Restart'}
@@ -2529,7 +2545,7 @@
             <button
               type="button"
               onclick={doStartTunnel}
-              disabled={isTunnelLoading}
+              disabled={isTunnelLoading || tunnelStarting}
               class="w-full py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isTunnelLoading ? 'Starting…' : 'Start Tunnel'}

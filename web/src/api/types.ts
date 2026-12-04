@@ -520,6 +520,8 @@ export interface TunnelStatusResponse {
     publicUrl?: string
     running?: boolean
     state?: string
+    /** An enable is in flight; a second start would 409. */
+    reconnecting?: boolean
     mode?: string
     shortId?: string
     customDomain?: string
