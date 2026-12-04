@@ -387,8 +387,8 @@ func (h *ChatHandler) EnforceModelAccess(w http.ResponseWriter, r *http.Request,
 // filterModelsByAccess narrows a published model list to what the calling key
 // may dispatch. It reads the allowlist through effectiveAllowedModels — the
 // same loader checkModelAccess uses — so the two cannot disagree.
-func (h *ChatHandler) filterModelsByAccess(key *models.APIKey, data []ModelInfoObject) ([]ModelInfoObject, error) {
-	patterns, err := h.effectiveAllowedModels(key)
+func (h *ChatHandler) filterModelsByAccess(r *http.Request, key *models.APIKey, data []ModelInfoObject) ([]ModelInfoObject, error) {
+	patterns, err := h.allowedModelsForRequest(r.Context(), key)
 	if err != nil {
 		return nil, err
 	}
