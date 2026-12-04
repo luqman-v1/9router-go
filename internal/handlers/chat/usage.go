@@ -591,7 +591,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	}
 	// Only the write leaves.
 	if logDetail {
-		bundle.DetailID, bundle.DetailData = reqID, string(reqData)
+		bundle.DetailID, bundle.DetailData = reqID, reqData
 	}
 
 	// Enqueued here, after the detail fields are set: the async worker runs a

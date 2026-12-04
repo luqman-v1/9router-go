@@ -29,7 +29,13 @@ type UsageBundleWrite struct {
 	TokensJSON     string
 	ClientKey      string
 	DetailID       string
-	DetailData     string
+	// DetailData is the marshaled row as bytes, not a string: the caller's
+	// json.Marshal returns a buffer nobody else touches, and converting it to a
+	// string copied the whole row — 4.51MB of the request path in the measured
+	// rig, and more in production where a detail row carries its ~20KB payload.
+	// The statement casts it back to text, so the column's storage type is
+	// unchanged; see TestWriteUsageBundleStoresTextNotBlob.
+	DetailData []byte
 }
 
 // WriteUsageBundle lands the request's history and detail rows in one
@@ -63,7 +69,10 @@ func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
 	if b.DetailID != "" {
 		detailTS := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 		if _, err := tx.Exec(
-			`INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+			// CAST is load-bearing: a []byte bound directly lands as
+			// typeof(data)='blob' and stops comparing equal to a string, which
+			// would break every WHERE data = ? the dashboard runs.
+			`INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, ?, CAST(? AS TEXT)) ON CONFLICT(id) DO NOTHING`,
 			b.DetailID, detailTS, b.Provider, b.Model, b.ConnectionID, b.Status, b.DetailData,
 		); err != nil {
 			return fmt.Errorf("insert request detail %s: %w", b.DetailID, err)
