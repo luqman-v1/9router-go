@@ -1,0 +1,806 @@
+package dashboard
+
+import (
+	"context"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+
+	"9router/proxy/internal/handlers/chat"
+	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/providers"
+	"9router/proxy/internal/updater"
+)
+
+// HandleGetConnectionModels handles GET /api/providers/{id}/models.
+// Mirrors upstream src/app/api/providers/[id]/models/route.js for
+// OpenAI/Anthropic-compatible connections: the id is a connection id whose
+// provider must be an openai-compatible-*/anthropic-compatible-* node. The
+// node baseUrl is probed for GET /models (upstream parity: OpenAI uses
+// Bearer, Anthropic strips a /messages suffix and sends x-api-key +
+// anthropic-version plus Bearer). Other providers answer 400.
+func (h *DashboardHandler) HandleGetConnectionModels(w http.ResponseWriter, r *http.Request) {
+	id := getURLParam(r, "id")
+	if id == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing connection id")
+		return
+	}
+	// Reopening the panel, a double click and the free-only press right after a
+	// plain import all ask the same question within seconds. serve collapses
+	// them into one upstream call and replays the answer for a minute, so the
+	// second open of a 460-model catalogue is not another 2.6 s round trip.
+	// Cache-Control: no-store below is set by the JSON writers; the replay sets
+	// X-Models-Cache so a hit is visible in the network panel.
+	liveModelsCatalog.serve(w, r, id, func(cw http.ResponseWriter, cr *http.Request) {
+		h.writeConnectionModels(cw, cr, id)
+	})
+}
+
+// withModelCapabilities enriches a provider's live catalogue with the
+// capability block the pickers render. The live feeds answer with their own
+// field names — `isVL` vs `vision`, `contextLength` vs `context_length` — and a
+// client that reads only one spelling shows a model with no icons and no
+// limits. One normalisation here keeps every live branch (claude, anthropic,
+// zed, cline/clinepass, commandcode, the ModelsListURL aggregators, github,
+// codebuddy and qoder) agreeing with GET /api/models/caps, which resolves the
+// same tables server-side.
+//
+// Existing non-nil values are never overwritten: a feed that states its own
+// window or its own reasoning flag is the provider's number, not a guess.
+func withModelCapabilities(provider string, models any) []map[string]any {
+	items := modelItemsAsMaps(models)
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		id := modelItemID(item)
+		if id == "" {
+			continue
+		}
+		caps := providers.GetCapabilitiesForModel(provider, id)
+		levels := providers.GetThinkingLevels(provider, id)
+		setMissing(item, "contextLength", caps.ContextWindow)
+		setMissing(item, "isVL", caps.Vision)
+		setMissing(item, "isReasoning", caps.Reasoning)
+		if len(levels) > 0 {
+			setMissing(item, "thinking_levels", levels)
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// modelItemsAsMaps converts whatever shape a branch holds its catalogue in into
+// the map form the enrichment writes into. Typed structs (ZedModel, CopilotModel,
+// clineModelItem) go through their JSON tags; `[]any` and `[]map[...]any` are
+// already there.
+func modelItemsAsMaps(models any) []map[string]any {
+	switch typed := models.(type) {
+	case nil:
+		return nil
+	case []map[string]any:
+		return typed
+	case []any:
+		out := make([]map[string]any, 0, len(typed))
+		for _, entry := range typed {
+			if m, ok := entry.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	raw, err := json.Marshal(models)
+	if err != nil {
+		return nil
+	}
+	var out []map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+// modelItemID reads a catalogue entry's id under the three spellings the live
+// feeds use.
+func modelItemID(item map[string]any) string {
+	for _, key := range [...]string{"id", "slug", "model"} {
+		if s, ok := item[key].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// setMissing writes value under key only when the key is absent or nil, so an
+// upstream-stated field survives the enrichment.
+func setMissing(item map[string]any, key string, value any) {
+	if current, ok := item[key]; ok && current != nil {
+		return
+	}
+	item[key] = value
+}
+
+// writeConnectionModels is HandleGetConnectionModels with the connection id
+// already resolved. The split exists because model sync (POST
+// /api/models/sync) needs the same discovery for a connection it selected
+// itself, and a second copy of this provider-by-provider chain would be free
+// to drift from the one the dashboard imports models with (#179).
+func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.Request, id string) {
+	// A 401 this handler writes is never the dashboard's own session expiry —
+	// the auth middleware answers that before this handler runs. It is an
+	// upstream provider rejecting the connection's credential (mirrored by the
+	// branches below) or a local guard for a credential-less connection. The
+	// SPA's API client reads any 401 as "session died" and navigates to the
+	// login screen, and after the re-login it lands on the endpoint tab, so an
+	// expired provider token silently threw the operator off the provider page
+	// instead of showing the fetch failure. Serve it as a gateway error; the
+	// body still names the upstream status for the operator.
+	w = &modelsNotSessionError{ResponseWriter: w}
+
+	conn, err := h.Repo.GetProviderConnectionByID(id)
+	if err != nil || conn == nil {
+		handlerutil.WriteJSONError(w, http.StatusNotFound, "connection not found")
+		return
+	}
+	var connData struct {
+		APIKey               string         `json:"apiKey"`
+		AccessToken          string         `json:"accessToken"`
+		RefreshToken         string         `json:"refreshToken"`
+		ProviderSpecificData map[string]any `json:"providerSpecificData"`
+	}
+	if conn.Data != "" {
+		_ = json.Unmarshal([]byte(conn.Data), &connData)
+	}
+	// The Zed catalogue branch reads the same fields through a named type.
+	zedData := &zedConnectionData{
+		APIKey:               connData.APIKey,
+		AccessToken:          connData.AccessToken,
+		ProviderSpecificData: connData.ProviderSpecificData,
+	}
+
+	type modelItem struct {
+		ID           string          `json:"id"`
+		Name         string          `json:"name"`
+		Capabilities map[string]bool `json:"capabilities,omitempty"`
+	}
+
+	if conn.Provider == "antigravity" {
+		token := connData.AccessToken
+		if token == "" {
+			token = connData.APIKey
+		}
+		if token == "" {
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			return
+		}
+		projectID := "antigravity"
+		if connData.ProviderSpecificData != nil {
+			if p, ok := connData.ProviderSpecificData["projectId"].(string); ok && p != "" {
+				projectID = p
+			}
+		}
+		reqPayload, _ := json.Marshal(map[string]any{"project": projectID})
+		headers := map[string]string{
+			"Content-Type":  "application/json",
+			"Authorization": "Bearer " + token,
+			"User-Agent":    providers.AntigravityCLIUserAgent,
+		}
+		status, body, err := validateProbeDo(r.Context(), http.MethodPost, "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels", headers, reqPayload)
+		if err != nil {
+			statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
+			handlerutil.WriteJSONError(w, statusCode, "failed to fetch antigravity models: "+errMsg)
+			return
+		}
+		if status != http.StatusOK {
+			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			return
+		}
+		var agResp struct {
+			Models map[string]struct {
+				DisplayName      string `json:"displayName"`
+				SupportsImages   bool   `json:"supportsImages"`
+				SupportsThinking bool   `json:"supportsThinking"`
+				IsInternal       bool   `json:"isInternal"`
+			} `json:"models"`
+		}
+		if err := json.Unmarshal(body, &agResp); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "invalid JSON from antigravity models")
+			return
+		}
+		var modelsList []modelItem
+		for k, m := range agResp.Models {
+			// One filter for the picker and the quota panel: the old inline
+			// check (IsInternal || chat_/tab_ prefix) let through image, TTS
+			// and retired surfaces the backend still advertises, so the
+			// picker offered models that answer 400/404.
+			if !providers.IsDiscoverableAntigravityModel(k) {
+				continue
+			}
+			displayName := m.DisplayName
+			if displayName == "" {
+				displayName = k
+			}
+			modelsList = append(modelsList, modelItem{
+				ID:   k,
+				Name: displayName,
+				Capabilities: map[string]bool{
+					"vision":    m.SupportsImages,
+					"reasoning": m.SupportsThinking,
+				},
+			})
+		}
+		sort.Slice(modelsList, func(i, j int) bool {
+			return modelsList[i].ID < modelsList[j].ID
+		})
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       modelsList,
+		})
+		return
+	}
+
+	if conn.Provider == "gemini-cli" {
+		token := connData.AccessToken
+		if token == "" {
+			token = connData.APIKey
+		}
+		if token == "" {
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			return
+		}
+		projectID := ""
+		if connData.ProviderSpecificData != nil {
+			if p, ok := connData.ProviderSpecificData["projectId"].(string); ok && p != "" {
+				projectID = p
+			}
+		}
+		reqPayload, _ := json.Marshal(map[string]any{"project": projectID})
+		headers := map[string]string{
+			"Content-Type":  "application/json",
+			"Authorization": "Bearer " + token,
+		}
+		status, body, err := validateProbeDo(r.Context(), http.MethodPost, "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels", headers, reqPayload)
+		if err != nil {
+			statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
+			handlerutil.WriteJSONError(w, statusCode, "failed to fetch gemini-cli models: "+errMsg)
+			return
+		}
+		if status != http.StatusOK {
+			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			return
+		}
+		var resp struct {
+			Models map[string]struct {
+				DisplayName      string `json:"displayName"`
+				SupportsImages   bool   `json:"supportsImages"`
+				SupportsThinking bool   `json:"supportsThinking"`
+				IsInternal       bool   `json:"isInternal"`
+			} `json:"models"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "invalid JSON from gemini-cli models")
+			return
+		}
+		var modelsList []modelItem
+		for k, m := range resp.Models {
+			if m.IsInternal || strings.HasPrefix(k, "chat_") || strings.HasPrefix(k, "tab_") {
+				continue
+			}
+			displayName := m.DisplayName
+			if displayName == "" {
+				displayName = k
+			}
+			modelsList = append(modelsList, modelItem{
+				ID:   k,
+				Name: displayName,
+				Capabilities: map[string]bool{
+					"vision":    m.SupportsImages,
+					"reasoning": m.SupportsThinking,
+				},
+			})
+		}
+		sort.Slice(modelsList, func(i, j int) bool {
+			return modelsList[i].ID < modelsList[j].ID
+		})
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       modelsList,
+		})
+		return
+	}
+
+	// Cline / ClinePass. The full catalogue is published at /api/v1/models; the
+	// subscription namespace lives only on the recommended feed, so the two are
+	// resolved separately and kept disjoint — advertising a cline-pass/* id on the
+	// free connection gets a 403 ENTITLEMENT_ERROR. Both take the 9Router identity
+	// headers plus the WorkOS bearer for OAuth connections.
+	if isClineFamily(conn.Provider) {
+		token := connData.AccessToken
+		if token == "" {
+			token = connData.APIKey
+		}
+		if token == "" {
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			return
+		}
+		// OAuth connections present the 9Router identity plus the WorkOS bearer
+		// (upstream buildModelListHeaders); API-key connections send only
+		// Accept + Authorization.
+		var headers map[string]string
+		if connData.AccessToken != "" {
+			headers = providers.ClineIdentityHeaders(updater.CurrentVersion, map[string]string{"Accept": "application/json"})
+		} else {
+			headers = map[string]string{"Accept": "application/json"}
+		}
+		headers["Authorization"] = "Bearer " + clineAuthHeader(token)
+		isPass := isClinePassProvider(conn.Provider)
+		url := clineModelsURL
+		if isPass {
+			url = clineRecommendedModelsURL
+		}
+		status, body, err := validateProbeDo(r.Context(), http.MethodGet, url, headers, nil)
+		if err != nil {
+			statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
+			handlerutil.WriteJSONError(w, statusCode, "failed to fetch cline models: "+errMsg)
+			return
+		}
+		if status != http.StatusOK {
+			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			return
+		}
+		var models []any
+		if isPass {
+			// The subscription namespace is only published on the recommended feed,
+			// under its own key. Reading Data/Models here would find nothing.
+			var rec struct {
+				ClinePass []any `json:"clinePass"`
+			}
+			_ = json.Unmarshal(body, &rec)
+			models = rec.ClinePass
+		} else {
+			var cat struct {
+				Data   []any `json:"data"`
+				Models []any `json:"models"`
+			}
+			_ = json.Unmarshal(body, &cat)
+			models = cat.Data
+			if len(models) == 0 {
+				models = cat.Models
+			}
+			models = filterClineNamespace(models, false)
+		}
+		if !isPass {
+			// The free tier is published on a separate feed: the catalogue carries no
+			// cline-free/* ids at all. The feed is additive and a dead feed must never
+			// take the catalogue down with it, so ids already present win.
+			models = mergeClineFreeTier(models, clineFreeTierModels(r.Context()))
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, models),
+		})
+		return
+	}
+
+	// GitHub Copilot's catalogue is entitlement-shaped: each entry carries a
+	// capabilities block and a policy block, and the account's rights are
+	// expressed through them rather than through the id. Filtering on the id
+	// alone advertises models the account is not entitled to, which then fail
+	// upstream with 400.
+	if isGitHubProvider(conn.Provider) {
+		copilotModels, err := fetchCopilotCatalogModels(r.Context(), conn.Data)
+		if err != nil {
+			status := http.StatusBadGateway
+			var usErr *upstreamStatusError
+			if errors.As(err, &usErr) && usErr.Status != 0 {
+				status = usErr.Status
+			}
+			handlerutil.WriteJSONError(w, status, "failed to fetch Copilot models: "+err.Error())
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, copilotModels),
+		})
+		return
+	}
+	// CodeBuddy (both variants) and WorkBuddy expose no /models route at all —
+	// probed live, every candidate path answers 404 — so the generic branch
+	// reported "does not support models listing" and the dashboard's fetch
+	// button was dead. The catalogue lives in the Go registry
+	// (providers.ProviderModels), which is the same list the chat router serves,
+	// so Import offers exactly what a request can reach.
+	//
+	// WorkBuddy is a separate service with its own smaller catalogue and must not
+	// inherit the CodeBuddy list: ids CodeBuddy still serves are rejected by
+	// WorkBuddy, and importing them seeds models that fail on first use.
+	if isCodebuddyFamily(conn.Provider) {
+		ids := codebuddyCatalogModels(conn.Provider)
+		items := make([]map[string]any, 0, len(ids))
+		for _, id := range ids {
+			items = append(items, map[string]any{"id": id, "name": id})
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, items),
+			"warning":      "CodeBuddy exposes no /models endpoint — using the built-in catalogue.",
+		})
+		return
+	}
+	// Cline / ClinePass publish live catalogues on their own host rather than a
+	// plain /models URL, and the two namespaces are disjoint, so the branch
+	// resolves which connection it is before fetching.
+	if isClineFamily(conn.Provider) {
+		items, warning, ferr := fetchClineModels(r.Context(), conn.Provider, conn.Data, clineCatalogTimeout)
+		if ferr != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "failed to fetch Cline models: "+ferr.Error())
+			return
+		}
+		payload := map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, items),
+		}
+		if warning != "" {
+			payload["warning"] = warning
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, payload)
+		return
+	}
+	// Qoder's catalogue lives behind a COSY-signed gateway endpoint rather than
+	// a plain /models URL, so it needs its own branch.
+	if conn.Provider == "qoder" || conn.Provider == "qoder-cn" || conn.Provider == "qoder-team" {
+		token := connData.APIKey
+		if token == "" {
+			token = connData.AccessToken
+		}
+		qoderModels, err := fetchQoderCatalogModels(r.Context(), conn.Provider, token, connData.ProviderSpecificData)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "failed to fetch Qoder models: "+err.Error())
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, qoderModels),
+		})
+		return
+	}
+
+	// Zed's catalogue is behind a two-layer auth: the account token is traded
+	// for a short-lived LLM token first, so it needs its own branch rather
+	// than the plain bearer /models fetch.
+	if conn.Provider == "zed" {
+		zedModels, err := fetchZedCatalogModels(r.Context(), conn, zedData)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "failed to fetch Zed models: "+err.Error())
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, zedModels),
+		})
+		return
+	}
+
+	// OpenAI-compatible aggregators with a live /v1/models catalogue. The
+	// connection's key is the only credential these need.
+	if listURL := providers.ModelsListURL(conn.Provider); listURL != "" {
+		token := connData.APIKey
+		if token == "" {
+			token = connData.AccessToken
+		}
+		if token == "" {
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key configured")
+			return
+		}
+		headers := map[string]string{"Authorization": "Bearer " + token}
+		for k, v := range providers.ModelsListHeaders(conn.Provider) {
+			headers[k] = v
+		}
+		status, body, err := validateProbeDo(r.Context(), http.MethodGet, listURL, headers, nil)
+		if err != nil {
+			statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
+			handlerutil.WriteJSONError(w, statusCode, "failed to fetch models: "+errMsg)
+			return
+		}
+		if status != http.StatusOK {
+			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			return
+		}
+		var listResp struct {
+			Data   []any `json:"data"`
+			Models []any `json:"models"`
+		}
+		_ = json.Unmarshal(body, &listResp)
+		items := listResp.Data
+		if len(items) == 0 {
+			items = listResp.Models
+		}
+		if conn.Provider == "nous" {
+			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+				"provider":     conn.Provider,
+				"connectionId": conn.ID,
+				"models":       providers.NormalizeRoutedNousModels(items),
+			})
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, items),
+		})
+		return
+	}
+
+	// Free-pi's catalogue lives at GET /client-version (unauthenticated,
+	// account-independent) rather than the standard /v1/models shape. The models
+	// array's `id` is the value a request must send as `model`.
+	if conn.Provider == providers.FreePiProviderID {
+		cv, err := freePiFetchModelsFromClientVersion(r.Context(), connData.APIKey, connData.ProviderSpecificData)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       cv,
+		})
+		return
+	}
+
+	if conn.Provider == "claude" {
+		token := connData.AccessToken
+		if token == "" {
+			token = connData.APIKey
+		}
+		if token == "" {
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			return
+		}
+		headers := map[string]string{
+			"Authorization":     "Bearer " + token,
+			"Anthropic-Version": "2023-06-01",
+			"Anthropic-Beta":    "oauth-2025-04-20",
+			"Content-Type":      "application/json",
+		}
+		status, body, err := validateProbeDo(r.Context(), http.MethodGet, "https://api.anthropic.com/v1/models?limit=1000", headers, nil)
+		if err != nil {
+			statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
+			handlerutil.WriteJSONError(w, statusCode, "failed to fetch models: "+errMsg)
+			return
+		}
+		if status != http.StatusOK {
+			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			return
+		}
+		var listResp struct {
+			Data []struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(body, &listResp)
+		items := make([]map[string]any, 0, len(listResp.Data))
+		for _, m := range listResp.Data {
+			name := m.DisplayName
+			if name == "" {
+				name = m.ID
+			}
+			items = append(items, map[string]any{
+				"id":   m.ID,
+				"name": name,
+			})
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, items),
+		})
+		return
+	}
+
+	if conn.Provider == "anthropic" {
+		token := connData.APIKey
+		if token == "" {
+			token = connData.AccessToken
+		}
+		if token == "" {
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key configured")
+			return
+		}
+		headers := map[string]string{
+			"x-api-key":         token,
+			"Anthropic-Version": "2023-06-01",
+			"Content-Type":      "application/json",
+		}
+		status, body, err := validateProbeDo(r.Context(), http.MethodGet, "https://api.anthropic.com/v1/models", headers, nil)
+		if err != nil {
+			statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
+			handlerutil.WriteJSONError(w, statusCode, "failed to fetch models: "+errMsg)
+			return
+		}
+		if status != http.StatusOK {
+			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			return
+		}
+		var listResp struct {
+			Data []struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(body, &listResp)
+		items := make([]map[string]any, 0, len(listResp.Data))
+		for _, m := range listResp.Data {
+			name := m.DisplayName
+			if name == "" {
+				name = m.ID
+			}
+			items = append(items, map[string]any{
+				"id":   m.ID,
+				"name": name,
+			})
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, items),
+		})
+		return
+	}
+
+	isOpenAI := strings.HasPrefix(conn.Provider, "openai-compatible-")
+	isAnthropic := strings.HasPrefix(conn.Provider, "anthropic-compatible-")
+	if !isOpenAI && !isAnthropic {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "provider "+conn.Provider+" does not support models listing")
+		return
+	}
+	baseURL := ""
+	if connData.ProviderSpecificData != nil {
+		if v, ok := connData.ProviderSpecificData["baseUrl"].(string); ok {
+			baseURL = strings.TrimSpace(v)
+		}
+	}
+	if baseURL == "" {
+		if _, nodeData, nerr := h.Repo.GetProviderNodeByID(conn.Provider); nerr == nil && nodeData != nil {
+			baseURL = strings.TrimSpace(nodeData.BaseURL)
+		}
+	}
+	if baseURL == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "no base URL configured for OpenAI compatible provider")
+		return
+	}
+	baseURL = strings.TrimSuffix(baseURL, "/")
+	headers := map[string]string{"Content-Type": "application/json"}
+	// The OpenAI-compatible branch asks the same question the chat path asks:
+	// where is this node's `/models` route? It is derived from the completed
+	// chat route so both agree, including a bare host that gains `/v1`.
+	var listURL string
+	if isAnthropic {
+		baseURL = strings.TrimSuffix(baseURL, "/messages")
+		listURL = baseURL + "/models"
+		headers["x-api-key"] = connData.APIKey
+		headers["anthropic-version"] = "2023-06-01"
+		headers["Authorization"] = "Bearer " + connData.APIKey
+	} else {
+		headers["Authorization"] = "Bearer " + connData.APIKey
+		listURL = chat.CompatibleNodeModelsURL(baseURL)
+	}
+	status, body, err := validateProbeDo(r.Context(), http.MethodGet, listURL, headers, nil)
+	if err != nil {
+		statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
+		handlerutil.WriteJSONError(w, statusCode, "failed to fetch models: "+errMsg)
+		return
+	}
+	if status != http.StatusOK {
+		handlerutil.WriteJSONError(w, status, "failed to fetch models: "+http.StatusText(status))
+		return
+	}
+	var parsed struct {
+		Data   []any `json:"data"`
+		Models []any `json:"models"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadGateway, "invalid models response")
+		return
+	}
+	models := parsed.Data
+	if models == nil {
+		models = parsed.Models
+	}
+	if models == nil {
+		models = []any{}
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"provider":     conn.Provider,
+		"connectionId": conn.ID,
+		"models":       models,
+	})
+}
+
+// modelsNotSessionError rewrites a 401 written by the models branches into a
+// 502 so the SPA's API client does not read an upstream provider rejection as
+// an expired dashboard session. See writeConnectionModels.
+type modelsNotSessionError struct {
+	http.ResponseWriter
+}
+
+func (m *modelsNotSessionError) WriteHeader(code int) {
+	if code == http.StatusUnauthorized {
+		code = http.StatusBadGateway
+	}
+	m.ResponseWriter.WriteHeader(code)
+}
+
+// clineFreeTierEndpoint publishes Cline's free tier. The main /api/v1/models
+// catalogue carries no `cline-free/*` ids, so the tier has to come from here.
+// Upstream: open-sse/services/clinepassModels.js (v0.5.91).
+const clineFreeTierEndpoint = "https://api.cline.bot/api/v1/ai/cline/recommended-models"
+
+// clineFreeTierModels returns the recommended-models feed's free[] tier, or nil
+// on any failure — the tier is additive, so a dead feed must not break the
+// catalogue the caller already has.
+func clineFreeTierModels(ctx context.Context) []any {
+	status, body, err := validateProbeDo(
+		ctx, http.MethodGet, clineFreeTierEndpoint,
+		map[string]string{"Accept": "application/json"}, nil,
+	)
+	if err != nil || status != http.StatusOK {
+		return nil
+	}
+	var feed struct {
+		Free []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"free"`
+	}
+	if err := json.Unmarshal(body, &feed); err != nil {
+		return nil
+	}
+	out := make([]any, 0, len(feed.Free))
+	for _, m := range feed.Free {
+		if strings.TrimSpace(m.ID) == "" {
+			continue
+		}
+		name := m.Name
+		if name == "" {
+			name = m.ID
+		}
+		out = append(out, map[string]any{"id": m.ID, "name": name})
+	}
+	return out
+}
+
+// mergeClineFreeTier appends the free-tier entries the catalogue is missing.
+// First writer wins on a shared id, so anything the two sources agree on keeps
+// the catalogue's own entry.
+func mergeClineFreeTier(catalogue, free []any) []any {
+	if len(free) == 0 {
+		return catalogue
+	}
+	present := make(map[string]bool, len(catalogue))
+	for _, m := range catalogue {
+		if mm, ok := m.(map[string]any); ok {
+			if id, ok := mm["id"].(string); ok {
+				present[id] = true
+			}
+		}
+	}
+	for _, m := range free {
+		mm, _ := m.(map[string]any)
+		id, _ := mm["id"].(string)
+		if !present[id] {
+			catalogue = append(catalogue, m)
+		}
+	}
+	return catalogue
+}
