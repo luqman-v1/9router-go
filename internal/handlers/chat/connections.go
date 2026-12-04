@@ -637,9 +637,11 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 
 	var connData ConnectionData
 	if conn.Data != "" {
-		if err := json.Unmarshal([]byte(conn.Data), &connData); err != nil {
-			return nil, nil, fmt.Errorf("failed to parse connection data: %w", err)
+		parsed, ok := parseConnectionData(conn.Data)
+		if !ok {
+			return nil, nil, fmt.Errorf("failed to parse connection data: %s", conn.Data)
 		}
+		connData = parsed
 	}
 	connData.AuthType = conn.AuthType
 	// The dashboard's proxy assignment endpoint (upstream parity) stores the
