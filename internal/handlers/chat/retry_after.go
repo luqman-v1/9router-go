@@ -255,6 +255,10 @@ func retryAfterWait(ue *upstreamError) (time.Duration, bool) {
 	}
 	note(parseRetryAfterHeader(ue.Header.Get("Retry-After")))
 	note(retryInfoDelay(ue.Body))
+	// Kiro states its window in AWS-style millisecond carriers rather than
+	// Retry-After. Read them here too, so the account cooldown reserved for a
+	// Kiro 429 matches the window Kiro's own clients honour.
+	note(kiroWaitDelay(ue))
 	// extractRetryAfter already resolves quotaResetDelay, "Resets in X" and the
 	// retryAfter/retry_after/resetsAt/resets_at fields; re-reading its string
 	// keeps one owner of the field names.
