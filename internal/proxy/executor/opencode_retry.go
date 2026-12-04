@@ -300,10 +300,14 @@ var (
 //   - A spent session. The free tier accounts its quota per upstream session,
 //     and the official CLI recovers a spent session the same way it starts
 //     every conversation: with a freshly minted session id and a fresh budget.
-//     When the gate answers 429 FreeUsageLimitError on a router-minted stable
-//     session, rotate() installs a new session and the replay goes out once on
-//     it. A client-supplied session travels as rotate == nil: it identifies the
+//     Every router-minted stable session carries a rotation hook, including a
+//     brand-new one: a first request that answers 429 is replayed once on a
+//     fresh session instead of being reported with no recovery. Only a
+//     client-supplied session travels as rotate == nil: it identifies the
 //     caller's own conversation upstream and is never swapped behind its back.
+//     When the replay answers 429 again, the log names the verdict as an
+//     egress quota (wait for the reset or change IP) rather than another
+//     session verdict.
 //
 // A 403 or a non-overload 429 means upstream spent or flagged the session the
 // request traveled on (#5559). drop() removes that id from the stable-session
@@ -337,9 +341,26 @@ func forwardOpenCodeRotating(ctx context.Context, send, sendDirect func() (*http
 			continue
 		}
 		if rotate != nil && isOpencodeUsageLimit(ue) {
-			log.Warn("opencode", "free session budget spent, rotating session and replaying once")
+			log.Warn("opencode", "free session budget spent, rotating session and replaying once", "attempt", attempt)
 			rotate()
-			return forwardOpenCode(ctx, send, sendDirect)
+			replayResp, replayErr := forwardOpenCode(ctx, send, sendDirect)
+			if replayErr == nil {
+				log.Info("opencode", "free session rotation recovered the request", "attempt", attempt)
+				return replayResp, nil
+			}
+			// A fresh session was refused too. Upstream accounts the free
+			// allowance per egress as well as per session, so name which one
+			// this is: "session" invites another rotation that cannot help,
+			// "egress" tells the operator to wait for the reset or change IP.
+			var replayUE *proxy.UpstreamError
+			if errors.As(replayErr, &replayUE) && isOpencodeUsageLimit(replayUE) {
+				log.Warn("opencode", "free egress quota exhausted; a fresh session was also refused",
+					"class", "egress_quota", "status", replayUE.StatusCode, "attempt", attempt)
+			} else {
+				log.Warn("opencode", "free session rotation replay failed",
+					"class", "replay_failed", "attempt", attempt)
+			}
+			return nil, replayErr
 		}
 		return nil, err
 	}

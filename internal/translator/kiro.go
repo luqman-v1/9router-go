@@ -227,20 +227,117 @@ func kiroConvertMessages(messages []map[string]any, model string) ([]map[string]
 		flush()
 	}
 
-	// The last user turn is the current message; the rest stays in history.
-	// Return the inner userInputMessage (callers read content/images/context off it).
-	var current map[string]any
-	for i := len(history) - 1; i >= 0; i-- {
-		if uim, ok := history[i]["userInputMessage"].(map[string]any); ok {
-			current = uim
-			history = append(history[:i:i], history[i+1:]...)
-			break
+	// A conversation that ends on an assistant turn gets a fresh placeholder
+	// user turn, so the final turn is always a user turn.
+	if n := len(history); n == 0 || history[n-1]["userInputMessage"] == nil {
+		history = append(history, map[string]any{"userInputMessage": map[string]any{
+			"content": kiroEmptyUserPlaceholder,
+			"modelId": model,
+		}})
+	}
+	history = repairKiroToolPairing(history)
+
+	// The final turn is the current message; the rest stays in history. Return
+	// the inner userInputMessage (callers read content/images/context off it).
+	n := len(history)
+	current := history[n-1]["userInputMessage"].(map[string]any)
+	return mergeKiroConsecutiveUsers(history[: n-1 : n-1]), current, nil
+}
+
+func syntheticUserTurn(uses map[string]bool, placeholder func(string) map[string]any) map[string]any {
+	res := make([]any, 0, len(uses))
+	for id := range uses {
+		res = append(res, placeholder(id))
+	}
+	return map[string]any{"userInputMessage": map[string]any{
+		"content":                 kiroToolResultsPlaceholder,
+		"modelId":                 "",
+		"userInputMessageContext": map[string]any{"toolResults": res},
+	}}
+}
+
+// repairKiroToolPairing enforces Kiro's turn contract: every toolUse must be
+// answered by a toolResult in the very next turn, and no toolResult may answer
+// nothing. A transcript can arrive missing a result (a tool call that never
+// returned) or carrying a stray one; Kiro rejects both with
+// TOOL_USE_RESULT_MISMATCH instead of running the turn.
+func repairKiroToolPairing(turns []map[string]any) []map[string]any {
+	placeholderResult := func(id string) map[string]any {
+		return map[string]any{
+			"toolUseId": id,
+			"status":    "error",
+			"content":   []any{map[string]any{"text": "Tool did not return a result."}},
 		}
 	}
-	if current == nil {
-		current = map[string]any{"content": "", "modelId": model}
+	usesOf := func(turn map[string]any) map[string]bool {
+		arm, ok := turn["assistantResponseMessage"].(map[string]any)
+		if !ok {
+			return nil
+		}
+		uses, _ := arm["toolUses"].([]any)
+		if len(uses) == 0 {
+			return nil
+		}
+		ids := make(map[string]bool, len(uses))
+		for _, u := range uses {
+			if id, _ := u.(map[string]any)["toolUseId"].(string); id != "" {
+				ids[id] = true
+			}
+		}
+		return ids
 	}
-	return mergeKiroConsecutiveUsers(history), current, nil
+	resultsOf := func(uim map[string]any) []any {
+		ctx, _ := uim["userInputMessageContext"].(map[string]any)
+		res, _ := ctx["toolResults"].([]any)
+		return res
+	}
+	out := make([]map[string]any, 0, len(turns)+1)
+	var openUses map[string]bool // toolUses of the immediately preceding assistant turn
+	for _, turn := range turns {
+		uim, isUser := turn["userInputMessage"].(map[string]any)
+		if !isUser {
+			if openUses != nil {
+				// The previous assistant turn is followed by another assistant;
+				// Kiro needs a user turn answering the uses in between.
+				out = append(out, syntheticUserTurn(openUses, placeholderResult))
+			}
+			out = append(out, turn)
+			openUses = usesOf(turn)
+			continue
+		}
+		ctx, _ := uim["userInputMessageContext"].(map[string]any)
+		var res []any
+		if openUses != nil {
+			answered := map[string]bool{}
+			for _, r := range resultsOf(uim) {
+				id, _ := r.(map[string]any)["toolUseId"].(string)
+				if openUses[id] && !answered[id] {
+					answered[id] = true
+					res = append(res, r)
+				}
+			}
+			for id := range openUses {
+				if !answered[id] {
+					res = append(res, placeholderResult(id))
+				}
+			}
+		}
+		openUses = nil
+		if len(res) == 0 {
+			if ctx != nil {
+				delete(ctx, "toolResults")
+			}
+			out = append(out, turn)
+			continue
+		}
+		if ctx == nil {
+			ctx = map[string]any{}
+			uim["userInputMessageContext"] = ctx
+		}
+		ctx["toolResults"] = res
+		out = append(out, turn)
+	}
+	return out
 }
 
 // kiroUserContent flattens one user/tool message into text, Kiro image blocks

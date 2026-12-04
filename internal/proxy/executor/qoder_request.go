@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
@@ -30,8 +31,10 @@ import (
 // to the model's own max_output_tokens and the client's request.
 const qoderDefaultMaxTokens = 32_768
 
-// qoderSystemRole is the OpenAI role that carries the system prompt, which
-// Qoder rejects inside `messages`.
+// qoderSystemRole and qoderDeveloperRole carry system instructions in OpenAI
+// requests. Qoder's agent_chat_generation rejects role:developer (400
+// invalid_parameter) and ignores top-level system on format=openai models,
+// reading system instructions from a leading role:system entry in messages.
 const (
 	qoderSystemRole    = "system"
 	qoderDeveloperRole = "developer"
@@ -323,15 +326,77 @@ func qoderModelKey(model string) string {
 	key := strings.TrimSpace(model)
 	if prefix, rest, found := strings.Cut(key, "/"); found {
 		switch providers.ResolveAlias(prefix) {
-		case "qoder", "qoder-cn":
+		case "qoder", "qoder-cn", "qoder-team":
 			key = rest
 		}
 	}
 	return key
 }
 
-// qoderNormalizedMessages hoists role:system out of the array (Qoder rejects
-// system in messages) and flattens multipart content, except image blocks.
+// qoderAsAgentSDK rewrites Claude Code's identity line to the Claude Agent SDK
+// form Qoder accepts. Port of upstream's asAgentSDK.
+var qoderAsAgentSDKRe = regexp.MustCompile(`You\s+are\s+Claude\s+Code,\s+Anthropic's\s+official\s+CLI\s+for\s+Claude(?:,\s+running\s+within\s+the\s+Claude\s+Agent\s+SDK)?\.`)
+
+func qoderAsAgentSDK(text string) string {
+	return qoderAsAgentSDKRe.ReplaceAllString(text, "You are a Claude agent, built on Anthropic's Claude Agent SDK.")
+}
+
+// qoderHarnessComma inserts a comma before a harness verb so Qoder's queue
+// does not stall. Port of upstream's harnessComma.
+var qoderHarnessCommaRe = regexp.MustCompile(`(?i)(\bYou are (?:an?|the)\s[^\n.,]{0,60}?\b(?:agent|assistant))\s+(powered by|running on|running in|built on|based on)\b`)
+
+func qoderHarnessComma(text string) string {
+	return qoderHarnessCommaRe.ReplaceAllString(text, "$1, $2")
+}
+
+// qoderNeutralKimi rewrites Kimi Code's identity opener to a neutral coding
+// agent line. Qoder CN parks a request whose system prompt opens with "You
+// are Kimi Code, ..." in the never-moving 10605 / p2 / RESOURCE_LIMIT queue;
+// the same request with a neutral opening answers at once. The match is the
+// identity at the start of a line only, so later mentions of Kimi Code and the
+// user's own messages go as written. Port of upstream's neutralKimi
+// (magpie-community/plugins packages/qoder 0.2.81, commit 39bc3afe5).
+var qoderNeutralKimiRe = regexp.MustCompile(`(?im)^([ \t]*)You\s+are\s+Kimi(?:\s+Code)?\b`)
+
+func qoderNeutralKimi(text string) string {
+	return qoderNeutralKimiRe.ReplaceAllString(text, "${1}You are a coding agent")
+}
+
+// qoderNameAlone splits a capitalized agent name written before a comma into
+// two sentences. Qoder CN parks "You are ZCode, an interactive agent" in the
+// same never-moving queue; "You are ZCode. You are an interactive agent" is
+// answered at once. Any name whose first token is one of Qoder's own
+// (Qoder, Lingma, QwenWork) is left unchanged, multiword or not ("You are
+// Qoder Code, an agent"), matching upstream's `(?!Qoder\b|Lingma\b|QwenWork\b)`
+// negative lookahead. Lowercase forms ("You are opencode, ...") and
+// non-descriptor clauses ("You are Dev, and...") are also left unchanged. Port
+// of upstream's nameAlone (magpie-community/plugins packages/qoder 0.2.79,
+// commit 577aedc9d); Go RE2 has no lookahead, so the follower is captured and
+// re-emitted.
+var qoderNameAloneRe = regexp.MustCompile(`\bYou are ([A-Z][\w.+-]*(?:[ \t][A-Z][\w.+-]*){0,2}),[ \t]*(an?|the|based|built|powered|running|made|created|developed|trained)\b`)
+
+func qoderNameAlone(text string) string {
+	return qoderNameAloneRe.ReplaceAllStringFunc(text, func(match string) string {
+		sub := qoderNameAloneRe.FindStringSubmatch(match)
+		if len(sub) != 3 {
+			return match
+		}
+		name := sub[1]
+		if i := strings.IndexAny(name, " \t"); i >= 0 {
+			name = name[:i]
+		}
+		switch name {
+		case "Qoder", "Lingma", "QwenWork":
+			return match
+		}
+		return "You are " + name + ". You are " + sub[2]
+	})
+}
+
+// qoderNormalizedMessages extracts role:system and role:developer messages into
+// one combined systemText (so developer is never sent raw and prompt rewrites
+// run once before prepending a single leading role:system message) and flattens
+// multipart content, except image blocks.
 func qoderNormalizedMessages(messages []any) ([]any, string) {
 	if len(messages) == 0 {
 		return []any{}, ""
@@ -448,12 +513,25 @@ func buildQoderChatRequestWithAttachments(ctx context.Context, body []byte, mode
 		log.Warn("qoder", "attachment rewrite failed, sending the request as-is", "error", err)
 	}
 	messages, systemText := qoderNormalizedMessages(incoming)
+	systemText = qoderNameAlone(qoderHarnessComma(qoderAsAgentSDK(qoderNeutralKimi(systemText))))
+	// Keep systemText in top-level "system" AND prepend a single leading
+	// role:system message so format=openai Qoder models (which ignore top-level
+	// system and reject role:developer) receive the prompt without double-counting.
+	wireMessages := messages
+	if systemText != "" {
+		wireMessages = make([]any, 0, len(messages)+1)
+		wireMessages = append(wireMessages, map[string]any{
+			"role":    qoderSystemRole,
+			"content": systemText,
+		})
+		wireMessages = append(wireMessages, messages...)
+	}
 	tools, _ := request["tools"].([]any)
 
 	maxTokens := qoderResolveMaxTokens(modelConfig, request)
 	lastUser := qoderLastUserText(messages)
 	sessionID := qoderStableHash("qoder-session", creds.UserID, qoderKey)
-	recordID := qoderStableChatRecordId(qoderKey, messages, tools, maxTokens)
+	recordID := qoderStableChatRecordId(qoderKey, wireMessages, tools, maxTokens)
 
 	payload := map[string]any{
 		"request_id":     uuid.NewString(),
@@ -476,7 +554,7 @@ func buildQoderChatRequestWithAttachments(ctx context.Context, body []byte, mode
 		"image_urls":       nil,
 		"aliyun_user_type": "",
 		"system":           systemText,
-		"messages":         messages,
+		"messages":         wireMessages,
 		"tools":            orEmptySlice(tools),
 		"parameters":       map[string]any{"max_tokens": maxTokens},
 		"chat_context": map[string]any{

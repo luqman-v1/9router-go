@@ -141,6 +141,10 @@ func ProvideServer(p ServerParams) *http.Server {
 			executor.StartGeminiWebRotation(shutdown.Context(), p.Repo)
 			startAutoPingScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
 			startModelHealthScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
+			// Keep /v1/models warm before the first client and every 4 minutes
+			// after; a cold live feed on a slow upstream used to put 3-24s on
+			// that first request.
+			startLiveCatalogPrewarm(shutdown.Context(), p.Repo, p.ChatHandler)
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
 			startHeadroomOnBoot(p.Repo, config.ResolveDataDir())
 			// free-pi's ad creatives are fetched in the background so the
@@ -230,13 +234,16 @@ func startAutoPingScheduler(ctx context.Context, repo *db.Repo, chatH *chat.Chat
 	if repo == nil || chatH == nil {
 		return
 	}
-
 	sched := schedule.NewScheduler(
 		schedule.ConfigSourceFromSettings(func() (map[string]any, error) {
 			return repo.GetSettingsRaw()
 		}),
 		schedule.PingFuncFromChat(chatH),
 	)
+	// Opt-in reactive auto-ping ("On reset"): the scheduler decides when a
+	// connection is due from the quota window it observes; the adapter reads
+	// that window through the connection's own scoped client.
+	sched.Reactive = dashboard.NewDashboardReactiveDeps(chatH)
 
 	go sched.Run(ctx)
 	log.Println("[autoping] scheduler started")

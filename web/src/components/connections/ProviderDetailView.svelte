@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import {
     api,
     normalizeLastError,
@@ -28,6 +28,7 @@
     oauthLoopbackCallbackURL,
     writeCallback,
   } from '../../lib/oauth-handoff'
+  import { runAutoclawCaptcha, type AutoclawCaptchaConfig } from '../../lib/autoclawCaptcha'
   import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
   import { copyToClipboard } from '../../lib/clipboard'
   import { parseModelIds } from '../../lib/bulk-models'
@@ -53,6 +54,7 @@
     type SuggestedModel
   } from './types'
   import { isBannedConnection, appealUrl } from '../../lib/ban'
+  import { planLabel } from '../../lib/planBadge'
   import { proxyBadgeInfo } from './proxyBadge'
   import {
     formatCheckAllSummary,
@@ -152,7 +154,7 @@
   let isOAuth = $derived(selectedCatalogItem?.category === 'oauth')
   let isClineOAuth = $derived(providerId === 'cline' || providerId === 'clinepass')
   let isPKCEOAuth = $derived(providerId === 'claude' || providerId === 'codex' || providerId === 'xai' || providerId === 'gitlab')
-  let isAuthCodeOAuth = $derived(providerId === 'gemini-cli' || providerId === 'iflow')
+  let isAuthCodeOAuth = $derived(providerId === 'gemini-cli' || providerId === 'iflow' || providerId === 'autoclaw')
   let isCustomOAuth = $derived(providerId === 'trae' || providerId === 'windsurf' || providerId === 'zed')
   // Upstream parity: providers with authModes ["apikey","oauth"] offer both an
   // OAuth login and a manual API Key button (data-driven, category-independent
@@ -175,7 +177,7 @@
           : 'API Key'
   )
   let isDeviceOAuth = $derived(
-    providerId === 'qoder' || providerId === 'kilocode' || providerId === 'grok-cli' ||
+    providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'kilocode' || providerId === 'grok-cli' ||
     providerId === 'github' || providerId === 'kiro' || providerId === 'kimi' ||
     providerId === 'kimi-coding' || providerId === 'codebuddy-cn' || providerId === 'codebuddy-intl' ||
     providerId === 'minimax-code' || providerId === 'minimax-code-global' || providerId === 'muse' ||
@@ -811,6 +813,9 @@
   let pkceCodeVerifier = $state('')
   let pkceState = $state('')
   let pkceRedirectUri = $state('')
+  let autoclawDeviceId = $state('')
+  let autoclawCaptchaHost = $state<HTMLElement | null>(null)
+  let autoclawCaptchaBusy = $state(false)
   let gitlabBaseUrl = $state('')
   let gitlabClientId = $state('')
   let gitlabClientSecret = $state('')
@@ -2101,12 +2106,28 @@
   async function openAuthCodeOAuth() {
     oauthError = null
     callbackInput = ''
-    copiedAuthUrl = false
     try {
-      const res = await api.authcodeAuthorize(providerId, dashboardCallback())
+      let captchaProof: string | undefined
+      if (providerId === 'autoclaw') {
+        autoclawCaptchaBusy = true
+        showOAuthModal = true
+        await tick()
+        try {
+          const config = await api.autoclawCaptchaConfig()
+          if (config.enabled && config.region && config.prefix && config.sceneId && autoclawCaptchaHost) {
+            captchaProof = await runAutoclawCaptcha(config as AutoclawCaptchaConfig, autoclawCaptchaHost)
+          }
+        } finally {
+          autoclawCaptchaBusy = false
+        }
+      }
+      const res = providerId === 'autoclaw'
+        ? await api.autoclawAuthorize(dashboardCallback(), captchaProof)
+        : await api.authcodeAuthorize(providerId, dashboardCallback())
       oauthAuthUrl = res.url || res.authUrl
       pkceState = res.state || ''
       pkceRedirectUri = res.redirectUri || ''
+      autoclawDeviceId = typeof (res as unknown as { deviceId?: unknown }).deviceId === 'string' ? (res as unknown as { deviceId: string }).deviceId : ''
       pkceCodeVerifier = ''
       rememberPending({ state: pkceState, redirectUri: pkceRedirectUri, extra: { state: pkceState } })
       showOAuthModal = true
@@ -2615,6 +2636,25 @@
             baseUrl: providerId === 'gitlab' ? gitlabBaseUrl.trim() || undefined : undefined,
             clientId: providerId === 'gitlab' ? gitlabClientId.trim() || undefined : undefined,
             clientSecret: providerId === 'gitlab' ? gitlabClientSecret.trim() || undefined : undefined,
+          })
+          if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
+            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+          } else {
+            showOAuthModal = false
+            onRefresh()
+          }
+        } catch (err) {
+          oauthError = err instanceof Error ? err.message : String(err)
+        }
+        return
+      }
+      if (providerId === 'autoclaw') {
+        try {
+          const res = await api.autoclawExchange({
+            code,
+            redirectUri: redirectUri || pkceRedirectUri || undefined,
+            state: pkceState || undefined,
+            deviceId: autoclawDeviceId || undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
             oauthError = (res as { error?: string })?.error || 'Authorization failed'
@@ -3342,7 +3382,7 @@
   let canListLiveModels = $derived(
     providerId.startsWith('openai-compatible-') ||
       isCompatibleNode ||
-      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'zed', 'claude', 'anthropic'].includes(providerId) ||
+      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'qoder-team', 'zed', 'claude', 'anthropic'].includes(providerId) ||
       ModelsListURLs.has(providerId)
   )
 
@@ -4406,6 +4446,22 @@
                       <span class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-surface-2 text-text-muted px-2 py-0.5 text-[10px]">
                         {conn.authType === 'oauth' ? 'OAuth' : 'API Key'}
                       </span>
+                      <!-- Codex plan badge: display-only, the resolved tier the
+                           router ranks on (token claim first, stored value
+                           second). Absent when the tier is unknown — the badge
+                           never guesses. -->
+                      {#if providerId === 'codex'}
+                        {@const codexPlan = planLabel(typeof specificData?.chatgptPlanType === 'string' ? specificData.chatgptPlanType : null)}
+                        {#if codexPlan}
+                          <span
+                            data-codex-plan-badge
+                            class="inline-flex items-center gap-1 rounded-full font-semibold px-2 py-0.5 text-[10px] bg-brand-500/10 text-brand-600 dark:text-brand-400 border border-brand-500/25"
+                            title="ChatGPT plan this connection is seated on"
+                          >
+                            {codexPlan}
+                          </span>
+                        {/if}
+                      {/if}
                       <!-- Freebuff Session status badge -->
                       {#if isFreebuff}
                         {@const fbSess = freebuffSessions[conn.id]}
@@ -5372,7 +5428,7 @@
         Add Model
       </button>
 
-      {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'commandcode' || providerId === 'commandcode-goat' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
+      {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'commandcode' || providerId === 'commandcode-goat' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
         <button
           type="button"
           onclick={handleImportLiveCatalogModels}
@@ -5384,7 +5440,7 @@
           </span>
           {isImportingLiveCatalogModels
             ? 'Fetching...'
-            : providerId === 'qoder' || providerId === 'qoder-cn'
+            : providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team'
               ? 'Fetch Qoder Models'
               : 'Import from /models'}
         </button>
@@ -5731,6 +5787,16 @@
       </div>
 
       <div class="space-y-4">
+        {#if providerId === 'autoclaw'}
+          <div
+            bind:this={autoclawCaptchaHost}
+            class="min-h-[40px]"
+            aria-label="AutoClaw security verification"
+          ></div>
+          {#if autoclawCaptchaBusy}
+            <p class="text-xs text-text-muted">Completing security verification…</p>
+          {/if}
+        {/if}
         {#if providerId === 'cursor'}
           <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50">
             <p class="text-[11px] text-text-muted">Get it from Cursor IDE's <span class="font-mono">state.vscdb</span> (<span class="font-mono">cursorAuth/accessToken</span> + <span class="font-mono">storage.serviceMachineId</span>):</p>

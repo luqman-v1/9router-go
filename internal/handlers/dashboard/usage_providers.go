@@ -60,9 +60,16 @@ func (r usageResult) toResponse() map[string]any {
 		if len(r.quotas) > 0 {
 			out["quotas"] = r.quotas
 		}
+		for k, v := range r.extra {
+			out[k] = v
+		}
 		return out
 	}
-	return map[string]any{"plan": r.plan, "quotas": map[string]any{}}
+	out := map[string]any{"plan": r.plan, "quotas": map[string]any{}}
+	for k, v := range r.extra {
+		out[k] = v
+	}
+	return out
 }
 
 // fetchProviderUsage dispatches a live quota fetch for providers with a
@@ -86,7 +93,7 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchOllamaUsage(ctx, apiKey), true
 	case "qoder":
 		return fetchQoderUsage(ctx, firstNonEmptyStr(accessToken, apiKey)), true
-	case "qoder-cn":
+	case "qoder-cn", "qoder-team":
 		return fetchQoderUsageAt(ctx, firstNonEmptyStr(accessToken, apiKey), "https://openapi.qoder.com.cn/api/v2/quota/usage"), true
 	case "codebuddy-intl":
 		return fetchCodeBuddyIntlUsage(ctx, accessToken, apiKey), true
@@ -94,6 +101,8 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchKiroUsage(ctx, kiroUsageToken(accessToken, apiKey, psd), psd), true
 	case "grok-cli":
 		return fetchGrokCliUsage(ctx, accessToken, psd), true
+	case "cursor":
+		return fetchCursorUsage(ctx, firstNonEmptyStr(accessToken, apiKey), psd), true
 	case "codex":
 		return fetchCodexUsageFor(ctx, firstNonEmptyStr(accessToken, apiKey), psdStr(psd, "chatgptAccountId")), true
 	case "claude":
@@ -375,6 +384,13 @@ var usageHTTPClient = &http.Client{Transport: proxy.NewFallbackTransport(http.De
 const usageUserAgent = "9router-go"
 
 func usageDo(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, http.Header, []byte, error) {
+	return usageDoWithClient(ctx, usageHTTPClient, method, rawURL, headers, body)
+}
+
+// usageDoWithClient is usageDo over a caller-scoped client, so a connection
+// bound to a proxy pool is read through that pool instead of the shared
+// direct client.
+func usageDoWithClient(ctx context.Context, client *http.Client, method, rawURL string, headers map[string]string, body []byte) (int, http.Header, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, usageHTTPTimeout)
 	defer cancel()
 	var reader io.Reader
@@ -391,7 +407,7 @@ func usageDo(ctx context.Context, method, rawURL string, headers map[string]stri
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", usageUserAgent)
 	}
-	resp, err := usageHTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -699,6 +715,12 @@ func fetchSyntheticUsage(ctx context.Context, apiKey string) usageResult {
 }
 
 // ---------- groq: rate-limit headers on GET /openai/v1/models ----------
+
+// freeTierRe classifies subscription tiers that carry no paid capacity. It
+// sits at package scope because the grok usage parsers run it per billing
+// record: recompiling per call cost 15.4 us and 92 allocations per check
+// (issue #1630), against ~0.2 us and no allocations for the compiled form.
+var freeTierRe = regexp.MustCompile(`^(?i)(free|none|null)$`)
 
 var groqDurationRe = regexp.MustCompile(`(\d+(?:\.\d+)?)(ms|s|m|h)`)
 
@@ -1841,7 +1863,7 @@ func subAccessOf(billing, user map[string]any) bool {
 			tier = grokSubscriptionTier(user, config)
 		}
 	}
-	return tier != "" && !regexp.MustCompile(`^(?i)(free|none|null)$`).MatchString(tier)
+	return tier != "" && !freeTierRe.MatchString(tier)
 }
 
 func parseGrokCliBilling(billing, user map[string]any) (map[string]any, string) {
@@ -1866,7 +1888,7 @@ func parseGrokCliBilling(billing, user map[string]any) (map[string]any, string) 
 	)
 	quotas := map[string]any{"_config": config}
 	tier := grokSubscriptionTier(user, config)
-	subAccess := tier != "" && !regexp.MustCompile(`^(?i)(free|none|null)$`).MatchString(tier)
+	subAccess := tier != "" && !freeTierRe.MatchString(tier)
 
 	monthlyLimit := usageNum(firstNonEmptyAny(config["monthlyLimit"], config["monthly_limit"], billing["monthlyLimit"], billing["monthly_limit"]), math.NaN())
 	includedUsed := usageNum(firstNonEmptyAny(config["includedUsed"], config["included_used"], billing["includedUsed"], billing["included_used"]), math.NaN())
@@ -2026,10 +2048,37 @@ func antigravityDashboardHeaders(accessToken string) map[string]string {
 	}
 }
 
+// antigravityPaidTierLabels maps only the paid-tier ids verified from the
+// provider's own responses. g1-plus-tier is deliberately absent: no source
+// confirms it, and a wrong label is worse than the provider's own name.
+var antigravityPaidTierLabels = map[string]string{
+	"g1-pro-tier":        "Pro",
+	"g1-ultra-tier":      "Ultra",
+	"g1-ultra-lite-tier": "Ultra Lite",
+}
+
+const (
+	// antigravityFreeTierID is the current-tier id a free or Plus account
+	// reports. The two share baseline entitlements, so the response cannot
+	// tell them apart.
+	antigravityFreeTierID = "free-tier"
+	// antigravityGenericTierName is what currentTier.name carries on every
+	// account, paid or not, which is why it cannot label the badge.
+	antigravityGenericTierName = "Antigravity"
+	antigravityAmbiguousPlan   = "Free/Plus"
+)
+
 type antigravitySubInfo struct {
-	projectID  string
-	plan       string
-	paidTierID string
+	projectID string
+	// plan is the display label: the paid tier where it is verified, else the
+	// provider's own tier name.
+	plan string
+	// ambiguousPlan marks the Free/Plus fallback, where the provider's answer
+	// does not separate the two seats.
+	ambiguousPlan bool
+	paidTierID    string
+	// currentTierID is read for the Free/Plus fallback only.
+	currentTierID string
 }
 
 // fetchAntigravitySubInfo mirrors getAntigravitySubscriptionInfo: one loadCodeAssist
@@ -2044,13 +2093,41 @@ func fetchAntigravitySubInfo(ctx context.Context, accessToken string) antigravit
 		return sub
 	}
 	sub.projectID = antigravityProjectID(data["cloudaicompanionProject"])
+	currentName := ""
 	if tier, _ := data["currentTier"].(map[string]any); tier != nil {
-		sub.plan, _ = tier["name"].(string)
+		currentName, _ = tier["name"].(string)
+		sub.currentTierID, _ = tier["id"].(string)
 	}
+	paidName := ""
 	if paid, _ := data["paidTier"].(map[string]any); paid != nil {
 		sub.paidTierID, _ = paid["id"].(string)
+		paidName, _ = paid["name"].(string)
 	}
+	sub.plan, sub.ambiguousPlan = sub.planLabel(paidName, currentName)
 	return sub
+}
+
+// planLabel resolves the badge text. Precedence: a verified paid-tier id, the
+// provider's own paid-tier name, the current-tier name, and only then the
+// Free/Plus fallback for a free current id. The quota gate reads paidTierID and
+// is untouched by any of this.
+func (s antigravitySubInfo) planLabel(paidName, currentName string) (string, bool) {
+	if label, ok := antigravityPaidTierLabels[s.paidTierID]; ok {
+		return label, false
+	}
+	if s.paidTierID != "" {
+		return firstNonEmptyStr(paidName, currentName), false
+	}
+	if s.currentTierID == antigravityFreeTierID && isGenericTierName(currentName) {
+		return antigravityAmbiguousPlan, true
+	}
+	return currentName, false
+}
+
+// isGenericTierName covers the provider's own tier name and an absent one: both
+// say nothing the Free/Plus fallback does not say better.
+func isGenericTierName(name string) bool {
+	return name == "" || name == antigravityGenericTierName
 }
 
 func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID string) usageResult {
@@ -2059,9 +2136,14 @@ func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID 
 	if pid == "" {
 		pid = sub.projectID
 	}
+	// An absent tier stays absent: the dashboard has to tell "the provider
+	// reported no plan" apart from a plan literally named "Unknown".
 	plan := sub.plan
-	if plan == "" {
-		plan = "Unknown"
+	// planAmbiguous rides beside the label so the badge never re-derives the
+	// uncertainty from the display text.
+	extra := map[string]any{}
+	if sub.ambiguousPlan {
+		extra["planAmbiguous"] = true
 	}
 	headers := antigravityDashboardHeaders(accessToken)
 	reqBody := map[string]any{}
@@ -2070,16 +2152,16 @@ func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID 
 	}
 	status, body, err := usagePost(ctx, antigravityDailyBaseURL+"/v1internal:fetchAvailableModels", reqBody, headers)
 	if err != nil {
-		return usageResult{plan: plan, message: "Antigravity error: " + err.Error()}
+		return usageResult{plan: plan, message: "Antigravity error: " + err.Error(), extra: extra}
 	}
 	if status == http.StatusForbidden {
-		return usageResult{plan: plan, message: "Antigravity quota API access forbidden. Chat may still work."}
+		return usageResult{plan: plan, message: "Antigravity quota API access forbidden. Chat may still work.", extra: extra}
 	}
 	if status == http.StatusUnauthorized {
-		return usageResult{plan: plan, message: "Antigravity quota API authentication expired. Chat may still work."}
+		return usageResult{plan: plan, message: "Antigravity quota API authentication expired. Chat may still work.", extra: extra}
 	}
 	if status < 200 || status >= 300 {
-		return usageResult{plan: plan, message: fmt.Sprintf("Antigravity error: quota API returned %d.", status)}
+		return usageResult{plan: plan, message: fmt.Sprintf("Antigravity error: quota API returned %d.", status), extra: extra}
 	}
 	quotas := map[string]any{}
 	isFreeTier := sub.paidTierID == "" || sub.paidTierID == "free-tier"
@@ -2163,7 +2245,7 @@ func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID 
 			}
 		}
 	}
-	return usageResult{plan: plan, quotas: quotas}
+	return usageResult{plan: plan, quotas: quotas, extra: extra}
 }
 
 // fetchAntigravityDashboardWeekly mirrors antigravity-weekly.js: DAILY

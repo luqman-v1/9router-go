@@ -218,6 +218,7 @@ var oauthProbeConfigs = map[string]oauthProbeConfig{
 	"kiro":        {checkExpiry: true, refreshable: true},
 	"qoder":       {url: "https://openapi.qoder.sh/api/v1/userinfo", method: http.MethodGet, authHeader: "Authorization", authPrefix: "Bearer "},
 	"qoder-cn":    {url: "https://openapi.qoder.com.cn/api/v1/userinfo", method: http.MethodGet, authHeader: "Authorization", authPrefix: "Bearer "},
+	"qoder-team":  {url: "https://openapi.qoder.com.cn/api/v1/userinfo", method: http.MethodGet, authHeader: "Authorization", authPrefix: "Bearer "},
 	"kimi":        {checkExpiry: true, refreshable: true},
 	"kimi-coding": {checkExpiry: true, refreshable: true},
 	// MiniMax Code publishes its own catalogue on the agent gateway, so the

@@ -53,6 +53,18 @@ export function planLabel(plan: string | null | undefined): string | null {
       return 'Enterprise'
     case 'edu':
       return 'Edu'
+    // Antigravity paid tiers. Ultra and Ultra Lite are distinct entitlements
+    // and must never collapse into one label.
+    case 'ultra':
+    case 'g1ultratier':
+      return 'Ultra'
+    case 'ultralite':
+    case 'g1ultralitetier':
+      return 'Ultra Lite'
+    // Free and Plus share baseline quotas, so the server sends both.
+    case 'freeplus':
+    case 'freeorplus':
+      return 'Free/Plus'
     // Claude seats: the server already sends the multiplier ("Max 20x").
     case 'max':
       return 'Max'
@@ -89,14 +101,21 @@ function formatDuration(diffMs: number): string {
   return `${Math.ceil(hours / 24)}d`
 }
 
-// getPlanBadge reads the subscription block off a usage response, tolerating
-// the shapes an older server may still send.
+// getPlanBadge reads the tier off a usage response. Codex and Claude attach a
+// `subscription: {plan, expiresAt}` block; Antigravity reports the tier as the
+// top-level `plan` string and never an end date. `Unknown` is the placeholder
+// an older server sent when the provider reported nothing, so it reads as no
+// tier rather than as a plan called Unknown.
 export function getPlanBadge(raw: unknown): PlanBadgeView | null {
-  const sub = (raw as { subscription?: { plan?: unknown; expiresAt?: unknown } } | undefined)
-    ?.subscription
-  if (!sub) return null
-  const plan = typeof sub.plan === 'string' ? sub.plan : null
-  const expiresAt = typeof sub.expiresAt === 'string' ? sub.expiresAt : null
+  const res = raw as
+    | { subscription?: { plan?: unknown; expiresAt?: unknown }; plan?: unknown }
+    | undefined
+  const sub = res?.subscription
+  const plan = typeof sub?.plan === 'string' ? sub.plan : typeof res?.plan === 'string' ? res.plan : null
+  const expiresAt = typeof sub?.expiresAt === 'string' ? sub.expiresAt : null
+  if (plan && plan.trim().toLowerCase() === 'unknown') {
+    return expiresAt ? { plan: null, expiresAt } : null
+  }
   if (!plan && !expiresAt) return null
   return { plan, expiresAt }
 }

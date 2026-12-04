@@ -10,11 +10,27 @@ import {
   buyerPresetExpiry,
   DEFAULT_BUYER_PRESET_ID,
   findBuyerPreset,
+  NO_PRESET_ID,
 } from './buyerKeyPresets'
 
 const NOW = new Date('2026-11-19T12:00:00.000Z')
 
 describe('applyBuyerPreset', () => {
+  it('leaves a plain key unrestricted and without an expiry', () => {
+    // The form's default. A normal key must not inherit a resale preset's
+    // allowlist, spend cap or expiry just because the dialog opened.
+    const draft = applyBuyerPreset(NO_PRESET_ID, '  plain  ', NOW)
+    expect(draft.presetId).toBe(NO_PRESET_ID)
+    expect(draft.name).toBe('plain')
+    expect(draft.models).toEqual([])
+    expect(draft.limitMicros).toBe(0)
+    expect(draft.limitTokens).toBe(0)
+    expect(draft.rateLimitRpm).toBe(0)
+    expect(draft.hardCutoff).toBe(false)
+    expect(draft.expiresAt).toBe('')
+    expect(draft.metadata).toBe('')
+  })
+
   it('restricts the models a buyer may call', () => {
     const draft = applyBuyerPreset(DEFAULT_BUYER_PRESET_ID, 'buyer-acme', NOW)
     // An empty allowlist means allow-all, so a preset that sold "chat only"

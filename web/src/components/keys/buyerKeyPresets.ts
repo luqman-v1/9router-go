@@ -84,6 +84,14 @@ export const BUYER_PRESETS: readonly BuyerPreset[] = [
 
 export const DEFAULT_BUYER_PRESET_ID = BUYER_PRESETS[0].id
 
+/**
+ * The "no preset" choice. A key minted with this carries no model allowlist, no
+ * spend cap and no expiry — the same defaults `POST /api/keys` has always had.
+ * It is the form's default so a plain key never inherits a resale preset by
+ * accident; an unknown preset id still falls back to a restricted preset.
+ */
+export const NO_PRESET_ID = 'none'
+
 export function findBuyerPreset(id: string): BuyerPreset | undefined {
   return BUYER_PRESETS.find((p) => p.id === id)
 }
@@ -118,6 +126,19 @@ export interface BuyerPresetDraft {
  * renamed preset must not make the create form unusable.
  */
 export function applyBuyerPreset(presetId: string, name: string, now: Date): BuyerPresetDraft {
+  if (presetId === NO_PRESET_ID) {
+    return {
+      name: name.trim(),
+      models: [],
+      limitMicros: 0,
+      limitTokens: 0,
+      rateLimitRpm: 0,
+      hardCutoff: false,
+      expiresAt: '',
+      presetId: NO_PRESET_ID,
+      metadata: '',
+    }
+  }
   const preset = findBuyerPreset(presetId) ?? findBuyerPreset(DEFAULT_BUYER_PRESET_ID)!
   return {
     name: name.trim(),

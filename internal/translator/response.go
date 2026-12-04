@@ -172,11 +172,17 @@ func ParseClaudeUsage(body []byte) *OpenAIUsage {
 	if err := json.Unmarshal(raw.Usage, &u); err != nil {
 		return nil
 	}
+	cacheCreate := u.CacheCreationInputTokens
+	// A gateway that reports the write nested rather than flat still has to
+	// have it counted before NormalizeClaudeUsage folds the write into prompt_tokens.
+	if n, ok := cacheCreationTokensFromUsage(raw.Usage); ok {
+		cacheCreate = n
+	}
 	usage := NormalizeClaudeUsage(&OpenAIUsage{
 		PromptTokens:             u.InputTokens,
 		CompletionTokens:         u.OutputTokens,
 		CachedTokens:             CachedTokensFromJSON(raw.Usage),
-		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		CacheCreationInputTokens: cacheCreate,
 	})
 	u.CacheCreation.apply(usage)
 	return usage
@@ -198,6 +204,12 @@ func ParseResponseUsage(body []byte) *OpenAIUsage {
 		return nil
 	}
 	usage.CachedTokens = CachedTokensFromJSON(raw.Usage)
+	// Resolve the write from the nested spellings too, so an OpenAI-shaped
+	// payload that carries only `prompt_tokens_details.cache_creation_tokens`
+	// (or the `cache_write_tokens` alias) is still billed and charted.
+	if n, ok := cacheCreationTokensFromUsage(raw.Usage); ok {
+		usage.CacheCreationInputTokens = n
+	}
 	usage.PromptCacheIncluded = true
 	return &usage
 }
@@ -210,12 +222,7 @@ func AccumulateClaudeStreamUsage(curr *OpenAIUsage, chunk []byte) *OpenAIUsage {
 	var raw struct {
 		Type    string `json:"type"`
 		Message *struct {
-			Usage *struct {
-				InputTokens              int                  `json:"input_tokens"`
-				CacheCreationInputTokens int                  `json:"cache_creation_input_tokens"`
-				CacheReadInputTokens     int                  `json:"cache_read_input_tokens"`
-				CacheCreation            *claudeCacheCreation `json:"cache_creation"`
-			} `json:"usage"`
+			Usage jsontext.Value `json:"usage"`
 		} `json:"message"`
 		Usage *struct {
 			OutputTokens int `json:"output_tokens"`
@@ -234,12 +241,23 @@ func AccumulateClaudeStreamUsage(curr *OpenAIUsage, chunk []byte) *OpenAIUsage {
 	}
 	switch raw.Type {
 	case "message_start":
-		if raw.Message != nil && raw.Message.Usage != nil {
-			u := raw.Message.Usage
-			next.CachedTokens = u.CacheReadInputTokens
-			next.CacheCreationInputTokens = u.CacheCreationInputTokens
-			next.PromptTokens = u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
-			u.CacheCreation.apply(&next)
+		if raw.Message != nil && len(raw.Message.Usage) > 0 && string(raw.Message.Usage) != "null" {
+			var u struct {
+				InputTokens              int                  `json:"input_tokens"`
+				CacheCreationInputTokens int                  `json:"cache_creation_input_tokens"`
+				CacheReadInputTokens     int                  `json:"cache_read_input_tokens"`
+				CacheCreation            *claudeCacheCreation `json:"cache_creation"`
+			}
+			if json.Unmarshal(raw.Message.Usage, &u) == nil {
+				cacheCreate := u.CacheCreationInputTokens
+				if n, ok := cacheCreationTokensFromUsage(raw.Message.Usage); ok {
+					cacheCreate = n
+				}
+				next.CachedTokens = u.CacheReadInputTokens
+				next.CacheCreationInputTokens = cacheCreate
+				next.PromptTokens = u.InputTokens + u.CacheReadInputTokens + cacheCreate
+				u.CacheCreation.apply(&next)
+			}
 		}
 	case "message_delta":
 		if raw.Usage != nil {
@@ -760,11 +778,10 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 	var isDone bool
 	var dataPart []byte
 	if bytes.HasPrefix(trimmed, []byte("data:")) {
-		dataStr := string(bytes.TrimSpace(trimmed[5:]))
-		if dataStr == "[DONE]" {
+		if rest := bytes.TrimSpace(trimmed[5:]); string(rest) == "[DONE]" {
 			isDone = true
 		} else {
-			dataPart = []byte(dataStr)
+			dataPart = rest
 		}
 	} else {
 		dataPart = trimmed
@@ -792,8 +809,13 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 	var chunk OpenAIChunk
 	if err := json.Unmarshal(dataPart, &chunk); err != nil {
 		if sessionKey != "" && isTruncatedJSON(err) && len(dataPart) < maxPendingJSON {
+			// The retained fragment must own its bytes: dataPart aliases the
+			// caller's scan buffer (bufio.Scanner reuses it across lines), and
+			// the fragment outlives this call. Copy exactly here — the rare
+			// truncated-fragment path — instead of copying every chunk on the
+			// way in, which is what the pre-#1629 code did.
 			statesMu.Lock()
-			pendingJSON[sessionKey] = pendingFragment{data: dataPart, createdAt: time.Now()}
+			pendingJSON[sessionKey] = pendingFragment{data: append([]byte(nil), dataPart...), createdAt: time.Now()}
 			statesMu.Unlock()
 			return nil, nil // hold the fragment until the continuation arrives
 		}
@@ -809,7 +831,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 	}
 
 	statesMu.Lock()
-	pruneStaleStatesLocked()
+	pruneStaleStatesLockedThrottled()
 	state, exists := states[stateKey]
 	if !exists {
 		// Zero-choice sidecars (OpenCode inference-cost, usage-only after finish)
@@ -1037,6 +1059,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 			})
 		}
 		state.FinishReason = *choice.FinishReason
+		state.ToolsFlushed = true
 		if state.Usage != nil {
 			// Usage arrived on the finish chunk itself: close the message now.
 			state.TerminalSent = true
@@ -1110,24 +1133,30 @@ func EnsureStreamClosed(sessionKey string) []byte {
 	flushDSML(state, &results)
 	stopTextBlock(state, &results)
 
-	for idx, toolInfo := range state.ToolCalls {
-		buffered := state.ToolArgBuffers[idx]
-		if buffered == "" {
-			log.Debug("translator", "tool call carries no arguments", "tool", toolInfo.Name, "id", toolInfo.ID)
+	// The finish chunk already emitted these blocks when it carried a
+	// finish_reason; re-emitting them here would send content_block_delta after
+	// content_block_stop, which Claude Code rejects as a malformed stream.
+	if !state.ToolsFlushed {
+		state.ToolsFlushed = true
+		for idx, toolInfo := range state.ToolCalls {
+			buffered := state.ToolArgBuffers[idx]
+			if buffered == "" {
+				log.Debug("translator", "tool call carries no arguments", "tool", toolInfo.Name, "id", toolInfo.ID)
+			}
+			sanitized := sanitizeToolArgs(toolInfo.Name, buffered)
+			results = append(results, map[string]any{
+				"type":  "content_block_delta",
+				"index": toolInfo.BlockIndex,
+				"delta": map[string]any{
+					"type":         "input_json_delta",
+					"partial_json": sanitized,
+				},
+			})
+			results = append(results, map[string]any{
+				"type":  "content_block_stop",
+				"index": toolInfo.BlockIndex,
+			})
 		}
-		sanitized := sanitizeToolArgs(toolInfo.Name, buffered)
-		results = append(results, map[string]any{
-			"type":  "content_block_delta",
-			"index": toolInfo.BlockIndex,
-			"delta": map[string]any{
-				"type":         "input_json_delta",
-				"partial_json": sanitized,
-			},
-		})
-		results = append(results, map[string]any{
-			"type":  "content_block_stop",
-			"index": toolInfo.BlockIndex,
-		})
 	}
 
 	results = append(results, claudeTerminalEvents(state)...)

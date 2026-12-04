@@ -104,9 +104,10 @@ type liveCatalogEntry struct {
 }
 
 var liveCatalogStore = struct {
-	mu      sync.RWMutex
-	entries map[string]liveCatalogEntry
-}{entries: make(map[string]liveCatalogEntry)}
+	mu         sync.RWMutex
+	entries    map[string]liveCatalogEntry
+	refreshing map[string]bool
+}{entries: make(map[string]liveCatalogEntry), refreshing: make(map[string]bool)}
 
 // liveCatalogFlight collapses concurrent discoveries for the same credential
 // into one upstream call. Without it, N clients hitting /v1/models while the
@@ -129,6 +130,35 @@ func pinnedEnabledModels(cd *shared.ConnectionData) bool {
 		return len(v) > 0
 	}
 	return false
+}
+
+// PrewarmLiveCatalogs warms the live catalog cache for every active connection
+// before the first client asks /v1/models. It is exported so the app startup
+// hook can run it in the background: a cold cache on a slow upstream would
+// otherwise put the full feed latency on that first request.
+//
+// The work is bounded by resolveLiveCatalog's own per-fetch timeout and the
+// caller's context; errors are swallowed because a cold cache simply falls
+// back to the static registry, and logging one per connection at boot would
+// be noise on installs with many dead credentials.
+func (h *ChatHandler) PrewarmLiveCatalogs(ctx context.Context) {
+	if h == nil || h.Repo == nil || ctx == nil {
+		return
+	}
+	conns, err := h.Repo.GetProviderConnections("", false)
+	if err != nil {
+		return
+	}
+	for _, conn := range conns {
+		if conn == nil || conn.IsActive == 0 {
+			continue
+		}
+		var connData shared.ConnectionData
+		if conn.Data != "" {
+			_ = json.Unmarshal([]byte(conn.Data), &connData)
+		}
+		h.resolveLiveCatalog(ctx, conn, &connData, conn.Provider)
+	}
 }
 
 // resolveLiveCatalog returns the live catalog for a provider connection, or nil
@@ -183,7 +213,17 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 		fetch = func(ctx context.Context, token string) []LiveModel {
 			return h.fetchAnthropicLiveCatalog(ctx, conn, connData, token)
 		}
-	case providerID == "qoder" || providerID == "qoder-cn":
+	case providerID == "claude":
+		// The Claude Code OAuth connection lists models with the OAuth
+		// bearer and the oauth-2025-04-20 beta header, not the x-api-key
+		// lane the "anthropic" case uses (upstream decolua/9router@43bc940e:
+		// its separate `claude` entry). The token the caller resolved is
+		// the OAuth access token first, so a newly released Claude model
+		// appears without waiting for a release.
+		fetch = func(ctx context.Context, token string) []LiveModel {
+			return h.fetchClaudeLiveCatalog(ctx, conn, connData, token)
+		}
+	case providerID == "qoder" || providerID == "qoder-cn" || providerID == "qoder-team":
 		// Qoder signs its model list per account (COSY), so there is no
 		// anonymous /v1/models feed. Fetch the account's own list the same way
 		// the dashboard does, then publish every key — including enable:false
@@ -206,6 +246,14 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 	cacheKey := liveCatalogKey(providerID, conn, connData)
 	if cached, ok := liveCatalogCached(cacheKey); ok {
 		return cached
+	}
+	// A feed whose upstream takes several seconds must not put that latency on
+	// every /v1/models request when its 5-minute cache expires. Serve the last
+	// good catalog immediately and refresh once in the background; only a
+	// cold cache blocks the caller.
+	if stale, ok := liveCatalogStale(cacheKey); ok && liveCatalogStartRefresh(cacheKey) {
+		go h.refreshLiveCatalog(context.WithoutCancel(ctx), cacheKey, fetch, accessToken, conn)
+		return stale
 	}
 
 	// One upstream call per credential even when many requests race a cold
@@ -300,6 +348,48 @@ func liveCatalogStoreNegative(key string) {
 	liveCatalogStore.entries[key] = liveCatalogEntry{expiresAt: time.Now().Add(liveCatalogNegTTL)}
 }
 
+// liveCatalogStale returns the last good catalog whose TTL has passed. Unlike
+// liveCatalogCached it ignores the negative cache, so a failed refresh never
+// replaces a catalog we already served.
+func liveCatalogStale(key string) ([]LiveModel, bool) {
+	liveCatalogStore.mu.RLock()
+	defer liveCatalogStore.mu.RUnlock()
+	entry, ok := liveCatalogStore.entries[key]
+	if !ok || len(entry.models) == 0 || time.Now().Before(entry.expiresAt) {
+		return nil, false
+	}
+	return entry.models, true
+}
+
+// liveCatalogStartRefresh claims a single background refresh per cache key.
+// It returns false when another refresh is already in flight.
+func liveCatalogStartRefresh(key string) bool {
+	liveCatalogStore.mu.Lock()
+	defer liveCatalogStore.mu.Unlock()
+	if liveCatalogStore.refreshing[key] {
+		return false
+	}
+	liveCatalogStore.refreshing[key] = true
+	return true
+}
+
+func (h *ChatHandler) refreshLiveCatalog(ctx context.Context, key string, fetch func(context.Context, string) []LiveModel, token string, conn *models.ProviderConnection) {
+	defer func() {
+		liveCatalogStore.mu.Lock()
+		delete(liveCatalogStore.refreshing, key)
+		liveCatalogStore.mu.Unlock()
+	}()
+	discovered := fetch(ctx, token)
+	if len(discovered) == 0 && liveCatalogRefreshToken(conn) != "" {
+		if refreshed, _, err := h.forceRefreshOAuthToken(conn.ID); err == nil && refreshed != "" {
+			discovered = fetch(ctx, refreshed)
+		}
+	}
+	if len(discovered) > 0 {
+		liveCatalogStoreModels(key, discovered)
+	}
+}
+
 // InvalidateLiveCatalog purges cached live catalog entries for a provider.
 // If providerID is empty, it purges all cached entries.
 func InvalidateLiveCatalog(providerID string) {
@@ -307,12 +397,14 @@ func InvalidateLiveCatalog(providerID string) {
 	defer liveCatalogStore.mu.Unlock()
 	if providerID == "" {
 		liveCatalogStore.entries = make(map[string]liveCatalogEntry)
+		liveCatalogStore.refreshing = make(map[string]bool)
 		return
 	}
 	prefix := providerID + "|"
 	for k := range liveCatalogStore.entries {
 		if k == providerID || strings.HasPrefix(k, prefix) {
 			delete(liveCatalogStore.entries, k)
+			delete(liveCatalogStore.refreshing, k)
 		}
 	}
 }
@@ -721,6 +813,46 @@ func firstPositiveInt(item map[string]any, keys ...string) int {
 // anthropicCatalogURL is the live catalog endpoint for the Anthropic provider.
 var anthropicCatalogURL = "https://api.anthropic.com/v1/models?limit=1000"
 
+// fetchClaudeLiveCatalog is the OAuth lane of the Anthropic models listing
+// (upstream decolua/9router@43bc940e): the Claude Code OAuth token
+// (sk-ant-oat) authenticates as a bearer and must carry the oauth-2025-04-20
+// beta header; the x-api-key spelling answers 401 for it. Same endpoint, same
+// parse, same fail-open to the static registry on any error.
+func (h *ChatHandler) fetchClaudeLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, accessToken string) []LiveModel {
+	if accessToken == "" {
+		return nil
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, liveCatalogFastHTTP)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, anthropicCatalogURL, nil)
+	if err != nil {
+		log.Warn("models", "claude catalog request failed", "conn", conn.ID, "error", err)
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set(constants.HeaderUserAgent, constants.DefaultClientUserAgent)
+
+	resp, err := h.Client.Do(req)
+	if err != nil {
+		log.Warn("models", "claude catalog fetch failed", "conn", conn.ID, "error", err)
+		return nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		log.Warn("models", "claude catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil
+	}
+	return parseAnthropicLiveModels(body)
+}
+
 // fetchAnthropicLiveCatalog ports upstream's Anthropic models listing: it calls
 // https://api.anthropic.com/v1/models with x-api-key and anthropic-version
 // headers, subject to a 10s timeout, and falls back to the static registry on
@@ -797,8 +929,8 @@ func (h *ChatHandler) fetchQoderLiveCatalog(ctx context.Context, conn *models.Pr
 	machineID := qoderLivePSDString(psd, "machineId", "machine_id")
 
 	alias := conn.Provider
-	if providers.ResolveAlias(alias) == "qoder-cn" {
-		alias = "qoder-cn"
+	if resolved := providers.ResolveAlias(alias); resolved == "qoder-cn" || resolved == "qoder-team" {
+		alias = resolved
 	}
 	endpoints := executor.QoderEndpointsFor(alias)
 	do := qoderLiveDoer()
@@ -912,7 +1044,7 @@ func qoderLiveIntOr(v any, fallback int) int {
 	return fallback
 }
 
-func qoderLiveDoer() executor.QoderDoer {
+var qoderLiveDoer = func() executor.QoderDoer {
 	return func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 		reqCtx, cancel := context.WithTimeout(ctx, liveCatalogFastHTTP)
 		defer cancel()

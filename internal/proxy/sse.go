@@ -29,31 +29,51 @@ func WriteSSEHeaders(w http.ResponseWriter) http.Flusher {
 // never consider the stream stalled during prolonged thinking/reasoning phases.
 const DefaultHeartbeatInterval = 15 * time.Second
 
-// HeartbeatWriter wraps an http.ResponseWriter to periodically emit SSE keep-alive
-// comments (": keep-alive\n\n") when no data has been written for the interval.
+// HeartbeatWriter wraps an http.ResponseWriter to periodically emit an SSE keep-alive
+// frame (": keep-alive\n\n" by default) when no data has been written for the interval.
 // Thread-safe: synchronizes concurrent writes, flushes, and heartbeat ticks.
 type HeartbeatWriter struct {
 	w         http.ResponseWriter
 	flusher   http.Flusher
 	interval  time.Duration
+	frame     []byte
 	lastWrite time.Time
 	mu        sync.Mutex
 	stopCh    chan struct{}
 	done      bool
 }
 
+// DefaultHeartbeatFrame is the SSE comment heartbeat every OpenAI/Claude lane sends.
+var DefaultHeartbeatFrame = []byte(": keep-alive\n\n")
+
 // NewHeartbeatWriter starts a background ticker that emits ": keep-alive\n\n"
 // every interval if no writes occurred since the last interval.
 // Call Close() when the stream completes to terminate the ticker.
 func NewHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval time.Duration) *HeartbeatWriter {
+	return NewHeartbeatWriterWithFrame(ctx, w, interval, nil)
+}
+
+// NewHeartbeatWriterWithFrame is NewHeartbeatWriter with a caller-chosen keep-alive
+// frame; a nil or empty frame falls back to DefaultHeartbeatFrame.
+//
+// The Gemini native lane needs "\n\n" instead: google.golang.org/genai's
+// iterateResponseStream skips empty SSE frames but aborts with "invalid stream
+// chunk" on an SSE comment line (CLIProxyAPI 173baf1de prior art, not decolua
+// parity). The frame is fixed per writer and never changes mid-stream, so one
+// writer serves one lane.
+func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, interval time.Duration, frame []byte) *HeartbeatWriter {
 	if interval <= 0 {
 		interval = DefaultHeartbeatInterval
+	}
+	if len(frame) == 0 {
+		frame = DefaultHeartbeatFrame
 	}
 	flusher, _ := w.(http.Flusher)
 	hw := &HeartbeatWriter{
 		w:         w,
 		flusher:   flusher,
 		interval:  interval,
+		frame:     frame,
 		lastWrite: time.Now(),
 		stopCh:    make(chan struct{}),
 	}
@@ -69,43 +89,39 @@ func NewHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval tim
 					_ = hw.Close()
 					return
 				case <-ticker.C:
-					hw.mu.Lock()
-					if hw.done {
-						hw.mu.Unlock()
-						return
-					}
-					if time.Since(hw.lastWrite) >= hw.interval {
-						if _, err := hw.w.Write([]byte(": keep-alive\n\n")); err == nil {
-							if hw.flusher != nil {
-								hw.flusher.Flush()
-							}
-						}
-					}
-					hw.mu.Unlock()
+					hw.heartbeat()
 				}
 			} else {
 				select {
 				case <-hw.stopCh:
 					return
 				case <-ticker.C:
-					hw.mu.Lock()
-					if hw.done {
-						hw.mu.Unlock()
-						return
-					}
-					if time.Since(hw.lastWrite) >= hw.interval {
-						if _, err := hw.w.Write([]byte(": keep-alive\n\n")); err == nil {
-							if hw.flusher != nil {
-								hw.flusher.Flush()
-							}
-						}
-					}
-					hw.mu.Unlock()
+					hw.heartbeat()
 				}
 			}
 		}
 	}()
 	return hw
+}
+
+// heartbeat emits the frame when the stream has been idle for the interval.
+// The caller holds no lock; the write and the flush are one critical section so
+// a data frame can never interleave between them.
+//
+// The write goes through Write, not w, so it takes the same lock every other
+// writer on this HeartbeatWriter takes. A lane that holds the raw
+// http.ResponseWriter (geminiStreamWriter before this change) wrote and flushed
+// beside the ticker with no shared lock, which the race detector reports as a
+// data race on the response's own state.
+func (hw *HeartbeatWriter) heartbeat() {
+	hw.mu.Lock()
+	defer hw.mu.Unlock()
+	if hw.done || time.Since(hw.lastWrite) < hw.interval {
+		return
+	}
+	if _, err := hw.w.Write(hw.frame); err == nil && hw.flusher != nil {
+		hw.flusher.Flush()
+	}
 }
 
 func (hw *HeartbeatWriter) Header() http.Header {

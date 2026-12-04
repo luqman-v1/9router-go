@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/middleware"
@@ -53,11 +55,14 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 	}
 	// Exact-prompt cache: keyed on an identical request body, bounded in BYTES
 	// rather than entries so its footprint stays predictable on the small host
-	// this gateway runs on. Only armed when the semantic cache is on — they are
-	// two halves of one feature and a caller that turned caching off does not
-	// want either half running.
+	// this gateway runs on. Constructed unconditionally, like the semantic
+	// cache above: the arm condition lives in the request path
+	// (PromptCacheEnabled), so an operator flipping the dashboard switch gets
+	// a live cache instead of one that only appears after a restart. A cache
+	// built only when the flag was already true at construction times made the
+	// exact layer the one response cache a dashboard toggle could not reach.
 	var pc *promptcache.Cache
-	if cfg != nil && cfg.SemanticCacheEnabled() {
+	if cfg != nil {
 		pc = promptcache.NewWithConfig(promptcache.Config{
 			Capacity:      cfg.SemanticCacheMaxEntries(),
 			TTL:           time.Duration(cfg.SemanticCacheTTL()) * time.Minute,
@@ -97,8 +102,52 @@ func (h *ChatHandler) SetRateLimiter(rl *middleware.RateLimiter) {
 
 // ResolveModel resolves a model string through aliases, combos, and provider/model parsing.
 // Exported so other handlers (media, responses, etc.) can resolve model names.
-func (h *ChatHandler) ResolveModel(modelStr string) (*ModelInfo, error) {
-	return h.resolveModel(modelStr)
+// ctx carries the request's per-request memos; nil resolves without them.
+func (h *ChatHandler) ResolveModel(ctx context.Context, modelStr string) (*ModelInfo, error) {
+	return h.resolveModel(ctx, modelStr)
+}
+
+// resolveModelWithPrefs is resolveModel plus the request-level provider
+// preferences (the OpenRouter-style "provider" object): a combo's member
+// list is filtered and reordered by the caller's steer, and a single-model
+// request is rejected when its one provider is excluded. The zero-value
+// preferences are a no-op wrapper, so the dispatch paths that carry none
+// behave exactly as resolveModel does.
+func (h *ChatHandler) resolveModelWithPrefs(ctx context.Context, modelStr string, prefs providerPreferences) (*ModelInfo, error) {
+	info, err := h.resolveModel(ctx, modelStr)
+	if err != nil || info == nil || !prefs.active() {
+		return info, err
+	}
+	prefixToNode, nerr := h.nodePrefixToIDMap()
+	if nerr != nil {
+		return nil, fmt.Errorf("provider preferences cannot be enforced: %w", nerr)
+	}
+	if len(info.ComboModels) > 0 {
+		kept, ferr := prefs.filterCandidates(info.ComboModels, prefixToNode)
+		if ferr != nil {
+			return nil, ferr
+		}
+		// The combo's primary fields describe what a client sees first —
+		// the context-window lookup and the usage row read Provider/Model —
+		// so they must describe the first surviving member as resolution
+		// resolves it, not as the entry string spells it: a surviving
+		// "bn/model" member carries the node's id and a connection, and a
+		// textual split would hand the Messages/Responses setup the prefix
+		// instead. Resolve it; fall back to the split only when the entry
+		// no longer resolves (no active connection behind the node).
+		if first := h.resolveModelEntry(ctx, kept[0]); first != nil {
+			info.Provider, info.Model, info.ConnectionID = first.Provider, first.Model, first.ConnectionID
+		} else {
+			info.Provider, info.Model = splitProviderModel(kept[0])
+			info.ConnectionID = ""
+		}
+		info.ComboModels = kept
+		return info, nil
+	}
+	if serr := prefs.allowsSingle(info.Provider, info.Model, prefixToNode); serr != nil {
+		return nil, serr
+	}
+	return info, nil
 }
 
 // resolveProviderAlias resolves a provider alias to its canonical ID.
@@ -113,8 +162,8 @@ func resolveProviderAlias(alias string) string {
 // without combo or alias resolution (used when iterating combo entries).
 // If the entry has no "/" (i.e. it's a combo name), it resolves the combo
 // and returns its first concrete model with the combined model list.
-func (h *ChatHandler) resolveModelEntry(entry string) *ModelInfo {
-	return h.resolveModelEntryGuarded(entry, nil, nil)
+func (h *ChatHandler) resolveModelEntry(ctx context.Context, entry string) *ModelInfo {
+	return h.resolveModelEntryGuarded(ctx, entry, nil, nil)
 }
 
 // resolveModelEntryGuarded is resolveModelEntry with the set of combo names
@@ -122,7 +171,7 @@ func (h *ChatHandler) resolveModelEntry(entry string) *ModelInfo {
 // through another combo) otherwise re-enters the branch below forever and
 // takes the whole process down with a stack overflow — every single-name hop
 // re-queries the database, so nothing else bounds it.
-func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string]bool, connMap map[string]*ModelInfo) *ModelInfo {
+func (h *ChatHandler) resolveModelEntryGuarded(ctx context.Context, entry string, visiting map[string]bool, connMap map[string]*ModelInfo) *ModelInfo {
 	if !strings.Contains(entry, "/") {
 		if h.Repo == nil || visiting[entry] {
 			return nil
@@ -139,7 +188,7 @@ func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string
 				visiting[entry] = true
 				var first *ModelInfo
 				for _, sub := range subModels {
-					if info := h.resolveModelEntryGuarded(sub, visiting, connMap); info != nil {
+					if info := h.resolveModelEntryGuarded(ctx, sub, visiting, connMap); info != nil {
 						first = info
 						break
 					}
@@ -161,7 +210,7 @@ func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string
 	prefix := parts[0]
 	model := parts[1]
 
-	if info := h.resolvePrefixProvider(prefix, model); info != nil {
+	if info := h.resolvePrefixProvider(ctx, prefix, model); info != nil {
 		return info
 	}
 
@@ -177,12 +226,12 @@ func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string
 
 	provider := resolveProviderAlias(prefix)
 	if provider != prefix {
-		if info := h.resolvePrefixProvider(provider, model); info != nil {
+		if info := h.resolvePrefixProvider(ctx, provider, model); info != nil {
 			return info
 		}
 		if h.Repo != nil {
 			if node, _, err := h.Repo.GetProviderNodeByPrefix(prefix); err == nil && node != nil {
-				conns, _ := h.Repo.GetProviderConnections(provider, true)
+				conns, _ := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 				if len(conns) == 0 {
 					return &ModelInfo{Provider: node.ID, Model: model}
 				}
@@ -228,7 +277,7 @@ func normalizeWebComboSeats(kind *string, seats []string) {
 
 // expandComboModels recursively expands combo names into concrete model leaves
 // with cycle detection (visiting map) and max depth guard (max 5).
-func (h *ChatHandler) expandComboModels(models []string, visiting map[string]bool, depth int) []string {
+func (h *ChatHandler) expandComboModels(ctx context.Context, models []string, visiting map[string]bool, depth int) []string {
 	if depth > 5 {
 		return nil
 	}
@@ -249,7 +298,7 @@ func (h *ChatHandler) expandComboModels(models []string, visiting map[string]boo
 						visiting = make(map[string]bool, 4)
 					}
 					visiting[m] = true
-					expanded := h.expandComboModels(subModels, visiting, depth+1)
+					expanded := h.expandComboModels(ctx, subModels, visiting, depth+1)
 					delete(visiting, m)
 					out = append(out, expanded...)
 					continue
@@ -274,9 +323,9 @@ func (h *ChatHandler) expandComboModels(models []string, visiting map[string]boo
 // against cyclic combo references by skipping recursive cycles. Inner-combo
 // strategies are not applied here; the top-level combo's strategy governs
 // the flattened list.
-func (h *ChatHandler) flattenComboModels(models []string) ([]string, error) {
+func (h *ChatHandler) flattenComboModels(ctx context.Context, models []string) ([]string, error) {
 	seen := make(map[string]bool)
-	expanded := h.expandComboModels(models, seen, 0)
+	expanded := h.expandComboModels(ctx, models, seen, 0)
 	if len(expanded) == 0 {
 		return nil, fmt.Errorf("combo has no valid leaf models")
 	}
@@ -303,7 +352,7 @@ func stripModelContextMarker(modelStr string) string {
 
 // resolveModel resolves a model string through aliases, combos, and provider/model parsing.
 // Returns the first concrete ModelInfo found, or an error.
-func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
+func (h *ChatHandler) resolveModel(ctx context.Context, modelStr string) (*ModelInfo, error) {
 	if modelStr == "" {
 		return nil, fmt.Errorf("missing model")
 	}
@@ -321,20 +370,20 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 		model := parts[1]
 
 		// Check custom prefix provider node first (before built-in alias resolution shadows it, e.g. "oa" or "cc")
-		if info := h.resolvePrefixProvider(prefix, model); info != nil {
+		if info := h.resolvePrefixProvider(ctx, prefix, model); info != nil {
 			return info, nil
 		}
 
 		provider := resolveProviderAlias(prefix)
 		if provider != prefix {
-			if info := h.resolvePrefixProvider(provider, model); info != nil {
+			if info := h.resolvePrefixProvider(ctx, provider, model); info != nil {
 				return info, nil
 			}
 			// If the alias-resolved provider has no active connections, check if the prefix
 			// matches a providerNode so errors point to the intended custom node ID.
 			if h.Repo != nil {
 				if node, _, err := h.Repo.GetProviderNodeByPrefix(prefix); err == nil && node != nil {
-					conns, _ := h.Repo.GetProviderConnections(provider, true)
+					conns, _ := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 					if len(conns) == 0 {
 						return &ModelInfo{Provider: node.ID, Model: model}, nil
 					}
@@ -353,18 +402,18 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 				prefix := parts[0]
 				model := parts[1]
 
-				if info := h.resolvePrefixProvider(prefix, model); info != nil {
+				if info := h.resolvePrefixProvider(ctx, prefix, model); info != nil {
 					return info, nil
 				}
 
 				provider := resolveProviderAlias(prefix)
 				if provider != prefix {
-					if info := h.resolvePrefixProvider(provider, model); info != nil {
+					if info := h.resolvePrefixProvider(ctx, provider, model); info != nil {
 						return info, nil
 					}
 					if h.Repo != nil {
 						if node, _, err := h.Repo.GetProviderNodeByPrefix(prefix); err == nil && node != nil {
-							conns, _ := h.Repo.GetProviderConnections(provider, true)
+							conns, _ := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 							if len(conns) == 0 {
 								return &ModelInfo{Provider: node.ID, Model: model}, nil
 							}
@@ -392,14 +441,14 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 				// Flatten nested combos into concrete leaves so rotation covers
 				// every reachable model (a nested combo entry used to collapse to
 				// its first leaf, so combo-wombo -> free-tier never rotated).
-				flattened, flatErr := h.flattenComboModels(modelStrings)
+				flattened, flatErr := h.flattenComboModels(ctx, modelStrings)
 				if flatErr != nil {
 					return nil, flatErr
 				}
 				if len(flattened) > 0 {
-					firstInfo := h.resolveModelEntry(flattened[0])
+					firstInfo := h.resolveModelEntry(ctx, flattened[0])
 					if firstInfo == nil {
-						firstInfo, _ = h.resolveModel(flattened[0])
+						firstInfo, _ = h.resolveModel(ctx, flattened[0])
 					}
 					if firstInfo != nil {
 						firstInfo.ComboModels = flattened
@@ -439,9 +488,9 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 	if strings.HasPrefix(strings.ToLower(modelStr), "claude-") {
 		provider := "anthropic"
 		if h.Repo != nil {
-			anthropicConns, _ := h.Repo.GetProviderConnections("anthropic", true)
+			anthropicConns, _ := h.Repo.ProviderConnectionsForRequest(ctx, "anthropic", true)
 			if len(anthropicConns) == 0 {
-				claudeConns, _ := h.Repo.GetProviderConnections("claude", true)
+				claudeConns, _ := h.Repo.ProviderConnectionsForRequest(ctx, "claude", true)
 				if len(claudeConns) > 0 {
 					provider = "claude"
 				}
@@ -452,26 +501,26 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 
 	// 3.5 Check if it's a bare provider alias (e.g., "ag" -> "antigravity")
 	// Check custom prefix provider nodes first for bare alias
-	if info := h.resolvePrefixProvider(modelStr, ""); info != nil {
+	if info := h.resolvePrefixProvider(ctx, modelStr, ""); info != nil {
 		return info, nil
 	}
 	if h.Repo != nil {
 		if canonical := resolveProviderAlias(modelStr); canonical != modelStr {
 			if _, ok := providers.KnownProviders[canonical]; ok {
-				if conns, err := h.Repo.GetProviderConnections(canonical, true); err == nil && len(conns) > 0 {
+				if conns, err := h.Repo.ProviderConnectionsForRequest(ctx, canonical, true); err == nil && len(conns) > 0 {
 					return &ModelInfo{Provider: canonical, Model: ""}, nil
 				}
 			}
 		}
 		if _, ok := providers.KnownProviders[modelStr]; ok {
-			if conns, err := h.Repo.GetProviderConnections(modelStr, true); err == nil && len(conns) > 0 {
+			if conns, err := h.Repo.ProviderConnectionsForRequest(ctx, modelStr, true); err == nil && len(conns) > 0 {
 				return &ModelInfo{Provider: modelStr, Model: ""}, nil
 			}
 		}
 
 		// 4. Check common providers as a fallback
 		for _, provider := range []string{"openai", "anthropic", "deepseek"} {
-			conns, err := h.Repo.GetProviderConnections(provider, true)
+			conns, err := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 			if err == nil && len(conns) > 0 {
 				return &ModelInfo{Provider: provider, Model: modelStr}, nil
 			}
@@ -511,7 +560,7 @@ func codexOnlyModelSlug(model string) bool {
 
 // resolvePrefixProvider checks if a provider name is a providerNode prefix.
 // If so, it finds the matching connection and returns a pinned ModelInfo.
-func (h *ChatHandler) resolvePrefixProvider(prefix string, model string) *ModelInfo {
+func (h *ChatHandler) resolvePrefixProvider(ctx context.Context, prefix string, model string) *ModelInfo {
 	if h.Repo == nil {
 		return nil
 	}
@@ -520,7 +569,7 @@ func (h *ChatHandler) resolvePrefixProvider(prefix string, model string) *ModelI
 		return nil
 	}
 
-	conn, _, err := h.getBestConnection(node.ID, "", nil, model)
+	conn, _, err := h.getBestConnectionWithContext(ctx, node.ID, "", nil, model)
 	if err != nil || conn == nil {
 		// A provider refusal is the one failure this must not swallow into a
 		// bare-prefix lookup: the prefix is not a provider any connection is

@@ -430,10 +430,15 @@ func (h *DashboardHandler) HandleSaveDisabledModels(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.recordDisabledModelActions(provider, prev, next)
-	// A model the operator switched off leaves every combo it was in, and one
-	// they switch back on is picked up again by the rule that owns it.
-	h.reconcileSmartCombosBestEffort(r.Context(), "models disabled")
+	// Combos are not model-health candidates and are not provider seats, so
+	// their bucket must not feed the per-model breaker or the smart-combo
+	// reconciler. The row is written above either way.
+	if provider != chat.CombosModelBucket {
+		h.recordDisabledModelActions(provider, prev, next)
+		// A model the operator switched off leaves every combo it was in, and
+		// one they switch back on is picked up again by the rule that owns it.
+		h.reconcileSmartCombosBestEffort(r.Context(), "models disabled")
+	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",

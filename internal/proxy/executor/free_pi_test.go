@@ -119,6 +119,12 @@ func freePiTestRequest(t *testing.T, srv *httptest.Server, token string, connDat
 // --- P2: transport contract ----------------------------------------------
 
 func TestFreePiForward_SendsSessionHeadersAndLeavesBodyAlone(t *testing.T) {
+	// The header assertion below pins the resolver's fallback. Without a stub
+	// the resolver dials the real /client-version and the assertion tracks
+	// whatever npm published that morning — a unit test would fail offline and
+	// silently change meaning online (AGENTS.md §5.C).
+	versionStub(t, `{"min":"0.6.28","latest":"0.6.28"}`)
+
 	var gotHeaders http.Header
 	var gotBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

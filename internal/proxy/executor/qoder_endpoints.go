@@ -42,10 +42,10 @@ type QoderEndpoints struct {
 	ModelListURLAlt string
 }
 
-// QoderRegionOf maps a provider id to its deployment. Anything that is not
-// qoder-cn is intl.
+// QoderRegionOf maps a provider id to its deployment. Anything that is not a
+// CN deployment (qoder-cn, qoder-team) is intl.
 func QoderRegionOf(providerID string) QoderRegion {
-	if providerID == "qoder-cn" {
+	if providerID == "qoder-cn" || providerID == "qoder-team" {
 		return QoderRegionCN
 	}
 	return QoderRegionIntl

@@ -42,12 +42,12 @@ type Audit func(Decision, Target)
 func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !sw.Enabled() {
+			if !sw.Enabled(r.Context()) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			target := Target{APIKeyID: apiKeyID(r)}
-			engine, err := Resolve(store, target)
+			engine, err := ResolveForRequest(r.Context(), store, target)
 			if err != nil || !engine.Enabled() {
 				next.ServeHTTP(w, r)
 				return

@@ -144,6 +144,10 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	// Display currency stores a code plus a rate table, so the payload is
 	// normalized here: a cost surface must never read a NaN rate (currency.go).
 	applyDisplayCurrencyUpdate(updates)
+	// The Codex tier list is ranked against a fixed label set, so it is
+	// normalized here: an unknown label would otherwise sit in the stored
+	// list forever, ranking nothing and never being cleaned up.
+	applyCodexPlanOrderUpdate(updates)
 
 	// Auto-ping schedules are merged against the stored value rather than
 	// written through: a client that sends only `connections` would otherwise
@@ -161,6 +165,20 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	// is read before the write so the path is known, and the file is removed
 	// only after the write succeeds: a failed write must leave the stored logo
 	// and its file in agreement, not one pointing at a deleted asset.
+	// A blank secret in the payload means "not present here", not "clear
+	// it": the SSO form sends oidcClientSecret only when the operator typed
+	// a new value, and a client that sends "" must not wipe the stored
+	// secret and silently break OIDC (issue #1749). UpdateSettingsRaw merges
+	// key by key, so the blank key has to be dropped before the write. The
+	// import path guards the same keys the same way (importDatabase).
+	// `password` is in secretSettingKeys too, but the protected-key check
+	// above already rejects any payload carrying it, so in practice this
+	// loop only ever drops a blank oidcClientSecret.
+	for _, key := range secretSettingKeys {
+		if s, ok := updates[key].(string); ok && strings.TrimSpace(s) == "" {
+			delete(updates, key)
+		}
+	}
 	previousLogo, clearLogo := logoClearedByUpdate(h, updates)
 	if err := h.Repo.UpdateSettingsRaw(updates); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())

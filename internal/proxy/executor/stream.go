@@ -1346,8 +1346,11 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 		Model:      model,
 	}
 
+	// The shared SSE policy (proxy.scanEvents) accepts lines up to 10 MiB, so a
+	// frame the gateway relays on every other provider must not be cut here: the
+	// 256 KiB cap aborted the stream with bufio.ErrTooLong mid-answer.
 	scanner := bufio.NewScanner(upstream)
-	scanner.Buffer(make([]byte, 256*1024), 256*1024)
+	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
 
 	var headersWritten bool
 	// semanticToken reports whether a chunk carries a real content or
@@ -1475,11 +1478,18 @@ func commandcodeUsage(state *CommandcodeStreamState) *translator.OpenAIUsage {
 	if out, ok := commandcodeTokenField(state.Usage, "outputTokens", "completionTokens"); ok {
 		u.CompletionTokens = int(out)
 	}
-	if c, ok := state.Usage["cachedInputTokens"].(float64); ok && c > 0 {
-		u.CachedTokens = int(c)
-		u.PromptTokensDetails = &translator.PromptTokensDetails{CachedTokens: int(c)}
+	// Cache reads and writes are billed at their own rate; dropping them
+	// reports every turn as fully uncached. Read in both the flat
+	// (pre-1.88.5) and the inputTokenDetails (CLI v1.88.5) spellings.
+	cached, cacheWrite := commandcodeCacheTokens(state.Usage)
+	if cached > 0 {
+		u.CachedTokens = cached
+		u.PromptTokensDetails = &translator.PromptTokensDetails{CachedTokens: cached}
 	}
-	if r, ok := state.Usage["reasoningTokens"].(float64); ok && r > 0 {
+	if cacheWrite > 0 {
+		u.CacheCreationInputTokens = cacheWrite
+	}
+	if r, ok := commandcodeTokenField(state.Usage, "reasoningTokens"); ok && r > 0 {
 		u.CompletionTokensDetails = &translator.CompletionTokensDetails{ReasoningTokens: int(r)}
 	}
 	return u
@@ -1648,10 +1658,17 @@ func ProcessCommandcodeEvent(event map[string]any, eventType string, state *Comm
 			}
 			// Cache reads and reasoning tokens are billed at their own
 			// rate; dropping them reports every turn as fully uncached.
-			if cr, ok := totalUsage["cachedInputTokens"].(float64); ok && cr > 0 {
-				usage["prompt_tokens_details"] = map[string]any{"cached_tokens": int(cr)}
+			// Read in both the flat (pre-1.88.5) and the inputTokenDetails
+			// (CLI v1.88.5) spellings, and carry the cache-write count the
+			// 1.88.5 wire reports.
+			cached, cacheWrite := commandcodeCacheTokens(totalUsage)
+			if cached > 0 {
+				usage["prompt_tokens_details"] = map[string]any{"cached_tokens": cached}
 			}
-			if rt, ok := totalUsage["reasoningTokens"].(float64); ok && rt > 0 {
+			if cacheWrite > 0 {
+				usage["cache_creation_input_tokens"] = cacheWrite
+			}
+			if rt, ok := commandcodeTokenField(totalUsage, "reasoningTokens"); ok && rt > 0 {
 				usage["completion_tokens_details"] = map[string]any{"reasoning_tokens": int(rt)}
 			}
 			if len(usage) > 0 {
@@ -1712,9 +1729,35 @@ func mapCommandcodeFinishReason(reason string) string {
 // promptTokens/completionTokens.
 func commandcodeTokenField(m map[string]any, keys ...string) (float64, bool) {
 	for _, k := range keys {
-		if v, ok := m[k].(float64); ok {
+		switch v := m[k].(type) {
+		case float64:
 			return v, true
+		case int:
+			return float64(v), true
+		case int64:
+			return float64(v), true
 		}
 	}
 	return 0, false
+}
+
+// commandcodeCacheTokens reads the cache-read and cache-write counts in the
+// two spellings Command Code reports: the flat cachedInputTokens of the
+// pre-1.88.5 bridge and the nested inputTokenDetails.cacheReadTokens /
+// inputTokenDetails.cacheWriteTokens of CLI v1.88.5 (upstream
+// decolua/9router@b114fa9f, usage.js commandcode extractor). The nested
+// spelling wins when both are present — it is the 1.88.5 wire's own count.
+func commandcodeCacheTokens(usage map[string]any) (cached, cacheWrite int) {
+	if c, ok := commandcodeTokenField(usage, "cachedInputTokens"); ok && c > 0 {
+		cached = int(c)
+	}
+	if details, ok := usage["inputTokenDetails"].(map[string]any); ok {
+		if c, ok := commandcodeTokenField(details, "cacheReadTokens"); ok && c > 0 {
+			cached = int(c)
+		}
+		if c, ok := commandcodeTokenField(details, "cacheWriteTokens"); ok && c > 0 {
+			cacheWrite = int(c)
+		}
+	}
+	return cached, cacheWrite
 }

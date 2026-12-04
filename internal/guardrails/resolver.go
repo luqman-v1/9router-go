@@ -1,6 +1,7 @@
 package guardrails
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"errors"
@@ -107,6 +108,61 @@ func scopeChain(t Target) []struct {
 // broader one outright rather than merging into it — an operator who narrows a
 // global policy for one model should not have to restate every detector.
 func Resolve(store PolicyStore, t Target) (*Engine, error) {
+	return resolve(store, t)
+}
+
+// resolveMemoKey types the context key that carries this request's policy
+// resolution memo.
+type resolveMemoKey struct{}
+
+// resolveMemo caches resolved engines per target for one request. The outbound
+// tap resolves once per failover attempt, and every resolution ran one query
+// per scope in the chain; the target does not change between attempts of one
+// request, so one memo entry per distinct target collapses those to a single
+// resolution per request. A fresh request gets a fresh context, so a policy
+// the dashboard writes between requests is never served stale.
+type resolveMemo struct {
+	m map[Target]resolveResult
+}
+
+type resolveResult struct {
+	engine *Engine
+	err    error
+}
+
+// WithResolveMemo returns ctx carrying an empty resolution memo. It is
+// idempotent: installing it over a context that already carries one returns
+// the context unchanged, so the router-level middleware and the chat handler
+// share one memo.
+func WithResolveMemo(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Value(resolveMemoKey{}).(*resolveMemo); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, resolveMemoKey{}, &resolveMemo{m: make(map[Target]resolveResult)})
+}
+
+// ResolveForRequest is Resolve with a per-request memo: the first call for a
+// target queries the store, later calls for the same target in the same request
+// reuse the result (including a nil engine — an install with no policies must
+// not re-query on every failover attempt). Without a memo on the context it
+// behaves exactly like Resolve.
+func ResolveForRequest(ctx context.Context, store PolicyStore, t Target) (*Engine, error) {
+	memo, ok := ctx.Value(resolveMemoKey{}).(*resolveMemo)
+	if !ok || memo == nil {
+		return resolve(store, t)
+	}
+	if res, ok := memo.m[t]; ok {
+		return res.engine, res.err
+	}
+	engine, err := resolve(store, t)
+	memo.m[t] = resolveResult{engine: engine, err: err}
+	return engine, err
+}
+
+func resolve(store PolicyStore, t Target) (*Engine, error) {
 	var resolved *policyConfig
 	for _, sc := range scopeChain(t) {
 		policies, err := store.ListGuardrailPolicies(sc.Scope, sc.ScopeID)

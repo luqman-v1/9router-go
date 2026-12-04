@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -900,7 +901,7 @@ func RequireRateLimit(rl *RateLimiter, defaults Defaults, usage TokenUsageReader
 				return
 			}
 
-			limits := limitsFor(apiKey, defaults, rl.planSource())
+			limits := limitsFor(r.Context(), apiKey, defaults, rl.planSource())
 			// The budget reader lives on the limiter, and budgetCheck is a
 			// sibling function rather than a closure over it, so the limiter
 			// travels on the request context. It is recorded only when a
@@ -979,6 +980,14 @@ func RequireRateLimit(rl *RateLimiter, defaults Defaults, usage TokenUsageReader
 			if limits.Concurrency > 0 {
 				defer rl.ReleaseConcurrency(apiKey.ID)
 			}
+
+			// The admitted path now answers "how much headroom is left"
+			// with the same header names the refusal uses, so a client
+			// reads one vocabulary on both responses and can pace itself
+			// instead of colliding with the ceiling to learn its budget.
+			// Written before the handler starts, so streaming responses
+			// carry them too. A key with no armed axis writes nothing.
+			writeRemainingRateLimitHeaders(w, rl.RemainingQuota(apiKey.ID, limits))
 
 			// A TPM charge is an estimate; the meter reconciles it once the real
 			// usage is known. The reservation travels on the context so the settle
@@ -1327,8 +1336,8 @@ func rejectQuotaExhausted(w http.ResponseWriter, used, quota int) {
 // The metering path needs the same number the limiter charged: reconciling the
 // real usage against a different limit would settle the charge into the wrong
 // bucket.
-func (rl *RateLimiter) EffectiveTPM(d Defaults, apiKey *models.APIKey) int {
-	return limitsFor(apiKey, d, rl.planSource()).TPM
+func (rl *RateLimiter) EffectiveTPM(ctx context.Context, d Defaults, apiKey *models.APIKey) int {
+	return limitsFor(ctx, apiKey, d, rl.planSource()).TPM
 }
 
 // reservedCtxKey carries the TPM charge the limiter took for this request, and
@@ -1375,8 +1384,10 @@ func SettleTokenUsageFromContext(ctx context.Context, actual int) {
 }
 
 // Defaults supplies the operator's global fallback, read fresh per request so
-// a settings change takes effect without a restart.
-type Defaults func() Limits
+// a settings change takes effect without a restart. It takes the request
+// context so the read can share the request's one settings-row read instead of
+// querying SQLite again.
+type Defaults func(ctx context.Context) Limits
 
 // Limits is the effective limit set for one key.
 type Limits struct {
@@ -1410,13 +1421,13 @@ type Limits struct {
 // escapes its plan without editing the plan for everyone on it.
 //
 // The plan layer comes from policy.Resolve, the one place that merge happens.
-func limitsFor(apiKey *models.APIKey, d Defaults, plans policy.PlanSource) Limits {
+func limitsFor(ctx context.Context, apiKey *models.APIKey, d Defaults, plans policy.PlanSource) Limits {
 	// A nil Defaults means the operator configured no global fallback, which
 	// is the same as a fallback of zero. Every install without the settings
 	// keys reaches here, so it must not be a nil call.
 	var out Limits
 	if d != nil {
-		out = d()
+		out = d(ctx)
 	}
 	// The plan tier arrives with the key's own overrides already folded in, so
 	// this one value carries the whole precedence rule — global default, then
@@ -1541,6 +1552,154 @@ func rejectRateLimited(w http.ResponseWriter, keyID string, limits Limits, retry
 
 	handlerutil.WriteJSONError(w, http.StatusTooManyRequests,
 		fmt.Sprintf("Rate limit exceeded. Retry after %ds.", retryAfter))
+}
+
+// remainingAxis is one armed axis's headroom on the success path: its
+// ceiling and what the key has left after the admitted request.
+type remainingAxis struct {
+	// Name is the axis header suffix ("RPM", "TPM", ...) and matches the
+	// rejection path's X-RateLimit-Limit-<Name> spelling, so one client
+	// parser reads both responses.
+	Name      string
+	Limit     int
+	Remaining int
+}
+
+// remainingQuota is the full headroom view writeRemainingRateLimitHeaders
+// renders. Reset is the epoch second when the tightest armed request
+// window next frees a slot; 0 means no request window is armed.
+type remainingQuota struct {
+	axes  []remainingAxis
+	reset int64
+}
+
+// RemainingQuota reads the limiter's live state for one key and reports
+// what the key has left on every armed axis, after the request that is
+// being admitted.
+//
+// It exists so the success path can answer "how much headroom do I
+// have" without waiting for the 429 that ends the guessing. The numbers
+// are read, not estimated: the request windows count the stamps the
+// admit path already recorded (so the in-flight request is included),
+// and the token bucket performs the same lazy refill checkTPM performs,
+// so the value is the bucket's current truth rather than a second
+// accounting layer.
+//
+// A key with no armed axis returns an empty quota and never takes the
+// lock: the common case on a fresh install pays nothing for the
+// feature.
+func (rl *RateLimiter) RemainingQuota(keyID string, limits Limits) remainingQuota {
+	spans := spansFor(limits.RPM, limits.RPH, limits.RPD, rl.window)
+	if len(spans) == 0 && limits.TPM <= 0 && limits.Concurrency <= 0 {
+		return remainingQuota{}
+	}
+
+	now := time.Now()
+	quota := remainingQuota{}
+
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+
+	if list, exists := rl.windows[keyID]; exists {
+		for _, span := range spans {
+			cutoff := now.Add(-span.length)
+			used, oldest := 0, time.Time{}
+			for _, t := range list.stamps {
+				if !t.After(cutoff) {
+					continue
+				}
+				used++
+				if oldest.IsZero() || t.Before(oldest) {
+					oldest = t
+				}
+			}
+			remaining := span.limit - used
+			if remaining < 0 {
+				// A key admitted while its window was already at the
+				// ceiling (the concurrency-queue path) reports zero,
+				// never an underflow a client would read as a bug.
+				remaining = 0
+			}
+			quota.axes = append(quota.axes, remainingAxis{
+				Name:      strings.ToUpper(span.axis),
+				Limit:     span.limit,
+				Remaining: remaining,
+			})
+			if !oldest.IsZero() {
+				if frees := oldest.Add(span.length).Unix(); quota.reset == 0 || frees < quota.reset {
+					quota.reset = frees
+				}
+			}
+		}
+	}
+
+	if limits.TPM > 0 {
+		bucket, exists := rl.tokens[keyID]
+		if exists {
+			// The same refill checkTPM applies before it answers, so the
+			// header shows the available tokens as of now.
+			elapsed := now.Sub(bucket.lastRefill).Seconds()
+			if elapsed > 0 {
+				refillRate := float64(limits.TPM) / rl.window.Seconds()
+				bucket.tokens += elapsed * refillRate
+				if bucket.tokens > float64(limits.TPM) {
+					bucket.tokens = float64(limits.TPM)
+				}
+				bucket.lastRefill = now
+			}
+			available := int(bucket.tokens)
+			if available < 0 {
+				available = 0
+			}
+			quota.axes = append(quota.axes, remainingAxis{
+				Name:      "TPM",
+				Limit:     limits.TPM,
+				Remaining: available,
+			})
+		}
+	}
+
+	if limits.Concurrency > 0 {
+		inFlight := 0
+		if counter, exists := rl.active[keyID]; exists && counter != nil {
+			inFlight = int(atomic.LoadInt32(counter))
+		}
+		remaining := limits.Concurrency - inFlight
+		if remaining < 0 {
+			remaining = 0
+		}
+		quota.axes = append(quota.axes, remainingAxis{
+			Name:      "Concurrency",
+			Limit:     limits.Concurrency,
+			Remaining: remaining,
+		})
+	}
+
+	return quota
+}
+
+// writeRemainingRateLimitHeaders renders one quota onto a response,
+// before the handler starts writing it. The names match
+// rejectRateLimited's vocabulary exactly: a client parses one spelling
+// on both the 200 and the 429 path, with the remaining counts actually
+// meaning something on the former.
+func writeRemainingRateLimitHeaders(w http.ResponseWriter, quota remainingQuota) {
+	if len(quota.axes) == 0 {
+		return
+	}
+	for _, axis := range quota.axes {
+		w.Header().Set("X-RateLimit-Limit-"+axis.Name, strconv.Itoa(axis.Limit))
+		w.Header().Set("X-RateLimit-Remaining-"+axis.Name, strconv.Itoa(axis.Remaining))
+		if axis.Name == "RPM" {
+			// The RFC-draft standard names carry RPM, the axis every
+			// generic client reads, exactly as the rejection path does.
+			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(axis.Limit))
+			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(axis.Remaining))
+		}
+	}
+	if quota.reset > 0 {
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(quota.reset, 10))
+	}
 }
 
 // rateLimitScope names which axis refused the request, for the metric label.

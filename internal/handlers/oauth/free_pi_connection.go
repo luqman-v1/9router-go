@@ -66,24 +66,15 @@ func (h *OAuthHandler) saveFreePiConnection(w http.ResponseWriter, r *http.Reque
 	}
 
 	ctx := r.Context()
-	now := currentTimestamp()
-	var exists int
-	if err := h.Repo.RawDB().QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM providerConnections WHERE id = ?", connID).Scan(&exists); err != nil {
-		log.Error("oauth", "free-pi connection lookup failed", "error", err)
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to check existing connection")
-		return
-	}
-
-	if exists > 0 {
-		_, err = h.Repo.RawDB().ExecContext(ctx,
-			"UPDATE providerConnections SET data = ?, updatedAt = ?, isActive = 1 WHERE id = ?",
-			string(dataBytes), now, connID)
+	existing, getErr := h.Repo.GetProviderConnectionByID(connID)
+	if getErr == nil && existing != nil {
+		err = h.Repo.ReplaceProviderConnectionPayload(ctx, connID, connName, string(dataBytes))
+		if err == nil && existing.IsActive == 0 {
+			_, err = h.Repo.RawDB().ExecContext(ctx,
+				"UPDATE providerConnections SET isActive = 1 WHERE id = ?", connID)
+		}
 	} else {
-		_, err = h.Repo.RawDB().ExecContext(ctx,
-			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt)
-			 VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)`,
-			connID, providers.FreePiProviderID, connName, string(dataBytes), now, now)
+		err = h.createSealedConnection(ctx, connID, providers.FreePiProviderID, "oauth", connName, dataBytes)
 	}
 	if err != nil {
 		log.Error("oauth", "save free-pi connection failed", "conn", connID, "error", err)

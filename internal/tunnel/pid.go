@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"9router/proxy/internal/atomicfile"
 )
 
 // pidFile records the cloudflared process this binary started. It is the only
@@ -19,7 +21,10 @@ func SavePID(pid int) error {
 	if err := ensureTunnelDir(); err != nil {
 		return fmt.Errorf("tunnel.SavePID: create dir: %w", err)
 	}
-	return os.WriteFile(pidFilePath(), []byte(strconv.Itoa(pid)), 0o600)
+	if err := atomicfile.WriteFile(pidFilePath(), []byte(strconv.Itoa(pid)), 0o600); err != nil {
+		return fmt.Errorf("tunnel.SavePID: write: %w", err)
+	}
+	return nil
 }
 
 // LoadPID returns the recorded PID, or 0 when there is none.

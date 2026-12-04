@@ -219,3 +219,41 @@ func TestAssembleSeparatesFragmentsWithBlankLine(t *testing.T) {
 		}
 	}
 }
+
+// Two fragments carrying the same body are one entry rendered twice, and the
+// dashboard shows both. The duplicate that is not numbered sorts first, so the
+// copy the reader sees at the top of the changelog is the one that should not
+// be there at all.
+//
+// This guard reads the repository's own `.changes/` directory, so it fails on
+// the tree that carries the duplicate rather than on a fixture.
+func TestRepoFragmentsAreNotDuplicated(t *testing.T) {
+	root := filepath.Join("..", "..")
+	entries, err := os.ReadDir(filepath.Join(root, Dir))
+	if err != nil {
+		t.Fatalf("read %s: %v", Dir, err)
+	}
+
+	seen := make(map[string]string)
+	for _, e := range entries {
+		if !isFragment(e) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, Dir, e.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		body := strings.TrimSpace(string(data))
+		if body == "" {
+			continue
+		}
+		if first, ok := seen[body]; ok {
+			t.Errorf("duplicate changelog fragment: %s and %s carry the same entry;\n"+
+				"the dashboard renders it twice and the release notes repeat it.\n"+
+				"Keep the one named after its own PR number and delete the other.",
+				first, e.Name())
+			continue
+		}
+		seen[body] = e.Name()
+	}
+}

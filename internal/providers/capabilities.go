@@ -500,6 +500,9 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// Qoder CN serves the identical model catalog from the CN gateway, so it
 	// shares the intl Qoder capability table verbatim.
 	"qoder-cn": qoderCapabilities,
+	// Qoder Teams serves the same model catalog from the CN gateway, so it
+	// shares the Qoder capability table verbatim.
+	"qoder-team": qoderCapabilities,
 	// OpenCode Free (oc): the free lane's MiMo route is OpenRouter-backed and
 	// takes the plain OpenAI reasoning_effort enum verbatim ("none" really
 	// drops thinking). The global *mimo*v2.6* pattern describes Xiaomi's own
@@ -543,9 +546,12 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"meta/llama-3.3-70b-instruct":                   {Tools: true, ContextWindow: 128000, MaxOutput: 4096},
 		"minimaxai/minimax-m2.7":                        {Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 200000, MaxOutput: 131072},
 		"minimaxai/minimax-m3":                          {Vision: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 131072},
-		"z-ai/glm-5.2":                                  {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 200000, MaxOutput: 128000},
-		"deepseek-ai/deepseek-v4-pro":                   {Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 65536},
-		"deepseek-ai/deepseek-v4-flash":                 {Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 65536},
+		// upstream decolua/9router#4544 (merged 0f7f6e72): NIM serves
+		// z-ai/glm-5.2 with a 1M window, matching the *glm-5.2* pattern the
+		// sibling lanes resolve.
+		"z-ai/glm-5.2":                  {Reasoning: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 128000},
+		"deepseek-ai/deepseek-v4-pro":   {Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 65536},
+		"deepseek-ai/deepseek-v4-flash": {Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1000000, MaxOutput: 65536},
 		// Free-tier ids the family patterns mis-guess: gemma-4 carries a 256k
 		// window on NIM (models.dev), gpt-oss-120b matches the sibling 20b's
 		// 131072/131072 declaration.
@@ -795,6 +801,17 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"qwen3.7-max":          {Vision: false, Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 131072},
 		"qwen3.7-plus":         {Vision: true, Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 131072},
 		"deepseek-v4-pro-0813": {Reasoning: true, ThinkingFormat: "deepseek", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 393216},
+	},
+	"autoclaw": {
+		// Verified against the installed AutoClaw 2.6.1 model catalog
+		// snapshot: every model has contextWindow 1,048,576; maxTokens
+		// comes from the same feed (131,072 / 393,216 / 307,200).
+		"zai_auto":                 {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 131072},
+		"zai_auto-fast":            {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 393216},
+		"zai_glm-x-preview":        {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 307200},
+		"zaicoding_glm-5.3":        {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 307200},
+		"zai_glm-5.3-flash":        {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 131072},
+		"zai_glm-5.3-flashx-legal": {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 307200},
 	},
 }
 

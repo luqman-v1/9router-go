@@ -18,6 +18,7 @@ import (
 	"9router/proxy/internal/observ"
 	"9router/proxy/internal/usagetracker"
 	"9router/proxy/web"
+	"context"
 	json "encoding/json/v2"
 	"github.com/go-chi/chi/v5"
 	"net/http"
@@ -122,6 +123,8 @@ func SetupRoutes(r interface {
 
 	// Media, Audio, Video & Web Tools Domain
 	r.Post("/embeddings", mediaH.HandleEmbeddings)
+	r.Post("/multimodal-embeddings", mediaH.HandleEmbeddings)
+	r.Post("/v1/multimodal-embeddings", mediaH.HandleEmbeddings)
 	r.Post("/rerank", mediaH.HandleRerank)
 	// /v1/responses needs model resolution, combos, account fallback and usage
 	// logging, none of which the media passthrough has, so it lives with the
@@ -191,6 +194,15 @@ func SetupRoutes(r interface {
 	// OAuth & Import Tokens Domain
 	mountOAuthRoutes(r, oauthH)
 
+	// Self-service status & session reads for the authenticated key
+	// (OmniRoute@v3.8.54 parity). Registered in both spellings for the
+	// reason every engine route is: RequestLogger strips a leading /v1/
+	// before routing, and the explicit /v1 form keeps the documented path
+	// reachable through routers that do not mount that middleware.
+	r.Get("/me/status", chatH.HandleMeStatus)
+	r.Get("/v1/me/status", chatH.HandleMeStatus)
+	r.Get("/me/sessions", chatH.HandleMeSessions)
+	r.Get("/v1/me/sessions", chatH.HandleMeSessions)
 	// Usage Real-time SSE Stream & Stats Domain (dashboard topology animation + recent requests)
 	r.Get("/usage/stream", HandleUsageStream(repo))
 	r.Get("/api/usage/stream", HandleUsageStream(repo))
@@ -353,6 +365,10 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// 404s on the real server — the same trap as the per-node limits pair.
 	r.Get("/api/jailbreak", dashH.HandleGetJailbreak)
 	r.Put("/api/jailbreak", dashH.HandlePutJailbreak)
+	// Agent-skills discovery: live GitHub search over the topic:agent-skills
+	// ecosystem, plus a curated featured list for the cold-start case.
+	r.Get("/api/skills/search", dashH.HandleSkillsSearch)
+	r.Get("/api/skills/featured", dashH.HandleSkillsFeatured)
 	r.Get("/api/jailbreak/presets", dashH.HandleListJailbreakPresets)
 	r.Put("/api/jailbreak/presets", dashH.HandlePutJailbreakPreset)
 	r.Delete("/api/jailbreak/presets/{id}", dashH.HandleDeleteJailbreakPreset)
@@ -453,6 +469,8 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 
 	r.Get("/api/keys", dashH.HandleGetApiKeys)
 	r.Post("/api/keys", dashH.HandleCreateApiKey)
+	// Static segment before /api/keys/{id}, which would read "import" as an id.
+	r.Post("/api/keys/import", dashH.HandleImportApiKey)
 	r.Delete("/api/keys/{id}", dashH.HandleDeleteApiKey)
 	r.Put("/api/keys/{id}/toggle", dashH.HandleToggleApiKey)
 	r.Post("/api/keys/{id}/rotate", dashH.HandleRotateApiKey)
@@ -483,6 +501,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/models/custom", dashH.HandleSaveCustomModel)
 	r.Delete("/api/models/custom/{key}", dashH.HandleDeleteCustomModel)
 	r.Get("/api/models/disabled", dashH.HandleGetDisabledModels)
+	r.Get("/api/models/inventory", dashH.HandleGetModelInventory)
 	// mediaH needs the chat handler every chat-lane probe is forwarded through,
 	// so it is built with chatH — not the nil-chat relay handler below, whose
 	// probes would panic instead of reaching the provider.
@@ -550,6 +569,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/tunnel/status", dashH.HandleTunnelStatus)
 	r.Post("/api/tunnel/enable", dashH.HandleTunnelEnable)
 	r.Post("/api/tunnel/disable", dashH.HandleTunnelDisable)
+	// The origin-repair action, registered here rather than left to
+	// dashboard.RegisterRoutes: that table is mounted by tests only, so a route
+	// declared in it alone answers a unit test and 404s the real server. The
+	// dashboard has called this route (web/src/api/endpoints/tunnel.ts) since
+	// the handler landed, so the button was answering "404 page not found" on
+	// every gateway while the unit tests stayed green.
+	r.Post("/api/tunnel/repair-origin", dashH.HandleTunnelRepairOrigin)
 	r.Get("/api/tunnel/tailscale-check", dashH.HandleTailscaleCheck)
 	r.Post("/api/tunnel/tailscale-enable", dashH.HandleTailscaleEnable)
 	r.Post("/api/tunnel/tailscale-disable", dashH.HandleTailscaleDisable)
@@ -592,6 +618,7 @@ func mountOAuthRoutes(r interface {
 	r.Post("/api/oauth/kiro/import", oauthH.HandleKiroImport)
 	r.Post("/api/oauth/kiro/import-cli-proxy", oauthH.HandleKiroImportCliProxy)
 	r.Get("/api/oauth/kiro/auto-import", oauthH.HandleKiroAutoImport)
+	r.Get("/api/oauth/commandcode/auto-import", oauthH.HandleCommandcodeAutoImport)
 	r.Post("/api/oauth/kiro/api-key", oauthH.HandleKiroAPIKey)
 	r.Post("/api/oauth/codex/bulk-import", oauthH.HandleOAuthCodexBulkImport)
 	r.Post("/api/oauth/grok-cli/bulk-import", oauthH.HandleOAuthGrokCliBulkImport)
@@ -633,6 +660,9 @@ func mountOAuthRoutes(r interface {
 	r.Post("/api/oauth/windsurf/exchange", oauthH.HandleWindsurfExchange)
 	r.Get("/api/oauth/zed/authorize", oauthH.HandleZedAuthorize)
 	r.Post("/api/oauth/zed/exchange", oauthH.HandleZedExchange)
+	r.Get("/api/oauth/autoclaw/authorize", oauthH.HandleAutoclawAuthorize)
+	r.Get("/api/oauth/autoclaw/captcha-config", oauthH.HandleAutoclawCaptchaConfig)
+	r.Post("/api/oauth/autoclaw/exchange", oauthH.HandleAutoclawExchange)
 	r.Post("/api/oauth/device/start", oauthH.HandleDeviceStart)
 	r.Post("/api/oauth/device/poll", oauthH.HandleDevicePoll)
 	r.Post("/api/oauth/cursor/import", oauthH.HandleCursorImport)
@@ -844,9 +874,10 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	rateLimiter.SetBudgetReader(repo)
 	// The fallback itself is read per request, so an operator can raise or drop
 	// a global default without a restart. Only the window, which the live
-	// windows already depend on, is pinned at boot.
-	defaults := func() middleware.Limits {
-		d := repo.GetRateLimitDefaults()
+	// windows already depend on, is pinned at boot. The read goes through the
+	// request's settings holder, so the whole /v1 chain shares one row read.
+	defaults := func(ctx context.Context) middleware.Limits {
+		d := repo.RateLimitDefaultsForRequest(ctx)
 		// The per-IP ceiling is read on the same call, so the limiter and the
 		// key defaults can never be resolved from two different settings
 		// snapshots. It is pushed even when the master switch is off: the IP
@@ -864,12 +895,25 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		return middleware.Limits{RPM: d.RPM, TPM: d.TPM, Concurrency: d.Concurrency}
 	}
 	guardrailStore := guardrails.NewStore(repo.RawDB())
-	// One switch for both taps. It reads the settings row per request, which is
-	// a single indexed read on an already-loaded connection, and buys an
-	// operator an off switch that does not require deleting their policies.
-	guardrailSwitch := guardrails.Switch(func() bool { return repo.GetGuardrailsEnabled() })
+	// One switch for both taps. It reads the settings row through the request's
+	// holder — one read per request shared with every other settings reader —
+	// and buys an operator an off switch that does not require deleting their
+	// policies.
+	guardrailSwitch := guardrails.Switch(func(ctx context.Context) bool { return repo.GuardrailsEnabledForRequest(ctx) })
 	var engineChatH *chat.ChatHandler
 	r.Group(func(r chi.Router) {
+		// Install the per-request holders before any middleware that reads:
+		// one settings-row read and one guardrail policy resolution per request,
+		// shared by the auth, rate-limit and guardrail middleware and every
+		// failover attempt downstream. Both installs are idempotent, so the
+		// chat handler's own install is a no-op.
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := db.WithRequestSettings(r.Context())
+				ctx = guardrails.WithResolveMemo(ctx)
+				next.ServeHTTP(w, r.WithContext(ctx))
+			})
+		})
 		r.Use(middleware.RequireApiKey(repo))
 		r.Use(middleware.RequireRateLimit(rateLimiter, defaults, repo))
 		r.Use(guardrails.Inbound(guardrailStore, guardrailAudit(repo), guardrailSwitch))
@@ -952,12 +996,19 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		r.Get("/api/cli-tools/pi-settings", piH.HandleGet)
 		r.Post("/api/cli-tools/pi-settings", piH.HandlePost)
 		r.Delete("/api/cli-tools/pi-settings", piH.HandleDelete)
+		// Codex CLI per-profile model selection: one
+		// ~/.codex/<name>.config.toml per profile, used as `codex -p <name>`.
+		// It writes into the operator's home like the handlers above.
+		codexProfilesH := media.NewCodexProfilesHandler()
+		r.Get("/api/cli-tools/codex-profiles", codexProfilesH.HandleProfiles)
+		r.Post("/api/cli-tools/codex-profiles", codexProfilesH.HandleCreateProfile)
+		r.Delete("/api/cli-tools/codex-profiles", codexProfilesH.HandleDeleteProfile)
 		// The nine clientconfig adapters (claude, codex, opencode, droid,
 		// crush, kilo, cline, pi, omp) each answer the same three verbs.
 		// Upstream gives every client its own Next route; here one handler
 		// resolves the id out of the path, so the adapter table stays the only
 		// place a client is described.
-		cliH := media.NewCLIToolHandler(engineChatH)
+		cliH := media.NewCLIToolHandler(engineChatH, repo)
 		for _, id := range clientconfig.IDs() {
 			// pi has its own handler above (it merges over a previously saved
 			// block); skip it so the two cannot disagree about the same file.

@@ -24,10 +24,17 @@ interface ParsedLine {
 }
 
 // parseLine turns one pipe-separated bulk line into {baseName, apiKey, ...}.
-function parseLine(line: string, opts: PlanBulkAddOptions = {}): ParsedLine | null {
+function parseLine(trimmed: string, opts: PlanBulkAddOptions = {}): ParsedLine | null {
   const { isCloudflareAi = false } = opts
-  const parts = line.split('|')
 
+  // Muse keys are the whole "LLM|id|secret" string; splitting on the first pipe
+  // truncated the secret. Cloudflare's 3-part form is checked first, so its
+  // name|apiKey|accountId line keeps splitting (upstream a199d777d).
+  if (!isCloudflareAi && /^LLM\|/i.test(trimmed)) {
+    return { baseName: 'LLM', apiKey: trimmed }
+  }
+
+  const parts = trimmed.split('|')
   if (isCloudflareAi && parts.length >= 3) {
     // name|apiKey|accountId (apiKey may itself contain pipes)
     const baseName = parts[0].trim()

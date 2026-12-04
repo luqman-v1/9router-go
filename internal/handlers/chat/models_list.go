@@ -271,6 +271,26 @@ func (h *ChatHandler) disabledModelIndex() map[string]map[string]bool {
 	return disabled
 }
 
+// modelDisabled reports whether a provider/model pair is parked in the
+// disabledModels index. The index is keyed by both the stored alias and the
+// canonical provider, and a stored id may itself carry a provider prefix, so
+// all three spellings are checked. The Models page writes against the same
+// rule, which is what keeps a toggle there and a toggle on the provider page
+// addressing one list.
+func modelDisabled(disabled map[string]map[string]bool, provider, modelID string) bool {
+	set := disabled[provider]
+	if set == nil {
+		return false
+	}
+	if set[modelID] || set[provider+"/"+modelID] {
+		return true
+	}
+	if slash := strings.IndexByte(modelID, '/'); slash != -1 {
+		return set[modelID[slash+1:]]
+	}
+	return false
+}
+
 // ModelsListMode selects which provider set buildModelsList walks. The zero
 // value is modeListAll, so every existing caller keeps the upstream-faithful
 // behaviour: static catalog dump when no connection rows exist, otherwise one
@@ -446,27 +466,12 @@ func (h *ChatHandler) buildModelsListForMode(
 	seen := make(map[string]bool)
 	disabled := h.disabledModelIndex()
 	isDisabled := func(provider, modelID string) bool {
-		set := disabled[provider]
-		if set == nil {
-			return false
-		}
-		if set[modelID] {
-			return true
-		}
-		if set[provider+"/"+modelID] {
-			return true
-		}
-		if slash := strings.IndexByte(modelID, '/'); slash != -1 {
-			if set[modelID[slash+1:]] {
-				return true
-			}
-		}
-		return false
+		return modelDisabled(disabled, provider, modelID)
 	}
 	filterConnected := mode == modeListConnected && usable != nil
 
 	// 1. Combos first (upstream pushes them before provider models).
-	data = h.appendCombos(data, seen)
+	data = h.appendCombos(data, seen, isDisabled)
 
 	// 2. Nothing to scope to: static catalog dump + custom models, so a fresh
 	// install still has a usable picker (upstream connections.length === 0).
@@ -721,13 +726,26 @@ func (h *ChatHandler) appendConnectionModels(
 	seenID := make(map[string]bool, len(ids))
 	typedCustom := make(map[string]bool, len(ids))
 	typedCustomLimits := make(map[string][2]int)
-	// Upstream strips the outputAlias/staticAlias/providerId qualifier only from
-	// registry + enabledModels ids and from alias targets; a custom row's id is
-	// used verbatim — that is why `openrouter/openrouter/free` stays
-	// double-prefixed upstream.
-	add := func(raw string, fromCustom bool) {
+	// Upstream strips the outputAlias/staticAlias/providerId qualifier from
+	// operator-entered ids (enabledModels, alias targets) and from custom rows
+	// it does not — that is why `openrouter/openrouter/free` stays
+	// double-prefixed upstream. Upstream runs catalog ids through that same
+	// strip: its rawModelIds are built from the static registry and the live
+	// /models feed alike, then every entry loses the qualifier
+	// (src/app/api/v1/models/route.js, `rawModelIds` → qualifier strip). This
+	// path deliberately diverges and publishes catalog ids verbatim, because
+	// they are the upstream provider's own spelling: NVIDIA serves
+	// `nvidia/nemotron-3-ultra-550b-a55b` beside `stepfun-ai/step-5-preview`,
+	// so the upstream-style strip published
+	// `nvidia/nemotron-3-ultra-550b-a55b` — an id no provider answers.
+	// Resolution splits a client id at the first slash, so that spelling
+	// forwarded the bare `nemotron-3-…` and drew a 404. appendStaticModel and
+	// appendLooseCustomModels already publish verbatim; this path now agrees
+	// with them, and the live feed's own token limits finally match the
+	// published id they were fetched for.
+	add := func(raw string, fromCustom, fromCatalog bool) {
 		modelID := strings.TrimSpace(raw)
-		if !fromCustom {
+		if !fromCustom && !fromCatalog {
 			modelID = stripModelPrefix(modelID, outputAlias, staticAlias, providerID)
 		}
 		if modelID == "" || seenID[modelID] {
@@ -737,8 +755,12 @@ func (h *ChatHandler) appendConnectionModels(
 		typedCustom[modelID] = fromCustom
 		merged = append(merged, modelID)
 	}
+	// A pinned enabledModels list is operator-entered; without one the ids
+	// above came from the live feed or the static registry, so they are
+	// catalog ids.
+	catalogSourced := !hasExplicitEnabledModels
 	for _, raw := range ids {
-		add(raw, false)
+		add(raw, false, catalogSourced)
 	}
 	// Custom models registered for this provider. Upstream matches
 	// alias === staticAlias || outputAlias || providerId.
@@ -761,7 +783,7 @@ func (h *ChatHandler) appendConnectionModels(
 			h.registerCustomModelCaps(outputAlias, key, cm)
 			cmCtxLen, cmMaxOut := declaredTokenLimits(cm)
 			typedCustomLimits[cm.ID] = [2]int{cmCtxLen, cmMaxOut}
-			add(cm.ID, true)
+			add(cm.ID, true, false)
 		}
 	}
 	// Legacy alias targets pointing at this provider.
@@ -776,7 +798,7 @@ func (h *ChatHandler) appendConnectionModels(
 					continue
 				}
 			}
-			add(target, false)
+			add(target, false, false)
 		}
 	}
 
@@ -1189,7 +1211,7 @@ func (h *ChatHandler) comboSeatCapabilities(seat string, connMap ...map[string]*
 		cm = connMap[0]
 	}
 	providerID, modelID := "", seat
-	if info := h.resolveModelEntryGuarded(seat, nil, cm); info != nil {
+	if info := h.resolveModelEntryGuarded(context.TODO(), seat, nil, cm); info != nil {
 		providerID, modelID = info.Provider, info.Model
 	} else if slash := strings.IndexByte(seat, '/'); slash > 0 {
 		prefix := seat[:slash]
@@ -1308,10 +1330,29 @@ func foldWindowRange(minWindow, maxWindow, maxOutput, candidateWindow, candidate
 	return minWindow, maxWindow, maxOutput
 }
 
+// CombosModelBucket is the disabledModels bucket combo names are filed under.
+// /v1/models publishes a combo as a bare model id rather than under a provider
+// prefix, so it needs its own bucket instead of borrowing a provider's.
+const CombosModelBucket = "combos"
+
+// publishedLLMCombo reports whether /v1/models (the LLM list) publishes this
+// combo. No kind, or an explicit "llm" kind, means an LLM combo;
+// webSearch/webFetch combos only appear under /v1/models/web.
+func publishedLLMCombo(combo *models.Combo) bool {
+	if combo == nil || combo.Name == "" {
+		return false
+	}
+	if combo.Kind == nil {
+		return true
+	}
+	kind := strings.TrimSpace(*combo.Kind)
+	return kind == "" || kind == "llm"
+}
+
 // appendCombos lists combo names with the union of their leaf capabilities,
 // matching upstream aggregateComboCapabilities, plus the combo-wide token
 // limits upstream comboSeatLimits derives.
-func (h *ChatHandler) appendCombos(data []ModelInfoObject, seen map[string]bool) []ModelInfoObject {
+func (h *ChatHandler) appendCombos(data []ModelInfoObject, seen map[string]bool, isDisabled func(provider, modelID string) bool) []ModelInfoObject {
 	if h.Repo == nil {
 		return data
 	}
@@ -1341,17 +1382,14 @@ func (h *ChatHandler) appendCombos(data []ModelInfoObject, seen map[string]bool)
 	}
 	index := loadComboIndex(combos)
 	for _, combo := range combos {
-		if combo == nil || combo.Name == "" || seen[combo.Name] {
+		if !publishedLLMCombo(combo) || seen[combo.Name] {
 			continue
 		}
-		// Upstream comboMatchesKinds: this endpoint is the LLM list
-		// (kindFilter ["llm"]), so webSearch/webFetch combos are excluded —
-		// they only appear under /v1/models/web. No kind (or an explicit
-		// "llm" kind) means an LLM combo.
-		if combo.Kind != nil {
-			if kind := strings.TrimSpace(*combo.Kind); kind != "" && kind != "llm" {
-				continue
-			}
+		// Combos are part of the published list, so they are switchable on the
+		// Models page like any other row. The bucket is separate because the
+		// id is bare and belongs to no provider prefix.
+		if isDisabled != nil && isDisabled(CombosModelBucket, combo.Name) {
+			continue
 		}
 		seen[combo.Name] = true
 
@@ -1376,9 +1414,9 @@ func (h *ChatHandler) appendCombos(data []ModelInfoObject, seen map[string]bool)
 			var leaves []string
 			if err := json.Unmarshal([]byte(combo.Models), &leaves); err == nil && len(leaves) > 0 {
 				normalizeWebComboSeats(combo.Kind, leaves)
-				if flattened, err := h.flattenComboModels(leaves); err == nil && len(flattened) > 0 {
+				if flattened, err := h.flattenComboModels(context.TODO(), leaves); err == nil && len(flattened) > 0 {
 					first := flattened[0]
-					if info := h.resolveModelEntryGuarded(first, nil, connMap); info != nil && info.Provider != "" && info.Model != "" {
+					if info := h.resolveModelEntryGuarded(context.TODO(), first, nil, connMap); info != nil && info.Provider != "" && info.Model != "" {
 						entry.Pricing = pricing.BuildOpenRouterPricing(info.Provider, info.Model)
 					} else if slash := strings.Index(first, "/"); slash > 0 {
 						entry.Pricing = pricing.BuildOpenRouterPricing(first[:slash], first[slash+1:])
@@ -1408,7 +1446,7 @@ func (h *ChatHandler) aggregateComboCapabilities(combo *models.Combo, connMap ..
 		return nil, false
 	}
 	normalizeWebComboSeats(combo.Kind, leaves)
-	flattened, flatErr := h.flattenComboModels(leaves)
+	flattened, flatErr := h.flattenComboModels(context.TODO(), leaves)
 	if flatErr != nil {
 		flattened = leaves
 	}
@@ -1430,7 +1468,7 @@ func (h *ChatHandler) aggregateComboCapabilities(combo *models.Combo, connMap ..
 			continue
 		}
 		providerID, modelID := "", leaf
-		if info := h.resolveModelEntryGuarded(leaf, nil, cm); info != nil {
+		if info := h.resolveModelEntryGuarded(context.TODO(), leaf, nil, cm); info != nil {
 			providerID, modelID = info.Provider, info.Model
 		}
 		caps = append(caps, providers.GetCapabilitiesDetailForModel(providerID, modelID))
@@ -1454,7 +1492,7 @@ func (h *ChatHandler) liveCapabilityLeaf(seat string, connMap ...map[string]*Mod
 	if len(connMap) > 0 {
 		cm = connMap[0]
 	}
-	info := h.resolveModelEntryGuarded(seat, nil, cm)
+	info := h.resolveModelEntryGuarded(context.TODO(), seat, nil, cm)
 	if info == nil {
 		return LiveModel{}, false
 	}

@@ -28,6 +28,12 @@ type ProviderConfig struct {
 	SearchURL     string            // /v1/search endpoint. Empty means the provider has no search lane.
 	SearchMethod  string            // HTTP method for search: GET or POST (default POST)
 	UsageURL      string            // override /usage endpoint (quota tracker)
+	// ClaudeMessagesURL is the Claude Messages endpoint of a provider that
+	// serves both wires on one credential (upstream registry `transports[]`,
+	// e.g. alitp-intl). Empty means the provider has a single OpenAI lane and
+	// BaseURL is the only endpoint; set, a /v1/messages request is dialled
+	// here instead of BaseURL, with no other routing change.
+	ClaudeMessagesURL string
 	// ThinkingFormat mirrors the upstream registry's transport.thinkingFormat:
 	// the wire dialect this provider expects for reasoning fields ("" = the
 	// model's capability decides). Consumed by internal/thinking.resolveFormat.
@@ -102,6 +108,10 @@ type ProviderConfig struct {
 	// StallTimeoutMs is the optional per-provider stall timeout in milliseconds.
 	StallTimeoutMs int `json:"stallTimeoutMs,omitempty"`
 }
+
+// AnthropicAPIVersion is the anthropic-version value an Anthropic-shaped
+// endpoint requires (upstream ANTHROPIC_API_VERSION in providers/shared.js).
+const AnthropicAPIVersion = "2023-06-01"
 
 // Bedrock protocol constants. Region is substituted per request by the executor, so the
 // BaseURL below documents the shape rather than being dialed directly.
@@ -891,7 +901,11 @@ var KnownProviders = map[string]ProviderConfig{
 	"alitp-intl": {
 		// Token Plan is served from the .maas host under the compatible-mode
 		// path, not the bare /v1 path (upstream registry/alitp-intl.js:23).
-		BaseURL:              "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+		BaseURL: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+		// Second lane on the same key: the Anthropic-shaped endpoint from
+		// upstream's transports[] entry of format "claude". A /v1/messages
+		// request is dialled here and keeps the caller's Claude body.
+		ClaudeMessagesURL:    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1/messages",
 		AuthHeader:           "Authorization",
 		AuthScheme:           "bearer",
 		PreserveCacheControl: true,
@@ -903,6 +917,12 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme:           "bearer",
 		Format:               "openai",
 		PreserveCacheControl: true,
+	},
+	"autoclaw": {
+		BaseURL:    "https://autoglm-api.autoglm.ai",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		Format:     "openai",
 	},
 	"fish-audio": {
 		BaseURL:    "https://api.fish.audio/v1/tts",
@@ -948,10 +968,11 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{
-			// Static identity headers of command-code@1.88.0
-			// buildCommandAuthHeaders() (upstream decolua/9router b1effa03).
+			// Static identity headers of command-code@1.88.5
+			// buildCommandAuthHeaders() (upstream decolua/9router b1effa03,
+			// version aligned to CLI v1.88.5 in decolua/9router@b114fa9f).
 			"User-Agent":             "cli",
-			"x-command-code-version": "1.88.0",
+			"x-command-code-version": "1.88.5",
 			"x-cli-environment":      "production",
 			"x-cli-surface":          "cli",
 			"x-taste-learning":       "false",
@@ -1342,6 +1363,14 @@ var KnownProviders = map[string]ProviderConfig{
 	// Qoder CN is a distinct deployment with its own gateway and credentials.
 	// It is never aliased onto qoder (AGENTS.md section 3.A).
 	"qoder-cn": {
+		BaseURL:    "https://gateway.qoder.com.cn/algo/api/v2/service/pro/sse/agent_chat_generation",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	// Qoder Teams is a third, strictly separate deployment: its own gateway,
+	// its own credentials, and its own organization identity. It is never
+	// aliased onto qoder or qoder-cn (AGENTS.md section 3.A).
+	"qoder-team": {
 		BaseURL:    "https://gateway.qoder.com.cn/algo/api/v2/service/pro/sse/agent_chat_generation",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",

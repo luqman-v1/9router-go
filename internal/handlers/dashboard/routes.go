@@ -197,6 +197,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// API Keys
 		r.Get("/keys", h.HandleGetApiKeys)
 		r.Post("/keys", h.HandleCreateApiKey)
+		// Idempotent import (#1557). The static segment has to be registered
+		// before the parameterised /keys/{id} routes below, which would
+		// otherwise read "import" as an id.
+		r.Post("/keys/import", h.HandleImportApiKey)
 		r.Delete("/keys/{id}", h.HandleDeleteApiKey)
 		r.Put("/keys/{id}/toggle", h.HandleToggleApiKey)
 		r.Post("/keys/{id}/rotate", h.HandleRotateApiKey)
@@ -228,6 +232,9 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Jailbreak: agent prompt presets library; per-model preset binding.
 		r.Get("/jailbreak", h.HandleGetJailbreak)
 		r.Put("/jailbreak", h.HandlePutJailbreak)
+		// Agent-skills discovery: live GitHub search plus a curated list.
+		r.Get("/skills/search", h.HandleSkillsSearch)
+		r.Get("/skills/featured", h.HandleSkillsFeatured)
 		r.Get("/jailbreak/presets", h.HandleListJailbreakPresets)
 		r.Put("/jailbreak/presets", h.HandlePutJailbreakPreset)
 		r.Delete("/jailbreak/presets/{id}", h.HandleDeleteJailbreakPreset)
@@ -266,6 +273,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Delete("/models/custom/*", h.HandleDeleteCustomModel)
 		r.Get("/models/disabled", h.HandleGetDisabledModels)
 		r.Put("/models/disabled/{provider}", h.HandleSaveDisabledModels)
+		r.Get("/models/inventory", h.HandleGetModelInventory)
 		r.Post("/models/auto-disable", h.HandleAutoDisableModels)
 		r.Get("/models/health", h.HandleGetModelHealth)
 		r.Put("/models/health", h.HandleSaveModelHealth)

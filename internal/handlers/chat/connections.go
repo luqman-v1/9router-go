@@ -50,23 +50,20 @@ func excludedFrom(excludePools []map[string]bool) map[string]bool {
 // ResolveProviderProxyPoolID returns the provider-level pool one attempt should
 // use. excludePools carries the pools already refused during this turn, so a
 // rotated attempt never lands back on an egress that just failed.
+//
+// Callers inside the request path use resolveProviderProxyPoolID with the
+// request context, so the settings row is read once per request; this wrapper
+// is for callers that hold no context (dashboard probes, tests).
 func (h *ChatHandler) ResolveProviderProxyPoolID(provider string, excludePools ...map[string]bool) string {
-	id, _ := h.resolveProviderProxyPoolID(provider, excludedFrom(excludePools))
+	id, _ := h.resolveProviderProxyPoolID(context.Background(), provider, excludedFrom(excludePools))
 	return id
 }
 
 // resolveProviderProxyPoolID is ResolveProviderProxyPoolID with the sentinel:
 // errNoUsablePool means the pool binding was dropped on purpose (direct
 // attempt), not that the provider is unusable.
-func (h *ChatHandler) resolveProviderProxyPoolID(provider string, excluded map[string]bool) (string, error) {
-	if h.Repo == nil {
-		return "", nil
-	}
-	settings, err := h.Repo.GetSettings()
-	if err != nil {
-		return "", nil
-	}
-	return h.resolveProviderProxyPoolIDFrom(provider, excluded, settings)
+func (h *ChatHandler) resolveProviderProxyPoolID(ctx context.Context, provider string, excluded map[string]bool) (string, error) {
+	return h.resolveProviderProxyPoolIDFrom(provider, excluded, h.settingsForRequest(ctx))
 }
 
 // resolveProviderProxyPoolIDFrom is resolveProviderProxyPoolID against an
@@ -347,7 +344,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		// row never matches and the request falls through to the configured
 		// strategy. Honouring the pin unconditionally made the dashboard's
 		// enable/disable toggle a no-op for every pinned request.
-		ineligible, reason := h.pinnedConnectionIneligible(conn, excludeIDs, model, serviceKind)
+		ineligible, reason := h.pinnedConnectionIneligible(ctx, conn, excludeIDs, model, serviceKind)
 		if ineligible && isProbe && conn.IsActive == 1 && !slices.Contains(excludeIDs, conn.ID) {
 			// A reauth_required account whose park has run out returns as a
 			// normal probe candidate; while parked it stays ineligible.
@@ -385,13 +382,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 	}
 
 	if conn == nil {
-		connections, queryErr := h.Repo.GetProviderConnections(provider, true)
+		connections, queryErr := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
 		if queryErr != nil {
 			return nil, nil, fmt.Errorf("failed to query connections for %s: %w", provider, queryErr)
 		}
 		if len(connections) == 0 {
 			if fallbackProvider, ok := CredentialFallbacks[provider]; ok {
-				fallbackConns, fallbackErr := h.Repo.GetProviderConnections(fallbackProvider, true)
+				fallbackConns, fallbackErr := h.Repo.ProviderConnectionsForRequest(ctx, fallbackProvider, true)
 				if fallbackErr == nil && len(fallbackConns) > 0 {
 					connections = fallbackConns
 				}
@@ -403,7 +400,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 				connData := &ConnectionData{
 					AccessToken: "public",
 				}
-				connData.ProxyPoolID = h.ResolveProviderProxyPoolID(provider, excludePools...)
+				connData.ProxyPoolID, _ = h.resolveProviderProxyPoolID(ctx, provider, excludedFrom(excludePools))
 				publicName := "Public"
 				conn := &models.ProviderConnection{
 					ID:       "noauth",
@@ -416,7 +413,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			return nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
 		}
 
-		settings, settingsErr := h.Repo.GetSettings()
+		settings := h.settingsForRequest(ctx)
 		connections = filterConnectionsForModel(provider, connections, model, settings)
 
 		if len(connections) == 0 {
@@ -480,7 +477,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		var strat db.ProviderStrategy
 		hasStrat := false
 		affinityEligible := false
-		if settingsErr == nil && settings != nil {
+		if settings != nil {
 			strat = connRotationStrategy(settings, provider)
 			hasStrat = strat.RotateStrategy != "" && strat.RotateStrategy != "none"
 			affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
@@ -499,8 +496,12 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 				if boundConn != nil && !excludeSet[boundConn.ID] && codexAccountServesModel(boundConn, model) {
 					if serviceKind == "" || boundConn.IsMediaActive(serviceKind) {
 						if !h.connectionModelBlocked(boundConn, provider, model) {
-							if until, ok := db.ConnectionBlockedUntil(boundConn.Data); !ok || !until.After(now) {
-								conn = boundConn
+							// A rejected grant or a banned account is never bypassed, even
+							// flagged: waiting the park out cannot repair either one.
+							if _, binding := bindingParkBlocked(boundConn, now); !binding {
+								if until, ok := accountParkBlocked(boundConn, now); !ok || !until.After(now) {
+									conn = boundConn
+								}
 							}
 						}
 					}
@@ -521,7 +522,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			// picks, so a Codex account parked until its quota reset must not
 			// consume the rotation slot before this loop skips it again.
 			connections = filterCodexQuotaExhausted(provider, connections)
-			if len(connections) > 1 && hasStrat {
+			// Plan order replaces the strategy sweep for Codex when the
+			// operator opted in: round-robin/random/least-busy reorder across
+			// tiers and would undo the ranking. Pins and eligible session
+			// affinity already ran above, so they still win.
+			ranked, planOrdered := h.rankCodexCandidatesByPlan(provider, connections, settings)
+			connections = ranked
+			if !planOrdered && len(connections) > 1 && hasStrat {
 				effectiveStrat := strat
 				if sessionID != "" && affinityEligible {
 					effectiveStrat.StickyLimit = 1
@@ -566,12 +573,32 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 					// dead accounts until a live 429/401 locked them, and a rejected
 					// grant cost a token-endpoint call on every request until the IP
 					// was rate limited. Upstream parity: filterAvailableAccounts.
-					if until, ok := db.ConnectionBlockedUntil(c.Data); ok && until.After(now) {
+					//
+					// ignoreRateLimit shortens exactly the quota half of that park:
+					// a flagged account is handed out while rateLimitedUntil is
+					// still in the future, and the ride-out window is logged so an
+					// operator can see the bypass working.
+					// The reauth and ban parks the bypass must not lift: a dead
+					// grant answers 401 and a banned account answers 403, so
+					// waiting either out cannot make the connection usable.
+					if until, ok := bindingParkBlocked(c, now); ok {
 						inCooldown = append(inCooldown, c)
 						if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
 							cooldownUntil = until
 						}
 						continue
+					}
+					if until, ok := accountParkBlocked(c, now); ok && until.After(now) {
+						if ride := ignoredAccountPark(c, now); !ride.IsZero() {
+							log.Info("connections", "ignoring rate-limit cooldown on flagged connection",
+								"provider", provider, "conn", c.ID, "parkedUntil", ride.UTC().Format(time.RFC3339))
+						} else {
+							inCooldown = append(inCooldown, c)
+							if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
+								cooldownUntil = until
+							}
+							continue
+						}
 					}
 				}
 				conn = c
@@ -643,7 +670,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 	// provider itself. It used to be read only for the synthesized no-auth
 	// connection, so a stored connection carrying its own key went out
 	// directly — the assignment the dashboard shows was never dialled.
-	h.applyProviderProxyPool(&connData, provider, excludePools...)
+	h.applyProviderProxyPool(ctx, &connData, provider, excludePools...)
 
 	return conn, &connData, nil
 }
@@ -656,8 +683,19 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 // The lock fields are read from the blob the rotation loop already holds in
 // memory: a row fetch per check here ran 2N queries per rotation pass on an
 // N-connection pool, each re-reading the same row the loop is iterating.
+//
+// ignoreRateLimit also lifts the per-model lock and the quota cache for this
+// connection: on a custom endpoint the operator knows a model-scoped 429 is
+// the same upstream window as everything else, and waiting three lock windows
+// out is exactly what the toggle promises not to do. The provider quota cache
+// (antigravity/codex) is lifted too — it is the same category of
+// wait-the-window-out for this account. The OAuth reauth park stays binding;
+// a dead grant answers 401 until re-logged.
 func (h *ChatHandler) connectionModelBlocked(c *models.ProviderConnection, provider, model string) bool {
 	if model == "" {
+		return false
+	}
+	if ignoresRateLimit(c) {
 		return false
 	}
 	lockKey := canonicalLockModel(provider, model)
@@ -675,7 +713,7 @@ func (h *ChatHandler) connectionModelBlocked(c *models.ProviderConnection, provi
 // in the turn's exclusion set: the bound egress just refused, so retrying it
 // would loop. With every pool excluded the binding is dropped and the attempt
 // goes direct (errNoUsablePool), which keeps the failover loop moving.
-func (h *ChatHandler) applyProviderProxyPool(connData *ConnectionData, provider string, excludePools ...map[string]bool) {
+func (h *ChatHandler) applyProviderProxyPool(ctx context.Context, connData *ConnectionData, provider string, excludePools ...map[string]bool) {
 	if connData == nil {
 		return
 	}
@@ -686,7 +724,7 @@ func (h *ChatHandler) applyProviderProxyPool(connData *ConnectionData, provider 
 		}
 		connData.ProxyPoolID = ""
 	}
-	if poolID := h.ResolveProviderProxyPoolID(provider, excludePools...); poolID != "" {
+	if poolID, _ := h.resolveProviderProxyPoolID(ctx, provider, excluded); poolID != "" {
 		connData.ProxyPoolID = poolID
 	}
 }
@@ -696,7 +734,7 @@ func (h *ChatHandler) applyProviderProxyPool(connData *ConnectionData, provider 
 // before it looks for a preferred connection (src/sse/services/auth.js:100-148):
 // disabled rows, explicitly excluded rows, active model locks, and connections
 // the provider's strict model assignment does not bind to this model.
-func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection, excludeIDs []string, model string, serviceKind ...string) (bool, string) {
+func (h *ChatHandler) pinnedConnectionIneligible(ctx context.Context, conn *models.ProviderConnection, excludeIDs []string, model string, serviceKind ...string) (bool, string) {
 	if conn == nil {
 		return true, "nil connection"
 	}
@@ -712,7 +750,14 @@ func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection
 			return true, "media disabled for " + kind
 		}
 	}
-	if until, ok := db.ConnectionBlockedUntil(conn.Data); ok && until.After(time.Now()) {
+	now := time.Now()
+	// The reauth and ban parks stay binding even for a flagged
+	// connection: neither is repaired by waiting it out.
+	if until, ok := bindingParkBlocked(conn, now); ok && until.After(now) {
+		return true, "account cooldown until " + until.UTC().Format(time.RFC3339)
+	}
+	// The quota park is the one ignoreRateLimit lifts.
+	if until, ok := accountParkBlocked(conn, now); ok && until.After(now) {
 		return true, "account cooldown until " + until.UTC().Format(time.RFC3339)
 	}
 	if model == "" {
@@ -733,10 +778,7 @@ func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection
 		return true, "model not enabled on account"
 	}
 
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
-		return false, ""
-	}
+	settings := h.settingsForRequest(ctx)
 	filtered := filterConnectionsForModel(conn.Provider, []*models.ProviderConnection{conn}, model, settings)
 	if len(filtered) == 0 {
 		return true, "strict model assignment"
@@ -784,12 +826,13 @@ func filterConnectionsByEnabledModels(provider string, conns []*models.ProviderC
 	return kept
 }
 
-// filterExpiredQoderConnections drops qoder/qoder-cn connections whose persisted
-// token expiry has passed. Qoder device tokens carry no refresh grant, so an
-// expired credential is terminal and must not be selected for a request. Rows
-// with no expiry (legacy logins) are kept; every other provider is untouched.
+// filterExpiredQoderConnections drops qoder/qoder-cn/qoder-team connections
+// whose persisted token expiry has passed. Qoder device tokens carry no
+// refresh grant, so an expired credential is terminal and must not be selected
+// for a request. Rows with no expiry (legacy logins) are kept; every other
+// provider is untouched.
 func filterExpiredQoderConnections(provider string, conns []*models.ProviderConnection) []*models.ProviderConnection {
-	if provider != "qoder" && provider != "qoder-cn" {
+	if provider != "qoder" && provider != "qoder-cn" && provider != "qoder-team" {
 		return conns
 	}
 	kept := make([]*models.ProviderConnection, 0, len(conns))
@@ -858,10 +901,49 @@ func (h *ChatHandler) getSessionAffinity() *SessionAffinityStore {
 
 // GetProviderConfig returns the upstream configuration for a provider.
 func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
-	return h.getProviderConfig(provider, connData)
+	return h.getProviderConfigCtx(context.Background(), provider, connData)
 }
 
+// getProviderConfig is the context-less twin kept for callers outside the
+// request path (and the package's tests); it resolves without a request
+// holder, exactly as before.
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
+	return h.getProviderConfigCtx(context.Background(), provider, connData)
+}
+
+// claudeMessagesRequest reports whether this request travels on a provider's
+// Claude Messages lane, judged by the endpoint the caller reached rather than by
+// the provider id: the same provider serves both wires on one credential
+// (upstream resolveTransport picks the transport matching the client's
+// sourceFormat), so the endpoint is what says which lane is in play.
+func claudeMessagesRequest(endpoint string) bool {
+	return endpoint == "/v1/messages" || endpoint == "/v1/v1/messages"
+}
+
+// withClaudeMessagesLane moves a provider that declares a second, Messages-
+// shaped endpoint onto it, and stamps the version header that endpoint requires
+// (upstream CLAUDE_API_HEADERS). The config and its header map are copied, so
+// the shared registry entry is never mutated; the OpenAI lane keeps BaseURL and
+// sends no anthropic-version at all.
+func withClaudeMessagesLane(cfg *providers.ProviderConfig, connData *ConnectionData) *providers.ProviderConfig {
+	if cfg == nil || cfg.ClaudeMessagesURL == "" {
+		return cfg
+	}
+	cloned := *cfg
+	// A connection that overrode baseUrl named its own OpenAI route; the
+	// provider's Claude endpoint belongs to the registry host, so it is only
+	// dialled when the connection did not replace that host.
+	if connData == nil || connData.BaseURL == "" {
+		cloned.BaseURL = cfg.ClaudeMessagesURL
+	}
+	cloned.StaticHeaders = providers.WithHeader(cfg.StaticHeaders, "anthropic-version", providers.AnthropicAPIVersion)
+	return &cloned
+}
+
+// getProviderConfigCtx is getProviderConfig with the request context, so the
+// provider-override merge reads the settings row through the request's holder
+// instead of paying its own row read.
+func (h *ChatHandler) getProviderConfigCtx(ctx context.Context, provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	var baseCfg *providers.ProviderConfig
 
 	if connData != nil && connData.BaseURL != "" {
@@ -981,7 +1063,7 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 		cloned.ProxyPoolID = connData.ProxyPoolID
 		baseCfg = &cloned
 	}
-	return h.applyProviderOverrides(provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg))), nil
+	return h.applyProviderOverrides(ctx, provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg))), nil
 }
 
 // resolveEdgeRelay returns the edge relay an assigned pool puts in front of a
@@ -1269,11 +1351,11 @@ func isDigits(s string) bool {
 // its own values, which is the order upstream uses
 // (open-sse/executors/base.js:132). Without the second copy such an executor
 // silently replaces an override the dashboard accepted.
-func (h *ChatHandler) applyProviderOverrides(provider string, cfg *providers.ProviderConfig) *providers.ProviderConfig {
+func (h *ChatHandler) applyProviderOverrides(ctx context.Context, provider string, cfg *providers.ProviderConfig) *providers.ProviderConfig {
 	if cfg == nil || h.Repo == nil {
 		return cfg
 	}
-	stored, err := h.Repo.GetProviderOverride(ProviderOverrideKey(provider))
+	stored, err := h.Repo.GetProviderOverrideForRequest(ctx, ProviderOverrideKey(provider))
 	if err != nil || stored == nil || len(stored.Headers) == 0 {
 		return cfg
 	}

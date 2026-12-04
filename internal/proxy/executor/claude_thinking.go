@@ -91,7 +91,8 @@ func SanitizeClaudeThinkingBody(body []byte) []byte {
 	if !SanitizeClaudeThinking(reqMap) {
 		return body
 	}
-	out, err := json.Marshal(reqMap)
+	// Sorted keys keep the cached prompt prefix byte-stable across turns.
+	out, err := json.Marshal(reqMap, json.Deterministic(true))
 	if err != nil {
 		return body
 	}

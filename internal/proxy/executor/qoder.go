@@ -15,13 +15,16 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
+	"9router/proxy/internal/log"
 	"9router/proxy/internal/proxy"
 )
 
@@ -239,6 +242,18 @@ func qoderCosyCreds(psd map[string]any, token string) QoderCosyCreds {
 	return creds
 }
 
+// qoderSilentTimeoutDefault bounds how long an attempt may go without its
+// first SSE event. Qoder answers its queue signals on the first frame, so a
+// call that sends headers (or nothing at all) and then holds the body open is
+// parked, not slow: without this the pending first read waits forever and the
+// 504 never reaches the caller. Port of upstream's QUEUE.silent watchdog
+// (magpie-community/plugins packages/qoder 0.2.76, commit 9e507465e).
+const qoderSilentTimeoutDefault = 120 * time.Second
+
+// qoderSilentTimeout is the package-level seam tests shorten so a silent-call
+// case does not have to wait two minutes.
+var qoderSilentTimeout = qoderSilentTimeoutDefault
+
 // ForwardQoder handles requests for Qoder using COSY signing. The chat
 // endpoint comes from the provider's own registry config, so Qoder and
 // Qoder CN each talk to their own gateway (upstream registry transport.baseUrl)
@@ -275,7 +290,10 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 
 	// COSY signs the encoded body, so every attempt needs a fresh signature —
 	// replaying one reuses its requestId and upstream answers 403/code 103.
-	sendAttempt := func() (*http.Response, error) {
+	// The attempt context is the watchdog's cancel handle: it lets the silent
+	// timer abort a call parked before its first event without touching the
+	// parent request context.
+	sendAttempt := func(attemptCtx context.Context) (*http.Response, error) {
 		plain, err := json.Marshal(built.Payload)
 		if err != nil {
 			return nil, fmt.Errorf("ForwardQoder marshal payload: %w", err)
@@ -286,7 +304,7 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 			return nil, fmt.Errorf("build Qoder COSY headers: %w", err)
 		}
 		qoderApplyChatHeaders(headers, built)
-		resp, err := proxy.DoRequest(ctx, req.Client, http.MethodPost, targetURL, headers, encoded)
+		resp, err := proxy.DoRequest(attemptCtx, req.Client, http.MethodPost, targetURL, headers, encoded)
 		if err != nil {
 			return nil, fmt.Errorf("ForwardQoder: %w", err)
 		}
@@ -303,49 +321,27 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 	queueWaitStart := time.Now()
 	statusPollsEnabled := true
 	readyReplayUsed := false
+	queuedSeen := false
+	defer func() {
+		if queuedSeen {
+			qoderQueueFinish(context.Background(), req.Client, targetURL, creds,
+				qoderPayloadString(built.Payload, "request_set_id"), built.QoderKey, queueWaitStart)
+		}
+	}()
+	siteName := "Qoder"
+	if region == QoderRegionCN {
+		siteName = "Qoder CN"
+	}
 	for {
-		resp, err := sendAttempt()
+		resp, queueInfo, err := runQoderAttempt(ctx, w, req, sendAttempt, built, siteName)
 		if err != nil {
 			return err
 		}
-
-		peek, peekErr := qoderPeekFirstFrame(resp.Body)
-		var queueInfo *qoderQueueInfo
-		if peekErr == nil && peek.parsed && peek.envelope.StatusCodeValue != 200 {
-			queueInfo = qoderQueueInfoFromEnvelope(peek.envelope.Body)
-			if queueInfo == nil {
-				// A first-frame refusal that is not a queue signal is the
-				// upstream error itself — a billing block or a hard failure,
-				// carrying no completion bytes. Raise it as that HTTP status
-				// instead of relaying the marker inside a 200 stream: the
-				// in-band shape read as success, so a dfmodel out of credits
-				// never reached the failover loop and the client saw the raw
-				// marker. Upstream wrapQoderSSE answers the same envelope
-				// with a JSON error Response and cancels the reader.
-				_ = resp.Body.Close()
-				return qoderFirstFrameError(peek.envelope)
-			}
-		}
-
 		if queueInfo == nil {
-			// Not a queue signal: a mid-stream error is marked by the
-			// coalescer and a clean stream just continues. The peek consumed
-			// the head, so hand the already-read bytes back instead of
-			// re-sending — one upstream call per attempt.
-			defer func() { _ = resp.Body.Close() }()
-			rewoundR, rewoundW := io.Pipe()
-			go func() {
-				source := io.MultiReader(bytes.NewReader(peek.consumed), peek.reader)
-				if peekErr != nil {
-					_ = rewoundW.CloseWithError(peekErr)
-					return
-				}
-				_ = rewoundW.CloseWithError(qoderSSERewrite(source, rewoundW, built.QoderKey))
-			}()
-			if req.IsStream {
-				return execSSEStream(w, rewoundR, req)
-			}
-			return qoderNonStream(w, req, rewoundR)
+			// runQoderAttempt already streamed the completion to the client;
+			// its deferred cancelAttempt released the attempt context when the
+			// stream ended.
+			return nil
 		}
 
 		// Queued: the model is briefly out of capacity, so hold the request
@@ -358,6 +354,9 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 		// already parsed, and Close releases the connection; the body is not
 		// read to completion because it is not reused.
 		_ = resp.Body.Close()
+
+		queuedSeen = queuedSeen || queueInfo != nil
+		log.Warn("qoder", "queue wait", "status", qoderQueueSays(queueInfo))
 
 		waited := time.Since(queueWaitStart)
 		if waited >= time.Duration(maxQueueWait)*time.Millisecond {
@@ -373,10 +372,13 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 				RequestID:    qoderPayloadString(built.Payload, "request_id"),
 				SessionID:    qoderPayloadString(built.Payload, "session_id"),
 			})
+			if ok {
+				log.Warn("qoder", "queue status", "status", qoderQueueSays(polled))
+			}
 			if !ok {
 				// No usable status endpoint — keep the timed-replay behaviour.
 				statusPollsEnabled = false
-			} else if polled.IsQueued != nil && !*polled.IsQueued {
+			} else if qoderQueueReady(polled) {
 				// The status endpoint has been observed saying ready while the
 				// inference call is still refused. Replay once on its word; if
 				// that is refused too, stop trusting it.
@@ -413,6 +415,103 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 			}
 		}
 	}
+}
+
+// runQoderAttempt performs one signed attempt: send, first-frame peek, and —
+// when the frame is not a queue signal — the stream hand-back. The attempt
+// context is cancelled by a defer, so it stays alive for the whole progressive
+// stream (execSSEStream / qoderNonStream run to completion before this
+// function returns) and is released at the end of a queued iteration before
+// the next attempt begins.
+func runQoderAttempt(
+	ctx context.Context,
+	w http.ResponseWriter,
+	req *Request,
+	sendAttempt func(context.Context) (*http.Response, error),
+	built qoderBuiltChat,
+	siteName string,
+) (*http.Response, *qoderQueueInfo, error) {
+	attemptCtx, cancelAttempt := context.WithCancel(ctx)
+	defer cancelAttempt()
+
+	var silentTimedOut atomic.Bool
+	// respPtr is shared with the watchdog goroutine; atomic so the timer can
+	// close the body without a mutex held across the first-frame read.
+	var respPtr atomic.Pointer[http.Response]
+	// The watchdog covers the whole first-event window: a call that hangs on
+	// headers and one that sends headers then holds the body open both look
+	// the same from here, so the timer is armed before the attempt is sent.
+	// It is stopped the moment the first frame is read, so a normal long
+	// stream after its first event is never killed.
+	timer := time.AfterFunc(qoderSilentTimeout, func() {
+		silentTimedOut.Store(true)
+		if r := respPtr.Load(); r != nil && r.Body != nil {
+			_ = r.Body.Close()
+		}
+		cancelAttempt()
+	})
+
+	resp, sendErr := sendAttempt(attemptCtx)
+	if sendErr == nil && resp != nil {
+		respPtr.Store(resp)
+		if silentTimedOut.Load() && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+	}
+
+	var peek qoderPeekResult
+	var peekErr error
+	if sendErr == nil && !silentTimedOut.Load() {
+		peek, peekErr = qoderPeekFirstFrame(resp.Body)
+	}
+	timer.Stop()
+
+	if silentTimedOut.Load() && ctx.Err() == nil {
+		return nil, nil, &proxy.UpstreamError{
+			StatusCode: http.StatusGatewayTimeout,
+			Body: qoderErrorBody(fmt.Sprintf("%s sent nothing for %ds after the request (no first event); the call was dropped",
+				siteName, int(math.Round(qoderSilentTimeout.Seconds()))), http.StatusGatewayTimeout),
+		}
+	}
+	if sendErr != nil {
+		return nil, nil, sendErr
+	}
+
+	if peekErr == nil && peek.parsed && peek.envelope.StatusCodeValue != 200 {
+		queueInfo := qoderQueueInfoFromEnvelope(peek.envelope.Body)
+		if queueInfo == nil {
+			// A first-frame refusal that is not a queue signal is the upstream
+			// error itself — a billing block or a hard failure, carrying no
+			// completion bytes. Raise it as that HTTP status instead of
+			// relaying the marker inside a 200 stream: the in-band shape read
+			// as success, so a dfmodel out of credits never reached the
+			// failover loop and the client saw the raw marker. Upstream
+			// wrapQoderSSE answers the same envelope with a JSON error
+			// Response and cancels the reader.
+			_ = resp.Body.Close()
+			return nil, nil, qoderFirstFrameError(peek.envelope)
+		}
+		return resp, queueInfo, nil
+	}
+
+	// Not a queue signal: a mid-stream error is marked by the coalescer and a
+	// clean stream just continues. The peek consumed the head, so hand the
+	// already-read bytes back instead of re-sending — one upstream call per
+	// attempt. The body is closed when the stream ends.
+	defer func() { _ = resp.Body.Close() }()
+	rewoundR, rewoundW := io.Pipe()
+	go func() {
+		source := io.MultiReader(bytes.NewReader(peek.consumed), peek.reader)
+		if peekErr != nil {
+			_ = rewoundW.CloseWithError(peekErr)
+			return
+		}
+		_ = rewoundW.CloseWithError(qoderSSERewrite(source, rewoundW, built.QoderKey))
+	}()
+	if req.IsStream {
+		return nil, nil, execSSEStream(w, rewoundR, req)
+	}
+	return nil, nil, qoderNonStream(w, req, rewoundR)
 }
 
 // qoderPayloadString reads a string field off the chat payload.
@@ -712,6 +811,7 @@ func qoderQueuedTimeout(modelKey string, info *qoderQueueInfo, waited time.Durat
 	queueType := "?"
 	if info != nil {
 		queueType = orDefault(info.QueueType, "?")
+		log.Warn("qoder", "queue timeout", "status", qoderQueueSays(info))
 	}
 	return &proxy.UpstreamError{
 		StatusCode: http.StatusServiceUnavailable,

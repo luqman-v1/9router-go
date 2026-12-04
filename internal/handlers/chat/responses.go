@@ -89,6 +89,11 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	// Request-level provider preferences, same contract as the chat and
+	// messages lanes.
+	// Request-level provider preferences, same contract as the chat and
+	// messages lanes.
+	prefs, body := takeProviderPreferences(body)
 	// A "(level)" suffix is a request override, not part of the model id: it
 	// comes off the name before the name is resolved against the aliases and
 	// the combos, and the intent it carries travels on the context.
@@ -100,11 +105,14 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Per-key model policy: 403 before the responses bridge or any connection
-	// selection.
+	// Same holders as the chat path: one settings row read, one model
+	// resolution, and one jailbreak lookup per request — installed on the
+	// request context so the gate sees them.
+	r = r.WithContext(withRequestMemos(r.Context()))
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}
-	modelInfo, err := h.resolveModel(modelName)
+	modelInfo, err := h.resolveModelForRequest(r.Context(), prefs, modelName)
 	if err != nil {
 		log.Error("chat", "resolve model failed", "error", err, "model", reqBody.Model)
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
@@ -112,6 +120,9 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := thinking.WithSuffixIntent(h.newResponsesContext(r, modelName, modelInfo, &body), suffixIntent)
+	// The parsed provider preferences ride ctx so the combo fallback loop
+	// can reapply the client's order after the operator's strategy ranked.
+	ctx = withProviderPreferences(ctx, prefs)
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver; the flag travels on ctx to applyTokenSavers.
 	if isTokenSaverBypassValue(r.Header.Get("X-9Router-Token-Saver")) {
@@ -162,6 +173,14 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 
 	if len(modelInfo.ComboModels) > 0 {
 		augmented, comboStrategy, injected := h.applyCapacityAdapter(modelInfo.ComboModels, requiredCaps, modelInfo.Strategy, reqBody.Model, requestKeyID(r))
+		// The capacity pool can prepend a capable model from a provider the
+		// client excluded, so the augmented list faces the same preference
+		// filter the combo's own members already passed.
+		filtered, stop := h.enforcePrefs(w, prefs, augmented)
+		if stop {
+			return
+		}
+		augmented = filtered
 		if modelInfo.Strategy == "fusion" {
 			bodyJSON, err := json.Marshal(workingBody)
 			if err != nil {
@@ -180,6 +199,14 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		targetEntry = modelInfo.Provider + "/" + modelInfo.Model
 	}
 	augmented, strat := h.AugmentModelsWithCapacityAdapter([]string{targetEntry}, requiredCaps, requestKeyID(r))
+	// The capacity pool can prepend a capable model from a provider the
+	// client excluded, so the augmented list faces the same preference
+	// filter the target already passed.
+	filtered, stop := h.enforcePrefs(w, prefs, augmented)
+	if stop {
+		return
+	}
+	augmented = filtered
 	if len(augmented) > 1 {
 		injected := augmented[:len(augmented)-1]
 		log.Info("chat", "capacity adapter auto-switch responses", "target", reqBody.Model, "switched_to", augmented[0], "caps", keysString(requiredCaps))
@@ -218,7 +245,7 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 		ctx = jsonfence.With(ctx)
 	}
 
-	providerCfg, err := h.getProviderConfig(modelInfo.Provider, nil)
+	providerCfg, err := h.getProviderConfigCtx(ctx, modelInfo.Provider, nil)
 	if err == nil && executor.UpstreamSpeaksResponses(modelInfo.Provider, modelInfo.Model, providerCfg) {
 		log.Debug("chat", "responses passthrough", "provider", modelInfo.Provider, "model", modelInfo.Model)
 		return ctx

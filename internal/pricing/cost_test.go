@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -240,6 +241,77 @@ func TestMatchPricingPattern(t *testing.T) {
 				t.Errorf("matchPricingPattern(%q, %q) = %v, want %v", tt.pattern, tt.model, got, tt.want)
 			}
 		})
+	}
+}
+
+// matchPricingPatternSplit is the implementation this function replaced, kept
+// only to prove the in-place walk answers identically.
+func matchPricingPatternSplit(pattern, model string) bool {
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return strings.EqualFold(parts[0], model)
+	}
+	rest := model
+	if !strings.HasPrefix(strings.ToLower(rest), strings.ToLower(parts[0])) {
+		return false
+	}
+	rest = rest[len(parts[0]):]
+	for i := 1; i < len(parts)-1; i++ {
+		idx := strings.Index(strings.ToLower(rest), strings.ToLower(parts[i]))
+		if idx < 0 {
+			return false
+		}
+		rest = rest[idx+len(parts[i]):]
+	}
+	return strings.HasSuffix(strings.ToLower(rest), strings.ToLower(parts[len(parts)-1]))
+}
+
+// TestMatchPricingPatternAgreesWithTheSplitVersion is the differential proof:
+// every pattern shape the pricing table can hold — multi-star, empty segments,
+// leading and trailing stars, mixed case — answered the same way by both
+// implementations. A rewritten matcher that only passes its own table of
+// examples is not a proof.
+func TestMatchPricingPatternAgreesWithTheSplitVersion(t *testing.T) {
+	patterns := []string{
+		"*", "**", "***", "", "a*", "*b", "a*b", "a**b", "*a*", "a*b*c", "a*b*",
+		"*-codex", "*-codex-xhigh", "gpt-4*", "GPT-4*", "*gpt-4", "gpt-4o",
+		"vendor/*/x*", "claude-*-sonnet-*", "*-*-*-*-*", "a*b*c*d",
+	}
+	models := []string{
+		"", "a", "b", "ab", "ba", "aabbcc", "gpt-4o", "GPT-4O", "gpt-5.3-codex",
+		"gpt-5.3-codex-spark", "GPT-5.3-Codex", "vendor/scoped/gpt-4",
+		"claude-3-5-sonnet-20241022", "a1b2c3", "xbx", "codex-mini", "CODE-X",
+	}
+	for _, pattern := range patterns {
+		for _, model := range models {
+			want := matchPricingPatternSplit(pattern, model)
+			if got := matchPricingPattern(pattern, model); got != want {
+				t.Errorf("matchPricingPattern(%q, %q) = %v, split version = %v",
+					pattern, model, got, want)
+			}
+		}
+	}
+}
+
+// TestMatchPricingPatternDoesNotAllocate pins the point of the rewrite: this
+// runs twice per request on the pricing path, and the split version allocated a
+// slice plus a lowered copy per segment on every call.
+func TestMatchPricingPatternDoesNotAllocate(t *testing.T) {
+	// The mixed-case model is deliberate: the split version lowered both the
+	// model and every segment, and a lowercase-only input hid that cost.
+	for _, pair := range [][2]string{
+		{"*-codex", "GPT-5.3-Codex"},
+		{"gpt-4*", "GPT-4o-mini"},
+		{"a*b*c", "A-1-B-2-C"},
+	} {
+		pattern, model := pair[0], pair[1]
+		allocs := testing.AllocsPerRun(500, func() {
+			_ = matchPricingPattern(pattern, model)
+		})
+		if allocs > 0 {
+			t.Errorf("matchPricingPattern(%q, %q) allocated %.1f times per call, want 0",
+				pattern, model, allocs)
+		}
 	}
 }
 

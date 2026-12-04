@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+
 	json "9router/proxy/internal/fastjson"
 	"9router/proxy/internal/middleware"
 	"bytes"
@@ -46,7 +48,7 @@ type modelsProviderCtx struct {
 }
 
 // resolveSingleModel resolves the model and looks up the best connection/config.
-func (h *ChatHandler) resolveSingleModel(body []byte) (*ModelInfo, *modelsProviderCtx, error) {
+func (h *ChatHandler) resolveSingleModel(ctx context.Context, body []byte) (*ModelInfo, *modelsProviderCtx, error) {
 	var reqBody struct {
 		Model string `json:"model"`
 	}
@@ -57,17 +59,20 @@ func (h *ChatHandler) resolveSingleModel(body []byte) (*ModelInfo, *modelsProvid
 		return nil, nil, fmt.Errorf("missing model")
 	}
 
-	modelInfo, err := h.resolveModel(reqBody.Model)
+	modelInfo, err := h.resolveModel(ctx, reqBody.Model)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	return h.buildProviderCtx(modelInfo)
+	return h.buildProviderCtx(ctx, modelInfo)
 }
 
 // buildProviderCtx looks up the connection and config for an already-resolved model.
-func (h *ChatHandler) buildProviderCtx(modelInfo *ModelInfo) (*ModelInfo, *modelsProviderCtx, error) {
-	conn, connData, err := h.getBestConnection(modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
+// The caller's request ctx carries the per-request connection memo (and the
+// service kind), so the dispatch lookup reuses the resolution walk's read
+// instead of paying a second, holderless one.
+func (h *ChatHandler) buildProviderCtx(ctx context.Context, modelInfo *ModelInfo) (*ModelInfo, *modelsProviderCtx, error) {
+	conn, connData, err := h.getBestConnectionWithContext(ctx, modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -79,14 +84,14 @@ func (h *ChatHandler) buildProviderCtx(modelInfo *ModelInfo) (*ModelInfo, *model
 	if apiKey == "" {
 		return nil, nil, fmt.Errorf("no API key found")
 	}
-	ctx := &modelsProviderCtx{
+	mpc := &modelsProviderCtx{
 		conn:        conn,
 		connData:    connData,
 		providerCfg: providerCfg,
 		apiKey:      apiKey,
 		modelInfo:   modelInfo,
 	}
-	return modelInfo, ctx, nil
+	return modelInfo, mpc, nil
 }
 
 // statusForModelErr maps a resolve/connection error to an HTTP status.
@@ -146,7 +151,7 @@ func (h *ChatHandler) HandleImages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -163,7 +168,7 @@ func (h *ChatHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request) 
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -185,12 +190,12 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 		return
 	}
 	defer r.Body.Close()
-	modelInfo, err := h.resolveModel(model)
+	modelInfo, err := h.resolveModel(r.Context(), model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, ctx, err := h.buildProviderCtx(modelInfo)
+	_, ctx, err := h.buildProviderCtx(r.Context(), modelInfo)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -237,7 +242,7 @@ func (h *ChatHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Requ
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -255,7 +260,7 @@ func (h *ChatHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -273,7 +278,7 @@ func (h *ChatHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Reque
 	}
 	defer r.Body.Close()
 
-	_, ctx, err := h.resolveSingleModel(body)
+	_, ctx, err := h.resolveSingleModel(r.Context(), body)
 	if err != nil {
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
@@ -307,7 +312,7 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, connData, err := h.getBestConnection(p, "", nil, "")
+	conn, connData, err := h.getBestConnectionWithContext(r.Context(), p, "", nil, "")
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, fmt.Sprintf("no connection for provider: %s", provider))
 		return

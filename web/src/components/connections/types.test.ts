@@ -105,6 +105,9 @@ describe('getIconPath', () => {
     // the alias too, which is why no second copy of glm.png is committed: a
     // duplicate would never be requested and would silently drift.
     expect(getIconPath('zcode')).toBe('/providers/glm.png')
+    // Qoder Teams ships no artwork of its own; it reuses qoder-cn.png.
+    expect(getIconPath('qoder-team')).toBe('/providers/qoder-cn.png')
+    expect(getIconPath('qdteam')).toBe('/providers/qoder-cn.png')
   })
 
   test('keeps the generic glyphs for compatible nodes and unknown ids', () => {
