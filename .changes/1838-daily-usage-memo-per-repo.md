@@ -1,0 +1,7 @@
+### Bugfixes
+
+- **The daily usage memo is pinned to the repository that seated it** (Closes #1836): #1810's memo was keyed on the date alone, so a process holding two databases inherited the first one's totals for that day. Every integration test opens a fresh SQLite file while the previous test's memo is still seated, which is why `TestUsageStatsAggregatesCompletedRequests` reported `totalRequests = 4, want 2` on untouched main. `dailyUsageMemoRepo` is compared on the hit path and seated by every read, every write and cleared by `dropDailyUsageMemo`.
+- How the cause was proven, in order: a commit from before the campaign (`cd09a0c`) passes the three tests in CI's order; current main fails; forcing the memo's TTL to 0 on current main makes them pass; and removing the pointer check again makes the new regression test fail with `requests=1, want 0 (its own database is empty)`.
+- Production is unchanged — one repository per process keeps the whole memo win. A second repository (a test's fresh file, a tenant swap, a reopen after a restore) now reads its own row.
+- `TestDailyUsageMemoIsScopedToOneRepository` pins the regression: two repositories, the same day, and the second must see zero from its own empty database while the first still answers from its memo.
+- No schema, API or wire change; the hit path gains one pointer comparison. `go test ./internal/handlers/chat/` and the full integration package are green.

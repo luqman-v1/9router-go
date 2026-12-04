@@ -61,6 +61,11 @@ var dailyUsageMu sync.Mutex
 // lose from one read latency to the TTL; the retention rollup never writes a
 // day that already has a row, so the live day is the only one this touches.
 var (
+	dailyUsageMemoRepo *db.Repo
+	// dailyUsageMemoDateKey and the rest are valid only for dailyUsageMemoRepo.
+	// A row cached while reading one database must never be served for another:
+	// a process that opens a second database (a test's fresh file, a tenant swap,
+	// a reopen after a restore) would otherwise inherit the first one's totals.
 	dailyUsageMemoDateKey string
 	dailyUsageMemoData    map[string]any
 	dailyUsageMemoAt      time.Time
@@ -74,7 +79,8 @@ var dailyUsageMemoTTL = time.Second
 // the memo when it is fresh, from the database otherwise. Callers hold
 // dailyUsageMu.
 func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) map[string]any {
-	if dailyUsageMemoData != nil && dailyUsageMemoDateKey == dateKey &&
+	if dailyUsageMemoRepo == h.Repo && dailyUsageMemoData != nil &&
+		dailyUsageMemoDateKey == dateKey &&
 		time.Since(dailyUsageMemoAt) < dailyUsageMemoTTL {
 		return dailyUsageMemoData
 	}
@@ -86,6 +92,7 @@ func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) map[string]any {
 		return make(map[string]any)
 	}
 	memo := parseDailyData(existing)
+	dailyUsageMemoRepo = h.Repo
 	dailyUsageMemoDateKey = dateKey
 	dailyUsageMemoData = memo
 	dailyUsageMemoAt = time.Now()
@@ -105,6 +112,7 @@ func (h *ChatHandler) writeDailyUsageForUpdate(dateKey string, data map[string]a
 		dropDailyUsageMemo()
 		return
 	}
+	dailyUsageMemoRepo = h.Repo
 	dailyUsageMemoDateKey = dateKey
 	dailyUsageMemoData = data
 	dailyUsageMemoAt = time.Now()
@@ -113,6 +121,7 @@ func (h *ChatHandler) writeDailyUsageForUpdate(dateKey string, data map[string]a
 // dropDailyUsageMemo forces the next read to hit the database. Tests call it to
 // isolate one case from the memo a previous case left behind.
 func dropDailyUsageMemo() {
+	dailyUsageMemoRepo = nil
 	dailyUsageMemoDateKey = ""
 	dailyUsageMemoData = nil
 	dailyUsageMemoAt = time.Time{}
