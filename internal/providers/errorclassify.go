@@ -136,7 +136,12 @@ var ErrorRules = []ErrorRule{
 	// them down with it, so the verdict is model-scoped and the model
 	// waits out a quarter hour.
 	{Provider: "nvidia", Text: "degraded", CooldownMs: cooldownNIMClusterDegraded, ModelScoped: true},
-	{Text: "rate_limit_exceeded", CooldownMs: cooldownShort},
+	// free-pi's hourly cap clears at the hour boundary, so it keeps a short
+	// fixed lock and stays in rotation (#1049). Upstream decolua has no
+	// `rate_limit_exceeded` text rule at all: unscoped, this code (which many
+	// gateways and Kiro's CreateResponse body carry) pre-empted the generic
+	// "too many requests" backoff and froze every provider at 5s forever.
+	{Provider: "free-pi", Text: "rate_limit_exceeded", CooldownMs: cooldownShort},
 	{Text: "creditlimitexceeded", CooldownMs: cooldownLong, Quota: true},
 	{Text: "insufficient_quota", CooldownMs: cooldownLong, Quota: true},
 	{Text: "billing_error", CooldownMs: cooldownLong, Quota: true},

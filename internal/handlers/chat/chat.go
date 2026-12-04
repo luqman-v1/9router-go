@@ -372,8 +372,10 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 			// body length that does not match what we write, and the client
 			// sees the response truncated. Retry-After is the one header a
 			// caller needs to know when to come back after a temporary
-			// condition, and we set it ourselves.
-			if ra := ue.Header.Get("Retry-After"); ra != "" {
+			// condition, and we set it ourselves. A Kiro throttle states its
+			// wait in AWS-style milliseconds, so synthesize the header from
+			// that carrier when no standard one was sent.
+			if ra := clientRetryAfter(ue); ra != "" {
 				cw.Header().Set("Retry-After", ra)
 			}
 			cw.WriteHeader(ue.StatusCode)
@@ -667,8 +669,10 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 			// body length that does not match what we write, and the client
 			// sees the response truncated. Retry-After is the one header a
 			// caller needs to know when to come back after a temporary
-			// condition, and we set it ourselves.
-			if ra := ue.Header.Get("Retry-After"); ra != "" {
+			// condition, and we set it ourselves. A Kiro throttle states its
+			// wait in AWS-style milliseconds, so synthesize the header from
+			// that carrier when no standard one was sent.
+			if ra := clientRetryAfter(ue); ra != "" {
 				cw.Header().Set("Retry-After", ra)
 			}
 			cw.WriteHeader(ue.StatusCode)
