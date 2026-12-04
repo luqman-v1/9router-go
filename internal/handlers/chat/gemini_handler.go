@@ -364,21 +364,29 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 	stored, _, readErr := h.oauthRefreshNeeded(connectionID)
 	if readErr == nil && !stored {
 		if conn, getErr := h.Repo.GetProviderConnectionByID(connectionID); getErr == nil && conn != nil {
-			var connMap map[string]any
-			if json.Unmarshal([]byte(conn.Data), &connMap) == nil {
-				at, _ := connMap["accessToken"].(string)
-				// Adopt the stored token only when it differs from the
-				// caller's own credential AND the caller's credential is not
-				// an apiKey-style secret (iFlow/Kiro). A caller that arrived
-				// with the stored accessToken already holds the current
-				// credential and keeps it.
-				if at != "" && at != currentToken && currentToken != "" {
-					// The caller arrived with a credential that is neither
-					// the stored accessToken nor an apiKey. That is the
-					// iFlow/Kiro shape: keep the caller's own secret.
-					if _, hasAPIKey := connMap["apiKey"].(string); !hasAPIKey {
-						return at, projectID, nil
-					}
+			var at string
+			var hasStoredAPIKey bool
+			if probe, ok := probeOAuthConnection(conn.Data); ok {
+				at = probe.AccessToken
+				hasStoredAPIKey = probe.APIKey != nil
+			} else {
+				var connMap map[string]any
+				if json.Unmarshal([]byte(conn.Data), &connMap) == nil {
+					at, _ = connMap["accessToken"].(string)
+					_, hasStoredAPIKey = connMap["apiKey"].(string)
+				}
+			}
+			// Adopt the stored token only when it differs from the
+			// caller's own credential AND the caller's credential is not
+			// an apiKey-style secret (iFlow/Kiro). A caller that arrived
+			// with the stored accessToken already holds the current
+			// credential and keeps it.
+			if at != "" && at != currentToken && currentToken != "" {
+				// The caller arrived with a credential that is neither
+				// the stored accessToken nor an apiKey. That is the
+				// iFlow/Kiro shape: keep the caller's own secret.
+				if !hasStoredAPIKey {
+					return at, projectID, nil
 				}
 			}
 		}
@@ -386,6 +394,61 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 	// No exchange happened and the caller already holds the current
 	// credential (or the DB read failed): the caller keeps its own token.
 	return currentToken, projectID, nil
+}
+
+// oauthConnectionProbe reads only the four OAuth members of a stored connection
+// blob. The blob holds the whole connection — provider, base URL, quotas, and in
+// some cases a large cached model catalogue — so decoding it into a map to read
+// four strings allocated a map plus a boxed value for every member of a document
+// whose other members are discarded. This decodes the four members it needs and
+// nothing else.
+//
+// The members' names are the stored ones, including projectId's lowercase p;
+// they must stay identical to what providers.ParseOAuthConnection reads.
+type oauthConnectionProbe struct {
+	AccessToken  string `json:"accessToken"`
+	RefreshToken string `json:"refreshToken"`
+	ExpiresAt    string `json:"expiresAt"`
+	ProjectID    string `json:"projectId"`
+	// APIKey is a pointer so the probe can tell an absent member from one
+	// present but empty, which is the distinction the iFlow/Kiro check makes.
+	APIKey *string `json:"apiKey"`
+}
+
+// probeOAuthConnection decodes the OAuth members of a stored connection blob.
+// It reports ok=false when the blob cannot be decoded this way, which happens
+// when a member the probe expects to be a string is something else; the caller
+// must then fall back to the general decode, because the general path reads ""
+// there where the probe reports an error.
+//
+// The fallback is what makes this safe rather than merely faster: the probe wins
+// only when it succeeds, and every case it cannot handle goes to exactly the code
+// that ran before.
+func probeOAuthConnection(raw string) (data *oauthConnectionProbe, ok bool) {
+	// Only a JSON object can hold the members. `null` decodes into the struct
+	// without an error and leaves every field empty, which would look like a
+	// connection with no OAuth data where the general decode returns nil — so
+	// the shape is checked before the decode, and anything that is not an
+	// object falls back to the general path.
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed[0] != '{' {
+		return nil, false
+	}
+	var p oauthConnectionProbe
+	if err := json.Unmarshal([]byte(trimmed), &p); err != nil {
+		return nil, false
+	}
+	return &p, true
+}
+
+// oauthConnectionData is the shared result both call sites read.
+func (p *oauthConnectionProbe) oauthConnectionData() *providers.OAuthConnectionData {
+	return &providers.OAuthConnectionData{
+		AccessToken:  p.AccessToken,
+		RefreshToken: p.RefreshToken,
+		ExpiresAt:    p.ExpiresAt,
+		ProjectID:    p.ProjectID,
+	}
 }
 
 // oauthRefreshNeeded reports whether the stored connection's token is expired
@@ -398,11 +461,19 @@ func (h *ChatHandler) oauthRefreshNeeded(connectionID string) (needs bool, proje
 	}
 	provider := conn.Provider
 	rawData := conn.Data
-	var connMap map[string]any
-	if jsonErr := json.Unmarshal([]byte(rawData), &connMap); jsonErr != nil {
-		return false, "", nil
+	var oauthData *providers.OAuthConnectionData
+	if probe, ok := probeOAuthConnection(rawData); ok {
+		oauthData = probe.oauthConnectionData()
+	} else {
+		// The probe could not read this blob (a member it expects to hold a
+		// string holds something else), so take the general path exactly as
+		// before rather than reading "" where the general path read a value.
+		var connMap map[string]any
+		if jsonErr := json.Unmarshal([]byte(rawData), &connMap); jsonErr != nil {
+			return false, "", nil
+		}
+		oauthData = providers.ParseOAuthConnection(connMap)
 	}
-	oauthData := providers.ParseOAuthConnection(connMap)
 	if oauthData == nil {
 		return false, "", nil
 	}
