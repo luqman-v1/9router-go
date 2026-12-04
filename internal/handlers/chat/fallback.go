@@ -2345,8 +2345,7 @@ const (
 )
 
 // extractResetDuration attempts to extract a structured reset duration from an error payload.
-// It parses:
-// 1. Google RPC ErrorInfo metadata: quotaResetDelay ("1h12m28.109534319s")
+// 1. Google RPC ErrorInfo metadata: quotaResetDelay / quota_reset_delay ("1h12m28.109534319s")
 // 2. Text message patterns: "Resets in 1h12m28s."
 // 3. Clamps duration between 5 seconds and 2 hours to prevent deadlock / indefinite lockout.
 func extractResetDuration(body []byte) (time.Duration, bool) {
@@ -2365,7 +2364,11 @@ func extractResetDuration(body []byte) (time.Duration, bool) {
 	}
 	if err := json.Unmarshal(body, &rpcErr); err == nil {
 		for _, d := range rpcErr.Error.Details {
-			if delayStr, ok := d.Metadata["quotaResetDelay"]; ok && delayStr != "" {
+			delayStr := d.Metadata["quotaResetDelay"]
+			if delayStr == "" {
+				delayStr = d.Metadata["quota_reset_delay"]
+			}
+			if delayStr != "" {
 				delayStr = strings.TrimRight(delayStr, ".")
 				if dur, err := time.ParseDuration(delayStr); err == nil && dur > 0 {
 					return clampResetDuration(dur), true
