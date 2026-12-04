@@ -13,18 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-func usageCreds(data map[string]any) (accessToken, apiKey string, psd map[string]any) {
-	if data == nil {
-		return "", "", nil
-	}
-	accessToken, _ = data["accessToken"].(string)
-	apiKey, _ = data["apiKey"].(string)
-	if psd, ok := data["providerSpecificData"].(map[string]any); ok {
-		return accessToken, apiKey, psd
-	}
-	return accessToken, apiKey, map[string]any{}
-}
-
 // fetchZedUsage ports open-sse/services/usage/zed.js: GET /client/users/me
 // with the layer-1 "{user_id} {access_token}" auth header. Zed's plan data is
 // nested under `plan`, its quota buckets under `plan.usage`, and a

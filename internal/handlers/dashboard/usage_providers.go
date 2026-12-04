@@ -128,21 +128,18 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 	}
 }
 
-// kiroUsageToken mirrors resolveProviderAuthToken in internal/handlers/chat, which
-// picks the credential the chat path sends. Keeping the same precedence here is
-// what stops the quota tracker from sending an empty bearer for a connection whose
-// chat traffic works: a Kiro connection stores its credential in apiKey, and
-// passing only accessToken produced "Kiro quota API rejected the current token"
-// while chat succeeded with the very credential the quota read never looked at.
-func kiroUsageToken(accessToken, apiKey string, psd map[string]any) string {
-	authMethod, _ := psd["authMethod"].(string)
-	if authMethod == "api_key" && apiKey != "" {
-		return apiKey
+// usageCreds pulls the credential triple every usage fetcher starts from: the
+// access token, the API key, and the provider-specific data map.
+func usageCreds(data map[string]any) (accessToken, apiKey string, psd map[string]any) {
+	if data == nil {
+		return "", "", nil
 	}
-	if accessToken != "" {
-		return accessToken
+	accessToken, _ = data["accessToken"].(string)
+	apiKey, _ = data["apiKey"].(string)
+	if psd, ok := data["providerSpecificData"].(map[string]any); ok {
+		return accessToken, apiKey, psd
 	}
-	return apiKey
+	return accessToken, apiKey, map[string]any{}
 }
 
 func psdStr(psd map[string]any, keys ...string) string {
