@@ -221,6 +221,10 @@ func DedupeToolsClaudeMCP(body []byte, client string) []byte {
 		names[i] = declaredToolName(t)
 	}
 	toStrip := make(map[string]bool)
+	// A tool an explicit tool_choice forces must survive: dropping it would
+	// leave the choice naming a tool no longer in tools[], which strict
+	// upstreams reject. Upstream dedupeTools never strips a forced tool.
+	forced := forcedToolName(req["tool_choice"])
 	for _, rule := range claudeMCPDedupRules {
 		hasTrigger := false
 		for _, n := range names {
@@ -245,6 +249,9 @@ func DedupeToolsClaudeMCP(body []byte, client string) []byte {
 			continue
 		}
 		for _, n := range names {
+			if n != "" && n == forced {
+				continue
+			}
 			if rule.stripPrefix != "" {
 				if strings.HasPrefix(n, rule.stripPrefix) {
 					toStrip[n] = true
@@ -274,4 +281,22 @@ func DedupeToolsClaudeMCP(body []byte, client string) []byte {
 		return body
 	}
 	return out
+}
+
+// forcedToolName reads the tool name an explicit tool_choice forces, covering
+// the Chat nesting ({"type":"function","function":{"name"}}) and the flat
+// Claude/Responses shape ({"type":"tool","name"}). Empty means no tool is
+// forced (tool_choice is "auto"/"none"/absent, or a string form).
+func forcedToolName(choice any) string {
+	m, ok := choice.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if fn, ok := m["function"].(map[string]any); ok {
+		if n, _ := fn["name"].(string); n != "" {
+			return n
+		}
+	}
+	n, _ := m["name"].(string)
+	return n
 }
