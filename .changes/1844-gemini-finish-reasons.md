@@ -1,3 +1,0 @@
-### Changed
-
-- Expanded the Gemini `finishReason` mapping in `geminiFinishToOpenAI` so the buffered (`TranslateGeminiResponseToOpenAI`) and streaming (`TranslateGeminiChunkToOpenAI`) paths map `LANGUAGE`, `SPII`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, and `IMAGE_RECITATION` to `"content_filter"`, and `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`, `MISSING_THOUGHT_SIGNATURE`, `MALFORMED_RESPONSE`, `NO_IMAGE`, and `IMAGE_OTHER` to `"stop"`. `CONTINUATION` handling and routing are unchanged. The original mapping is decolua parity; these extra reasons are a secondary extension ported from `maximhq/bifrost@31c359d59527b2ea6ab20a32972251ba2ef482db` (`geminiFinishReasonToBifrost`), not decolua upstream parity.

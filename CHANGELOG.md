@@ -1,5 +1,99 @@
 # Changelog
 
+## [v1.9.18-exp.10] - 2026-12-04
+
+### Features
+
+- **The Models page is a two-pane layout: a publisher rail beside the models of the publisher you opened** (dashboard): the page used to stack one open group per provider, so its height grew with the catalogue — an install with eight connections rendered 91 model rows and a canvas 3 103 px tall on a 836 px viewport (measured in Chromium against the real gateway). The rail scrolls on its own, the canvas stays at viewport height, and the models of one publisher are the only thing on screen. Measured after: the canvas overflow is 0 px and the DOM holds 476 nodes instead of 730, with 23 rows mounted instead of 91.
+- **Each model row now carries what an operator picks a model by** — the context window, and icons for image input, reasoning and free tier. The capabilities come from the existing `GET /api/models/caps` endpoint, fetched once per publisher when the publisher is opened and cached for the session; no new backend endpoint and no request per model.
+- **The model list is paged at 30 rows** (the same rule the "Import from /models" preview already uses), so a publisher with 72 models does not draw 72 rows.
+- **The publisher rail carries the counts** — how many models a publisher publishes, how many are switched off, and whether its connection is live — so the operator knows what a publisher holds before opening it. A search dims the publishers that hold no match instead of removing them, and clearing the search brings the whole catalogue back to full weight.
+- **The bulk-hide confirmation is the dashboard's own modal** rather than the browser's native `confirm()`, and the search field takes `/` from anywhere on the page.
+
+### Verification
+
+- `web/e2e/modelsVisibility.test.ts` drives the real gateway binary in Chromium (AGENTS.md §6.H). The five cases fail on the base commit and pass with the change: the toggle contract (`/v1/models` stops publishing a hidden model and restores it after a reload), the publisher-header and toolbar bulk actions, the canvas no longer overflowing, the search narrowing the pane while the rail keeps every publisher visible, and a publisher with no model saying so rather than showing another publisher's rows.
+- `bun test src scripts` (1 175 cases) and `go test ./web/...` are green; `make vet-svelte` reports 0 unresolved identifiers against the pinned baseline.
+- Bundle: 1 744.25 kB raw / 451.28 kB gzip, against 1 735.68 kB / 448.96 kB on the base — +8.6 kB raw for the three new components. No new runtime dependency.
+- No backend, API or schema change; the page writes the same `disabledModels` rows it wrote before.
+
+### Changed
+
+- Split `internal/handlers/dashboard/validate.go` into same-package files by probe family: shared probe infrastructure and helpers, the custom-node connection probe, provider dispatch with the generic/anthropic/nous probes, the per-provider API probes, the web-cookie probes (grok-web, perplexity-web), and the Qoder probe. No behavior, endpoint, or message change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/dashboard/settings.go` into same-package files by responsibility: settings CRUD and validation, the proxy probe endpoint, database export/import, and the import/export conversion helpers. The moved database calls now use `ExecContext` so a cancelled import stops at the statement it is on. No behavior, endpoint, or payload-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Performance
+
+- **The per-request fallback recorder allocates its attempt slice on first use, not up front** (Closes #1851): `NewFallbackAttemptRecorder` built a ten-capacity `[]FallbackAttempt` on every request, and most requests never fall back, so the slice was allocated, never touched, and dropped — 1056 bytes and two allocations per request, 3MB of the request path in the rig (1.9%). Measured with the recorder escaping the way the real path's context store makes it escape: **1056 B/op + 2 allocs + 482ns → 32 B/op + 1 alloc + 32ns** (−97% bytes, −50% allocations, −93% time).
+- Safe because two details already held, both verified rather than assumed: `Snapshot` returns nil for an empty recorder, so a nil slice and an empty slice were already the same answer to every caller; and both call sites guard on `len(attempts) > 0` before writing into the row, whose field is `attempts,omitempty` on an `any`. A request with no attempts writes the identical row it wrote before — no `attempts` member at all.
+- `TestRecorderAllocatesItsSliceOnFirstRecord` pins both halves: an untouched recorder snapshots nil, and a 12-attempt recorder still snapshots exactly the ten-attempt bound with the first attempt's `StatusCode` intact, so the bound and the content are unchanged.
+- Both benchmarks are in-tree (`BenchmarkRecorderNoFallback` uses an escaping sink, because without it the compiler stack-allocates the recorder and the win would look like nothing).
+- `go test ./internal/handlers/chat/` green in full (197s), covering the fallback, combo, fusion and failure-path suites that build and read these recorders. No wire, schema or row-shape change.
+
+### Changed
+
+- Expanded the Gemini `finishReason` mapping in `geminiFinishToOpenAI` so the buffered (`TranslateGeminiResponseToOpenAI`) and streaming (`TranslateGeminiChunkToOpenAI`) paths map `LANGUAGE`, `SPII`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, and `IMAGE_RECITATION` to `"content_filter"`, and `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`, `MISSING_THOUGHT_SIGNATURE`, `MALFORMED_RESPONSE`, `NO_IMAGE`, and `IMAGE_OTHER` to `"stop"`. `CONTINUATION` handling and routing are unchanged. The original mapping is decolua parity; these extra reasons are a secondary extension ported from `maximhq/bifrost@31c359d59527b2ea6ab20a32972251ba2ef482db` (`geminiFinishReasonToBifrost`), not decolua upstream parity.
+
+### Bugfixes
+
+- **The daily usage memo is pinned to the repository that seated it** (Closes #1836): #1810's memo was keyed on the date alone, so a process holding two databases inherited the first one's totals for that day. Every integration test opens a fresh SQLite file while the previous test's memo is still seated, which is why `TestUsageStatsAggregatesCompletedRequests` reported `totalRequests = 4, want 2` on untouched main. `dailyUsageMemoRepo` is compared on the hit path and seated by every read, every write and cleared by `dropDailyUsageMemo`.
+- How the cause was proven, in order: a commit from before the campaign (`cd09a0c`) passes the three tests in CI's order; current main fails; forcing the memo's TTL to 0 on current main makes them pass; and removing the pointer check again makes the new regression test fail with `requests=1, want 0 (its own database is empty)`.
+- Production is unchanged — one repository per process keeps the whole memo win. A second repository (a test's fresh file, a tenant swap, a reopen after a restore) now reads its own row.
+- `TestDailyUsageMemoIsScopedToOneRepository` pins the regression: two repositories, the same day, and the second must see zero from its own empty database while the first still answers from its memo.
+- No schema, API or wire change; the hit path gains one pointer comparison. `go test ./internal/handlers/chat/` and the full integration package are green.
+
+### Performance
+
+- **The request-detail payload reaches SQLite without being copied into a string** (Closes #1831): `logUsage` converted the marshaled row with `string(reqData)`, a pure copy of the whole row on every logged request. `UsageBundleWrite.DetailData` is now `[]byte` and the caller hands the buffer over untouched.
+- **The evidence, stated honestly:** the line-level profile shows the copy at 4.51MB of the request path (2.8%) on the rig, but the rig's end-to-end spread is ±20MB — larger than the signal — so **no rig delta is claimed**. The deterministic proof is `BenchmarkDetailPayloadStringCopy`: the copy costs **3,072 B/op + 1 alloc + 1.2µs at the rig's ~3KB row, and 20,480 B/op + 1 alloc + 6.6µs at production's ~20KB row**, against 0 B/op + 0 allocs + 2ns for passing the bytes. At 1000 req/s with 20KB rows that is 20MB/s of pure copying and 1000 allocations/s removed.
+- **The trap this had to survive, pinned by test:** a `[]byte` bound directly to a TEXT column lands as `typeof(data)='blob'` and stops comparing equal to a string — every `WHERE data = ?` filter the dashboard runs returns 0 rows, silently, while Go still reads the row back correctly. The statement therefore binds `CAST(? AS TEXT)`, and `TestWriteUsageBundleStoresTextNotBlob` asserts all three things a future edit could break: the storage type is `text`, the row matches a string comparison, and the stored bytes are identical to what was marshaled. Both variants were probed against the production driver before the change was written.
+- The three existing bundle tests (both rows land, the no-detail path, rollback on failure) pass unchanged; `go test ./internal/db/` green (22s) and `internal/handlers/chat/` green (194s), which includes the end-to-end suites that read a stored detail row back.
+- No schema, API or wire change, and the stored bytes are identical. The one thing to watch: the `[]byte` must never be mutated after the caller hands it over — it comes from `json.Marshal` or `redactStoredDetailBytes`, and `logUsage` does not touch it again, which the comment at the field states.
+- **The trap this had to survive, pinned by test:** a `[]byte` bound directly to a TEXT column lands as `typeof(data)='blob'` and stops comparing equal to a string — every `WHERE data = ?` filter the dashboard runs returns 0 rows, silently, while Go still reads the row back correctly. The statement therefore binds `CAST(? AS TEXT)`, and `TestWriteUsageBundleStoresTextNotBlob` asserts all three things a future edit could break: the storage type is `text`, the row matches a string comparison, and the stored bytes are identical to what was marshaled. Both variants were probed against the production driver before the change was written.
+- The three existing bundle tests (both rows land, the no-detail path, rollback on failure) pass unchanged; `go test ./internal/db/` green (22s) and `internal/handlers/chat/` green (194s), which includes the end-to-end suites that read a stored detail row back.
+- No schema, API or wire change, and the stored bytes are identical. The one thing to watch: the `[]byte` must never be mutated after the caller hands it over — it comes from `json.Marshal` or `redactStoredDetailBytes`, and `logUsage` does not touch it again, which the comment at the field states.
+
+### Fixed
+
+- Return explicit errors when the AutoClaw `/agent-refresh` fallback repeats code `400002` or returns a non-2xx HTTP status (`OAuthRefreshError`).
+
+### Fixed
+
+- Extract and rewrite text inside object-shaped Anthropic `content_block_delta` events (`text`, `thinking`, `partial_json`) in the outbound guardrail SSE scanner.
+
+### Fixed
+
+- Require a trustworthy origin in `HandleSAMLACS` and fail closed when SAML `Conditions` timestamps are malformed or `NotOnOrAfter` is omitted (stricter than optional SAML Core `NotOnOrAfter`, so IdPs omitting it are rejected).
+
+### Fixed
+
+- Preserve newly rotated nested `providerSpecificData` secrets instead of overwriting them with old sealed values, and seal Windsurf `firebaseIdToken` in the vault.
+
+### Changed
+
+- Split `internal/handlers/dashboard/connections.go` into same-package files by responsibility: list endpoints and usage-eligibility helpers, connection payload masking/sanitisation, create/update, reorder/export/delete, and the connection models listing. No behavior, endpoint, or payload-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/dashboard/usage_providers.go` into same-package files by provider: shared types and HTTP/quota helpers, zed, deepseek/deeprelay/synthetic, groq and commandcode, ollama, qoder and codebuddy, kiro, grokcli, and antigravity. No behavior, provider routing, or response-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/chat/fallback.go` into same-package files by responsibility: account fallback orchestration, upstream error and refusal classification, the forward path, forward-path body/protocol detection, token-saver context helpers, and retry/reset hint parsing. No behavior or contract change; all chat tests are unchanged.
+
+Refs #1516
+
 ## [v1.9.18-exp.9] - 2026-12-04
 
 ### refactor(providers): split the error rules into generic and provider-scoped tables
