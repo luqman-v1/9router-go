@@ -428,6 +428,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// access gate below and the dispatcher — installed on the request context
 	// so the gate sees them.
 	r = r.WithContext(withRequestMemos(r.Context()))
+	r = r.WithContext(translator.WithClientFormat(r.Context(), translator.ClientFormatClaude))
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}

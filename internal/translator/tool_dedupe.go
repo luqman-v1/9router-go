@@ -169,3 +169,109 @@ func declaredToolName(tool any) string {
 	name, _ := fn["name"].(string)
 	return name
 }
+
+// mcpDedupRule mirrors one entry of decolua open-sse/utils/toolDeduper.js
+// DEDUP_RULES: when any trigger name is declared, every strip name is removed.
+// A nil pattern field means the rule has no patterns of that kind.
+type mcpDedupRule struct {
+	triggers []string
+	strip    []string
+	// triggerPrefix and stripPrefix are the BrowserMCP / Claude_in_Chrome
+	// prefix forms (upstream /^mcp__browsermcp__/ and /^mcp__Claude_in_Chrome__/).
+	triggerPrefix string
+	stripPrefix   string
+}
+
+var claudeMCPDedupRules = []mcpDedupRule{
+	{
+		triggers: []string{"mcp__exa__web_search_exa", "mcp__exa__web_fetch_exa"},
+		strip:    []string{"WebSearch", "WebFetch", "mcp__workspace__web_fetch"},
+	},
+	{
+		triggers: []string{"mcp__tavily__tavily_search", "mcp__tavily__tavily_extract"},
+		strip:    []string{"WebSearch", "WebFetch", "mcp__workspace__web_fetch"},
+	},
+	{
+		triggerPrefix: "mcp__browsermcp__",
+		stripPrefix:   "mcp__Claude_in_Chrome__",
+	},
+}
+
+// DedupeToolsClaudeMCP strips built-in web tools superseded by an MCP
+// equivalent (Exa, Tavily, BrowserMCP) when the calling client is Claude
+// (decolua/9router open-sse/utils/toolDeduper.js DEDUP_RULES, master
+// 5ae63d228). Non-Claude clients and bodies without a trigger are returned
+// untouched, so the hot path does not re-marshal. A tool_reference naming a
+// stripped tool is replaced inside tool_result content so strict
+// Claude-compatible upstreams do not reject the request.
+func DedupeToolsClaudeMCP(body []byte, client string) []byte {
+	if client != "claude" || !strings.Contains(string(body), `"tools"`) {
+		return body
+	}
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return body
+	}
+	tools, ok := req["tools"].([]any)
+	if !ok {
+		return body
+	}
+	names := make([]string, len(tools))
+	for i, t := range tools {
+		names[i] = declaredToolName(t)
+	}
+	toStrip := make(map[string]bool)
+	for _, rule := range claudeMCPDedupRules {
+		hasTrigger := false
+		for _, n := range names {
+			if rule.triggerPrefix != "" {
+				if strings.HasPrefix(n, rule.triggerPrefix) {
+					hasTrigger = true
+					break
+				}
+				continue
+			}
+			for _, tr := range rule.triggers {
+				if n == tr {
+					hasTrigger = true
+					break
+				}
+			}
+			if hasTrigger {
+				break
+			}
+		}
+		if !hasTrigger {
+			continue
+		}
+		for _, n := range names {
+			if rule.stripPrefix != "" {
+				if strings.HasPrefix(n, rule.stripPrefix) {
+					toStrip[n] = true
+				}
+				continue
+			}
+			for _, s := range rule.strip {
+				if n == s {
+					toStrip[n] = true
+				}
+			}
+		}
+	}
+	if len(toStrip) == 0 {
+		return body
+	}
+	CleanStrippedToolReferences(req["messages"], toStrip)
+	kept := make([]any, 0, len(tools))
+	for _, t := range tools {
+		if !toStrip[declaredToolName(t)] {
+			kept = append(kept, t)
+		}
+	}
+	req["tools"] = kept
+	out, err := json.Marshal(req, json.Deterministic(true))
+	if err != nil {
+		return body
+	}
+	return out
+}
