@@ -1,5 +1,157 @@
 # Changelog
 
+## [v1.9.18-exp.9] - 2026-12-04
+
+### refactor(providers): split the error rules into generic and provider-scoped tables
+
+The classification table was one flat list where a rule carrying a `Provider:`
+field was matched by the same loop as every generic rule. Nothing stopped a
+vendor's own code from being added as a generic rule, and a generic rule is
+checked before the generic ones below it — so one vendor's code decided the
+verdict for every provider.
+
+What that looked like in production: free-pi's hourly-cap wording
+(`rate_limit_exceeded`, added for #1049) matched Kiro's CreateResponse 429
+first and froze every provider at a flat 5s cooldown with no growing backoff.
+CodeBuddy's numeric codes (`11158`, `14018`, `11140`, #856) parked any
+provider's account for two minutes or half an hour when a body quoted them.
+
+- `ErrorRule` no longer has a `Provider` field, so a provider-scoped rule has
+  nowhere to live in the generic table.
+- `ProviderErrorRules` holds the per-provider verdicts and is consulted before
+  `ErrorRules`. CodeBuddy's codes are read on both CodeBuddy lanes (they share
+  one executor); free-pi's hourly and daily codes on free-pi.
+- `insufficient_quota` and `billing_error` stay generic: they are the shared
+  credit vocabulary of the openai/azure/new-api families as well as free-pi's
+  daily cap, and scoping them would leave every other provider's spent balance
+  on the 30s transient default.
+- The eight duplicated CodeBuddy blocks (the same eight rules listed twice in
+  one table, where the second copy could never match) are gone.
+
+Verified: `go test ./internal/...` green, `go vet ./internal/providers` clean.
+The new `TestErrorRulesKeepVendorCodesOutOfTheGenericTable` fails on the base
+tree (four vendor codes in the generic table) and passes with the split;
+`TestClassifyError_CodebuddyCodesStayOffOtherProviders` pins that the same
+bodies no longer decide anything for an unrelated provider.
+
+### fix(executor): report Kiro's real context fill instead of a body-size guess
+**Kiro usage carried an input figure the gateway invented.**
+Kiro's EventStream sends no token counts and no cache figures. Two events the
+executor dropped are the only real signals it offers: `contextUsageEvent`
+(the share of the model's context window the turn filled) and `meteringEvent`
+(the cost in credits). Without them the usage row fell back to
+`len(requestBody)/4`, which reported a 362k-token turn as 577k — about 60%
+high — and left the dashboard's context meter meaningless for this provider.
+
+`handleKiroStream` now reads both. PromptTokens comes from
+`contextUsagePercentage` × the model's catalog context window; completion
+stays the response-text estimate. Credits reach the log only: the usage
+tables have no column for them.
+
+`kiroRequestModel` reads the model from the request body when `ModelName` is
+empty, which is how the live chat path calls the executor — without it the
+catalog lookup ran with an empty model and the context window came back as 0,
+leaving every Kiro turn at `input_tokens=0`.
+
+Verified: `TestHandleKiroStream_ContextUsageBecomesPromptTokens` pins the
+25%-of-window case against the real catalog entry;
+`go test ./internal/proxy/executor/ -count=1` green.
+
+### fix(tunnel): a dropped dashboard request cancelled a tunnel start
+**Start reported 500 while the tunnel was still coming up.**
+`tunnel.Enable` spawns cloudflared and then waits out two budgets — 90s for the
+quick-tunnel URL, 60s for the health probe — and it ran on `r.Context()`. A
+browser that stopped waiting cancelled the enable mid-flight, leaving a live
+connector behind:
+
+```
+ERR tunnel health check failed ... error=tunnel.WaitForHealth: context canceled
+ERR request POST /api/tunnel/enable status=500 duration=47.43s
+```
+
+A second click inside that window hit the `spawnInProgress` guard and came back
+as a 500, `a tunnel start is already in progress` — indistinguishable from a
+crash in the dashboard — and repeated clicks earned Cloudflare's
+`429 Tunnelstore request failed` when each spawned its own connector.
+
+Enable now runs on a context detached from the request, so only
+`/api/tunnel/disable` cancels a start. The in-flight rejection is a sentinel
+answered as 409 with a retry hint. The status endpoint reports `reconnecting`,
+and the dashboard disables Start/Restart while a start is running — the two
+menu entries (Restart, Enable) had no `disabled` guard at all — and shows
+"Tunnel start in progress..." instead of an error toast. A tunnel whose health
+wait failed is killed rather than abandoned.
+
+Verified: `go test ./internal/tunnel/ ./internal/handlers/dashboard/ -count=1`
+green, `go vet` clean, svelte-check 0 errors.
+
+### fix(kiro): restore upstream 429 backoff and honour Kiro's stated wait
+
+Kiro 429s were answered with a flat 5s cooldown that never advanced, so the
+same throttled account was re-dialled for the rest of the window and the client
+saw no `Retry-After`. Two upstream-parity gaps caused it; both are fixed here.
+
+- **Scope free-pi's hourly rule.** `internal/providers/errorclassify.go` had an
+  unscoped `rate_limit_exceeded` text rule written for free-pi's hourly cap.
+  Upstream `decolua/9router` (`open-sse/config/errorConfig.js`) has no such
+  rule, so every provider that carries this code — Kiro's CreateResponse 429
+  included — fell into a 5s lock with no growing backoff. The rule is now
+  `{Provider: "free-pi", ...}`; every other provider keeps the generic
+  `too many requests` exponential backoff (2s → 4s → … → 5m).
+- **Honour Kiro's own wait carrier.** Kiro's IDE reads
+  `x-amzn-kiro-ratelimit-retry-after` and the body's `retryAfterMilliseconds`;
+  kiro-cli's AWS SDK reads `x-amz-retry-after`. All are milliseconds, which
+  RFC 9110's seconds parser would read 1000× too large. Those carriers now
+  feed `retryAfterWait`, the account cooldown and the combo pass wait, and are
+  published to the client as a whole-second `Retry-After` on both `/v1/chat/completions`
+  and `/v1/messages`. A standard upstream `Retry-After` still wins verbatim.
+  Wire shape sourced from `magpie-community/plugins` `packages/kiro` (`saidWait`,
+  community reference for Kiro; upstream decolua has no equivalent).
+- **Host rotation on 429 was already correct.** `ForwardKiro` advances to the
+  next Amazon surface on any non-200 (including 429) before returning, matching
+  upstream `base.shouldRetry`. Added `TestForwardKiro_RotatesOn429BeforeReturning`
+  to pin that contract; no production change was needed.
+
+Verified: `go test ./internal/providers/ ./internal/handlers/chat/ ./internal/proxy/`
+and `go vet ./internal/providers/ ./internal/handlers/chat/ ./internal/proxy/`.
+The scoping test fails on the base tree (kiro 429 returns 5s, level 0) and
+passes with the fix (2s growing, level 1+). The carrier test pins the 12.5s
+header as a 13s cooldown and client `Retry-After`.
+
+### Performance
+
+- **The tool-call-id repair decodes three fields to decide whether a repair is needed, instead of decoding and re-encoding the whole body** (Closes #1828): `repairToolCallIDsInJSON` unmarshaled the request into a `map[string]any`, walked it and re-marshaled it on every request — 15,649 B and 259 allocations for a twelve-turn request whose tool calls all carry their ids, to answer one yes/no question. The caller re-parses and re-serializes the body anyway (`chat.go:354` marshals `upstreamBody`), so the byte order this function emits never reached the wire, only the values did.
+- Measured, same fixture either way: **15,649 B/op + 259 allocs → 2,041 B/op + 18 allocs** for a clean body (−87% bytes, −93% allocations, −73% time), and **17,700 B/op + 276 allocs** for a body that actually needs the repair (+30% over the old path, because the gate's typed decode is then spent work). Both numbers are in the PR body and in the three in-tree benchmarks; the second one is not hidden.
+- `toolCallIDsNeedRepair` decodes only `messages[].role`, `messages[].tool_calls[].id` and `messages[].tool_call_id`, and a clean body now passes through as the client's original bytes rather than a re-serialization with sorted keys — downstream re-parses and re-marshals it anyway, so the wire bytes are unchanged.
+- Two invariants pinned by test: a parse failure **falls through** to the existing path rather than answering "no" (a body the typed decode cannot read is one the map walk might still repair), and the detector is exactly "the map walk would change something" — seven shapes in `TestToolCallIDsNeedRepairAnswersBothWays`, including the five that must answer "no", because a "no" that skips a real repair is the failure that matters.
+- `TestRepairToolCallIDsInJSONMatchesTheOldWay` runs both implementations over ten bodies (clean, empty assistant id, missing tool_call_id, wrong-typed `messages`, `not json`, mixed broken-and-valid) and compares the results semantically, plus a byte-identical pass-through test and a control that a broken body still gets the map walk's exact id (`call_0_0`).
+- `go test ./internal/handlers/chat/` green (173s) and a focused `-race` run over the repair paths green; `go vet` and `gofmt -s` clean.
+
+### Fixed
+
+- Add `/api/oauth/commandcode/auto-import` to `IsAlwaysProtectedPath` and reject expired API keys in `RequireDashboardAuth`.
+
+### Fixed
+
+- Fall back to probing `tunnelUrl` directly when quick-tunnel worker registration fails and route tunnel health/register HTTP clients through public DNS fallback (closes #1795).
+
+### Performance
+
+- **The connection selector decodes the selected connection's blob once per blob, not once per request** (Closes #1817): `getBestConnectionWithContext` ran `json.Unmarshal` of the connection's `data` on every request — 3.5MB of the request path with one connection, and it scales with the pool the selector walks. `internal/db/accounts_oauth_lock.go` already memoizes this blob for the selector's field readers (#1805); this is the second reader of the same bytes. With the memo the rig shows `getBestConnectionWithContext` at 18MB cum (from 23MB) and the profile total at 156.20MB (from 160.41MB).
+- A hit hands back a COPY of the cached struct, which is the load-bearing detail: the resolver hydrates `AuthType`/`ProxyPoolID`/`BaseURL` and the proxy-pool walk writes `ResolvedProxyURL`/`ProxyPoolID` per request, so returning the cached struct itself would leak one request's hydration into the next. `TestParseConnectionDataHandsBackACopy` hydrates a returned copy and asserts the memo is untouched.
+- The nested maps stay shared and read-only (`ProviderSpecificData` — the `baseUrl` and `proxyPoolId` reads), documented at the memo and pinned by the copy test, the same contract #1805 documented for `parseConnData`.
+- Keyed on content, so a row rewrite re-parses on the next request: `TestParseConnectionDataIsKeyedOnContent`. Bounded at 512 entries with a wholesale drop when full, since a dropped entry costs exactly the unmarshal the uncached path paid every time.
+- Failure shape preserved: a malformed blob still returns false and the caller still fails with `failed to parse connection data: …`.
+- RED proof on base: `TestParseConnectionDataDecodesTheBlobOnce` fails there (8 allocations per call against a repeated blob), passes here at ≤2. `go test ./internal/handlers/chat/` green in full, including the connection-resolution, fallback, multimodal and proxy-pool suites.
+
+### Performance
+
+- **A request's usage rows land in one transaction instead of two auto-committed statements** (Closes #1815): `usageHistory` and `requestDetails` were each their own `r.db.Exec`, so every logged request paid two prepare-sets, two commits and two pooled round-trips. `db.UsageBundleWrite` + `Repo.WriteUsageBundle` bundle them via `BeginTx`, the way `provider_quota.go` and `apikeys_import.go` already write multi-row changes. Measured in the rig (1500 streamed requests, paired runs): `database/sql.queryDC` 21MB → 15MB (−28% on that path), RPS 962.5 → 983.1, RSS 79.1 → 76.8MB; the rig's ±10% spread is why the allocation drop and the tests carry the claim, not the RPS number.
+- The daily aggregate and the compression-analytics row stay their own jobs: the aggregate is a read-modify-write under `dailyUsageMu` and its memo, and the analytics row is conditional and carries pricing normalization that should not be duplicated into a bundle.
+- Two traps pinned by tests: the bundle must be a pointer, because the async writer runs a job inline when `usageSynchronous` is set (tests, and the deploy-time switch) and the detail fields are set after the enqueue site — capturing by value dropped every request-detail row, caught by the e2e tests; and the enqueue must come after the bundle is complete, with the reason in a comment.
+- `TestWriteUsageBundleLandsBothRowsTogether` (both rows, plus the `clientKey` column resolving the way the old variadic argument did), `TestWriteUsageBundleWithoutADetailWritesOnlyHistory` (the logs-off path), and `TestWriteUsageBundleRollsBackOnFailure` (a failed detail insert leaves no history row — the view-swap trick forces a real failure).
+- Behaviour change, stated in the PR body: the history and detail rows are now atomic. A failed detail insert no longer leaves the history row behind. The per-statement error strings are preserved verbatim because operators' greps match on them.
+
 ## [v1.9.18-exp.8] - 2026-12-04
 
 ### Performance
