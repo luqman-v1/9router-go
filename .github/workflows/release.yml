@@ -382,9 +382,7 @@ jobs:
       #
       # continue-on-error is already set on this job, and that is deliberate
       # here too: the release is published, so a companion build that cannot be
-      # asked is a follow-up, not a failed release. The companion builds on its
-      # own schedule as well, so nothing is lost by this step failing - only
-      # delayed.
+      # asked is a follow-up, not a failed release.
       #
       # The token is a secret a maintainer adds to *this* repository, scoped to
       # the companion repository alone. It is never the default GITHUB_TOKEN:
@@ -392,6 +390,14 @@ jobs:
       # in another one. When the secret is absent the step skips rather than
       # failing, so this workflow stays correct for everyone who forks without
       # one.
+      #
+      # A dispatch needs a receiver. The companion declares
+      # `repository_dispatch: types: [gateway-release]` on its release workflow
+      # in 9router-go/android#9; without that trigger the POST is accepted
+      # (GitHub answers 204 No Content, not 404) and starts nothing, which is
+      # why this step says so out loud rather than reporting a success it did
+      # not achieve. Until that PR lands this step is a no-op and the companion
+      # keeps building on its own daily schedule.
       - name: Dispatch the Android companion build
         run: |
           set -euo pipefail
@@ -401,14 +407,22 @@ jobs:
             exit 0
           fi
 
-          # The channel comes from the tag the way the companion's resolver
-          # reads it, and the two must agree - the companion refuses a dispatch
-          # whose payload contradicts its tag. Derived here from the same rule
-          # rather than passed through the channel job's output, so there is one
-          # source for "what channel is this tag".
+          # Only a tag push is a release. A workflow_dispatch runs on a branch,
+          # where GITHUB_REF_NAME is the branch name, so dispatching it would
+          # send tag=main and ask the companion to build a tag that does not
+          # exist. GITHUB_REF_TYPE is the one field that names the difference.
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "not a tag push (GITHUB_REF_TYPE=${GITHUB_REF_TYPE:-unset}); a release dispatch needs a tag, skipping"
+            exit 0
+          fi
+
+          # The channel comes from the tag, with the same rule the channel job
+          # uses (`*-*`, not `*-exp*`): a future `-rc` tag is experimental in
+          # that job, and this step classifying it as stable would ask the
+          # companion to publish the opposite channel under the same tag.
           TAG="${GITHUB_REF_NAME}"
           case "$TAG" in
-            *-exp*) CHANNEL=experimental ;;
+            *-*) CHANNEL=experimental ;;
             *) CHANNEL=stable ;;
           esac
 
@@ -419,3 +433,4 @@ jobs:
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/9router-go/android/dispatches" \
             -d "{\"event_type\":\"gateway-release\",\"client_payload\":{\"tag\":\"$TAG\",\"channel\":\"$CHANNEL\"}}"
+          echo "dispatch accepted by 9router-go/android (204 means the repository has no matching subscriber)"
