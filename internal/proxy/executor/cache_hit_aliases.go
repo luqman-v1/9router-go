@@ -2,23 +2,32 @@ package executor
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"math"
+	"strconv"
 )
 
-// normalizeFlatCacheHitPayload patches one OpenAI SSE data payload on the
-// shared chat-stream relay so the client-facing usage block carries the cached
-// count in the nested prompt_tokens_details.cached_tokens shape. DeepSeek
-// reports the hit count as flat prompt_cache_hit_tokens and MiniMax/Bedrock as
-// flat cache_read_input_tokens; without the mapping an OpenAI-SDK client never
-// sees the cache hit (OmniRoute parity, open-sse/handlers/responseSanitizer/
-// cacheHitTokens.ts at main@332e93b95).
+// normalizeFlatCacheHitPayload patches one OpenAI Chat SSE data payload so the
+// client-facing usage block carries the cached count in the nested
+// prompt_tokens_details.cached_tokens shape. DeepSeek reports the hit count as
+// flat prompt_cache_hit_tokens and MiniMax/Bedrock as flat
+// cache_read_input_tokens; without the mapping an OpenAI-SDK client never sees
+// the cache hit. Prior art: OmniRoute open-sse/handlers/responseSanitizer/
+// cacheHitTokens.ts at main@332e93b95 (not a decolua parity claim — decolua
+// master has no non-Qoder outbound flat-alias mapping).
 //
-// Outbound-only: the relay's onChunk callback parses the ORIGINAL payload for
+// Chat-only: the caller adds this patcher only when
+// translator.ClientFormatFrom(ctx) is ClientFormatChat, so a native Responses
+// relay (passthroughResponses, Translate=false) is never re-encoded.
+//
+// Outbound-only: the relay's onChunk callback parses the ORIGINAL read for
 // accounting (translator.ParseResponseUsage / ParseResponsesUsage /
 // AccumulateClaudeStreamUsage), which this patcher never touches, so stored
-// usage and billing inputs are unchanged. The nested shape wins whenever
-// present, including an explicit 0; unrelated payload fields are preserved.
+// usage and billing inputs are unchanged. An explicit nested cached_tokens
+// (including 0) wins; unrelated fields keep their raw JSON bytes (no float64
+// re-encoding); counts must be nonnegative integers.
+//
 // Qoder lanes rebuild every frame in qoderCanonicalUsage, so no Qoder frame
 // reaches this patcher; native Gemini/Antigravity/OpenCode/DeepSeek-Web lanes
 // have their own relays and are untouched.
@@ -28,48 +37,63 @@ func normalizeFlatCacheHitPayload(payload []byte) []byte {
 			!bytes.Contains(payload, []byte(`cache_read_input_tokens`))) {
 		return payload
 	}
-	var chunk map[string]any
+	var chunk map[string]jsontext.Value
 	if json.Unmarshal(payload, &chunk) != nil {
 		return payload
 	}
-	usage, ok := chunk["usage"].(map[string]any)
+	rawUsage, ok := chunk["usage"]
 	if !ok {
 		return payload
 	}
-	hit, hasHit := usage["prompt_cache_hit_tokens"].(float64)
-	read, hasRead := usage["cache_read_input_tokens"].(float64)
+	var usage map[string]jsontext.Value
+	if json.Unmarshal(rawUsage, &usage) != nil {
+		return payload
+	}
+	rawHit, hasHit := usage["prompt_cache_hit_tokens"]
+	rawRead, hasRead := usage["cache_read_input_tokens"]
 	if !hasHit && !hasRead {
 		return payload
 	}
-	// The OmniRoute sanitizer skips a zero cache_read alias but maps a
-	// present prompt_cache_hit (including 0); both must be nonnegative
-	// integral counts to reach the wire.
-	if hasHit && !validCacheCount(hit) {
+	hit, hitOK := rawCacheCount(rawHit, hasHit)
+	read, readOK := rawCacheCount(rawRead, hasRead)
+	if (hasHit && !hitOK) || (hasRead && !readOK) {
 		return payload
 	}
-	if hasRead && !validCacheCount(read) {
+	// Pinned sanitizer precedence (cacheHitTokens.ts): a truthy
+	// prompt_cache_hit wins; a nonzero cache_read is consulted only when
+	// the hit is falsy; a lone zero cache_read adds no nested count.
+	cached, ok := pickCacheHit(hit, hasHit, read, hasRead)
+	if !ok {
 		return payload
 	}
-	if details, ok := usage["prompt_tokens_details"].(map[string]any); ok && details != nil {
-		if _, nested := details["cached_tokens"]; nested {
-			return payload
+	if rawDetails, ok := usage["prompt_tokens_details"]; ok {
+		var details map[string]jsontext.Value
+		if json.Unmarshal(rawDetails, &details) == nil {
+			if _, nested := details["cached_tokens"]; nested {
+				return payload
+			}
 		}
 	}
-	cached := hit
-	if (hasHit && hit == 0 && hasRead) || !hasHit {
-		cached = read
+	var details map[string]jsontext.Value
+	if rawDetails, exists := usage["prompt_tokens_details"]; exists {
+		_ = json.Unmarshal(rawDetails, &details)
 	}
-	if hasRead && read == 0 && (!hasHit || hit == 0) {
-		// A lone zero alias maps to nested 0, matching the sanitizer's
-		// undefined check (a present 0 is a reported cache-miss).
-		cached = 0
-	}
-	details, _ := usage["prompt_tokens_details"].(map[string]any)
 	if details == nil {
-		details = map[string]any{}
+		details = map[string]jsontext.Value{}
 	}
-	details["cached_tokens"] = int(cached)
-	usage["prompt_tokens_details"] = details
+	nested, err := json.Marshal(cached)
+	if err != nil {
+		return payload
+	}
+	details["cached_tokens"] = nested
+	usage["prompt_tokens_details"], err = json.Marshal(details)
+	if err != nil {
+		return payload
+	}
+	chunk["usage"], err = json.Marshal(usage)
+	if err != nil {
+		return payload
+	}
 	out, err := json.Marshal(chunk)
 	if err != nil {
 		return payload
@@ -77,8 +101,31 @@ func normalizeFlatCacheHitPayload(payload []byte) []byte {
 	return out
 }
 
-// validCacheCount reports whether v is a nonnegative integral count a client
-// can read as a token total.
-func validCacheCount(v float64) bool {
-	return v >= 0 && v <= math.MaxInt32 && v == float64(int64(v))
+// rawCacheCount decodes one raw alias field. The bool is false when the field
+// is absent or is not a nonnegative integral count.
+func rawCacheCount(raw jsontext.Value, present bool) (int, bool) {
+	if !present {
+		return 0, false
+	}
+	s := string(bytes.TrimSpace(raw))
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 || n > math.MaxInt32 {
+		return 0, false
+	}
+	return int(n), true
+}
+
+// pickCacheHit applies the pinned alias precedence.
+func pickCacheHit(hit int, hasHit bool, read int, hasRead bool) (int, bool) {
+	if hasHit && hit != 0 {
+		return hit, true
+	}
+	if hasRead && read != 0 {
+		return read, true
+	}
+	if hasHit {
+		// A present prompt_cache_hit is a value even when 0.
+		return hit, true
+	}
+	return 0, false
 }

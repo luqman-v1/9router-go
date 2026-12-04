@@ -1,16 +1,27 @@
 package executor
 
 import (
-	"encoding/json"
+	"context"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
-	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/translator"
 )
 
-// contract (main@332e93b95) on the outbound chat-stream seam: the flat
+func chatCtx() context.Context {
+	return translator.WithClientFormat(context.Background(), translator.ClientFormatChat)
+}
+
+// responsesCtx is the context a native /v1/responses relay runs with.
+func responsesCtx() context.Context {
+	return translator.WithClientFormat(context.Background(), translator.ClientFormatResponses)
+}
+
+// TestNormalizeFlatCacheHitPayload pins the OmniRoute cacheHitTokens.ts
+// prior art (main@332e93b95) on the outbound Chat SSE seam: the flat
 // DeepSeek/MiniMax aliases surface as nested prompt_tokens_details.cached_tokens
 // while an explicit nested value (including 0) is preserved, unrelated fields
 // survive, and invalid counts leave the payload untouched.
@@ -49,6 +60,11 @@ func TestNormalizeFlatCacheHitPayload(t *testing.T) {
 		{
 			name:     "explicit nested zero preserved",
 			payload:  `{"id":"x","choices":[],"usage":{"prompt_tokens":100,"cache_read_input_tokens":25,"prompt_tokens_details":{"cached_tokens":0}}}`,
+			wantSame: true,
+		},
+		{
+			name:     "lone zero cache_read alias adds no nested count",
+			payload:  `{"id":"x","choices":[],"usage":{"prompt_tokens":100,"cache_read_input_tokens":0}}`,
 			wantSame: true,
 		},
 		{
@@ -104,10 +120,28 @@ func TestNormalizeFlatCacheHitPayload(t *testing.T) {
 	}
 }
 
-// TestSSECopyFlatCacheHitOutboundOnly drives the real relay seam: the client
-// bytes carry the nested cached_tokens while the accounting parser, fed the
-// ORIGINAL chunk by onChunk, resolves the unchanged base value.
-func TestSSECopyFlatCacheHitOutboundOnly(t *testing.T) {
+// TestNormalizeFlatCacheHitPayloadRawNumbers pins that opaque numbers keep
+// their raw bytes: a large created/id-style field is not re-encoded through
+// float64, and unrelated string fields are untouched.
+func TestNormalizeFlatCacheHitPayloadRawNumbers(t *testing.T) {
+	payload := `{"id":"x","created":1700000000123456789,"model":"deepseek-chat","choices":[],"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":40,"cost":0.12345678901234567}}`
+	got := string(normalizeFlatCacheHitPayload([]byte(payload)))
+	if !strings.Contains(got, `"created":1700000000123456789`) {
+		t.Errorf("large integer re-encoded: %s", got)
+	}
+	if !strings.Contains(got, `"cost":0.12345678901234567`) {
+		t.Errorf("float precision lost: %s", got)
+	}
+	if !strings.Contains(got, `"cached_tokens":40`) {
+		t.Errorf("nested count missing: %s", got)
+	}
+}
+
+// TestSSEStreamChatNormalized drives the real sseStream seam for a Chat
+// client: client bytes carry nested cached_tokens, flat fields survive, and
+// the accounting parser fed the ORIGINAL read resolves the unchanged base
+// value (flat alias alone => 0 cached).
+func TestSSEStreamChatNormalized(t *testing.T) {
 	upstream := strings.Join([]string{
 		`data: {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"}}]}`, "",
 		`data: {"id":"x","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":40,"prompt_cache_hit_tokens":40}}`, "",
@@ -115,18 +149,22 @@ func TestSSECopyFlatCacheHitOutboundOnly(t *testing.T) {
 	}, "\n")
 	rec := httptest.NewRecorder()
 	var accounting *translator.OpenAIUsage
-	err := proxy.SSECopy(rec, strings.NewReader(upstream), rec, func(chunk []byte) {
-		// onChunk sees the raw read (with data: framing), exactly what
-		// production captureUsageFromSSEChunk parses: accounting input is
-		// the original bytes, never the patched payload.
-		accounting = captureUsageFromSSEChunk(t.Context(), accounting, chunk)
-	}, normalizeFlatCacheHitPayload)
+	req := &Request{
+		Ctx: chatCtx(), TTFT: new(int64), ResponseBuf: nil,
+	}
+	err := sseStream(sseStreamOpts{
+		W: rec, Upstream: strings.NewReader(upstream), Translate: false,
+		StartTime: time.Now(), TTFT: req.TTFT, Ctx: req.Ctx,
+		Buf: accountingBuf{fn: func(chunk []byte) {
+			accounting = captureUsageFromSSEChunk(req.Ctx, accounting, chunk)
+		}},
+	})
 	if err != nil {
-		t.Fatalf("relay: %v", err)
+		t.Fatalf("sseStream: %v", err)
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, `"cached_tokens":40`) {
-		t.Fatalf("client bytes missing nested cached_tokens: %s", body)
+		t.Fatalf("Chat client bytes missing nested cached_tokens: %s", body)
 	}
 	if !strings.Contains(body, "prompt_cache_hit_tokens") {
 		t.Errorf("flat field must reach the client too: %s", body)
@@ -140,35 +178,35 @@ func TestSSECopyFlatCacheHitOutboundOnly(t *testing.T) {
 	}
 }
 
-// TestSSECopyFlatCacheHitExplicitZeroOutbound pins that an explicit nested
-// zero is relayed untouched even when a flat alias is present.
-func TestSSECopyFlatCacheHitExplicitZeroOutbound(t *testing.T) {
+// TestSSEStreamResponsesNativeUntouched drives the same sseStream seam for a
+// native Responses client (passthroughResponses path): the frame is relayed
+// byte for byte — no nested count added, no re-encoding.
+func TestSSEStreamResponsesNativeUntouched(t *testing.T) {
 	upstream := strings.Join([]string{
-		`data: {"id":"x","choices":[],"usage":{"prompt_tokens":100,"cache_read_input_tokens":25,"prompt_tokens_details":{"cached_tokens":0}}}`, "",
+		`data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":40,"prompt_cache_hit_tokens":40}}}`, "",
 		`data: [DONE]`, "",
 	}, "\n")
 	rec := httptest.NewRecorder()
-	err := proxy.SSECopy(rec, strings.NewReader(upstream), rec, nil, normalizeFlatCacheHitPayload)
+	req := &Request{Ctx: responsesCtx(), TTFT: new(int64)}
+	err := sseStream(sseStreamOpts{
+		W: rec, Upstream: strings.NewReader(upstream), Translate: false,
+		StartTime: time.Now(), TTFT: req.TTFT, Ctx: req.Ctx,
+	})
 	if err != nil {
-		t.Fatalf("relay: %v", err)
+		t.Fatalf("sseStream: %v", err)
 	}
 	body := rec.Body.String()
-	if strings.Contains(body, `"cached_tokens":25`) {
-		t.Fatalf("explicit nested zero overwritten: %s", body)
+	if !strings.Contains(body, `"prompt_cache_hit_tokens":40`) {
+		t.Fatalf("native Responses frame lost the flat field: %s", body)
 	}
-	if !strings.Contains(body, `"cached_tokens":0`) {
-		t.Fatalf("explicit nested zero missing: %s", body)
+	if strings.Contains(body, "cached_tokens") {
+		t.Fatalf("native Responses frame must not gain nested cached_tokens: %s", body)
 	}
 }
 
-// jsonRoundTrip sanity: the patched frame is valid JSON with usage intact.
-func TestNormalizeFlatCacheHitPayloadValidJSON(t *testing.T) {
-	got := normalizeFlatCacheHitPayload([]byte(`{"usage":{"prompt_tokens":5,"prompt_cache_hit_tokens":3},"extra":{"keep":true}}`))
-	var m map[string]any
-	if err := json.Unmarshal(got, &m); err != nil {
-		t.Fatalf("patched payload is not JSON: %v", err)
-	}
-	if _, ok := m["extra"]; !ok {
-		t.Errorf("unrelated top-level field dropped: %s", got)
-	}
-}
+// accountingBuf captures raw reads on the sseStream accounting seam.
+type accountingBuf struct{ fn func([]byte) }
+
+func (b accountingBuf) Write(p []byte) (int, error) { b.fn(p); return len(p), nil }
+
+var _ io.Writer = accountingBuf{}

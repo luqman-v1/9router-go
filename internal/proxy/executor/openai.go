@@ -599,11 +599,15 @@ func sseStream(o sseStreamOpts) error {
 		}
 		var patchers []func([]byte) []byte
 		// DeepSeek/MiniMax flat cache-hit aliases reach OpenAI-SDK clients as
-		// the nested prompt_tokens_details.cached_tokens shape (OmniRoute
-		// cacheHitTokens.ts parity). Outbound-only: accounting parses the
-		// original chunk in onChunk below. Qoder frames are rebuilt upstream
-		// in qoderCanonicalUsage and never reach this relay.
-		patchers = append(patchers, normalizeFlatCacheHitPayload)
+		// the nested prompt_tokens_details.cached_tokens shape (prior art:
+		// OmniRoute cacheHitTokens.ts). Chat clients only: a native Responses
+		// relay (passthroughResponses, Translate=false) must not be
+		// re-encoded. Outbound-only: accounting parses the original read in
+		// onChunk below. Qoder frames are rebuilt upstream in
+		// qoderCanonicalUsage and never reach this relay.
+		if translator.ClientFormatFrom(ctx) == translator.ClientFormatChat {
+			patchers = append(patchers, normalizeFlatCacheHitPayload)
+		}
 		if liftAliases {
 			patchers = append(patchers, liftReasoningAliasesPayload)
 		}
