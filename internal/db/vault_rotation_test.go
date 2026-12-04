@@ -135,3 +135,57 @@ func TestVaultSealsWindsurfFirebaseIdToken(t *testing.T) {
 		t.Fatalf("hydrated firebaseIdToken mismatch (len=%d)", len(tok))
 	}
 }
+
+func TestVaultSlotTakenRotationPreservesSiblingNestedSecrets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.sqlite")
+	database, cleanup := setupTestDBAt(t, path)
+	defer cleanup()
+
+	v, err := vault.New([]byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("build vault: %v", err)
+	}
+	repo := NewRepo(database)
+	repo.SetVault(v)
+	ctx := context.Background()
+
+	const connID = "conn-slot-taken-rotate"
+	initial := `{"apiKey":"sk-slot-keep","providerSpecificData":{"usageCookie":"usage-v1","deepSeekCookie":"ds-v1","other":"keep"}}`
+	if err := repo.CreateProviderConnectionFull(ctx, connID, "deepseek", "apikey", "DS", nil, initial); err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+
+	// Update carries top-level apiKey (SlotSecret taken) and rotates deepSeekCookie
+	// while omitting previously sealed sibling usageCookie.
+	updated := `{"apiKey":"sk-slot-keep","providerSpecificData":{"deepSeekCookie":"ds-v2","other":"keep"}}`
+	if err := repo.UpdateConnectionData(ctx, connID, updated); err != nil {
+		t.Fatalf("update connection: %v", err)
+	}
+
+	raw := rawConnectionData(t, repo, connID)
+	if strings.Contains(raw, "sk-slot-keep") || strings.Contains(raw, "usage-v1") ||
+		strings.Contains(raw, "ds-v1") || strings.Contains(raw, "ds-v2") {
+		t.Fatalf("raw data at rest leaked sealed credential (len=%d)", len(raw))
+	}
+
+	got, err := repo.GetProviderConnectionByID(connID)
+	if err != nil {
+		t.Fatalf("get connection: %v", err)
+	}
+	var parsed struct {
+		APIKey string         `json:"apiKey"`
+		PSD    map[string]any `json:"providerSpecificData"`
+	}
+	if err := json.Unmarshal([]byte(got.Data), &parsed); err != nil {
+		t.Fatalf("unmarshal hydrated data: %v", err)
+	}
+	if parsed.APIKey != "sk-slot-keep" {
+		t.Fatalf("hydrated apiKey mismatch (len=%d)", len(parsed.APIKey))
+	}
+	if ds, _ := parsed.PSD["deepSeekCookie"].(string); ds != "ds-v2" {
+		t.Fatalf("hydrated deepSeekCookie != new value (matched_v1=%v, len=%d)", ds == "ds-v1", len(ds))
+	}
+	if uc, _ := parsed.PSD["usageCookie"].(string); uc != "usage-v1" {
+		t.Fatalf("sibling nested usageCookie lost on slot-taken update (len=%d)", len(uc))
+	}
+}

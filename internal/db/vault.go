@@ -305,6 +305,7 @@ func (r *Repo) sealConnectionData(ctx context.Context, id, data string) (string,
 					}
 				}
 			}
+			r.mergeExistingSecretSlot(id, payload)
 		}
 
 		encoded, err := json.Marshal(payload)
@@ -339,18 +340,7 @@ func (r *Repo) sealConnectionData(ctx context.Context, id, data string) (string,
 			}
 		}
 		if len(nestedPayload) > 0 {
-			secretWrapped, secretCt, _, _ := r.GetConnectionSealed(id, SlotSecret)
-			if secretWrapped != "" && secretCt != "" {
-				if plain, err := r.Vault().Open(secretWrapped, secretCt); err == nil {
-					if existingDecoded, ok := decodeObject(plain); ok {
-						for k, v := range existingDecoded {
-							if _, exists := nestedPayload[k]; !exists {
-								nestedPayload[k] = v
-							}
-						}
-					}
-				}
-			}
+			r.mergeExistingSecretSlot(id, nestedPayload)
 			encoded, err := json.Marshal(nestedPayload)
 			if err != nil {
 				return data, fmt.Errorf("seal connection %s/nested: marshal: %w", id, err)
@@ -374,6 +364,28 @@ func (r *Repo) sealConnectionData(ctx context.Context, id, data string) (string,
 		return data, fmt.Errorf("seal connection %s: marshal redacted: %w", id, err)
 	}
 	return string(redacted), nil
+}
+
+// mergeExistingSecretSlot copies previously sealed SlotSecret keys into dst
+// only when dst does not already supply a replacement value.
+func (r *Repo) mergeExistingSecretSlot(id string, dst map[string]any) {
+	secretWrapped, secretCt, _, _ := r.GetConnectionSealed(id, SlotSecret)
+	if secretWrapped == "" || secretCt == "" {
+		return
+	}
+	plain, err := r.Vault().Open(secretWrapped, secretCt)
+	if err != nil {
+		return
+	}
+	existingDecoded, ok := decodeObject(plain)
+	if !ok {
+		return
+	}
+	for k, v := range existingDecoded {
+		if _, exists := dst[k]; !exists {
+			dst[k] = v
+		}
+	}
 }
 
 // openConnectionData re-injects the sealed credentials into a data payload. A
