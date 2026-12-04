@@ -557,7 +557,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 			MessageId:      cleanID,
 			Model:          modelName,
 			ToolCalls:      make(map[int]ToolCallState),
-			ToolArgBuffers: make(map[int]string),
+			ToolArgBuffers: make(map[int]*strings.Builder),
 		}
 		states[stateKey] = state
 	}
@@ -734,7 +734,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 			}
 		}
 		if tc.Function != nil && tc.Function.Arguments != "" {
-			state.ToolArgBuffers[idx] = state.ToolArgBuffers[idx] + tc.Function.Arguments
+			state.ToolArgBuffers[idx] = toolArgBufferAppend(state.ToolArgBuffers, idx, tc.Function.Arguments)
 		}
 	}
 
@@ -744,7 +744,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 		stopTextBlock(state, &results)
 		flushDSML(state, &results)
 		for idx, toolInfo := range state.ToolCalls {
-			buffered := state.ToolArgBuffers[idx]
+			buffered := toolArgBufferString(state.ToolArgBuffers, idx)
 			if buffered == "" {
 				log.Debug("translator", "tool call carries no arguments", "tool", toolInfo.Name, "id", toolInfo.ID)
 			}
@@ -843,7 +843,7 @@ func EnsureStreamClosed(sessionKey string) []byte {
 	if !state.ToolsFlushed {
 		state.ToolsFlushed = true
 		for idx, toolInfo := range state.ToolCalls {
-			buffered := state.ToolArgBuffers[idx]
+			buffered := toolArgBufferString(state.ToolArgBuffers, idx)
 			if buffered == "" {
 				log.Debug("translator", "tool call carries no arguments", "tool", toolInfo.Name, "id", toolInfo.ID)
 			}
