@@ -177,6 +177,16 @@ func (h *MediaHandler) tryMediaForwardConn(
 		targetURL = braveURL
 		attemptBody = nil
 	}
+	// SpecStream's search lane is also a GET with its parameters in the
+	// query string.
+	if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && modelInfo.Provider == "specstream" {
+		specstreamURL, err := specstreamSearchParams(targetURL, body)
+		if err != nil {
+			return &mediaForwardAttemptErr{status: http.StatusBadRequest, jsonMsg: err.Error(), retryable: false}
+		}
+		targetURL = specstreamURL
+		attemptBody = nil
+	}
 	if endpoint == "/v1/search" && modelInfo.Provider == "keenable" {
 		// Keenable rejects unknown params (model, mode). Forward only query.
 		var sReq struct {

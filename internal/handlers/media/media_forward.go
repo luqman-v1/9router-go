@@ -251,6 +251,18 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				targetURL = braveURL
 				finalBody = nil
 			}
+			// SpecStream's search lane is also a GET with its parameters in
+			// the query string.
+			if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && subInfo.Provider == "specstream" {
+				specstreamURL, err := specstreamSearchParams(targetURL, body)
+				if err != nil {
+					lastErr = err.Error()
+					lastStatus = http.StatusBadRequest
+					continue
+				}
+				targetURL = specstreamURL
+				finalBody = nil
+			}
 			req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(finalBody))
 			if err != nil {
 				lastErr = err.Error()

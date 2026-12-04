@@ -1705,6 +1705,21 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://serper.dev",
 		Notice:       &Notice{APIKeyURL: "https://serper.dev/api-key"},
 	},
+	"specstream": {
+		// Local-only entry: this file is generated from the upstream registry,
+		// which has no SpecStream provider, so it is added here by hand (#1837).
+		ID:           "specstream",
+		Name:         "SpecStream",
+		Alias:        "specstream",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#242722",
+		Icon:         "search",
+		Priority:     999,
+		ServiceKinds: []string{"webSearch"},
+		Website:      "https://specstream.ai",
+		Notice:       &Notice{APIKeyURL: "https://specstream.ai/workspace/keys"},
+	},
 	"sensenova": {
 		ID:           "sensenova",
 		Name:         "SenseNova",

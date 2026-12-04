@@ -1283,6 +1283,13 @@ var KnownProviders = map[string]ProviderConfig{
 		SearchURL:    "https://api.keenable.ai/v1/search",
 		SearchMethod: "POST",
 	},
+	"specstream": {
+		BaseURL:      "https://api.specstream.ai/v1/web-search",
+		AuthHeader:   "Authorization",
+		AuthScheme:   "bearer",
+		SearchURL:    "https://api.specstream.ai/v1/web-search",
+		SearchMethod: "GET",
+	},
 	"runwayml": {
 		BaseURL:    "https://api.dev.runwayml.com/v1",
 		AuthHeader: "Authorization",

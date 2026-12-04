@@ -101,6 +101,7 @@ All accept `query` + `max_results`. Optional fields vary:
 | `exa` | domain_filter (incl/excl), news category | — |
 | `brave-search` | country, language | — |
 | `serper` | country, language, news endpoint | — |
+| `specstream` | country, language | — |
 | `perplexity` | country, language, domain_filter | — |
 | `linkup` | domain_filter, time_range | `depth: fast/standard/deep` (option) |
 | `google-pse` | country, language, time_range, offset | **`cx` required** (providerOptions) |

@@ -209,6 +209,24 @@ func TestNewProvidersRegistry_v059(t *testing.T) {
 	if cfg := KnownProviders["keenable"]; cfg.FetchURL != "https://api.keenable.ai/v1/fetch" {
 		t.Errorf("expected keenable FetchURL, got %q", cfg.FetchURL)
 	}
+	if cfg, ok := KnownProviders["specstream"]; !ok {
+		t.Error("expected specstream provider registered")
+	} else {
+		if cfg.NoAuth {
+			t.Error("expected specstream to require an API key")
+		}
+		if cfg.SearchURL != "https://api.specstream.ai/v1/web-search" || cfg.SearchMethod != "GET" {
+			t.Errorf("expected specstream GET SearchURL, got %s %q", cfg.SearchMethod, cfg.SearchURL)
+		}
+		if cfg.AuthHeader != "Authorization" || cfg.AuthScheme != "bearer" {
+			t.Errorf("expected specstream bearer auth, got %s/%s", cfg.AuthHeader, cfg.AuthScheme)
+		}
+	}
+	if meta, ok := ProviderRegistry["specstream"]; !ok {
+		t.Error("expected specstream in the provider registry")
+	} else if meta.Category != CategoryAPIKey || len(meta.ServiceKinds) != 1 || meta.ServiceKinds[0] != "webSearch" {
+		t.Errorf("expected specstream as an API key webSearch provider, got %s %v", meta.Category, meta.ServiceKinds)
+	}
 	if _, ok := KnownProviders["ollama-search"]; !ok {
 		t.Error("expected ollama-search provider registered")
 	}
