@@ -55,7 +55,7 @@ func queryFlagEnabled(v string) bool {
 func (h *ChatHandler) HandleModels(w http.ResponseWriter, r *http.Request) {
 	mode := modelsListModeFromQuery(r)
 	result := h.buildModelsListResult(r.Context(), mode)
-	visible, err := h.filterModelsByAccess(requestKey(r), result.Models)
+	visible, err := h.filterModelsByAccess(r, requestKey(r), result.Models)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -243,7 +243,7 @@ func (h *ChatHandler) HandleModelsByKind(w http.ResponseWriter, r *http.Request)
 
 	// Per-key policy applies to the kind listing too — it is the same
 	// catalogue under a different filter, so it goes through the same filter.
-	visible, err := h.filterModelsByAccess(requestKey(r), kindEntriesAsModelInfo(data))
+	visible, err := h.filterModelsByAccess(r, requestKey(r), kindEntriesAsModelInfo(data))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
