@@ -220,12 +220,12 @@ describe('sidebar arrangement', () => {
   })
 
   it('moves a row one place inside its own container', () => {
-    // Declaration order is endpoint, connections, models; moving
-    // connections up one swaps it with endpoint, so models stays third.
+    // Declaration order is endpoint, connections, combos; moving
+    // connections up one swaps it with endpoint, so combos stays third.
     expect(moveNavEntry([], 'connections', -1).slice(0, 3)).toEqual([
       'connections',
       'endpoint',
-      'models',
+      'combos',
     ])
     // Past an end: unchanged, which is what a disabled arrow relies on.
     expect(moveNavEntry([], 'endpoint', -1).slice(0, 2)).toEqual(['endpoint', 'connections'])

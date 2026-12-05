@@ -1,6 +1,6 @@
 ### Added
 
-- **Sidebar regrouped under a collapsible `General` group.** The top of the sidebar is now a labelled, foldable `General` group (Endpoint & Key, Providers, Models, Combo & Vision Adapter, Usage, Quota Tracker, CLI Tools) instead of an unlabelled run of nine entries, and Playground and Token Saver move into Advanced Features, the one group for everything beyond the everyday surfaces. Saved sidebar order and visibility lists keep working unchanged: group ids are not stored in the arrangement, and the entry ids did not change.
+- **Sidebar regrouped under a collapsible `General` group.** The top of the sidebar is now a labelled, foldable `General` group (Endpoint & Key, Providers, Combo & Vision Adapter, Usage, Quota Tracker, CLI Tools) instead of an unlabelled run of nine entries, and Playground, Token Saver and Models move into Advanced Features, the one group for everything beyond the everyday surfaces. Saved sidebar order and visibility lists keep working unchanged: group ids are not stored in the arrangement, and the entry ids did not change.
 
 ### Fixed
 
