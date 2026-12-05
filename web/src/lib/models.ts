@@ -1752,11 +1752,11 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Kimi K2.5"
     },
     {
-          {
       "id": "zai-org/GLM-5.4",
       "name": "GLM 5.4"
     },
-"id": "zai-org/GLM-5.2",
+    {
+      "id": "zai-org/GLM-5.2",
       "name": "GLM 5.2"
     },
     {
@@ -3082,8 +3082,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "GLM 5.4"
     },
     {
-      "id": "glm-5.3","glm-cn": [
-    {
       "id": "glm-5.3",
       "name": "GLM 5.3"
     },
@@ -3139,8 +3137,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "glm-5.4",
       "name": "GLM 5.4"
     },
-    {
-      "id": "glm-5.3","glm": [
     {
       "id": "glm-5.3",
       "name": "GLM 5.3"
