@@ -43,3 +43,11 @@ Refs #1516
 `ProviderNoAuthProxyCard`, `ProviderRiskNoticeModal`. Markup and handlers are
 unchanged; the state stays in the parent because it is shared with the
 connection card.
+
+### refactor(web): split the connection card out of ProviderDetailView
+
+`ProviderDetailView.svelte` 3703 → 2239 LOC. `ProviderConnectionsCard.svelte`
+(1586) owns the tab partition, selection, one-by-one probe sweep, per-row proxy
+assignment, round-robin strategy, quota polling, and the Apply Proxy and Edit
+Connection modals. The card reads quotas and mirrors the round-robin setting
+itself; OAuth and API-key flows stay in the parent behind callbacks.
