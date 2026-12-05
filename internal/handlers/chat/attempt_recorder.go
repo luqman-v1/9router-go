@@ -26,10 +26,14 @@ type FallbackAttemptRecorder struct {
 	attempts []FallbackAttempt
 }
 
+// NewFallbackAttemptRecorder allocates no slice up front. Most requests never
+// fall back, and the eager ten-capacity slice cost 1056 bytes and two
+// allocations per request for a recorder that stayed empty. The slice is
+// allocated by the first Record, which is also the only place its capacity is
+// read; Snapshot already returns nil for an empty recorder, and both call sites
+// guard on len > 0, so an empty recorder behaves exactly as before.
 func NewFallbackAttemptRecorder() *FallbackAttemptRecorder {
-	return &FallbackAttemptRecorder{
-		attempts: make([]FallbackAttempt, 0, maxFallbackAttempts),
-	}
+	return &FallbackAttemptRecorder{}
 }
 
 func (r *FallbackAttemptRecorder) Record(attempt FallbackAttempt) {
@@ -40,6 +44,9 @@ func (r *FallbackAttemptRecorder) Record(attempt FallbackAttempt) {
 	defer r.mu.Unlock()
 	if len(r.attempts) >= maxFallbackAttempts {
 		return
+	}
+	if r.attempts == nil {
+		r.attempts = make([]FallbackAttempt, 0, maxFallbackAttempts)
 	}
 	r.attempts = append(r.attempts, attempt)
 }

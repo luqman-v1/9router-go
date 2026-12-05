@@ -10,12 +10,15 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/beevik/etree"
 	dsig "github.com/russellhaering/goxmldsig"
+
+	"9router/proxy/internal/auth"
 )
 
 // testSAMLIdP mints a certificate and signs assertions with it, so the
@@ -447,5 +450,130 @@ func TestPublicOriginIgnoresForwardedHeaders(t *testing.T) {
 	}
 	if !originIsTrustworthy(req) {
 		t.Error("originIsTrustworthy rejected a request with BASE_URL set")
+	}
+}
+
+func TestHandleSAMLACSRejectsUntrustedOrigin(t *testing.T) {
+	t.Setenv("BASE_URL", "")
+	t.Setenv("JWT_SECRET", "sso-saml-test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+
+	idp := newTestSAMLIdP(t)
+	if err := repo.UpdateSettingsRaw(map[string]any{
+		"samlEntryPoint": "https://idp.example.com/sso",
+		"samlCert":       idp.certPEM,
+	}); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+
+	const forgedOrigin = "http://evil.example.com"
+	rawResp := idp.signedResponse(
+		t,
+		"attacker@example.com",
+		"Attacker",
+		forgedOrigin+samlACSPath,
+		"_req_forged",
+		time.Now().Add(5*time.Minute),
+	)
+
+	form := url.Values{
+		"SAMLResponse": {base64.StdEncoding.EncodeToString(rawResp)},
+	}
+	req := httptest.NewRequest(http.MethodPost, forgedOrigin+samlACSPath, strings.NewReader(form.Encode()))
+	req.Host = "evil.example.com"
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: samlStateCookie, Value: "_req_forged"})
+	rec := httptest.NewRecorder()
+
+	NewHandler(repo).HandleSAMLACS(rec, req)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302 redirect", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "error=saml_base_url_required") {
+		t.Fatalf("location = %q, want redirect with error=saml_base_url_required", loc)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.CookieName && c.Value != "" {
+			t.Fatalf("unexpected auth session cookie set on untrusted plain-HTTP ACS request")
+		}
+	}
+}
+
+func TestVerifySAMLAssertionRejectsMissingOrMalformedConditions(t *testing.T) {
+	idp := newTestSAMLIdP(t)
+	const acs = "https://gateway.example.com/api/auth/saml/acs"
+	now := time.Now().UTC()
+
+	signAttrs := func(conditionsAttrs string) []byte {
+		t.Helper()
+		assertion := `<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ` +
+			`ID="_assert1" Version="2.0" IssueInstant="` + now.Format(time.RFC3339) + `">` +
+			`<saml:Issuer>https://idp.example.com</saml:Issuer>` +
+			`<saml:Subject><saml:NameID>user@example.com</saml:NameID></saml:Subject>` +
+			`<saml:Conditions ` + conditionsAttrs + `>` +
+			`<saml:AudienceRestriction><saml:Audience>` + acs + `</saml:Audience></saml:AudienceRestriction>` +
+			`</saml:Conditions>` +
+			`<saml:AttributeStatement>` +
+			`<saml:Attribute Name="email"><saml:AttributeValue>user@example.com</saml:AttributeValue></saml:Attribute>` +
+			`</saml:AttributeStatement>` +
+			`</saml:Assertion>`
+		response := `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ` +
+			`xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ` +
+			`ID="_resp1" Version="2.0" IssueInstant="` + now.Format(time.RFC3339) + `" InResponseTo="_req1">` +
+			assertion + `</samlp:Response>`
+
+		doc := etree.NewDocument()
+		if err := doc.ReadFromString(response); err != nil {
+			t.Fatalf("parse fixture: %v", err)
+		}
+		signCtx := dsig.NewDefaultSigningContext(&testKeyStore{key: idp.key, certDER: idp.cert.Raw})
+		if err := signCtx.SetSignatureMethod(dsig.RSASHA256SignatureMethod); err != nil {
+			t.Fatal(err)
+		}
+		signed, err := signCtx.SignEnveloped(doc.Root())
+		if err != nil {
+			t.Fatalf("sign: %v", err)
+		}
+		out := etree.NewDocument()
+		out.SetRoot(signed.Copy())
+		raw, err := out.WriteToBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	cases := []struct {
+		name  string
+		attrs string
+	}{
+		{
+			name:  "missing NotOnOrAfter",
+			attrs: `NotBefore="` + now.Add(-time.Minute).Format(time.RFC3339) + `"`,
+		},
+		{
+			name:  "malformed NotOnOrAfter",
+			attrs: `NotBefore="` + now.Add(-time.Minute).Format(time.RFC3339) + `" NotOnOrAfter="not-a-timestamp"`,
+		},
+		{
+			name:  "malformed NotBefore",
+			attrs: `NotBefore="not-a-timestamp" NotOnOrAfter="` + now.Add(5*time.Minute).Format(time.RFC3339) + `"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := signAttrs(tc.attrs)
+			if _, err := verifySAMLAssertion(raw, samlSettings{
+				EntryPoint: "https://idp.example.com/sso",
+				Cert:       idp.certPEM,
+			}, acs, "_req1"); err == nil {
+				t.Fatalf("%s: expected error, got nil", tc.name)
+			}
+		})
 	}
 }

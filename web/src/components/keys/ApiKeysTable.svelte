@@ -24,6 +24,16 @@
   import MenuItem from '../../lib/ui/MenuItem.svelte'
   import ApiKeyPolicyModal from './ApiKeyPolicyModal.svelte'
   import {
+    compactTokens,
+    dateValue,
+    isActive,
+    isRevealable,
+    keyLabel,
+    maskSecret,
+    policyBadges,
+    secretOf,
+  } from './keyPresentation'
+  import {
     batchSummary,
     isBatchBusy,
     runBatch,
@@ -186,19 +196,6 @@
     const chromeW = 22 * 2 + 1.5 * 2 + 10 + 1 + 4
     return `${Math.ceil(textW + chromeW)}px`
   })
-  // The full secret, when the server had one to give. Empty for a caller
-  // authenticated with an engine client key, and for rows minted before #199
-  // whose plaintext was hashed away — both fall back to keyDisplay, and the
-  // reveal button is hidden rather than shown disabled, because there is
-  // nothing behind it.
-  function secretOf(k: APIKey): string {
-    return k.key || ''
-  }
-
-  function isRevealable(k: APIKey): boolean {
-    return secretOf(k) !== ''
-  }
-
   // What the cell renders. Revealed, it is the plaintext; hidden, it is the
   // row's own mask, so a hidden cell never renders a usable credential.
   function renderedKey(k: APIKey): string {
@@ -225,34 +222,6 @@
       return
     }
     await copy(secret, k.id)
-  }
-
-  // The mask keeps the secret's exact length.
-  //
-  // It used to collapse everything between the first six and last four
-  // characters into a fixed run of six bullets, which told the reader two
-  // things it had no business knowing: that the secret was longer than ten
-  // characters, and roughly how much longer. A mask whose length tracks the
-  // thing it hides is not a mask — it is a length oracle.
-  //
-  // Keeping the count also keeps the row from reflowing: a revealed secret and
-  // its mask occupy the same width, so the chip neither grows nor shrinks and
-  // the buttons beside it stay put.
-  //
-  // The first and last few characters stay visible because that is how an
-  // operator tells one key from another in a list without revealing anything —
-  // `sk-4ff…` against `sk-fa5…` is enough to recognise the row they want.
-  function maskSecret(value: string): string {
-    if (!value) return ''
-    if (value.length <= 10) return value
-    const head = value.slice(0, 6)
-    const tail = value.slice(-4)
-    const middle = value.length - head.length - tail.length
-    return head + '•'.repeat(middle) + tail
-  }
-
-  function keyLabel(k: APIKey): string {
-    return k.name || k.keyDisplay || k.id
   }
 
   // Revealing a secret is temporary. An operator reveals a key to read it or
@@ -316,72 +285,6 @@
     }, 2000)
   }
 
-  // A sortable age for a key. An unparseable or missing date becomes 0 so it
-  // sorts to the bottom of "newest first" instead of the top — an unknown age
-  // is not the most recent thing.
-  function dateValue(k: APIKey): number {
-    if (!k.createdAt) return 0
-    const t = new Date(k.createdAt).getTime()
-    return Number.isNaN(t) ? 0 : t
-  }
-  function isActive(k: APIKey): boolean {
-    return k.isActive === 1
-  }
-
-  function isExpired(k: APIKey): boolean {
-    if (!k.expiresAt) return false
-    const parsed = new Date(k.expiresAt)
-    return !Number.isNaN(parsed.getTime()) && parsed.getTime() < Date.now()
-  }
-
-  // Tokens are shown compactly: a budget is read as a scale ("12.3k of 250k"),
-  // not as a seven-digit number the eye has to parse.
-  //
-  // The billions tier exists because a budget may be written in billions
-  // ("1.5B"), and reading that back as "1500.0M" would not match the number the
-  // operator typed.
-  function compactTokens(n: number): string {
-    if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
-    return String(n)
-  }
-
-  // Status, policy and creation date share one multi-line cell rather than
-  // three columns: an operator reads them as facts about the same key, and the
-  // separate columns made the table wider than the row content justified.
-  function policyBadges(k: APIKey): { label: string; tone: 'info' | 'danger' }[] {
-    const badges: { label: string; tone: 'info' | 'danger' }[] = []
-    if ((k.rateLimitRpm ?? 0) > 0) badges.push({ label: `${k.rateLimitRpm}/min`, tone: 'info' })
-    if ((k.rateLimitRph ?? 0) > 0) badges.push({ label: `${(k.rateLimitRph ?? 0).toLocaleString()}/hour`, tone: 'info' })
-    if ((k.rateLimitRpd ?? 0) > 0) badges.push({ label: `${(k.rateLimitRpd ?? 0).toLocaleString()}/day`, tone: 'info' })
-    if ((k.rateLimitTpm ?? 0) > 0) {
-      badges.push({ label: `${(k.rateLimitTpm ?? 0).toLocaleString()} tok/min`, tone: 'info' })
-    }
-    if ((k.rateLimitConcurrency ?? 0) > 0) {
-      badges.push({ label: `${(k.rateLimitConcurrency ?? 0).toLocaleString()} conc`, tone: 'info' })
-    }
-    // The spent side travels with the ceiling (#365): a badge naming only the
-    // limit leaves an operator unable to tell a key at 2% of its budget from one
-    // that is already refusing traffic, and exhausted reads as danger.
-    if ((k.tokenQuota ?? 0) > 0) {
-      const quota = k.tokenQuota ?? 0
-      const used = k.usedTokens ?? 0
-      badges.push({
-        label: `${compactTokens(used)} / ${compactTokens(quota)} tok`,
-        tone: used >= quota ? 'danger' : 'info',
-      })
-    }
-    // The context ceiling is a different axis from the spend ceiling, so it
-    // gets its own badge: "128K ctx" cannot be mistaken for a budget.
-    if ((k.contextLimit ?? 0) > 0) {
-      badges.push({ label: `${compactTokens(k.contextLimit ?? 0)} ctx`, tone: 'info' })
-    }
-    if ((k.expiresAt ?? '') !== '') {
-      badges.push({ label: isExpired(k) ? 'expired' : 'expires', tone: isExpired(k) ? 'danger' : 'info' })
-    }
-    return badges
-  }
 
   // Clearing a spent budget is the recoverable direction — the usage history
   // stays, the key just stops being charged for it — so it runs without a

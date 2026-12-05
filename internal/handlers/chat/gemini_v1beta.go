@@ -81,7 +81,7 @@ type GeminiListModel struct {
 // reports "no models available" and never tries one.
 func (h *ChatHandler) HandleGeminiListModels(w http.ResponseWriter, r *http.Request) {
 	result := h.buildModelsListResult(r.Context(), modelsListModeFromQuery(r))
-	visible, err := h.filterModelsByAccess(requestKey(r), result.Models)
+	visible, err := h.filterModelsByAccess(r, requestKey(r), result.Models)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
