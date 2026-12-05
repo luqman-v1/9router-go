@@ -215,6 +215,12 @@ func (l *lease) newSession(ctx context.Context, canonical string, mcpServers []a
 	if err := json.Unmarshal(res, &session); err != nil || session.SessionID == "" {
 		return "", fmt.Errorf("agy-acp: session/new returned no sessionId")
 	}
+	// agy 1.5.23 opens the session on the account default and ignores
+	// session/new's model field (live capture 2026-12-03), so the switch
+	// is what honours the requested model.
+	if err := selectModel(ctx, l.entry.client, session.SessionID, canonical); err != nil {
+		return "", err
+	}
 	return session.SessionID, nil
 }
 
@@ -278,6 +284,12 @@ func (p *Pool) refill(e *poolEntry, gen uint64) {
 		SessionID string `json:"sessionId"`
 	}
 	if json.Unmarshal(res, &session) != nil || session.SessionID == "" {
+		return
+	}
+	// The refill must carry the model too: agy opens a session on the
+	// account default, so a refilled session without the switch would
+	// silently serve the default on the next turn.
+	if err := selectModel(ctx, client, session.SessionID, model); err != nil {
 		return
 	}
 	p.mu.Lock()

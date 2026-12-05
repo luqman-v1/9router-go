@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -20,7 +21,7 @@ type StreamState struct {
 	ThinkingBlockStarted bool
 	ThinkingBlockIndex   int
 	ToolCalls            map[int]ToolCallState
-	ToolArgBuffers       map[int]string
+	ToolArgBuffers       map[int]*strings.Builder
 	// DSMLBuffer accumulates response content that may contain DeepSeek DSML
 	// tool invocation blocks across stream chunks.
 	DSMLBuffer string
@@ -41,6 +42,12 @@ type StreamState struct {
 	// chunk, so the terminal is deferred until the usage is known (or the
 	// stream ends) — see TranslateOpenAIToClaudeStreamSession.
 	TerminalSent bool
+	// ToolsFlushed records that the tool_use blocks were already emitted (with
+	// their input_json_delta and content_block_stop) by the finish chunk.
+	// EnsureStreamClosed must not emit them a second time: a content_block_delta
+	// after content_block_stop is an event Claude Code rejects as a malformed
+	// stream.
+	ToolsFlushed bool
 	// PromptEstimate is the request-body token estimate popped from
 	// SeedStreamPromptEstimate when message_start went out. It is consulted
 	// by the terminal usage block only when the upstream never reported

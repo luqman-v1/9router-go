@@ -52,6 +52,7 @@
     filterQuotasByVisibility,
     getConnectionsEmptyMessage,
     getConnectionsPaginationSummary,
+    getConnectionLabel,
     getHiddenQuotaRows,
     groupConnectionsByProvider,
     getProviderOptions,
@@ -644,10 +645,6 @@
 
   function isActiveConn(conn: ProviderConnection): boolean {
     return conn.isActive === 1
-  }
-
-  function getConnectionLabel(conn: ProviderConnectionLike): string | null {
-    return conn.name?.trim() || conn.email?.trim() || conn.displayName?.trim() || null
   }
   // ─── Data loading ──────────────────────────────────────────────────────────
   async function fetchConnections(targetPage: number, signal: AbortSignal): Promise<ProviderConnection[]> {

@@ -354,6 +354,60 @@ func TestTranslateOpenAIToClaude_CompletionTokensDetails(t *testing.T) {
 	})
 }
 
+// The finish chunk emits each tool_use block with its input_json_delta and
+// content_block_stop. EnsureStreamClosed then closes a stream whose usage
+// trailer never arrived (Kiro sends none), and used to re-emit the same blocks:
+// a content_block_delta after content_block_stop is an event Claude Code
+// rejects as "The response stream was malformed".
+func TestEnsureStreamClosedDoesNotReemitFlushedTools(t *testing.T) {
+	key := NewSessionKey("tool-close-once")
+	defer ClearStreamState(key)
+
+	var out []byte
+	for _, chunk := range []string{
+		`{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"t1","type":"function","function":{"name":"read","arguments":"{\"p\":1}"}}]},"finish_reason":null}]}`,
+		`{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+	} {
+		b, err := TranslateOpenAIToClaudeStreamSession(key, []byte(chunk))
+		if err != nil {
+			t.Fatalf("translate: %v", err)
+		}
+		out = append(out, b...)
+	}
+	out = append(out, EnsureStreamClosed(key)...)
+	body := string(out)
+
+	if n := strings.Count(body, "event: content_block_start"); n != 1 {
+		t.Errorf("content_block_start count = %d, want 1\n%s", n, body)
+	}
+	if n := strings.Count(body, "event: content_block_stop"); n != 1 {
+		t.Errorf("content_block_stop count = %d, want 1\n%s", n, body)
+	}
+	if i, j := strings.Index(body, "event: content_block_stop"), strings.LastIndex(body, `"input_json_delta"`); i < 0 || j > i {
+		t.Errorf("a delta leaked after content_block_stop\n%s", body)
+	}
+	if !strings.Contains(body, "event: message_stop") {
+		t.Errorf("stream not closed with message_stop\n%s", body)
+	}
+}
+
+// A stream that dies before any finish_reason still owes the client its tool
+// blocks: exactly once.
+func TestEnsureStreamClosedEmitsToolsOnceWhenNoFinish(t *testing.T) {
+	key := NewSessionKey("tool-close-premature")
+	defer ClearStreamState(key)
+
+	b, err := TranslateOpenAIToClaudeStreamSession(key, []byte(
+		`{"id":"c2","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"t2","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":null}]}`))
+	if err != nil {
+		t.Fatalf("translate: %v", err)
+	}
+	body := string(b) + string(EnsureStreamClosed(key))
+	if n := strings.Count(body, "event: content_block_stop"); n != 1 {
+		t.Errorf("content_block_stop count = %d, want 1\n%s", n, body)
+	}
+}
+
 func TestTranslateOpenAIToClaudeStream_CompletionTokensDetails(t *testing.T) {
 	t.Run("captures reasoning_tokens in stream usage", func(t *testing.T) {
 		id := "stream-detail"

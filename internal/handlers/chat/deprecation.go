@@ -208,7 +208,7 @@ func (h *ChatHandler) clearModelDeprecation(provider, model string) {
 		// Nothing recorded (or unreadable): there is no badge to retract.
 		return
 	}
-	if err := h.Repo.ClearModelDeprecation(provider, model); err != nil {
+	if err := h.Repo.ClearModelDeprecationFiling(provider, model, dep); err != nil {
 		log.Warn("deprecation", "clear failed", "provider", provider, "model", model, "error", err)
 		return
 	}

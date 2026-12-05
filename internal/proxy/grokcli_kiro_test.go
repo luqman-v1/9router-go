@@ -105,6 +105,43 @@ func TestKiroEndpointFallbackStatus(t *testing.T) {
 		}
 	}
 }
+
+// A throttled Kiro surface is not the end of the request: DoRequest turns a
+// 429 into an UpstreamError, and ForwardKiro's error branch advances to the
+// next Amazon surface before returning. Upstream's base.shouldRetry does the
+// same (base.js:84). Pin the observable behaviour — every surface gets a turn
+// — so a future refactor cannot silently make 429 terminal.
+type kiroThrottleTransport struct {
+	hosts []string
+}
+
+func (tr *kiroThrottleTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	tr.hosts = append(tr.hosts, r.URL.Host)
+	return &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{},
+		Body:       http.NoBody,
+		Request:    r,
+	}, nil
+}
+
+func TestForwardKiro_RotatesOn429BeforeReturning(t *testing.T) {
+	tr := &kiroThrottleTransport{}
+	client := &http.Client{Transport: tr}
+	_, err := ForwardKiro(context.Background(), client, &providers.ProviderConfig{}, "token", []byte(`{}`), false, nil)
+	if err == nil {
+		t.Fatal("ForwardKiro returned no error after every Kiro surface throttled")
+	}
+	want := kiroEndpoints(&providers.ProviderConfig{}, nil)
+	if len(tr.hosts) != len(want) {
+		t.Fatalf("Kiro surfaces tried = %v, want all %d", tr.hosts, len(want))
+	}
+	for i, host := range want {
+		if tr.hosts[i] != strings.SplitN(strings.SplitN(host, "://", 2)[1], "/", 2)[0] {
+			t.Errorf("surface %d = %q, want %q", i, tr.hosts[i], host)
+		}
+	}
+}
 func TestKiroIdentity_FingerprintAndMachineID(t *testing.T) {
 	t.Run("stable machine id per clientId", func(t *testing.T) {
 		psd := map[string]any{"clientId": "client-12345"}

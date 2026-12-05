@@ -80,6 +80,8 @@ func main(){
    fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"protocolVersion\":1}}\n",id)
   case "session/new":
    fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"sessionId\":\"s-%d\",\"models\":{\"currentModelId\":\"m\"}}}\n",id,n.Add(1))
+  case "session/set_model":
+   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{}}\n",id)
   case "session/prompt":
    p,_:=m["params"].(map[string]any)
    sid,_:=p["sessionId"].(string)
@@ -260,6 +262,8 @@ func main(){
    fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"protocolVersion\":1}}\n",id)
   case "session/new":
    fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"sessionId\":\"s-1\"}}\n",id)
+  case "session/set_model":
+   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{}}\n",id)
   case "session/prompt":
    text:="The answer is 42."
    if n.Add(1)==1 || always { text="Checking model and configuration in the background..." }

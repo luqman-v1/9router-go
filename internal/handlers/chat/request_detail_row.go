@@ -38,8 +38,8 @@ type requestDetailRow struct {
 	Timestamp   string                `json:"timestamp"`
 	StartedAt   string                `json:"startedAt"`
 	EndedAt     string                `json:"endedAt"`
-	Latency     map[string]int64      `json:"latency"`
-	Tokens      map[string]int        `json:"tokens"`
+	Latency     requestDetailLatency  `json:"latency"`
+	Tokens      requestDetailTokens   `json:"tokens"`
 	Cost        float64               `json:"cost"`
 	Request     requestDetailMessages `json:"request"`
 	Response    requestDetailResponse `json:"response"`
@@ -47,8 +47,48 @@ type requestDetailRow struct {
 	Attempts    any                   `json:"attempts,omitempty"`
 }
 
+// requestDetailLatency is the row's latency object: two keys, always present.
+type requestDetailLatency struct {
+	Ttft  int64 `json:"ttft"`
+	Total int64 `json:"total"`
+}
+
+// requestDetailTokens is the row's tokens object. The five base keys are always
+// present, at zero included, exactly as the map literal emitted them; the rest
+// are present only when the upstream or the compressor reported them, which is
+// what the map's conditional inserts gave.
+//
+// NOTE: json/v2's omitempty does NOT drop a zero int — it keeps the member,
+// unlike encoding/json v1 — so an optional numeric key must carry omitzero. A
+// struct here replaced a 5-to-11-entry map that was built and marshaled on every
+// logged request: 768 B/op and 11 allocs for the pair against 576 B/op and 3
+// allocs for the structs.
+type requestDetailTokens struct {
+	PromptTokens          int `json:"prompt_tokens"`
+	CompletionTokens      int `json:"completion_tokens"`
+	CachedTokens          int `json:"cached_tokens"`
+	CacheCreationInTokens int `json:"cache_creation_input_tokens"`
+	ReasoningTokens       int `json:"reasoning_tokens"`
+	CacheCreation5mIn     int `json:"cache_creation_5m_input_tokens,omitzero"`
+	CacheCreation1hIn     int `json:"cache_creation_1h_input_tokens,omitzero"`
+	OriginalInputTokens   int `json:"original_input_tokens,omitzero"`
+	CompressedInputTokens int `json:"compressed_input_tokens,omitzero"`
+	SavedTokens           int `json:"saved_tokens,omitzero"`
+	SavedPercent          int `json:"saved_percent,omitzero"`
+}
+
 type requestDetailMessages struct {
-	Messages []map[string]string `json:"messages"`
+	Messages []loggedMessage `json:"messages"`
+}
+
+// loggedMessage is one entry of the row's logged messages. The map[string]string
+// it replaced allocated a map per message — 7200 B/op and 61 allocs for a
+// twenty-message request, against 1344 B/op and 21 allocs for the struct — and
+// marshals to the same object either way.
+type loggedMessage struct {
+	Role      string `json:"role"`
+	Content   string `json:"content"`
+	ToolCalls string `json:"tool_calls,omitempty"`
 }
 
 type requestDetailResponse struct {

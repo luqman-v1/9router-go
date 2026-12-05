@@ -25,17 +25,14 @@ func benchRowFixture() requestDetailRow {
 		Timestamp:      "2026-12-04T00:00:00.000Z",
 		StartedAt:      "2026-12-04T00:00:00.000Z",
 		EndedAt:        "2026-12-04T00:00:01.000Z",
-		Latency:        map[string]int64{"ttft": 5, "total": 42},
-		Tokens: map[string]int{
-			"prompt_tokens": 7, "completion_tokens": 3, "cached_tokens": 0,
-			"cache_creation_input_tokens": 0, "reasoning_tokens": 0,
-		},
-		Cost:     0.0001,
-		Response: requestDetailResponse{Content: "Hello world"},
+		Latency:        requestDetailLatency{Ttft: 5, Total: 42},
+		Tokens:         requestDetailTokens{PromptTokens: 7, CompletionTokens: 3},
+		Cost:           0.0001,
+		Response:       requestDetailResponse{Content: "Hello world"},
 	}
-	row.Request.Messages = []map[string]string{
-		{"role": "user", "content": "Hello"},
-		{"role": "assistant", "content": "Hi there"},
+	row.Request.Messages = []loggedMessage{
+		{Role: "user", Content: "Hello"},
+		{Role: "assistant", Content: "Hi there"},
 	}
 	return row
 }

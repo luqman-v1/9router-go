@@ -42,6 +42,12 @@ type rpcRequest struct {
 	resp chan rpcMessage
 }
 
+// JSON-RPC error codes agy uses for the model switch.
+const (
+	jsonRPCMethodNotFound = -32601
+	jsonRPCInvalidParams  = -32602
+)
+
 // notification carries an unsolicited method+params from the agent.
 type notification struct {
 	Method string
