@@ -96,7 +96,10 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			if len(adapterModels) > 0 && len(comboModels) >= len(adapterModels) {
 				comboOwn = comboModels[len(adapterModels):]
 			}
-			models = h.applyComboStrategyForConversation(strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON), conversationFingerprint(bodyJSON), comboOwn)
+			if narrowed, _, _changed := h.applyIntentRouting(ctx, comboName, comboModels, bodyJSON); _changed {
+				comboModels = narrowed
+			}
+			h.applyComboStrategyForConversation(strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON), conversationFingerprint(bodyJSON), comboOwn)
 		}
 		if required := DetectRequiredCapabilities(bodyJSON); len(required) > 0 && len(models) > 0 {
 			reordered := ReorderByCapabilities(models, required)

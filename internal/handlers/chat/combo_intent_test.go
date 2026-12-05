@@ -159,7 +159,7 @@ func TestApplyIntentRoutingDegradesEveryWayItCan(t *testing.T) {
 		}
 	}
 
-	got, label, changed := h.applyIntentRouting(context.Background(), "c", members)
+	got, label, changed := h.applyIntentRouting(context.Background(), "c", members, nil)
 	wantUntouched(t, got, label, changed, "no classifier wired")
 
 	prev := intentClassifier
@@ -167,18 +167,18 @@ func TestApplyIntentRoutingDegradesEveryWayItCan(t *testing.T) {
 	intentClassifier = func(body []byte, vocabulary []string) ([]byte, error) {
 		return []byte("strong"), nil
 	}
-	got, label, changed = h.applyIntentRouting(context.Background(), "c", members)
+	got, label, changed = h.applyIntentRouting(context.Background(), "c", members, nil)
 	wantUntouched(t, got, label, changed, "an unconfigured combo")
 
 	intentClassifier = func(body []byte, vocabulary []string) ([]byte, error) {
 		return nil, errors.New("classifier unavailable")
 	}
-	got, label, changed = h.applyIntentRouting(context.Background(), "c", members)
+	got, label, changed = h.applyIntentRouting(context.Background(), "c", members, nil)
 	wantUntouched(t, got, label, changed, "a failing classifier")
 
 	intentClassifier = func(body []byte, vocabulary []string) ([]byte, error) {
 		return []byte("warp-speed"), nil
 	}
-	got, label, changed = h.applyIntentRouting(context.Background(), "c", members)
+	got, label, changed = h.applyIntentRouting(context.Background(), "c", members, nil)
 	wantUntouched(t, got, label, changed, "an invented word")
 }

@@ -153,7 +153,7 @@ func intentVocabulary(raw string) []string {
 // A combo with no classifier configured, a classifier that fails, and a label no
 // member serves all return the members unchanged — the turn is routed exactly as
 // it is today.
-func (h *ChatHandler) applyIntentRouting(ctx context.Context, comboName string, members []string) ([]string, string, bool) {
+func (h *ChatHandler) applyIntentRouting(ctx context.Context, comboName string, members []string, body []byte) ([]string, string, bool) {
 	if h == nil || h.Repo == nil || comboName == "" || len(members) <= 1 {
 		return members, "", false
 	}
@@ -166,7 +166,14 @@ func (h *ChatHandler) applyIntentRouting(ctx context.Context, comboName string, 
 	if model == "" || len(vocabulary) == 0 || len(labelsByMember) == 0 {
 		return members, "", false
 	}
-	reply, err := intentClassifier(nil, vocabulary)
+	// The turn the classifier reads is this request's own messages plus the
+	// vocabulary it must answer from, so it classifies what is being asked rather
+	// than a description of it.
+	turn, err := intentBodyForClassifier(body, vocabulary)
+	if err != nil {
+		return members, "", false
+	}
+	reply, err := intentClassifier(turn, vocabulary)
 	if err != nil {
 		return members, "", false
 	}
