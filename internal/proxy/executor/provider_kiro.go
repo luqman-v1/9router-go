@@ -125,6 +125,22 @@ func writeKiroCreateResponse(w http.ResponseWriter, req *Request, resp *http.Res
 	return jsonResponse(req.Ctx, w, stream, req.TranslateResp, req.ResponseBuf)
 }
 
+// kiroRequestModel is the model the request asked for: ModelName when the
+// caller set it, otherwise the body's `model` field (the live chat path leaves
+// ModelName empty).
+func kiroRequestModel(req *Request) string {
+	if req.ModelName != "" {
+		return req.ModelName
+	}
+	var oreq struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(req.Body, &oreq); err == nil {
+		return oreq.Model
+	}
+	return ""
+}
+
 // kiroUpstreamBody translates an OpenAI chat body into the Kiro envelope,
 // passing through bodies that already use conversationState.
 func kiroUpstreamBody(req *Request) ([]byte, error) {
@@ -137,15 +153,7 @@ func kiroUpstreamBody(req *Request) ([]byte, error) {
 		return req.Body, nil
 	}
 
-	model := req.ModelName
-	if model == "" {
-		var oreq struct {
-			Model string `json:"model"`
-		}
-		if err := json.Unmarshal(req.Body, &oreq); err == nil {
-			model = oreq.Model
-		}
-	}
+	model := kiroRequestModel(req)
 	// Drop the provider prefix the client sent (kr/claude-sonnet-4.5).
 	if _, after, ok := strings.Cut(model, "/"); ok {
 		model = after

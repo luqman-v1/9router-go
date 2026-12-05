@@ -1,5 +1,251 @@
 # Changelog
 
+## [v1.9.18-exp.10] - 2026-12-04
+
+### Features
+
+- **The Models page is a two-pane layout: a publisher rail beside the models of the publisher you opened** (dashboard): the page used to stack one open group per provider, so its height grew with the catalogue — an install with eight connections rendered 91 model rows and a canvas 3 103 px tall on a 836 px viewport (measured in Chromium against the real gateway). The rail scrolls on its own, the canvas stays at viewport height, and the models of one publisher are the only thing on screen. Measured after: the canvas overflow is 0 px and the DOM holds 476 nodes instead of 730, with 23 rows mounted instead of 91.
+- **Each model row now carries what an operator picks a model by** — the context window, and icons for image input, reasoning and free tier. The capabilities come from the existing `GET /api/models/caps` endpoint, fetched once per publisher when the publisher is opened and cached for the session; no new backend endpoint and no request per model.
+- **The model list is paged at 30 rows** (the same rule the "Import from /models" preview already uses), so a publisher with 72 models does not draw 72 rows.
+- **The publisher rail carries the counts** — how many models a publisher publishes, how many are switched off, and whether its connection is live — so the operator knows what a publisher holds before opening it. A search dims the publishers that hold no match instead of removing them, and clearing the search brings the whole catalogue back to full weight.
+- **The bulk-hide confirmation is the dashboard's own modal** rather than the browser's native `confirm()`, and the search field takes `/` from anywhere on the page.
+
+### Verification
+
+- `web/e2e/modelsVisibility.test.ts` drives the real gateway binary in Chromium (AGENTS.md §6.H). The five cases fail on the base commit and pass with the change: the toggle contract (`/v1/models` stops publishing a hidden model and restores it after a reload), the publisher-header and toolbar bulk actions, the canvas no longer overflowing, the search narrowing the pane while the rail keeps every publisher visible, and a publisher with no model saying so rather than showing another publisher's rows.
+- `bun test src scripts` (1 175 cases) and `go test ./web/...` are green; `make vet-svelte` reports 0 unresolved identifiers against the pinned baseline.
+- Bundle: 1 744.25 kB raw / 451.28 kB gzip, against 1 735.68 kB / 448.96 kB on the base — +8.6 kB raw for the three new components. No new runtime dependency.
+- No backend, API or schema change; the page writes the same `disabledModels` rows it wrote before.
+
+### Changed
+
+- Split `internal/handlers/dashboard/validate.go` into same-package files by probe family: shared probe infrastructure and helpers, the custom-node connection probe, provider dispatch with the generic/anthropic/nous probes, the per-provider API probes, the web-cookie probes (grok-web, perplexity-web), and the Qoder probe. No behavior, endpoint, or message change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/dashboard/settings.go` into same-package files by responsibility: settings CRUD and validation, the proxy probe endpoint, database export/import, and the import/export conversion helpers. The moved database calls now use `ExecContext` so a cancelled import stops at the statement it is on. No behavior, endpoint, or payload-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Performance
+
+- **The per-request fallback recorder allocates its attempt slice on first use, not up front** (Closes #1851): `NewFallbackAttemptRecorder` built a ten-capacity `[]FallbackAttempt` on every request, and most requests never fall back, so the slice was allocated, never touched, and dropped — 1056 bytes and two allocations per request, 3MB of the request path in the rig (1.9%). Measured with the recorder escaping the way the real path's context store makes it escape: **1056 B/op + 2 allocs + 482ns → 32 B/op + 1 alloc + 32ns** (−97% bytes, −50% allocations, −93% time).
+- Safe because two details already held, both verified rather than assumed: `Snapshot` returns nil for an empty recorder, so a nil slice and an empty slice were already the same answer to every caller; and both call sites guard on `len(attempts) > 0` before writing into the row, whose field is `attempts,omitempty` on an `any`. A request with no attempts writes the identical row it wrote before — no `attempts` member at all.
+- `TestRecorderAllocatesItsSliceOnFirstRecord` pins both halves: an untouched recorder snapshots nil, and a 12-attempt recorder still snapshots exactly the ten-attempt bound with the first attempt's `StatusCode` intact, so the bound and the content are unchanged.
+- Both benchmarks are in-tree (`BenchmarkRecorderNoFallback` uses an escaping sink, because without it the compiler stack-allocates the recorder and the win would look like nothing).
+- `go test ./internal/handlers/chat/` green in full (197s), covering the fallback, combo, fusion and failure-path suites that build and read these recorders. No wire, schema or row-shape change.
+
+### Changed
+
+- Expanded the Gemini `finishReason` mapping in `geminiFinishToOpenAI` so the buffered (`TranslateGeminiResponseToOpenAI`) and streaming (`TranslateGeminiChunkToOpenAI`) paths map `LANGUAGE`, `SPII`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, and `IMAGE_RECITATION` to `"content_filter"`, and `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`, `MISSING_THOUGHT_SIGNATURE`, `MALFORMED_RESPONSE`, `NO_IMAGE`, and `IMAGE_OTHER` to `"stop"`. `CONTINUATION` handling and routing are unchanged. The original mapping is decolua parity; these extra reasons are a secondary extension ported from `maximhq/bifrost@31c359d59527b2ea6ab20a32972251ba2ef482db` (`geminiFinishReasonToBifrost`), not decolua upstream parity.
+
+### Bugfixes
+
+- **The daily usage memo is pinned to the repository that seated it** (Closes #1836): #1810's memo was keyed on the date alone, so a process holding two databases inherited the first one's totals for that day. Every integration test opens a fresh SQLite file while the previous test's memo is still seated, which is why `TestUsageStatsAggregatesCompletedRequests` reported `totalRequests = 4, want 2` on untouched main. `dailyUsageMemoRepo` is compared on the hit path and seated by every read, every write and cleared by `dropDailyUsageMemo`.
+- How the cause was proven, in order: a commit from before the campaign (`cd09a0c`) passes the three tests in CI's order; current main fails; forcing the memo's TTL to 0 on current main makes them pass; and removing the pointer check again makes the new regression test fail with `requests=1, want 0 (its own database is empty)`.
+- Production is unchanged — one repository per process keeps the whole memo win. A second repository (a test's fresh file, a tenant swap, a reopen after a restore) now reads its own row.
+- `TestDailyUsageMemoIsScopedToOneRepository` pins the regression: two repositories, the same day, and the second must see zero from its own empty database while the first still answers from its memo.
+- No schema, API or wire change; the hit path gains one pointer comparison. `go test ./internal/handlers/chat/` and the full integration package are green.
+
+### Performance
+
+- **The request-detail payload reaches SQLite without being copied into a string** (Closes #1831): `logUsage` converted the marshaled row with `string(reqData)`, a pure copy of the whole row on every logged request. `UsageBundleWrite.DetailData` is now `[]byte` and the caller hands the buffer over untouched.
+- **The evidence, stated honestly:** the line-level profile shows the copy at 4.51MB of the request path (2.8%) on the rig, but the rig's end-to-end spread is ±20MB — larger than the signal — so **no rig delta is claimed**. The deterministic proof is `BenchmarkDetailPayloadStringCopy`: the copy costs **3,072 B/op + 1 alloc + 1.2µs at the rig's ~3KB row, and 20,480 B/op + 1 alloc + 6.6µs at production's ~20KB row**, against 0 B/op + 0 allocs + 2ns for passing the bytes. At 1000 req/s with 20KB rows that is 20MB/s of pure copying and 1000 allocations/s removed.
+- **The trap this had to survive, pinned by test:** a `[]byte` bound directly to a TEXT column lands as `typeof(data)='blob'` and stops comparing equal to a string — every `WHERE data = ?` filter the dashboard runs returns 0 rows, silently, while Go still reads the row back correctly. The statement therefore binds `CAST(? AS TEXT)`, and `TestWriteUsageBundleStoresTextNotBlob` asserts all three things a future edit could break: the storage type is `text`, the row matches a string comparison, and the stored bytes are identical to what was marshaled. Both variants were probed against the production driver before the change was written.
+- The three existing bundle tests (both rows land, the no-detail path, rollback on failure) pass unchanged; `go test ./internal/db/` green (22s) and `internal/handlers/chat/` green (194s), which includes the end-to-end suites that read a stored detail row back.
+- No schema, API or wire change, and the stored bytes are identical. The one thing to watch: the `[]byte` must never be mutated after the caller hands it over — it comes from `json.Marshal` or `redactStoredDetailBytes`, and `logUsage` does not touch it again, which the comment at the field states.
+- **The trap this had to survive, pinned by test:** a `[]byte` bound directly to a TEXT column lands as `typeof(data)='blob'` and stops comparing equal to a string — every `WHERE data = ?` filter the dashboard runs returns 0 rows, silently, while Go still reads the row back correctly. The statement therefore binds `CAST(? AS TEXT)`, and `TestWriteUsageBundleStoresTextNotBlob` asserts all three things a future edit could break: the storage type is `text`, the row matches a string comparison, and the stored bytes are identical to what was marshaled. Both variants were probed against the production driver before the change was written.
+- The three existing bundle tests (both rows land, the no-detail path, rollback on failure) pass unchanged; `go test ./internal/db/` green (22s) and `internal/handlers/chat/` green (194s), which includes the end-to-end suites that read a stored detail row back.
+- No schema, API or wire change, and the stored bytes are identical. The one thing to watch: the `[]byte` must never be mutated after the caller hands it over — it comes from `json.Marshal` or `redactStoredDetailBytes`, and `logUsage` does not touch it again, which the comment at the field states.
+
+### Fixed
+
+- Return explicit errors when the AutoClaw `/agent-refresh` fallback repeats code `400002` or returns a non-2xx HTTP status (`OAuthRefreshError`).
+
+### Fixed
+
+- Extract and rewrite text inside object-shaped Anthropic `content_block_delta` events (`text`, `thinking`, `partial_json`) in the outbound guardrail SSE scanner.
+
+### Fixed
+
+- Require a trustworthy origin in `HandleSAMLACS` and fail closed when SAML `Conditions` timestamps are malformed or `NotOnOrAfter` is omitted (stricter than optional SAML Core `NotOnOrAfter`, so IdPs omitting it are rejected).
+
+### Fixed
+
+- Preserve newly rotated nested `providerSpecificData` secrets instead of overwriting them with old sealed values, and seal Windsurf `firebaseIdToken` in the vault.
+
+### Changed
+
+- Split `internal/handlers/dashboard/connections.go` into same-package files by responsibility: list endpoints and usage-eligibility helpers, connection payload masking/sanitisation, create/update, reorder/export/delete, and the connection models listing. No behavior, endpoint, or payload-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/dashboard/usage_providers.go` into same-package files by provider: shared types and HTTP/quota helpers, zed, deepseek/deeprelay/synthetic, groq and commandcode, ollama, qoder and codebuddy, kiro, grokcli, and antigravity. No behavior, provider routing, or response-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/chat/fallback.go` into same-package files by responsibility: account fallback orchestration, upstream error and refusal classification, the forward path, forward-path body/protocol detection, token-saver context helpers, and retry/reset hint parsing. No behavior or contract change; all chat tests are unchanged.
+
+Refs #1516
+
+## [v1.9.18-exp.9] - 2026-12-04
+
+### refactor(providers): split the error rules into generic and provider-scoped tables
+
+The classification table was one flat list where a rule carrying a `Provider:`
+field was matched by the same loop as every generic rule. Nothing stopped a
+vendor's own code from being added as a generic rule, and a generic rule is
+checked before the generic ones below it — so one vendor's code decided the
+verdict for every provider.
+
+What that looked like in production: free-pi's hourly-cap wording
+(`rate_limit_exceeded`, added for #1049) matched Kiro's CreateResponse 429
+first and froze every provider at a flat 5s cooldown with no growing backoff.
+CodeBuddy's numeric codes (`11158`, `14018`, `11140`, #856) parked any
+provider's account for two minutes or half an hour when a body quoted them.
+
+- `ErrorRule` no longer has a `Provider` field, so a provider-scoped rule has
+  nowhere to live in the generic table.
+- `ProviderErrorRules` holds the per-provider verdicts and is consulted before
+  `ErrorRules`. CodeBuddy's codes are read on both CodeBuddy lanes (they share
+  one executor); free-pi's hourly and daily codes on free-pi.
+- `insufficient_quota` and `billing_error` stay generic: they are the shared
+  credit vocabulary of the openai/azure/new-api families as well as free-pi's
+  daily cap, and scoping them would leave every other provider's spent balance
+  on the 30s transient default.
+- The eight duplicated CodeBuddy blocks (the same eight rules listed twice in
+  one table, where the second copy could never match) are gone.
+
+Verified: `go test ./internal/...` green, `go vet ./internal/providers` clean.
+The new `TestErrorRulesKeepVendorCodesOutOfTheGenericTable` fails on the base
+tree (four vendor codes in the generic table) and passes with the split;
+`TestClassifyError_CodebuddyCodesStayOffOtherProviders` pins that the same
+bodies no longer decide anything for an unrelated provider.
+
+### fix(executor): report Kiro's real context fill instead of a body-size guess
+**Kiro usage carried an input figure the gateway invented.**
+Kiro's EventStream sends no token counts and no cache figures. Two events the
+executor dropped are the only real signals it offers: `contextUsageEvent`
+(the share of the model's context window the turn filled) and `meteringEvent`
+(the cost in credits). Without them the usage row fell back to
+`len(requestBody)/4`, which reported a 362k-token turn as 577k — about 60%
+high — and left the dashboard's context meter meaningless for this provider.
+
+`handleKiroStream` now reads both. PromptTokens comes from
+`contextUsagePercentage` × the model's catalog context window; completion
+stays the response-text estimate. Credits reach the log only: the usage
+tables have no column for them.
+
+`kiroRequestModel` reads the model from the request body when `ModelName` is
+empty, which is how the live chat path calls the executor — without it the
+catalog lookup ran with an empty model and the context window came back as 0,
+leaving every Kiro turn at `input_tokens=0`.
+
+Verified: `TestHandleKiroStream_ContextUsageBecomesPromptTokens` pins the
+25%-of-window case against the real catalog entry;
+`go test ./internal/proxy/executor/ -count=1` green.
+
+### fix(tunnel): a dropped dashboard request cancelled a tunnel start
+**Start reported 500 while the tunnel was still coming up.**
+`tunnel.Enable` spawns cloudflared and then waits out two budgets — 90s for the
+quick-tunnel URL, 60s for the health probe — and it ran on `r.Context()`. A
+browser that stopped waiting cancelled the enable mid-flight, leaving a live
+connector behind:
+
+```
+ERR tunnel health check failed ... error=tunnel.WaitForHealth: context canceled
+ERR request POST /api/tunnel/enable status=500 duration=47.43s
+```
+
+A second click inside that window hit the `spawnInProgress` guard and came back
+as a 500, `a tunnel start is already in progress` — indistinguishable from a
+crash in the dashboard — and repeated clicks earned Cloudflare's
+`429 Tunnelstore request failed` when each spawned its own connector.
+
+Enable now runs on a context detached from the request, so only
+`/api/tunnel/disable` cancels a start. The in-flight rejection is a sentinel
+answered as 409 with a retry hint. The status endpoint reports `reconnecting`,
+and the dashboard disables Start/Restart while a start is running — the two
+menu entries (Restart, Enable) had no `disabled` guard at all — and shows
+"Tunnel start in progress..." instead of an error toast. A tunnel whose health
+wait failed is killed rather than abandoned.
+
+Verified: `go test ./internal/tunnel/ ./internal/handlers/dashboard/ -count=1`
+green, `go vet` clean, svelte-check 0 errors.
+
+### fix(kiro): restore upstream 429 backoff and honour Kiro's stated wait
+
+Kiro 429s were answered with a flat 5s cooldown that never advanced, so the
+same throttled account was re-dialled for the rest of the window and the client
+saw no `Retry-After`. Two upstream-parity gaps caused it; both are fixed here.
+
+- **Scope free-pi's hourly rule.** `internal/providers/errorclassify.go` had an
+  unscoped `rate_limit_exceeded` text rule written for free-pi's hourly cap.
+  Upstream `decolua/9router` (`open-sse/config/errorConfig.js`) has no such
+  rule, so every provider that carries this code — Kiro's CreateResponse 429
+  included — fell into a 5s lock with no growing backoff. The rule is now
+  `{Provider: "free-pi", ...}`; every other provider keeps the generic
+  `too many requests` exponential backoff (2s → 4s → … → 5m).
+- **Honour Kiro's own wait carrier.** Kiro's IDE reads
+  `x-amzn-kiro-ratelimit-retry-after` and the body's `retryAfterMilliseconds`;
+  kiro-cli's AWS SDK reads `x-amz-retry-after`. All are milliseconds, which
+  RFC 9110's seconds parser would read 1000× too large. Those carriers now
+  feed `retryAfterWait`, the account cooldown and the combo pass wait, and are
+  published to the client as a whole-second `Retry-After` on both `/v1/chat/completions`
+  and `/v1/messages`. A standard upstream `Retry-After` still wins verbatim.
+  Wire shape sourced from `magpie-community/plugins` `packages/kiro` (`saidWait`,
+  community reference for Kiro; upstream decolua has no equivalent).
+- **Host rotation on 429 was already correct.** `ForwardKiro` advances to the
+  next Amazon surface on any non-200 (including 429) before returning, matching
+  upstream `base.shouldRetry`. Added `TestForwardKiro_RotatesOn429BeforeReturning`
+  to pin that contract; no production change was needed.
+
+Verified: `go test ./internal/providers/ ./internal/handlers/chat/ ./internal/proxy/`
+and `go vet ./internal/providers/ ./internal/handlers/chat/ ./internal/proxy/`.
+The scoping test fails on the base tree (kiro 429 returns 5s, level 0) and
+passes with the fix (2s growing, level 1+). The carrier test pins the 12.5s
+header as a 13s cooldown and client `Retry-After`.
+
+### Performance
+
+- **The tool-call-id repair decodes three fields to decide whether a repair is needed, instead of decoding and re-encoding the whole body** (Closes #1828): `repairToolCallIDsInJSON` unmarshaled the request into a `map[string]any`, walked it and re-marshaled it on every request — 15,649 B and 259 allocations for a twelve-turn request whose tool calls all carry their ids, to answer one yes/no question. The caller re-parses and re-serializes the body anyway (`chat.go:354` marshals `upstreamBody`), so the byte order this function emits never reached the wire, only the values did.
+- Measured, same fixture either way: **15,649 B/op + 259 allocs → 2,041 B/op + 18 allocs** for a clean body (−87% bytes, −93% allocations, −73% time), and **17,700 B/op + 276 allocs** for a body that actually needs the repair (+30% over the old path, because the gate's typed decode is then spent work). Both numbers are in the PR body and in the three in-tree benchmarks; the second one is not hidden.
+- `toolCallIDsNeedRepair` decodes only `messages[].role`, `messages[].tool_calls[].id` and `messages[].tool_call_id`, and a clean body now passes through as the client's original bytes rather than a re-serialization with sorted keys — downstream re-parses and re-marshals it anyway, so the wire bytes are unchanged.
+- Two invariants pinned by test: a parse failure **falls through** to the existing path rather than answering "no" (a body the typed decode cannot read is one the map walk might still repair), and the detector is exactly "the map walk would change something" — seven shapes in `TestToolCallIDsNeedRepairAnswersBothWays`, including the five that must answer "no", because a "no" that skips a real repair is the failure that matters.
+- `TestRepairToolCallIDsInJSONMatchesTheOldWay` runs both implementations over ten bodies (clean, empty assistant id, missing tool_call_id, wrong-typed `messages`, `not json`, mixed broken-and-valid) and compares the results semantically, plus a byte-identical pass-through test and a control that a broken body still gets the map walk's exact id (`call_0_0`).
+- `go test ./internal/handlers/chat/` green (173s) and a focused `-race` run over the repair paths green; `go vet` and `gofmt -s` clean.
+
+### Fixed
+
+- Add `/api/oauth/commandcode/auto-import` to `IsAlwaysProtectedPath` and reject expired API keys in `RequireDashboardAuth`.
+
+### Fixed
+
+- Fall back to probing `tunnelUrl` directly when quick-tunnel worker registration fails and route tunnel health/register HTTP clients through public DNS fallback (closes #1795).
+
+### Performance
+
+- **The connection selector decodes the selected connection's blob once per blob, not once per request** (Closes #1817): `getBestConnectionWithContext` ran `json.Unmarshal` of the connection's `data` on every request — 3.5MB of the request path with one connection, and it scales with the pool the selector walks. `internal/db/accounts_oauth_lock.go` already memoizes this blob for the selector's field readers (#1805); this is the second reader of the same bytes. With the memo the rig shows `getBestConnectionWithContext` at 18MB cum (from 23MB) and the profile total at 156.20MB (from 160.41MB).
+- A hit hands back a COPY of the cached struct, which is the load-bearing detail: the resolver hydrates `AuthType`/`ProxyPoolID`/`BaseURL` and the proxy-pool walk writes `ResolvedProxyURL`/`ProxyPoolID` per request, so returning the cached struct itself would leak one request's hydration into the next. `TestParseConnectionDataHandsBackACopy` hydrates a returned copy and asserts the memo is untouched.
+- The nested maps stay shared and read-only (`ProviderSpecificData` — the `baseUrl` and `proxyPoolId` reads), documented at the memo and pinned by the copy test, the same contract #1805 documented for `parseConnData`.
+- Keyed on content, so a row rewrite re-parses on the next request: `TestParseConnectionDataIsKeyedOnContent`. Bounded at 512 entries with a wholesale drop when full, since a dropped entry costs exactly the unmarshal the uncached path paid every time.
+- Failure shape preserved: a malformed blob still returns false and the caller still fails with `failed to parse connection data: …`.
+- RED proof on base: `TestParseConnectionDataDecodesTheBlobOnce` fails there (8 allocations per call against a repeated blob), passes here at ≤2. `go test ./internal/handlers/chat/` green in full, including the connection-resolution, fallback, multimodal and proxy-pool suites.
+
+### Performance
+
+- **A request's usage rows land in one transaction instead of two auto-committed statements** (Closes #1815): `usageHistory` and `requestDetails` were each their own `r.db.Exec`, so every logged request paid two prepare-sets, two commits and two pooled round-trips. `db.UsageBundleWrite` + `Repo.WriteUsageBundle` bundle them via `BeginTx`, the way `provider_quota.go` and `apikeys_import.go` already write multi-row changes. Measured in the rig (1500 streamed requests, paired runs): `database/sql.queryDC` 21MB → 15MB (−28% on that path), RPS 962.5 → 983.1, RSS 79.1 → 76.8MB; the rig's ±10% spread is why the allocation drop and the tests carry the claim, not the RPS number.
+- The daily aggregate and the compression-analytics row stay their own jobs: the aggregate is a read-modify-write under `dailyUsageMu` and its memo, and the analytics row is conditional and carries pricing normalization that should not be duplicated into a bundle.
+- Two traps pinned by tests: the bundle must be a pointer, because the async writer runs a job inline when `usageSynchronous` is set (tests, and the deploy-time switch) and the detail fields are set after the enqueue site — capturing by value dropped every request-detail row, caught by the e2e tests; and the enqueue must come after the bundle is complete, with the reason in a comment.
+- `TestWriteUsageBundleLandsBothRowsTogether` (both rows, plus the `clientKey` column resolving the way the old variadic argument did), `TestWriteUsageBundleWithoutADetailWritesOnlyHistory` (the logs-off path), and `TestWriteUsageBundleRollsBackOnFailure` (a failed detail insert leaves no history row — the view-swap trick forces a real failure).
+- Behaviour change, stated in the PR body: the history and detail rows are now atomic. A failed detail insert no longer leaves the history row behind. The per-statement error strings are preserved verbatim because operators' greps match on them.
+
 ## [v1.9.18-exp.8] - 2026-12-04
 
 ### Performance
