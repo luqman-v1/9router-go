@@ -211,7 +211,19 @@ func ResolveForRequest(ctx context.Context, store PolicyStore, t Target) (*Engin
 	return engine, err
 }
 
+// ErrNoPolicyStore is returned when a caller asks for a policy with no store to
+// read one from. It is an error rather than a panic so a missing dependency fails
+// a request instead of taking the gateway down.
+var ErrNoPolicyStore = errors.New("no guardrail policy store is configured")
+
 func resolve(store PolicyStore, t Target) (*Engine, error) {
+	// A nil store has no policies, so there is nothing to resolve. Returning the
+	// error rather than dereferencing the store keeps a caller that has not
+	// wired a store — a test, or a build with the feature off — from taking the
+	// whole gateway down over a missing dependency.
+	if store == nil {
+		return nil, ErrNoPolicyStore
+	}
 	chain := scopeChain(t)
 
 	// One statement for the whole chain when the store can answer that shape.
