@@ -2,9 +2,11 @@ package executor
 
 import (
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/oauth"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -436,6 +438,61 @@ func TestAutoclawExecutorStreamFlushesBeforeUpstreamCloses(t *testing.T) {
 	}
 	if firstByte >= holdOpen/2 {
 		t.Errorf("first frame took %v while the upstream held the stream open %v: the relay buffered the whole stream", firstByte, holdOpen)
+	}
+}
+
+func TestAutoclawExecutorNonStreamStalledUpstreamDoesNotHang(t *testing.T) {
+	oauth.ResetRefreshCache()
+
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/userapi/v1/refresh" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"access_token":"at-2","refresh_token":"rt-2"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"index":0,"delta":{"content":"first"}}]}` + "\n\n"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		// Headers and one chunk already on the wire, then silence: exactly the
+		// large-prompt prefill gap that made a non-stream request block until
+		// the client gave up.
+		<-release
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	oldBase := autoclawExecutorBaseURL
+	autoclawExecutorBaseURL = upstream.URL
+	defer func() { autoclawExecutorBaseURL = oldBase }()
+
+	oldRefreshBase := oauth.SetAutoclawBaseURLForTest(upstream.URL)
+	defer func() { oauth.SetAutoclawBaseURLForTest(oldRefreshBase) }()
+
+	req := &Request{
+		Ctx:       t.Context(),
+		Client:    http.DefaultClient,
+		Provider:  "autoclaw",
+		APIKey:    autoclawTestCredential(),
+		Body:      []byte(`{"model":"zai_glm-5.3-flash","stream":false}`),
+		IsStream:  false,
+		ModelName: "zai_glm-5.3-flash",
+		Config:    &providers.ProviderConfig{StallTimeoutMs: 150},
+	}
+
+	start := time.Now()
+	err := ForwardAutoclaw(httptest.NewRecorder(), req)
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, proxy.ErrStreamStall) {
+		t.Fatalf("ForwardAutoclaw error = %v, want a stream stall", err)
+	}
+	// The stall budget is 150ms; anything near the old unbounded wait means the
+	// watchdog did not install on the non-stream read.
+	if elapsed > 2*time.Second {
+		t.Errorf("stalled non-stream read took %v, want it bounded by the 150ms stall timeout", elapsed)
 	}
 }
 

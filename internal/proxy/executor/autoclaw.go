@@ -166,8 +166,14 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		// every other OpenAI-lane executor uses, so a bare [DONE] or an
 		// in-band provider error is repaired the house way.
 		flusher := proxy.WriteSSEHeaders(w)
+		// An upstream that sends headers and then goes silent must not hold
+		// the client open forever. The same idle watchdog every other
+		// streaming lane installs turns the silence into a readable stream
+		// error, which (unlike a bare hang) also lets the turn be logged.
+		stream := proxy.NewStallReaderWithContext(req.Ctx, resp.Body,
+			req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "autoclaw")
 		var streamUsage *translator.OpenAIUsage
-		return proxy.SSECopy(w, resp.Body, flusher, func(chunk []byte) {
+		return proxy.SSECopy(w, stream, flusher, func(chunk []byte) {
 			markTTFT(req, req.StartTime)
 			if req.Ctx != nil {
 				streamUsage = captureUsageFromSSEChunk(req.Ctx, streamUsage, chunk)
@@ -175,7 +181,7 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		})
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+	raw, err := io.ReadAll(io.LimitReader(autoclawBodyReader(req, resp.Body), constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return fmt.Errorf("autoclaw: read non-stream response: %w", err)
 	}
@@ -196,6 +202,21 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 	w.WriteHeader(resp.StatusCode)
 	_, writeErr := w.Write(raw)
 	return writeErr
+}
+
+// autoclawBodyReader bounds the non-stream response read. AutoClaw always
+// streams upstream and the gateway folds that SSE into one JSON body, so the
+// upstream can send 200 headers and then go silent while it prefills a large
+// prompt. Without a watchdog io.ReadAll blocks until the client gives up,
+// unlike the streaming lane, which installs one. The idle budget is the same
+// provider/config stall timeout the streaming lane uses.
+func autoclawBodyReader(req *Request, body io.Reader) io.Reader {
+	rc, ok := body.(io.ReadCloser)
+	if !ok {
+		return body
+	}
+	timeout := req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout())
+	return proxy.NewStallReaderWithContext(req.Ctx, rc, timeout, "autoclaw-nonstream")
 }
 
 // autoclawRequestedModel resolves the model id this turn is addressed to.
