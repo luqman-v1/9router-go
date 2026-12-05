@@ -172,6 +172,12 @@ var patternCapabilities = []patternCapability{
 	// line 178 already declares it false and that predates #4656. Upstream
 	// considers that entry probably wrong — z.ai's docs suggest 5.2 can
 	// disable thinking — but left it out of scope; don't "fix" it here.
+	// glm-5.4 follows the same rules as 5.3 — docs.z.ai/guides/llm/glm-5.4 says
+	// "Text parameters are consistent with GLM-5.3" (1M context, 128K output),
+	// and the thinking-mode docs list 5.4 with 5.3 as forced thinking that
+	// cannot be disabled. Without this row it fell through to `*glm-5*`: a 200k
+	// window with ThinkingCanDisable true. Upstream decolua/9router 25ec5b68.
+	{pattern: "*glm-5.4*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000}},
 	{pattern: "*glm-5.3*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000}},
 	{pattern: "*glm-5.2*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 128000}},
 	{pattern: "*glm-5*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ContextWindow: 200000, MaxOutput: 128000}},

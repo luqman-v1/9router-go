@@ -146,14 +146,35 @@ func decryptZedToken(encrypted, verifier string) (string, error) {
 		oaepErr = err
 	}
 	if plain, err := rsa.DecryptPKCS1v15(rand.Reader, priv, cipher); err == nil {
-		// PKCS#1 v1.5 unpadding is not integrity-checked: replacement chars
-		// prove garbage output — fail loudly instead of storing it.
-		if strings.ContainsRune(string(plain), '�') {
+		// PKCS#1 v1.5 unpadding is not integrity-checked: with the wrong key
+		// OpenSSL's implicit rejection returns random bytes instead of
+		// throwing. Those are sometimes empty or a few valid UTF-8 characters
+		// (~1% of attempts), so also require something shaped like a token:
+		// printable ASCII, 16+ characters. Mirrors upstream decolua/9router
+		// 25e67940.
+		if !plausibleZedToken(string(plain)) {
 			return "", fmt.Errorf("failed to decrypt Zed access token: %v", oaepErr)
 		}
 		return string(plain), nil
 	}
 	return "", fmt.Errorf("failed to decrypt Zed access token: %v", oaepErr)
+}
+
+// plausibleZedToken reports whether decrypted bytes look like a real Zed access
+// token rather than the random output a failed PKCS#1 v1.5 unpad can return.
+// Upstream's guard is /^[\x20-\x7e\r\n\t]{16,}$/ (decolua/9router 25e67940).
+func plausibleZedToken(s string) bool {
+	if len(s) < 16 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 0x20 && c <= 0x7e) || c == '\r' || c == '\n' || c == '\t' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // HandleZedExchange decrypts the callback token and stores the connection.
