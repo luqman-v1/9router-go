@@ -61,6 +61,22 @@ func resolveKeepAliveTimeout() time.Duration {
 	return defaultKeepAliveTimeout
 }
 
+// DefaultResponseHeaderTimeout is how long the chat transport waits for an
+// upstream's response headers. A large prompt can spend minutes in prefill
+// before the upstream sends the first byte, so this is a bound against a dead
+// connection, not a generation budget. Overridable with
+// FETCH_CONNECT_TIMEOUT_MS (upstream parity); see resolveResponseHeaderTimeout.
+const DefaultResponseHeaderTimeout = 2 * time.Minute
+
+// ResponseHeaderTimeoutEnv names the operator override for
+// DefaultResponseHeaderTimeout, in milliseconds. Upstream decolua/9router reads
+// the same variable for its fetch connect timeout.
+const ResponseHeaderTimeoutEnv = "FETCH_CONNECT_TIMEOUT_MS"
+
+// maxResponseHeaderTimeout keeps a typo from turning the dead-connection guard
+// into an effectively unbounded wait.
+const maxResponseHeaderTimeout = 30 * time.Minute
+
 // DefaultHTTPTransportConfig defines the high-throughput production defaults for
 // upstream LLM reverse-proxy connections.
 var DefaultHTTPTransportConfig = HTTPTransportConfig{
@@ -69,9 +85,29 @@ var DefaultHTTPTransportConfig = HTTPTransportConfig{
 	IdleConnTimeout:       resolveKeepAliveTimeout(),
 	TLSHandshakeTimeout:   10 * time.Second,
 	ExpectContinueTimeout: 1 * time.Second,
-	ResponseHeaderTimeout: 2 * time.Minute,
+	ResponseHeaderTimeout: DefaultResponseHeaderTimeout,
 	HTTP2PingIdleTimeout:  resolveHTTP2PingIdleTimeout(),
 	HTTP2PingTimeout:      resolveHTTP2PingTimeout(),
+}
+
+// resolveResponseHeaderTimeout reads FETCH_CONNECT_TIMEOUT_MS (milliseconds)
+// and returns (value, true) when it holds a positive whole number. An unset,
+// empty, non-numeric or non-positive value means "use the config field", and a
+// value above the ceiling is clamped rather than honoured.
+func resolveResponseHeaderTimeout() (time.Duration, bool) {
+	raw := os.Getenv(ResponseHeaderTimeoutEnv)
+	if raw == "" {
+		return 0, false
+	}
+	ms, err := strconv.Atoi(raw)
+	if err != nil || ms <= 0 {
+		return 0, false
+	}
+	d := time.Duration(ms) * time.Millisecond
+	if d > maxResponseHeaderTimeout {
+		return maxResponseHeaderTimeout, true
+	}
+	return d, true
 }
 
 // defaultHTTP2PingTimeout is how long a PING probe waits for an
@@ -139,5 +175,14 @@ func (c HTTPTransportConfig) NewTransport() *http.Transport {
 		Proxy: nil,
 	}
 	c.Configure(t)
+	// Resolve the operator override here, at construction time, rather than in
+	// the package var: .env is synced into the process environment by main()
+	// after package init, so an init-time read would miss it. Only the default
+	// is overridden; an explicit per-call ResponseHeaderTimeout still wins.
+	if c.ResponseHeaderTimeout == DefaultResponseHeaderTimeout {
+		if timeout, ok := resolveResponseHeaderTimeout(); ok {
+			t.ResponseHeaderTimeout = timeout
+		}
+	}
 	return t
 }
