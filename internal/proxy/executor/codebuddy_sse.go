@@ -1,0 +1,173 @@
+package executor
+
+import (
+	json "encoding/json/v2"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// sseToOpenAIJSON re-aggregates OpenAI chat-completions SSE chunks into a
+// single chat.completion JSON object. Returns (nil, false) when raw is not
+// SSE-shaped (e.g. an upstream error JSON that should pass through).
+func sseToOpenAIJSON(raw []byte) ([]byte, bool) {
+	var chunks []map[string]any
+	var streamErr map[string]any
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(trimmed[5:])
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var chunk map[string]any
+		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+			continue
+		}
+		if e, ok := chunk["error"]; ok {
+			streamErr, _ = e.(map[string]any)
+			continue
+		}
+		chunks = append(chunks, chunk)
+	}
+	if streamErr != nil {
+		b, _ := json.Marshal(map[string]any{"error": streamErr})
+		return b, true
+	}
+	if len(chunks) == 0 {
+		return nil, false
+	}
+
+	var contentParts, reasoningParts []string
+	toolCallIdx := map[int]map[string]any{}
+	var toolCalls []map[string]any
+	finishReason := "stop"
+	var usage any
+	var first map[string]any
+
+	for _, chunk := range chunks {
+		if first == nil {
+			first = chunk
+		}
+		// usage is read before the choices guard on purpose. An upstream told
+		// stream_options.include_usage sends a FINAL chunk carrying usage and an
+		// empty choices array; reading usage after the guard skipped exactly
+		// that chunk and threw the counts away, so a caller that asked for them
+		// still got none. Reading it first also keeps the last write winning,
+		// which is the trailing summary chunk when there is one.
+		if u, ok := chunk["usage"]; ok {
+			usage = u
+		}
+		choices, _ := chunk["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		choice, _ := choices[0].(map[string]any)
+		delta, _ := choice["delta"].(map[string]any)
+		if c, ok := delta["content"].(string); ok && c != "" {
+			contentParts = append(contentParts, c)
+		}
+		// Vendor aliases (`reasoning`, `reasoning_details[]`) count as
+		// reasoning too: without this an alias lane's thinking is silently
+		// dropped before the empty-content rescue below could keep it.
+		if r := reasoningTextFromDeltaMap(delta); r != "" {
+			reasoningParts = append(reasoningParts, r)
+		}
+		// Only a nonempty reason latches: a trailing blank/null frame must not
+		// mask the terminal reason an earlier chunk reported (prior art
+		// CLIProxyAPI 0b29bf1).
+		if fr, ok := choice["finish_reason"].(string); ok && strings.TrimSpace(fr) != "" {
+			finishReason = fr
+		}
+		if tcs, ok := delta["tool_calls"].([]any); ok {
+			for _, tcAny := range tcs {
+				tc, _ := tcAny.(map[string]any)
+				idx, _ := tc["index"].(float64)
+				entry, ok := toolCallIdx[int(idx)]
+				if !ok {
+					entry = map[string]any{
+						"id":       "",
+						"type":     "function",
+						"function": map[string]any{"name": "", "arguments": ""},
+					}
+					toolCallIdx[int(idx)] = entry
+					toolCalls = append(toolCalls, entry)
+				}
+				if id, ok := tc["id"].(string); ok && id != "" {
+					entry["id"] = id
+				}
+				if fn, ok := tc["function"].(map[string]any); ok {
+					fEntry, _ := entry["function"].(map[string]any)
+					if n, ok := fn["name"].(string); ok && n != "" {
+						if existing, _ := fEntry["name"].(string); existing == "" {
+							fEntry["name"] = n
+						} else {
+							fEntry["name"] = existing + n
+						}
+					}
+					if a, ok := fn["arguments"].(string); ok && a != "" {
+						existing, _ := fEntry["arguments"].(string)
+						fEntry["arguments"] = existing + a
+					}
+				}
+			}
+		}
+	}
+
+	msg := map[string]any{"role": "assistant"}
+	content := strings.Join(contentParts, "")
+	if content == "" {
+		if len(toolCalls) > 0 {
+			msg["content"] = nil
+		} else {
+			msg["content"] = ""
+		}
+	} else {
+		msg["content"] = content
+	}
+	var validToolCalls []map[string]any
+	for _, tc := range toolCalls {
+		if fn, ok := tc["function"].(map[string]any); ok {
+			if n, ok := fn["name"].(string); ok && strings.TrimSpace(n) != "" {
+				validToolCalls = append(validToolCalls, tc)
+			}
+		}
+	}
+	if len(validToolCalls) > 0 {
+		msg["tool_calls"] = validToolCalls
+	}
+	if len(reasoningParts) > 0 {
+		msg["reasoning_content"] = strings.Join(reasoningParts, "")
+	}
+
+	result := map[string]any{
+		"id":      first["id"],
+		"object":  "chat.completion",
+		"created": first["created"],
+		"model":   first["model"],
+		"choices": []map[string]any{{
+			"index":         0,
+			"message":       msg,
+			"finish_reason": finishReason,
+		}},
+	}
+	if usage != nil {
+		result["usage"] = usage
+	}
+	if result["id"] == nil {
+		result["id"] = fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
+	}
+	if result["created"] == nil {
+		result["created"] = time.Now().Unix()
+	}
+	if result["model"] == nil {
+		result["model"] = ""
+	}
+	b, err := json.Marshal(result)
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
