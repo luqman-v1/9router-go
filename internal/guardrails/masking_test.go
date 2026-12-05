@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -224,7 +225,7 @@ func TestMaskJSONFailsClosedWithoutAMasker(t *testing.T) {
 		t.Error("a disabled Masker passed the request through")
 	}
 	// The error is the sentinel, so a caller can map it to 503 exactly.
-	if _, _, err := MaskJSON(map[string]any{"a": "b"}, nil); err != ErrMaskingUnavailable {
+	if _, _, err := MaskJSON(map[string]any{"a": "b"}, nil); !errors.Is(err, ErrMaskingUnavailable) {
 		t.Errorf("error = %v, want ErrMaskingUnavailable", err)
 	}
 }
