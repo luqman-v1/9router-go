@@ -1,8 +1,13 @@
 package guardrails
 
 import (
+	"bytes"
+	"context"
 	json "encoding/json/v2"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -247,4 +252,152 @@ func mustContain(t *testing.T, s, sub string) string {
 		t.Fatalf("%q lacks %q", s, sub)
 	}
 	return s
+}
+
+// TestRestoreWriterPutsBackAWholePlaceholder pins the round trip over a buffered
+// response: what went out masked comes back whole.
+func TestRestoreWriterPutsBackAWholePlaceholder(t *testing.T) {
+	m := NewMasker(maskingTestEngine(t))
+	secret := "someone@example.com"
+	masked := m.Mask(secret)
+	rec := &recordingWriter{}
+	w := restoreWriter(rec, m)
+	if _, err := w.Write([]byte(masked)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	w.Close()
+	if got := rec.body; got != secret {
+		t.Errorf("restored %q, want %q", got, secret)
+	}
+}
+
+// TestRestoreWriterRestoresAcrossChunks pins the streamed case, which is the whole
+// subtlety: a placeholder split across two writes is not a placeholder in either
+// one, so the writer must hold the partial and not emit a broken token.
+func TestRestoreWriterRestoresAcrossChunks(t *testing.T) {
+	m := NewMasker(maskingTestEngine(t))
+	secret := "someone@example.com"
+	masked := m.Mask(secret)
+	ph := []byte(masked)
+	rec := &recordingWriter{}
+	w := restoreWriter(rec, m)
+
+	// Deliver the placeholder in three pieces, as SSE deltas would.
+	for i := 0; i < len(ph); i += 4 {
+		end := i + 4
+		if end > len(ph) {
+			end = len(ph)
+		}
+		if _, err := w.Write(ph[i:end]); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	w.Close()
+	if got := rec.body; got != secret {
+		t.Errorf("restored %q across chunks, want %q", got, secret)
+	}
+}
+
+// TestRestoreWriterNeverEmitsAPartialPlaceholder pins that no half of a
+// placeholder reaches the client, even when the stream is still mid-token.
+func TestRestoreWriterNeverEmitsAPartialPlaceholder(t *testing.T) {
+	m := NewMasker(maskingTestEngine(t))
+	masked := m.Mask("someone@example.com")
+	rec := &recordingWriter{}
+	w := restoreWriter(rec, m)
+	// A prefix that could be the start of a placeholder.
+	if _, err := w.Write([]byte(masked[:6])); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if rec.body != "" {
+		t.Errorf("a partial placeholder was emitted: %q", rec.body)
+	}
+	// The remainder completes it, and Close discharges it.
+	if _, err := w.Write([]byte(masked[6:])); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	w.Close()
+	if got := rec.body; got != "someone@example.com" {
+		t.Errorf("restored %q, want the whole value", got)
+	}
+}
+
+// TestMaskingMiddlewareFailsClosedWithoutAnEngine pins the 503 rule on the request
+// path: masking on and unable to run holds the request instead of sending it as
+// written.
+func TestMaskingMiddlewareFailsClosedWithoutAnEngine(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("the request was forwarded despite masking being unavailable")
+	})
+	mw := Masking(nil, nil, func(context.Context) bool { return true })(handler)
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"m"}`)))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "someone@example.com") {
+		t.Error("the request body was echoed back")
+	}
+}
+
+// TestMaskingMiddlewarePassesThroughWhenOff pins that a switch that is off leaves
+// the request and the response untouched.
+func TestMaskingMiddlewarePassesThroughWhenOff(t *testing.T) {
+	var seenBody string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		seenBody = string(b)
+		w.Write([]byte("ok"))
+	})
+	mw := Masking(nil, nil, func(context.Context) bool { return false })(handler)
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"m"}`)))
+	if rec.Code != http.StatusOK || seenBody != `{"model":"m"}` {
+		t.Errorf("off, the body was rewritten to %q (status %d)", seenBody, rec.Code)
+	}
+}
+
+// TestHoldPartialPlaceholderPinsTheBound pins that the hold is bounded by the
+// longest plausible placeholder rather than growing without limit.
+func TestHoldPartialPlaceholderPinsTheBound(t *testing.T) {
+	if n := holdPartialPlaceholder([]byte("hello world")); n != 0 {
+		t.Errorf("plain text held %d bytes", n)
+	}
+	if n := holdPartialPlaceholder([]byte("open {{API_KEY_abc")); n == 0 {
+		t.Error("an unfinished placeholder was not held")
+	}
+	if n := holdPartialPlaceholder([]byte("{{A_B}} and more text")); n != 0 {
+		t.Errorf("a finished placeholder held %d bytes", n)
+	}
+	// A long buffer holds no more than the bound: the bound is what makes this a
+	// decision rather than an unbounded buffer.
+	big := append(bytes.Repeat([]byte("x"), 200), []byte("{{API")...)
+	if n := holdPartialPlaceholder(big); n > 32 {
+		t.Errorf("held %d bytes, want at most the placeholder bound", n)
+	}
+}
+
+type recordingWriter struct {
+	body string
+	code int
+	hdr  http.Header
+}
+
+func (r *recordingWriter) Header() http.Header {
+	if r.hdr == nil {
+		r.hdr = http.Header{}
+	}
+	return r.hdr
+}
+func (r *recordingWriter) Write(p []byte) (int, error) { r.body += string(p); return len(p), nil }
+func (r *recordingWriter) WriteHeader(code int)        { r.code = code }
+
+// TestResolveForRequestWithNoStoreDoesNotPanic pins the root-cause fix: a nil
+// policy store used to dereference and take the gateway down, which affects the
+// guardrails Inbound tap as much as this middleware.
+func TestResolveForRequestWithNoStoreDoesNotPanic(t *testing.T) {
+	engine, err := ResolveForRequest(context.Background(), nil, Target{})
+	if engine != nil || err == nil {
+		t.Errorf("ResolveForRequest(nil store) = (%v,%v), want (nil, error)", engine, err)
+	}
 }
