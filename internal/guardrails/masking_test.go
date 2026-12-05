@@ -1,6 +1,8 @@
 package guardrails
 
 import (
+	json "encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -135,4 +137,114 @@ func TestMaskerDisabledEngineMasksNothing(t *testing.T) {
 	if got := off.Mask(text); got != text {
 		t.Errorf("a disabled Masker rewrote text: %s", got)
 	}
+}
+
+// TestNewEngineAcceptsADetectorName pins the fix for the footgun a policy writer
+// hits: the engine runs detector GROUPS, so naming one detector — as the settings
+// surface invites — used to produce an engine that ran nothing. Both spellings
+// work now.
+func TestNewEngineAcceptsADetectorName(t *testing.T) {
+	byName := NewEngine([]string{"email"}, ActionMask)
+	if !byName.Enabled() {
+		t.Fatal("naming the email detector disabled the engine")
+	}
+	if d := byName.Scan("contact someone@example.com"); len(d.Findings) == 0 {
+		t.Error("naming the email detector found nothing; the group was not resolved")
+	}
+	byGroup := NewEngine([]string{"pii"}, ActionMask)
+	if d := byGroup.Scan("contact someone@example.com"); len(d.Findings) == 0 {
+		t.Error("naming the pii group found nothing")
+	}
+	// Both spellings agree on the same text.
+	if len(byName.Scan("contact someone@example.com").Findings) != len(byGroup.Scan("contact someone@example.com").Findings) {
+		t.Error("naming a detector and naming its group gave different answers")
+	}
+}
+
+// TestMaskJSONRoundTripsTheWholeBody pins that masking is applied to the decoded
+// payload a caller hands over, at every depth, and that the same Masker puts it
+// all back.
+func TestMaskJSONRoundTripsTheWholeBody(t *testing.T) {
+	m := NewMasker(maskingTestEngine(t))
+	secret := "someone@example.com"
+	payload := map[string]any{
+		"model": "gpt-test",
+		"messages": []any{
+			map[string]any{"role": "user", "content": "write to " + secret},
+			map[string]any{"role": "assistant", "content": "done"},
+		},
+		"nested": map[string]any{"deep": []any{"also " + secret}},
+	}
+	masked, out, err := MaskJSON(payload, m)
+	if err != nil {
+		t.Fatalf("mask: %v", err)
+	}
+	if out == nil {
+		t.Fatal("no Masker came back to restore with")
+	}
+	blob, err := MarshalMasked(masked)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(blob), secret) {
+		t.Errorf("the value reached the wire: %s", blob)
+	}
+	// The untouched fields survive.
+	if masked.(map[string]any)["model"] != "gpt-test" {
+		t.Errorf("an unrelated field was rewritten: %v", masked.(map[string]any)["model"])
+	}
+	// And the same Masker restores every depth.
+	var back map[string]any
+	if err := json.Unmarshal([]byte(mustContain(t, string(blob), "{{")), &back); err != nil {
+		t.Fatalf("re-parse: %v", err)
+	}
+	restored := UnmaskJSON(back, m)
+	blob2, _ := MarshalMasked(restored)
+	if !strings.Contains(string(blob2), secret) {
+		t.Errorf("the value was not restored: %s", blob2)
+	}
+	if !strings.Contains(string(blob2), "write to") || !strings.Contains(string(blob2), "also ") {
+		t.Errorf("the surrounding text was lost: %s", blob2)
+	}
+}
+
+// TestMaskJSONFailsClosedWithoutAMasker pins the 503 rule: masking asked for and
+// unavailable must be an error the caller answers, never a pass-through.
+func TestMaskJSONFailsClosedWithoutAMasker(t *testing.T) {
+	if _, _, err := MaskJSON(map[string]any{"a": "b"}, nil); err == nil {
+		t.Error("a nil Masker passed the request through")
+	}
+	off := NewMasker(NewEngine(nil, ActionMask))
+	if _, _, err := MaskJSON(map[string]any{"a": "b"}, off); err == nil {
+		t.Error("a disabled Masker passed the request through")
+	}
+	// The error is the sentinel, so a caller can map it to 503 exactly.
+	if _, _, err := MaskJSON(map[string]any{"a": "b"}, nil); err != ErrMaskingUnavailable {
+		t.Errorf("error = %v, want ErrMaskingUnavailable", err)
+	}
+}
+
+// TestUnmaskJSONWithNothingMaskedLeavesTheBodyAlone pins that a response with no
+// placeholders is not rewritten.
+func TestUnmaskJSONWithNothingMaskedLeavesTheBodyAlone(t *testing.T) {
+	payload := map[string]any{"choices": []any{map[string]any{"text": "hello"}}}
+	if got := UnmaskJSON(payload, nil); !equalPayload(got, payload) {
+		t.Errorf("a nil Masker rewrote the body: %v", got)
+	}
+	m := NewMasker(maskingTestEngine(t))
+	if got := UnmaskJSON(payload, m); !equalPayload(got, payload) {
+		t.Errorf("a Masker that masked nothing rewrote the body: %v", got)
+	}
+}
+
+func equalPayload(a, b any) bool {
+	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
+}
+
+func mustContain(t *testing.T, s, sub string) string {
+	t.Helper()
+	if !strings.Contains(s, sub) {
+		t.Fatalf("%q lacks %q", s, sub)
+	}
+	return s
 }
