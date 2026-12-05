@@ -197,6 +197,31 @@ func isLocalQueueRefusal(ue *upstreamError) bool {
 	return ue != nil && ue.Local
 }
 
+// isComboGatewayFault reports whether a retryable failure names the endpoint
+// that answered rather than the credential in front of it. A 502/503/504 from
+// one model says that route is unhealthy at this instant; it does not prove
+// that the account behind it cannot serve a sibling model, because the combo's
+// members frequently share one provider and one connection. Locking the model
+// and this entry's connection (recordModelCooldown + `tried`) is enough; an
+// account-wide park here made a single failing model answer 503 for every
+// later member on the same account.
+//
+// Local refusals and the classified pre-output 502s keep their existing
+// pass-scoped exclusion: the first says our own queue was busy, the second says
+// the stream died before the first token, and neither is a sibling-model
+// verdict.
+func isComboGatewayFault(ue *upstreamError) bool {
+	if ue == nil || ue.Local || isClassifiedEmptyContentError(ue) {
+		return false
+	}
+	switch ue.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 // emptyContentErrorCodes are the structured `error.code` values an upstream
 // uses to say it produced no output before the first token: an empty
 // completion, a stream that closed early, or a readiness probe that timed
