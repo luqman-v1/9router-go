@@ -1,0 +1,37 @@
+### refactor(web): split the model-management domain out of ProviderDetailView
+
+`web/src/components/connections/ProviderDetailView.svelte` was 6174 LOC, and
+the model surface alone was more than a third of it: catalog/custom/alias
+resolution, capability maps, thinking mode, the search/filter/batch toolbar, the
+compatible-node list, the per-row probe state, the import-from-`/models`
+staging panel, deprecation sync and the two model modals. None of that shares
+state with the connection card, the OAuth wizard or the proxy controls.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `ProviderDetailView.svelte` | 4021 | Provider header, connection card, proxy/lease panels, OAuth wizard, apply-proxy and connection modals |
+| `ProviderModelsSection.svelte` | 2282 | Model loading and caps, registered grid, compatible-node list, toolbar/selection, probes, import preview, deprecation sync, model modals |
+
+No markup, handler or request changed. The Free-Pi and Freebuff banners stay in
+the parent (their state is shared with the connection rows) and are passed into
+the models section as snippets; `checkIsActiveSession` stays in the parent for
+the same reason.
+
+Model data is now fetched by the section itself instead of `loadData`: the
+parent keeps settings, proxy pools, round-robin and per-connection quotas. This
+also removes one failure coupling — a models fetch error no longer empties the
+connection card's state.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test e2e/providerThinkingSelector.test.ts \
+  e2e/modelImportPreview.test.ts e2e/modelImportNameConflict.test.ts \
+  e2e/customModelEditDelete.test.ts e2e/modelsVisibility.test.ts \
+  e2e/antigravityCheckLatestModels.test.ts   # 13 pass, 0 fail
+```
+
+Refs #1516
