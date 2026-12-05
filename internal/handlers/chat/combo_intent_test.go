@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -141,4 +143,42 @@ func contains(haystack []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+// TestApplyIntentRoutingDegradesEveryWayItCan pins the ways this feature declines
+// to act, and that each one is today's routing rather than an error: no classifier
+// wired, an unconfigured combo, a classifier that fails, and a classifier that
+// answers outside the vocabulary.
+func TestApplyIntentRoutingDegradesEveryWayItCan(t *testing.T) {
+	h := &ChatHandler{}
+	members := []string{"a/strong", "b/cheap"}
+	wantUntouched := func(t *testing.T, got []string, label string, changed bool, why string) {
+		t.Helper()
+		if changed || len(got) != len(members) || label != "" {
+			t.Errorf("%s: got (%v,%q,%v), want the whole combo untouched", why, got, label, changed)
+		}
+	}
+
+	got, label, changed := h.applyIntentRouting(context.Background(), "c", members)
+	wantUntouched(t, got, label, changed, "no classifier wired")
+
+	prev := intentClassifier
+	defer func() { intentClassifier = prev }()
+	intentClassifier = func(body []byte, vocabulary []string) ([]byte, error) {
+		return []byte("strong"), nil
+	}
+	got, label, changed = h.applyIntentRouting(context.Background(), "c", members)
+	wantUntouched(t, got, label, changed, "an unconfigured combo")
+
+	intentClassifier = func(body []byte, vocabulary []string) ([]byte, error) {
+		return nil, errors.New("classifier unavailable")
+	}
+	got, label, changed = h.applyIntentRouting(context.Background(), "c", members)
+	wantUntouched(t, got, label, changed, "a failing classifier")
+
+	intentClassifier = func(body []byte, vocabulary []string) ([]byte, error) {
+		return []byte("warp-speed"), nil
+	}
+	got, label, changed = h.applyIntentRouting(context.Background(), "c", members)
+	wantUntouched(t, got, label, changed, "an invented word")
 }

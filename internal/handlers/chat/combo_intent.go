@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strings"
@@ -142,4 +143,66 @@ func intentVocabulary(raw string) []string {
 	// Nothing survived the trim, so there is no vocabulary rather than an empty
 	// one: a caller checking len() and a caller checking nil agree.
 	return out
+}
+
+// applyIntentRouting narrows a combo's members to those serving the label a
+// classifier gives this turn, and reports the label and whether it narrowed.
+//
+// It runs on the combo path before the strategy orders the members, so the
+// existing strategies choose among what is left rather than among the whole combo.
+// A combo with no classifier configured, a classifier that fails, and a label no
+// member serves all return the members unchanged — the turn is routed exactly as
+// it is today.
+func (h *ChatHandler) applyIntentRouting(ctx context.Context, comboName string, members []string) ([]string, string, bool) {
+	if h == nil || h.Repo == nil || comboName == "" || len(members) <= 1 {
+		return members, "", false
+	}
+	if intentClassifier == nil {
+		// No classifier is wired: routing degrades to today's behaviour rather
+		// than failing a turn over a missing optional component.
+		return members, "", false
+	}
+	model, vocabulary, labelsByMember := h.intentConfigFor(comboName)
+	if model == "" || len(vocabulary) == 0 || len(labelsByMember) == 0 {
+		return members, "", false
+	}
+	reply, err := intentClassifier(nil, vocabulary)
+	if err != nil {
+		return members, "", false
+	}
+	label, ok := parseIntentLabel(reply, vocabulary)
+	if !ok {
+		return members, "", false
+	}
+	narrowed, changed := narrowMembersByIntent(members, labelsByMember, label)
+	return narrowed, label, changed
+}
+
+// intentConfigFor reads the classifier model, the vocabulary and the per-member
+// labels a combo carries.
+//
+// It reads the same settings row every other combo setting does, so an operator
+// configures intent routing beside the strategy they already set. A combo with no
+// intent block is unconfigured rather than misconfigured.
+func (h *ChatHandler) intentConfigFor(comboName string) (model string, vocabulary []string, labelsByMember map[string][]string) {
+	if h.Repo == nil {
+		return "", nil, nil
+	}
+	settings, err := h.Repo.GetSettings()
+	if err != nil || settings == nil {
+		return "", nil, nil
+	}
+	cs, ok := settings.ComboStrategies[comboName]
+	if !ok {
+		return "", nil, nil
+	}
+	vocab := intentVocabulary(cs.IntentVocabulary)
+	if cs.IntentModel == "" || len(vocab) == 0 {
+		return "", nil, nil
+	}
+	labels, err := labelsFromMembersJSON(cs.IntentMembers)
+	if err != nil {
+		return "", nil, nil
+	}
+	return cs.IntentModel, vocab, labels
 }
