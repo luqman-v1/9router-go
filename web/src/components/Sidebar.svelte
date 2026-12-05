@@ -339,25 +339,17 @@
       <!-- A labelled group folds like an accordion does, so an operator on a
            short screen can press the sections they are not using. Open is the
            default: the set holds the *collapsed* ids, so a build that never
-           wrote one draws every group the way it always did. The group holding
-           the active entry stays open whatever was stored, because folding it
-           would hide the page the operator is looking at. -->
-      {@const holdsActiveTab = group.entries.some((entry) =>
-        entry.kind === 'accordion'
-          ? entry.children.some((child) => isNavLinkActive(child.id, activeTab))
-          : isNavLinkActive(entry.id, activeTab)
-      )}
+           wrote one draws every group the way it always did. A folded group
+           keeps the row the operator is on visible, so the page they are
+           looking at never disappears under a fold. -->
       {@const groupOpen =
-        !group.label ||
-        iconRail ||
-        holdsActiveTab ||
-        !collapsedGroups.has(`group:${group.id}`)}
+        !group.label || iconRail || !collapsedGroups.has(`group:${group.id}`)}
       <div class="{group.label ? 'pt-3 mt-2' : ''} space-y-0.5">
         {#if group.label && !iconRail}
           <!-- A labelled group folds like an accordion does, so an operator on
                a short screen can press the sections they are not using. The
-               group holding the active entry stays open whatever was stored:
-               folding it would hide the page the operator is looking at. -->
+               fold is always honoured: the active entry below stays drawn, so
+               folding never hides the page the operator is looking at. -->
           <button
             type="button"
             onclick={() => toggleGroup(`group:${group.id}`)}
@@ -374,9 +366,13 @@
           </button>
         {/if}
 
-        {#if groupOpen}
-          {#each group.entries as entry (entry.id)}
-            {#if entry.kind === 'accordion'}
+        {#each group.entries as entry (entry.id)}
+          {@const entryActive =
+            entry.kind === 'accordion'
+              ? entry.children.some((child) => isNavLinkActive(child.id, activeTab))
+              : isNavLinkActive(entry.id, activeTab)}
+          {#if groupOpen || entryActive}
+          {#if entry.kind === 'accordion'}
             {@const isOpen = openAccordions.has(entry.id)}
             {@const accordionActive = entry.children.some((child) =>
               isNavLinkActive(child.id, activeTab)
@@ -460,8 +456,8 @@
               {/if}
             </a>
           {/if}
+          {/if}
           {/each}
-        {/if}
       </div>
     {/each}
   </nav>
