@@ -307,7 +307,11 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"nvidia/riva-translate-4b-instruct-v2":          {ContextWindow: 128000, MaxOutput: 4096},
 		"meta/llama-3.3-70b-instruct":                   {Tools: true, ContextWindow: 128000, MaxOutput: 4096},
 		"minimaxai/minimax-m2.7":                        {Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 200000, MaxOutput: 131072},
-		"minimaxai/minimax-m3":                          {Vision: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 131072},
+		// NIM 422s ("input rejected by content safety screening") on MiniMax's
+		// native `thinking` object; without this entry the global *minimax*
+		// pattern sends it. Upstream decolua/9router a7cbf256.
+		"minimaxai/minimax-m3.1-flash": {Vision: true, Tools: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 262144, MaxOutput: 131072},
+		"minimaxai/minimax-m3":         {Vision: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 131072},
 		// upstream decolua/9router#4544 (merged 0f7f6e72): NIM serves
 		// z-ai/glm-5.2 with a 1M window, matching the *glm-5.2* pattern the
 		// sibling lanes resolve.
