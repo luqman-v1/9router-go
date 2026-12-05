@@ -24,7 +24,8 @@ describe('getModelsByProviderId', () => {
 
     const models = getModelsByProviderId('commandcode')
 
-    expect(models.length).toBe(23)
+    expect(models.length).toBe(24)
+    expect(models.map((m) => m.id)).toContain('zai-org/GLM-5.4')
     expect(models.map((m) => m.id)).toContain('deepseek/deepseek-v4-pro')
     expect(models.map((m) => m.id)).toContain('nvidia/nemotron-3-ultra-550b-a55b')
   })
@@ -65,6 +66,7 @@ describe('commandcode catalog', () => {
     'moonshotai/Kimi-K2.7-Code-Highspeed',
     'moonshotai/Kimi-K2.6',
     'moonshotai/Kimi-K2.5',
+    'zai-org/GLM-5.4',
     'zai-org/GLM-5.2',
     'zai-org/GLM-5.2-Fast',
     'zai-org/GLM-5.1',
