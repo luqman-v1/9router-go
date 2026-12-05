@@ -48,11 +48,12 @@
   import EditConnectionModal, { type ConnectionUpdate } from './EditConnectionModal.svelte'
   import AddConnectionModal from './AddConnectionModal.svelte'
   import ProviderModelsSection from './ProviderModelsSection.svelte'
-  import { nodeLimitsDraftOf, nodeLimitsSummary, nodeLimitsUsageSummary } from '../../lib/node-limits'
+  import ProviderDetailHeader from './ProviderDetailHeader.svelte'
+  import ProviderNoticeBanners from './ProviderNoticeBanners.svelte'
+  import CompatibleNodeCard from './CompatibleNodeCard.svelte'
+  import ProviderNoAuthProxyCard from './ProviderNoAuthProxyCard.svelte'
+  import ProviderRiskNoticeModal from './ProviderRiskNoticeModal.svelte'
   import type { ProviderNodeLimitsPatch } from '../../api/client'
-  import Badge from '../../lib/ui/Badge.svelte'
-  import Toggle from '../../lib/ui/Toggle.svelte'
-  import { PauseCircle } from 'lucide-svelte'
   import ProviderHeaderOverridesModal from './ProviderHeaderOverridesModal.svelte'
   import FreePiConnectModal from './FreePiConnectModal.svelte'
   import FreePiAdBanner from './FreePiAdBanner.svelte'
@@ -61,7 +62,6 @@
   import ShareProviderModal from './ShareProviderModal.svelte'
   import FreebuffSessionBanner from './FreebuffSessionBanner.svelte'
   import FreebuffAdBanner from './FreebuffAdBanner.svelte'
-  import ProviderIcon from './ProviderIcon.svelte'
 
   interface Props {
     providerId: string
@@ -2295,288 +2295,53 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-6 px-1 sm:gap-8 sm:px-0">
-  <!-- 0. Header: Back button + Provider Icon & Name -->
-  <div class="min-w-0">
-    <button
-      type="button"
-      onclick={onBack}
-      class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4 cursor-pointer"
-    >
-      <span class="material-symbols-outlined text-lg">arrow_back</span>
-      Back to Providers
-    </button>
-
-    <div class="flex min-w-0 items-center justify-between gap-3 sm:gap-4">
-      <div class="flex min-w-0 items-center gap-3 sm:gap-4">
-        <div
-          class="flex size-12 shrink-0 items-center justify-center rounded-lg"
-          style="background-color: {providerColor}15;"
-        >
-          <ProviderIcon
-            id={providerId}
-            apiType={selectedNode?.apiType}
-            size="lg"
-            class="border-transparent bg-transparent"
-          />
-        </div>
-
-        <div class="min-w-0">
-          <div class="flex items-center gap-3 flex-wrap">
-            <h1 class="truncate text-2xl font-semibold tracking-tight sm:text-3xl">
-              {providerName}
-            </h1>
-            {#if providerWebsite}
-              <a
-                href={providerWebsite}
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-xs text-primary hover:underline inline-flex items-center gap-1"
-              >
-                <span class="material-symbols-outlined text-sm">open_in_new</span>
-                {providerWebsiteLabel}
-              </a>
-            {/if}
-          </div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <p class="text-text-muted">
-              {providerConnections.length} connection{providerConnections.length === 1 ? '' : 's'}
-            </p>
-            {#if isProviderAllDisabled}
-              <Badge variant="default" size="sm">
-                <span class="flex items-center gap-1">
-                  <PauseCircle class="w-3 h-3" />
-                  Disabled
-                </span>
-              </Badge>
-            {/if}
-          </div>
-        </div>
-      </div>
-
-      {#if providerConnections.length > 0}
-        <div class="flex shrink-0 items-center gap-2 self-center ml-auto">
-          <Toggle
-            size="sm"
-            checked={isProviderActive}
-            onChange={handleToggleProvider}
-            title={isProviderActive ? 'Disable all connections for this provider' : 'Enable all connections for this provider'}
-          />
-        </div>
-      {/if}
-    </div>
-  </div>
+<ProviderDetailHeader
+  {providerId}
+  {providerName}
+  {providerColor}
+  {providerWebsite}
+  {providerWebsiteLabel}
+  connectionCount={providerConnections.length}
+  {isProviderActive}
+  {isProviderAllDisabled}
+  apiType={selectedNode?.apiType}
+  onBack={onBack}
+  onToggleProvider={handleToggleProvider}
+/>
 
   <!-- Claude prompt-cache window: a billing knob that belongs on the provider page. -->
   {#if providerId === 'claude'}
     <ClaudeCacheTtl />
   {/if}
 
-  <!-- 1. Risk Notice (for OAuth / subscription providers) -->
-  {#if hasRiskNotice}
-    <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-      <span class="material-symbols-outlined text-[16px] text-yellow-500 mt-0.5 shrink-0">warning</span>
-      <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed">
-        ⚠️ Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.
-      </p>
-    </div>
-  {/if}
-
-  <!-- 1b. Provider notice from upstream registry (apiKeyUrl → Get API Key button) -->
-  {#if providerNoticeText}
-    <div class="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
-      <span class="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
-      <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{providerNoticeText}</p>
-      {#if providerNoticeApiKeyUrl}
-        <a
-          href={providerNoticeApiKeyUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="inline-flex justify-center rounded bg-blue-500 px-2 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-600 sm:py-0.5"
-        >
-          Get API Key →
-        </a>
-      {/if}
-    </div>
-  {/if}
-
-  <!-- 2. Compatible Node details (if custom node) — upstream parity: endpoint line + Add API Key / Edit / Delete -->
-  {#if selectedNode}
-    <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
-      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div class="min-w-0">
-          <h2 class="text-lg font-semibold">
-            {isAnthropicCompatibleNode ? 'Anthropic Compatible Details' : 'OpenAI Compatible Details'}
-          </h2>
-          <p class="break-all text-sm text-text-muted">
-            {isAnthropicCompatibleNode
-              ? `Messages API · ${(selectedNode.baseUrl || '').replace(/\/$/, '')}/messages`
-              : `${isResponsesNode ? 'Responses API' : 'Chat Completions'} · ${(selectedNode.baseUrl || '').replace(/\/$/, '')}/${isResponsesNode ? 'responses' : 'chat/completions'}`}
-          </p>
-        </div>
-        <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
-          <button
-            type="button"
-            onclick={openAddKeyModal}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">add</span>
-            Add API Key
-          </button>
-          <button
-            type="button"
-            onclick={() => (showExportKeysModal = true)}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">download</span>
-            Export Keys
-          </button>
-          <button
-            type="button"
-            onclick={() => (showShareProviderModal = true)}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">link</span>
-            Share
-          </button>
-          <button
-            type="button"
-            onclick={() => (showEditNodeModal = true)}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">edit</span>
-            Edit
-          </button>
-          <button
-            type="button"
-            onclick={() => handleDeleteProviderNode(selectedNode!.id)}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">delete</span>
-            Delete
-          </button>
-        </div>
-      </div>
-      <!-- Status only: the policy is edited in the node's dialog (the same fields as
-           Name and Base URL there), so this line answers "what is this node allowed"
-           without turning the page into a form. -->
-      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted">
-        <span class="font-medium text-text-main">Capacity</span>
-        <span class="font-mono">{nodeLimitsSummary(nodeLimitsDraftOf(selectedNode.limits ?? null))}</span>
-        {#if selectedNode.limits}
-          <span class="text-text-subtle">·</span>
-          <span class="font-mono">{nodeLimitsUsageSummary(selectedNode.limits)}</span>
-          {#if selectedNode.limits.expired}
-            <Badge tone="error">Contract ended</Badge>
-          {:else if selectedNode.limits.tokenQuota > 0 && selectedNode.limits.usedTokens >= selectedNode.limits.tokenQuota}
-            <Badge tone="error">Quota spent</Badge>
-          {/if}
-        {/if}
-      </div>
-    </div>
-  {/if}
+<ProviderNoticeBanners
+  {hasRiskNotice}
+  {providerNoticeText}
+  {providerNoticeApiKeyUrl}
+/>
+{#if selectedNode}
+  <CompatibleNodeCard
+    node={selectedNode}
+    isAnthropic={isAnthropicCompatibleNode}
+    {isResponsesNode}
+    onAddKey={openAddKeyModal}
+    onExportKeys={() => (showExportKeysModal = true)}
+    onShare={() => (showShareProviderModal = true)}
+    onEdit={() => (showEditNodeModal = true)}
+    onDelete={handleDeleteProviderNode}
+  />
+{/if}
 
   {#if isNoAuth}
-    <!-- Free Provider: NoAuthProxyCard -->
-    <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6 flex flex-col gap-4">
-      <div class="flex items-start gap-3">
-        <span class="material-symbols-outlined text-[20px] text-primary mt-0.5">lock_open</span>
-        <div class="flex-1 min-w-0">
-          <p class="text-sm font-medium text-text-main">No authentication required</p>
-          <p class="text-xs text-text-muted mt-0.5">
-            This provider is ready to use. Optionally route requests through a proxy pool to bypass IP-based limits.
-          </p>
-        </div>
-        {#if savedFreeProxy}
-          <span class="px-2 py-0.5 rounded text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-            Saved
-          </span>
-        {/if}
-      </div>
-
-      <!-- Proxy Pool Selector -->
-      <div class="flex flex-col gap-1.5">
-        <label for="free-proxy-pool" class="text-sm font-medium text-text-main">Proxy Pool</label>
-        <select
-          id="free-proxy-pool"
-          value={freeProxyPoolId}
-          onchange={(e) => handleFreeProxyChange(e.currentTarget.value, freeRotateStrategy)}
-          disabled={isSavingFreeProxy || freeRotateStrategy !== 'none'}
-          class="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-sm text-text-main focus:outline-none focus:border-primary disabled:opacity-50 cursor-pointer"
-        >
-          <option value="none">None (direct)</option>
-          {#each activeProxyPools as pool}
-            <option value={pool.id}>{pool.name}</option>
-          {/each}
-        </select>
-        {#if freeRotateStrategy !== 'none'}
-          <p class="text-xs text-text-muted">
-            Pool selector is ignored when rotation is active — all active pools are used.
-          </p>
-        {/if}
-      </div>
-
-      <!-- Rotation Strategy -->
-      <div class="flex flex-col gap-1.5">
-        <span class="text-sm font-medium text-text-main">Rotation Strategy</span>
-        <div class="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'none')}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {freeRotateStrategy === 'none'
-              ? 'bg-primary text-white border-primary'
-              : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
-          >
-            None (single pool)
-          </button>
-          <button
-            type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'round-robin')}
-            disabled={activeProxyPools.length < 2}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy === 'round-robin'
-              ? 'bg-primary text-white border-primary'
-              : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
-          >
-            Round-robin
-          </button>
-          <button
-            type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'random')}
-            disabled={activeProxyPools.length < 2}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy === 'random'
-              ? 'bg-primary text-white border-primary'
-              : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
-          >
-            Random
-          </button>
-        </div>
-        {#if activeProxyPools.length < 2}
-          <p class="text-xs text-text-muted">
-            Need at least 2 active proxy pools for rotation.
-          </p>
-        {/if}
-      </div>
-
-      <!-- A no-auth provider sends requests too, so its outbound headers are
-           just as fixable as an authenticated provider's. This is a deliberate
-           fork-side addition, not upstream parity: at decolua/9router
-           5ae63d22, CustomConfigCard.js returns null when the provider has no
-           registry builtins and no saved override, so a no-auth provider with
-           neither shows no card there. The free lanes are exactly where a
-           vendor's UA gate bites hardest, so the button is offered here. -->
-      <div class="flex items-center gap-2 border-t border-border-subtle pt-4">
-        <button
-          type="button"
-          onclick={() => (showHeaderOverrides = true)}
-          class="inline-flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
-        >
-          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">tune</span>
-          Custom headers
-        </button>
-        <p class="text-xs text-text-muted">
-          Override headers this provider sends upstream.
-        </p>
-      </div>
-    </div>
+<ProviderNoAuthProxyCard
+  {activeProxyPools}
+  {freeProxyPoolId}
+  {freeRotateStrategy}
+  {isSavingFreeProxy}
+  {savedFreeProxy}
+  onChange={handleFreeProxyChange}
+  onCustomHeaders={() => (showHeaderOverrides = true)}
+/>
   {:else}
   <!-- 3. Connections Card -->
   <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
@@ -3412,47 +3177,11 @@
 <!-- Modals -->
 
 
-<!-- 1. Risk Notice Modal -->
-{#if showRiskNoticeModal}
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in"
-      onclick={() => (showRiskNoticeModal = false)}
-      role="presentation"
-    ></div>
-    <div class="relative w-full bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-w-md p-6">
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
-        <h2 class="text-lg font-semibold text-text-main">Risk Notice</h2>
-        <button
-          type="button"
-          onclick={() => (showRiskNoticeModal = false)}
-          class="p-1 rounded text-text-muted hover:text-text-main cursor-pointer"
-        >
-          <span class="material-symbols-outlined text-lg">close</span>
-        </button>
-      </div>
-      <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed mb-6">
-        ⚠️ Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.
-      </p>
-      <div class="flex gap-2 justify-end">
-        <button
-          type="button"
-          onclick={() => (showRiskNoticeModal = false)}
-          class="px-3 py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 text-text-main border border-border cursor-pointer"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onclick={confirmRiskAndProceed}
-          class="px-3 py-1.5 text-xs font-semibold rounded-[8px] bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer"
-        >
-          I Understand, Continue
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}
+<ProviderRiskNoticeModal
+  isOpen={showRiskNoticeModal}
+  onClose={() => (showRiskNoticeModal = false)}
+  onConfirm={confirmRiskAndProceed}
+/>
 
 <!-- 2. OAuth / Antigravity Connect Modal -->
 {#if showOAuthModal}

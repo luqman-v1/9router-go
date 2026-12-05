@@ -35,3 +35,11 @@ cd web && bun test e2e/providerThinkingSelector.test.ts \
 ```
 
 Refs #1516
+
+### refactor(web): extract the provider page's top sections
+
+`ProviderDetailView.svelte` 4021 → 3703 LOC. Five presentational components:
+`ProviderDetailHeader`, `ProviderNoticeBanners`, `CompatibleNodeCard`,
+`ProviderNoAuthProxyCard`, `ProviderRiskNoticeModal`. Markup and handlers are
+unchanged; the state stays in the parent because it is shared with the
+connection card.
