@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -41,6 +44,12 @@ type HeartbeatWriter struct {
 	mu        sync.Mutex
 	stopCh    chan struct{}
 	done      bool
+
+	// responsesKeepalive is non-nil on the /v1/responses lane only, where the
+	// keep-alive has to be a complete `response.in_progress` event instead of a
+	// comment line. The tracker and the rendered frame are guarded by mu, the
+	// same lock every write and tick takes.
+	responsesKeepalive *responsesKeepalive
 }
 
 // DefaultHeartbeatFrame is the SSE comment heartbeat every OpenAI/Claude lane sends.
@@ -62,6 +71,10 @@ func NewHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval tim
 // parity). The frame is fixed per writer and never changes mid-stream, so one
 // writer serves one lane.
 func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, interval time.Duration, frame []byte) *HeartbeatWriter {
+	return newHeartbeatWriter(ctx, w, interval, frame, false)
+}
+
+func newHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval time.Duration, frame []byte, responses bool) *HeartbeatWriter {
 	if interval <= 0 {
 		interval = DefaultHeartbeatInterval
 	}
@@ -76,6 +89,11 @@ func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, int
 		frame:     frame,
 		lastWrite: time.Now(),
 		stopCh:    make(chan struct{}),
+	}
+	// Installed before the ticker starts: the goroutine below reads the field
+	// without the lock on every tick.
+	if responses {
+		hw.responsesKeepalive = &responsesKeepalive{}
 	}
 	go func() {
 		ticker := time.NewTicker(hw.interval)
@@ -104,6 +122,34 @@ func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, int
 	return hw
 }
 
+// NewHeartbeatWriterResponses is NewHeartbeatWriter for a /v1/responses client,
+// whose keep-alive must be a spec-valid `response.in_progress` event rather than
+// an SSE comment: strict Responses decoders (Vercel AI SDK @ai-sdk/openai)
+// require response.id, response.created_at and response.model on the event and
+// abort the whole stream on a stub object (OmniRoute 332e93b95
+// responsesKeepaliveFrame.ts, prior art — not decolua parity).
+//
+// The frame reuses the identity of the real response once its
+// `response.created` has been written downstream, and a per-stream synthetic
+// identity before then, so a keep-alive that lands first still decodes.
+func NewHeartbeatWriterResponses(ctx context.Context, w http.ResponseWriter, interval time.Duration) *HeartbeatWriter {
+	return newHeartbeatWriter(ctx, w, interval, nil, true)
+}
+
+// NewHeartbeatWriterResponsesFor installs the Responses keep-alive on a writer
+// that already exists, for the /v1/responses lanes that wrap the client writer
+// before the 200 is committed and so cannot build their own HeartbeatWriter.
+// The writer must not have started streaming yet; the lock is what orders the
+// install against the first tick.
+func NewHeartbeatWriterResponsesFor(hw *HeartbeatWriter) *HeartbeatWriter {
+	hw.mu.Lock()
+	defer hw.mu.Unlock()
+	if hw.responsesKeepalive == nil {
+		hw.responsesKeepalive = &responsesKeepalive{}
+	}
+	return hw
+}
+
 // heartbeat emits the frame when the stream has been idle for the interval.
 // The caller holds no lock; the write and the flush are one critical section so
 // a data frame can never interleave between them.
@@ -119,7 +165,11 @@ func (hw *HeartbeatWriter) heartbeat() {
 	if hw.done || time.Since(hw.lastWrite) < hw.interval {
 		return
 	}
-	if _, err := hw.w.Write(hw.frame); err == nil && hw.flusher != nil {
+	frame := hw.frame
+	if hw.responsesKeepalive != nil {
+		frame = hw.responsesKeepalive.frame()
+	}
+	if _, err := hw.w.Write(frame); err == nil && hw.flusher != nil {
 		hw.flusher.Flush()
 	}
 }
@@ -141,6 +191,11 @@ func (hw *HeartbeatWriter) Write(b []byte) (int, error) {
 		return 0, io.ErrClosedPipe
 	}
 	hw.lastWrite = time.Now()
+	// Observed before the bytes go out, under the same lock the next keep-alive
+	// takes, so a tick can never read an identity off a half-written frame.
+	if hw.responsesKeepalive != nil {
+		hw.responsesKeepalive.observe(b)
+	}
 	n, err := hw.w.Write(b)
 	return n, err
 }
@@ -161,4 +216,102 @@ func (hw *HeartbeatWriter) Close() error {
 		close(hw.stopCh)
 	}
 	return nil
+}
+
+// responsesKeepalive renders the /v1/responses keep-alive frame and remembers
+// the identity of the real response as it passes through. Every method runs
+// with the owning HeartbeatWriter's lock held.
+type responsesKeepalive struct {
+	pending  bytes.Buffer
+	haveID   bool
+	id       string
+	created  int64
+	model    string
+	fallback string
+}
+
+// maxKeepalivePendingLine caps the unterminated tail held between writes. A real
+// `data:` line is a few hundred bytes, so a longer tail is mid-payload content
+// streaming through and is dropped rather than buffered without bound.
+const maxKeepalivePendingLine = 64 * 1024
+
+// observe scans written bytes for the identity of the real response. Only a
+// whole `data:` line naming response.created or response.in_progress counts: a
+// frame split across writes is completed by the next call, and the `\n\n` that
+// terminates an event resets the tail so a keep-alive can never be spliced into
+// one.
+func (k *responsesKeepalive) observe(b []byte) {
+	k.pending.Write(b)
+	for {
+		nl := bytes.IndexByte(k.pending.Bytes(), '\n')
+		if nl < 0 {
+			break
+		}
+		line := k.pending.Next(nl + 1)
+		k.readIdentity(line)
+	}
+	if k.pending.Len() > maxKeepalivePendingLine {
+		k.pending.Reset()
+	}
+}
+
+// readIdentity takes id/created_at/model off one complete SSE line.
+func (k *responsesKeepalive) readIdentity(line []byte) {
+	line = bytes.TrimRight(line, "\r\n")
+	if !bytes.HasPrefix(line, []byte("data:")) {
+		return
+	}
+	if !bytes.Contains(line, []byte(`"response.created"`)) && !bytes.Contains(line, []byte(`"response.in_progress"`)) {
+		return
+	}
+	var event struct {
+		Response *struct {
+			ID        *string `json:"id"`
+			CreatedAt *int64  `json:"created_at"`
+			Model     *string `json:"model"`
+		} `json:"response"`
+	}
+	if err := json.Unmarshal(line[5:], &event); err != nil || event.Response == nil {
+		return
+	}
+	r := event.Response
+	if r.ID == nil || *r.ID == "" || r.CreatedAt == nil || r.Model == nil || *r.Model == "" {
+		return
+	}
+	k.id, k.created, k.model, k.haveID = *r.ID, *r.CreatedAt, *r.Model, true
+}
+
+// frame renders the keep-alive event. The caller holds the lock.
+func (k *responsesKeepalive) frame() []byte {
+	id, created, model := k.id, k.created, k.model
+	if !k.haveID {
+		if k.fallback == "" {
+			k.fallback = fmt.Sprintf("resp_keepalive_%d", time.Now().UnixNano())
+		}
+		id, created, model = k.fallback, time.Now().Unix(), "keepalive"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"type":            "response.in_progress",
+		"sequence_number": 1,
+		"response": map[string]any{
+			"id":                  id,
+			"object":              "response",
+			"created_at":          created,
+			"status":              "in_progress",
+			"model":               model,
+			"output":              []any{},
+			"error":               nil,
+			"incomplete_details":  nil,
+			"background":          false,
+			"parallel_tool_calls": true,
+			"tool_choice":         "auto",
+			"tools":               []any{},
+		},
+	})
+	if err != nil {
+		// json.Marshal of a map of JSON-native values cannot fail; a frame is
+		// still owed to the client if it somehow does.
+		return DefaultHeartbeatFrame
+	}
+	return append(append([]byte("event: response.in_progress\ndata: "), payload...), '\n', '\n')
 }

@@ -198,7 +198,7 @@ func (h *ChatHandler) handleClaudeUpstreamJSON(ctx context.Context, w http.Respo
 // handleClaudeUpstreamStream pipes a Claude Messages SSE stream to a Chat
 // Completions client, translating each event into an OpenAI chunk.
 func (h *ChatHandler) handleClaudeUpstreamStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, startTime time.Time, metrics *streamMetrics) error {
-	hw := internalproxy.NewHeartbeatWriter(ctx, w, 0)
+	hw := internalproxy.NewHeartbeatWriterResponses(ctx, w, 0)
 	defer func() { _ = hw.Close() }()
 	flusher := internalproxy.WriteSSEHeaders(hw)
 	// A Messages stream that omits `model` still has to echo one back, and the

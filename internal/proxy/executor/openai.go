@@ -304,6 +304,11 @@ func sseStream(o sseStreamOpts) error {
 	}
 
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
+	if translator.IsResponsesClient(ctx) {
+		// A Responses client on a Responses upstream: the body is relayed
+		// untouched, but its keep-alive still has to be a Responses event.
+		hw = proxy.NewHeartbeatWriterResponsesFor(hw)
+	}
 	defer hw.Close()
 	flusher := proxy.WriteSSEHeaders(hw)
 

@@ -252,7 +252,7 @@ func StreamChatToResponses(ctx context.Context, w http.ResponseWriter, upstream 
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
+	hw := proxy.NewHeartbeatWriterResponses(ctx, w, 0)
 	defer hw.Close()
 	flusher := proxy.WriteSSEHeaders(hw)
 
@@ -324,8 +324,10 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 	// the fitted name would leave the client holding a tool_call it never
 	// declared, which is the same class of break the fitting exists to avoid.
 	if req.IsStream {
+		hw := proxy.NewHeartbeatWriterResponses(req.Ctx, w, 0)
+		defer func() { _ = hw.Close() }()
 		return sseStream(sseStreamOpts{
-			W: w, Upstream: upstream, Translate: false,
+			W: hw, Upstream: upstream, Translate: false,
 			StartTime: req.StartTime, TTFT: req.TTFT, Buf: req.ResponseBuf, Ctx: req.Ctx,
 			ToolNameMap: req.ToolNameMap,
 		})
