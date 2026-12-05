@@ -816,6 +816,13 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	"specstream": {
+		BaseURL:      "https://api.specstream.ai/v1/web-search",
+		AuthHeader:   "Authorization",
+		AuthScheme:   "bearer",
+		SearchURL:    "https://api.specstream.ai/v1/web-search",
+		SearchMethod: "GET",
+	},
 	"linkup": {
 		BaseURL:      "https://api.linkup.so/v1/search",
 		AuthHeader:   "Authorization",
