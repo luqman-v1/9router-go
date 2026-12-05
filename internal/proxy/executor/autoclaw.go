@@ -192,6 +192,14 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		}
 		raw = folded
 	}
+	// The folded body carries the upstream's real usage, including the
+	// cached-prompt count. The streaming path captures it per chunk; this
+	// path used to write the body and return, so the handler fell back to a
+	// body-size estimate that recorded cache=0 and billed a 75k-token turn as
+	// a few dozen tokens.
+	if usage := translator.ParseResponseUsage(raw); usage != nil {
+		translator.SetUsage(req.Ctx, usage)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	_, writeErr := w.Write(raw)

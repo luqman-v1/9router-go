@@ -3,6 +3,7 @@ package executor
 import (
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/oauth"
+	"9router/proxy/internal/translator"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -287,7 +288,7 @@ func TestAutoclawExecutorNonStreamFoldsSSEIntoJSON(t *testing.T) {
 		_, _ = w.Write([]byte(
 			`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1730000000,"model":"zai_glm-5.3-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"hello "}}]}` + "\n\n" +
 				`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1730000000,"model":"zai_glm-5.3-flash","choices":[{"index":0,"delta":{"content":"world"}}]}` + "\n\n" +
-				`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1730000000,"model":"zai_glm-5.3-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}` + "\n\n" +
+				`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1730000000,"model":"zai_glm-5.3-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9,"prompt_tokens_details":{"cached_tokens":5}}}` + "\n\n" +
 				"data: [DONE]\n\n"))
 	}))
 	defer srv.Close()
@@ -350,6 +351,20 @@ func TestAutoclawExecutorNonStreamFoldsSSEIntoJSON(t *testing.T) {
 	}
 	if doc.Usage.TotalTokens != 9 {
 		t.Errorf("usage.total_tokens = %d, want 9", doc.Usage.TotalTokens)
+	}
+
+	// The non-stream lane must publish the folded usage to the handler instead
+	// of letting it fall back to a body-size estimate. A missing capture is
+	// exactly what recorded cached=0 on a cache-hit turn.
+	usage := translator.GetAndClearUsage(t.Context())
+	if usage == nil {
+		t.Fatal("non-stream usage was not captured")
+	}
+	if usage.PromptTokens != 7 || usage.CompletionTokens != 2 {
+		t.Errorf("usage = prompt %d / completion %d, want 7 / 2", usage.PromptTokens, usage.CompletionTokens)
+	}
+	if got := usage.GetCachedTokens(); got != 5 {
+		t.Errorf("cached tokens = %d, want 5", got)
 	}
 }
 
