@@ -195,7 +195,7 @@ func modelSatisfiesHard(modelEntry string, hardRequired []string) bool {
 		return false
 	}
 	provider, model, _ := strings.Cut(modelEntry, "/")
-	caps := providers.GetCapabilitiesForModel(provider, model)
+	caps := providers.GetCapabilitiesForModel(providers.ResolveAlias(provider), model)
 	for _, c := range hardRequired {
 		if !capabilityFlag(caps, c) {
 			return false

@@ -584,6 +584,9 @@ func init() {
 		ContextWindow: 272000, MaxOutput: 128000,
 	}
 	providerCapabilities["kiro"] = map[string]Capabilities{
+		// "auto" is Kiro's router mode rather than a catalog model; upstream routes
+		// it to a vision-capable model, so mark Vision: true to keep image turns eligible.
+		"auto":                           {Vision: true},
 		"gpt-5.6-sol":                    kiroGpt56,
 		"gpt-5.6-terra":                  kiroGpt56,
 		"gpt-5.6-luna":                   kiroGpt56,
