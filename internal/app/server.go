@@ -147,6 +147,11 @@ func ProvideServer(p ServerParams) *http.Server {
 			startLiveCatalogPrewarm(shutdown.Context(), p.Repo, p.ChatHandler)
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
 			startHeadroomOnBoot(p.Repo, config.ResolveDataDir())
+			// The expose tunnels are supervised for the life of the process:
+			// an enabled tunnel resumes on boot and recovers after sleep, a
+			// network change, or cloudflared exiting. The gates read the
+			// settings row per tick, so a dashboard toggle needs no call here.
+			startTunnelWatchdog(shutdown.Context(), p.Repo)
 			// free-pi's ad creatives are fetched in the background so the
 			// banner is already there when a connection page is opened. This
 			// warms the cache only — the impression is still fired by the
