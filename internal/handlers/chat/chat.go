@@ -78,6 +78,10 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing model")
 		return
 	}
+	if invalidModelHeaderValue(reqBody.Model) {
+		writeInvalidModelError(w)
+		return
+	}
 
 	// Bypass synthetic requests (Claude Code naming, warmup, keepalive)
 	if handleBypassRequest(w, body, reqBody.Model, reqBody.Stream) {
