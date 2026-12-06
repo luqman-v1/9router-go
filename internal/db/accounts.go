@@ -466,7 +466,7 @@ func (r *Repo) clearConnectionModelLocks(ctx context.Context, id, data string) e
 		args = append(args, "$.\""+f+"\"")
 	}
 	q += ", '$.backoffLevel', 0), updatedAt = ? WHERE id = ?"
-	args = append(args, id, nowUTC())
+	args = append(args, nowUTC(), id)
 	_, err := r.db.ExecContext(ctx, q, args...)
 	return err
 }
