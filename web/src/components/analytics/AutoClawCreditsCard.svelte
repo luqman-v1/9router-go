@@ -1,11 +1,13 @@
 <script lang="ts">
   /**
-   * AutoClaw credits, in the Quota Tracker page's own format: one
-   * credit-balance row drawn by the same QuotaTable the page's other rows use
-   * (the shape quota/parse.ts gives deepseek and ollama balances). The
-   * snapshot is the only read surface — AutoClaw keeps its balance behind a
-   * private IPC bridge — and a missing snapshot draws nothing, so a host
-   * without the collector sees no row.
+   * AutoClaw credits as one more account card on the Quota Tracker page: the
+   * same card chrome every connection card on this page uses (rounded-[14px]
+   * surface, border-b header with icon + name + muted subline, `px-2 py-1.5`
+   * body), and inside the body the same credit-balance row shape
+   * quota/parse.ts gives deepseek and ollama, drawn by the page's own
+   * QuotaTable. The snapshot is the only read surface — AutoClaw keeps its
+   * balance behind a private IPC bridge — and a missing snapshot draws
+   * nothing, so a host without the collector sees no card at all.
    */
   import type { AutoClawCredits } from '../../api/types'
   import { request } from '../../api/runtime'
@@ -28,7 +30,7 @@
     data
       ? [
           {
-            name: 'AutoClaw credits',
+            name: 'Zai points',
             used: 0,
             total: data.total,
             isCreditBalance: true,
@@ -40,5 +42,25 @@
 </script>
 
 {#if row.length > 0}
-  <QuotaTable quotas={row} compact />
+  <div
+    class="flex min-w-0 flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)]"
+  >
+    <!-- Card header, same chrome as the connection cards above -->
+    <div class="border-b border-border-subtle px-3 py-2">
+      <div class="flex min-w-0 items-center gap-2">
+        <div class="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md">
+          <span class="material-symbols-outlined text-[20px] text-primary">smart_toy</span>
+        </div>
+        <div class="min-w-0">
+          <h3 class="truncate text-sm font-semibold text-text-main">AutoClaw</h3>
+          <p class="truncate text-xs text-text-muted">Account credits</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card body: the credit-balance row, same wrapper as the others -->
+    <div class="px-2 py-1.5">
+      <QuotaTable quotas={row} compact />
+    </div>
+  </div>
 {/if}
