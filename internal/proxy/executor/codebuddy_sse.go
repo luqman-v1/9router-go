@@ -1,11 +1,120 @@
 package executor
 
 import (
+	"bytes"
 	json "encoding/json/v2"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 )
+
+// codebuddySSEPatchReader normalizes empty string finish_reason fields (`""`)
+// to `null` line-by-line before downstream SSE relays inspect terminal tokens.
+// Without this, CodeBuddy's per-chunk `finish_reason: ""` disarms sseCopier's
+// terminal injection and leaks non-standard empty finish reasons to clients.
+type codebuddySSEPatchReader struct {
+	src io.Reader
+	buf []byte
+	out []byte
+	eof bool
+	err error
+}
+
+func newCodebuddySSEPatchReader(r io.Reader) io.Reader {
+	return &codebuddySSEPatchReader{src: r}
+}
+
+func (r *codebuddySSEPatchReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for len(r.out) == 0 {
+		if r.err != nil {
+			return 0, r.err
+		}
+		if r.eof {
+			return 0, io.EOF
+		}
+		tmp := make([]byte, 4096)
+		n, err := r.src.Read(tmp)
+		if n > 0 {
+			r.buf = append(r.buf, tmp[:n]...)
+			for {
+				nl := bytes.IndexByte(r.buf, '\n')
+				if nl < 0 {
+					break
+				}
+				line := r.buf[:nl+1]
+				r.out = append(r.out, patchCodebuddySSELine(line)...)
+				r.buf = r.buf[nl+1:]
+			}
+		}
+		if err != nil {
+			if len(r.buf) > 0 {
+				r.out = append(r.out, patchCodebuddySSELine(r.buf)...)
+				r.buf = nil
+			}
+			if err == io.EOF {
+				r.eof = true
+			} else {
+				r.err = err
+			}
+		}
+	}
+	n := copy(p, r.out)
+	r.out = r.out[n:]
+	return n, nil
+}
+
+func patchCodebuddySSELine(line []byte) []byte {
+	trimmed := bytes.TrimLeft(line, " \t")
+	if !bytes.HasPrefix(trimmed, []byte("data:")) {
+		return line
+	}
+	payload := bytes.TrimSpace(trimmed[len("data:"):])
+	if len(payload) == 0 || !bytes.Contains(payload, []byte(`"finish_reason"`)) {
+		return line
+	}
+	var chunk map[string]any
+	if err := json.Unmarshal(payload, &chunk); err != nil {
+		return line
+	}
+	choices, ok := chunk["choices"].([]any)
+	if !ok {
+		return line
+	}
+	modified := false
+	for _, cAny := range choices {
+		c, ok := cAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		if fr, ok := c["finish_reason"].(string); ok && strings.TrimSpace(fr) == "" {
+			c["finish_reason"] = nil
+			modified = true
+		}
+	}
+	if !modified {
+		return line
+	}
+	marshaled, err := json.Marshal(chunk)
+	if err != nil {
+		return line
+	}
+	var term []byte
+	switch {
+	case bytes.HasSuffix(line, []byte("\r\n")):
+		term = []byte("\r\n")
+	case bytes.HasSuffix(line, []byte("\n")):
+		term = []byte("\n")
+	}
+	out := make([]byte, 0, len("data: ")+len(marshaled)+len(term))
+	out = append(out, []byte("data: ")...)
+	out = append(out, marshaled...)
+	out = append(out, term...)
+	return out
+}
 
 // sseToOpenAIJSON re-aggregates OpenAI chat-completions SSE chunks into a
 // single chat.completion JSON object. Returns (nil, false) when raw is not

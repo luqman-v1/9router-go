@@ -16,6 +16,9 @@ const (
 	// ([DONE] received) but never closed with finish_reason. DONE is an
 	// intentional end, so the turn completed: "stop".
 	sseStopTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	// sseToolCallsTerminal completes a DONE-terminated turn that streamed tool
+	// calls without ever emitting a terminal finish_reason.
+	sseToolCallsTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
 	// sseTruncatedTerminal marks a stream that died mid-turn (EOF or read
 	// error before [DONE]): the turn did not complete.
 	sseTruncatedTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"network_error\"}]}\n\n"
@@ -106,15 +109,16 @@ func SSECopyFormat(w http.ResponseWriter, upstream io.Reader, flusher http.Flush
 // Line tracking honors the sentinel only as a real event line, so a terminal
 // frame can be injected ahead of it.
 type sseCopier struct {
-	w           http.ResponseWriter
-	flusher     http.Flusher
-	pending     []byte // unterminated trailing line fragment
-	tail        [sseTailSize]byte
-	tailLen     int
-	trailingNL  int // trailing '\n' count of everything written, capped at 2
-	hasTerminal bool
-	hasDone     bool
-	seenSSE     bool
+	w            http.ResponseWriter
+	flusher      http.Flusher
+	pending      []byte // unterminated trailing line fragment
+	tail         [sseTailSize]byte
+	tailLen      int
+	trailingNL   int // trailing '\n' count of everything written, capped at 2
+	hasTerminal  bool
+	hasToolCalls bool
+	hasDone      bool
+	seenSSE      bool
 	// toolFill mints ids for tool-call fragments that open a new index
 	// without one; nil when the relay carries no chat chunks worth patching.
 	toolFill *StreamToolCallIDFill
@@ -276,7 +280,11 @@ func (c *sseCopier) writeDoneLine() error {
 		return err
 	}
 	if !c.hasTerminal {
-		if err := c.writeRaw([]byte(sseStopTerminal)); err != nil {
+		terminal := sseStopTerminal
+		if c.hasToolCalls {
+			terminal = sseToolCallsTerminal
+		}
+		if err := c.writeRaw([]byte(terminal)); err != nil {
 			return err
 		}
 		c.hasTerminal = true
@@ -407,23 +415,31 @@ func (c *sseCopier) abort(cause error) {
 	c.hasDone = true
 }
 
-// observe records terminal tokens from raw bytes, including tokens split
-// across two reads via the rolling tail window.
+// observe records terminal and tool-call tokens from raw bytes, including
+// tokens split across two reads via the rolling tail window.
 func (c *sseCopier) observe(chunk []byte) {
+	var win []byte
+	joinedWin := func() []byte {
+		if win != nil {
+			return win
+		}
+		head := chunk
+		if len(head) > 32 {
+			head = head[:32]
+		}
+		win = make([]byte, 0, c.tailLen+len(head))
+		win = append(win, c.tail[:c.tailLen]...)
+		win = append(win, head...)
+		return win
+	}
 	if !c.hasTerminal {
-		if sseHasTerminalToken(chunk) {
+		if sseHasTerminalToken(chunk) || (c.tailLen > 0 && sseHasTerminalToken(joinedWin())) {
 			c.hasTerminal = true
-		} else if c.tailLen > 0 {
-			head := chunk
-			if len(head) > 32 {
-				head = head[:32]
-			}
-			win := make([]byte, 0, c.tailLen+len(head))
-			win = append(win, c.tail[:c.tailLen]...)
-			win = append(win, head...)
-			if sseHasTerminalToken(win) {
-				c.hasTerminal = true
-			}
+		}
+	}
+	if !c.hasToolCalls {
+		if sseHasToolCallsToken(chunk) || (c.tailLen > 0 && sseHasToolCallsToken(joinedWin())) {
+			c.hasToolCalls = true
 		}
 	}
 	if len(chunk) >= len(c.tail) {
@@ -560,6 +576,36 @@ func sseHasNonNullValue(p []byte, key string) bool {
 		}
 		if rest[0] != 'n' {
 			return true
+		}
+		p = rest
+	}
+	return false
+}
+
+// sseHasToolCallsToken reports whether bytes carry a non-empty delta.tool_calls
+// array so synthesized terminals emit "tool_calls" instead of "stop".
+func sseHasToolCallsToken(p []byte) bool {
+	needle := []byte(`"tool_calls":`)
+	for len(p) > 0 {
+		idx := bytes.Index(p, needle)
+		if idx < 0 {
+			return false
+		}
+		rest := p[idx+len(needle):]
+		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
+			rest = rest[1:]
+		}
+		if len(rest) == 0 {
+			return false
+		}
+		if rest[0] == '[' {
+			inner := rest[1:]
+			for len(inner) > 0 && (inner[0] == ' ' || inner[0] == '\t') {
+				inner = inner[1:]
+			}
+			if len(inner) > 0 && inner[0] != ']' {
+				return true
+			}
 		}
 		p = rest
 	}
