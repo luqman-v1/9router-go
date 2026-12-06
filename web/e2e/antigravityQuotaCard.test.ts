@@ -98,8 +98,8 @@ afterAll(async () => {
  * Antigravity card was on screen would pass or fail on row order instead.
  */
 async function expandGroups(): Promise<void> {
-  await page.locator('section > button[aria-expanded]').first().waitFor({ timeout: SLOW })
-  const collapsed = page.locator('section > button[aria-expanded="false"]')
+  await page.locator('section button[aria-expanded]').first().waitFor({ timeout: SLOW })
+  const collapsed = page.locator('section button[aria-expanded="false"]')
   for (let i = 0, n = await collapsed.count(); i < n; i++) await collapsed.first().click()
 }
 

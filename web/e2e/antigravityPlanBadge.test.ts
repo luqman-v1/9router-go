@@ -80,8 +80,8 @@ afterAll(async () => {
  * carry aria-expanded, and clicking the first of those navigates away.
  */
 async function expandGroups(): Promise<void> {
-  await page.locator('section > button[aria-expanded]').first().waitFor({ timeout: SLOW })
-  const collapsed = page.locator('section > button[aria-expanded="false"]')
+  await page.locator('section button[aria-expanded]').first().waitFor({ timeout: SLOW })
+  const collapsed = page.locator('section button[aria-expanded="false"]')
   for (let i = 0, n = await collapsed.count(); i < n; i++) await collapsed.first().click()
 }
 

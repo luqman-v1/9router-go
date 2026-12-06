@@ -86,15 +86,17 @@ afterAll(async () => {
  * and which group that is depends on the sort, so a test that assumed the Codex
  * card was on screen would pass or fail on row order rather than on the badge.
  *
- * Scoped to `section >` on purpose: the sidebar's own disclosure buttons also
+ * Scoped to `section` on purpose: the sidebar's own disclosure buttons also
  * carry aria-expanded, and clicking the first of those navigates away from the
- * tracker instead of opening a group.
+ * tracker instead of opening a group. The toggle is a descendant rather than a
+ * direct child because the section header also carries the drag handle and the
+ * reorder arrows, so the button sits inside the header row.
  */
 async function expandGroups(): Promise<void> {
   // The sections are drawn from the connection list, which arrives after the
   // first paint: without this wait the count is 0 and the loop is a no-op.
-  await page.locator('section > button[aria-expanded]').first().waitFor({ timeout: SLOW })
-  const collapsed = page.locator('section > button[aria-expanded="false"]')
+  await page.locator('section button[aria-expanded]').first().waitFor({ timeout: SLOW })
+  const collapsed = page.locator('section button[aria-expanded="false"]')
   for (let i = 0, n = await collapsed.count(); i < n; i++) await collapsed.first().click()
 }
 
