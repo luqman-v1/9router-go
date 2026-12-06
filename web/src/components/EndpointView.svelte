@@ -25,18 +25,11 @@
     navigate,
   }: Props = $props()
 
-  // Local state for the endpoint + tunnel settings. The key list owns its own
-  // state in ApiKeysTable (issue #199); nothing here mirrors it any more.
+  // Access flags for the endpoint card. The key list owns its own state in
+  // ApiKeysTable (issue #199); nothing here mirrors it any more.
   let requireApiKey = $state(false)
   let requireLogin = $state(true)
   let hasPassword = $state(true)
-  // copiedId is also used for the endpoint/tunnel URL buttons below, so it
-  // stays here rather than moving into the table.
-  let copiedId = $state<string | null>(null)
-  // The mapping service the gateway uses when the operator has not set one.
-  // Kept in sync with internal/tunnel.defaultWorkerURL — the backend restores
-  // this same value when the setting is cleared, so the reset button and the
-  // server agree on what "default" means.
 
   // URL visibility. An endpoint URL is a credential in practice: anyone who can
   // read it can call the gateway, so the rows default to masked and reveal on
@@ -83,12 +76,8 @@
     }
   }
 
-  function copy(text: string, id: string) {
+  function copy(text: string) {
     copyToClipboard(text)
-    copiedId = id
-    setTimeout(() => {
-      if (copiedId === id) copiedId = null
-    }, 2000)
   }
 
 
@@ -112,7 +101,7 @@
       pressed={showLocalUrl}
       onSelect={() => (showLocalUrl = !showLocalUrl)}
     />
-    <MenuItem label="Copy URL" icon="content_copy" onSelect={() => copy(localEndpoint, 'local_url')} />
+    <MenuItem label="Copy URL" icon="content_copy" onSelect={() => copy(localEndpoint)} />
     <!-- Local is the only row that is not a tunnel, so it has no tunnel of its
          own to configure — but it is the row an operator lands on first, and
          the Global tab is where both tunnels' behaviour and dashboard access
@@ -160,7 +149,7 @@
     />
 
       <!-- Tunnel (Cloudflare) and Tailscale (Serve / Funnel).
-           Both render through endpointBox, the same snippet Local uses, so all
+           Both render through EndpointUrlRow, the same row Local uses, so all
            three rows are one visual control: a label bar with its action
            button, and the URL on the line beneath it inside the same rounded
            box.
