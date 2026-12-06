@@ -424,6 +424,7 @@ func ChatResponseToGemini(body []byte, model string) ([]byte, error) {
 		if d := in.Usage.PromptTokensDetails; d != nil {
 			usage["cachedContentTokenCount"] = d.CachedTokens
 		}
+		}
 		out["usageMetadata"] = usage
 	}
 	raw, err := json.Marshal(out)
@@ -446,9 +447,10 @@ func ChatChunkToGemini(chunk []byte, model string) ([]byte, bool) {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage *struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-			TotalTokens      int `json:"total_tokens"`
+			PromptTokens        int                  `json:"prompt_tokens"`
+			CompletionTokens    int                  `json:"completion_tokens"`
+			TotalTokens         int                  `json:"total_tokens"`
+			PromptTokensDetails *PromptTokensDetails `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(chunk, &in); err != nil {
@@ -489,11 +491,15 @@ func ChatChunkToGemini(chunk []byte, model string) ([]byte, bool) {
 	}
 	out := map[string]any{"candidates": []any{candidate}}
 	if finish != "" && in.Usage != nil && in.Usage.TotalTokens > 0 {
-		out["usageMetadata"] = map[string]any{
+		usage := map[string]any{
 			"promptTokenCount":     in.Usage.PromptTokens,
 			"candidatesTokenCount": in.Usage.CompletionTokens,
 			"totalTokenCount":      in.Usage.TotalTokens,
 		}
+		if d := in.Usage.PromptTokensDetails; d != nil {
+			usage["cachedContentTokenCount"] = d.CachedTokens
+		}
+		out["usageMetadata"] = usage
 	}
 	if model != "" {
 		out["modelVersion"] = model
