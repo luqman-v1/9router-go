@@ -1,6 +1,6 @@
 ### Added
 
-- **AutoClaw Credits on the Usage page.** A card shows the AutoClaw desktop agent's Zai account credits — current total, reward points, recent spent/earned and the last ledger rows (model calls with their point cost). AutoClaw keeps its balance behind a private IPC bridge, so a local collector (`~/.ciel/bin/autoclaw-credits-snapshot.mjs`, on a 5-minute systemd timer) reads the app's Credits panel over its CDP port and writes `~/.ciel/state/autoclaw-credits.json`; the new `GET /api/usage/autoclaw-credits` serves that snapshot (404 when absent, `AUTOCLAW_SNAPSHOT` overrides the path) and the card renders nothing when it is missing, so a host without AutoClaw sees no change.
+- **AutoClaw credits row on the Quota Tracker page.** A row in the page's existing quota format — the credit-balance shape quota/parse.ts gives deepseek and ollama (💰 emoji, `Credit: <n> credits`, blue balance) — drawn by the page's own QuotaTable, so no bespoke styling and nothing on the Usage page. AutoClaw keeps its balance behind a private IPC bridge, so a local collector (`~/.ciel/bin/autoclaw-credits-snapshot.mjs`, on a 5-minute systemd timer) reads the app's Credits panel over its CDP port and writes `~/.ciel/state/autoclaw-credits.json`; the new `GET /api/usage/autoclaw-credits` serves that snapshot (404 when absent, `AUTOCLAW_SNAPSHOT` overrides the path) and the row renders nothing when it is missing, so a host without AutoClaw sees no change.
 
 ### Verification
 

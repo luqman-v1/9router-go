@@ -23,7 +23,6 @@
   import SummaryKpiCards from './SummaryKpiCards.svelte'
   import UsageBreakdownTable from './UsageBreakdownTable.svelte'
   import UsageByAPIKeyTable from './UsageByAPIKeyTable.svelte'
-  import AutoClawCreditsCard from './AutoClawCreditsCard.svelte'
   import RequestDetailsTab from './RequestDetailsTab.svelte'
   import UsageChart from './UsageChart.svelte'
   import ProviderTopologyCard from './ProviderTopologyCard.svelte'
@@ -708,10 +707,6 @@
         <UsageByAPIKeyTable {period} />
       {/if}
     {/each}
-    <!-- AutoClaw credits: the desktop agent's Zai account points from the local
-         snapshot. Renders nothing when the snapshot is absent, so a host
-         without AutoClaw or the collector never sees a broken panel. -->
-    <AutoClawCreditsCard />
   {:else if section === 'cache'}
     <CacheAnalyticsView>
       {#snippet headerLeft()}
