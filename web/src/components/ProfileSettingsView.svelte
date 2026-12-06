@@ -43,7 +43,6 @@
   // General Settings State
   let requireLogin = $state(false)
   let sessionTimeout = $state('24h')
-  let enableObservability = $state(false)
   let observabilityMode = $state<'full' | 'errors_only' | 'off'>('full')
   let retentionDays = $state<number>(7)
   let maxRequestRecords = $state<number>(5000)
@@ -182,7 +181,6 @@
   $effect(() => {
     if (settings) {
       requireLogin = !!settings.requireLogin
-      enableObservability = !!settings.enableObservability
       if (settings.observabilityMode === 'full' || settings.observabilityMode === 'errors_only' || settings.observabilityMode === 'off') {
         observabilityMode = settings.observabilityMode
       }
@@ -247,7 +245,6 @@
       const s = await api.getSettings()
       if (s) {
         requireLogin = !!s.requireLogin
-        enableObservability = !!s.enableObservability
         if (s.sessionTimeout) sessionTimeout = String(s.sessionTimeout)
         if (s.fallbackStrategy) fallbackStrategy = String(s.fallbackStrategy)
         if (typeof s.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = s.stickyRoundRobinLimit
@@ -433,7 +430,7 @@
       await api.updateSettings({
         requireLogin,
         sessionTimeout,
-        enableObservability,
+        enableObservability: observabilityMode !== 'off',
         observabilityMode,
         retentionDays,
         maxRequestRecords,
@@ -1275,10 +1272,10 @@
           <h2 class="text-sm font-bold text-text-main">Observability & Storage Retention</h2>
         </div>
         <Toggle
-          checked={enableObservability}
+          checked={observabilityMode !== 'off'}
           size="sm"
           label="Enable Observability"
-          onChange={(val) => (enableObservability = val)}
+          onChange={(val) => (observabilityMode = val ? (observabilityMode === 'off' ? 'full' : observabilityMode) : 'off')}
         />
       </div>
 
