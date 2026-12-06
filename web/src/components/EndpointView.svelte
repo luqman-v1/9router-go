@@ -167,7 +167,7 @@
            background — so the card read as three zones instead of one list. -->
     <TunnelSection
       {settings}
-      {requireApiKey}
+      bind:requireApiKey={requireApiKey}
       {requireLogin}
       {hasPassword}
       {navigate}

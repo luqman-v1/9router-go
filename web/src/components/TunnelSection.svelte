@@ -26,7 +26,7 @@
 
   interface Props {
     settings?: Settings
-    requireApiKey: boolean
+    requireApiKey?: boolean
     requireLogin: boolean
     hasPassword: boolean
     navigate?: (tab: ActiveTab) => void
@@ -37,7 +37,7 @@
 
   let {
     settings,
-    requireApiKey,
+    requireApiKey = $bindable(false),
     requireLogin,
     hasPassword,
     navigate,
