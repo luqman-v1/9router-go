@@ -256,43 +256,42 @@ func (r *Resolver) Resolve(ctx context.Context, in ProfileInput) (Resolved, erro
 
 func (r *Resolver) resolveProfile(ctx context.Context, profile string) (Credentials, *time.Time, error) {
 	key := "profile:" + profile
-	now := r.now()
+	var (
+		done chan struct{}
+		now  time.Time
+	)
 
-	r.mu.Lock()
-	entry, cached := r.cache[key]
-	if cached && entry.inflight == nil && entry.expires.After(now) {
-		creds := entry.creds
-		expiry := entry.expires
-		r.mu.Unlock()
-		return creds, &expiry, nil
-	}
-	if cached && entry.inflight != nil {
-		// A resolution is already running for this profile; wait on it rather than
-		// starting a second SSO round trip. The result is written by the goroutine that
-		// owns the entry, never from inside the waiter.
-		wait := entry.inflight
-		r.mu.Unlock()
-		select {
-		case <-wait:
-		case <-ctx.Done():
-			return Credentials{}, nil, fmt.Errorf("aws: waiting for AWS profile %q: %w", profile, ctx.Err())
-		}
+	for {
+		now = r.now()
 		r.mu.Lock()
-		entry, cached = r.cache[key]
+		entry, cached := r.cache[key]
 		if cached && entry.inflight == nil && entry.expires.After(now) {
 			creds := entry.creds
 			expiry := entry.expires
 			r.mu.Unlock()
 			return creds, &expiry, nil
 		}
-		r.mu.Unlock()
-		// The owning resolution failed, or this waiter raced a stale entry. Fall through
-		// and try again; the failure is not cached, so the retry is a real re-resolve.
-	}
+		if cached && entry.inflight != nil {
+			// A resolution is already running for this profile; wait on it rather than
+			// starting a second SSO round trip. The result is written by the goroutine that
+			// owns the entry, never from inside the waiter.
+			wait := entry.inflight
+			r.mu.Unlock()
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return Credentials{}, nil, fmt.Errorf("aws: waiting for AWS profile %q: %w", profile, ctx.Err())
+			}
+			// Re-check the cache or re-coalesce behind a winning waiter on retry so
+			// multiple waking waiters never overwrite each other's inflight channel.
+			continue
+		}
 
-	done := make(chan struct{})
-	r.cache[key] = &cacheEntry{inflight: done}
-	r.mu.Unlock()
+		done = make(chan struct{})
+		r.cache[key] = &cacheEntry{inflight: done}
+		r.mu.Unlock()
+		break
+	}
 
 	creds, err := r.loadProfile(ctx, profile)
 
