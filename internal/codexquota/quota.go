@@ -32,15 +32,16 @@ func (w *Window) Remaining() float64 {
 // 5h and 7d windows; the Review/Spark pairs are separate metered features that
 // upstream also surfaces.
 type Usage struct {
-	Plan          string
-	LimitReached  bool
-	Session       *Window
-	Weekly        *Window
-	ReviewSession *Window
-	ReviewWeekly  *Window
-	SparkSession  *Window
-	SparkWeekly   *Window
-	ResetCredits  int
+	Plan            string
+	LimitReached    bool
+	HasLimitReached bool
+	Session         *Window
+	Weekly          *Window
+	ReviewSession   *Window
+	ReviewWeekly    *Window
+	SparkSession    *Window
+	SparkWeekly     *Window
+	ResetCredits    int
 }
 
 // ---- parsing ---------------------------------------------------------------
@@ -73,8 +74,12 @@ func ParseUsage(body []byte) (*Usage, error) {
 		SparkSession:  toWindow(spark.primary()),
 		SparkWeekly:   toWindow(spark.secondary()),
 	}
-	if b := main.body(); b != nil {
-		usage.LimitReached = b.LimitReached
+	if b := main.body(); b != nil && b.LimitReached != nil {
+		usage.LimitReached = *b.LimitReached
+		usage.HasLimitReached = true
+	} else if main != nil && main.LimitReached != nil {
+		usage.LimitReached = *main.LimitReached
+		usage.HasLimitReached = true
 	}
 	if wire.ResetCredits != nil {
 		usage.ResetCredits = int(math.Max(0, finiteNum(wire.ResetCredits.AvailableCount)))

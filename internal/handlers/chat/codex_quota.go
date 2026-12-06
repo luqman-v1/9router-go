@@ -64,9 +64,11 @@ type CodexConnectionQuota struct {
 	Weekly  CodexQuotaWindow
 	// HasSession/HasWeekly record whether the account actually exposes the
 	// window. An absent window is not an exhausted one and must not block.
-	HasSession bool
-	HasWeekly  bool
-	Plan       string
+	HasSession      bool
+	HasWeekly       bool
+	LimitReached    bool
+	HasLimitReached bool
+	Plan            string
 }
 
 var (
@@ -79,6 +81,10 @@ var (
 	// MinCodexQuotaRefreshInterval prevents hammering wham/usage during a 429
 	// burst, matching MinAntigravityQuotaRefreshInterval.
 	MinCodexQuotaRefreshInterval = 30 * time.Second
+
+	// codexRecoveryProbeTimeout bounds one synchronous out-of-band reset probe
+	// when every Codex connection is currently parked.
+	codexRecoveryProbeTimeout = 5 * time.Second
 )
 
 // codexQuotaExhausted reports whether a cached window means "do not route here
@@ -158,10 +164,58 @@ func filterCodexQuotaExhausted(provider string, conns []*models.ProviderConnecti
 	live := lo.Filter(conns, func(c *models.ProviderConnection, _ int) bool {
 		return c != nil && !IsCodexConnectionExhausted(c.ID)
 	})
-	if len(live) == 0 {
-		return conns
+	if len(live) > 0 || len(conns) == 0 {
+		return live
 	}
-	return live
+	if probeBlockedCodexQuota(conns) {
+		recovered := lo.Filter(conns, func(c *models.ProviderConnection, _ int) bool {
+			return c != nil && !IsCodexConnectionExhausted(c.ID)
+		})
+		if len(recovered) > 0 {
+			return recovered
+		}
+	}
+	return conns
+}
+
+func probeBlockedCodexQuota(conns []*models.ProviderConnection) bool {
+	probed := false
+	for _, c := range conns {
+		if c == nil || c.ID == "" {
+			continue
+		}
+		tok := extractCodexAccessToken(c)
+		if tok == "" {
+			continue
+		}
+		probed = true
+		ctx, cancel := context.WithTimeout(context.Background(), codexRecoveryProbeTimeout)
+		_, _ = RefreshCodexQuota(ctx, nil, c.ID, tok)
+		cancel()
+	}
+	return probed
+}
+
+func extractCodexAccessToken(c *models.ProviderConnection) string {
+	if c == nil || c.Data == "" {
+		return ""
+	}
+	cd, ok := parseConnectionData(c.Data)
+	if !ok {
+		return ""
+	}
+	if cd.AccessToken != "" {
+		return cd.AccessToken
+	}
+	if cd.APIKey != "" {
+		return cd.APIKey
+	}
+	for _, key := range []string{"accessToken", "access_token"} {
+		if s, ok := cd.ProviderSpecificData[key].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // RefreshCodexQuota reads live quota for a connection and caches it, so the
@@ -237,7 +291,11 @@ func RefreshCodexQuota(ctx context.Context, client *http.Client, connectionID, a
 
 // codexQuotaFromUsage converts a wham snapshot into the cached shape.
 func codexQuotaFromUsage(usage *codexquota.Usage) CodexConnectionQuota {
-	q := CodexConnectionQuota{Plan: usage.Plan}
+	q := CodexConnectionQuota{
+		Plan:            usage.Plan,
+		LimitReached:    usage.LimitReached,
+		HasLimitReached: usage.HasLimitReached,
+	}
 	if usage.Session != nil {
 		q.Session = CodexQuotaWindow{
 			RemainingPercentage: usage.Session.Remaining(),
@@ -260,6 +318,9 @@ func codexQuotaFromUsage(usage *codexquota.Usage) CodexConnectionQuota {
 // optimistic refresh must not resurrect the connection. Caller holds
 // codexQuotaMu.
 func codexApplyActiveBlock(connectionID string, fresh CodexConnectionQuota, now time.Time) CodexConnectionQuota {
+	if fresh.HasLimitReached && !fresh.LimitReached {
+		return fresh
+	}
 	prev, ok := codexQuotaCache[connectionID]
 	if !ok || !prev.HasSession {
 		return fresh
