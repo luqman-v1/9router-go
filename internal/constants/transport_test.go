@@ -193,6 +193,70 @@ func TestConfigureHTTP2Ping(t *testing.T) {
 	})
 }
 
+// TestResolveResponseHeaderTimeout pins the FETCH_CONNECT_TIMEOUT_MS override,
+// its fallback on unset/invalid input, and the ceiling that keeps a typo from
+// disabling the dead-connection guard.
+func TestResolveResponseHeaderTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want time.Duration
+		ok   bool
+	}{
+		{name: "unset uses the config field", raw: "", want: 0, ok: false},
+		{name: "zero is ignored", raw: "0", want: 0, ok: false},
+		{name: "negative is ignored", raw: "-5", want: 0, ok: false},
+		{name: "non-numeric is ignored", raw: "ten", want: 0, ok: false},
+		{name: "milliseconds", raw: "600000", want: 10 * time.Minute, ok: true},
+		{name: "above the ceiling is clamped", raw: "999999999", want: maxResponseHeaderTimeout, ok: true},
+		// Just past int64-nanosecond range: ms*1e6 wraps negative. Clamping
+		// after the conversion would let that negative value slip past the
+		// ceiling check, so the clamp must happen in milliseconds first.
+		{name: "overflowing value is clamped", raw: "9223372036855", want: maxResponseHeaderTimeout, ok: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(ResponseHeaderTimeoutEnv, tt.raw)
+			got, ok := resolveResponseHeaderTimeout()
+			if ok != tt.ok {
+				t.Fatalf("resolveResponseHeaderTimeout() ok = %v, want %v", ok, tt.ok)
+			}
+			if got != tt.want {
+				t.Errorf("resolveResponseHeaderTimeout() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestNewTransportAppliesResponseHeaderTimeoutOverride proves the operator's
+// env var actually reaches the transport the chat handler builds, while an
+// explicit per-call value is left alone.
+func TestNewTransportAppliesResponseHeaderTimeoutOverride(t *testing.T) {
+	t.Run("default config is overridden", func(t *testing.T) {
+		t.Setenv(ResponseHeaderTimeoutEnv, "600000")
+		tr := DefaultHTTPTransportConfig.NewTransport()
+		if tr.ResponseHeaderTimeout != 10*time.Minute {
+			t.Errorf("ResponseHeaderTimeout = %v, want 10m", tr.ResponseHeaderTimeout)
+		}
+	})
+
+	t.Run("explicit value wins", func(t *testing.T) {
+		t.Setenv(ResponseHeaderTimeoutEnv, "600000")
+		tr := HTTPTransportConfig{ResponseHeaderTimeout: 30 * time.Second}.NewTransport()
+		if tr.ResponseHeaderTimeout != 30*time.Second {
+			t.Errorf("ResponseHeaderTimeout = %v, want the explicit 30s", tr.ResponseHeaderTimeout)
+		}
+	})
+
+	t.Run("unset keeps the default", func(t *testing.T) {
+		t.Setenv(ResponseHeaderTimeoutEnv, "")
+		tr := DefaultHTTPTransportConfig.NewTransport()
+		if tr.ResponseHeaderTimeout != DefaultResponseHeaderTimeout {
+			t.Errorf("ResponseHeaderTimeout = %v, want %v", tr.ResponseHeaderTimeout, DefaultResponseHeaderTimeout)
+		}
+	})
+}
+
 // TestDefaultConfigReachesTheTransport pins the end-to-end path an operator's
 // env var takes: DefaultHTTPTransportConfig reads RELAY_HTTP2_PING_IDLE_TIMEOUT
 // at package init, and NewSafeTransport — the transport every chat request goes
