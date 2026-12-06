@@ -1,5 +1,11 @@
 package providers
 
+// FreebuffChatUserAgent is the User-Agent the shipped Freebuff CLI sends on
+// chat completions. The registry entry and the executor must agree: the
+// registry headers are applied last, so a drifting copy here would silently
+// override the executor's value.
+const FreebuffChatUserAgent = "ai-sdk/openai-compatible/0.0.0-test/codebuff"
+
 // KnownProviders maps provider IDs to their upstream configuration.
 var KnownProviders = map[string]ProviderConfig{
 	"openai": {
@@ -771,7 +777,11 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{
-			"User-Agent": "ai-sdk/openai-compatible/1.0/codebuff",
+			// The User-Agent the shipped Freebuff CLI sends on chat
+			// completions. The executor sets the same value; this registry
+			// entry must not drift from it, because the registry headers are
+			// applied last and would otherwise override the executor's.
+			"User-Agent": FreebuffChatUserAgent,
 		},
 	},
 

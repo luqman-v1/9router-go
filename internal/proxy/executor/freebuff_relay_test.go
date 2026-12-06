@@ -108,7 +108,7 @@ func TestFreebuffRelay_SessionReleaseLandsOnSessionEndpoint(t *testing.T) {
 	if refund != 3 {
 		t.Errorf("refund = %d, want 3", refund)
 	}
-	assertLanded(t, relay, freebuffSessionPath)
+	assertLanded(t, relay, freebuffSessionPath+freebuffAttemptReleaseSuffix)
 }
 
 // A connection that is not relayed sends no relay headers.
