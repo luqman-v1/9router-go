@@ -109,7 +109,10 @@ func ForwardCodebuddyCN(w http.ResponseWriter, req *Request) error {
 		}
 		stallReader := proxy.NewStallReaderWithContext(req.Ctx, resp.Body, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "codebuddy-cn")
 		defer func() { _ = stallReader.Close() }() // stops the shutdown watcher + stall timer
-		return execSSEStream(w, stallReader, req)
+		// CodeBuddy pads every per-choice frame with finish_reason "" and
+		// closes with a bare [DONE]; normalize before the relay so the client
+		// gets null and the terminal injector stays armed.
+		return execSSEStream(w, stallReader, req, proxy.NormalizeEmptyFinishReason)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
