@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	json "encoding/json/v2"
 
@@ -393,5 +394,132 @@ func TestHandleAuthStatus_SSOFlagsAndIdentity(t *testing.T) {
 	}
 	if status["oidcConfigured"] != true || status["samlConfigured"] != true {
 		t.Errorf("expected both SSO flags true, got %v", status)
+	}
+}
+
+// sessionCookieFrom returns the auth cookie a handler wrote, or nil.
+func sessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.CookieName {
+			return c
+		}
+	}
+	return nil
+}
+
+// TestHandleAuthLogin_HonorsSessionTimeout pins the contract of the Settings
+// dropdown: the stored sessionTimeout decides both the token expiry and the
+// cookie lifetime, and "never" issues a token without an expiry.
+func TestHandleAuthLogin_HonorsSessionTimeout(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	storePassword(t, repo, "s3cret-pass")
+	h := NewDashboardHandler(repo)
+
+	const neverMaxAge = 400 * 24 * 60 * 60 // browsers cap persisted cookies at 400 days
+	cases := []struct {
+		setting    string
+		wantMaxAge int
+		wantTTL    time.Duration
+	}{
+		{"15m", 15 * 60, 15 * time.Minute},
+		{"7d", 7 * 24 * 60 * 60, 7 * 24 * time.Hour},
+		{"never", neverMaxAge, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.setting, func(t *testing.T) {
+			if err := repo.UpdateSettingsRaw(map[string]any{"sessionTimeout": tc.setting}); err != nil {
+				t.Fatalf("set sessionTimeout: %v", err)
+			}
+			rec := postLogin(t, h, "s3cret-pass")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("login = %d: %s", rec.Code, rec.Body.String())
+			}
+			session := sessionCookieFrom(t, rec)
+			if session == nil {
+				t.Fatal("login must set the session cookie")
+			}
+			if session.MaxAge != tc.wantMaxAge {
+				t.Errorf("cookie MaxAge = %d, want %d for sessionTimeout %q", session.MaxAge, tc.wantMaxAge, tc.setting)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+			req.AddCookie(session)
+			claims := auth.SessionClaimSet(req)
+			if claims == nil {
+				t.Fatal("session cookie must decode")
+			}
+			if tc.wantTTL == 0 {
+				if claims.Exp != 0 {
+					t.Errorf("never token Exp = %d, want 0 (no expiry)", claims.Exp)
+				}
+				return
+			}
+			want := time.Now().Add(tc.wantTTL).Unix()
+			if claims.Exp < want-5 || claims.Exp > want+5 {
+				t.Errorf("token Exp = %d, want about %d", claims.Exp, want)
+			}
+		})
+	}
+}
+
+// TestHandleUpdateSettings_ReissuesCookieOnSessionTimeoutChange pins the
+// immediate effect: saving "never" must re-issue the operator's own cookie,
+// not leave the current 24h token in place until the next login.
+func TestHandleUpdateSettings_ReissuesCookieOnSessionTimeoutChange(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	storePassword(t, repo, "s3cret-pass")
+	h := NewDashboardHandler(repo)
+
+	login := postLogin(t, h, "s3cret-pass")
+	session := sessionCookieFrom(t, login)
+	if session == nil {
+		t.Fatal("login must set the session cookie")
+	}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"sessionTimeout":"never"}`))
+	req.AddCookie(session)
+	rec := httptest.NewRecorder()
+	h.HandleUpdateSettings(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update settings = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	reissued := sessionCookieFrom(t, rec)
+	if reissued == nil {
+		t.Fatal("changing sessionTimeout must re-issue the caller's session cookie")
+	}
+	if want := 400 * 24 * 60 * 60; reissued.MaxAge != want {
+		t.Errorf("re-issued cookie MaxAge = %d, want %d", reissued.MaxAge, want)
+	}
+	next := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	next.AddCookie(reissued)
+	claims := auth.SessionClaimSet(next)
+	if claims == nil {
+		t.Fatal("re-issued session cookie must decode")
+	}
+	if claims.Exp != 0 {
+		t.Errorf("re-issued never token Exp = %d, want 0", claims.Exp)
+	}
+}
+
+func TestHandleUpdateSettings_RejectsUnknownSessionTimeout(t *testing.T) {
+	authTestEnv(t)
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"sessionTimeout":"30m"}`))
+	rec := httptest.NewRecorder()
+	NewDashboardHandler(repo).HandleUpdateSettings(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown sessionTimeout = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "sessionTimeout") {
+		t.Errorf("error must name sessionTimeout, got %s", rec.Body.String())
 	}
 }
