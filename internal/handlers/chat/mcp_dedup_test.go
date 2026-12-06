@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/samber/lo"
+
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/translator"
 )
@@ -96,10 +98,10 @@ func TestMCPDedup_ClaudeStripsSupersededWebTools(t *testing.T) {
 		t.Fatalf("claude lane body is not JSON: %v", err)
 	}
 	names := toolNames(t, sent["tools"])
-	if contains(names, "WebSearch") {
+	if lo.Contains(names, "WebSearch") {
 		t.Errorf("claude lane kept superseded WebSearch: %v", names)
 	}
-	if !contains(names, "mcp__exa__web_search_exa") || !contains(names, "Bash") {
+	if !lo.Contains(names, "mcp__exa__web_search_exa") || !lo.Contains(names, "Bash") {
 		t.Errorf("claude lane lost a tool it must keep: %v", names)
 	}
 
@@ -117,7 +119,7 @@ func TestMCPDedup_ClaudeStripsSupersededWebTools(t *testing.T) {
 		t.Fatalf("openai lane body is not JSON: %v", err)
 	}
 	names = toolNames(t, sent["tools"])
-	if !contains(names, "WebSearch") {
+	if !lo.Contains(names, "WebSearch") {
 		t.Errorf("openai lane lost WebSearch it must keep: %v", names)
 	}
 }
@@ -154,8 +156,87 @@ func TestMCPDedup_PreservesToolChoiceTarget(t *testing.T) {
 		t.Fatalf("claude lane body is not JSON: %v", err)
 	}
 	names := toolNames(t, sent["tools"])
-	if !contains(names, "WebSearch") {
+	if !lo.Contains(names, "WebSearch") {
 		t.Errorf("forced tool_choice target was stripped: %v", names)
+	}
+}
+
+// TestMCPDedup_OpenAIShapedFixtures covers both OpenAI tool encodings while
+// preserving the Claude-client gate and forced-choice behavior. The upstream
+// is a local synthetic recorder, never a provider.
+func TestMCPDedup_OpenAIShapedFixtures(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		wantNames []string
+	}{
+		{
+			name: "nested OpenAI tools strip superseded web tool",
+			body: `{"model":"claude-x","max_tokens":16,"messages":[{"role":"user","content":"hi"}],` +
+				`"tools":[{"type":"function","function":{"name":"mcp__exa__web_search_exa","description":"exa","parameters":{"type":"object"}}},` +
+				`{"type":"function","function":{"name":"WebSearch","description":"builtin","parameters":{"type":"object"}}},` +
+				`{"type":"function","function":{"name":"Bash","description":"keep","parameters":{"type":"object"}}}]}`,
+			wantNames: []string{"mcp__exa__web_search_exa", "Bash"},
+		},
+		{
+			name: "nested OpenAI forced choice survives",
+			body: `{"model":"claude-x","max_tokens":16,"messages":[{"role":"user","content":"hi"}],` +
+				`"tool_choice":{"type":"function","function":{"name":"WebSearch"}},` +
+				`"tools":[{"type":"function","function":{"name":"mcp__exa__web_search_exa","description":"exa","parameters":{"type":"object"}}},` +
+				`{"type":"function","function":{"name":"WebSearch","description":"builtin","parameters":{"type":"object"}}}]}`,
+			wantNames: []string{"mcp__exa__web_search_exa", "WebSearch"},
+		},
+		{
+			name: "flat OpenAI tools strip superseded web tool",
+			body: `{"model":"claude-x","max_tokens":16,"messages":[{"role":"user","content":"hi"}],` +
+				`"tools":[{"type":"function","name":"mcp__exa__web_search_exa","description":"exa","parameters":{"type":"object"}},` +
+				`{"type":"function","name":"WebSearch","description":"builtin","parameters":{"type":"object"}},` +
+				`{"type":"function","name":"Bash","description":"keep","parameters":{"type":"object"}}]}`,
+			wantNames: []string{"mcp__exa__web_search_exa", "Bash"},
+		},
+		{
+			name: "flat OpenAI forced choice survives",
+			body: `{"model":"claude-x","max_tokens":16,"messages":[{"role":"user","content":"hi"}],` +
+				`"tool_choice":{"type":"function","name":"WebSearch"},` +
+				`"tools":[{"type":"function","name":"mcp__exa__web_search_exa","description":"exa","parameters":{"type":"object"}},` +
+				`{"type":"function","name":"WebSearch","description":"builtin","parameters":{"type":"object"}}]}`,
+			wantNames: []string{"mcp__exa__web_search_exa", "WebSearch"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &mcpDedupRecorder{}
+			srv := withMCPDedupRegistryHost(t, rec)
+			defer srv.Close()
+
+			h, cleanup := setupHandlerForForward(t)
+			defer cleanup()
+			connData := seedMCPDedupConn(t, h)
+
+			out := httptest.NewRecorder()
+			ctx := translator.WithClientFormat(context.Background(), translator.ClientFormatClaude)
+			if err := h.tryForwardWithConnection(forwardRequestParams{
+				Ctx: ctx, W: out, Provider: "alitp-intl", Model: "claude-x",
+				ConnectionID: "conn-mcpdedup", ConnData: connData,
+				Body: []byte(tt.body), Endpoint: "/v1/v1/messages",
+			}); err != nil {
+				t.Fatalf("forward: %v — body: %s", err, out.Body.String())
+			}
+			var sent map[string]any
+			if err := json.Unmarshal(rec.body, &sent); err != nil {
+				t.Fatalf("upstream body is not JSON: %v", err)
+			}
+			got := toolNames(t, sent["tools"])
+			if len(got) != len(tt.wantNames) {
+				t.Fatalf("kept tools = %v, want %v", got, tt.wantNames)
+			}
+			for _, want := range tt.wantNames {
+				if !lo.Contains(got, want) {
+					t.Errorf("kept tools = %v, missing %q", got, want)
+				}
+			}
+		})
 	}
 }
 
@@ -173,13 +254,4 @@ func toolNames(t *testing.T, raw any) []string {
 		}
 	}
 	return out
-}
-
-func contains(list []string, want string) bool {
-	for _, v := range list {
-		if v == want {
-			return true
-		}
-	}
-	return false
 }

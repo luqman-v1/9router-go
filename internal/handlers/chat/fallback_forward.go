@@ -363,6 +363,19 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	} else if err != nil {
 		log.Warn("fallback", "sanitize failed", "provider", provider, "model", model, "error", err)
 	}
+	// Claude clients that declare an Exa/Tavily/BrowserMCP tool get the
+	// superseded built-in web tools stripped, so the model is not offered two
+	// ways to do the same thing (decolua/9router toolDeduper.js DEDUP_RULES,
+	// master 5ae63d228). The gate is the calling client's wire format, not
+	// the translated body shape: a combo can leave a /v1/messages caller on
+	// an OpenAI-shaped body by the time a later member is tried. Run before
+	// tool-name fitting so rules match the declared names.
+	if translator.ClientFormatFrom(ctx) == translator.ClientFormatClaude {
+		if deduped := translator.DedupeToolsClaudeMCP(pipedBody, "claude"); len(deduped) != len(pipedBody) {
+			log.Debug("fallback", "deduped MCP web tools", "provider", provider, "model", model)
+			pipedBody = deduped
+		}
+	}
 	// DeepSeek answers 400 "Tool names must be unique" for a request that
 	// declares the same tool twice, so same-name definitions are collapsed at
 	// the last point before dispatch — after every conversion (OpenAI →
@@ -372,18 +385,6 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if deduped := translator.DedupeToolsDeepSeek(pipedBody, model); len(deduped) != len(pipedBody) {
 		log.Debug("fallback", "deduped duplicate tool names", "provider", provider, "model", model)
 		pipedBody = deduped
-	}
-	// Claude clients that declare an Exa/Tavily/BrowserMCP tool get the
-	// superseded built-in web tools stripped, so the model is not offered two
-	// ways to do the same thing (decolua/9router toolDeduper.js DEDUP_RULES,
-	// master 5ae63d228). The gate is the calling client's wire format, not
-	// the translated body shape: a combo can leave a /v1/messages caller on
-	// an OpenAI-shaped body by the time a later member is tried.
-	if translator.ClientFormatFrom(ctx) == translator.ClientFormatClaude {
-		if deduped := translator.DedupeToolsClaudeMCP(pipedBody, "claude"); len(deduped) != len(pipedBody) {
-			log.Debug("fallback", "deduped MCP web tools", "provider", provider, "model", model)
-			pipedBody = deduped
-		}
 	}
 	// DeepSeek (and Kimi) thinking mode requires every assistant message echoed
 	// back with a reasoning_content field whenever the request declares tools;
