@@ -240,6 +240,71 @@ func TestMCPDedup_OpenAIShapedFixtures(t *testing.T) {
 	}
 }
 
+// TestMCPDedup_OAuthCloakDoesNotBypassRules proves the dedup gate runs before
+// the OAuth cloaking block suffixes client tool names with "_ide". An inert
+// sk-ant-oat token on an Anthropic-shaped upstream takes the cloaking path; the
+// MCP trigger and the superseded built-in must still be matched by their
+// original declared names, not by a suffixed form. A benign fake upstream
+// captures the dispatched body; no live provider.
+func TestMCPDedup_OAuthCloakDoesNotBypassRules(t *testing.T) {
+	rec := &mcpDedupRecorder{}
+	srv := withMCPDedupRegistryHost(t, rec)
+	defer srv.Close()
+
+	h, cleanup := setupHandlerForForward(t)
+	defer cleanup()
+
+	// sk-ant-oat token forces the OAuth cloaking branch (isOAuth || token
+	// substring) on the Anthropic-shaped registry host.
+	data := map[string]any{"apiKey": "sk-ant-oat-test"}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatalf("encode connection data: %v", err)
+	}
+	q := `INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, 'alitp-intl', 'apikey', 'AlitpOauth', 1, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`
+	if _, err := h.Repo.RawDB().Exec(q, "conn-mcpdedup-oauth", string(raw)); err != nil {
+		t.Fatalf("seed oauth connection: %v", err)
+	}
+	_, connData, err := h.getBestConnection("alitp-intl", "conn-mcpdedup-oauth", nil, "claude-x")
+	if err != nil {
+		t.Fatalf("getBestConnection(oauth): %v", err)
+	}
+
+	body := []byte(`{"model":"claude-x","max_tokens":16,"messages":[{"role":"user","content":"hi"}],` +
+		`"tools":[{"name":"mcp__exa__web_search_exa","description":"exa","input_schema":{"type":"object"}},` +
+		`{"name":"WebSearch","description":"builtin","input_schema":{"type":"object"}},` +
+		`{"name":"Bash","description":"keep","input_schema":{"type":"object"}}]}`)
+
+	rec.reset()
+	out := httptest.NewRecorder()
+	ctx := translator.WithClientFormat(context.Background(), translator.ClientFormatClaude)
+	if err := h.tryForwardWithConnection(forwardRequestParams{
+		Ctx: ctx, W: out, Provider: "alitp-intl", Model: "claude-x",
+		ConnectionID: "conn-mcpdedup-oauth", ConnData: connData,
+		Body: body, Endpoint: "/v1/v1/messages",
+	}); err != nil {
+		t.Fatalf("oauth lane forward: %v — body: %s", err, out.Body.String())
+	}
+	var sent map[string]any
+	if err := json.Unmarshal(rec.body, &sent); err != nil {
+		t.Fatalf("oauth lane body is not JSON: %v", err)
+	}
+	names := toolNames(t, sent["tools"])
+	// The client's superseded built-in must be gone. A bare "WebSearch" here
+	// is the cloaker's own decoy (CCDecoyTools), not the client tool; the
+	// bypass signal is the suffixed form the cloaker would have produced from
+	// the client's declaration had dedup run too late.
+	if lo.Contains(names, "WebSearch_ide") {
+		t.Errorf("oauth lane kept superseded WebSearch_ide (dedup bypassed by cloak): %v", names)
+	}
+	if !lo.Contains(names, "mcp__exa__web_search_exa") && !lo.Contains(names, "mcp__exa__web_search_exa_ide") {
+		t.Errorf("oauth lane lost the MCP trigger: %v", names)
+	}
+	if !lo.Contains(names, "Bash") && !lo.Contains(names, "Bash_ide") {
+		t.Errorf("oauth lane lost a tool it must keep: %v", names)
+	}
+}
+
 func toolNames(t *testing.T, raw any) []string {
 	t.Helper()
 	list, ok := raw.([]any)
