@@ -139,7 +139,7 @@ func TestSetupServerRouter_PprofAuthenticated(t *testing.T) {
 	r := chi.NewRouter()
 	SetupServerRouter(r, repo, nil)
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestSetupServerRouter_PprofDisabledByDefault(t *testing.T) {
 	r := chi.NewRouter()
 	SetupServerRouter(r, repo, nil)
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestSetupServerRouter_ModelTestDashboardSession(t *testing.T) {
 		t.Fatalf("anonymous /api/models/test status = %d, want 401", anonRec.Code)
 	}
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -413,7 +413,7 @@ func TestSetupServerRouter_CLIToolsStatusIsADashboardRead(t *testing.T) {
 		t.Fatalf("anonymous /api/cli-tools/all-statuses status = %d, want 401: %s", anonRec.Code, anonRec.Body.String())
 	}
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -478,7 +478,7 @@ func TestSetupServerRouter_CodexResetCreditsAreLive(t *testing.T) {
 	r := chi.NewRouter()
 	SetupServerRouter(r, repo, nil)
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -535,7 +535,7 @@ func TestSetupServerRouter_TunnelRepairOriginIsLive(t *testing.T) {
 	r := chi.NewRouter()
 	SetupServerRouter(r, repo, nil)
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}

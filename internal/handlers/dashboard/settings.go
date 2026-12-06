@@ -90,6 +90,18 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		}
 	}
 
+	// The session lifetime is a closed set the dropdown owns; reject an unknown
+	// value before it is stored and later read back as a blank select.
+	if raw, ok := updates["sessionTimeout"]; ok {
+		value, _ := raw.(string)
+		if _, valid := auth.SessionTTLValue(value); !valid {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest,
+				"sessionTimeout must be one of 15m, 1h, 24h, 7d, never")
+			return
+		}
+	}
+	_, sessionTimeoutChanged := updates["sessionTimeout"]
+
 	// Password change carries current/new instead of a direct `password` write.
 	if _, wantsPasswordChange := updates["newPassword"]; wantsPasswordChange {
 		newPassword, _ := updates["newPassword"].(string)
@@ -113,9 +125,14 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 			return
 		}
 		// The change revoked every session, the caller's included: re-issue the
-		// cookie so the operator who made the change stays signed in.
-		if token, signErr := auth.SignWith(auth.Secret(), time.Now(), extra); signErr == nil {
-			auth.SetCookie(w, r, token)
+		// cookie so the operator who made the change stays signed in. A save that
+		// also changes sessionTimeout stamps the new lifetime immediately.
+		ttl := auth.SessionTTL(h.Repo)
+		if v, ok := updates["sessionTimeout"].(string); ok {
+			ttl = auth.SessionTTLFromSettings(map[string]any{"sessionTimeout": v})
+		}
+		if token, signErr := auth.SignWith(auth.Secret(), time.Now(), extra, ttl); signErr == nil {
+			auth.SetCookie(w, r, token, ttl)
 		}
 	} else {
 		delete(updates, "currentPassword")
@@ -181,6 +198,19 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	}
 	if clearLogo {
 		removeUploadedLogo(previousLogo)
+	}
+
+	// Re-read the lifetime after the write so the operator's own cookie adopts
+	// "never" (or a shorter timeout) now, not at the next login. A password
+	// change already re-issued above; its epoch bump nulls these claims, so the
+	// cookie is not written twice.
+	if sessionTimeoutChanged {
+		if claims := auth.SessionClaimSet(r); claims != nil {
+			ttl := auth.SessionTTL(h.Repo)
+			if token, signErr := auth.SignWith(auth.Secret(), time.Now(), *claims, ttl); signErr == nil {
+				auth.SetCookie(w, r, token, ttl)
+			}
+		}
 	}
 
 	if h.TokenSaver != nil {

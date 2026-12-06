@@ -195,7 +195,7 @@ func TestDashboardAuthGate(t *testing.T) {
 		t.Fatalf("set requireLogin: %v", err)
 	}
 
-	session, err := auth.Sign(auth.Secret(), time.Now())
+	session, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
