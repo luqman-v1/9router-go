@@ -33,3 +33,27 @@ func TestZenChatLaneBodyAllowedToolsStatus(t *testing.T) {
 		t.Error("Local = false, want true for a locally produced refusal")
 	}
 }
+
+// TestZenChatLaneBodyRolelessMessageStatus pins the same fail-closed mapping for
+// a Responses message item with no role: the lane wraps the refusal in a 400
+// UpstreamError so the client sees 4xx, not the generic 502 the forwarder-error
+// path produces for every other conversion failure. The body converts without
+// error on the base commit, so this fails there.
+func TestZenChatLaneBodyRolelessMessageStatus(t *testing.T) {
+	const body = `{"input":[{"type":"message","content":[{"type":"input_text","text":"hi"}]}]}`
+
+	_, err := zenChatLaneBody([]byte(body))
+	if err == nil {
+		t.Fatal("err = nil, want a fail-closed error")
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err = %v (%T), want *proxy.UpstreamError", err, err)
+	}
+	if ue.StatusCode != http.StatusBadRequest {
+		t.Errorf("StatusCode = %d, want 400", ue.StatusCode)
+	}
+	if !ue.Local {
+		t.Error("Local = false, want true for a locally produced refusal")
+	}
+}

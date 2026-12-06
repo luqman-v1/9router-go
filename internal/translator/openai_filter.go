@@ -16,6 +16,13 @@ var ErrNoMessages = errors.New("the request carries no messages")
 // reject, matching the fail-closed contract.
 var ErrInvalidToolChoice = errors.New("allowed_tools matched no declared tool")
 
+// ErrMissingMessageRole reports that a Responses request carries a `message`
+// input item with a missing, empty or null role. OpenAI rejects such an item, so
+// a bridged request (one this gateway rewrites into Chat Completions) fails
+// closed with a 4xx locally instead of forwarding a body the provider would
+// reject. Native /v1/responses passthrough never reaches this check.
+var ErrMissingMessageRole = errors.New("message item is missing a role")
+
 // OpenAI content/message block types missing from the package's existing
 // sets (claude_blocks.go, responses_request.go), mirroring
 // open-sse/translator/schema/blocks.js.

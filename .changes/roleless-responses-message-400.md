@@ -1,0 +1,5 @@
+### Fixed
+
+- Reject a Responses `input` item that carries no role before a bridged request reaches the provider. A `type: "message"` item with a missing, empty or `null` role — and a typeless item that carries content but no role — is now answered with HTTP 400 locally (new `translator.ErrMissingMessageRole`, mapped to 400 by both the `/v1/responses` handler and the Zen chat lane) instead of being forwarded for the upstream to refuse. Native `/v1/responses` passthrough never runs the check, the Droid CLI shape (typeless item with a role) and tool results are preserved, and a bare-string `input` still normalizes to a valid user message. Ported from litellm `0b1cab2588` (#56421) fail-closed behaviour.
+
+Verification: red-on-base first — the new translator, handler and Zen-lane cases fail on `ac4243a88` (roleless body converts and reaches the fake upstream, HTTP 200), then pass with the fix. `go test -race ./internal/translator/ ./internal/proxy/executor/ ./internal/handlers/chat/`, `go vet`, `gofmt -l` clean; synthetic offline inputs only.

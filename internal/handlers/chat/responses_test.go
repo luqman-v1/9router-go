@@ -770,3 +770,76 @@ func TestHandleResponses_AllowedToolsFailClosed(t *testing.T) {
 		t.Errorf("provider was contacted despite fail-closed filter: %s", capture.got())
 	}
 }
+
+// TestHandleResponses_RolelessMessageRejected is the end-to-end contract for a
+// bridged Responses request whose message item carries no role: the gateway
+// answers 400 locally and never contacts the provider. It names no symbol the
+// base commit lacks, so on base the request reaches the upstream and the
+// assertions fail — red on base, green once the conversion fails closed.
+func TestHandleResponses_RolelessMessageRejected(t *testing.T) {
+	capture := &upstreamCapture{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		capture.record(raw)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer upstream.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	seedConnDB(t, database, "bn", "conn-roleless", "sk-roleless", upstream.URL)
+	handler := NewChatHandler(db.NewRepo(database))
+
+	body := `{"model":"bn/claude-sonnet-4.5","input":[{"type":"message","content":[{"type":"input_text","text":"hi"}]}],"stream":true}`
+	req := httptest.NewRequest("POST", "/v1/responses", bytes.NewReader([]byte(body)))
+	rec := httptest.NewRecorder()
+	handler.HandleResponses(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected HTTP 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if capture.got() != "" {
+		t.Errorf("provider was contacted despite roleless message: %s", capture.got())
+	}
+}
+
+// TestHandleResponses_NativePassthroughKeepsRolelessInput is the other side of
+// the same contract: a Responses-native upstream receives the body untouched,
+// so a roleless message is relayed rather than rejected — no bridged conversion
+// runs, so no role check does either. The body is real, not an absent input.
+func TestHandleResponses_NativePassthroughKeepsRolelessInput(t *testing.T) {
+	capture := &upstreamCapture{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		capture.record(raw)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"pong\"}\n\n"))
+		_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n"))
+	}))
+	defer upstream.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	seedConnDB(t, database, "codex", "conn-roleless-native", "sk-codex", upstream.URL+"/responses")
+	handler := NewChatHandler(db.NewRepo(database))
+
+	body := `{"model":"codex/gpt-5.1","input":[{"type":"message","content":[{"type":"input_text","text":"hi"}]}],"stream":true}`
+	req := httptest.NewRequest("POST", "/v1/responses", bytes.NewReader([]byte(body)))
+	rec := httptest.NewRecorder()
+	handler.HandleResponses(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	sent := capture.got()
+	if !strings.Contains(sent, `"input"`) {
+		t.Errorf("native upstream lost its input[] payload: %s", sent)
+	}
+	if strings.Contains(sent, `"messages"`) {
+		t.Errorf("request was translated for a Responses-native upstream: %s", sent)
+	}
+	if !strings.Contains(rec.Body.String(), "response.output_text.delta") {
+		t.Errorf("native events were not relayed:\n%s", rec.Body.String())
+	}
+}

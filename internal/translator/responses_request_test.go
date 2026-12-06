@@ -486,3 +486,79 @@ func TestResponsesToChatRequest_NoToolsLeavesFieldAbsent(t *testing.T) {
 		t.Error("tools must stay absent when the request declared none")
 	}
 }
+
+// A Responses `message` input item with a missing/empty/null role is rejected
+// by every provider, so a bridged request fails closed instead of forwarding a
+// body the upstream would refuse. A typeless item that carries a role is the
+// Droid CLI shape and stays valid; so does a tool result, which has no role by
+// construction.
+func TestResponsesToChatRequest_RolelessMessageRejected(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{
+			name:    "typed message with missing role is rejected",
+			input:   `{"input":[{"type":"message","content":[{"type":"input_text","text":"hi"}]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "typed message with empty role is rejected",
+			input:   `{"input":[{"type":"message","role":"","content":[{"type":"input_text","text":"hi"}]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "typed message with null role is rejected",
+			input:   `{"input":[{"type":"message","role":null,"content":"hi"}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "typeless item with content and no role is rejected",
+			input:   `{"input":[{"content":[{"type":"input_text","text":"hi"}]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "droid role-based item with no type is preserved",
+			input:   `{"input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]}]}`,
+			wantErr: false,
+		},
+		{
+			name:    "typeless item with a role and no content is preserved",
+			input:   `{"input":[{"role":"assistant"}]}`,
+			wantErr: false,
+		},
+		{
+			name:    "valid typed message with role is preserved",
+			input:   `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`,
+			wantErr: false,
+		},
+		{
+			name:    "tool result item is preserved",
+			input:   `{"input":[{"type":"function_call_output","call_id":"c1","output":"42"}]}`,
+			wantErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ResponsesToChatRequest([]byte(tt.input))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// A body with no input key is not a bridged request: it is returned untouched
+// and no role check runs, so a native Responses body keeps its own dialect.
+func TestResponsesToChatRequest_NoInputIsNotChecked(t *testing.T) {
+	const body = `{"model":"gpt-5.1","stream":true}`
+	result := convertRequest(t, body)
+	if result.Converted {
+		t.Error("body without input must not be marked converted")
+	}
+	if string(result.Body) != body {
+		t.Errorf("body = %s, want untouched %s", result.Body, body)
+	}
+}

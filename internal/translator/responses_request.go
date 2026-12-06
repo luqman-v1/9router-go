@@ -83,6 +83,14 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 		return &ResponsesRequestResult{Body: body}, nil
 	}
 
+	// A `message` item with no role is refused by every provider, so a bridged
+	// request fails closed here instead of forwarding a body the upstream would
+	// reject. The check reads the raw array: normalization synthesizes a
+	// role=user item for a bare string input, which must stay valid.
+	if err := validateResponsesInputRoles(rawInput); err != nil {
+		return nil, err
+	}
+
 	items, err := normalizeResponsesInput(rawInput)
 	if err != nil || items == nil {
 		return &ResponsesRequestResult{Body: body}, nil
@@ -152,6 +160,34 @@ func normalizeResponsesInput(raw any) ([]ResponsesInputItem, error) {
 		return items, nil
 	}
 	return nil, nil
+}
+
+// validateResponsesInputRoles rejects a roleless message item in a bridged
+// Responses request. An item typed `message` must carry a role; so must a
+// typeless item that carries content, which is the same malformed message with
+// the type omitted. A typeless item with a role is the Droid CLI shape and a
+// tool result has no role by construction, so both pass.
+func validateResponsesInputRoles(raw any) error {
+	items, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	for _, entry := range items {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		role, _ := item["role"].(string)
+		if role != "" {
+			continue
+		}
+		itemType, _ := item["type"].(string)
+		_, hasContent := item["content"]
+		if itemType == responsesItemMessage || (itemType == "" && hasContent) {
+			return ErrMissingMessageRole
+		}
+	}
+	return nil
 }
 
 func userTextItem(text string) ResponsesInputItem {
