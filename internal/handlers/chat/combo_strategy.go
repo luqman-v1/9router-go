@@ -405,6 +405,8 @@ func (h *ChatHandler) applyComboStrategyForConversation(strategy string, models 
 	case "strict-random":
 		// Deal from a shuffled deck: every member leads once before repeats.
 		return h.orderStrictRandom(orderStateKey(comboName, convKey), models)
+	case "pace", "smart":
+		return h.orderByWindow(strategy, orderStateKey(comboName, convKey), models)
 	case "capacity":
 		fallthrough
 	default:

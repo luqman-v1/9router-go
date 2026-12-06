@@ -255,6 +255,10 @@ func retryAfterWait(ue *upstreamError) (time.Duration, bool) {
 	}
 	note(parseRetryAfterHeader(ue.Header.Get("Retry-After")))
 	note(retryInfoDelay(ue.Body))
+	// Kiro states its window in AWS-style millisecond carriers rather than
+	// Retry-After. Read them here too, so the account cooldown reserved for a
+	// Kiro 429 matches the window Kiro's own clients honour.
+	note(kiroWaitDelay(ue))
 	// extractRetryAfter already resolves quotaResetDelay, "Resets in X" and the
 	// retryAfter/retry_after/resetsAt/resets_at fields; re-reading its string
 	// keeps one owner of the field names.
@@ -262,38 +266,62 @@ func retryAfterWait(ue *upstreamError) (time.Duration, bool) {
 	return longest, found
 }
 
+// retryInfoDetail is one google.rpc error detail carrying a retry wait in either
+// the camelCase or the ProtoJSON snake_case spelling, on the detail itself or in
+// its metadata map.
+type retryInfoDetail struct {
+	Type            string `json:"@type"`
+	RetryDelay      string `json:"retryDelay"`
+	RetryDelaySnake string `json:"retry_delay"`
+	MetadataMap     struct {
+		RetryDelay      string `json:"retryDelay"`
+		RetryDelaySnake string `json:"retry_delay"`
+	} `json:"metadata"`
+}
+
+// retryDelayTier is the spelling precedence a wait is read in: the existing
+// camelCase carrier first, the ProtoJSON snake_case carrier as fallback.
+type retryDelayTier int
+
+const (
+	camelTier retryDelayTier = iota
+	snakeTier
+)
+
+// fields returns the candidate wait strings for one spelling tier, detail first
+// then metadata.
+func (d retryInfoDetail) fields(t retryDelayTier) []string {
+	if t == camelTier {
+		return []string{d.RetryDelay, d.MetadataMap.RetryDelay}
+	}
+	return []string{d.RetryDelaySnake, d.MetadataMap.RetryDelaySnake}
+}
+
 // retryInfoDelay reads the google.rpc.RetryInfo detail a rate-limited Gemini
-// request carries. retryDelay sits on the detail itself, not inside ErrorInfo
-// metadata, so extractResetDuration (which only looks for quotaResetDelay there)
-// never sees it — and Google's most common carrier of the wait was therefore
-// invisible to the whole cooldown/failover path.
+// request carries. Both the camelCase (retryDelay) and the ProtoJSON snake_case
+// (retry_delay) spellings are honored on the detail and in its metadata, with
+// the existing valid camelCase value selected before any snake_case fallback —
+// the precedence parseStructuredRetryDelayField(detail, allowZero, "retryDelay",
+// "retry_delay") pins in upstream router-for-me/CLIProxyAPI@251c401d.
 func retryInfoDelay(body []byte) (time.Duration, bool) {
 	if len(body) == 0 {
 		return 0, false
 	}
 	var rpcErr struct {
 		Error struct {
-			Details []struct {
-				Type        string `json:"@type"`
-				RetryDelay  string `json:"retryDelay"`
-				MetadataMap struct {
-					RetryDelay string `json:"retryDelay"`
-				} `json:"metadata"`
-			} `json:"details"`
+			Details []retryInfoDetail `json:"details"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &rpcErr); err != nil {
 		return 0, false
 	}
-	for _, d := range rpcErr.Error.Details {
-		if !strings.Contains(d.Type, "RetryInfo") && d.RetryDelay == "" && d.MetadataMap.RetryDelay == "" {
-			continue
-		}
-		if dur, ok := parseDurationString(d.RetryDelay); ok {
-			return dur, true
-		}
-		if dur, ok := parseDurationString(d.MetadataMap.RetryDelay); ok {
-			return dur, true
+	for _, tier := range []retryDelayTier{camelTier, snakeTier} {
+		for _, d := range rpcErr.Error.Details {
+			for _, raw := range d.fields(tier) {
+				if dur, ok := parseDurationString(raw); ok {
+					return dur, true
+				}
+			}
 		}
 	}
 	return 0, false

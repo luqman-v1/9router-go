@@ -245,6 +245,14 @@ func TestDashboardAuthGate(t *testing.T) {
 		}
 	})
 
+	t.Run("always-protected blocked-ips refuses a client api key", func(t *testing.T) {
+		res := env.Post(t, "/api/blocked-ips", nil)
+		if res.Status != http.StatusUnauthorized {
+			t.Fatalf("POST /api/blocked-ips with an api key = %d, want 401 (body: %s)",
+				res.Status, truncate(res.Body))
+		}
+	})
+
 	t.Run("requireLogin disabled opens the dashboard", func(t *testing.T) {
 		if err := env.Repo.UpdateSettingsRaw(map[string]any{"requireLogin": false}); err != nil {
 			t.Fatalf("disable requireLogin: %v", err)

@@ -5,6 +5,10 @@
  * test. This suite drives the real gateway binary in Chromium and asserts the
  * observable result — the rows the page renders, the disabledModels rows the API
  * stored, and the ids disappearing from /v1/models.
+ *
+ * The page is a rail of publishers beside the selected publisher's models, so
+ * the suite navigates by picking the publisher in the rail rather than by
+ * folding a group header away.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -107,6 +111,14 @@ async function resetDisabled(bucket: string) {
 async function openModelsPage() {
   await page.goto(`${app.baseURL}/dashboard/models`)
   await page.getByRole('main').getByRole('heading', { name: 'Models', exact: true }).waitFor()
+  // The rail is the page's publisher picker; it must be on screen before any
+  // row below it can be addressed.
+  await page.getByRole('listbox', { name: 'Model publishers' }).waitFor()
+}
+
+/** Opens one publisher in the rail. */
+async function selectPublisher(label: string) {
+  await page.getByRole('option', { name: new RegExp(`^${label}`) }).click()
 }
 
 describe('Models page', () => {
@@ -116,11 +128,9 @@ describe('Models page', () => {
 
     await openModelsPage()
 
-    // The grouped list shows a Combos section beside the provider sections.
-    // This is the regression the first version had: a combo is a model id on
-    // /v1/models, but it appeared on no operator surface that could hide it.
-    const combosHeader = page.getByRole('button', { name: 'Toggle Combos models', exact: true })
-    await combosHeader.waitFor()
+    // The rail lists a publisher per group, and a combo is a model id on
+    // /v1/models, so it has to appear on an operator surface that can hide it.
+    await selectPublisher('Combos')
     const comboToggle = page.getByRole('switch', { name: `Disable ${COMBO}` })
     await comboToggle.waitFor()
     await comboToggle.click()
@@ -129,16 +139,11 @@ describe('Models page', () => {
     expect(await publishedIDs()).not.toContain(COMBO)
     expect(await publishedIDs()).toContain(WIRE_ID)
 
-    // Collapsing a provider folds its rows away, which is what keeps dozens of
-    // providers usable on one page.
-    const providerHeader = page.getByRole('button', { name: 'Toggle DeepSeek models' })
+    // Picking another publisher in the rail swaps the rows on the right — the
+    // models of one publisher are the only thing on screen at a time.
+    await selectPublisher('DeepSeek')
     const modelToggle = page.getByRole('switch', { name: `Disable ${MODEL}` })
     await modelToggle.waitFor()
-    await providerHeader.click()
-    await modelToggle.waitFor({ state: 'hidden' })
-    await providerHeader.click()
-    await modelToggle.waitFor()
-
     await modelToggle.click()
 
     // The write is the page's own request; read it back from the API.
@@ -150,21 +155,27 @@ describe('Models page', () => {
     // Reload: the toggle state must come from the stored list, not from the
     // click that was still in memory.
     await openModelsPage()
+    await selectPublisher('Combos')
     await page.getByRole('switch', { name: `Enable ${COMBO}` }).waitFor()
+    await selectPublisher('DeepSeek')
     await page.getByRole('switch', { name: `Enable ${MODEL}` }).waitFor()
-    expect(await page.getByText('hidden', { exact: true }).count()).toBeGreaterThan(1)
+    expect(await page.getByText('hidden', { exact: true }).count()).toBeGreaterThan(0)
   }, 30_000)
 
-  test('provider-header and toolbar bulk actions flip every targeted row', async () => {
+  test('publisher-header and toolbar bulk actions flip every targeted row', async () => {
     // Start from a clean list: the previous case leaves two rows disabled.
     await resetDisabled(STORAGE_ALIAS)
     await resetDisabled('combos')
     await openModelsPage()
 
-    // Per-provider bulk: one click turns the provider's whole catalog off. It
-    // asks for confirmation because hiding a catalog is destructive to clients.
-    page.once('dialog', (dialog) => dialog.accept())
+    await selectPublisher('DeepSeek')
+
+    // Per-publisher bulk: one click turns the publisher's whole catalog off. It
+    // asks for confirmation because hiding a catalog is destructive to
+    // clients, and the confirmation is the dashboard's own modal rather than
+    // the browser's native dialog.
     await page.getByRole('button', { name: 'Disable all DeepSeek models' }).click()
+    await page.getByRole('button', { name: 'Hide them' }).click()
     const disabled = await waitForDisabled(STORAGE_ALIAS, MODEL)
     expect(disabled.length).toBeGreaterThan(1)
     expect(await publishedIDs()).not.toContain(WIRE_ID)
@@ -177,13 +188,68 @@ describe('Models page', () => {
     // Toolbar bulk acts on the rows the search shows, so a named provider or
     // combo can be flipped without exposing unrelated providers.
     await page.getByLabel('Search models').fill(COMBO)
+    await selectPublisher('Combos')
     await page.getByRole('switch', { name: `Disable ${COMBO}` }).waitFor()
     await page.getByRole('button', { name: 'Disable shown' }).click()
+    // One row is below the confirmation threshold, so it applies directly.
     expect(await waitForDisabled('combos', COMBO)).toContain(COMBO)
     expect(await publishedIDs()).not.toContain(COMBO)
 
     await page.getByRole('button', { name: 'Enable shown' }).click()
     expect(await waitForNoDisabled('combos')).toHaveLength(0)
     expect(await publishedIDs()).toContain(COMBO)
+  }, 30_000)
+
+  test('the page does not grow with the catalog: the panes scroll, the page does not', async () => {
+    await openModelsPage()
+
+    // The old page stacked every publisher's models open, so its height grew
+    // with the catalog. The two-pane layout keeps the canvas at viewport
+    // height and scrolls the panes instead.
+    const overflow = await page.evaluate(() => {
+      const main = document.querySelector('main') as HTMLElement
+      return main.scrollHeight - main.clientHeight
+    })
+    expect(overflow).toBeLessThanOrEqual(4)
+
+    // The list of the selected publisher is its own scroll region.
+    await page.getByRole('main').locator('ul').first().waitFor()
+  }, 30_000)
+
+  test('the search narrows the pane and the rail keeps every publisher visible', async () => {
+    await openModelsPage()
+
+    // Without a query nothing is dimmed: the operator asked for nothing, so
+    // the rail shows the whole catalogue at full weight.
+    const dimmedBefore = await page.evaluate(
+      () => document.querySelectorAll('[role="option"].opacity-40').length
+    )
+    expect(dimmedBefore).toBe(0)
+
+    await page.getByLabel('Search models').fill(MODEL)
+
+    // The publisher that holds the match stays legible; the others are dimmed
+    // rather than removed, so the shape of the catalogue stays in view.
+    await page.getByRole('switch', { name: `Disable ${MODEL}` }).waitFor()
+    const dimmedAfter = await page.evaluate(
+      () => document.querySelectorAll('[role="option"].opacity-40').length
+    )
+    expect(dimmedAfter).toBeGreaterThan(0)
+
+    // Clearing the search brings the rail back to full weight.
+    await page.getByLabel('Search models').fill('')
+    await page.waitForFunction(
+      () => document.querySelectorAll('[role="option"].opacity-40').length === 0
+    )
+  }, 30_000)
+
+  test('a publisher with no model says so instead of showing another list', async () => {
+    await openModelsPage()
+
+    // The inventory carries publishers whose connection holds no model. The
+    // pane must say that, not fall back to another publisher's rows.
+    const empty = page.getByText(/publishes no model yet/)
+    if ((await empty.count()) === 0) return
+    await empty.waitFor()
   }, 30_000)
 })

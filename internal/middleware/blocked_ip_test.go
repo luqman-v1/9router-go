@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"9router/proxy/internal/auth"
 	"9router/proxy/internal/db"
 )
 
@@ -107,5 +109,56 @@ func TestEnforceBlockedIP(t *testing.T) {
 	handler.ServeHTTP(recBadIP, reqBadIP)
 	if recBadIP.Code != http.StatusOK {
 		t.Errorf("unparseable ip fail-open got %d, want 200", recBadIP.Code)
+	}
+}
+
+func TestEnforceBlockedIPAuthenticatedOperatorRecovery(t *testing.T) {
+	t.Setenv("JWT_SECRET", "middleware-test-secret")
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	// The operator's own IP is on the blacklist (self-ban).
+	if _, err := repo.BlockIP("198.51.100.77", "US", "self-ban", "admin"); err != nil {
+		t.Fatalf("BlockIP: %v", err)
+	}
+
+	handler := EnforceBlockedIP(repo)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// A plain client from the blocked IP is still denied: the recovery path
+	// must not weaken enforcement for ordinary traffic.
+	clientReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	clientReq.RemoteAddr = "198.51.100.77:12345"
+	clientRec := httptest.NewRecorder()
+	handler.ServeHTTP(clientRec, clientReq)
+	if clientRec.Code != http.StatusForbidden {
+		t.Errorf("blocked client got %d, want 403", clientRec.Code)
+	}
+
+	// A valid dashboard session from the same blocked IP is admitted so the
+	// operator can reach /api/blocked-ips to unblock it.
+	token, err := auth.Sign(auth.Secret(), time.Now())
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	sessReq := httptest.NewRequest(http.MethodDelete, "/api/blocked-ips?ip=198.51.100.77", nil)
+	sessReq.RemoteAddr = "198.51.100.77:12345"
+	sessReq.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	sessRec := httptest.NewRecorder()
+	handler.ServeHTTP(sessRec, sessReq)
+	if sessRec.Code != http.StatusOK {
+		t.Errorf("operator session recovery got %d, want 200", sessRec.Code)
+	}
+
+	// The local CLI token is the other operator credential and is admitted too.
+	cliReq := httptest.NewRequest(http.MethodDelete, "/api/blocked-ips?ip=198.51.100.77", nil)
+	cliReq.RemoteAddr = "198.51.100.77:12345"
+	cliReq.Header.Set(auth.CLITokenHeader, auth.CLIToken())
+	cliRec := httptest.NewRecorder()
+	handler.ServeHTTP(cliRec, cliReq)
+	if cliRec.Code != http.StatusOK {
+		t.Errorf("operator CLI-token recovery got %d, want 200", cliRec.Code)
 	}
 }

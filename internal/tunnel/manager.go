@@ -1,16 +1,9 @@
 package tunnel
 
 import (
-	"bytes"
 	"context"
-	"encoding/json/v2"
+	"errors"
 	"fmt"
-	net "net"
-	"net/http"
-	"net/netip"
-	neturl "net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -155,6 +148,11 @@ type cancelToken struct {
 
 var svc = &service{cancelToken: &cancelToken{}}
 
+// ErrSpawnInProgress is returned when an enable is already running. It is a
+// distinct sentinel because the dashboard must answer 409 for it, not 500: a
+// start in flight is a retry hint, not a failure.
+var ErrSpawnInProgress = errors.New("tunnel.Enable: a tunnel start is already in progress")
+
 // IsReconnecting reports whether an enable is in flight. The dashboard uses it
 // to show "reconnecting" rather than "stopped".
 func IsReconnecting() bool {
@@ -189,7 +187,7 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 	svc.mu.Lock()
 	if svc.spawnInProgress {
 		svc.mu.Unlock()
-		return nil, fmt.Errorf("tunnel.Enable: a tunnel start is already in progress")
+		return nil, ErrSpawnInProgress
 	}
 	token := &cancelToken{}
 	svc.cancelToken = token
@@ -332,7 +330,7 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 				// dashboard can tell the operator that the URL they handed out
 				// has rotated out from under them.
 				_ = RecordTunnelURL(url)
-				registerURL(shortID, url)
+				_ = registerURL(shortID, url)
 			},
 		})
 		if spawnErr != nil {
@@ -369,8 +367,15 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 	// Registration is a quick-tunnel concern only: it maps a shortId onto a
 	// rotating trycloudflare hostname. A named tunnel's hostname is fixed, so
 	// there is nothing to map and nothing to re-map on reconnect.
+	// If registration fails, publicUrl was never mapped on the worker and will
+	// fail health checks for the entire timeout budget; probe tunnelUrl
+	// directly instead so an active quick tunnel still succeeds.
 	if mode == ModeQuick {
-		registerURL(shortID, tunnelURL)
+		if !registerURL(shortID, tunnelURL) {
+			log.Warn("tunnel", "worker registration failed; probing tunnelUrl directly",
+				"publicUrl", public, "tunnelUrl", tunnelURL, "shortId", shortID)
+			probeURL = tunnelURL
+		}
 	}
 
 	if err := WaitForHealth(ctx, probeURL, func() bool { return token.cancelled }); err != nil {
@@ -378,6 +383,10 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 			log.Warn("tunnel", "public URL not ready but the tunnel itself answers; accepting",
 				"publicUrl", public, "tunnelUrl", tunnelURL)
 		} else {
+			// The connector this enable spawned is abandoned, so it is killed
+			// here. Left running it keeps forwarding on a URL no state file
+			// describes, and the next enable has to kill it anyway.
+			Kill(port)
 			// The health failure is the one error an operator cannot diagnose
 			// from the UI alone: the tunnel process is up, the URL resolved,
 			// and the only missing piece is which of those actually failed.
@@ -442,287 +451,3 @@ func Disable() error {
 	svc.mu.Unlock()
 	return nil
 }
-
-// Status reports the tunnel as the dashboard sees it.
-//
-// settingsURL is the URL the handler persisted on the last successful enable.
-// It is the fallback for the state file rather than the primary source: the
-// file is what the running process wrote, but a tunnel enabled by an earlier
-// version of this binary — or by the upstream Node implementation, which
-// shares the data dir — has a settings row and no state file this package
-// recognises.
-//
-// Running is a process probe, not a settings flag: a stored URL with no live
-// process is a dead tunnel, and reporting it as running would send the
-// operator's traffic into nothing.
-func Status(settingsEnabled bool, settingsURL, customDomain string) TunnelStatus {
-	st := LoadState()
-	mode := ModeQuick
-	shortID := ""
-	tunnelURL := ""
-	if st != nil {
-		mode = st.Mode
-		if mode == "" {
-			mode = ModeQuick
-		}
-		shortID = st.ShortID
-		tunnelURL = st.TunnelURL
-	}
-	if tunnelURL == "" {
-		tunnelURL = settingsURL
-	}
-
-	running := false
-	if settingsEnabled {
-		running = IsRunning()
-	}
-
-	public := ""
-	if shortID != "" {
-		public = publicURL(shortID)
-	}
-	if mode == ModeNamed || mode == ModeAuto {
-		// A named tunnel's endpoint is the operator's hostname. Reporting the
-		// worker alias alongside it would offer a URL that resolves to
-		// nothing, so the custom domain replaces it rather than sitting next
-		// to it.
-		if customDomain != "" {
-			tunnelURL = normaliseDomain(customDomain)
-		}
-		public = tunnelURL
-	}
-
-	return TunnelStatus{
-		Enabled:         settingsEnabled && running,
-		SettingsEnabled: settingsEnabled,
-		TunnelURL:       tunnelURL,
-		ShortID:         shortID,
-		PublicURL:       public,
-		Running:         running,
-		Mode:            mode,
-		CustomDomain:    customDomain,
-		PreviousURL:     st.previousURL(),
-		RotatedAt:       st.rotatedAt(),
-		State:           connectionState(settingsEnabled, running, tunnelURL),
-	}
-}
-
-// connectionState names the stage the tunnel is in, for a dashboard that has to
-// tell an operator what to wait for versus what to fix.
-//
-// "connecting" is the state that used to be invisible: the connector process is
-// up, so the dashboard said connected, but the endpoint was still unreachable —
-// DNS propagating, the edge still routing to a previous connection. Showing
-// "connected" there sends the operator to debug a client that was never broken.
-func connectionState(settingsEnabled, running bool, url string) string {
-	if !settingsEnabled {
-		return "off"
-	}
-	if !running {
-		return "error"
-	}
-	if url == "" {
-		return "connecting"
-	}
-	if ProbeURLAlive(context.Background(), url) {
-		return "connected"
-	}
-	return "connecting"
-}
-
-// diagnoseHostname reports why a named tunnel's hostname is unlikely to answer,
-// or "" when it looks fine. It runs before the health wait so the operator gets
-// a cause in seconds instead of a timeout after a minute.
-//
-// The checks are deliberately about the *name*, not the tunnel: a connector
-// that is up and a hostname that resolves can still be unrelated to each other,
-// and that is the case a timeout cannot distinguish.
-func diagnoseHostname(ctx context.Context, rawURL string) string {
-	host, err := hostFromURL(rawURL)
-	if err != nil {
-		return "hostname could not be parsed: " + err.Error()
-	}
-	if !resolveDNS(ctx, host) {
-		return "hostname does not resolve — the DNS record is missing, or it has not propagated yet"
-	}
-
-	// A hostname that resolves but is not on Cloudflare is the signature of a
-	// record pointing somewhere else: an old server, a parked domain, or a
-	// CNAME at the wrong target.
-	addrs, err := net.DefaultResolver.LookupHost(ctx, host)
-	if err != nil || len(addrs) == 0 {
-		return ""
-	}
-	for _, addr := range addrs {
-		ip, parseErr := netip.ParseAddr(strings.TrimSpace(addr))
-		if parseErr != nil {
-			continue
-		}
-		if isCloudflareIP(ip.Unmap()) {
-			return ""
-		}
-	}
-	return "hostname resolves but not to Cloudflare — the DNS record points somewhere else, so the tunnel will never receive the traffic"
-}
-
-// cloudflareRanges are the published IP ranges Cloudflare serves from. A
-// hostname that resolves outside them is not being proxied by Cloudflare, which
-// is what a misrouted record looks like.
-var cloudflareRanges = func() []netip.Prefix {
-	cidrs := []string{
-		"173.245.48.0/20",
-		"103.21.244.0/22",
-		"103.22.200.0/22",
-		"103.31.4.0/22",
-		"141.101.64.0/18",
-		"108.162.192.0/18",
-		"190.93.240.0/20",
-		"188.114.96.0/20",
-		"197.234.240.0/22",
-		"198.41.128.0/17",
-		"162.158.0.0/15",
-		"104.16.0.0/13",
-		"104.24.0.0/14",
-		"172.64.0.0/13",
-		"131.0.72.0/22",
-	}
-	out := make([]netip.Prefix, 0, len(cidrs))
-	for _, c := range cidrs {
-		if p, err := netip.ParsePrefix(c); err == nil {
-			out = append(out, p)
-		}
-	}
-	return out
-}()
-
-func isCloudflareIP(ip netip.Addr) bool {
-	for _, p := range cloudflareRanges {
-		if p.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-// publicURL is the stable hostname the worker serves for a shortId.
-//
-// The `r` prefix is not decoration: the mapping worker is keyed on it. Verified
-// against the live service — `https://r<id>.abc-tunnel.us/health` answers 200
-// while `https://<id>.abc-tunnel.us/health` answers 404. Dropping the prefix
-// would produce a public URL that resolves to nothing, so it stays.
-func publicURL(shortID string) string {
-	if shortID == "" {
-		return ""
-	}
-	return "https://r" + shortID + ".abc-tunnel.us"
-}
-
-// normaliseDomain turns an operator's hostname into a bare https:// origin.
-//
-// The port is stripped on purpose. A public hostname on Cloudflare is served on
-// 443 regardless of what the operator typed, so a hostname carrying a port —
-// "ai.helmiau.my.id:8080", usually a leftover from the local address — would
-// otherwise produce a URL the health probe cannot reach. The probe would then
-// fail for a full minute against a tunnel that is actually up, and the error
-// would name a port nobody configured on the Cloudflare side.
-//
-// A path is dropped too: only the host is meaningful for a probe, and a
-// hostname field that somehow carries one is a paste error worth ignoring
-// rather than propagating into every URL the dashboard shows.
-func normaliseDomain(domain string) string {
-	domain = strings.TrimSpace(domain)
-	if domain == "" {
-		return ""
-	}
-	if !strings.Contains(domain, "://") {
-		domain = "https://" + domain
-	}
-	u, err := neturl.Parse(domain)
-	if err != nil || u.Hostname() == "" {
-		// Unparseable input is passed through untouched rather than guessed
-		// at: the health check will fail with the operator's own text in the
-		// error, which is more useful than a silently rewritten hostname.
-		return domain
-	}
-	return "https://" + u.Hostname()
-}
-
-// normaliseProtocol falls back to http2 for anything unrecognised. cloudflared
-// rejects an unknown --protocol value outright, so a typo must not become a
-// spawn failure.
-func normaliseProtocol(p string) string {
-	switch strings.ToLower(strings.TrimSpace(p)) {
-	case "quic":
-		return "quic"
-	case "auto":
-		return "auto"
-	default:
-		return "http2"
-	}
-}
-
-// writeQuickTunnelConfig creates the placeholder config cloudflared expects.
-//
-// The temp directory is deliberate: cloudflared reads ~/.cloudflared/config.yml
-// by default, and a named-tunnel config sitting there would silently turn a
-// quick tunnel into something else.
-func writeQuickTunnelConfig() (string, func(), error) {
-	dir, err := os.MkdirTemp("", "9router-quick-tunnel-")
-	if err != nil {
-		return "", nil, fmt.Errorf("tunnel.writeQuickTunnelConfig: %w", err)
-	}
-	path := filepath.Join(dir, "config.yml")
-	content := "# quick-tunnel placeholder — do not add ingress rules here\n"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", nil, fmt.Errorf("tunnel.writeQuickTunnelConfig: write: %w", err)
-	}
-	return path, func() { _ = os.RemoveAll(dir) }, nil
-}
-
-// registerURL maps a shortId onto its current tunnel URL at the worker. It is
-// best-effort: the tunnel works without it, only the stable public URL does
-// not, so a failure here must not abort an otherwise healthy enable.
-//
-// Every failure is logged, because a silent one is indistinguishable from a
-// slow one at the health check: the probe waits out its full budget against a
-// publicUrl that was never mapped, and the console shows only the timeout.
-func registerURL(shortID, tunnelURL string) {
-	if shortID == "" || tunnelURL == "" {
-		return
-	}
-	body, err := json.Marshal(map[string]string{"shortId": shortID, "tunnelUrl": tunnelURL})
-	if err != nil {
-		log.Error("tunnel", "worker register: marshal failed", "shortId", shortID, "error", err)
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, workerBaseURL+"/api/tunnel/register", bytes.NewReader(body))
-	if err != nil {
-		log.Error("tunnel", "worker register: request build failed", "shortId", shortID, "error", err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := registerClient.Do(req)
-	if err != nil {
-		// This is the failure that costs the operator a minute: the publicUrl
-		// is never mapped, so the health check polls it for its whole budget
-		// and then reports a timeout with nothing pointing here.
-		log.Error("tunnel", "worker register: request failed — publicUrl will not resolve",
-			"shortId", shortID, "workerUrl", workerBaseURL, "error", err)
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		log.Error("tunnel", "worker register: non-2xx response — publicUrl will not resolve",
-			"shortId", shortID, "workerUrl", workerBaseURL, "status", resp.Status)
-		return
-	}
-	log.Info("tunnel", "worker register: shortId mapped", "shortId", shortID, "tunnelUrl", tunnelURL)
-}
-
-var registerClient = &http.Client{Timeout: 12 * time.Second}

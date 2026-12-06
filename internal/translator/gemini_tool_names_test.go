@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"bytes"
 	json "encoding/json/v2"
 	"testing"
 )
@@ -126,17 +127,129 @@ func TestGeminiFinishToOpenAI(t *testing.T) {
 		{"RECITATION", "content_filter"},
 		{"BLOCKLIST", "content_filter"},
 		{"PROHIBITED_CONTENT", "content_filter"},
+		{"LANGUAGE", "content_filter"},
+		{"SPII", "content_filter"},
+		{"IMAGE_SAFETY", "content_filter"},
+		{"IMAGE_PROHIBITED_CONTENT", "content_filter"},
+		{"IMAGE_RECITATION", "content_filter"},
+		{"MALFORMED_FUNCTION_CALL", "stop"},
+		{"UNEXPECTED_TOOL_CALL", "stop"},
+		{"TOO_MANY_TOOL_CALLS", "stop"},
+		{"MISSING_THOUGHT_SIGNATURE", "stop"},
+		{"MALFORMED_RESPONSE", "stop"},
+		{"NO_IMAGE", "stop"},
+		{"IMAGE_OTHER", "stop"},
+		{"CONTINUATION", "stop"},
 		{"OTHER", "stop"},
 		{"FINISH_REASON_UNSPECIFIED", "stop"},
 		{"", "stop"},
 		{"stop", "stop"},
 		{"max_tokens", "length"},
+		{"language", "content_filter"},
+		{"image_safety", "content_filter"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.reason, func(t *testing.T) {
 			if got := geminiFinishToOpenAI(tt.reason); got != tt.want {
 				t.Errorf("geminiFinishToOpenAI(%q) = %q, want %q", tt.reason, got, tt.want)
+			}
+		})
+	}
+}
+
+// translatedFinishReasons is the inert-fixture table shared by the buffered and
+// streaming translated-output tests: each Gemini finishReason maps to the OpenAI
+// finish_reason a client observes. CONTINUATION is included to pin that the
+// mapping layer leaves it as "stop" (continuation chaining happens upstream in
+// the handler, not in the translator).
+var translatedFinishReasons = []struct {
+	reason string
+	want   string
+}{
+	{"STOP", "stop"},
+	{"MAX_TOKENS", "length"},
+	{"SAFETY", "content_filter"},
+	{"LANGUAGE", "content_filter"},
+	{"SPII", "content_filter"},
+	{"IMAGE_SAFETY", "content_filter"},
+	{"IMAGE_PROHIBITED_CONTENT", "content_filter"},
+	{"IMAGE_RECITATION", "content_filter"},
+	{"MALFORMED_FUNCTION_CALL", "stop"},
+	{"UNEXPECTED_TOOL_CALL", "stop"},
+	{"TOO_MANY_TOOL_CALLS", "stop"},
+	{"MISSING_THOUGHT_SIGNATURE", "stop"},
+	{"MALFORMED_RESPONSE", "stop"},
+	{"NO_IMAGE", "stop"},
+	{"IMAGE_OTHER", "stop"},
+	{"CONTINUATION", "stop"},
+}
+
+// TestTranslateGeminiResponseToOpenAI_FinishReasons drives the buffered
+// (non-stream) translator over inert Gemini fixtures and asserts the
+// finish_reason a client observes.
+func TestTranslateGeminiResponseToOpenAI_FinishReasons(t *testing.T) {
+	for _, tt := range translatedFinishReasons {
+		t.Run(tt.reason, func(t *testing.T) {
+			body := []byte(`{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"` + tt.reason + `"}]}`)
+			out, _, err := TranslateGeminiResponseToOpenAI(body)
+			if err != nil {
+				t.Fatalf("TranslateGeminiResponseToOpenAI: %v", err)
+			}
+			var got struct {
+				Choices []struct {
+					FinishReason *string `json:"finish_reason"`
+				} `json:"choices"`
+			}
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("unmarshal openai response: %v", err)
+			}
+			if len(got.Choices) == 0 || got.Choices[0].FinishReason == nil {
+				t.Fatalf("no finish_reason in translated output: %s", out)
+			}
+			if *got.Choices[0].FinishReason != tt.want {
+				t.Errorf("buffered finish_reason = %q, want %q", *got.Choices[0].FinishReason, tt.want)
+			}
+		})
+	}
+}
+
+// TestTranslateGeminiChunkToOpenAI_FinishReasons drives the streaming translator
+// over inert Gemini chunks and asserts the finish_reason a client observes in
+// the SSE output.
+func TestTranslateGeminiChunkToOpenAI_FinishReasons(t *testing.T) {
+	for _, tt := range translatedFinishReasons {
+		t.Run(tt.reason, func(t *testing.T) {
+			chunk := []byte(`{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"` + tt.reason + `","index":0}]}`)
+			state := &GeminiStreamState{}
+			out, err := TranslateGeminiChunkToOpenAI(chunk, state)
+			if err != nil {
+				t.Fatalf("TranslateGeminiChunkToOpenAI: %v", err)
+			}
+			// The chunk emits a start frame plus the finish frame; find the
+			// frame that carries a non-null finish_reason.
+			var finish string
+			for _, line := range bytes.Split(out, []byte("\n")) {
+				line = bytes.TrimSpace(line)
+				if !bytes.HasPrefix(line, []byte("data: ")) {
+					continue
+				}
+				var frame struct {
+					Choices []struct {
+						FinishReason *string `json:"finish_reason"`
+					} `json:"choices"`
+				}
+				if err := json.Unmarshal(line[len("data: "):], &frame); err != nil {
+					t.Fatalf("unmarshal chunk frame: %v", err)
+				}
+				for _, c := range frame.Choices {
+					if c.FinishReason != nil {
+						finish = *c.FinishReason
+					}
+				}
+			}
+			if finish != tt.want {
+				t.Errorf("streaming finish_reason = %q, want %q (output %s)", finish, tt.want, out)
 			}
 		})
 	}

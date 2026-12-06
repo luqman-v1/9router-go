@@ -75,3 +75,32 @@ func TestBlockedIPsCRUD(t *testing.T) {
 		}
 	}
 }
+
+func TestListBlockedIPsDeterministicOrder(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(db)
+
+	// Insert out of order; the list must come back sorted by IP.
+	for _, ip := range []string{"203.0.113.9", "198.51.100.2", "192.0.2.7"} {
+		if _, err := repo.BlockIP(ip, "XX", "test", "admin"); err != nil {
+			t.Fatalf("BlockIP(%q): %v", ip, err)
+		}
+	}
+
+	want := []string{"192.0.2.7", "198.51.100.2", "203.0.113.9"}
+	for i := range 5 {
+		list, err := repo.ListBlockedIPs()
+		if err != nil {
+			t.Fatalf("ListBlockedIPs: %v", err)
+		}
+		if len(list) != len(want) {
+			t.Fatalf("list len = %d, want %d", len(list), len(want))
+		}
+		for j, ip := range want {
+			if list[j].IP != ip {
+				t.Errorf("run %d: list[%d] = %q, want %q", i, j, list[j].IP, ip)
+			}
+		}
+	}
+}

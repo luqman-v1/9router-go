@@ -23,7 +23,7 @@ import { customModelKeyFor } from '../../lib/modelKindInference'
 import { MODEL_TYPE_OPTIONS } from './modelTypeOptions'
 
 const MODAL_SRC = readFileSync(join(import.meta.dirname, 'AddCustomModelModal.svelte'), 'utf8')
-const PROVIDER_SRC = readFileSync(join(import.meta.dirname, 'ProviderDetailView.svelte'), 'utf8')
+const MODELS_SRC = readFileSync(join(import.meta.dirname, 'ProviderModelsSection.svelte'), 'utf8')
 
 /** The modal's script as the browser receives it, so the assertions are about behaviour. */
 function compiledModal(): string {
@@ -49,7 +49,7 @@ describe('explicit custom model type', () => {
 
   it('offers the custom request body on OpenRouter single chat saves only and forwards it', () => {
     expect(MODAL_SRC).toContain("providerAlias === 'openrouter' && modelType === 'llm' && !isPaste")
-    expect(PROVIDER_SRC).toContain('...(extraBody ? { extraBody } : {}),')
+    expect(MODELS_SRC).toContain('...(extraBody ? { extraBody } : {}),')
   })
 
   it('probes the model through the selected type, so Test and Save cannot disagree', () => {
@@ -80,11 +80,11 @@ describe('explicit custom model type', () => {
   it('stores the type the operator chose, in the key and in the value', () => {
     // The handler takes the modal's fourth argument and does not re-derive the
     // type from an id the operator already declared.
-    expect(PROVIDER_SRC).toMatch(/async function submitAddCustomModel\([\s\S]*?modelType\?: CustomModelType,/)
-    expect(PROVIDER_SRC).toContain('const kind = modelType ?? inferModelKind(modelId)')
-    expect(PROVIDER_SRC).toContain('customModelKeyFor(storageAlias, modelId, kind)')
-    expect(PROVIDER_SRC).toContain('type: kind,')
-    expect(PROVIDER_SRC).toContain("...(kind !== 'llm' ? {} : caps ? { caps } : {}),")
+    expect(MODELS_SRC).toMatch(/async function submitAddCustomModel\([\s\S]*?modelType\?: CustomModelType,/)
+    expect(MODELS_SRC).toContain('const kind = modelType ?? inferModelKind(modelId)')
+    expect(MODELS_SRC).toContain('customModelKeyFor(storageAlias, modelId, kind)')
+    expect(MODELS_SRC).toContain('type: kind,')
+    expect(MODELS_SRC).toContain("...(kind !== 'llm' ? {} : caps ? { caps } : {}),")
   })
 
   it('keeps the key third segment and the stored type in agreement', () => {

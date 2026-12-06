@@ -320,7 +320,8 @@ func TestStoredDetailCompactsOversizedImage(t *testing.T) {
 	// message truncation used to leave behind. Parse the row rather than
 	// substring-match it: the reference is nested inside the message content
 	// string, so the numbers are read back out of it.
-	req, _ := getJSONMap(row, "request")["messages"].([]any)
+	request_, _ := row["request"].(map[string]any)
+	req, _ := request_["messages"].([]any)
 	if len(req) == 0 {
 		t.Fatalf("stored detail carries no messages: %s", data)
 	}

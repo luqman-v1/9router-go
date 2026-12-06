@@ -4,6 +4,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 )
@@ -29,7 +30,9 @@ func normalizeBlockedIP(raw string) (string, error) {
 	return addr.Unmap().String(), nil
 }
 
-// ListBlockedIPs returns every entry in the blocked-IP blacklist.
+// ListBlockedIPs returns every entry in the blocked-IP blacklist, ordered by IP
+// so the dashboard list is deterministic across calls (kv map iteration order
+// is randomized).
 func (r *Repo) ListBlockedIPs() ([]BlockedIPEntry, error) {
 	kv, err := r.GetKVScope(ScopeBlockedIPs)
 	if err != nil {
@@ -43,6 +46,7 @@ func (r *Repo) ListBlockedIPs() ([]BlockedIPEntry, error) {
 		}
 		out = append(out, e)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].IP < out[j].IP })
 	return out, nil
 }
 

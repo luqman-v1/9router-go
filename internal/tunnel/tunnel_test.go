@@ -1508,7 +1508,9 @@ func TestEnableRejectsConcurrentStart(t *testing.T) {
 		svc.mu.Unlock()
 	})
 
-	if _, err := Enable(context.Background(), Options{}); err == nil {
-		t.Fatal("Enable() during an in-flight start = nil error, want a rejection")
+	// The dashboard maps this exact sentinel to 409; a plain error would be a
+	// 500 again, which is what made a retry storm look like a crash.
+	if _, err := Enable(context.Background(), Options{}); !errors.Is(err, ErrSpawnInProgress) {
+		t.Fatalf("Enable() during an in-flight start = %v, want ErrSpawnInProgress", err)
 	}
 }
