@@ -11,10 +11,6 @@ import (
 // It is a var so Windows tests can redirect it to a throwaway subkey.
 var windowsRunKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
 
-// windowsStartupApprovedRunKeyPath records per-user Startup Apps enable/disable overrides
-// written by Windows Task Manager / Settings without deleting the Run value itself.
-var windowsStartupApprovedRunKeyPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
-
 func windowsRunDisplayPath() string {
 	return `HKCU\` + windowsRunKeyPath + `\` + windowsTaskName
 }

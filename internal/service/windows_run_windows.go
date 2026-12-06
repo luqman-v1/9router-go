@@ -9,6 +9,11 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+// windowsStartupApprovedRunKeyPath records per-user Startup Apps enable/disable overrides
+// written by Windows Task Manager / Settings without deleting the Run value itself.
+// Kept in this windows-tagged file so Linux lint does not flag it unused.
+var windowsStartupApprovedRunKeyPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
+
 func defaultWindowsIsElevated() bool {
 	return windows.GetCurrentProcessToken().IsElevated()
 }
