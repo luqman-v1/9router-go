@@ -211,13 +211,13 @@ func readLimited(r interface{ Read([]byte) (int, error) }) []byte {
 // round trip is the cost of encoding/json/v2 having no RawMessage to hold an
 // undecoded payload; it happens once per page, on a path that already made a
 // network call.
-func appendPage(page any, out any) error {
+func appendPage(page any, out any) (int, error) {
 	if page == nil {
-		return nil
+		return 0, nil
 	}
 	raw, err := json.Marshal(page)
 	if err != nil {
-		return fmt.Errorf("tunnel.appendPage: re-encode: %w", err)
+		return 0, fmt.Errorf("tunnel.appendPage: re-encode: %w", err)
 	}
 
 	// out is a pointer to a slice. Reflect on it so the page is appended to
@@ -226,15 +226,18 @@ func appendPage(page any, out any) error {
 	if dst.Kind() != reflect.Pointer || dst.Elem().Kind() != reflect.Slice {
 		// Not a slice destination: decode directly, which covers the
 		// single-object case.
-		return json.Unmarshal(raw, out)
+		if err := json.Unmarshal(raw, out); err != nil {
+			return 0, err
+		}
+		return 1, nil
 	}
 
 	pageVal := reflect.New(dst.Elem().Type())
 	if err := json.Unmarshal(raw, pageVal.Interface()); err != nil {
-		return fmt.Errorf("tunnel.appendPage: decode page: %w", err)
+		return 0, fmt.Errorf("tunnel.appendPage: decode page: %w", err)
 	}
 	dst.Elem().Set(reflect.AppendSlice(dst.Elem(), pageVal.Elem()))
-	return nil
+	return pageVal.Elem().Len(), nil
 }
 
 // cfPageSize is the page size used for list lookups. Cloudflare's default is
@@ -248,7 +251,8 @@ const cfMaxPages = 100
 
 // listAllPages walks a paginated Cloudflare list endpoint and returns every
 // result. The envelope carries the total in result_info, so the loop stops when
-// it has collected that many rather than guessing from an empty page.
+// it has collected that many, when a page appends zero items, or when no
+// pagination metadata indicates a partial page.
 func listAllPages(ctx context.Context, token, path string, out any) error {
 	sep := "?"
 	if strings.Contains(path, "?") {
@@ -263,15 +267,20 @@ func listAllPages(ctx context.Context, token, path string, out any) error {
 		if err != nil {
 			return err
 		}
-		if err := appendPage(env.Result, out); err != nil {
+		n, err := appendPage(env.Result, out)
+		if err != nil {
 			return err
 		}
-		// Stop once every reported item has been collected. An empty result
-		// also ends the walk, which covers a response with no total at all.
-		if env.Result == nil {
+		if n == 0 {
 			return nil
 		}
-		if env.Info.TotalCount > 0 && env.Info.Page*env.Info.PerPage >= env.Info.TotalCount {
+		if env.Info.TotalCount > 0 {
+			if env.Info.Page*env.Info.PerPage >= env.Info.TotalCount {
+				return nil
+			}
+			continue
+		}
+		if env.Info.PerPage == 0 || n < env.Info.PerPage {
 			return nil
 		}
 	}
