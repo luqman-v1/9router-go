@@ -252,7 +252,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			// Same reason as the failover loop: the strategy stamps the row it
 			// picks, so a Codex account parked until its quota reset must not
 			// consume the rotation slot before this loop skips it again.
-			connections = filterCodexQuotaExhausted(provider, connections)
+			connections = filterCodexQuotaExhausted(ctx, provider, connections)
 			// Plan order replaces the strategy sweep for Codex when the
 			// operator opted in: round-robin/random/least-busy reorder across
 			// tiers and would undo the ranking. Pins and eligible session
