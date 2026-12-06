@@ -17,3 +17,12 @@ which a client saw as "no response" on large inputs until it gave up on its own.
   upstream sends a chunk then goes silent with a 150ms stall budget. On the
   previous code the test blocks until the test timeout; with the fix it returns
   `ErrStreamStall` in ~0.2s.
+- Close the watchdog on every exit path. `SSECopy` returns on the terminal
+  `[DONE]` frame without reading to EOF, so the read loop never stopped the
+  timer and it later logged a false `stall detected` for a stream that already
+  finished. The streaming lane now defers `Close()` on the watchdog, and the
+  non-stream helper returns an `io.ReadCloser` the caller closes, so the timer
+  and the upstream socket are released even when the read ends at the byte cap
+  rather than at EOF. Covered by
+  `TestAutoclawExecutorCompletedStreamStopsWatchdog` and
+  `TestAutoclawBodyReaderClosesUnderlying`.

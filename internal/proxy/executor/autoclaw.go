@@ -172,6 +172,11 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		// error, which (unlike a bare hang) also lets the turn be logged.
 		stream := proxy.NewStallReaderWithContext(req.Ctx, resp.Body,
 			req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "autoclaw")
+		// SSECopy returns as soon as it sees the terminal [DONE] frame, without
+		// reading to EOF, so the read loop never stops the watchdog timer. Close
+		// the reader on every exit path or the armed timer fires after the budget
+		// and logs a false "stall detected" for a stream that already finished.
+		defer func() { _ = stream.Close() }()
 		var streamUsage *translator.OpenAIUsage
 		return proxy.SSECopy(w, stream, flusher, func(chunk []byte) {
 			markTTFT(req, req.StartTime)
@@ -181,7 +186,12 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		})
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(autoclawBodyReader(req, resp.Body), constants.MaxUpstreamBodyBytes))
+	bodyReader := autoclawBodyReader(req, resp.Body)
+	// io.ReadAll stops at MaxUpstreamBodyBytes or at EOF; either way the
+	// watchdog must be stopped explicitly so a body that hit the cap cannot
+	// leave the timer armed to log a stall after the response was relayed.
+	defer func() { _ = bodyReader.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(bodyReader, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return fmt.Errorf("autoclaw: read non-stream response: %w", err)
 	}
@@ -210,10 +220,14 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 // prompt. Without a watchdog io.ReadAll blocks until the client gives up,
 // unlike the streaming lane, which installs one. The idle budget is the same
 // provider/config stall timeout the streaming lane uses.
-func autoclawBodyReader(req *Request, body io.Reader) io.Reader {
+//
+// It returns an io.ReadCloser, not an io.Reader: the caller must close it so
+// the watchdog timer is stopped and the upstream socket is released even when
+// the read ends at the byte cap rather than at EOF.
+func autoclawBodyReader(req *Request, body io.Reader) io.ReadCloser {
 	rc, ok := body.(io.ReadCloser)
 	if !ok {
-		return body
+		return io.NopCloser(body)
 	}
 	timeout := req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout())
 	return proxy.NewStallReaderWithContext(req.Ctx, rc, timeout, "autoclaw-nonstream")
