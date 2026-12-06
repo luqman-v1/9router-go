@@ -51,3 +51,11 @@ connection card.
 assignment, round-robin strategy, quota polling, and the Apply Proxy and Edit
 Connection modals. The card reads quotas and mirrors the round-robin setting
 itself; OAuth and API-key flows stay in the parent behind callbacks.
+
+### refactor(web): move the authorization flows into ProviderOAuthModal
+
+`ProviderDetailView.svelte` 2239 → 702 LOC. `ProviderOAuthModal.svelte` (1609)
+owns the OAuth and Freebuff state, the per-provider starters, the callback
+handoff, device/codex polls and the connect modal. The parent requests a flow
+through a nonce (`{kind, n}`); the modal reports authorizing state, the
+risk-notice gate, the Free-Pi card and the API-key fallback through callbacks.
