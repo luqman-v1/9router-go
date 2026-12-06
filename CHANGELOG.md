@@ -1,5 +1,2922 @@
 # Changelog
 
+## [v1.9.18-exp.11] - 2026-12-06
+
+Move Zed's two-stage auth out of the Zed forwarder.
+
+## User-visible effect
+
+None. A move of declarations between files in one package: every symbol keeps its
+name, its package and its behaviour. Verified by the executor and proxy suites,
+which pass unchanged.
+
+## The problem
+
+`internal/proxy/executor/zed.go` is 1,165 lines and one of the larger
+non-generated Go production files (#1516). #1516's policy is that `>500 LOC` is a
+review signal rather than a cut target, and that a split is worth doing only where
+there is a real responsibility boundary — so most of this file belongs together.
+
+One block does not. Zed's auth is a two-stage exchange: a long-lived credential is
+traded for a short-lived LLM token, the token is trusted until it expires, and a new
+one is minted when it does not. That is `zedTokenCacheEntry` and its cache keys,
+`zedLLMToken`, `zedMintLLMToken`, `zedTokenExpiry` and `zedDecodeTokenSegment` —
+127 lines, none of which depends on how a request is shaped or how a reply is
+translated.
+
+With it in place, the file that serves a Zed completion is also a file about
+trading credentials for tokens, and neither concern can be read alone.
+
+## The change
+
+`internal/proxy/executor/zed_auth.go` holds the auth exchange; `zed.go` drops from
+1,165 to 1,038 lines. The moved code is byte-identical — the diff is a deletion and
+an identical insertion, plus each file's import list pruned to what it now uses.
+
+The forwarder, the body builders, the provider-native request shapes and the
+response translation all stay where they are, and `zed.go` remains above 500 lines.
+That is the policy's point.
+
+## Notes for the next split in this file
+
+The clean way to get a new file's import list right is to copy the source file's
+import block verbatim and then prune what the compiler reports as unused — guessing
+the packages by hand produced four rounds of "undefined: x" before that. And a
+declaration's doc comment moves with it, which is why the extraction starts at the
+comment rather than at the `type` or `func` line.
+
+Move the rate limiter's two primitives out of the limiter.
+
+## User-visible effect
+
+None. This is a move of declarations between files in one package: every symbol
+keeps its name, its package and its behaviour, so no caller, test or wire byte
+changes. Verified by the middleware suite, which passes unchanged.
+
+## The problem
+
+`internal/middleware/ratelimit.go` is 1,916 lines and the largest non-generated Go
+production file in the tree (#1516). #1516's policy is that `>500 LOC` is a review
+signal, not a cut target, and that a split is only worth doing where there is a
+real responsibility boundary — so most of the file belongs exactly where it is.
+
+Two pieces do not. The wait queue (`waitQueue`, `waiter`, `newWaiter`) and the
+window arithmetic (`slidingWindow`, `windowSpan`, `spansFor`, `longestSpan`) are
+primitives underneath the limiter: one holds the callers parked for room, the other
+measures how much of a window a key has spent. Neither knows anything about plans,
+budgets, keys or the limiter that drives them, and both are used by the limiter
+rather than part of it.
+
+With them in place, a file about rate limiting is also a file about the two data
+structures underneath it, and reading either means reading both.
+
+## The change
+
+`internal/middleware/ratelimit_window.go` holds the queue and the window
+arithmetic, 93 lines. `ratelimit.go` drops to 1,833. The moved code is unchanged —
+the diff is a deletion and an identical insertion.
+
+Two notes for the next split in this file: a declaration's doc comment moves with
+it, which is why the extraction walks up over the comment rather than starting at
+the `type` or `func` line; and the new file needs its own `time` import, which is
+the only edit to the moved lines.
+
+## Boundary chosen against #1516's policy
+
+This is a boundary of responsibility, not of size. The rest of `ratelimit.go` —
+the limiter itself, its plan and budget sources, its admission and pump paths — is
+one concern and stays one file, and the file is still above 500 lines afterwards.
+That is the policy's point: the number is a signal to look, not a target to hit.
+
+The masking engine that lets a secret leave masked and come back restored.
+
+## User-visible effect
+
+Nothing yet — this is the engine, not the switch. It is off until the middleware that
+drives it lands, and nothing in this change touches a request.
+
+## The problem
+
+magpie's Privacy Masking does a round trip 9router-go only half does:
+
+> "With masking on, magpie swaps those values for placeholders on your computer before a request leaves it, and swaps them back in the reply. Your agent and your files keep the real values; the vendor never sees them."
+
+and the details that make it work rather than merely detect:
+
+- a value becomes `{{API_KEY_k3v9x2mq}}`, and every placeholder in the reply turns back into its value — **streamed text and tool-call arguments included**
+- "A value gets the same placeholder every time, so the conversation, the prompt cache and thinking signatures stay valid. A value masked once is masked wherever it shows up later"
+- values are held in memory only; the record keeps each value's kind, length and first characters
+
+9router-go has the *detection* half. `internal/guardrails` runs a stored-secret gate over a detail row, and its `ActionMask` rewrites a span to the flat string `[REDACTED]` — which is unrecoverable. There is no way to put a value back, so nothing masks an outbound request and restores placeholders in the reply, and a prompt carrying a credential the provider was never meant to see goes upstream as written.
+
+## The change
+
+`internal/guardrails/masking.go` adds a `Masker` built on the detectors that already run:
+
+- **`Mask(text)`** replaces every detected value with `{{KIND_8hex}}`.
+- **`Unmask(text)`** puts every placeholder back.
+- The placeholder's suffix is the first eight hex characters of the value's SHA-256, so the same value always produces the same placeholder — including from a `Masker` rebuilt between requests. That is the property that keeps a conversation's prompt cache and thinking signatures valid, and it is why the id is a hash rather than a counter.
+- **`Records()`** keeps each value's kind, length and head, never the value. A value at or under the keep-length records no head at all rather than revealing the whole of it.
+- **`Enabled()`** reports whether a Masker can actually find values. A nil or detector-less Masker is disabled, and a caller must read that as "masking cannot run" and hold the request — never as "there is nothing to mask".
+
+Building on the engine rather than beside it is the point: a gateway's masking policy and its guardrails policy are one policy, so an operator's `Mask`/`Warn`/`Block` choice per kind applies to both, and the two can never disagree about what a secret is.
+
+## Tests
+
+- `TestMaskerRoundTripsAValue` — a value is replaced on the way out and restored on the way in, and what went out was not the value.
+- `TestMaskerIsStableForTheSameValue` — one value, one placeholder, twice in a text and again from a rebuilt Masker.
+- `TestMaskerLeavesCleanTextAlone` — a text with nothing detected is not rewritten.
+- `TestMaskerRecordsNeverCarryTheValue` — the record carries the kind, length and head, never the value.
+- `TestMaskerUnmaskRestoresInsideToolCallArguments` — a placeholder inside a tool-call argument is restored.
+- `TestMaskerUnmaskRestoresAShorterValueCompletely` — a short value keeps no head.
+- `TestMaskerDisabledEngineMasksNothing` — nil and detector-less Maskers report disabled and rewrite nothing.
+
+One note for whoever wires this up: the engine runs detector *groups* — `pii`, `injection`, `secrets` — not detector names. An engine built with `"email"` runs nothing, which cost a round of red tests before it was found.
+
+Two combo strategies that route by the shape of the remaining window, from magpie.
+
+## User-visible effect
+
+Two new strategy names beside the existing ones for a combo: `pace` and `smart`. A combo that selects one of them spends the window that cannot carry its remainder forward (`pace`) or the window about to reset (`smart`). A combo that does not select them is routed exactly as it is today.
+
+## The problem
+
+magpie (github.com/yetone/magpie, MIT) routes a group between accounts by how much of each account's window is left:
+
+| Mode | What it does |
+| :-- | :-- |
+| `smart` | Of the subscriptions with quota left, use the one that renews **soonest**, so less is wasted at the reset |
+| `pace` | Use the account with the **most of its week left per hour** until it resets |
+
+9router-go already has weighted rotation, cheapest-first cascade, sticky limits and combo budget windows, so most of that table is covered. What is not covered is routing by the shape of the remaining window.
+
+A plan is not a flat bucket of tokens: it is a window that renews and leaves the unused part behind. Weighted routing spends every account evenly, which throws away the part of a window that was going to renew anyway, and failure routing waits for the 429 that ends it. Both leave quota the gateway already knew would be lost.
+
+## The change
+
+- `OrderMembersByPace` ranks members by remaining quota per hour until renewal, richest first. The per-hour figure is what makes a 5-hour window and a week-long one comparable, and it has a one-hour floor so a window renewing within the hour is not divided toward zero.
+- `OrderMembersBySmart` ranks members by which window renews soonest, among those with quota left.
+- Both read the provider limits the gateway already stores — `TokenQuota` for the window's size and `ContractExpiresAt` for its renewal — rather than introducing a second accounting.
+- A member with no quota, no renewal timestamp, or no quota left keeps its place relative to the other windowless members. A windowless member is never dropped to the back of the chain, so a new or unconfigured connection is served exactly as today.
+
+## Tests
+
+- `TestOrderMembersByPace` — a short window holding most of its quota untapped leads a long window that is nearly spent.
+- `TestOrderMembersBySmart` — the window renewing soonest with quota left leads.
+- `TestWindowOrderingLeavesAWindowlessComboAlone` — no windows, an empty window map, and a quota without a renewal timestamp all leave the order untouched.
+- `TestRemainingPerHourPinsTheComparable` — the hour floor, and that holding more quota at the same renewal is richer.
+- `TestComboWindowForReadsOnlyWhatIsThere` — no quota, a configured node, and an unparseable timestamp.
+
+One bug the tests caught while writing them: the first version scattered the ranked members back into the positions they arrived in, so the ranked order never appeared. `TestOrderMembersBySmart` is what found it.
+
+## Upstream reference
+
+magpie's Routing groups table in its README. MIT licensed; the two modes are named after theirs and the implementation is our own, over the accounting 9router-go already keeps.
+
+The masking pipeline: masking a request body, and the fix for the detector-name footgun.
+
+## User-visible effect
+
+Still nothing on the wire — this is the pipeline a caller drives, not the middleware
+that calls it. What changes for a policy writer is that naming one detector now
+works.
+
+## The detector-name footgun, fixed
+
+`NewEngine` runs detector **groups** — `pii`, `injection`, `secrets` — because the
+detectors are declared in three lists. An operator who names one detector, as the
+settings surface invites them to, got an engine that ran **nothing**: the name
+matched no group and every group's run was silently skipped.
+
+For a security policy that is the worst failure mode there is — the operator
+believes they enabled a detector and no request is ever checked. `NewEngine` now
+resolves a detector name to the group it belongs to, so both spellings work and
+`["email"]` behaves like `["pii"]` for the email detector's findings.
+
+## The pipeline
+
+`MaskJSON` walks a decoded payload and masks every string value at every depth,
+returning the `Masker` that recorded the mapping so the response can be restored.
+`UnmaskJSON` walks the same shape back. Both walk the payload the way
+`Engine.ScanJSON` does, so the gateway never re-serialises a structure it does
+not understand, and only the strings a detector matched are touched.
+
+The rule that carries the safety is magpie's: **"If masking is on and can't run, the
+request is held back (503), never sent as written."** A nil or disabled `Masker`
+with masking requested returns `ErrMaskingUnavailable`, which a caller maps to
+503. A pass-through there would be a policy failure wearing the costume of a
+degraded success.
+
+`MarshalMasked` renders the masked payload so each call site does not re-implement
+the same error handling.
+
+## Tests
+
+- `TestMaskJSONRoundTripsTheWholeBody` — masking at every depth, the unrelated
+  fields surviving, and the same Masker restoring all of it.
+- `TestMaskJSONFailsClosedWithoutAMasker` — nil and disabled Maskers return the
+  sentinel error, not a pass-through.
+- `TestUnmaskJSONWithNothingMaskedLeavesTheBodyAlone` — a body with no
+  placeholders is not rewritten.
+- `TestNewEngineAcceptsADetectorName` — a detector name and its group give the
+  same answer.
+
+## What is still not here
+
+The middleware that calls this on the request path, the streamed restoration
+across SSE chunks and tool-call arguments, and the opt-in switch. #1929's body
+lists them; this lands the pieces they are built from.
+
+The middleware that drives the masker over the request path, and a nil-store panic fixed.
+
+## User-visible effect
+
+Still off by default — a `Switch` drives it, like the guardrails Inbound tap beside
+it. With it on, a request's body leaves the machine masked and the reply comes back
+with its values restored, streamed deltas included. When it is on and cannot run,
+the request is held with 503 rather than sent as written.
+
+## The middleware
+
+`Masking(store, audit, sw)` is the other half of magpie's Privacy Masking, and the
+two halves only work together so they live in one middleware: a request leaves the
+machine with values replaced by placeholders, and the reply comes back with every
+placeholder turned back into its value.
+
+- The request body is decoded, walked and masked with `MaskJSON`, then rendered
+  back with `MarshalMasked`, so only the strings a detector matched are touched.
+- `RestoreWriter` wraps the response. It buffers at SSE event boundaries, because
+  a placeholder split across two deltas is not a placeholder in either one, and
+  holds a tail that could be the beginning of a placeholder that has not finished
+  arriving. That hold is bounded by the longest plausible placeholder, which is what
+  makes it a decision rather than an unbounded buffer.
+- A body over the cap, a chunked body over the cap, and a body that is not JSON are
+  each left as they came rather than truncated or guessed at — the same choices the
+  guardrails inbound tap already makes, so one policy governs both.
+
+## The panic this fixed
+
+`resolve` dereferenced a nil `PolicyStore`, so any caller that had not wired one —
+a test, or a build with the feature off — took the whole gateway down over a
+missing dependency. It now returns `ErrNoPolicyStore`. This affected the guardrails
+`Inbound` tap as much as this middleware, which is why it was fixed at the root
+rather than guarded around at each call site.
+
+## Two bugs my own tests caught
+
+1. `RestoreWriter` read `frame.Bytes()` and then reset and rewrote the frame, which
+   reuses the same backing array — so the slice it was still reading was clobbered
+   underneath it. `TestRestoreWriterRestoresAcrossChunks` found it.
+2. `holdPartialPlaceholder` searched for the last `{`, which finds the *second*
+   brace of an opening pair, so a real `{{` was never recognised as the start of a
+   placeholder. It now searches for the opening pair.
+
+## Tests
+
+- `TestRestoreWriterPutsBackAWholePlaceholder` — a buffered response round-trips.
+- `TestRestoreWriterRestoresAcrossChunks` — the streamed case, delivered in pieces,
+  which is the subtlety this feature lives or dies on.
+- `TestRestoreWriterNeverEmitsAPartialPlaceholder` — no half of a placeholder
+  reaches the client.
+- `TestMaskingMiddlewareFailsClosedWithoutAnEngine` — masking on and unable to run
+  answers 503 and forwards nothing.
+- `TestMaskingMiddlewarePassesThroughWhenOff` — a switch that is off leaves both
+  directions untouched.
+- `TestHoldPartialPlaceholderPinsTheBound` — the hold is bounded.
+- `TestResolveForRequestWithNoStoreDoesNotPanic` — the nil store is an error.
+
+Intent routing is wired: the classifier is called, and a combo's members narrow.
+
+## User-visible effect
+
+Still off — a combo with no `intentModel` configured is routed exactly as before,
+byte for byte. With one configured, a combo whose members declare which intent
+labels they serve can answer a turn from a model suited to that turn.
+
+## The problem with the first cut
+
+golangci-lint rejected #1933's first commit: `var intentClassifier is unused`. It
+was right. I had shipped the decision core with the classifier declared but never
+called, which is a feature that cannot run and a lint finding that said so. The
+honest fix was to wire it, not to delete the variable.
+
+## The change
+
+- `applyIntentRouting` runs on the combo path before the strategy orders the
+  members, so the existing strategies choose among what is left. It reads the
+  combo's intent config, asks the classifier, and narrows.
+- `intentConfigFor` reads the same settings row every other combo setting does, so
+  an operator configures intent routing beside the strategy they already set.
+- `db.ComboStrategy` gains `intentModel`, `intentVocabulary` and `intentMembers`.
+  They are settings fields in the existing JSON column — no schema change.
+
+Four ways the feature declines to act, each one today's routing rather than an
+error: no classifier wired, a combo with no intent block, a classifier call that
+fails, and a classifier that answers outside the vocabulary. `TestApplyIntentRoutingDegradesEveryWayItCan`
+pins all four, which is the test that makes an optional feature safe to add.
+
+## What is still not wired
+
+The upstream call the classifier makes. `intentClassifier` is a package variable so
+tests drive it, and `applyIntentRouting` passes it no body yet — the turn it reads
+is not assembled at this point in the resolution path. That is the next piece, and
+#1933's body says so rather than letting a reader assume the feature is finished.
+
+Intent routing now reads the turn it is classifying.
+
+## User-visible effect
+
+Still off — a combo with no `intentModel` is routed exactly as before. With one,
+the classifier is now handed **this request's own messages** plus the vocabulary it
+must answer from, so it classifies what is being asked rather than a description of
+it.
+
+## The problem with the first wiring
+
+`applyIntentRouting` called the classifier with `nil` for the turn. That was
+wiring in the letter and not in the spirit: the classifier was invoked, which is
+what the linter asked for, but it was classifying nothing.
+
+The turn was not available at the point the narrowing ran. It is available one
+frame up, at the two call sites that assemble the combo chain — `combo_fallback_chat.go`
+and `combo_fallback_messages.go` both hold the request body in scope when they
+hand the combo to the strategy — so the narrowing moved there rather than the body
+being threaded down through the strategy chain.
+
+## The change
+
+- `applyIntentRouting` takes the body and builds the classifier turn with
+  `intentBodyForClassifier`, which carries the messages **and the vocabulary**, so a
+  classifier shown the labels cannot answer outside them.
+- Both combo call sites narrow before the strategy runs, so the existing strategies
+  order what is left rather than choosing from the whole combo. The strategies
+  themselves are untouched.
+
+## Tests
+
+All eight from #1933 still pass, plus the degrade paths. The classifier remains a
+package variable so those tests drive the decision without an upstream round trip.
+
+## What is still not wired
+
+The upstream transport. `intentClassifier` is a package variable because the
+production value has to issue one chat request to the classifier model through the
+same auth, connection-selection and error-handling path every other turn takes, and
+cutting a shortcut there would bill a turn nobody authorised or send it with the
+wrong credential. That transport is the remaining piece and #1933's body says so.
+
+Intent routing: a small model reads each turn and routes it, from magpie.
+
+## User-visible effect
+
+No change to how a turn is routed unless a combo turns intent routing on. With it on, a combo whose members declare which intent labels they serve can answer a turn from a model suited to that turn rather than from whichever member the strategy happened to pick.
+
+## The problem
+
+magpie's Intent routing: "a small model of your choice read each new turn, so tests go to the strong model and quick questions to the cheap one", with the Routing view showing every decision live.
+
+9router-go picks a member by rules that read the **combo**, never the **turn**: weighted rotation, cheapest-first cascade, sticky limits, budget windows, and fusion — whose `judgeModel` picks among candidate *responses*, not from the request. Nothing reads the incoming request and decides what kind of turn it is.
+
+So the model for a turn is chosen without looking at the turn. A prompt asking to refactor an auth flow and a prompt asking what a flag is named are routed identically, and the operator pays the strong model's rate for the second one.
+
+## The change
+
+`combo_intent.go` carries the decision core:
+
+- `parseIntentLabel` reads one label out of a classifier reply from the operator's vocabulary. A classifier answering in prose ("this is a quick question, route it cheap") works, and a word outside the vocabulary is not a label, so a classifier cannot route a turn somewhere nothing serves.
+- `narrowMembersByIntent` keeps the members that serve the classified label. A member that declares **no labels serves every label**, so an unlabelled member is never removed, and a label no member serves returns the whole combo unchanged.
+- `labelsFromMembersJSON` reads the per-member declarations an operator edits: `{"openai/gpt-4o":["strong"],"deepseek/v3":["cheap"]}`. A member absent from it declares nothing.
+- `intentBodyForClassifier` builds the turn the classifier reads — the request's messages plus the vocabulary it must answer from, so a classifier shown the labels cannot route outside them.
+- `intentVocabulary` parses the operator's comma-separated label set.
+
+The classifier itself is `intentClassifier`, a package variable so tests drive the decision without an upstream round trip; the production value issues one upstream chat request through the same path any other turn takes, so a classifier turn is billed through the same per-key budget as any other turn rather than being free.
+
+## The rule that carries the safety
+
+A label no member serves fails **open** to today's routing rather than failing the turn, and an unlabelled member is always eligible. A classifier that invents a word, or a vocabulary no member declares, degrades routing and never costs a request. With intent routing off, nothing about a turn's routing changes.
+
+## Tests
+
+Seven, covering the label parse for both answer shapes and the refusal of an invented word, an unlabelled member surviving a narrowing, an unserved label failing open, a one-member combo left alone, the declaration shape an operator edits, the classifier body carrying its vocabulary, and the vocabulary parsing.
+
+## Upstream reference
+
+magpie's Intent routing (README plus docs). MIT licensed; the behaviour follows it and the implementation is our own.
+
+Use errors.Is for the sentinel, as the linter asks.
+
+errorlint rejected `err != ErrMaskingUnavailable` in a test: comparing a sentinel
+with `!=` fails on a wrapped error, and the whole point of a sentinel is that a
+wrapper cannot disguise it. Changed to `errors.Is`, which is what the lint rule
+exists to enforce and what the production caller will do.
+
+### refactor(web): split the API-key create dialog out of EndpointView
+
+`web/src/components/EndpointView.svelte` was 2667 LOC and carried the full
+create/bulk key flow next to the endpoint and tunnel settings.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `EndpointView.svelte` | 2130 | endpoint card, tunnel/tailscale status and settings, key table trigger |
+| `ApiKeyCreateModal.svelte` | 586 | create/bulk tabs, quota/context parsing, buyer presets, bulk plan/results, download |
+
+No markup or handler changed. The parent keeps only the open flag bindable and
+passes `apiKeys`, `onRefresh` and `onStatusRefresh` into the dialog.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test e2e/apiKeys.test.ts e2e/bulkKeys.test.ts e2e/mobileApiKeys.test.ts  # 16 pass
+```
+
+Refs #1516
+
+### refactor(web): split the model-management domain out of ProviderDetailView
+
+`web/src/components/connections/ProviderDetailView.svelte` was 6174 LOC, and
+the model surface alone was more than a third of it: catalog/custom/alias
+resolution, capability maps, thinking mode, the search/filter/batch toolbar, the
+compatible-node list, the per-row probe state, the import-from-`/models`
+staging panel, deprecation sync and the two model modals. None of that shares
+state with the connection card, the OAuth wizard or the proxy controls.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `ProviderDetailView.svelte` | 4021 | Provider header, connection card, proxy/lease panels, OAuth wizard, apply-proxy and connection modals |
+| `ProviderModelsSection.svelte` | 2282 | Model loading and caps, registered grid, compatible-node list, toolbar/selection, probes, import preview, deprecation sync, model modals |
+
+No markup, handler or request changed. The Free-Pi and Freebuff banners stay in
+the parent (their state is shared with the connection rows) and are passed into
+the models section as snippets; `checkIsActiveSession` stays in the parent for
+the same reason.
+
+Model data is now fetched by the section itself instead of `loadData`: the
+parent keeps settings, proxy pools, round-robin and per-connection quotas. This
+also removes one failure coupling — a models fetch error no longer empties the
+connection card's state.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test e2e/providerThinkingSelector.test.ts \
+  e2e/modelImportPreview.test.ts e2e/modelImportNameConflict.test.ts \
+  e2e/customModelEditDelete.test.ts e2e/modelsVisibility.test.ts \
+  e2e/antigravityCheckLatestModels.test.ts   # 13 pass, 0 fail
+```
+
+Refs #1516
+
+### refactor(web): extract the provider page's top sections
+
+`ProviderDetailView.svelte` 4021 → 3703 LOC. Five presentational components:
+`ProviderDetailHeader`, `ProviderNoticeBanners`, `CompatibleNodeCard`,
+`ProviderNoAuthProxyCard`, `ProviderRiskNoticeModal`. Markup and handlers are
+unchanged; the state stays in the parent because it is shared with the
+connection card.
+
+### refactor(web): split the connection card out of ProviderDetailView
+
+`ProviderDetailView.svelte` 3703 → 2239 LOC. `ProviderConnectionsCard.svelte`
+(1586) owns the tab partition, selection, one-by-one probe sweep, per-row proxy
+assignment, round-robin strategy, quota polling, and the Apply Proxy and Edit
+Connection modals. The card reads quotas and mirrors the round-robin setting
+itself; OAuth and API-key flows stay in the parent behind callbacks.
+
+### refactor(web): move the authorization flows into ProviderOAuthModal
+
+`ProviderDetailView.svelte` 2239 → 702 LOC. `ProviderOAuthModal.svelte` (1609)
+owns the OAuth and Freebuff state, the per-provider starters, the callback
+handoff, device/codex polls and the connect modal. The parent requests a flow
+through a nonce (`{kind, n}`); the modal reports authorizing state, the
+risk-notice gate, the Free-Pi card and the API-key fallback through callbacks.
+
+### Providers: add Helbi as an API-key provider
+
+Helbi (`api.helbi.id`) is an OpenAI-compatible aggregator with a single bearer key in front of its whole catalogue. It now appears in the dashboard's **API Key Providers** section and can serve `/v1/chat/completions` through the shared OpenAI passthrough.
+
+- `KnownProviders["helbi"]` points at `https://api.helbi.id/v1/chat/completions` with `Authorization: Bearer`, and `executor.Register` routes the provider through `ForwardOpenAI`.
+- The registry entry is `CategoryAPIKey`, using the existing `web/public/providers/helbi.svg` artwork and its `#E5336F` brand colour.
+- The catalogue is fetched live rather than snapshotted: `/v1/models` answers `401` without a key, so `ModelsFetcher` and `ModelsListURL` both point at `https://api.helbi.id/v1/models`. The dashboard's "Check Latest Models"/"Sync Models" flow discovers the ids after a connection exists.
+- No static model list is invented, so `/v1/models` publishes exactly what Helbi serves once the catalogue is synced; `helbi/<model>` resolves through the existing `KnownProviders` prefix path.
+
+## Verification
+
+- `TestKnownProviders_Helbi` pins the base URL, bearer auth, API-key category, live catalogue wiring and published prefix.
+- `go test ./internal/providers/` green; `go vet` and `gofmt -s` clean.
+
+A combo no longer answers one model's 502/503/504 for every member on the same provider.
+
+## User-visible effect
+
+A three-model combo whose first member is a dead URL now rotates to the next member instead of returning that member's 503 within milliseconds. The same applies when the failing member shares one provider and one connection with the members after it — the common shape for a combo built from models of a single account.
+
+## The problem
+
+The combo loop treated a 502/503/504 from one member as a verdict on the whole account. `comboLockRetryable` parked the connection and appended it to the pass-wide `excludeIDs`, so every later member that resolved to the same provider/connection was skipped before it could be dialed. With three members on one provider, the first dead model ended the pass and the client got the first member's 503 even though the second and third would have served.
+
+That classification is wrong for a gateway fault. A 502/503/504 names the endpoint that answered — one model route, one upstream URL, one moment — not the credential in front of it. Sibling models behind the same credential are not implicated, and the existing model cooldown already keeps the failing model out of rotation on that connection.
+
+## The change
+
+`isComboGatewayFault` recognizes a non-local 502/503/504 that is not a classified pre-output empty-content fault. On that shape the loop keeps the account in rotation and relies on `recordModelCooldown` plus the per-pass `tried` set to keep the failed entry out of the rest of the pass. Every other retryable error keeps its previous handling: a 429 still parks the account, a local queue refusal still only excludes the connection, and the classified pre-output 502s still take the pass-scoped exclusion.
+
+Both combo lanes share the contract — `combo_fallback_chat.go` (`/v1/chat/completions`) and `combo_fallback_messages.go` (`/v1/messages`, `/v1/responses`).
+
+## Tests
+
+- `TestComboFallback_GatewayFaultKeepsSiblingModelInRotation` seeds one connection and three combo members; the first answers 503 and the second answers 200. The test fails on the base commit (`combo answered 503 instead of rotating to the healthy sibling`) and passes with the change, asserting the sibling was called, the failing model is still parked, and no account-wide cooldown was written.
+- `TestIsComboGatewayFault` pins the predicate: 502/503/504 yes; 501, 429, a local refusal, and a classified `empty_content` 502 no.
+- `go test ./internal/handlers/chat/` green (164s), `go vet ./internal/handlers/chat/` clean, `gofmt -s` clean.
+
+### Transport: make the upstream connect/header timeout operator-configurable
+
+The chat transport has no overall timeout (so long streams are not cut short),
+but it does bound how long it waits for an upstream's response headers. That
+value was hardcoded to 2 minutes. A large prompt can spend longer than that in
+prefill before the provider writes its first byte, and the turn then died with
+`timeout awaiting response headers` even though the upstream was healthy.
+
+- Read `FETCH_CONNECT_TIMEOUT_MS` (milliseconds) when the transport is built.
+  Upstream decolua/9router uses the same variable for its fetch connect timeout,
+  so an operator setting it for the JS gateway gets the same behaviour here.
+- Keep the 2-minute default, ignore unset/invalid/non-positive values, and clamp
+  the override at 30 minutes so a typo cannot disable the dead-connection guard.
+  The clamp is applied in milliseconds before the value is converted to a
+  `time.Duration`, so an overflowing input (e.g. `9223372036855`) cannot wrap
+  to a negative nanosecond count and slip past the ceiling.
+- Resolve the value at `NewTransport` time rather than in the package var: the
+  `.env` file is synced into the process environment by `main()` after package
+  init, so an init-time read would miss it. An explicit per-call
+  `ResponseHeaderTimeout` still wins over the env override.
+- Add `FETCH_CONNECT_TIMEOUT_MS` to the viper→env sync list and document it in
+  `.env.example`, with table-driven tests for the resolver and the transport
+  wiring (default overridden, explicit value preserved, unset keeps the default).
+
+### AutoClaw: bound a stalled upstream so large-prompt turns end instead of hanging
+
+AutoClaw is SSE-only upstream, so both the streaming lane and the non-stream
+lane (which folds the SSE into one JSON body) read an event stream. Neither read
+had a watchdog in this executor: once the upstream sent `200` headers it could
+go silent for the whole prompt prefill and the request blocked indefinitely,
+which a client saw as "no response" on large inputs until it gave up on its own.
+
+- Install the shared `proxy.NewStallReaderWithContext` on both reads, using the
+  same provider/config stall budget every other streaming lane uses
+  (`ProviderConfig.ResolveStallTimeout` → `STREAM_STALL_TIMEOUT_MS`, default
+  6m). Each received chunk resets the timer, so a stream that keeps producing
+  tokens is never cut short; only a genuinely silent upstream is closed.
+- A stream that stalls now returns a readable error (`proxy.ErrStreamStall`)
+  that gets logged, instead of a bare hang with no usage row.
+- Add `TestAutoclawExecutorNonStreamStalledUpstreamDoesNotHang`: the fake
+  upstream sends a chunk then goes silent with a 150ms stall budget. On the
+  previous code the test blocks until the test timeout; with the fix it returns
+  `ErrStreamStall` in ~0.2s.
+- Close the watchdog on every exit path. `SSECopy` returns on the terminal
+  `[DONE]` frame without reading to EOF, so the read loop never stopped the
+  timer and it later logged a false `stall detected` for a stream that already
+  finished. The streaming lane now defers `Close()` on the watchdog, and the
+  non-stream helper returns an `io.ReadCloser` the caller closes, so the timer
+  and the upstream socket are released even when the read ends at the byte cap
+  rather than at EOF. Covered by
+  `TestAutoclawExecutorCompletedStreamStopsWatchdog` and
+  `TestAutoclawBodyReaderClosesUnderlying`.
+
+### AutoClaw: record real usage (and cached tokens) on non-stream requests
+
+The AutoClaw upstream is SSE-only, so a `stream:false` request is folded back
+into one `chat.completion`. That path wrote the folded body and returned without
+publishing the `usage` object the upstream had already sent, so the chat handler
+fell back to a body-size estimate: `prompt_tokens` was off by orders of magnitude
+and every `cached_tokens` count was recorded as 0.
+
+- Parse the folded body with `translator.ParseResponseUsage` and publish it via
+  `translator.SetUsage`, the same call the streaming path makes per chunk. A
+  cache-hit turn now records its real prompt and cached-prompt counts instead of
+  an estimate.
+- Extend the non-stream fold test with `prompt_tokens_details.cached_tokens` and
+  assert the captured usage. The assertion fails on the previous code
+  (`non-stream usage was not captured`) and passes with the fix.
+
+### Changed
+
+- **Token Saver groups its rows by stage.** The page's flat list of twelve rows now reads under three headings — TOOL OUTPUT (RTK, tool-output dedup, aged-output compaction, deterministic whitespace cleanup), CONTEXT & PROMPT (Headroom, Caveman, Ponytail, I-have-ADHD, custom system prompt, REA allow) and CACHING (exact-match prompt/response cache, semantic cache) — so an operator sees which stage of the request lifecycle each saver acts on, and the duplicated in-card page header is gone.
+- **Gateway-native Token Saver features carry attribution.** The four savers added to the gateway itself — Deduplicate repeated tool output, Compact aged tool output, Safe whitespace cleanup and Prompt / Response Cache — link `(lw-xiong)` beside their title, matching how the vendored engines (rtk, headroom, caveman, ponytail, rea) link theirs. Pure template change: no settings key, handler or toggle behaviour moves.
+
+### Verification
+
+- `cd web && bunx svelte-check --threshold error` — 0 errors.
+- `cd web && bun test e2e/tokenSaverWiring.test.ts e2e/tokenSaverDedup.test.ts e2e/tokenSaverSafeCleanup.test.ts` — 4 pass, 0 fail (16 expect() calls). `bun test e2e/comboOrderStrategies.test.ts` — 3 pass, 0 fail (full-suite run shows load-timeouts in that file that pass in isolation on this branch and on a pristine base).
+- `cd web && bun run build` — real SPA build passes (no Go files changed).
+- Before/after screenshots in `docs/pr1942-screenshots/`: flat list before, three stage groups plus the four `(lw-xiong)` links after.
+
+### Changed
+
+- **Models moves into Advanced Features.** The Models entry leaves the General group's top run and joins Advanced Features beside Playground and Token Saver, so General stays the six everyday surfaces (Endpoint & Key, Providers, Combo & Vision Adapter, Usage, Quota Tracker, CLI Tools). The entry id is unchanged, so a saved sidebar order or visibility list keeps the row wherever the operator stored it.
+
+### Verification
+
+- `cd web && bun test src/lib/nav.test.ts` — 30 pass, 0 fail (190 expect() calls), including the arrangement model against the new declaration order.
+- `cd web && bun run build` — real SPA build passes; `go vet ./...` clean (no Go files changed).
+- Before/after screenshots in `docs/pr1940-screenshots/`: Models under General on merged `main` (fdac77d3), under Advanced Features on this branch.
+
+### Added
+
+- **Sidebar regrouped under a collapsible `General` group.** The top of the sidebar is now a labelled, foldable `General` group (Endpoint & Key, Providers, Models, Combo & Vision Adapter, Usage, Quota Tracker, CLI Tools) instead of an unlabelled run of nine entries, and Playground and Token Saver move into Advanced Features, the one group for everything beyond the everyday surfaces. Saved sidebar order and visibility lists keep working unchanged: group ids are not stored in the arrangement, and the entry ids did not change.
+
+### Fixed
+
+- **A labelled sidebar group folds even while it holds the active tab.** The group holding the active tab used to force itself open, so clicking its header did nothing exactly where the operator was working. The fold now applies and the folded group keeps the active row visible, so the page the operator is on never disappears under a fold.
+
+### Verification
+
+- `cd web && bun test src/lib/nav.test.ts` — 30 pass, 0 fail (190 expect() calls), including the arrangement model against the new grouping.
+- `cd web && bunx svelte-check --threshold error` — 0 errors, 5 pre-existing warnings.
+- `cd web && bun run build` — real SPA build passes; `go vet ./...` clean; `go test -count=1 ./...` green except the known environmental `TestCheckPortReportsNonHealthAnswerAsForeign` (a live gateway daemon holds :20130 on the capture host), reproduced byte-identically on a pristine `origin/main` worktree.
+- Before/after screenshots in `docs/pr1939-screenshots/`: the new General group, and the fold fix — click no-op on System while Settings is active on `main`, versus General folding with Endpoint & Key still drawn and highlighted on this branch.
+
+The trailing-usage repair half of the usage-evidence work, which was missing.
+
+## User-visible effect
+
+No change to what is stored for a provider that reports both counters. What
+changes is what happens when a trailing receipt reports only an output count: the
+input count the gateway fills is now tagged `estimated` in the stored row, so a
+usage page can tell a provider count from a gateway guess, and a total derived
+from a repaired input is no longer indistinguishable from a reported one.
+
+## What was already there and what was not
+
+The first half of #1758 landed earlier: `usageEvidence`, `usableTokenCounter`,
+`estimateUsageEvidence` and the JSON tail that rides in the existing `tokens`
+column, with four of the issue's six named tests passing.
+
+The second half had **no implementation at all** — `deriveUsageEvidence`,
+`repairTrailingInput` and `resolveTrailingUsageSummary` did not exist anywhere in
+the tree, so the two defects the issue names were still live.
+
+## The change
+
+- `repairTrailingInput(usage, requestBody)` — fills a missing input count from the
+  request-body estimate and reports whether it did. It fills nothing else, and
+  with no body it leaves the row alone rather than inventing a number.
+- `deriveUsageEvidence(usage, requestBody, respContent)` — the derivation the
+  issue names, built on the existing `estimateUsageEvidence`.
+- `resolveTrailingUsageSummary(receipt, prior)` — merges the last cumulative
+  receipt. An output-only receipt keeps the prior reported input count; a receipt
+  with no usable counter produces nothing rather than fabricating a summary.
+- `reportedTotalFrom(receipt)` — reads a provider's own `total_tokens` from the
+  receipt, kept apart because `translator.OpenAIUsage` has no total field and the
+  gateway computes its total from prompt+completion.
+
+`logUsage` repairs before deriving and tags a repaired input as estimated by
+hand. That second step is not redundant: a filled input arrives as a positive
+count, which the derivation would otherwise read as reported and store as a
+provider count — the exact confusion the issue is about.
+
+## One rule the codebase cannot deliver yet, stated plainly
+
+The issue requires "a reported `0` stays reported and is never replaced by an
+estimate". `translator.OpenAIUsage` is a typed struct with no presence
+information, so an explicit zero and an omitted field arrive identically, and no
+function reading that struct can tell them apart. `resolveTrailingUsageSummary`
+carries a reported value forward because it reads the receipt, where the provider
+did say the field was there.
+
+Delivering the stronger rule needs presence information carried from the parser
+into `OpenAIUsage` — a field per counter, or a `json.RawMessage` the receipt path
+keeps. That is a real change with a wide blast radius and it is not in this PR;
+the limitation is recorded in the code and in the test that pins what is true
+without it, rather than left as a silent gap.
+
+## Tests
+
+Seven tests, written red first (the three symbols were absent, which is how the
+issue predicted they would fail):
+
+- `TestDeriveUsageEvidence` — the output-only receipt case, the input-only case,
+  and both-missing, each with the source and the numbers it must produce.
+- `TestDeriveUsageEvidenceWithNothingToEstimateKeepsZero` — a zero with nothing to
+  estimate from stays zero and reads unknown.
+- `TestRepairTrailingInput*` — fills only what is missing, declines without a
+  body.
+- `TestResolveTrailingUsageSummary*` — the merge rules, and that a receipt's own
+  `total_tokens` does not corrupt the counters.
+- `TestReportedTotalFrom*` — a total is read only where the receipt states one.
+
+No schema change: the evidence rides in the existing `tokens` JSON column, so
+SQLite and PostgreSQL are untouched.
+
+### test(agy-acp): stop depending on how many times the pool records a model switch
+
+`TestSelectModelAsksForTheRequestedModel` failed intermittently on CI with
+
+```
+session/set_model asked for "gemini-4-hydrogen-medium\ngemini-4-hydrogen-medium",
+want "gemini-4-hydrogen-medium"
+```
+
+The log held two lines because the pooled turn path legitimately writes that
+switch twice: once when the turn creates its own session
+(`lease.newSession` → `selectModel`), and once when `release()` refills a
+prepared session in the background (`Pool.refill` → `selectModel`). Both target
+the same model on the same worker.
+
+The test read the whole file and compared it to a single model id, so it passed
+only when the refill goroutine had not yet reached its write. Under CI load that
+goroutine sometimes wins the race to the file, and the assertion saw two lines.
+
+The assertion now parses the recorded lines and requires **every** one of them to
+name the requested model, failing when none was recorded. That is stricter than
+before — the old form compared one concatenated string, so a file containing the
+right model plus any second line was the only failure it could express, and it
+could not distinguish "wrong model" from "extra line". This one checks each line
+individually.
+
+Verified both directions:
+
+- a log containing the requested model twice **passes** (the CI failure),
+- a log naming a different model **fails**: with `selectModel` sending
+  `gemini-4-hydrogen-high`, the assertion reports
+  `asked for "gemini-4-hydrogen-high", want "gemini-4-hydrogen-medium"`.
+
+No production behaviour changed. `internal/acp/agy/pool.go` and `turn.go` are
+untouched.
+
+Refs #1516
+
+Add SpecStream as a web search provider behind the gateway.
+
+## User-visible effect
+
+A SpecStream API key can now be selected as a connection for the webSearch
+service kind and used in a webSearch combo. Nothing changes for any existing
+provider: no existing `/v1/*` request, SSE shape, dashboard endpoint or schema is
+touched, and no default is altered.
+
+## The change
+
+- `specstream` in the provider registry (`internal/providers`): display metadata
+  with `webSearch` as its only service kind, and a `KnownProviders` entry whose
+  `SearchURL` is `https://api.specstream.ai/v1/web-search` with
+  `SearchMethod: GET` and bearer auth.
+- `internal/handlers/media/specstream_search.go`: SpecStream's search is a GET
+  whose parameters live in the query string, so the gateway's `/v1/search` JSON
+  body is mapped onto `q` and `num` and no body is sent — the same shape the
+  Brave lane already uses, because SpecStream answers an unreadable request when
+  handed a POST body.
+- Both search forward paths (the connection lane and the combo lane) route
+  `specstream` through that builder, gated exactly like Brave on the provider id
+  and `SearchMethod == "GET"`.
+
+Two differences from the Brave lane come from SpecStream's own contract: the
+result count is `num` rather than `count`, and `speed` is SpecStream's own knob,
+forwarded when the body carries one. `country` and `language` are deliberately
+**not** forwarded — SpecStream's API does not accept them, and an unknown
+parameter is refused upstream rather than ignored.
+
+The response is passed through untouched: results sit under `data.sources`, and
+errors keep their own status (401 bad key, 402 out of credit, 429 busy) and
+`error.message`, which is what the issue asks for.
+
+## Tests
+
+- `TestSpecStreamSearchParams*` — the query string SpecStream reads, the `num`
+  default of 5 and its cap at 20, `speed` forwarding, the prompt fallback, the
+  400 for an unusable query, and the preservation of parameters a base URL
+  already carries.
+- `TestSpecStreamIsDiscoverableAsAWebSearchProvider` — the registry half, so a
+  regression that drops the provider from the catalog fails a test rather than
+  silently removing the provider from the dashboard.
+
+### refactor(handlers): split the two route surfaces out of the router
+
+`internal/handlers/router.go` was 1024 LOC and held six functions: three that
+mount a route surface, one that composes them, and two small helpers.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `router_routes.go` | 568 | `SetupRoutes` (public `/v1` surface, 207 lines) and `SetupDashboardRoutes` (dashboard `/api` surface, 340 lines) |
+| `router.go` | 478 | `NewTokenSaverConfig`, `SetupConsoleLogRoutes`, `mountOAuthRoutes`, `SetupServerRouter` |
+
+`SetupServerRouter` stays where it is because it is the composer: it calls the
+two surfaces plus the OAuth mount and the console-log routes. Splitting a
+function away from the file that only composes it would leave the reader
+jumping between files to see the order routes are mounted in.
+
+The seam is a decision boundary, not a line count. What a client can reach on
+`/v1` and what the dashboard exposes are reviewed by different people for
+different reasons; a change to either no longer carries the OAuth mount and the
+console-log routes in the same diff.
+
+### Zero code changes
+
+Six functions before, six after, none missing, none duplicated. The
+whitespace-normalised multiset over the original against both new files reports
+**nothing removed** and seven added lines, all of them the new file's header
+comment.
+
+Imports were re-sorted by which side uses them: `auth`, `observ` and
+`usagetracker` moved to the route file, `middleware` stayed with the composer.
+
+### Verification
+
+```
+gofmt -l internal/handlers/                 # clean
+go build ./internal/handlers/               # ok
+golangci-lint --new-from-rev=origin/main    # 0 issues
+go test ./internal/handlers/                # ok 5.9s
+```
+
+Refs #1516
+
+### refactor(media): split the Codex image payload builders from the connection loop
+
+`internal/handlers/media/codex_image.go` was 631 LOC in two halves that share
+nothing but package-level types:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `codex_image.go` | 382 | `handleCodexImage`, the per-connection retry loop, upstream error mapping, usage accounting, response writing |
+| `codex_image_payload.go` | 248 | `codexImageModels`, refs/data-URL/content building, `codexImageBody`, the native-edit body and its scope rules, usage decoding |
+
+The builders touch no handler, no client and no connection: given a request
+struct and a model name they return bytes. That is a different problem from the
+retry loop, and the split is measured rather than assumed — searching for
+`h.`, `http.` and `MediaHandler` in the builder range returns zero hits.
+
+The preamble (constants, `codexImageRequest`, `codexImageUsage`,
+`codexToolImageModels`) stays in `codex_image.go`: both halves use those types,
+and this is a same-package split so no import is needed.
+
+### Zero code changes
+
+Module-level parity: 22 functions before, 22 after (10 + 12), none missing,
+none duplicated.
+
+Whitespace-normalised multiset over the original against both new files reports
+**nothing removed** and only the new file's eight comment lines added. Every
+statement in the moved block is byte-identical to its previous text.
+
+Two imports left `codex_image.go` with the builders: `github.com/google/uuid`
+and `github.com/samber/lo` were reachable only from the moved code.
+
+### Verification
+
+```
+go build ./internal/handlers/media/                    # ok
+golangci-lint --new-from-rev=origin/main               # 0 issues
+go test ./internal/handlers/media/                     # ok 14.3s
+```
+
+Refs #1516
+
+### refactor(executor): split the Windsurf wire codec from the request path
+
+`internal/proxy/executor/windsurf.go` was 630 LOC holding two things that share
+no code: a hand-rolled protobuf encoder and gRPC-web frame reader, and the
+`ForwardWindsurf` request path that uses them.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `windsurf.go` | 284 | `wsModelAliases`, `resolveWsModelID`, `ForwardWindsurf` |
+| `windsurf_codec.go` | 347 | varint/tag/field encoding, the `GetChatMessageRequest` builder, the gRPC-web frame reader, `CompletionChunk` decoding, `wsGRPCStatus`, `wsJSONError` |
+
+The codec had to be extracted from two disjoint blocks — lines 99–365 and
+553–630 — because `ForwardWindsurf` sat between them. Both blocks are pure byte
+manipulation: no `http.Request`, no client, no provider config.
+
+### One behaviour-neutral lint fix, disclosed
+
+`staticcheck` flagged two `QF1003` sites in the moved usage decoder: an
+`if/else if/else` chain on `wireType` and a nested `if/else if` on `fieldNum`.
+Both became tagged switches.
+
+The `else { break }` arm became `default: return prompt, completion`. That is
+the same behaviour — `break` left the loop and the function returned those two
+values on the next line — and it is the only non-move delta in the diff.
+
+Multiset comparison of the original against the two new files reports exactly
+those six removed lines and the sixteen switch lines that replace them.
+
+### Verification
+
+```
+gofmt -l internal/proxy/executor/                      # clean
+go build ./internal/proxy/executor/                    # ok
+go vet ./internal/proxy/executor/                      # ok
+golangci-lint --new-from-rev=origin/main               # 0 issues
+go test ./internal/proxy/executor/                     # ok 24.6s
+```
+
+Declaration parity: 23 functions before, 23 after (3 in `windsurf.go`, 20 in
+`windsurf_codec.go`), none missing, none duplicated.
+
+Refs #1516
+
+The deprecation clear path reads the badge once instead of twice.
+
+## User-visible effect
+
+No user-visible change. Every verdict the path could reach is unchanged: nothing
+recorded clears nothing, a live badge is dropped, and a cooldown badge whose
+window is still open is left alone.
+
+## The problem
+
+Two reads of the same row happened back to back on the clear path.
+`ChatHandler.clearModelDeprecation` reads the deprecation record — to decide
+whether there is a badge to retract at all, and to log what it was — and then
+hands the provider and model to `Repo.ClearModelDeprecation`, which read the
+same row again to make the cooldown decision and delete it.
+
+The row is a single kv value, and the read is the expensive half. A caller
+holding the record should not pay for a second read of what it already has.
+
+## The change
+
+`Repo.ClearModelDeprecationFiling(provider, model, dep)` takes the record the
+caller already read and makes the cooldown decision and the delete from it.
+`ClearModelDeprecation` keeps its own read and delegates, so the bulk caller in
+`RetainLiveModels` — which has no record in hand — is untouched. A nil record is
+the verdict a read that found nothing reached, and it clears nothing.
+
+## Tests
+
+- `TestClearModelDeprecationKeepsEveryVerdict` — the three verdicts, end to end
+  against a real database: no record, a live badge, and a live-window cooldown.
+- `TestClearModelDeprecationFilingMatchesTheReadingPath` — the equivalence the
+  refactor rests on: handed the same record, the filing method reaches the same
+  delete-or-keep verdict as the reading method, including the nil case.
+- `TestClearModelDeprecationHandlerLogsWhatItCleared` — the handler keeps its own
+  contract: it returns before filing when there is no badge, and clears the badge
+  it read.
+
+The cooldown test constructs a window that is still open, because a lapsed
+cooldown reads as unknown and is cleared by design — that distinction is the
+reason this path reads at all before it deletes.
+
+### refactor(web): drop the duplicate connection-label helper
+
+`getConnectionLabel` existed twice — once exported from
+`web/src/components/quota/connections.ts`, once as a local function in
+`QuotaTrackerView.svelte`. The two bodies were the same expression:
+
+```ts
+connection.name?.trim() || connection.email?.trim() || connection.displayName?.trim() || null
+```
+
+The component now imports the shared one through the existing
+`./quota/types` barrel, and its local copy is gone. Both call sites are
+unchanged.
+
+### The two were proven equal before one was deleted
+
+Ten cases were run through both implementations and compared: empty object,
+each field alone, a padded value, whitespace-only `name` falling through to
+`email`, all three fields set, and an all-null row. All ten agreed. The probe
+was a throwaway file, removed before the commit; its purpose was to catch a
+divergence reading the two expressions side by side would miss, not to add a
+test of a helper this commit then deletes.
+
+### Verification
+
+```
+bunx tsc -b                                            # exit 0
+bun test src                                           # 1159 pass, 0 fail
+bun run ratchet:svelte --tsconfig tsconfig.app.json     # 0 unresolved, 0 errors
+bun run build                                          # 1929 KB → 400 KB brotli
+bunx oxlint --deny-warnings                            # clean
+```
+
+Live UI check (§6.H): the helper renders the secondary line of every connection
+row on the quota page, so it was exercised against a real binary —
+
+```
+bun test e2e/kiroQuotaTracker.test.ts e2e/antigravityQuotaCard.test.ts \
+         e2e/connectionIgnoreRateLimit.test.ts          # 6 pass, 0 fail
+```
+
+Refs #1516
+
+### refactor(web): move the API-key presentation helpers into their own module
+
+`web/src/components/keys/ApiKeysTable.svelte` held two unrelated kinds of code:
+thirteen pieces of rune state driving reveal timers, batch selection and the
+metric pill filters — and nine pure functions that take an `APIKey` and return a
+string, a boolean, or a badge list.
+
+Nine functions moved to `web/src/components/keys/keyPresentation.ts`:
+
+| Function | What it answers |
+|---|---|
+| `secretOf`, `isRevealable` | Is there a plaintext behind this row? |
+| `keyLabel` | What the row is called in a list |
+| `maskSecret` | The length-preserving mask |
+| `dateValue`, `isActive`, `isExpired` | Is this key live, old, or stale |
+| `compactTokens` | A budget read as a scale (`12.3k`, `1.5B`) |
+| `policyBadges` | The rate/spend/context summary cell |
+
+The two blocks that read rune state stayed: `renderedKey` (reads `shownKeyIds`),
+`toggleShow`, `toggleExpanded`, `copy`, and the batch handlers. `cycle` and the
+`PillPhase` type also stayed — they exist to drive the four pill runes, and a
+helper that cannot be used without its state is not a helper.
+
+Before the move: 456 script lines, 13 runes, 23 functions, of which 9 were pure.
+After: 359 script lines, 13 runes, 14 functions, none pure. The file is 1115 →
+1019 LOC, and what remains in the script is entirely behaviour.
+
+### The move is mechanical, verified by symbol parity
+
+Every function body is byte-identical to its previous text, comments included —
+the mask's length-oracle note, the reasons the badges carry the spent side, and
+the `#365` note all travelled with their code. `maskSecret` keeps `•` as its mask
+character and its exact-length property, which is the contract the page's
+readability depends on.
+
+Parity check across the three sets: 23 original functions = 14 in the component
++ 9 in the module, nothing missing, nothing defined twice.
+
+One import was dropped after the move: `isExpired` is used only *inside*
+`policyBadges`, so with `policyBadges` gone the component no longer references
+it. `svelte-check` caught it as `'isExpired' is declared but its value is never
+read` — the ratchet failed at 1 error against a baseline of 0 and the import was
+removed rather than the baseline raised.
+
+### Verification
+
+```
+bunx tsc -b                                            # exit 0
+bun test src                                           # 1159 pass, 0 fail
+bun run ratchet:svelte --tsconfig tsconfig.app.json     # 0 unresolved, 0 errors
+bun run build                                          # 1929 KB → 400 KB brotli
+bunx oxlint --deny-warnings                            # clean
+```
+
+The bundle is the same 1929 KB → 400 KB brotli as `main`. These nine functions
+are called from the table rows, so a dropped one would show either a smaller
+bundle or a `ReferenceError` on render — neither appears.
+
+Refs #1516
+
+### refactor(web): split the quota helpers out of the quota type module
+
+`web/src/components/quota/types.ts` was 1054 LOC: constants and interfaces, and
+then 800 lines of pure helpers that happened to live in the same file.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `types.ts` | 92 | Constants + interfaces (`NormalizedQuota`, `QuotaEntry`, `Pagination`, `Totals`, `ProviderConnectionLike`, `ProviderConnectionGroup`, `QuotaVisibility`) plus a barrel re-export |
+| `connections.ts` | 218 | Grouping, sorting, pagination, and the localStorage quota cache |
+| `format.ts` | 100 | Percentage and reset-time formatting |
+| `visibility.ts` | 52 | `filterQuotasByVisibility`, `getHiddenQuotaRows` |
+| `parse.ts` | 605 | `parseQuotaData` — the per-provider payload parser |
+
+### The barrel keeps every call site unchanged
+
+`types.ts` ends with `export * from './connections' | './format' | './visibility' | './parse'`, so `QuotaTrackerView.svelte` — the only consumer, importing 30 names through `'./quota/types'` — needs **no edit at all**. A split that forced a 30-name import rewrite would be a much larger diff for the same result.
+
+### Two symbols had to move with their consumer, not stay with the types
+
+The first `tsc -b` after the split failed with four errors, and two were real
+placement mistakes rather than typos:
+
+- `codexQuotaOrder` + `CODEX_QUOTA_ORDER` were used only by `parseQuotaData`,
+  but landed in `connections.ts` because they sat between two connection
+  helpers in the original order. Moved to `parse.ts`.
+- `connections.ts` needed `Totals` and `QUOTA_CACHE_KEY`, which live in
+  `types.ts` — added to its import instead of duplicating them.
+
+Both were caught by `tsc -b`, which is why that check runs before the build.
+
+### Verification — the full web gate
+
+```
+bunx tsc -b                                          # exit 0
+bun test src                                         # 1159 pass, 0 fail
+bun run ratchet:svelte --tsconfig tsconfig.app.json   # 0 unresolved, 0 errors
+bun run build                                        # 1929 KB → 400 KB brotli
+bunx oxlint --deny-warnings                          # clean
+```
+
+The bundle size is **identical** to `main` (1929 KB → 400 KB brotli), which is
+the strongest available evidence that no code was dropped and no module fell
+out of the graph.
+
+Refs #1516
+
+### refactor(web): split the CLI Tools API types out of the shared type module
+
+`web/src/api/types.ts` was 1440 LOC and is re-exported wholesale by
+`client.ts` (`export type * from './types'`). It now splits at the annotated
+section boundary the file already carried:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `web/src/api/types.ts` | 656 | Core shapes: `DatabaseStats`, `ProviderConnection`, `Combo`, `SmartRule*`, `ModelCaps`, `ModelInventory*`, `APIKey*`, `Plan*`, `Guardrail*`, `ProviderStrategyConfig`, `ProviderOverridesResponse`, `TunnelStatusResponse`, `ProviderNode`, and the Hermes per-profile block |
+| `web/src/api/types_cli.ts` | 785 | `CliToolSettingsResponse` onward — the CLI Tools configuration surface (Claude Code, Codex, OpenCode, Droid, Crush, Kilo, Cline, Pi, OMP, Hermes profile rows, featured skills) |
+
+### The re-export chain is preserved deliberately
+
+`client.ts` keeps its single line unchanged. `types.ts` ends with
+
+```ts
+export type * from './types_cli'
+```
+
+so `import type { CliToolSettingsResponse } from '../api/client'` still
+resolves — 36 modules import through that path. Splitting without this line
+would break every CLI-tools consumer at the type level, and `tsc` would report
+it only in the files that name a moved type.
+
+### Verification (the full web gate, not just a build)
+
+```
+bun test src                                     # 1159 pass, 0 fail
+bun run build                                    # ok, 1929 KB → 400 KB brotli
+bun run ratchet:svelte --tsconfig tsconfig.app.json  # 0 unresolved, 0 errors
+bunx tsc -b                                      # exit 0
+bunx oxlint --deny-warnings                      # clean
+```
+
+`bun test` also confirms the export count is unchanged: the moved block
+contributes exactly the same exported names, now via the re-export line.
+
+Refs #1516
+
+### refactor(chat): split the smart-router sticky session and System One lane from the routing core
+
+`internal/handlers/chat/smart_router.go` was 616 LOC. Three concerns share only
+the `smartChoice`/`smartRouteState` types:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `smart_router.go` | 391 | The routing core: the consts, `smartChoice`, `smartRouteState`, `smartRouteStateKey`, `extractSmartPromptState`, `hasRoleAndNoContent`, `lastSmartMessageContent`, `smartTextOf`, `truncateSmartState`, `buildSmartCriteria`, `parseSmartRouteAnswer`, `orderModelsBySmartChoice`, `containsString`, `smartSwitchThreshold`, `resolveSmartChoice`, `applySmartRouting`, `withSmartRouteState` |
+| `smart_router_sticky.go` | 130 | Sticky sessions: `getSmartStickyModel`, `setSmartStickyModel`, `clearSmartStickySession`, `pruneSmartSticky`, `smartStickyKey`, `clearFailedSmartSticky` |
+| `smart_router_systemone.go` | 132 | The System One lane: `querySystemOneRouter`, `systemoneTargetURL`, `buildSystemoneURLFromOverride` |
+
+No behavior, threshold, sticky-window, or URL-building change. Declaration set
+25→25; the non-blank line multiset is identical apart from the two extra
+`package`/`import` headers.
+
+**Sticky state is separated because it is mutable and shared.** The six sticky
+functions read and write a handler-owned map guarded by its own lifetime; the
+routing core is pure decision-making over a request and a candidate list.
+Keeping the two apart means a change to how long a stick lasts is never a diff
+inside the function that decides which model to pick.
+
+`git status` after writing: one modified, two new — no name collisions.
+
+Refs #1516
+
+### refactor(dashboard): split the connection create handler from the update handler
+
+`internal/handlers/dashboard/connections_write.go` was 602 LOC holding two
+handlers, a shared request type and one decoder. `HandleCreateConnection`
+(239 lines) and `HandleUpdateConnection` (279 lines) are near-independent: they
+share only the request struct and `decodeConnectionData`.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `connections_write.go` | 324 | `createConnectionRequest`, `isCompatibleNodeProviderID`, `HandleCreateConnection`, `decodeConnectionData` |
+| `connections_update.go` | 295 | `HandleUpdateConnection` |
+
+No behavior, validation rule, status code, or field mapping changed.
+Declaration set 5→5; the non-blank line multiset is identical apart from the one
+extra `package`/`import` header.
+
+The decoder stays with create because create is its only caller. The point of
+the split is that the two handlers were already 239 and 279 lines in one file —
+a reader changing one had to scroll past the other, and a diff touching both
+was unreadable.
+
+Refs #1516
+
+### refactor(executor): split the ZCode concurrency-envelope handling out of the forward path
+
+`internal/proxy/executor/zcode.go` was 603 LOC. The forward path builds a ZCode
+request and dispatches it; five functions at the end do a different job —
+recognise ZCode's concurrency envelope and turn a bare ack into an error.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `zcode.go` | 485 | The lane: the identity asset/types, `zcodeIdentityOnce`, the env/version/UA helpers, the id generators, `zcodeSessionID`, `zcodeLLMHeaders`, the system-block shapers, `zcodeMetadataUserID`, `zcodeShapePlanBody`, the credential helpers (`zcodeResolveJWT`, `zcodeDeviceID`, `zcodeAccountUUID`, `zcodeConnString`), `ForwardZcode`, `zcodeDoRequest`, `zcodeNoJWTError` + `Error`, `zcodeConcurrencyRetries`, `zcodePostWithRetry` |
+| `zcode_envelope.go` | 140 | `zcodeConcurrencyRetries`' peers: `zcodeIsConcurrencyEnvelope`, `zcodeEnvelopeError`, `zcodeIsBareAck`, `zcodeAckErrorBody` — plus the retry constant it shares |
+
+No behavior, retry count, envelope shape, or error body change. Declaration set
+33→33; the non-blank line multiset is identical apart from the one extra
+`package`/`import` header.
+
+**The identity asset stays with the forward path.** `zcodeIdentityOnce` decodes
+a `sync.OnceValue` over an embedded JSON asset; separating it from the request
+that consumes it would put a lazy initialisation in one file and its only
+reader in another. What moves is the envelope/sentinel handling, which is pure
+inspection of a response body.
+
+Refs #1516
+
+### refactor(executor): split the CodeBuddy SSE-to-JSON converter out of the forward path
+
+`internal/proxy/executor/codebuddy.go` was 602 LOC. Almost all of it builds and
+dispatches a CodeBuddy CN request; `sseToOpenAIJSON` alone (166 lines) does the
+unrelated job of folding a non-streaming reply out of an SSE body.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `codebuddy.go` | 437 | The lane: `codebuddySystemPrompt`, `channelMarkers` + regex, `codebuddyRateLimitRegex`, `ForwardCodebuddyCN`, `sanitizeChannelMarkers`, `extractMessageText`, `copyMap`, `isCodebuddyRateLimit`, `transformCodebuddyBody`, `codebuddyHeaders`, `last8`, `codebuddyConversationHeaders`, `stableConversationUUID`, `firstUserText` |
+| `codebuddy_sse.go` | 186 | `sseToOpenAIJSON` |
+
+No behavior, marker list, header set, or converted-field change. Declaration
+set 16→16; the non-blank line multiset is identical apart from the one extra
+`package`/`import` header.
+
+`sseToOpenAIJSON` takes a `[]byte` and returns `([]byte, bool)` — it touches no
+state, no request, no writer. That is what makes the move safe: nothing in the
+new file can reach the forward path, and the forward path loses only a call.
+
+`git status` after writing: one modified file, one new — no name collision.
+
+Refs #1516
+
+### refactor(executor): split the Kiro create-response request build from its stream reader
+
+`internal/proxy/executor/kiro_createresponse.go` was 645 LOC. Building the
+request and consuming the answer are separate concerns that share only the
+header builder:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `kiro_createresponse.go` | 416 | Building the request: the mode consts, `kiroRuntimeRegions`, `kiroCreateResponseMode`, `kiroCreateResponseEndpoint`, `buildKiroCreateResponseBody`, the two input appenders, `kiroCreateResponseTools`, `kiroCreateResponseReasoning`, `kiroCreateResponseMetadata`, `resolvedCreateResponseModel`, `kiroCreateResponseOrigin`, `kiroCreateResponseProfileArn`, `buildKiroCreateResponseHeaders`, `executeKiroCreateResponse`, `kiroCreateResponseStream` |
+| `kiro_createresponse_stream.go` | 246 | Reading the answer: `kiroCRStream` and its methods (`run`, `process`, `emitText`, `startToolCall`, `emitCompletion`, `emitChunk`), plus `kiroCRCallID` and `kiroCRTokenCount` |
+
+No behavior, endpoint, region table, or emitted-frame change. Declaration set
+24→24; the non-blank line multiset is identical apart from the one extra
+`package`/`import` header.
+
+**`kiroCRStream` moves as one unit with every method.** `process` (83 lines)
+writes through `emitText`/`startToolCall`/`emitCompletion`/`emitChunk`, and
+those four read the same struct fields the dispatch sets. Splitting the
+dispatch from its emitters would leave the reader's state spread across files
+while the only place that mutates it sits in another.
+
+`git status` after writing showed exactly one modified file and one new one —
+the check that catches a planned name colliding with an existing file.
+
+Refs #1516
+
+### refactor(chat): split the chat handler constructor and combo expansion from model resolution
+
+`internal/handlers/chat/resolution.go` was 663 LOC mixing three things a reader
+approaches separately: how a handler is built, how a combo expands into member
+models, and how one request's model is resolved down to a provider+wire model.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `resolution.go` | 460 | Resolution: `ResolveModel`, `resolveModelWithPrefs`, `resolveProviderAlias`, `resolveModelEntry`, `resolveModelEntryGuarded`, `resolveModel`, `resolvePrefixProvider`, `wireModelForNode`, `resolveComboRouting`, `isCopilotResponsesModel` |
+| `resolution_combo.go` | 150 | Combo expansion: `normalizeWebComboSeats`, `expandComboModels`, `flattenComboModels`, `stripModelContextMarker`, `codexOnlyModelSlug` |
+| `resolution_handler.go` | 102 | `NewChatHandler`, `SetRateLimiter` |
+
+No behavior, resolution order, prefix rule, or combo-expansion rule changed.
+Declaration set 17→17; the non-blank line multiset is identical apart from the
+two extra `package`/`import` headers.
+
+**The constructor moves out because it is the only thing here that wires
+dependencies.** `NewChatHandler` takes the repo and the token-saver config and
+returns a ready handler; every other function in the file needs a populated
+handler to do anything. Reading `resolution.go` to understand resolution no
+longer means passing over 78 lines of field assignment first.
+
+Refs #1516
+
+### refactor(dashboard): split the MiniMax Code usage transport from its plan parsing
+
+`internal/handlers/dashboard/usage_minimax_code.go` was 689 LOC: the signed
+transport that reads a MiniMax Code account, and the parsing that turns the
+answer into credits, plan tier and window rows.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `usage_minimax_code.go` | 440 | Transport + entry: the site consts/table, the three sentinel errors and `miniMaxCodeRefusalError`, `accountRefused`, `fetchMiniMaxCodeUsage`, `miniMaxCodeFailure`, `miniMaxCodeIdentity`, the plan read (`miniMaxCodeReadPlan`), the workspace/membership calls, the signed requests (`signedMiniMaxCodeRequest`(+`Query`)), `miniMaxCodeMD5`, `encodeURIComponent`, and the envelope check |
+| `usage_minimax_code_plan.go` | 267 | Parsing + presentation: `creditsQuota`, `epochMillis`, `planMessage`, `miniMaxCodePlanLabel`, `mergeMiniMaxCodePlan`, `parseMiniMaxCodeMembership`, `miniMaxCodeBalance`, `pickMiniMaxCodeField`, `miniMaxCodeWindow`, `miniMaxCodePlanWindows`, `miniMaxCodeWindowSpec`, `parseMiniMaxCodePlanWindows`, `miniMaxCodeRowSpent`, `miniMaxCodeWindowOf`, `miniMaxCodeWindowLabel`, `miniMaxCodeStatusText` |
+
+No behavior, signing input, field name, or window rule changed. Declaration set
+40→40; the non-blank line multiset is identical apart from the one extra
+`package`/`import` header.
+
+**Signing stays with the transport.** `signedMiniMaxCodeRequest` and
+`miniMaxCodeMD5` compute the signature over the request the transport sends;
+moving them beside the parser would separate what is signed from what is
+verified. The parsing file has no network call in it at all, so its tests can
+run against a literal.
+
+### Lint on the moved code
+
+Two `ST1005` findings on `"M Plan: %w"` / `"M Plan: HTTP %d"`. The text is
+**kept verbatim** and carries `//nolint:staticcheck`: `miniMaxCodeFailure`
+passes `err.Error()` straight into the `message` field the dashboard alert
+shows the operator. Rewriting it to satisfy the linter would change what an
+operator reads on screen — a behaviour change the request did not ask for. No
+test or web source pins the string, so the only thing preserving it protects is
+the operator's expectation.
+
+Refs #1516
+
+### refactor(executor): split the OpenCode Zen dispatch from its three per-protocol forwarders
+
+`internal/proxy/executor/opencode_zen.go` was 666 LOC. The dispatch that picks
+a lane and the three lanes themselves share only the URL/header helpers:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `opencode_zen.go` | 399 | Choosing the lane: the mode consts, `zenBaseURL`, `isRelayConfig`, `ServesMessagesEndpoint`, `zenTargetFormat`, `clientFormatFor`, `zenRequestMode`, `ForwardOpencodeZen`, `zenChatLaneBody`, `zenShapedBody`, `reqCtx`, `stripOpenCodePrefix`, `zenHeaders`, `zenAuthHeaders`, and the body shaping helpers (`normalizeZenResponsesBody`, `applyZenResponsesReasoning`, `withJSONFields`, `copyHeaders`, `mergeToolNameMaps`, `firstNonNil`, `upstreamStatusError`) |
+| `opencode_zen_forward.go` | 284 | The three lanes: `forwardZenChat`, `forwardZenResponses`, `forwardZenMessages` |
+
+No behavior, header, lane-selection rule, or body-shaping change. Declaration
+set 23→23; the non-blank line multiset differs only by the four checked-close
+fixes below plus the one extra `package`/`import` header.
+
+**Provider note.** This file serves the `opencode-zen` lane only. The split
+moves its functions within the same package and touches no dispatch: nothing
+here can make an `ag/` model reach a Zen endpoint or the reverse, because the
+chain from `provider` to these functions runs through the registry, not
+through a name check. `AGENTS.md` §3.A holds by construction.
+
+### Lint on the moved code
+
+Four `errcheck` findings the baseline hid, all in the forwarders:
+
+| Site | Fix |
+|---|---|
+| 3× `defer resp.Body.Close()` | `defer func() { _ = resp.Body.Close() }()` |
+| `defer stallReader.Close()` | `defer func() { _ = stallReader.Close() }()` |
+
+Refs #1516
+
+### refactor(chat): split the chat forwarder from the response writers
+
+`internal/handlers/chat/forward.go` was 753 LOC holding the forwarding entry
+point and five response writers that share no state:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `forward.go` | 261 | `forwardRequest`, `handleClaudeUpstreamJSON`, `handleClaudeUpstreamStream` |
+| `forward_response.go` | 519 | `handleStreamResponse`, `sseToClaudeJSON`, `handleJSONResponse`, `respondAsResponses`, `extractLeadingJSONObject` |
+
+No behavior, header, or framing change. Declaration set 8→8; the non-blank
+line multiset differs only by the ten checked-write fixes below plus the one
+extra `package`/`import` header.
+
+### Lint on the moved code
+
+Ten `errcheck` findings the baseline hid, all in the response writers and all
+the same class already settled in #1876:
+
+| Site | Fix |
+|---|---|
+| `defer hw.Close()` | `defer func() { _ = hw.Close() }()` |
+| 4× `hw.Write(...)` | `_, _ = hw.Write(...)` |
+| 3× `metrics.ResponseBuf.Write(...)` | `_, _ = ...` |
+| 2× `w.Write(...)` | `_, _ = w.Write(...)` |
+
+A failed write to a client that already disconnected is not actionable at these
+sites — the surrounding code tracks `totalBytesWritten` and the metrics buffer
+separately — so discarding the result matches the existing contract rather than
+introducing a new one. `chat.go:202` and `chat_system_handlers.go:47` already
+use this form in the same package.
+
+Refs #1516
+
+### refactor(executor): split the Grok web request build from its NDJSON stream reader
+
+`internal/proxy/executor/grok_web.go` was 722 LOC. The package already keeps
+the Grok lanes apart (`grok_web_tools*.go`, `grok_web_media.go`,
+`grok_web_transport.go`), so this continues that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `grok_web.go` | 335 | Building the request: the origin/endpoint consts, `grokModelRoute`, `grokModelMap`, `grokResolveModel`, the cookie helpers (`grokStripCookieInputPrefix`, `grokExtractCookieValue`, `grokBuildCookieHeader`), the id generators (`grokRandomHex`, `grokRandomString`, `grokStatsigID`, `grokUUID`, `grokTraceparent`), `grokChatHeaders`, `grokMessagePayload`, `grokDeviceEnvInfo`, `grokChatPayload`, `grokParseMessages` |
+| `grok_web_stream.go` | 409 | `grokEventResponse`, `grokChunk`, `grokScanNDJSON`, `ForwardGrokWeb`, `grokStatusFailure`, `grokStreamToClient`, `grokCollectToClient` |
+
+No behavior, header, cookie rule, payload field, or NDJSON frame change.
+Declaration set 25→25; the non-blank line multiset is identical apart from the
+one extra `package`/`import` header.
+
+The cookie helpers stay with the payload builder: `grokBuildCookieHeader`
+decides which cookies are sent, and `grokChatHeaders` is the only caller —
+splitting them across files would put the credential shaping away from the
+request that carries it.
+
+Refs #1516
+
+### refactor(tunnel): split the tunnel manager by enable, status, registration and config
+
+`internal/tunnel/manager.go` was 749 LOC. The package already splits by
+platform (`pid_*.go`) and by lane (`cloudflare_api.go`, `tailscale.go`,
+`watchdog.go`), so this continues that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `manager.go` | 462 | The enable/disable lifecycle: `workerBaseURL` + `SetWorkerURL`/`WorkerURL`, the consts, `Options`, `TunnelStatus`, `EnableResult`, `service`, `cancelToken`, `svc`, `ErrSpawnInProgress`, `IsReconnecting`, `cancelled`, `localPort`, `Enable`, `Disable` |
+| `manager_status.go` | 240 | Reporting: `Status`, `connectionState`, `diagnoseHostname`, `cloudflareRanges`, `isCloudflareIP`, `publicURL`, `normaliseDomain`, `normaliseProtocol` |
+| `manager_register.go` | 73 | `registerURL` + `registerClient` — the call that tells the worker service which shortId maps to which tunnel URL |
+| `manager_config.go` | 41 | `writeQuickTunnelConfig` — writes the temporary config file the child reads |
+
+No behavior, timeout, domain rule, or URL change. Declaration set 27→27; the
+non-blank line multiset is identical apart from the three extra
+`package`/`import` headers.
+
+Both platforms were built, because this file reaches `os/exec` and the
+platform-specific `pid_*.go` helpers:
+
+```
+go build ./internal/tunnel/              # ok
+GOOS=windows go build ./internal/tunnel/  # ok
+```
+
+`registerURL` gets its own file because it is the one call in this package that
+makes an **outbound** request about an **inbound** tunnel: it has its own
+client with its own timeout, and it is the only place the worker base URL is
+used to write state. A reader asking "what does the worker know about us" has
+one 73-line file to read.
+
+Refs #1516
+
+### refactor(chat): split the provider-preferences policy from its wire parsing and name matching
+
+`internal/handlers/chat/provider_prefs.go` was 743 LOC. The policy, the wire
+format and the provider-name matching change for different reasons:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `provider_prefs.go` | 389 | Policy: `providerPreferences`, `requirementSet` + `MarshalJSON`, `maxPriceCeiling` + `armed`/`permits`/`summary`, `providerPreferencesKey`, `nodePrefixToIDMap`, `enforcePrefs`, `canonical`, `active`, `filterCandidates`, `maxPriceCeiling.filterCandidates`, `filterByRequirements`, `requiredCapabilityKeys`, `allowsSingle`, `summary` |
+| `provider_prefs_wire.go` | 205 | The request field: `providerPreferencesWire`, `takeProviderPreferences`, `parseProviderPreferences`, `stripProviderPreferencesField`, `spliceWithoutProvider`, `providerMemberValue` |
+| `provider_prefs_names.go` | 146 | Matching a preference against a catalogue: `normalizeProviderToken`, `providerIDSet`, `providerIDList`, `entryProviderID`, `entryMatchesAny`, `spellingMatches`, `orderCandidates`, `splitProviderModel` |
+| `provider_prefs_context.go` | 61 | `providerPreferencesFromContext`, `providerPrefsKey`, `withProviderPreferences`, `providerPreferences.reorder` |
+
+No behavior, price ceiling, requirement rule or name-matching rule changed.
+Declaration set 36→36; the non-blank line multiset is identical apart from the
+three extra `package`/`import` headers.
+
+**Wire parsing is separate because it is the part that touches a raw body.**
+`takeProviderPreferences` and `spliceWithoutProvider` rebuild a client's JSON
+byte-for-byte around a field they remove; they are the only place here that
+manipulates the request bytes rather than a decoded value. Keeping them apart
+from the policy means a change to the body surgery never hides inside a
+policy diff — and the policy is what decides which connections a request may
+reach.
+
+Refs #1516
+
+### refactor(dashboard): split the jailbreak sync worker from its identity rules, store adapter and handlers
+
+`internal/handlers/dashboard/jailbreak_sync.go` was 771 LOC. The worker, the
+preset-identity rules, the repository adapter and the three HTTP handlers share
+only the public types:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `jailbreak_sync.go` | 404 | The worker: scope/key consts, `defaultJailbreakSyncSources`, `JailbreakSyncSource`, `JailbreakSyncResult`, `JailbreakSyncFile`, the `jailbreakSyncStore` interface, `jailbreakSync`, `JailbreakSyncInterval`, `NewJailbreakSync`, `ErrJailbreakSyncBusy`, `Run`, `JailbreakSyncOutcome`, `runOne`, `Start`, the `started`/`worker` vars, `syncWorker` |
+| `jailbreak_sync_identity.go` | 115 | How a synced file becomes a preset id: `jailbreakSyncOrigin`, `jailbreakSyncPresetID`, `jailbreakSyncRepoSlug`, `jailbreakSyncPresetName`, `mergeSyncKeywords` |
+| `jailbreak_sync_store.go` | 105 | `jailbreakSyncRepoStore` and its six methods (`ListSources`, `SaveSources`, `Presets`, `SavePreset`, `FetchFiles`, `FetchText`) |
+| `jailbreak_sync_handlers.go` | 205 | `HandleListJailbreakSyncSources`, `HandleSaveJailbreakSyncSources`, `HandleRunJailbreakSync`, `StartJailbreakSync`, `syncStore`, `jailbreakGithubTokenKey`, `HandleGetJailbreakGithub`, `HandleSaveJailbreakGithubToken` |
+
+No behavior, preset-id rule, keyword merge, or route change. Declaration set
+36→36; the non-blank line multiset is identical apart from the three extra
+`package`/`import` headers.
+
+**Preset identity is its own file because it is the dangerous half.**
+`jailbreakSyncPresetID` builds the key a synced preset is stored under; a
+change there silently renames every preset the next sync touches, and
+`mergeSyncKeywords` decides which keywords survive a re-sync. Keeping both in a
+file with no HTTP and no goroutine means a change to what a preset *is* is a
+review of 115 lines, not of a worker.
+
+Refs #1516
+
+### refactor(db): split the dashboard repository accessors by table family
+
+`internal/db/dashboard.go` was 774 LOC holding repository methods for four
+unrelated tables. The package already splits by concern (`apikeys.go`,
+`usage_read.go`, `plans.go`, …), so this continues that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `dashboard.go` | 219 | Connections + combos: `UpdateProviderConnection`, `UpdateConnectionData`, `DeleteProviderConnection`, `SetConnectionStatus`, `SetConnectionPriority`, `ReorderProviderConnections`, `CreateCombo`, `UpdateCombo`, `DeleteCombo` |
+| `dashboard_apikey.go` | 380 | `GetApiKeys`, `CreateApiKeyParams`, `CreateApiKeyWithLimits`, `CreateApiKey`, `DeleteApiKey`, `SetApiKeyStatus`, the usage counters (`RecordApiKeyUsage`, `FlushApiKeyUsage`, `FlushAllApiKeyUsage`, `flushApiKeyUsage`), and the limit setters (`SetApiKeyRateLimit`, `SetApiKeyRateWindows`, `SetApiKeyBudget`, `SetApiKeyPeriodBudget`, `SetApiKeyContextLimit`, `GetApiKeyTokenUsage`, `SetApiKeyExpiry`, `SetApiKeyMetadata`, `SetApiKeyName`) |
+| `dashboard_settings.go` | 191 | KV store + settings: `GetKVScope`, `GetKV`, `GetKVContext`, `SetKVContext`, `SetKV`, `KVEntry`, `SetKVMany`, `DeleteKV`, `invalidateKVScope`, `GetSettingsRaw`, `readSettingsRawRow`, `UpdateSettingsRaw` |
+
+No behavior change. Declaration set 40→40.
+
+### The SQL text is provably untouched
+
+Every statement in this file is a Go raw string literal, so the query text can
+be compared mechanically. Counting the normalised contents of every backtick
+literal in the original file against the three new ones:
+
+```
+SQL literals removed: 0   added: 0
+```
+
+Not one query changed. The 14 removed non-blank lines are exactly the 20
+context/close sites the lint ratchet required (below), nothing else.
+
+### Lint on the moved code
+
+`--new-from-rev` treats moved code as new and surfaced what the baseline hid:
+
+- **`noctx` ×7** — `r.db.Query`, `r.db.QueryRow`, `r.db.Exec` → the
+  `*Context` form with `context.Background()`, matching what `usage_read.go:54`
+  and its neighbours already do in this package.
+- **`errcheck` ×2** — `defer rows.Close()` → `defer func() { _ = rows.Close() }()`.
+
+Refs #1516
+
+### refactor(headroom): split the client transport from tool-output projection and validation
+
+`internal/headroom/client.go` was 778 LOC. The package already keeps its parts
+apart (`builtin.go`, `detect.go`, `guard.go`, `gateway_tools.go`), so this
+continues that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `client.go` | 317 | Transport: `DefaultTimeoutMs`, the engine consts, `NormalizeEngine`, `HeadroomClient`, `NewClient`, `NewClientWithEngine`, `NewHeadroomClient`, `Compress`, `callCompress` |
+| `client_tooloutput.go` | 232 | Native tool-output projection: `toolOutputMaxDepth`, `toolOutputTarget`, `toolOutputProjection`, `compressNativeToolOutputs`, `collectNativeToolOutputText`, `visitToolOutputText`, `visitToolOutputValue`, `applyToolOutputText` |
+| `client_validate.go` | 205 | The guard on a compressed answer: `validateMessagesPreserved`, `validateContentBlocks`, `toFloat64` |
+| `client_builtin.go` | 82 | `compressNativeBuiltin`, `compressBuiltin` |
+
+No behavior, timeout, depth limit, or validation rule changed. Declaration set
+21→21; the non-blank line multiset is identical apart from the three extra
+`package`/`import` headers.
+
+**Validation stays its own file on purpose.** `validateMessagesPreserved` and
+`validateContentBlocks` are the guard that refuses a compressed body which
+dropped a message or a content block — the only thing standing between a
+lossy upstream answer and a client that silently loses data. Keeping them
+separate from both the transport that calls them and the projection that
+produces the candidate means a change to *what is accepted* is always a review
+of that file alone.
+
+Refs #1516
+
+### refactor(executor): split the Qoder COSY crypto from the forward loop and the attempt helpers
+
+`internal/proxy/executor/qoder.go` was 851 LOC. The package already keeps Qoder
+lanes apart by topic (`qoder_encoding.go`, `qoder_endpoints.go`,
+`qoder_credentials.go`, `qoder_sse.go`, `qoder_queue.go`, …), so this continues
+that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `qoder.go` | 244 | COSY signing: `qoderRSAPublicKeyPEM`, `parseQoderPublicKey`, `pkcs7Pad`, `aesEncryptCBCBase64`, `rsaEncryptBase64`, `md5Hex`, `qoderCosySigPath`, `QoderCosyCreds`, `BuildQoderCosyHeaders`, `buildQoderCosyHeaders`, `qoderCosyCreds` |
+| `qoder_forward.go` | 434 | The request loop: `qoderSilentTimeoutDefault`, `qoderSilentTimeout`, `ForwardQoder`, `qoderRewoundStreamError`, `qoderFirstFrameError`, `qoderErrorBody`, `qoderQueuedTimeout`, `qoderQueueAttemptReserve`, `qoderQueueFitsBudget` |
+| `qoder_attempt.go` | 234 | Per-attempt plumbing: `qoderPayloadString`, `qoderSleep`, `qoderEndpoint`, `qoderRegionForEndpoint`, `qoderChatURL`, `qoderInferenceHost`, `qoderRejectMissingIdentity`, `qoderResolveCredential`, `qoderHTTPDoer`, `qoderBuildRequest`, `qoderRequestModelKey`, `qoderApplyChatHeaders`, `qoderModelSource`, `maxQoderSSEBytes`, `qoderNonStream` |
+
+No behavior, signature, endpoint, or signing-input change. Declaration set
+36→36; the non-blank line multiset differs only by the one checked-close fix
+below plus the two extra `package`/`import` headers.
+
+**The signing block is a security boundary.** `buildQoderCosyHeaders` and the
+four crypto primitives it calls (`pkcs7Pad`, `aesEncryptCBCBase64`,
+`rsaEncryptBase64`, `md5Hex`) move together with the key constant. A signing
+change and a transport change are different reviews, and separating a primitive
+from the function that decides what to sign is how a signature ends up computed
+over the wrong bytes.
+
+### Lint on the moved code
+
+One `errcheck`: `defer resp.Body.Close()` → `defer func() { _ = resp.Body.Close() }()`.
+
+Refs #1516
+
+### refactor(executor): split the OpenAI request normalisers from the forward and stream path
+
+`internal/proxy/executor/openai.go` was 850 LOC holding two things: the
+request-body rewrites that make a client body acceptable to a specific upstream,
+and the forwarding/streaming path that moves bytes.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `openai.go` | 634 | Transport: `sseSniffBytes`, `sniffStreamHead`, `firstLineStart`, `replayBody`, `applyToolNameAlias`, `ForwardOpenAI`, `execSSEStream`, `isEventStreamResponse`, `sseStreamOpts`, `sseStream`, `captureUsageFromSSEChunk`, `jsonResponse`, `sseDataFrames` |
+| `openai_normalize.go` | 222 | Body normalisation: `renameMaxTokensBody`, `volcengineArkGLM5OutputCeiling`, `volcengineArkKimiOutputCeiling`, `clampVolcengineArkOutputTokens`, `volcengineArkOutputCeilingFor`, `DowngradeJsonSchemaToJSONObject`, `normalizeGroqGPTOSSRequest`, `clampGroqReasoningEffort`, `isGroqGPTOSSModel` |
+
+No behavior, ceiling value, or payload rewrite changed. Declaration set 22→22;
+the non-blank line multiset is identical apart from the one extra
+`package`/`import` header.
+
+`ForwardOpenAI` calls the normalisers; the normalisers never call the forward
+path. That direction is what makes the split safe — the new file has no
+dependency on the streaming machinery, so it can be read and tested without
+opening a socket.
+
+### What was attempted and rejected
+
+I first tried to extract `sseStream`'s `if !translate` branch (103 lines) into a
+helper. The branch closes over **eight** live locals — `upstream`,
+`toolNameMap`, `liftAliases`, `ctx`, `ttft`, `startTime`, `buf` and the
+`flusher` interface. The compiler rejected the attempt with seven errors, and
+the signature would have had to reproduce all of them, `net/http.Flusher`
+included. That is not a seam; it is the same function wearing a second name.
+`sseStream` (186 lines) stays whole.
+
+Refs #1516
+
+### refactor(executor): split the Perplexity web request build from its SSE reader and writer
+
+`internal/proxy/executor/perplexity_web.go` was 804 LOC. The request/response
+split falls where the code already changes shape: building a prompt and an
+envelope, versus reading the event stream and re-emitting it as OpenAI.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `perplexity_web.go` | 455 | Request construction: the model/thinking maps and consts, `pplxSessionEntry`, the session store (`pplxSessionKey`/`Lookup`/`Store`), `pplxMessage`, `pplxParsed`, `parsePplxMessages`, `pplxContentText`, `cleanPplxResponse`, `ForwardPerplexityWeb`, `buildPplxQuery`, `pplxToolsHint`, `buildPplxEnvelope`, `nullableString`, `randomUUID` |
+| `perplexity_web_stream.go` | 372 | `pplxEvent`, `readPplxEvents` (192 lines), `streamPplxAsOpenAI`, `replayPplxAsOpenAI`, `writeOpenAIError` |
+
+No behavior, model mapping, session key, envelope field, or SSE framing
+changed. Declaration set 22→22; the non-blank line multiset is identical apart
+from the one extra `package`/`import` header.
+
+`readPplxEvents` keeps its 192 lines whole: it is a single dispatch over the
+upstream's event types, and every branch writes into the same `emit` callback
+that decides whether reading continues. Cutting it would mean reconstructing
+that continuation state in a caller.
+
+Refs #1516
+
+### refactor(combos): split the smart-combo rule format from the planning that consumes it
+
+`internal/combos/smart/smart.go` was 785 LOC. Two halves change for different
+reasons: the rule **format** (decode, validate, encode, rewrite) and the
+**planner** that turns rules into an ordered member list.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `smart.go` | 345 | The rule format: the kind/limit consts, `Rule`, `Candidate`, `RulePreview`, `PreviewResult`, `ruleWire` + `rule()`, `Validate`, `ValidateAll`, `DecodeRules`, `ParseRules`, `parseRules`, `EncodeRules`, `HasRules`, `AutoMembers`, `Reconcile`, `Preview` |
+| `smart_plan.go` | 424 | The planner: `plan`, `buildPlan`, `compiled`, `compileAll`, `compiled.matches`, `matchGlob`, `normalizeRule`, `assignIDs`, `cloneRule`, `cleanIDs`, `unionIDs`, `removeIDs` |
+
+No behavior, glob semantics, rule-ordering, or validation code changed.
+Declaration set 31→31; the non-blank line multiset is identical apart from the
+one extra `package`/`import` header.
+
+A format change (a new rule kind, a stricter validator) now lands in one file;
+a planning change (how members are ordered, how a glob matches) lands in the
+other. `matchGlob` stays next to `compiled.matches` because that method is its
+only caller — the matching semantics are the planner's, not the format's.
+
+Refs #1516
+
+### refactor(chat): split the Antigravity quota cache from the remote reads and the weekly parser
+
+`internal/handlers/chat/antigravity_quota.go` was 862 LOC. It held the local
+cache and blocking state, the remote quota refresh, and the weekly-summary lane,
+which share only the two public structs:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `antigravity_quota.go` | 357 | Local state: `AntigravityModelQuota`, `AntigravityWeeklyQuota`, `antigravityQuotaBaseURL`, the four cache maps/mutexes, `applyActiveStrikeBlocks`, `ClearAntigravityQuotaCache`, `BlockAntigravityModelUntil`, `IsAntigravityModelServed`, `NoteAntigravityModelNotFound`, `sweepAgRosterMissLocked`, `antigravityModelNotServed`, `IsAntigravityModelBlocked`, `quotaEntryExhausted` |
+| `antigravity_quota_refresh.go` | 176 | `RefreshAntigravityQuota` — the live [`fetchAvailableModels`] read |
+| `antigravity_quota_weekly.go` | 366 | `AntigravityQuotaError` + its const block, `isExplicitQuotaError`, `HandleAntigravityQuotaError`, `ClearAntigravityStrikes`, `ParseWeeklyQuotaSummary`, `FetchAntigravityWeeklyQuota` |
+
+No behavior, cache key, TTL, strike rule, or parse shape changed. Declaration
+set 19→19.
+
+**The cache state stays with its readers.** `IsAntigravityModelBlocked` (106
+lines) walks the same four maps that `BlockAntigravityModelUntil` writes, and
+`applyActiveStrikeBlocks` folds the strike table into them. Moving the state to
+a "state" file and the readers elsewhere would mean a reader and its writer can
+drift apart in review — the exact class of bug a mutex-guarded map exists to
+prevent.
+
+### Lint on the moved code
+
+Two `errcheck` findings the baseline hid: `defer resp.Body.Close()` in the two
+remote readers, both fixed to `defer func() { _ = resp.Body.Close() }()`.
+
+Refs #1516
+
+### refactor(media): split the model test probe by lifecycle, verdict and body parsing
+
+`internal/handlers/media/model_test_ping.go` was 811 LOC. The file ran one
+probe end to end, and its three stages have no shared state:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `model_test_ping.go` | 349 | Driving the probe: `testModelTimeout`, the kind consts, `testModelRequest`, `HandleTestModel`, `ProbeModelForHealth`, `probeModel`, `dispatchProbe`, `isProbeKind`, `probePath`, `probePayload`, `probeFor`, `jsonProbe`, `silentWAV`, `testModelResult`, `readProbeResult`, `hasReceivedFirstToken` |
+| `model_test_verdict.go` | 144 | Deciding what the answer means: `cooldownMarkers`, `cooldownVerdict`, `extractEarliestReset`, `verdictForKind`, `chatVerdict` |
+| `model_test_body.go` | 363 | Reading the response body: `probeBody` + its eleven predicate/accessor methods, `probeChoice`, `jsonTextString`, `probeText`, `probeErrorText`, `providerStatus`, and the HTML fallback (`sanitizeHTMLBody`, `looksLikeHTML`, `extractTitle`, `htmlTag`, `stripTags`, `probeDetail`, `truncateDetail`) |
+
+No behavior, status classification, cooldown marker, or truncation limit
+changed. Declaration set 47→47; the non-blank line multiset is identical apart
+from the two extra `package`/`import` headers.
+
+`probeBody` keeps all eleven of its methods with the type: each one answers a
+question about the same decoded document, and the verdict functions in
+`model_test_verdict.go` consume them as a set. Splitting them by "has*" versus
+"error*" would scatter one decoder across two files.
+
+Refs #1516
+
+### refactor(tunnel): split the cloudflared binary provisioning from the spawn and process lanes
+
+`internal/tunnel/cloudflared.go` was 813 LOC. The package already splits by
+platform (`cloudflared_unix.go`, `cloudflared_windows.go`, `pid_*.go`), so this
+continues that layout along the three things the file actually does:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `cloudflared.go` | 368 | Getting the binary onto disk: the release/asset consts, `binaryName`, `BinPath`, `binDir`, `assetName`, `magicFor`, `isValidBinary`, `FindCloudflared`, `downloadMu`, `EnsureCloudflared`, `downloadBinary`, `downloadAndExtract`, `fetchToFile` |
+| `cloudflared_spawn.go` | 435 | Running it and reading what it says: `SpawnOptions`, `SpawnResult`, `spawnCloudflared`, `outputTail`, `tailBuffer` + methods, `originMismatch`, `detectOriginMismatch`, `drainToLog`, `extractConnectorToken`, `isConnectorToken`, `buildArgs`, `quickTunnelTimeout`, `awaitQuickTunnelURL`, `watchURLChange`, `extractQuickTunnelURL` |
+| `cloudflared_process.go` | 61 | `Kill`, `IsRunning`, `killProcess` |
+
+No behavior, URL, timeout, regex, or CLI-argument change. Declaration set
+34→34; the non-blank line multiset is identical apart from the two extra
+`package`/`import` headers.
+
+Both platforms were built, because this file reaches `exec`, `syscall` and the
+platform-specific `cloudflared_unix.go`/`cloudflared_windows.go` helpers:
+`go build ./internal/tunnel/` and `GOOS=windows go build ./internal/tunnel/`
+both succeed.
+
+`spawnCloudflared` keeps its subprocess and its output tail in one file
+deliberately: the `tailBuffer` exists only to hold the last 32 KiB a failed
+spawn printed, and `detectOriginMismatch` reads exactly that text. A separate
+"buffer" file would put the writer and its only reader apart for no gain.
+
+Refs #1516
+
+### refactor(media): split the voice catalogue fetchers by platform family
+
+`internal/handlers/media/voices.go` was 809 LOC: the cache and the HTTP
+handler, the country/language name tables, and seven per-provider fetchers.
+The package already keeps media lanes apart (`uc_web*.go`,
+`antigravity_*.go`), so this continues that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `voices.go` | 275 | Cache + handler: the cache consts, `edgeVoicesURL`, `voiceCacheEntry`, the cache mutex, `countryNames`, `langNames`, `countryName`, `langName`, `HandleAudioVoices`, `connectionAPIKey`, and the two scalar coercers |
+| `voices_fetch.go` | 228 | Locally-derivable catalogues: `fetchEdgeTTSVoices`, `fetchElevenLabsVoices`, `geminiPrebuilt`, `fetchGeminiVoices`, `localVoiceLine`, `fetchLocalDeviceVoices` |
+| `voices_fetch_cloud.go` | 347 | Authenticated upstreams: `fetchDeepgramVoices`, `fetchInworldVoices`, `fetchMinimaxVoices` |
+
+No behavior, endpoint, cache TTL, or response shape changed. Declaration set
+19→19.
+
+### Two lint classes, and why one became a real fix
+
+**`noctx`** — `fetchLocalDeviceVoices` shelled out to `exec.Command("say", …)`.
+The only caller is `HandleAudioVoices`, which has `r.Context()`. The function
+now takes a `context.Context` and uses `CommandContext`, so a client that
+disconnects during a voice-list request kills the subprocess instead of
+leaving it to finish. This is a behaviour change in the correct direction, not
+a lint appeasement: before, a cancelled request still waited for `say`.
+
+**`ST1005` ×4** — capitalised error strings. These are **not** cosmetic here:
+`voices_test.go:138` pins `"No Deepgram connection found"` verbatim as the JSON
+error a client receives. Changing the text to satisfy the linter would break
+the test and, worse, the contract the test exists to record. All four messages
+keep their original text and carry `//nolint:staticcheck` with that reason
+inline.
+
+Refs #1516
+
+### refactor(handlers): split the usage stats endpoint by response shape and helpers
+
+`internal/handlers/usage_stats.go` was 830 LOC holding three endpoints that
+share no state, plus two groups of pure helpers:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `usage_stats.go` | 569 | `HandleUsageStats` with its window/views types (`usagePeriod`, `resolveUsagePeriod`, `usagePeriodCount`, the five `*UsageItem` types, `UsageStatsResponse`, `maskAPIKeyForStats`, `usageStatsViews`, `parseUsageStatsViews`) |
+| `usage_stats_details.go` | 174 | `detailListItem`, `HandleRequestDetails`, `detailsSince`, `newDetailListItem`, `HandleRequestDetail` |
+| `usage_stats_maps.go` | 40 | `getMapInt`, `getMapInt64`, `getMapFloat` |
+| `usage_stats_names.go` | 80 | `loadUsageStatsNames`, `applyUsageStatsTotals` — extracted from inside `HandleUsageStats` |
+
+### The two extractions, and why they are safe
+
+`HandleUsageStats` was a single closure of 380 lines. Two of its blocks were
+already pure functions of their inputs:
+
+1. **The three display-name maps** (connections, provider nodes, API keys) were
+   built inline and never read again after the handler captured them. They are
+   now `loadUsageStatsNames(repo)`, returning the same three maps.
+2. **The totals roll-up** read only `resp.ByProvider` and wrote only `resp`
+   totals. It is now `applyUsageStatsTotals(&resp)`.
+
+Both were verified by comparing the whitespace-normalised line multisets: the
+**only** semantic delta in the whole change is three `x := make(map[string]string)`
+declarations becoming assignments to named return values, plus the two call
+sites. Every other statement is byte-identical after indentation is removed.
+
+Declaration set: 21 → 23 (the two extracted helpers). No behaviour, JSON field
+name, or query change; no test file touched.
+
+Refs #1516
+
+### refactor(db): split the schema declarations from the ensure engine
+
+`internal/db/schema.go` was 898 LOC holding two things that change for
+different reasons: the table/index **declarations**, and the engine that
+applies them to whichever backend is configured.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `schema.go` | 261 | The ensure engine: `EnsureLedgerTables`, `EnsureCoreSchema`, `engineOfHandle`, `ensureSchema`, `ensureSchemaSQLite`, `EnsureAdditiveColumns`, `tableExistsOnDB`, `EnsureKeiRouterTables`, `ensureTable`, `addColumnIfMissing` |
+| `schema_tables.go` | 648 | The declarations, unchanged and undivided: `tableDef`, `coreSchema`, `goOnlyColumns`, `keiRouterTables`, `usageLedgerTables`, `supersededIndexes` |
+
+No DDL text, column definition, index name or ordering changed. Declaration
+set 16→16; the non-blank line multiset is identical apart from the one extra
+`package`/`import` header.
+
+**The declarations are deliberately not split further.** AGENTS.md §4.H
+requires each engine's tables to be declared in one canonical place, and it
+warns that a declaration added to only one side fails at runtime while the
+other side passes CI. `coreSchema`, `keiRouterTables` and `usageLedgerTables`
+are read together by the parity test (`schema_parity_test.go`) and by the
+ensure loop; carving them into "users tables" and "usage tables" files would
+scatter a single ordered declaration across files for no reader benefit and
+raise exactly the drift risk that section is written to prevent.
+
+The PostgreSQL side (`schema_postgres.go`) is untouched, so this cannot change
+what either engine installs.
+
+Refs #1516
+
+### refactor(chat): split connection selection from proxy-pool rotation, filters and strategies
+
+`internal/handlers/chat/connections.go` was 1057 LOC after #1857. Four
+domains lived in it, and only the first is what the file is named for:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `connections.go` | 536 | Selection: `CredentialFallbacks`, `errNoUsablePool`, `GetBestConnection`(+`WithContext`, `getBestConnection`), `getBestConnectionWithContext`, `connectionModelBlocked`, `pinnedConnectionIneligible`, `quotaCacheBlocked`, `getSessionAffinity` |
+| `connections_pool.go` | 302 | Proxy-pool assignment and rotation: `excludedFrom`, `ResolveProviderProxyPoolID`(+`resolveProviderProxyPoolID`, `...From`), `poolRotationCursors`, `rotatedActiveProxyPool`(+`Within`), `advancePoolCursorPast`, `providerStrategyKeys`, `connRotationStrategy`, `proxyPoolCounterpart`, `applyProviderProxyPool` |
+| `connections_filters.go` | 137 | `codexAccountServesModel`, `filterConnectionsByEnabledModels`, `filterExpiredQoderConnections`, `filterConnectionsForServiceKind`, `filterConnectionsForModel`, `canonicalLockModel` |
+| `connections_strategy.go` | 149 | `ApplyConnectionStrategy`, `applyConnectionStrategy`, `selectByRecency` |
+
+No behavior, strategy ordering, or pool-rotation rule changed. Declaration set
+31→31.
+
+### Why `getBestConnectionWithContext` is not cut
+
+It is 364 lines, and it is **one** selection pass: one loop over the candidate
+list with eight pieces of live state (the pinned connection, the excluded set,
+the pool binding, the model gate, the quota gate, the sticky counter, the
+selected connection and the reason it was chosen). Every earlier attempt at
+this shape in the repository threads that state through a signature and loses
+the invariant that only one candidate is selected per pass. The four files
+above put each *independent* domain next to the code that uses it, which is
+what the >500 rule asks for; carving the single pass itself would trade a long
+function for a fragile one.
+
+`connections.go` remains at 536 LOC — above the review band and below 600, with
+its remaining 1000-line neighbours already split in #1857.
+
+### Lint on the moved code
+
+One `ineffassign`: `oldest = nil` immediately before `break` in `selectByRecency`
+was never read. Removed; the loop's behaviour is unchanged because the `break`
+leaves the scope the variable lives in.
+
+Refs #1516
+
+The access gate reads a key's allowlist once per request instead of once per model it tries.
+
+## User-visible effect
+
+No user-visible change. What a key may reach is decided by exactly the same reads, answered once per request instead of once per attempt.
+
+## The problem
+
+`effectiveAllowedModels` runs two queries — the key's own allowlist rows, then its plan's patterns — and both fail closed. `checkModelAccessCtx` calls it, and a request that falls back across models asks for the same key once per attempt. The profile puts `checkModelAccessCtx` at 7.4% and `accessCandidatesCtx` at 7.1% of a request's allocations, and the shape behind that is the same two policy queries answered again and again for a key whose policy cannot change inside a request.
+
+## The change
+
+`requestAllowedModelsHolder` memoizes the answer per request, installed by `withRequestMemos` alongside the settings, resolution, jailbreak and connection memos that are already there. Both readers — `checkModelAccessCtx` and `filterModelsByAccess` — go through `allowedModelsForRequest`.
+
+It follows the resolution memo's shape exactly: a context holder, an idempotent installer, and a context without a holder reads per call as before.
+
+## The security half, and why a memo is right here
+
+The error is memoized alongside the patterns. A policy read that failed fail-closed must keep failing for the rest of the request — a memo that answered the failure once and then succeeded would turn a fail-closed read into a fail-open one on the retry. That is the same discipline the resolution memo already applies to its own errors.
+
+The memo is per request, not shared across them, and it never outlives the request that populated it: a context with no holder reads fresh policy, which is what the next request gets.
+
+## Tests
+
+- `TestAllowedModelsForRequestReadsOncePerKey` — the same key asked three times inside one request reads once, and a second key still reads its own.
+- `TestAllowedModelsForRequestWithoutAHolderReadsEveryTime` — without a holder every read goes to the loader, so background callers see fresh policy rather than a memo that is not theirs.
+- `TestAllowedModelsForRequestMemoizesFailClosed` — a seated failure is answered twice, and nothing is read to reach it: the key's rows are intact, so only the memo could have produced that error.
+- `TestAllowedModelsForRequestHandlesNoKey` — no key means no policy to read, with or without a holder.
+- `TestWithRequestMemosInstallsTheAllowlistHolder` — the shared installer installs it, and re-installing keeps the holder.
+- `TestEnforceModelAccessReadsTheAllowlistOnceAcrossManyModels` — the end-to-end shape: three checks in one request, the rows change under them, the memoized answer still holds for the rest of that request, and the next request sees the new policy.
+
+The proofs work by changing the rows behind the loader and showing what the memo answers, rather than by counting calls, because the repository is a concrete type and cannot be wrapped.
+
+### refactor(dashboard): split the jailbreak import transport and HTTP handlers from the import loop
+
+`internal/handlers/dashboard/jailbreak_import.go` was 924 LOC after #1862. The
+remaining file mixed the importer's own loop with the GitHub I/O primitives it
+calls and the two HTTP entry points:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `jailbreak_import.go` | 486 | The importer itself: `jailbreakImporter`, `newJailbreakImporter`, the **SSRF guard it installs** (`checkRedirect`, `dialControl`, `jailbreakImportPublicIP`, `validateJailbreakImportURL`, `isGithubHost`, `sameHost`, `normalizedPort`), `importPresets`, `importURL`, `importSource`, `collectFiles`, `treeHasSubtree`, `restrictToSubtree`, `jailbreakImportCandidate`, `importOne`, `importJailbreakDocument` |
+| `jailbreak_import_transport.go` | 277 | GitHub primitives: the ETag cache (`githubETagCacheMax`, `githubETagEntry`, `cacheGet`/`cachePut`/`CacheStats`), the extension list, `errJailbreakEmptyPrompt`, `rawURL`, `escapeGithubSegments`, `githubTreeResponse`, `defaultBranch`, `tree`, `getJSON`, `fetchText`, `fetchBytes` |
+| `jailbreak_import_handlers.go` | 208 | `jailbreakClaimedStems`, `jailbreakFileStem`, `jailbreakImportKeywords`, `normalizeJailbreakStem`, `jailbreakKnownKinds`, `jailbreakImportKind`, `HandleImportJailbreak`, `uploadOverheadBytes`, `HandleUploadJailbreakPreset` |
+
+No behavior, URL, cache size, or keyword rule changed. Declaration set 47→47;
+the non-blank line multiset is identical apart from the two extra
+`package`/`import` headers.
+
+**The SSRF guard stays with the client that installs it.** `newJailbreakImporter`
+builds a `*http.Client` and wires `checkRedirect` and `dialControl` onto it;
+those two functions and the predicates they consult remain in the same file.
+Moving the guard to a "security" file would let a later edit change the client
+in one file while the predicate it depends on lives in another — the failure
+mode that produced the original vulnerability is exactly that separation.
+
+Refs #1516
+
+### refactor(media): split the UC web session from its image and video handlers
+
+`internal/handlers/media/uc_web.go` was 886 LOC. It held three things a reader
+approaches separately: the model catalog and cookie/JWT plumbing, the session
+lifecycle (mint, rotate, poll, download), and the two request handlers.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `uc_web.go` | 288 | Catalog + identity: the error codes, `ucImageModel`/`ucVideoModel`, `ucAspectDims`, `ucImageCatalog`, `ucVideoCatalog`, `ucMediaError` + `ucFail`, `ucCookieJar` + parse/header, `ucDecodeJWT`, the data-URL regex, `ucSession`, `ucAspectFor`, `ucImageModel.upstream` |
+| `uc_web_session.go` | 340 | Session lifecycle: `ucMintSession`, `ucReadSetCookie`, `ucWithRotatedClient`, `ucPollResult`, `ucDownload`, `ucResolveImageBytes`, `withUcSession`, `updateUcCookieHeader`, `ucPostJSON`, `ucPostJSONInto` |
+| `uc_web_handlers.go` | 301 | `handleUcWebImage`, `handleUcWebVideo`, `ucVideoAspect`, `writeUcMediaJSON`, `toPositiveInt`, `writeUcMediaError`, `ValidateUcWebCookie` |
+
+No behavior, endpoint, catalog entry, or cookie-header rule changed.
+Declaration set 33→33; the non-blank line multiset is identical apart from the
+two extra `package`/`import` headers.
+
+`ucMintSession` (117 lines) stays whole: it is one cookie-minting exchange with
+its own retry inside, and cutting it would separate the rotation write from the
+request it rotates for.
+
+Refs #1516
+
+### refactor(executor): split the Grok web tool registry from selection and markup parsing
+
+`internal/proxy/executor/grok_web_tools.go` was 912 LOC covering three stages
+of the same pipeline, each of which can be read without the others. The
+package already keeps Grok lanes apart (`grok_web.go`, `grok_web_media.go`,
+`grok_web_transport.go`), so this continues that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `grok_web_tools.go` | 388 | Declaring what the client offers: `grokClientTool`/`grokToolRegistry`, the message-text extractors, `grokSemanticToolKey`, `grokGetExecutedToolState`, the schema helpers, `grokBuildToolRegistry`, the nine `grokIs*`/`grokWants*` classifiers, `grokBaseToolOrderScore`, `grokOrderedTools` |
+| `grok_web_tools_select.go` | 346 | Choosing what to call: `grokBuildClientToolManifest`, `grokBuildMessage`, the arg-coercion helpers (`grokFirstString`, `grokArgString`, `grokDefaultRequiredValue`), `grokAdaptArguments`, `grokToolScore`, `grokPickDeclaredTool` |
+| `grok_web_tools_markup.go` | 205 | Reading the reply: `grokCallID`, the `grokOpenAIToolCall` types, `grokMapNativeToolCard`, `grokFindTagBlocks`, `grokNormalizeArbitraryArgs`, `grokParseClientToolCallMarkup`, `grokHasOpenToolCallMarkup`, `grokStripToolCallMarkup` |
+
+No behavior, tool-ordering rule, score weight, or markup token change.
+Declaration set 42→42; the non-blank line multiset is identical apart from the
+two extra `package`/`import` headers.
+
+The registry and the classifiers stay with each other: a `grokIsTerminalTool`
+that lost the property list it reads is a classification that silently stops
+matching, and the tests would only catch it for the exact tool names they
+enumerate.
+
+Refs #1516
+
+### refactor(updater): split version checking, the self-update download and the restart lane
+
+`internal/updater/updater.go` was 875 LOC covering three independent lanes
+that only share the package-level version/cache state:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `updater.go` | 320 | Version + cache: `CurrentVersion`, the two default URLs, `DefaultCheckInterval`, the mutex/state block, `UpdateInfo`, `UpdaterStatus`, the auto-update flag, `GetCachedInfo`/`GetStatus`, `CheckUpdate`, `cacheUpdateInfo`, `StartBackgroundCheck`, `runCheckCycle`, `CompareVersions`, `autoApplyAllowed` |
+| `updater_check.go` | 215 | The two remote sources: `checkManifest` (version.json), `checkGitHubReleases` + `githubReleasesAPI`, `archAliases`, `matchReleaseAsset` |
+| `updater_download.go` | 321 | `PerformSelfUpdate`, `selfExecutable`, `extractExecutableBytes`, `scoreArchiveEntry`, the four format sniffers, `ComputeSHA256` |
+| `updater_restart.go` | 106 | `resolveSelfExecutable`, `RestartSupported`, `RestartSelf`, `restartSelf`, `restartArgs` |
+
+No behavior, URL, header, or signature change. Declaration set 36→36.
+
+### Lint on the moved code
+
+| Finding | Fix |
+|---|---|
+| `errcheck` ×2 | `defer resp.Body.Close()` → `defer func() { _ = resp.Body.Close() }()` |
+| `errcheck` | `defer os.Remove(tmpPath)` → `defer func() { _ = os.Remove(tmpPath) }()` |
+| `errcheck` ×2 | `defer gzReader.Close()` / `defer rc.Close()` → checked-close form |
+| `errcheck` | the error-path `tmpFile.Close()` → `_ = tmpFile.Close()` (the write already failed; not actionable) |
+| `errorlint` | `err == io.EOF` → `errors.Is(err, io.EOF)` (the tar reader may wrap) |
+| `noctx` | `exec.Command` in `RestartSelf` carries `//nolint:noctx` with the reason |
+
+**One fix is not a lint cleanup but a real hardening**, and it is the only
+change to a verification path:
+
+```go
+tmpFile.Close()   // was: result discarded
+```
+became
+```go
+// The close result is load-bearing: a short write at flush time would leave
+// a truncated image that the rename below installs over the running binary.
+if err := tmpFile.Close(); err != nil {
+    return fmt.Errorf("flush binary to temp file: %w", err)
+}
+```
+
+A buffered write that fails at flush is exactly the case the rename path would
+otherwise publish as a successful update. The `//nolint:noctx` on
+`exec.Command` is deliberate and matches `internal/daemon/daemon.go:141`,
+which spawns a replacement process the same way: a context-bound command is
+killed when its parent context is cancelled, which here is the process being
+restarted.
+
+Refs #1516
+
+The OAuth refresh check no longer decodes the whole stored connection to read four strings from it.
+
+## User-visible effect
+
+No user-visible change. Every path that reads a connection's OAuth members answers exactly as before, including the shapes it refuses.
+
+## The problem
+
+`refreshOAuthTokenIfExpired` runs on the request path for every request routed through an OAuth connection. Inside it, `oauthRefreshNeeded` read the stored connection by id — which it must, because the single-flight refresh slot depends on seeing the freshest stored token — and then decoded the connection's whole JSON blob into a `map[string]any` to hand to `providers.ParseOAuthConnection`, which reads four strings out of it.
+
+A stored connection is not four strings. It carries the provider plumbing, the quota counters, and a cached model catalogue, so that decode allocated a map plus a boxed value for every member of a document whose other members are discarded. The same blob-decoding pattern appeared a second time in the queued-caller path, which needs only `accessToken`.
+
+## The change
+
+`probeOAuthConnection` decodes the four members it needs — `accessToken`, `refreshToken`, `expiresAt`, `projectId` — into a struct, plus `apiKey` as a `*string` so an absent member stays distinguishable from one present but empty. Both call sites use it.
+
+On a realistic stored connection:
+
+| | before | after |
+|---|---|---|
+| bytes | 2,810 B/op | 496 B/op |
+| allocations | 43/op | 2/op |
+| time | 8.3 µs/op | 2.9 µs/op |
+
+## Why this is safe rather than merely faster
+
+The probe takes over only when it succeeds, and every shape it cannot read falls back to the code that ran before. Three details, each pinned by a test:
+
+1. **A non-string where a string is expected.** A stored `accessToken: 123` makes the struct decode fail, so the probe refuses and the general path reads `""` for it exactly as it always did. `TestProbeOAuthConnectionMatchesTheGeneralPath` covers the number, object and bool variants of every member.
+2. **`null`.** Unmarshaling `null` into a struct succeeds and leaves every field empty, which would look like a connection with no OAuth data where the general decode returns nil. The probe therefore checks the blob is a JSON object before decoding it, and refuses anything else.
+3. **Presence versus emptiness.** The iFlow/Kiro check distinguishes a stored `apiKey` that is absent from one present but empty, which is why `APIKey` is a pointer.
+
+The general decode is kept, not deleted: it is the fallback, and `providers.ParseOAuthConnection` remains the single definition of the four member names the probe mirrors — `TestProbeOAuthConnectionReadsTheStoredMemberNames` pins that agreement, including `projectId`'s lowercase p.
+
+The OAuth connection's re-read stays a database read. That is deliberate, not an oversight: the single-flight refresh slot depends on seeing the freshest stored token, and the caller's own copy may be stale by design. Caching it would break the correctness of the whole refresh mechanism, so this PR takes the decode it can and leaves the query alone.
+
+### refactor(dashboard): split the provider node CRUD from its validation probes
+
+`internal/handlers/dashboard/provider_nodes.go` was 920 LOC holding the CRUD
+handlers and, in the same file, five live-network probes that only the
+validate endpoint uses. Those probes share nothing with CRUD — no state, no
+helpers — so the file now splits on that line:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `provider_nodes.go` | 208 | `ProviderNodeResponse`, `HandleGetProviderNodes`, `HandleDeleteProviderNode`, `providerNodePrefixConflict`, `providerNodeName` |
+| `provider_nodes_write.go` | 386 | `HandleCreateProviderNode`, `HandleUpdateProviderNode`, `syncNodeConnections` |
+| `provider_nodes_validate.go` | 377 | `HandleValidateProviderNode`, `writeNodeValidation`, the three `validate*CompatibleNode` probes, `embeddingDimension`, `isValidHTTPURL`, `loopbackRequestHosts`, `nodeRequestIsLocal`, and the three `validateNode*Message` mappers |
+
+No behavior, route, request/response shape, or status-code change. Declaration
+set 20→20.
+
+### Lint on the moved code
+
+- `errcheck` ×3 — `defer r.Body.Close()` → `defer func() { _ = r.Body.Close() }()`.
+- `S1017` — `if strings.HasSuffix(base, "/messages") { base = base[:len(base)-len("/messages")] }`
+  → `strings.TrimSuffix(strings.TrimSpace(baseURL), "/messages")`. The guard and
+  the trim test the same suffix, so the collapse is exact.
+
+Refs #1516
+
+### refactor(translator): split the Antigravity translator by cloak, prompts, models, request, image and decloak
+
+`internal/translator/antigravity.go` was 1466 LOC and the package already keeps
+Antigravity prompt rewrites in their own file (`antigravity_prompt_rewrites.go`),
+so this continues that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `antigravity.go` | 232 | Token ceilings, `AntigravityDefaultSystem`, `antigravityRequestBlacklist`, `AntigravityRequest`, the decoy tool tables, `CloakAntigravityRequest`, `UncloakToolName` |
+| `antigravity_prompts.go` | 290 | Brand/identity rewriting: `competitivePromptBlacklist`, the Claude/Antigravity identity sentences, the harness regex table, `normalizeHarnessMarkers`, `normalizeHarnessBrandMarkers`, the four `rewrite*Brand` helpers, `rewriteBrandingText`, `StripCompetitivePrompts` |
+| `antigravity_models.go` | 300 | Model resolution: `AntigravityModelSynonyms`, `NormalizeAntigravityModel`, `antigravityUpstreamModelIDs`, `AntigravityUpstreamModel`, `AntigravityEffortTier`, `antigravityNormalizeTier`, `antigravityToFloat`, `AntigravityTieredModel` |
+| `antigravity_request.go` | 390 | Request construction: session-id/UUID helpers, `isHydrogenModel`, `antigravityCanonicalThinkingLevel`, `hardenAntigravityRequest`, the thought-signature strippers/replacers, `fixAntigravityContents`, `ensureAntigravityIdentity`, `WrapForAntigravity` |
+| `antigravity_image.go` | 257 | `UnwrapAntigravityResponse`, `MoveSystemInstructionToContents` + its helpers, `IsAntigravityImageModel`, `gcd`, `ParseImageConfig`, `WrapAntigravityImageRequest`, `FormatAntigravityImageResponse` |
+| `antigravity_decloak.go` | 83 | `decloakContentBlockStart`, `DecloakStreamChunk`, `DecloakClaudeStreamEvent` |
+
+No behavior, signature, prompt text, regex or model-table change. Declaration
+set 63→63; the non-blank line multiset is identical apart from the five extra
+`package`/`import` headers.
+
+The prompt-rewrite block moves as contiguous units with the regex table it
+consumes: a rewrite that lost its regex would silently stop sanitising, so the
+two stay in one file rather than being separated by "kind".
+
+Refs #1516
+
+### refactor(translator): split the Gemini translator by wire types, request, response and parts
+
+`internal/translator/gemini.go` was 1428 LOC. The package already keeps Gemini
+files by topic (`gemini_cli.go`, `gemini_client.go`, `gemini_function_response.go`,
+`gemini_safety.go`, `gemini_structured.go`), so this continues that layout:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `gemini.go` | 232 | Wire types only: `GeminiStreamState`, `GeminiFileData`, `GeminiPart` + its `UnmarshalJSON`, `GeminiFunctionCall`, `DefaultThinkingSignature`, `GeminiFunctionResp`, `GeminiFuncResp` + its `UnmarshalJSON`, `remoteImageMimeType`, `GeminiInlineData`, `GeminiContent`, `GeminiTool`, `GeminiFunctionDecl`, `GeminiRequest`, `GeminiResponse`, `GeminiStreamChunk` |
+| `gemini_request.go` | 508 | OpenAI → Gemini: `TranslateOpenAIToGemini`, `TranslateOpenAIToGeminiWithSession`, `isGemini4Model`, `moveFunctionResponsesLast`, `extractThoughtSig`, `geminiCleanToolCallID`, `toolCallIDUniquifier` + methods, `geminiToolCallID` |
+| `gemini_response.go` | 361 | Gemini → OpenAI: `TranslateGeminiResponseToOpenAI`, `TranslateGeminiChunkToOpenAI` |
+| `gemini_parts.go` | 352 | Content/part helpers: `extractContentString`, `convertContentToGeminiParts`, `geminiToolMediaParts`, `NormalizeGeminiContents`(+`ForModel`), `geminiTerminalUserParts`, `geminiFinishToOpenAI`, `nextToolNameForID`, `isGeminiPartEmpty`, `EnsureOpenAIHydrogenOutputFloor` |
+
+No behavior, wire field, or signature change. Declaration set 39→39.
+
+### Lint on the moved code
+
+Two `staticcheck` findings the baseline hid:
+
+- `QF1003` in `convertContentToGeminiParts`: the `mp3`/`""`/other MIME choice was
+  an `if/else if` ladder over one variable; it is now a tagged `switch`. The
+  produced values are unchanged — `mp3` → `audio/mpeg`, empty → `audio/wav`,
+  otherwise `audio/` + format.
+- `QF1012` in `TranslateGeminiChunkToOpenAI`: `buf.WriteString(fmt.Sprintf(...))`
+  → `fmt.Fprintf(&buf, ...)`. With a `%s` verb `fmt` prints a `[]byte` argument
+  exactly as `string(payload)` did, so the emitted SSE bytes are identical —
+  `gemini_usage_test.go` and `gemini_tool_calls_stream_test.go` exercise this
+  path and pass unchanged.
+
+Refs #1516
+
+### refactor(providers): split the provider registry from the config and policy helpers
+
+`internal/providers/providers.go` was 1734 LOC. Of that, **1216 lines were a
+single value**: the `KnownProviders` map, one entry per provider with its
+base URL, auth scheme, format, static headers and doc comments. Every function
+in the file was under 40 lines and none of them touched the map's contents.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `providers.go` | 209 | `ProviderConfig`, `AnthropicAPIVersion`, the auth-scheme const block, `BedrockModelFamily`, `IsGeminiNative`, `IsGeminiOpenAICompat`, `WithStaticHeader`, `WithoutStaticHeader` |
+| `providers_known.go` | 1224 | `KnownProviders` — the registry table, moved verbatim with its per-provider comments |
+| `providers_models.go` | 102 | `modelsListURL`, `modelsListHeaders`, `ModelsListHeaders`, `ModelsListURL` |
+| `providers_headers.go` | 149 | `AnthropicBetaRedactThinking`, `WithoutBetaFlag`, `MergeAnthropicBeta`, `WithHeader`, `MergeHeaderOverrides`, `ApplyHeaderOverrides`, `WithAnthropicBeta` |
+| `providers_policy.go` | 83 | `RetryableStatusCodes`, `RetryModelScopedError`, `PreservesCacheControl`, `StrictReasoningRemoving`, `BindsConversations`, `IsLocalByDesign`, `ResolveStallTimeout` |
+
+`providers_known.go` stays above the review band on purpose: it is a pure data
+table where the line count *is* the information, and chopping it would split
+one map literal across files for no reader benefit. That is the documented
+exemption for generated/data-heavy files, not an exception invented here.
+
+No behavior, key, URL, header or signature change. Declaration set 26→26; the
+non-blank line multiset is identical apart from the four extra
+`package`/`import` headers. `cat providers_known.go` after the move diffs
+clean against the original range apart from its header.
+
+Refs #1516
+
+### refactor(chat): split the Gemini lane by forward, OAuth refresh, continuation and stream
+
+`internal/handlers/chat/gemini_handler.go` was 943 LOC covering four
+independent concerns. The package already keeps Gemini files apart
+(`gemini_v1beta.go`), so this continues that convention:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `gemini_handler.go` | 268 | `antigravityConnData`, `maxLongDecodeHops`, `forwardGeminiNativeRequest`, `StoreAntigravityProjectID`, `storeAntigravityProjectID` |
+| `gemini_handler_oauth.go` | 366 | `oauthTokenResult`, `RefreshOAuthTokenIfExpired`, `ForceRefreshOAuthToken`, `refreshOAuthTokenIfExpired`, `oauthRefreshNeeded`, `refreshOAuthLocked`, `forceRefreshOAuthToken`, `forceRefreshLocked` |
+| `gemini_handler_continuation.go` | 156 | `isLongDecodeModel`, `followLongDecodeContinuation`, `buildContinuationRequest` |
+| `gemini_handler_stream.go` | 197 | `handleGeminiStream`, `handleGeminiNonStream` |
+
+No behavior, URL, or signature change. Declaration set 18→18.
+
+### Lint on the moved code
+
+Eight `errcheck` findings the baseline hid, all in the stream writers:
+`hw.Close`, `hw.Write`, two `metrics.ResponseBuf.Write`, and four `w.Write`.
+Fixed with the form already used across this package (`chat.go:202`,
+`chat_system_handlers.go:47`): `defer func() { _ = hw.Close() }()` and
+`_, _ = w.Write(...)`. A failed write to a client that already disconnected is
+not actionable at these sites — the surrounding code already tracks
+`totalBytesWritten` for the metrics path — so discarding the result is the
+existing contract, not a new one.
+
+Refs #1516
+
+### refactor(executor): split the request-body transforms by target format
+
+`internal/proxy/executor/transform.go` was 1064 LOC holding four unrelated
+transforms. None of them share state, so the split follows the format each one
+targets:
+
+| File | LOC | Domain |
+|---|---:|---|
+| `transform.go` | 250 | Content extraction and shared helpers: `ExtractSimpleText`, `convertUserContent`, `cleanResponsesModel`, `codexUpstreamModel`, `rewriteCodexUpstreamModel`, `maxCallIDLen`, `clampCallID`, `responsesTextFormat`, `isAbsentJSON` |
+| `transform_responses.go` | 479 | `buildResponsesBody` — the Chat Completions → Responses conversion, including the already-Responses normalisation path and the Codex unicode-property-escape stripping (`unicodePropertyEscapeRegex`, `HasUnicodePropertyEscape`, `StripCodexUnsupportedPatterns`, `stripCodexNode`) |
+| `transform_kimchi.go` | 150 | Kimchi body normalisation: `kimchiTopLevelDrops`, `CleanKimchiBody`, `mergeKimchiSystem`, `KimchiSystemToText`, `stripKimchiMessageArtifacts`, `stripKimchiToolArtifacts`, `stripKimchiReasoningContent` |
+| `transform_reasoning.go` | 201 | Reasoning injection and agent isolation: `openAIMessageKeys`, `extractMessageReasoning`, `sanitizeOpenAIMessageKeys`, `normalizeTopLevelReasoning`, the DeepSeek V4 Pro alias table, `reasoningInjectScope` + its constants, `InjectReasoningContent`, `stripAgentIsolationFromArgs` |
+
+`buildResponsesBody` is moved whole rather than cut: it is one function with
+twelve shared locals, and splitting it would mean passing all of them through a
+signature. At 479 lines it fits the target on its own, and its two phases
+(already-Responses normalisation, then Chat→Responses conversion) stay in one
+place where the reader can follow the order they run in.
+
+No behavior, signature, or JSON output change. Declaration set 31→31; the
+non-blank line multiset is identical apart from the three extra
+`package`/`import` headers.
+
+Refs #1516
+
+### refactor(oauth): split the device flow by start, poll and Qoder identity
+
+`internal/handlers/oauth/device.go` was 1019 LOC holding four separable
+domains: the shared HTTP helpers and both HTTP handlers, the per-provider
+`*Start` calls, the simple `*Poll` calls, and the Qoder poll family (OAuth
+nonce exchange plus team-identity resolution).
+
+| File | LOC | Domain |
+|---|---:|---|
+| `device.go` | 313 | `deviceProviders`/`deviceSupported`/`deviceCanonical`, `awsRegionPattern`, `deviceClient`, the two log/format helpers, `HandleDeviceStart`, `deviceStart`, `HandleDevicePoll`, `devicePoll`, `deviceTokens`, `savedConn`, `saveDeviceConnection` |
+| `device_start.go` | 307 | `postJSON`/`postForm`/`getJSON`, then `qoderStart` … `codebuddyStart` with their header/URL helpers |
+| `device_poll.go` | 265 | `kilocodePoll`, `grokcliPoll`, `githubPoll`, `kiroPoll` + `kiroProfileArn`, `kimiPoll`, `codebuddyPoll` |
+| `device_poll_qoder.go` | 187 | `qoderOpenAPIBase`, the token-lifetime const, `qoderIDVal`, `qoderOrgIdentity`, `qoderFirstNonEmpty`, `applyQoderTeamIdentity`, `qoderPoll` |
+
+No behavior, URL, form field, or signature change. Declaration set 43→43.
+
+### Lint on the moved code
+
+The `--new-from-rev` ratchet treats moved code as new, surfacing findings the
+baseline hid. Two classes, both fixed the way sibling files in this package
+already do it:
+
+- `errcheck` ×7 — `defer resp.Body.Close()` → `defer func() { _ = resp.Body.Close() }()`.
+- `errorlint` ×7 — `%v` → `%w` for the wrapped cause. Where the old code
+  combined `err != nil || status != http.StatusOK` in one branch, the two
+  conditions are now separate: `%w` with a nil `err` would print
+  `%!w(<nil>)`. This mirrors `nous.go`, `minimax_code.go` and
+  `muse_device.go`, which already split the same way. The status-only branch
+  keeps its message text with `status %d` instead of `%v status=%d`.
+
+No caller or test inspects these error strings (`rg` over the tree); the
+`poll_failed:` / `authorization_pending` sentinels that callers do compare
+against are unchanged.
+
+Refs #1516
+
+### refactor(db): split compression analytics types and the backfill path
+
+`internal/db/compression_analytics.go` was 964 LOC holding the public types,
+the two independent read paths, and the write path. Split along those seams:
+
+- `compression_analytics.go` (469) — write + live table read:
+  `InsertCompressionAnalytics`, `GetCompressionAnalyticsSummary`, the window
+  predicate/args helpers, the group-capping helpers, and
+  `queryCompressionAnalyticsTable`.
+- `compression_analytics_backfill.go` (388) — the historical path:
+  `queryUsageHistoryBackfill`, `BackfillCompressionAnalytics`,
+  `classifyHistoricalMode`.
+- `compression_analytics_types.go` (136) — the payload types
+  (`CompressionModeStats`, … `CompressionAnalyticsRecord`),
+  `maxBreakdownGroups`, and `dropCount`.
+
+No behavior, SQL text, or exported-type change. Declaration set 20→20; the
+non-blank line multiset differs only by the extra `package`/`import` headers.
+
+Refs #1516
+
+### refactor(chat): split the live catalog store from the per-provider fetchers
+
+`internal/handlers/chat/live_catalog.go` was 1071 LOC: the cache/store and
+refresh machinery, the dispatch that picks a fetcher, and seven provider
+fetchers in one file. The package already splits fetchers into
+`live_catalog_<provider>.go`, so this completes that convention:
+
+- `live_catalog.go` (411) — types and machinery: `LiveCapabilities`,
+  `LiveModel`, the entry/store structs, `liveCatalogKey`,
+  `liveCatalogCached`/`Stale`/`Store*`, `liveCatalogStartRefresh`,
+  `refreshLiveCatalog`, `InvalidateLiveCatalog`, `PrewarmLiveCatalogs`,
+  `resolveLiveCatalog`, `pinnedEnabledModels`.
+- `live_catalog_kiro_grok.go` (330) — `fetchKiroLiveCatalog` with its
+  fingerprint/region/display helpers, `fetchGrokCLILiveCatalog` with its
+  headers, `parseGrokCLILiveModels`, and the shared item accessors
+  (`objectEntries`, `firstNonEmptyString`, `firstPositiveInt`).
+- `live_catalog_anthropic_qoder.go` (387) — `fetchClaudeLiveCatalog`,
+  `fetchAnthropicLiveCatalog`, `parseAnthropicLiveModels`,
+  `fetchQoderLiveCatalog` with its PSD/int/doer helpers, and
+  `fetchCompatibleNodeModels` + `CompatibleNodeModelsURL`.
+
+No behavior or signature change. Declaration set 39→39; the non-blank line
+multiset differs only by the extra `package`/`import` headers plus three
+checked-close fixes the lint ratchet required on the moved code.
+
+Refs #1516
+
+### refactor(dashboard): split the connection probe by config, dispatch and OAuth path
+
+`internal/handlers/dashboard/connection_probe.go` was 1073 LOC carrying three
+layers that only meet through `probeOutcome`. Split along them:
+
+- `connection_probe.go` (424) — the endpoint and the direct probes:
+  `HandleTestConnection`, `parseConnectionProbeData`, `testSingleConnection`,
+  `probeHTTPClient`, `probeUpstreamURL`, `probeProxyURL`,
+  `probeAPIKeyConnection`, `probeCompatibleConnection`,
+  `anthropicProbeMessagesURL`, `probeProviderErrorMessage`,
+  `persistProbeResult`.
+- `connection_probe_config.go` (303) — the data: probe timeouts and URLs, the
+  `connectionProbeDo` seam, `connectionProbeData`/`probeOutcome`, and the
+  `oauthProbeConfigs` table.
+- `connection_probe_oauth.go` (393) — the OAuth family: `probeOAuthConnection`,
+  `probeOAuthEndpoint`, `probeCline`, `probeFreebuff`, `runOAuthProbe`,
+  `classifyOAuthProbe`, `probeCloudCodeAssist`, `refreshConnectionToken`,
+  `connectionTokenExpired`.
+
+Also drop `connectionBrowserUA`: a constant with zero references anywhere in
+the tree (the comment above it described upstream behaviour, not this code).
+The full lint baseline already reported it unused, so carrying it into a new
+file would have made it a new finding.
+
+No behavior, status-code, or probe-URL change. Declaration set 28→28 minus
+the dead constant. Lint on the moved code required three checked-close fixes
+and one De Morgan rewrite in `isClineWorkOSJWT`, both using forms already
+present in this package.
+
+Refs #1516
+
+### test(guardrails): pin one bulk policy read per request
+
+`TestV1ChainReadsSettingsOnceAndSkipsPerRequestKeyWrite` still asserted the
+pre-#1840 cost: six guardrail policy queries for three requests (global +
+apikey per request). #1840 resolves the whole scope chain from one bulk
+statement, so three requests now run three — the test has failed on `main`
+since that merge and took the `test`, `Race detector` and `Coverage` jobs
+down with it (#1866).
+
+The contract the test protects is unchanged and still asserted: one settings
+read per request, one policy-chain read per request, no `apiKeys` usage
+UPDATE inside the flush interval. The assertion now sits inside the request
+loop and pins the per-request delta to exactly `1`, which is stronger than
+the old total — a regression to per-scope resolution fails on the first
+request and names the count.
+
+Verified both directions: with the bulk path live the test passes; with it
+disabled locally it fails with `request 0 ran 2 guardrail policy queries,
+want 1`.
+
+Refs #1840, closes #1866
+
+### refactor(chat): split the HTTP handlers by endpoint family
+
+`internal/handlers/chat/chat.go` was 1431 LOC holding every route the chat
+package serves. Split by endpoint family:
+
+- `chat.go` (742) — the inference endpoints: `HandleChatCompletions`,
+  `HandleMessages`, `HandleResponsesCompact`, `HandleOllamaChat`, the
+  single-model dispatch and the cache-capture writer.
+- `chat_models_handlers.go` (427) — the `/v1/models` family:
+  `HandleModels`, `HandleModelsInfo`, `HandleModelsByKind`,
+  `HandleModelLookup`, `HandleAudioVoices`, and the list-mode/query helpers.
+- `chat_system_handlers.go` (319) — operational endpoints: health, version,
+  version status, changelog, the three update handlers, and the token
+  estimators behind `HandleCountTokens`.
+
+No route, status-code, or payload change. Declaration set 36→36. Lint on the
+moved code required three checked-close fixes the baseline hid
+(`resp.Body.Close`, `r.Body.Close`, `io.Copy`), each using the form already
+present elsewhere in this package.
+
+Refs #1516
+
+### refactor(translator): split response usage parsing from the Claude stream translator
+
+`internal/translator/response.go` was 1243 LOC. The usage parsers and the
+content extractors serve every protocol, while the rest is the OpenAI→Claude
+response and stream translator. Split along that line:
+
+- `response.go` (874) — the translator: `TranslateOpenAIToClaude`,
+  the stream entry points (`TranslateOpenAIToClaudeStream*`),
+  `EnsureStreamClosed`, the Claude block/terminal helpers, and the DSML
+  flush/split path.
+- `response_usage.go` (308) — usage: `CachedTokensFromJSON`,
+  `ResolveTokensCounts`, `NormalizeClaudeUsage`, `ParseClaudeUsage`,
+  `ParseResponseUsage`, `AccumulateClaudeStreamUsage`, `ParseOllamaUsage`.
+- `response_content.go` (86) — `UnwrapClineEnvelope`, `extractContentParts`,
+  `extractThinkingText`, `deltaContentString`.
+
+No behavior or signature change. Declaration set 27→27; the non-blank line
+multiset differs only by the extra `package`/`import` headers. The DSML
+streaming state stays with the translator that owns it.
+
+Refs #1516
+
+### refactor(dashboard): split the jailbreak importer by transport, parsing and handler
+
+`internal/handlers/dashboard/jailbreak_import.go` was 1282 LOC. The seam the
+file already had is the transport boundary: the GitHub fetch path with its
+SSRF guard is independent of the document/HTML parsing, and both are
+independent of the two HTTP handlers.
+
+- `jailbreak_import.go` (926) — the importer itself: `jailbreakImporter`,
+  the guarded HTTP client, the ETag cache, GitHub API calls
+  (`defaultBranch`, `tree`, `getJSON`, `fetchText`, `fetchBytes`), the import
+  pipeline (`importPresets`, `importURL`, `collectFiles`, `importOne`,
+  `importJailbreakDocument`, keyword/kind derivation), and both handlers.
+- `jailbreak_import_url.go` (279) — target parsing: `jailbreakImportTarget`
+  and the GitHub URL/shorthand/web-path/raw-path/API-path parsers, plus
+  `validate`, dot-segment rejection, and the result/refusal types.
+- `jailbreak_import_html.go` (126) — `htmlToText` and the tag/entity helpers
+  it needs.
+
+No behavior or contract change. Declaration set 69→69; the non-blank line
+multiset differs only by the extra `package`/`import` headers. The SSRF guard
+(`validateJailbreakImportURL`, `jailbreakImportPublicIP`, `dialControl`) stays
+with the client that uses it.
+
+Refs #1516
+
+### refactor(db): split usage persistence, reads and aggregates
+
+`internal/db/usage.go` was 1223 LOC mixing writes, row reads, group
+aggregates and the daily-merge fold. Split along those layers:
+
+- `usage.go` (426) — writes and request details: `InsertUsageHistory`,
+  `UpsertUsageDaily`, `InsertRequestDetail`, `GetRequestDetailsPaged`,
+  `GetRequestDetailByID`, `GetRequestDetailsErrorCountSince`,
+  `RollupUsageHistoryBeforeDate`, `mergeDailyUsageItem`.
+- `usage_read.go` (315) — row reads: the shared `usageHistoryColumns`
+  projection and its named queries, `GetUsageDaily*`, `GetUsageHistory*`,
+  `GetRecentUsageHistory`, and the cached-token/JSON accessors.
+- `usage_group.go` (507) — aggregates: `UsageGroupRow` and its scanner,
+  provider/model/client-key group reads, `FoldUsageGroupByProvider`,
+  `TopUsageGroupByTokens`, cache-hit totals, model latency/TPS, and
+  `GetRequestDetailPerf`.
+
+The named SQL constants that `usage_query_plan_test.go` pins moved with their
+readers, so the `EXPLAIN QUERY PLAN` contract still covers the statements the
+functions actually execute.
+
+No behavior or SQL change. Declaration set 47→47. Lint on the moved code
+required the two fixes the old baseline hid in this file: four calls that used
+`Query`/`QueryRow` without a context (now `QueryContext`/`QueryRowContext` with
+`context.Background()`, matching the convention already used across
+`internal/db`) and three unchecked `rows.Close` defers.
+
+Refs #1516
+
+### refactor(chat): split the models list by catalog, combo and assembly
+
+`internal/handlers/chat/models_list.go` was 1636 LOC covering three layers
+that only meet through `ModelInfoObject`. Split them:
+
+- `models_list.go` (1065) — assembly: `buildModelsList*`, the per-connection
+  and no-auth catalog appenders, custom-model registration, token-limit fill,
+  and the alias/node-prefix lookups.
+- `models_list_kind.go` (223) — classification: `ModelInfoObject`,
+  `ConnectionHasCredential`, the LLM-id heuristics, service-kind tables,
+  `connectionModelData`, and the list mode/result types.
+- `models_list_combo.go` (373) — combo seats: the combo index, seat
+  capability/limit folding, `CombosModelBucket`, `appendCombos`,
+  `aggregateComboCapabilities`, `liveCapabilityLeaf`.
+
+Also drop `connectionHasCredential`, a package-local wrapper with zero
+references anywhere in the tree (the exported `ConnectionHasCredential` is
+what callers use). It was already flagged `unused` by the full lint baseline;
+moving it would have made it a new finding.
+
+No behavior, signature, or `/v1/models` contract change. Declaration set
+58→58 minus the dead wrapper.
+
+Refs #1516
+
+### refactor(chat): split usage logging by responsibility
+
+`internal/handlers/chat/usage.go` was 1120 LOC carrying three concerns that
+only share the `ChatHandler` receiver. Split along them:
+
+- `usage.go` (341) — the entry points: `LogUsage`/`logUsage` orchestration,
+  cache-creation split helpers, and `shouldLogRequestDetail`.
+- `usage_daily.go` (416) — the daily-usage ledger: the memoised
+  read/write-for-update pair, `upsertDailyUsage`, `upsertDailyUsageError`,
+  the JSON accessors, `maskAPIKey`, and `resolveCompressionMode`.
+- `usage_detail.go` (418) — request-detail capture: `LogFailure`,
+  `sanitizeDetailError`, `truncateDetailText`, and the message/content/image
+  extractors that build the preview.
+
+No behavior, signature, or persisted-JSON change. Declaration set 31→31; the
+non-blank line multiset differs only by the extra `package`/`import` headers.
+
+Verified: `go build`, `golangci-lint --new-from-rev` (0 issues), and
+`go test ./internal/handlers/chat/`.
+
+Refs #1516
+
+### refactor(providers): split the capabilities resolver from its data tables
+
+`internal/providers/capabilities.go` was 2047 LOC mixing resolution logic
+with three large static tables and two unrelated subsystems. Split along the
+seams the file already had:
+
+- `capabilities.go` (713) — types (`Capabilities`, `ThinkingRange`,
+  `CapabilitiesDetail`, `ComboCapabilities`), the lookup chain
+  (`GetCapabilitiesForModel`, `GetCapabilitiesDetailForModel`,
+  `GetModelTokenLimits`, the `lookup*` helpers, `mergeCapabilities`), and
+  combo aggregation.
+- `caps_tables.go` (945) — the static data: `DefaultCapabilities`,
+  `modelCapabilities`, `providerCapabilities`, `providerTokenLimits`, the
+  Codex/Qoder/Devin blocks, and the `init()` that fills the per-provider
+  tables.
+- `caps_pattern.go` (251) — `patternCapability`, the 202-line
+  `patternCapabilities` table, `initPatternIndex`, `fragsMatch`,
+  `matchPattern`.
+- `caps_custom.go` (169) — the capabilities cache, the custom-caps CRUD
+  (`SetCustomModelCaps`, `GetCustomModelCaps`, `ClearCustomModelCaps`,
+  `staticCatalogOwnsModel`), and jailbreak-model detection.
+
+No behavior or signature change. Declaration set 41→41; the non-blank line
+multiset differs only by the extra `package`/`import` headers. This file is
+the one AGENTS.md §3.E pins the catalog sweep against, and that sweep runs
+unchanged: `go test ./internal/providers/` passes.
+
+Refs #1516
+
+### refactor(chat): split connection resolution by responsibility
+
+`internal/handlers/chat/connections.go` was 1653 LOC mixing six concerns.
+Split them along the boundaries the file's own function clusters already
+follow:
+
+- `connections.go` (1063) — routing core: proxy-pool resolution and rotation
+  cursors, `getBestConnection*`, eligibility filters, session affinity, and
+  `ApplyConnectionStrategy`/`selectByRecency`.
+- `connections_config.go` (277) — upstream provider config: `GetProviderConfig`,
+  `getProviderConfigCtx`, the Claude Messages lane switch, `resolveEdgeRelay`,
+  `withClineIdentity`, `applyProviderOverrides`, `ProviderOverrideKey`.
+- `connections_node.go` (258) — custom-node wire contract:
+  `CompatibleNodeLaneURL`, the compatible-node lane table, `nodeWireOf`,
+  `connectionAPIType`, `ChatCompletionsURL`, and the version-prefix helpers.
+- `connections_auth.go` (137) — credentials: `ExtractAPIKey`,
+  `resolveProviderAuthToken`, `NormalizeProviderToken`, `isClineWorkOSJWT`,
+  `extractAssignedModel`.
+
+No behavior, signature, or wire-contract change. Declaration set 58→58,
+non-blank line multiset differs only by the three extra `package`/`import`
+headers. Lint on the moved code surfaced one `QF1001` (De Morgan) in
+`isClineWorkOSJWT`; rewritten to the equivalent positive form.
+
+Refs #1516
+
+### refactor(executor): split the stream handlers by provider family
+
+`internal/proxy/executor/stream.go` carried three independent stream
+decoders in one 1809-line file: the Codex Responses→Chat SSE converter, the
+Kiro EventStream reader, and the CommandCode NDJSON bridge. Split them along
+the domain boundaries the file already marked with section comments:
+
+- `stream.go` (862) — Codex: `CodexStreamState`, `ProcessCodexEvent`,
+  `handleCodexStream`, `writeSSEFinish`, and the failure-event helpers.
+- `kiro_stream.go` (430) — Kiro: `kiroStreamState`, `handleKiroStream`,
+  `handleKiroNonStream`, `sseCollectWriter`, `writeSSE`, `kiroCatalogModel`.
+- `commandcode_stream.go` (547) — CommandCode: `CommandcodeStreamState`,
+  `ProcessCommandcodeEvent`, `BuildCommandcodeChunk`, `handleCommandcodeStream`,
+  `handleCommandcodeNonStream`, the usage and error parsers.
+
+No behavior, signature, or wire-contract change. Function set 28→28, type set
+unchanged, and the non-blank line multiset differs only by the two extra
+`package`/`import` headers the new files need.
+
+Verified: `go build`, `go vet`, and `go test ./internal/proxy/executor/`
+(29.5s) pass.
+
+Refs #1516
+
+### fix(translator): linear tool-argument buffering
+
+- Replace the O(N^2) `map[int]string` `+=` accumulation in the OpenAI→Claude
+  stream translator with a `*strings.Builder` per tool index (CLIProxyAPI
+  `codex_claude_response.go` `updateCodexFunctionCallArguments`, main
+  `c5e4a6d6`). Each streamed arguments fragment is now an amortized O(1)
+  append, and the finish-time flush reads the buffer in O(1).
+- Regression covers both the finish chunk and the forced
+  `EnsureStreamClosed` flush; benchmark shows 0 allocs/op through the
+  builder path.
+- Verified: `go test -race ./internal/translator/ -run TestTranslateOpenAIToClaudeStreamToolArgs`,
+  `go test -bench BenchmarkToolArgBufferGrowth`, `go vet`, `gofmt`,
+  `git diff --check`.
+
+### Fixed
+
+- Flat provider cache-hit aliases (`prompt_cache_hit_tokens`, `cache_read_input_tokens`) now surface as nested `prompt_tokens_details.cached_tokens` on the outbound Chat SSE relay only (client wire format gate), so OpenAI-SDK clients see DeepSeek/MiniMax/Bedrock cache hits that were previously invisible (prior art: OmniRoute `main@332e93b95`, `cacheHitTokens.ts`; not a decolua parity claim). Accounting parsers, stored usage and billing inputs are unchanged (the relay's accounting callback parses the original read); native Responses passthrough, Qoder and native Gemini/Antigravity/OpenCode/DeepSeek-Web lanes are untouched; an explicit nested value including `0` wins; unrelated fields keep their raw JSON bytes; pinned alias precedence. Verified with synthetic real-`sseStream` fixtures (normalized Chat output, byte-identical native Responses output, unchanged base accounting), focused `-race`, vet and gofmt.
+
+### Added
+
+- Support the snake_case rate-limit delay aliases `retry_delay` and `quota_reset_delay` alongside the existing `retryDelay` and `quotaResetDelay` in Google RPC error details and metadata. An existing valid camelCase value is selected before any snake_case fallback, and the existing cooldown bounds and 5s..2h clamps still apply. Ported from merged upstream `router-for-me/CLIProxyAPI@251c401d951a18cd7d91f216ca08301cacb63126` (ancestor of `origin/main`).
+
+### Performance
+
+- **Guardrail policy resolution reads one statement instead of one per scope in the chain** (Closes #1839): `guardrails.ResolveForRequest` walked the scope chain — global, provider, model, API key — paying a `SELECT ... WHERE scope = ? AND scope_id = ?` per link, three or four statements on every request to answer one question. An optional `allPolicies` capability reads every enabled policy in one statement, grouped by scope, and the resolver walks the same chain from memory. Measured in the rig (1500 streamed requests, c=25), paired runs: RPS **1083.4 → 1127.9** and **1063.8 → 1144.1** (+4% and +8% in both pairs), `ResolveForRequest` 5.33% of the profile → 2.98% (and off the list outright in one pair), `database/sql.queryDC` 22.50MB → 15.50MB.
+- **Deliberately not a cache.** Every request still reads the policies, so an operator's edit lands on the very next request, exactly as today. The lesson from #1836 (a memo that served one database's row to another) is why this is a single query rather than a memo with a staleness window.
+- `PolicyStore` is unchanged; the bulk method is additive and optional, so the existing test fakes and any external store are resolved one query per link exactly as before — pinned by `TestResolveWithoutTheBulkCapabilityStillWorks`.
+- Query-count proof: `TestResolveUsesOneBulkQueryForTheWholeChain` asserts one bulk query and zero per-scope queries for a four-link chain, with a counting store that implements both shapes.
+- Equivalence proof: `TestBulkResolveMatchesPerScopeResolve` resolves seven targets (no provider, provider only, model only, both, all four scopes, a malformed row, a scope the chain never reaches) through both implementations and compares the detector list and the action — so last-wins, replacement-not-merge and malformed-row-skipping all have to agree.
+- `go test ./internal/guardrails/` green including `-race`, `internal/db/` green, `internal/handlers/chat/` green (180s) and the full integration package green (120s); `go vet` and `gofmt -s` clean. No wire, schema or API change.
+
+### CI
+
+- **A gateway release now asks the Android companion to build for the tag it just published.** The companion (`9router-go/android`) resolved the newest tag on its own daily schedule, so a tag published at 22:19 reached companion users only on the next 05:00 run. The step sits in the `notify` job because `needs: [binaries, docker]` means the release already exists when it runs, and the companion reads this repository's release for the tag.
+- **The token is a secret a maintainer adds to this repository, scoped to the companion alone** (`APP_DISPATCH_TOKEN`) — not the default `GITHUB_TOKEN`, which is scoped to this repository and cannot start a run in another. With the secret absent the step prints a line and exits 0, so this workflow stays correct for forks that have none.
+- **The dispatch only fires for a real tag push.** `GITHUB_REF_TYPE != tag` — a `workflow_dispatch`, where `GITHUB_REF_NAME` is a branch name — skips the step rather than dispatching `tag=main`.
+- **Not yet active:** the companion has no `repository_dispatch` receiver yet. A dispatch into a repository with no matching subscriber is accepted (**204 No Content**) and starts nothing, so until the companion-side trigger exists this step is a no-op and the companion keeps building on its own schedule. The channel rule also matches the channel job's `*-*` definition, so a future `-rc` tag is not silently reclassified here.
+- **Verified:** the workflow parses, the new block passes `bash -n`, and the step's position in `notify` is after the release assets upload. Not verified: a dispatch with a live token, which needs credentials.
+
+### Fixed
+
+- **Responses `allowed_tools` filters declared tools** (`internal/translator/responses_allowed_tools.go`): a Responses `tool_choice` of `{type:"allowed_tools", mode, tools}` now narrows the declared `tools` to the admitted subset at the Responses→Chat translation seam and maps the choice onto Chat values (`none`→`none`, `any`/`required`→`required`, else→`auto`). Matching is exact and positive, and any selector whose ownership cannot be verified after flattening is denied rather than granted: a `namespace`-type entry, and any function/custom entry carrying a namespace qualifier (`namespace`, `namespace_name`, `namespaceName`) at the top level or inside its `function`/`custom` object. The qualifier is denied on **presence**, whatever its value — an empty, blank or non-string value is a malformed claim, not an absent one — because `unpackTool` flattens namespace children to bare functions and discards the namespace. Fails closed with HTTP 4xx (`ErrInvalidToolChoice`) when the filter admits no declared tool — empty `tools` list, undeclared name, unknown mode, or unverifiable namespace attribution — so the provider is never contacted. On the zen/muse/kimi/commandcode chat lanes the same refusal surfaces as a 400 (`Local` `UpstreamError`) instead of a generic 502. An absent `tool_choice`, and a valid unqualified exact match, are unchanged. Ported from CLIProxyAPI `7075ec9eedad1fc5c3a77e84fc2cf7792df10070` (MIT); the fail-closed 4xx is a deliberate divergence from that source's degrade-to-`none`, per issue #1768.
+
+Closes #1768
+
+The daily usage aggregate is now a struct instead of a `map[string]any`.
+
+## User-visible effect
+
+No user-visible change to what is stored. Every counter, bucket and nested block the dashboard reads keeps the same member names and the same values. What changes is how the row is built: a request's daily update used to decode the stored JSON into a nested map, add to it through map reads and map writes, and marshal the map back out — roughly 180 map operations and 184 allocations per request. It now decodes into a struct and adds to its fields, which is the same arithmetic with no map in the way.
+
+## The problem
+
+`writeDailyUsageForUpdate` is among the largest single allocation sites in the request path (7.5MB, ~4.7% of a measured profile), and its marshal runs on **every** request: the memo added earlier amortizes the read away, but the write is still per request, and the read still happens once per memo window.
+
+On a realistic row (5,000 requests, four buckets, one provider), the round-trip measured:
+
+| | before | after |
+|---|---|---|
+| parse (read side) | 8,326 B/op, 122 allocs | 8,271 B/op, 30 allocs |
+| marshal (write side) | 1,770 B/op, 62 allocs | 1,800 B/op, 13 allocs |
+
+The bytes are flat — the row's JSON is the same size either way — and the **allocation count drops ~78% on both halves**. That is the point: fewer allocations per request means less for the collector to trace and sweep, which is the pressure this campaign has been removing.
+
+It also removes the reason the three JSON helpers existed. The map form had to read a value as either `float64` (what a parse produces) or `int` (what an increment wrote back), and a reader that only accepted one of them froze every counter at its first increment. A struct has one type per field, so that whole class of bug is gone, and the three helpers plus their tests are deleted rather than left behind.
+
+## The shape, and how it is protected
+
+The stored row's shape is the contract, because the dashboard reads it. Three tests pin it, and they all run against a real SQLite file:
+
+- `TestDailyUsageRowKeepsTheStoredShape` drives the aggregate the way the request path does (three successes and a failure through one connection) and asserts every member of every bucket. It was written **before** the change and captured from the old implementation, which caught three things the implementation actually does that a reasonable reader would not guess: the error path adds no cost, the error path writes only `byProvider` and `byModel` (so the other buckets stay at the successful request count), and `maskAPIKey` masks the middle of a key.
+- `TestDailyUsageRowColdStartStartsEmpty` pins a first request on an empty day: exactly one request's worth of every counter, and no `errors` member on a success-only day.
+- `TestDailyUsageRowSurvivesAReparse` pins the memo's round-trip: a row written, read back from the database, and merged again must accumulate rather than reset.
+
+Two details worth knowing before touching this row again: json/v2's `omitempty` does **not** drop a zero `int` (only a zero string), so the optional members here are the string labels, and `errors` carries `omitzero`; and the member *order* changes, which nothing reads — the dashboard reads by name, and json/v2 sorts map members either way.
+
+The daily aggregate's benchmarks under `-race` and the whole suite pass unchanged.
+
+## [v1.9.18-exp.10] - 2026-12-04
+
+### Features
+
+- **The Models page is a two-pane layout: a publisher rail beside the models of the publisher you opened** (dashboard): the page used to stack one open group per provider, so its height grew with the catalogue — an install with eight connections rendered 91 model rows and a canvas 3 103 px tall on a 836 px viewport (measured in Chromium against the real gateway). The rail scrolls on its own, the canvas stays at viewport height, and the models of one publisher are the only thing on screen. Measured after: the canvas overflow is 0 px and the DOM holds 476 nodes instead of 730, with 23 rows mounted instead of 91.
+- **Each model row now carries what an operator picks a model by** — the context window, and icons for image input, reasoning and free tier. The capabilities come from the existing `GET /api/models/caps` endpoint, fetched once per publisher when the publisher is opened and cached for the session; no new backend endpoint and no request per model.
+- **The model list is paged at 30 rows** (the same rule the "Import from /models" preview already uses), so a publisher with 72 models does not draw 72 rows.
+- **The publisher rail carries the counts** — how many models a publisher publishes, how many are switched off, and whether its connection is live — so the operator knows what a publisher holds before opening it. A search dims the publishers that hold no match instead of removing them, and clearing the search brings the whole catalogue back to full weight.
+- **The bulk-hide confirmation is the dashboard's own modal** rather than the browser's native `confirm()`, and the search field takes `/` from anywhere on the page.
+
+### Verification
+
+- `web/e2e/modelsVisibility.test.ts` drives the real gateway binary in Chromium (AGENTS.md §6.H). The five cases fail on the base commit and pass with the change: the toggle contract (`/v1/models` stops publishing a hidden model and restores it after a reload), the publisher-header and toolbar bulk actions, the canvas no longer overflowing, the search narrowing the pane while the rail keeps every publisher visible, and a publisher with no model saying so rather than showing another publisher's rows.
+- `bun test src scripts` (1 175 cases) and `go test ./web/...` are green; `make vet-svelte` reports 0 unresolved identifiers against the pinned baseline.
+- Bundle: 1 744.25 kB raw / 451.28 kB gzip, against 1 735.68 kB / 448.96 kB on the base — +8.6 kB raw for the three new components. No new runtime dependency.
+- No backend, API or schema change; the page writes the same `disabledModels` rows it wrote before.
+
+### Changed
+
+- Split `internal/handlers/dashboard/validate.go` into same-package files by probe family: shared probe infrastructure and helpers, the custom-node connection probe, provider dispatch with the generic/anthropic/nous probes, the per-provider API probes, the web-cookie probes (grok-web, perplexity-web), and the Qoder probe. No behavior, endpoint, or message change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/dashboard/settings.go` into same-package files by responsibility: settings CRUD and validation, the proxy probe endpoint, database export/import, and the import/export conversion helpers. The moved database calls now use `ExecContext` so a cancelled import stops at the statement it is on. No behavior, endpoint, or payload-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Performance
+
+- **The per-request fallback recorder allocates its attempt slice on first use, not up front** (Closes #1851): `NewFallbackAttemptRecorder` built a ten-capacity `[]FallbackAttempt` on every request, and most requests never fall back, so the slice was allocated, never touched, and dropped — 1056 bytes and two allocations per request, 3MB of the request path in the rig (1.9%). Measured with the recorder escaping the way the real path's context store makes it escape: **1056 B/op + 2 allocs + 482ns → 32 B/op + 1 alloc + 32ns** (−97% bytes, −50% allocations, −93% time).
+- Safe because two details already held, both verified rather than assumed: `Snapshot` returns nil for an empty recorder, so a nil slice and an empty slice were already the same answer to every caller; and both call sites guard on `len(attempts) > 0` before writing into the row, whose field is `attempts,omitempty` on an `any`. A request with no attempts writes the identical row it wrote before — no `attempts` member at all.
+- `TestRecorderAllocatesItsSliceOnFirstRecord` pins both halves: an untouched recorder snapshots nil, and a 12-attempt recorder still snapshots exactly the ten-attempt bound with the first attempt's `StatusCode` intact, so the bound and the content are unchanged.
+- Both benchmarks are in-tree (`BenchmarkRecorderNoFallback` uses an escaping sink, because without it the compiler stack-allocates the recorder and the win would look like nothing).
+- `go test ./internal/handlers/chat/` green in full (197s), covering the fallback, combo, fusion and failure-path suites that build and read these recorders. No wire, schema or row-shape change.
+
+### Changed
+
+- Expanded the Gemini `finishReason` mapping in `geminiFinishToOpenAI` so the buffered (`TranslateGeminiResponseToOpenAI`) and streaming (`TranslateGeminiChunkToOpenAI`) paths map `LANGUAGE`, `SPII`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, and `IMAGE_RECITATION` to `"content_filter"`, and `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`, `MISSING_THOUGHT_SIGNATURE`, `MALFORMED_RESPONSE`, `NO_IMAGE`, and `IMAGE_OTHER` to `"stop"`. `CONTINUATION` handling and routing are unchanged. The original mapping is decolua parity; these extra reasons are a secondary extension ported from `maximhq/bifrost@31c359d59527b2ea6ab20a32972251ba2ef482db` (`geminiFinishReasonToBifrost`), not decolua upstream parity.
+
+### Bugfixes
+
+- **The daily usage memo is pinned to the repository that seated it** (Closes #1836): #1810's memo was keyed on the date alone, so a process holding two databases inherited the first one's totals for that day. Every integration test opens a fresh SQLite file while the previous test's memo is still seated, which is why `TestUsageStatsAggregatesCompletedRequests` reported `totalRequests = 4, want 2` on untouched main. `dailyUsageMemoRepo` is compared on the hit path and seated by every read, every write and cleared by `dropDailyUsageMemo`.
+- How the cause was proven, in order: a commit from before the campaign (`cd09a0c`) passes the three tests in CI's order; current main fails; forcing the memo's TTL to 0 on current main makes them pass; and removing the pointer check again makes the new regression test fail with `requests=1, want 0 (its own database is empty)`.
+- Production is unchanged — one repository per process keeps the whole memo win. A second repository (a test's fresh file, a tenant swap, a reopen after a restore) now reads its own row.
+- `TestDailyUsageMemoIsScopedToOneRepository` pins the regression: two repositories, the same day, and the second must see zero from its own empty database while the first still answers from its memo.
+- No schema, API or wire change; the hit path gains one pointer comparison. `go test ./internal/handlers/chat/` and the full integration package are green.
+
+### Performance
+
+- **The request-detail payload reaches SQLite without being copied into a string** (Closes #1831): `logUsage` converted the marshaled row with `string(reqData)`, a pure copy of the whole row on every logged request. `UsageBundleWrite.DetailData` is now `[]byte` and the caller hands the buffer over untouched.
+- **The evidence, stated honestly:** the line-level profile shows the copy at 4.51MB of the request path (2.8%) on the rig, but the rig's end-to-end spread is ±20MB — larger than the signal — so **no rig delta is claimed**. The deterministic proof is `BenchmarkDetailPayloadStringCopy`: the copy costs **3,072 B/op + 1 alloc + 1.2µs at the rig's ~3KB row, and 20,480 B/op + 1 alloc + 6.6µs at production's ~20KB row**, against 0 B/op + 0 allocs + 2ns for passing the bytes. At 1000 req/s with 20KB rows that is 20MB/s of pure copying and 1000 allocations/s removed.
+- **The trap this had to survive, pinned by test:** a `[]byte` bound directly to a TEXT column lands as `typeof(data)='blob'` and stops comparing equal to a string — every `WHERE data = ?` filter the dashboard runs returns 0 rows, silently, while Go still reads the row back correctly. The statement therefore binds `CAST(? AS TEXT)`, and `TestWriteUsageBundleStoresTextNotBlob` asserts all three things a future edit could break: the storage type is `text`, the row matches a string comparison, and the stored bytes are identical to what was marshaled. Both variants were probed against the production driver before the change was written.
+- The three existing bundle tests (both rows land, the no-detail path, rollback on failure) pass unchanged; `go test ./internal/db/` green (22s) and `internal/handlers/chat/` green (194s), which includes the end-to-end suites that read a stored detail row back.
+- No schema, API or wire change, and the stored bytes are identical. The one thing to watch: the `[]byte` must never be mutated after the caller hands it over — it comes from `json.Marshal` or `redactStoredDetailBytes`, and `logUsage` does not touch it again, which the comment at the field states.
+- **The trap this had to survive, pinned by test:** a `[]byte` bound directly to a TEXT column lands as `typeof(data)='blob'` and stops comparing equal to a string — every `WHERE data = ?` filter the dashboard runs returns 0 rows, silently, while Go still reads the row back correctly. The statement therefore binds `CAST(? AS TEXT)`, and `TestWriteUsageBundleStoresTextNotBlob` asserts all three things a future edit could break: the storage type is `text`, the row matches a string comparison, and the stored bytes are identical to what was marshaled. Both variants were probed against the production driver before the change was written.
+- The three existing bundle tests (both rows land, the no-detail path, rollback on failure) pass unchanged; `go test ./internal/db/` green (22s) and `internal/handlers/chat/` green (194s), which includes the end-to-end suites that read a stored detail row back.
+- No schema, API or wire change, and the stored bytes are identical. The one thing to watch: the `[]byte` must never be mutated after the caller hands it over — it comes from `json.Marshal` or `redactStoredDetailBytes`, and `logUsage` does not touch it again, which the comment at the field states.
+
+### Fixed
+
+- Return explicit errors when the AutoClaw `/agent-refresh` fallback repeats code `400002` or returns a non-2xx HTTP status (`OAuthRefreshError`).
+
+### Fixed
+
+- Extract and rewrite text inside object-shaped Anthropic `content_block_delta` events (`text`, `thinking`, `partial_json`) in the outbound guardrail SSE scanner.
+
+### Fixed
+
+- Require a trustworthy origin in `HandleSAMLACS` and fail closed when SAML `Conditions` timestamps are malformed or `NotOnOrAfter` is omitted (stricter than optional SAML Core `NotOnOrAfter`, so IdPs omitting it are rejected).
+
+### Fixed
+
+- Preserve newly rotated nested `providerSpecificData` secrets instead of overwriting them with old sealed values, and seal Windsurf `firebaseIdToken` in the vault.
+
+### Changed
+
+- Split `internal/handlers/dashboard/connections.go` into same-package files by responsibility: list endpoints and usage-eligibility helpers, connection payload masking/sanitisation, create/update, reorder/export/delete, and the connection models listing. No behavior, endpoint, or payload-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/dashboard/usage_providers.go` into same-package files by provider: shared types and HTTP/quota helpers, zed, deepseek/deeprelay/synthetic, groq and commandcode, ollama, qoder and codebuddy, kiro, grokcli, and antigravity. No behavior, provider routing, or response-shape change; all dashboard tests are unchanged.
+
+Refs #1516
+
+### Changed
+
+- Split `internal/handlers/chat/fallback.go` into same-package files by responsibility: account fallback orchestration, upstream error and refusal classification, the forward path, forward-path body/protocol detection, token-saver context helpers, and retry/reset hint parsing. No behavior or contract change; all chat tests are unchanged.
+
+Refs #1516
+
+## [v1.9.18-exp.9] - 2026-12-04
+
+### refactor(providers): split the error rules into generic and provider-scoped tables
+
+The classification table was one flat list where a rule carrying a `Provider:`
+field was matched by the same loop as every generic rule. Nothing stopped a
+vendor's own code from being added as a generic rule, and a generic rule is
+checked before the generic ones below it — so one vendor's code decided the
+verdict for every provider.
+
+What that looked like in production: free-pi's hourly-cap wording
+(`rate_limit_exceeded`, added for #1049) matched Kiro's CreateResponse 429
+first and froze every provider at a flat 5s cooldown with no growing backoff.
+CodeBuddy's numeric codes (`11158`, `14018`, `11140`, #856) parked any
+provider's account for two minutes or half an hour when a body quoted them.
+
+- `ErrorRule` no longer has a `Provider` field, so a provider-scoped rule has
+  nowhere to live in the generic table.
+- `ProviderErrorRules` holds the per-provider verdicts and is consulted before
+  `ErrorRules`. CodeBuddy's codes are read on both CodeBuddy lanes (they share
+  one executor); free-pi's hourly and daily codes on free-pi.
+- `insufficient_quota` and `billing_error` stay generic: they are the shared
+  credit vocabulary of the openai/azure/new-api families as well as free-pi's
+  daily cap, and scoping them would leave every other provider's spent balance
+  on the 30s transient default.
+- The eight duplicated CodeBuddy blocks (the same eight rules listed twice in
+  one table, where the second copy could never match) are gone.
+
+Verified: `go test ./internal/...` green, `go vet ./internal/providers` clean.
+The new `TestErrorRulesKeepVendorCodesOutOfTheGenericTable` fails on the base
+tree (four vendor codes in the generic table) and passes with the split;
+`TestClassifyError_CodebuddyCodesStayOffOtherProviders` pins that the same
+bodies no longer decide anything for an unrelated provider.
+
+### fix(executor): report Kiro's real context fill instead of a body-size guess
+**Kiro usage carried an input figure the gateway invented.**
+Kiro's EventStream sends no token counts and no cache figures. Two events the
+executor dropped are the only real signals it offers: `contextUsageEvent`
+(the share of the model's context window the turn filled) and `meteringEvent`
+(the cost in credits). Without them the usage row fell back to
+`len(requestBody)/4`, which reported a 362k-token turn as 577k — about 60%
+high — and left the dashboard's context meter meaningless for this provider.
+
+`handleKiroStream` now reads both. PromptTokens comes from
+`contextUsagePercentage` × the model's catalog context window; completion
+stays the response-text estimate. Credits reach the log only: the usage
+tables have no column for them.
+
+`kiroRequestModel` reads the model from the request body when `ModelName` is
+empty, which is how the live chat path calls the executor — without it the
+catalog lookup ran with an empty model and the context window came back as 0,
+leaving every Kiro turn at `input_tokens=0`.
+
+Verified: `TestHandleKiroStream_ContextUsageBecomesPromptTokens` pins the
+25%-of-window case against the real catalog entry;
+`go test ./internal/proxy/executor/ -count=1` green.
+
+### fix(tunnel): a dropped dashboard request cancelled a tunnel start
+**Start reported 500 while the tunnel was still coming up.**
+`tunnel.Enable` spawns cloudflared and then waits out two budgets — 90s for the
+quick-tunnel URL, 60s for the health probe — and it ran on `r.Context()`. A
+browser that stopped waiting cancelled the enable mid-flight, leaving a live
+connector behind:
+
+```
+ERR tunnel health check failed ... error=tunnel.WaitForHealth: context canceled
+ERR request POST /api/tunnel/enable status=500 duration=47.43s
+```
+
+A second click inside that window hit the `spawnInProgress` guard and came back
+as a 500, `a tunnel start is already in progress` — indistinguishable from a
+crash in the dashboard — and repeated clicks earned Cloudflare's
+`429 Tunnelstore request failed` when each spawned its own connector.
+
+Enable now runs on a context detached from the request, so only
+`/api/tunnel/disable` cancels a start. The in-flight rejection is a sentinel
+answered as 409 with a retry hint. The status endpoint reports `reconnecting`,
+and the dashboard disables Start/Restart while a start is running — the two
+menu entries (Restart, Enable) had no `disabled` guard at all — and shows
+"Tunnel start in progress..." instead of an error toast. A tunnel whose health
+wait failed is killed rather than abandoned.
+
+Verified: `go test ./internal/tunnel/ ./internal/handlers/dashboard/ -count=1`
+green, `go vet` clean, svelte-check 0 errors.
+
+### fix(kiro): restore upstream 429 backoff and honour Kiro's stated wait
+
+Kiro 429s were answered with a flat 5s cooldown that never advanced, so the
+same throttled account was re-dialled for the rest of the window and the client
+saw no `Retry-After`. Two upstream-parity gaps caused it; both are fixed here.
+
+- **Scope free-pi's hourly rule.** `internal/providers/errorclassify.go` had an
+  unscoped `rate_limit_exceeded` text rule written for free-pi's hourly cap.
+  Upstream `decolua/9router` (`open-sse/config/errorConfig.js`) has no such
+  rule, so every provider that carries this code — Kiro's CreateResponse 429
+  included — fell into a 5s lock with no growing backoff. The rule is now
+  `{Provider: "free-pi", ...}`; every other provider keeps the generic
+  `too many requests` exponential backoff (2s → 4s → … → 5m).
+- **Honour Kiro's own wait carrier.** Kiro's IDE reads
+  `x-amzn-kiro-ratelimit-retry-after` and the body's `retryAfterMilliseconds`;
+  kiro-cli's AWS SDK reads `x-amz-retry-after`. All are milliseconds, which
+  RFC 9110's seconds parser would read 1000× too large. Those carriers now
+  feed `retryAfterWait`, the account cooldown and the combo pass wait, and are
+  published to the client as a whole-second `Retry-After` on both `/v1/chat/completions`
+  and `/v1/messages`. A standard upstream `Retry-After` still wins verbatim.
+  Wire shape sourced from `magpie-community/plugins` `packages/kiro` (`saidWait`,
+  community reference for Kiro; upstream decolua has no equivalent).
+- **Host rotation on 429 was already correct.** `ForwardKiro` advances to the
+  next Amazon surface on any non-200 (including 429) before returning, matching
+  upstream `base.shouldRetry`. Added `TestForwardKiro_RotatesOn429BeforeReturning`
+  to pin that contract; no production change was needed.
+
+Verified: `go test ./internal/providers/ ./internal/handlers/chat/ ./internal/proxy/`
+and `go vet ./internal/providers/ ./internal/handlers/chat/ ./internal/proxy/`.
+The scoping test fails on the base tree (kiro 429 returns 5s, level 0) and
+passes with the fix (2s growing, level 1+). The carrier test pins the 12.5s
+header as a 13s cooldown and client `Retry-After`.
+
+### Performance
+
+- **The tool-call-id repair decodes three fields to decide whether a repair is needed, instead of decoding and re-encoding the whole body** (Closes #1828): `repairToolCallIDsInJSON` unmarshaled the request into a `map[string]any`, walked it and re-marshaled it on every request — 15,649 B and 259 allocations for a twelve-turn request whose tool calls all carry their ids, to answer one yes/no question. The caller re-parses and re-serializes the body anyway (`chat.go:354` marshals `upstreamBody`), so the byte order this function emits never reached the wire, only the values did.
+- Measured, same fixture either way: **15,649 B/op + 259 allocs → 2,041 B/op + 18 allocs** for a clean body (−87% bytes, −93% allocations, −73% time), and **17,700 B/op + 276 allocs** for a body that actually needs the repair (+30% over the old path, because the gate's typed decode is then spent work). Both numbers are in the PR body and in the three in-tree benchmarks; the second one is not hidden.
+- `toolCallIDsNeedRepair` decodes only `messages[].role`, `messages[].tool_calls[].id` and `messages[].tool_call_id`, and a clean body now passes through as the client's original bytes rather than a re-serialization with sorted keys — downstream re-parses and re-marshals it anyway, so the wire bytes are unchanged.
+- Two invariants pinned by test: a parse failure **falls through** to the existing path rather than answering "no" (a body the typed decode cannot read is one the map walk might still repair), and the detector is exactly "the map walk would change something" — seven shapes in `TestToolCallIDsNeedRepairAnswersBothWays`, including the five that must answer "no", because a "no" that skips a real repair is the failure that matters.
+- `TestRepairToolCallIDsInJSONMatchesTheOldWay` runs both implementations over ten bodies (clean, empty assistant id, missing tool_call_id, wrong-typed `messages`, `not json`, mixed broken-and-valid) and compares the results semantically, plus a byte-identical pass-through test and a control that a broken body still gets the map walk's exact id (`call_0_0`).
+- `go test ./internal/handlers/chat/` green (173s) and a focused `-race` run over the repair paths green; `go vet` and `gofmt -s` clean.
+
+### Fixed
+
+- Add `/api/oauth/commandcode/auto-import` to `IsAlwaysProtectedPath` and reject expired API keys in `RequireDashboardAuth`.
+
+### Fixed
+
+- Fall back to probing `tunnelUrl` directly when quick-tunnel worker registration fails and route tunnel health/register HTTP clients through public DNS fallback (closes #1795).
+
+### Performance
+
+- **The connection selector decodes the selected connection's blob once per blob, not once per request** (Closes #1817): `getBestConnectionWithContext` ran `json.Unmarshal` of the connection's `data` on every request — 3.5MB of the request path with one connection, and it scales with the pool the selector walks. `internal/db/accounts_oauth_lock.go` already memoizes this blob for the selector's field readers (#1805); this is the second reader of the same bytes. With the memo the rig shows `getBestConnectionWithContext` at 18MB cum (from 23MB) and the profile total at 156.20MB (from 160.41MB).
+- A hit hands back a COPY of the cached struct, which is the load-bearing detail: the resolver hydrates `AuthType`/`ProxyPoolID`/`BaseURL` and the proxy-pool walk writes `ResolvedProxyURL`/`ProxyPoolID` per request, so returning the cached struct itself would leak one request's hydration into the next. `TestParseConnectionDataHandsBackACopy` hydrates a returned copy and asserts the memo is untouched.
+- The nested maps stay shared and read-only (`ProviderSpecificData` — the `baseUrl` and `proxyPoolId` reads), documented at the memo and pinned by the copy test, the same contract #1805 documented for `parseConnData`.
+- Keyed on content, so a row rewrite re-parses on the next request: `TestParseConnectionDataIsKeyedOnContent`. Bounded at 512 entries with a wholesale drop when full, since a dropped entry costs exactly the unmarshal the uncached path paid every time.
+- Failure shape preserved: a malformed blob still returns false and the caller still fails with `failed to parse connection data: …`.
+- RED proof on base: `TestParseConnectionDataDecodesTheBlobOnce` fails there (8 allocations per call against a repeated blob), passes here at ≤2. `go test ./internal/handlers/chat/` green in full, including the connection-resolution, fallback, multimodal and proxy-pool suites.
+
+### Performance
+
+- **A request's usage rows land in one transaction instead of two auto-committed statements** (Closes #1815): `usageHistory` and `requestDetails` were each their own `r.db.Exec`, so every logged request paid two prepare-sets, two commits and two pooled round-trips. `db.UsageBundleWrite` + `Repo.WriteUsageBundle` bundle them via `BeginTx`, the way `provider_quota.go` and `apikeys_import.go` already write multi-row changes. Measured in the rig (1500 streamed requests, paired runs): `database/sql.queryDC` 21MB → 15MB (−28% on that path), RPS 962.5 → 983.1, RSS 79.1 → 76.8MB; the rig's ±10% spread is why the allocation drop and the tests carry the claim, not the RPS number.
+- The daily aggregate and the compression-analytics row stay their own jobs: the aggregate is a read-modify-write under `dailyUsageMu` and its memo, and the analytics row is conditional and carries pricing normalization that should not be duplicated into a bundle.
+- Two traps pinned by tests: the bundle must be a pointer, because the async writer runs a job inline when `usageSynchronous` is set (tests, and the deploy-time switch) and the detail fields are set after the enqueue site — capturing by value dropped every request-detail row, caught by the e2e tests; and the enqueue must come after the bundle is complete, with the reason in a comment.
+- `TestWriteUsageBundleLandsBothRowsTogether` (both rows, plus the `clientKey` column resolving the way the old variadic argument did), `TestWriteUsageBundleWithoutADetailWritesOnlyHistory` (the logs-off path), and `TestWriteUsageBundleRollsBackOnFailure` (a failed detail insert leaves no history row — the view-swap trick forces a real failure).
+- Behaviour change, stated in the PR body: the history and detail rows are now atomic. A failed detail insert no longer leaves the history row behind. The per-statement error strings are preserved verbatim because operators' greps match on them.
+
 ## [v1.9.18-exp.8] - 2026-12-04
 
 ### Performance

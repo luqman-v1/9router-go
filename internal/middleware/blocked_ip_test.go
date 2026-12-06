@@ -161,4 +161,27 @@ func TestEnforceBlockedIPAuthenticatedOperatorRecovery(t *testing.T) {
 	if cliRec.Code != http.StatusOK {
 		t.Errorf("operator CLI-token recovery got %d, want 200", cliRec.Code)
 	}
+
+	// Engine traffic carrying a valid dashboard session from the blocked IP is
+	// still denied: the operator exemption is scoped to DELETE /api/blocked-ips
+	// only, so dashboard credentials never bypass engine enforcement.
+	engineSessReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	engineSessReq.RemoteAddr = "198.51.100.77:12345"
+	engineSessReq.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	engineSessRec := httptest.NewRecorder()
+	handler.ServeHTTP(engineSessRec, engineSessReq)
+	if engineSessRec.Code != http.StatusForbidden {
+		t.Errorf("engine request with dashboard session got %d, want 403", engineSessRec.Code)
+	}
+
+	// A non-DELETE method on the management path with a valid session is not a
+	// recovery request and stays enforced.
+	wrongMethodReq := httptest.NewRequest(http.MethodPost, "/api/blocked-ips", nil)
+	wrongMethodReq.RemoteAddr = "198.51.100.77:12345"
+	wrongMethodReq.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	wrongMethodRec := httptest.NewRecorder()
+	handler.ServeHTTP(wrongMethodRec, wrongMethodReq)
+	if wrongMethodRec.Code != http.StatusForbidden {
+		t.Errorf("POST /api/blocked-ips with dashboard session got %d, want 403", wrongMethodRec.Code)
+	}
 }

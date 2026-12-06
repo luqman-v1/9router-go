@@ -12,11 +12,12 @@ import (
 )
 
 // EnforceBlockedIP checks whether the incoming client IP is on the blacklist.
-// Fails open on lookup error; exempts loopback, dashboard routes, and an
-// authenticated operator (valid session cookie or local CLI token) so an
-// operator who self-banned a remote IP can still reach /api/blocked-ips to
-// recover. The operator exemption is credential-gated, never path-gated, so it
-// does not weaken enforcement for ordinary client traffic.
+// Fails open on lookup error; exempts loopback and dashboard routes. An
+// authenticated operator (valid session cookie or local CLI token) is exempt
+// only on the exact blocklist-management recovery route (DELETE
+// /api/blocked-ips), so a self-banned operator can unblock an IP in-band.
+// Every other path — all engine traffic included — stays enforced even when
+// the request carries dashboard credentials.
 func EnforceBlockedIP(repo *db.Repo) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,11 +27,13 @@ func EnforceBlockedIP(repo *db.Repo) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			// Authenticated operator recovery: a valid dashboard session or the
-			// local CLI token proves an operator, who must be able to unblock an
-			// IP even when the request itself comes from a blocked address. This
-			// is checked before the blacklist so a self-ban is recoverable in-band.
-			if auth.SessionValid(r) || auth.ValidCLIToken(r.Header.Get(auth.CLITokenHeader)) {
+			// Authenticated operator recovery is scoped to the one management
+			// route that can lift a self-ban: DELETE /api/blocked-ips. A valid
+			// session or the local CLI token proves an operator; the narrow path
+			// and method keep engine enforcement unchanged for every other
+			// request, even one carrying dashboard credentials.
+			if r.Method == http.MethodDelete && path == "/api/blocked-ips" &&
+				(auth.SessionValid(r) || auth.ValidCLIToken(r.Header.Get(auth.CLITokenHeader))) {
 				next.ServeHTTP(w, r)
 				return
 			}
