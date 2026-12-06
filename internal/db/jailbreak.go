@@ -154,22 +154,33 @@ func (r *Repo) GetJailbreakPreset(id string) (*JailbreakDoc, error) {
 }
 
 func (r *Repo) getJailbreakDocByKey(key string) (*JailbreakDoc, error) {
+	d, found, err := r.lookupJailbreakDocByKey(key)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return &JailbreakDoc{}, nil
+	}
+	return d, nil
+}
+
+func (r *Repo) lookupJailbreakDocByKey(key string) (*JailbreakDoc, bool, error) {
 	var raw string
 	err := r.db.QueryRowContext(context.Background(),
 		`SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`,
 		jailbreakScope, key,
 	).Scan(&raw)
 	if err == sql.ErrNoRows {
-		return &JailbreakDoc{}, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var d JailbreakDoc
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
-		return nil, fmt.Errorf("parse jailbreak doc %s: %w", key, err)
+		return nil, false, fmt.Errorf("parse jailbreak doc %s: %w", key, err)
 	}
-	return &d, nil
+	return &d, true, nil
 }
 
 // SaveJailbreakPreset saves or updates a preset.
@@ -637,12 +648,15 @@ func (r *Repo) ReorderJailbreakPresets(order []string) error {
 		if id == jailbreakDocKey {
 			key = jailbreakDocKey
 		}
-		doc, err := r.getJailbreakDocByKey(key)
+		doc, found, err := r.lookupJailbreakDocByKey(key)
 		if err != nil {
 			return err
 		}
-		if doc == nil {
+		if !found || doc == nil {
 			continue // an id that no longer exists is skipped, not an error
+		}
+		if doc.ID == "" {
+			doc.ID = id
 		}
 		doc.Order = i + 1
 		if err := r.SaveJailbreakPreset(doc); err != nil {
