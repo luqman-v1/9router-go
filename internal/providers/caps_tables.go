@@ -584,6 +584,10 @@ func init() {
 		ContextWindow: 272000, MaxOutput: 128000,
 	}
 	providerCapabilities["kiro"] = map[string]Capabilities{
+		// "auto" is Kiro's router mode, not a model in the synced catalog, so
+		// no pattern row or catalog entry resolves it. Without this the entry
+		// reads as text-only and image turns on kiro/auto are stripped.
+		"auto":                           {Vision: true},
 		"gpt-5.6-sol":                    kiroGpt56,
 		"gpt-5.6-terra":                  kiroGpt56,
 		"gpt-5.6-luna":                   kiroGpt56,
