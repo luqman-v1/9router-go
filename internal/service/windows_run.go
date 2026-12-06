@@ -18,10 +18,12 @@ func windowsRunDisplayPath() string {
 // Package-private seams matching windowsTaskUser and readCrontab/writeCrontab
 // so tests drive every Windows branch without mutating HKCU on the host.
 var (
-	windowsIsElevated = defaultWindowsIsElevated
-	windowsRunRead    = defaultWindowsRunRead
-	windowsRunWrite   = defaultWindowsRunWrite
-	windowsRunDelete  = defaultWindowsRunDelete
+	windowsIsElevated       = defaultWindowsIsElevated
+	windowsRunRead          = defaultWindowsRunRead
+	windowsRunWrite         = defaultWindowsRunWrite
+	windowsRunDelete        = defaultWindowsRunDelete
+	windowsRunApproved      = defaultWindowsRunApproved
+	windowsRunClearApproved = defaultWindowsRunClearApproved
 )
 
 // installWindowsAuto installs windows-task for elevated sessions and falls back
@@ -55,6 +57,9 @@ func installWindowsRun(exe string, args []string) (Info, error) {
 	if err := windowsRunWrite(windowsTaskName, cmd); err != nil {
 		return Info{Backend: BackendWindowsRun, Path: path, Exec: cmd}, fmt.Errorf("service: write %s: %w", path, err)
 	}
+	if err := windowsRunClearApproved(windowsTaskName); err != nil {
+		return Info{Backend: BackendWindowsRun, Path: path, Exec: cmd}, fmt.Errorf("service: clear StartupApproved for %s: %w", path, err)
+	}
 	return Info{Backend: BackendWindowsRun, Path: path, Exec: cmd, Enabled: true}, nil
 }
 
@@ -66,6 +71,7 @@ func uninstallWindowsRun() (Info, bool) {
 	if err != nil || !deleted {
 		return Info{}, false
 	}
+	_ = windowsRunClearApproved(windowsTaskName)
 	return Info{Backend: BackendWindowsRun, Path: windowsRunDisplayPath()}, true
 }
 
@@ -77,5 +83,7 @@ func statusWindowsRun() (Info, bool) {
 	if err != nil || !ok || strings.TrimSpace(cmd) == "" {
 		return Info{}, false
 	}
-	return Info{Backend: BackendWindowsRun, Path: windowsRunDisplayPath(), Exec: cmd, Enabled: true}, true
+	approved, appErr := windowsRunApproved(windowsTaskName)
+	enabled := appErr != nil || approved
+	return Info{Backend: BackendWindowsRun, Path: windowsRunDisplayPath(), Exec: cmd, Enabled: enabled}, true
 }
