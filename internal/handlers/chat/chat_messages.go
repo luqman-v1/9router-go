@@ -32,7 +32,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var reqBody struct {
 		Model  string `json:"model"`
@@ -314,7 +314,7 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 				cw.Header().Set("Retry-After", ra)
 			}
 			cw.WriteHeader(ue.StatusCode)
-			cw.Write(ue.Body)
+			_, _ = cw.Write(ue.Body)
 			return
 		}
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))
