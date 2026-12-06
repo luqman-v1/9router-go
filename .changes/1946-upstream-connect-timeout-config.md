@@ -11,6 +11,9 @@ prefill before the provider writes its first byte, and the turn then died with
   so an operator setting it for the JS gateway gets the same behaviour here.
 - Keep the 2-minute default, ignore unset/invalid/non-positive values, and clamp
   the override at 30 minutes so a typo cannot disable the dead-connection guard.
+  The clamp is applied in milliseconds before the value is converted to a
+  `time.Duration`, so an overflowing input (e.g. `9223372036855`) cannot wrap
+  to a negative nanosecond count and slip past the ceiling.
 - Resolve the value at `NewTransport` time rather than in the package var: the
   `.env` file is synced into the process environment by `main()` after package
   init, so an init-time read would miss it. An explicit per-call

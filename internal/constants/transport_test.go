@@ -209,6 +209,10 @@ func TestResolveResponseHeaderTimeout(t *testing.T) {
 		{name: "non-numeric is ignored", raw: "ten", want: 0, ok: false},
 		{name: "milliseconds", raw: "600000", want: 10 * time.Minute, ok: true},
 		{name: "above the ceiling is clamped", raw: "999999999", want: maxResponseHeaderTimeout, ok: true},
+		// Just past int64-nanosecond range: ms*1e6 wraps negative. Clamping
+		// after the conversion would let that negative value slip past the
+		// ceiling check, so the clamp must happen in milliseconds first.
+		{name: "overflowing value is clamped", raw: "9223372036855", want: maxResponseHeaderTimeout, ok: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

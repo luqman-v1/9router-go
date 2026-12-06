@@ -103,11 +103,15 @@ func resolveResponseHeaderTimeout() (time.Duration, bool) {
 	if err != nil || ms <= 0 {
 		return 0, false
 	}
-	d := time.Duration(ms) * time.Millisecond
-	if d > maxResponseHeaderTimeout {
+	// Clamp in milliseconds, before converting to nanoseconds. Converting
+	// first lets a large value overflow time.Duration (int64 ns), and a
+	// negative duration from that wrap can slip past the ceiling check and
+	// reach the transport as a nonsensical timeout.
+	maxMS := int(maxResponseHeaderTimeout / time.Millisecond)
+	if ms > maxMS {
 		return maxResponseHeaderTimeout, true
 	}
-	return d, true
+	return time.Duration(ms) * time.Millisecond, true
 }
 
 // defaultHTTP2PingTimeout is how long a PING probe waits for an
