@@ -634,7 +634,7 @@
   onAddKey={openAddKeyModal}
   onFreePiConnect={() => (showFreePiConnect = true)}
   onAuthorizingChange={(value: boolean) => (isAuthorizingFreebuff = value)}
-  onFreebuffAuthorized={() => { onRefresh(); loadFreebuffSession() }}
+  onFreebuffAuthorized={loadFreebuffSession}
 />
 
 
