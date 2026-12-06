@@ -555,7 +555,7 @@ func sseHasTerminalValue(p []byte, key string) bool {
 		}
 		// A value split across a read boundary reads as not-a-terminal here;
 		// observe's joined tail window resolves it.
-		if len(rest) >= 2 && !(rest[0] == 'n' || rest[1] == '"') {
+		if len(rest) >= 2 && rest[0] != 'n' && rest[1] != '"' {
 			return true
 		}
 		p = rest
@@ -647,7 +647,6 @@ func NormalizeEmptyFinishReason(p []byte) []byte {
 				continue
 			}
 			val++
-			index = -1
 			val += skippedSpace(p[val:])
 			if val+1 < len(p) && p[val] == '"' && p[val+1] == '"' {
 				p = append(append(append([]byte{}, p[:val]...), "null"...), p[val+2:]...)
