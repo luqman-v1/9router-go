@@ -3353,6 +3353,7 @@
   const ModelsListURLs = new Set([
     'tokenharbor',
     'sumopod',
+    'helbi',
     'dahl',
     'atria',
     'agnes',
