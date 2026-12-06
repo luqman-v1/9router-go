@@ -6,7 +6,7 @@ the two disable confirmations and the key table trigger.
 
 | File | LOC | Domain |
 |---|---:|---|
-| `EndpointView.svelte` | 206 | local endpoint row, API access flags, key table trigger |
+| `EndpointView.svelte` | 195 | local endpoint row, API access flags, key table trigger |
 | `TunnelSection.svelte` | 1910 | tunnel/Tailscale state, status polling, start/stop, settings modal, disable dialogs, security warnings |
 | `EndpointUrlRow.svelte` | 56 | the shared label + URL row used by Local, Tunnel and Tailscale |
 
