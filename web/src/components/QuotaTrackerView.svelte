@@ -33,6 +33,7 @@
   import { getIconPath } from './connections/types'
   import EditConnectionModal, { type ConnectionUpdate } from './connections/EditConnectionModal.svelte'
   import QuotaTable from './quota/QuotaTable.svelte'
+  import AutoClawCreditsCard from './analytics/AutoClawCreditsCard.svelte'
   import AutoPingScheduleModal, {
     type AutoPingSaveResult,
     type AutoPingSchedule,
@@ -1820,6 +1821,10 @@
       </div>
     </div>
   {/if}
+  <!-- AutoClaw credits: the desktop agent's Zai account points, from the local
+       snapshot. Renders nothing when the snapshot is absent, so a host without
+       AutoClaw never sees a broken panel. -->
+  <AutoClawCreditsCard />
 </div>
 
 {#if editingConnection}
