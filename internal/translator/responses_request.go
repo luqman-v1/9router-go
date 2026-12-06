@@ -101,6 +101,12 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 	conv.flushToolResults()
 
 	conv.applyTools(envelope)
+	// Narrow the declared tools to the allowed_tools subset before the body is
+	// rewritten, so the choice and the tools list agree. Fails closed (4xx) when
+	// the filter admits nothing.
+	if err := applyAllowedToolsFilter(envelope); err != nil {
+		return nil, err
+	}
 	stripResponsesOnlyFields(envelope)
 
 	envelope["messages"] = conv.messages

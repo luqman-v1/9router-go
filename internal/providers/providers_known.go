@@ -102,6 +102,14 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Helbi — Indonesian OpenAI-compatible aggregator (api.helbi.id). One
+	// bearer key reaches every model; the catalogue at /v1/models requires the
+	// key, so it is wired as a live fetch rather than a static snapshot.
+	"helbi": {
+		BaseURL:    "https://api.helbi.id/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"groq": {
 		BaseURL:    "https://api.groq.com/openai/v1/chat/completions",
 		AuthHeader: "Authorization",
@@ -815,6 +823,13 @@ var KnownProviders = map[string]ProviderConfig{
 		BaseURL:    "https://api.jina.ai/v1/embeddings",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
+	},
+	"specstream": {
+		BaseURL:      "https://api.specstream.ai/v1/web-search",
+		AuthHeader:   "Authorization",
+		AuthScheme:   "bearer",
+		SearchURL:    "https://api.specstream.ai/v1/web-search",
+		SearchMethod: "GET",
 	},
 	"linkup": {
 		BaseURL:      "https://api.linkup.so/v1/search",

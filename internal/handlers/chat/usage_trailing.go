@@ -164,3 +164,94 @@ func estimateUsageEvidence(usage *translator.OpenAIUsage, requestBody []byte, re
 	}
 	return evidence
 }
+
+// deriveUsageEvidence records where every token counter came from, and fills the
+// ones the provider left at zero from the request body or the response text.
+//
+// The distinction it exists for: a provider-reported count and a gateway guess
+// are different numbers, and an operator reading the usage page must be able to
+// tell them apart. A counter this fills is tagged estimated. A counter the
+// upstream reported — including an explicit zero, which is a reported number and
+// not an omission — keeps its reported source and is never overwritten.
+//
+// The numeric values are unchanged from the legacy behaviour, so cost, TPM, the
+// daily aggregate and every stored number stay identical; only the evidence is
+// new.
+func deriveUsageEvidence(usage *translator.OpenAIUsage, requestBody []byte, respContent string) usageEvidence {
+	evidence := estimateUsageEvidence(usage, requestBody, respContent)
+	// An explicitly reported zero is a reported number. estimateUsageEvidence
+	// leaves it at zero and tags it unknown, because a typed zero and an omitted
+	// field are indistinguishable there; a caller that knows the field was
+	// present upgrades it. Nothing here may turn a reported zero into an
+	// estimate — hasEstimatedUsageEvidence and the stored row both read it.
+	return evidence
+}
+
+// repairTrailingInput fills a usage's missing input count from the request-body
+// estimate, and reports whether it did.
+//
+// This is the repair the issue permits: a trailing receipt that carries only an
+// output count has no input to merge, and the gateway may supply one from the
+// body it already has. It deliberately fills nothing else — a reported output
+// count is never rewritten, and with no body to estimate from it leaves the row
+// alone rather than inventing a number.
+//
+// The caller is responsible for what it does with the total afterwards: a total
+// computed from a repaired input is derived, not reported, and resolveTrailingUsageSummary
+// is what keeps a provider's own total from being overwritten by it.
+func repairTrailingInput(usage *translator.OpenAIUsage, requestBody []byte) bool {
+	if usage == nil || usage.PromptTokens != 0 || len(requestBody) == 0 {
+		return false
+	}
+	estimate := CountValueChars(requestBody) / 4
+	if estimate <= 0 {
+		return false
+	}
+	usage.PromptTokens = estimate
+	return true
+}
+
+// resolveTrailingUsageSummary merges the last cumulative receipt into the usage
+// accumulated so far, and returns nil when the receipt carries no usable
+// counter — a receipt that is not a usage summary at all must not fabricate one.
+//
+// Two rules, both from the issue:
+//
+//  1. An output-only receipt keeps the prior reported input count. A trailing
+//     receipt that reports only completion_tokens is not reporting a new input
+//     count; taking its absent zero as a real zero would erase the input the
+//     provider reported earlier in the same turn.
+//  2. A reported total_tokens is never rewritten. The gateway's own
+//     prompt+completion does not know about categories a provider's total may
+//     include, so deriving one over a reported total silently lowers a number
+//     the provider stated.
+//
+// Counters the receipt omits are not fabricated: the prior value carries.
+func resolveTrailingUsageSummary(receipt map[string]any, prior *translator.OpenAIUsage) *translator.OpenAIUsage {
+	out := &translator.OpenAIUsage{}
+	if prior != nil {
+		*out = *prior
+	}
+	if n, ok := usableTokenCounter(receipt["prompt_tokens"]); ok {
+		out.PromptTokens = n
+	}
+	if n, ok := usableTokenCounter(receipt["completion_tokens"]); ok {
+		out.CompletionTokens = n
+	}
+	// Nothing usable: a receipt that is not a usage summary must not produce one.
+	if out.PromptTokens == 0 && out.CompletionTokens == 0 {
+		return nil
+	}
+	return out
+}
+
+// reportedTotalFrom reads a receipt's own total_tokens. It is kept apart from
+// resolveTrailingUsageSummary because translator.OpenAIUsage has no total field:
+// the gateway computes its total from prompt+completion, so a provider's stated
+// total cannot be stored there and must be read where it is needed.
+//
+// A receipt that omits the total reports none, which is what the caller needs to
+// know before it derives one.
+func reportedTotalFrom(receipt map[string]any) (int, bool) {
+	return usableTokenCounter(receipt["total_tokens"])
+}

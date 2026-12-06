@@ -98,6 +98,9 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			if len(adapterModels) > 0 && len(comboModels) >= len(adapterModels) {
 				comboOwn = comboModels[len(adapterModels):]
 			}
+			if narrowed, _, _changed := h.applyIntentRouting(ctx, comboName, comboModels, body); _changed {
+				comboModels = narrowed
+			}
 			models = h.applyComboStrategyForConversation(strategy, comboModels, comboName, stickyLimit, detectNewTurn(body), conversationFingerprint(body), comboOwn)
 		}
 
@@ -482,11 +485,17 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 							break
 						}
 						if providers.RetryableStatusCodes[ue.StatusCode] {
-							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
-						}
-						if ue.StatusCode == http.StatusServiceUnavailable || ue.StatusCode == http.StatusBadGateway || ue.StatusCode == http.StatusGatewayTimeout {
-							// In combo loops, fail over immediately to the next connection/model without blocking the client turn
-							log.Info("combo", "transient failover skip", "status", ue.StatusCode, "provider", modelInfo.Provider, "conn", connID)
+							if isComboGatewayFault(ue) {
+								// recordModelCooldown above already parked this
+								// model on this connection. Keep the account in
+								// rotation so a sibling member on the same
+								// provider can serve the turn; `tried` still
+								// stops this entry from re-dialing it.
+								log.Info("combo", "gateway fault, next member keeps the account",
+									"status", ue.StatusCode, "provider", modelInfo.Provider, "conn", connID)
+							} else {
+								h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+							}
 						}
 						retry.note(ue)
 						lastErr = ue

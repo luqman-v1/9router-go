@@ -86,8 +86,19 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		metrics.OutputTokens = usage.CompletionTokens
 	}
 
-	evidence := estimateUsageEvidence(usage, requestBody, respContent)
+	// The repair runs before the evidence is derived, and the counter it fills
+	// is tagged by hand rather than left to the derivation: a filled input
+	// arrives as a positive count, which the derivation would otherwise read as
+	// reported (#1758).
+	repairedInput := repairTrailingInput(usage, requestBody)
+	evidence := deriveUsageEvidence(usage, requestBody, respContent)
+	if repairedInput {
+		evidence.Input = usageFieldEvidence{Source: usageEstimated, Method: "body_estimate"}
+	}
 
+	// A total computed from a repaired input is derived, not reported: the
+	// provider never stated it, and a caller reading the row must be able to
+	// tell. The evidence carries that beside the number.
 	totalTokens := usage.PromptTokens + usage.CompletionTokens
 	cachedTokens := usage.GetCachedTokens()
 	cacheCreationTokens := usage.CacheCreationInputTokens
