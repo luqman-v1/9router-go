@@ -109,6 +109,11 @@ func inbandPayload(line []byte) []byte {
 // inbandEnvelope reads only the field that decides failure.
 type inbandEnvelope struct {
 	Error jsontext.Value `json:"error"`
+	// Responses-API lanes (Codex) report a failed turn as `response.failed`
+	// with the reason nested under `response.error`, not at the top level.
+	// Without this the peek reads a failure envelope as "an answer" and
+	// commits the 200, so the combo can no longer rotate.
+	Response jsontext.Value `json:"response"`
 }
 
 // inbandErrorObject reads the failure detail out of an error object. Code
@@ -131,6 +136,10 @@ func parseInbandError(payload []byte) (int, string, bool) {
 	}
 	raw := bytes.TrimSpace(env.Error)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		// Codex/Responses shape: {"type":"response.failed","response":{"error":{...}}}
+		raw = responsesNestedError(env.Response)
+	}
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return 0, "", false
 	}
 	if raw[0] == '"' {
@@ -152,6 +161,22 @@ func parseInbandError(payload []byte) (int, string, bool) {
 		msg = obj.Type
 	}
 	return inbandStatusCode(obj.Code, obj.Status), inbandMessage(msg), true
+}
+
+// responsesNestedError returns the raw `error` member of a Responses-API
+// envelope's `response` object, or nil. `{"response":null}` and a response
+// without an error both read as "no failure".
+func responsesNestedError(raw jsontext.Value) jsontext.Value {
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil
+	}
+	var resp struct {
+		Error jsontext.Value `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &resp, handlerutil.UpstreamBody); err != nil {
+		return nil
+	}
+	return bytes.TrimSpace(resp.Error)
 }
 
 // inbandMessage words the gateway error, keeping the provider text for
