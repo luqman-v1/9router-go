@@ -1701,7 +1701,11 @@
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-medium truncate">{row.id}</p>
                 <div class="flex items-center gap-1 mt-1 flex-wrap">
-                  <code class="max-w-[72vw] truncate text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded sm:max-w-[360px]">{fullModelId}</code>
+                  <code
+                    class="min-w-0 max-w-full truncate text-xs text-text-muted font-mono bg-sidebar px-1 py-0.5 rounded sm:max-w-[360px] sm:px-1.5"
+                    title={fullModelId}
+                    aria-label={fullModelId}
+                  ><span class="hidden sm:inline">{displayAlias()}/</span>{row.id}{level ? `(${level})` : ''}</code>
                   <!-- Capability icons, mirroring the registered grid's row:
                        the same model id can be imported into a compatible
                        node, and a row that shows nothing there reads as a
@@ -1913,175 +1917,185 @@
         {@const isTestingThis = testStatus === 'testing'}
         {@const isSessionActive = checkIsActiveSession(model.id)}
         <div
-          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
+          class="group min-w-0 w-full max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors sm:w-auto"
         >
-          <div class="flex min-w-0 items-start gap-2 sm:items-center">
-            <input
-              type="checkbox"
-              checked={selectedModelIds.has(model.id)}
-              onchange={() => toggleModelSelected(model.id)}
-              class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
-              aria-label="Select {model.id}"
-            />
-            <span class="material-symbols-outlined shrink-0 text-base text-text-muted">smart_toy</span>
-            <div class="flex min-w-0 flex-1 flex-col gap-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <code class="max-w-[72vw] truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px]">
-                  {fullModelId}
-                </code>
-                {#if rowCaps?.free}
-                  <span class="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                    FREE
+          <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+            <div class="flex min-w-0 flex-1 items-start gap-2 sm:items-center">
+              <input
+                type="checkbox"
+                checked={selectedModelIds.has(model.id)}
+                onchange={() => toggleModelSelected(model.id)}
+                class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
+                aria-label="Select {model.id}"
+              />
+              <span class="material-symbols-outlined shrink-0 text-base text-text-muted">smart_toy</span>
+              <div class="flex min-w-0 flex-1 flex-col gap-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <code
+                    class="min-w-0 max-w-full truncate rounded bg-sidebar px-1 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px] sm:px-1.5"
+                    title={fullModelId}
+                    aria-label={fullModelId}
+                  >
+                    <span class="hidden sm:inline">{displayAlias()}/</span>{model.id}{level ? `(${level})` : ''}
+                  </code>
+                  {#if rowCaps?.free}
+                    <span class="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                      FREE
+                    </span>
+                  {/if}
+                  {#if isSessionActive}
+                    <span class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                      <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                      Active Session
+                    </span>
+                  {/if}
+                  <DeprecatedBadge provider={providerId} model={model.id} />
+                </div>
+                <span class="flex min-w-0 items-center text-[9px] gap-1 pl-1">
+                  <span class="truncate text-[9px] italic text-text-muted/70">{model.name}</span>
+                  <span class="inline-flex items-center gap-0.5">
+                    {#if rowCaps?.vision}
+                      <div class="relative inline-flex group/tt">
+                        <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">visibility</span>
+                        <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                          Vision — Supports image input
+                        </div>
+                      </div>
+                    {/if}
+                    {#if rowCaps?.reasoning}
+                      <div class="relative inline-flex group/tt">
+                        <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">neurology</span>
+                        <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                          Reasoning — Supports reasoning / thinking
+                        </div>
+                      </div>
+                    {/if}
+                    {#if rowCaps?.jailbreak}
+                      <div class="relative inline-flex group/tt">
+                        <span class="material-symbols-outlined leading-none cursor-help text-red-500/80" style="font-size: 12px;">local_fire_department</span>
+                        <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                          Jailbreak — Uncensored / unrestricted
+                        </div>
+                      </div>
+                    {/if}
+                  </span>
+                </span>
+                {#if modelTestErrors[model.id]}
+                  <span
+                    class="text-[9px] {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'} font-medium break-words pl-1"
+                    title={modelTestErrors[model.id]}
+                  >
+                    {modelTestErrors[model.id]}
                   </span>
                 {/if}
-                {#if isSessionActive}
-                  <span class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Active Session
-                  </span>
-                {/if}
-                <DeprecatedBadge provider={providerId} model={model.id} />
               </div>
-              <span class="flex min-w-0 items-center text-[9px] gap-1 pl-1">
-                <span class="truncate text-[9px] italic text-text-muted/70">{model.name}</span>
-                <span class="inline-flex items-center gap-0.5">
-                  {#if rowCaps?.vision}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">visibility</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Vision — Supports image input
-                      </div>
-                    </div>
-                  {/if}
-                  {#if rowCaps?.reasoning}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">neurology</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Reasoning — Supports reasoning / thinking
-                      </div>
-                    </div>
-                  {/if}
-                  {#if rowCaps?.jailbreak}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-red-500/80" style="font-size: 12px;">local_fire_department</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Jailbreak — Uncensored / unrestricted
-                      </div>
-                    </div>
-                  {/if}
-                </span>
-              </span>
             </div>
-              {#if modelTestErrors[model.id]}
-                <span class="text-[9px] {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
-                  {modelTestErrors[model.id]}
+            <div class="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1">
+              <!-- Test button -->
+              <div class="relative shrink-0 group/btn">
+                <button
+                  type="button"
+                  onclick={() => testModel(model.id)}
+                  disabled={isTestingThis}
+                  class="rounded p-0.5 text-text-muted transition-opacity hover:bg-sidebar hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                  title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : 'Test')}
+                >
+                  {#if isTestingThis}
+                    <span class="material-symbols-outlined text-sm animate-spin text-primary">progress_activity</span>
+                  {:else if testStatus === 'ok'}
+                    <span class="material-symbols-outlined text-sm text-green-500">check</span>
+                  {:else if testStatus === 'blocked'}
+                    <span class="material-symbols-outlined text-sm text-amber-500">schedule</span>
+                  {:else if testStatus === 'error'}
+                    <span class="material-symbols-outlined text-sm text-red-500">error</span>
+                  {:else}
+                    <span class="material-symbols-outlined text-sm">science</span>
+                  {/if}
+                </button>
+                <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity z-20 bg-surface-2 px-1 rounded shadow border border-border">
+                  {#if isTestingThis}
+                    Testing...
+                  {:else if testStatus === 'ok'}
+                    Passed
+                  {:else if testStatus === 'blocked'}
+                    {modelTestErrors[model.id] || 'Blocked — account in cooldown'}
+                  {:else if testStatus === 'error'}
+                    {modelTestErrors[model.id] || 'Failed'}
+                  {:else}
+                    Test
+                  {/if}
                 </span>
+              </div>
+              <!-- Copy button -->
+              <div class="relative shrink-0 group/btn">
+                <button
+                  type="button"
+                  onclick={() => copyModelId(model.id)}
+                  class="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
+                >
+                  {#if copiedModelId === model.id}
+                    <span class="material-symbols-outlined text-sm text-green-500">check</span>
+                  {:else}
+                    <span class="material-symbols-outlined text-sm">content_copy</span>
+                  {/if}
+                </button>
+                <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
+                  Copy
+                </span>
+              </div>
+
+              {#if model.isCustom}
+                <button
+                  type="button"
+                  onclick={() => {
+                    editingModel = providerCustomModels.find((c) => c.id === model.id) ?? null
+                    showAddCustomModelModal = !!editingModel
+                  }}
+                  class="shrink-0 rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
+                  title="Edit model"
+                >
+                  <span class="material-symbols-outlined text-sm">edit</span>
+                </button>
               {/if}
-
-            <!-- Test button -->
-            <div class="relative shrink-0 group/btn">
-              <button
-                type="button"
-                onclick={() => testModel(model.id)}
-                disabled={isTestingThis}
-                class="rounded p-0.5 text-text-muted transition-opacity hover:bg-sidebar hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : 'Test')}
-              >
-                {#if isTestingThis}
-                  <span class="material-symbols-outlined text-sm animate-spin text-primary">progress_activity</span>
-                {:else if testStatus === 'ok'}
-                  <span class="material-symbols-outlined text-sm text-green-500">check</span>
-                {:else if testStatus === 'blocked'}
-                  <span class="material-symbols-outlined text-sm text-amber-500">schedule</span>
-                {:else if testStatus === 'error'}
-                  <span class="material-symbols-outlined text-sm text-red-500">error</span>
-                {:else}
-                  <span class="material-symbols-outlined text-sm">science</span>
-                {/if}
-              </button>
-              <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity z-20 bg-surface-2 px-1 rounded shadow border border-border">
-                {#if isTestingThis}
-                  Testing...
-                {:else if testStatus === 'ok'}
-                  Passed
-                {:else if testStatus === 'blocked'}
-                  {modelTestErrors[model.id] || 'Blocked — account in cooldown'}
-                {:else if testStatus === 'error'}
-                  {modelTestErrors[model.id] || 'Failed'}
-                {:else}
-                  Test
-                {/if}
-              </span>
-            </div>
-            <!-- Copy button -->
-            <div class="relative shrink-0 group/btn">
-              <button
-                type="button"
-                onclick={() => copyModelId(model.id)}
-                class="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
-              >
-                {#if copiedModelId === model.id}
-                  <span class="material-symbols-outlined text-sm text-green-500">check</span>
-                {:else}
-                  <span class="material-symbols-outlined text-sm">content_copy</span>
-                {/if}
-              </button>
-              <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                Copy
-              </span>
-            </div>
-
-            {#if model.isCustom}
+              <!-- Capability editor: works on registry models too, which have no
+                   custom row. Pinning a field here outranks every detection
+                   level, so it is the way to correct a model the tables get
+                   wrong without editing the catalog. -->
               <button
                 type="button"
                 onclick={() => {
-                  editingModel = providerCustomModels.find((c) => c.id === model.id) ?? null
-                  showAddCustomModelModal = !!editingModel
+                  capsEditorProvider = providerId
+                  capsEditorModel = model.id
+                  showCapsEditor = true
                 }}
                 class="shrink-0 rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
-                title="Edit model"
+                title="Edit capabilities"
               >
-                <span class="material-symbols-outlined text-sm">edit</span>
+                <span class="material-symbols-outlined text-sm">tune</span>
               </button>
-            {/if}
-            <!-- Capability editor: works on registry models too, which have no
-                 custom row. Pinning a field here outranks every detection
-                 level, so it is the way to correct a model the tables get
-                 wrong without editing the catalog. -->
-            <button
-              type="button"
-              onclick={() => {
-                capsEditorProvider = providerId
-                capsEditorModel = model.id
-                showCapsEditor = true
-              }}
-              class="shrink-0 rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
-              title="Edit capabilities"
-            >
-              <span class="material-symbols-outlined text-sm">tune</span>
-            </button>
-            <!-- Disable button -->
-            <button
-              type="button"
-              onclick={() => (model.isCustom ? handleDeleteModel(model.id) : handleDisableModel(model.id))}
-              class="ml-auto rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-              title={model.isCustom ? 'Delete this custom model' : 'Disable this model'}
-            >
-              <span class="material-symbols-outlined text-sm">close</span>
-            </button>
-            {#if testStatus === 'error'}
-              <!-- Unusable model: delete it. Custom models are removed from the
-                   store; built-in registry models are static, so those are
-                   disabled instead (the closest equivalent). -->
+              <!-- Disable button -->
               <button
                 type="button"
-                onclick={() => handleDeleteModel(model.id)}
-                class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
+                onclick={() => (model.isCustom ? handleDeleteModel(model.id) : handleDisableModel(model.id))}
+                class="rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                title={model.isCustom ? 'Delete this custom model' : 'Disable this model'}
               >
-                <span class="material-symbols-outlined text-sm">delete</span>
+                <span class="material-symbols-outlined text-sm">close</span>
               </button>
-            {/if}
+              {#if testStatus === 'error'}
+                <!-- Unusable model: delete it. Custom models are removed from the
+                     store; built-in registry models are static, so those are
+                     disabled instead (the closest equivalent). -->
+                <button
+                  type="button"
+                  onclick={() => handleDeleteModel(model.id)}
+                  class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                  title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
+                >
+                  <span class="material-symbols-outlined text-sm">delete</span>
+                </button>
+              {/if}
+            </div>
           </div>
         </div>
       {/each}
