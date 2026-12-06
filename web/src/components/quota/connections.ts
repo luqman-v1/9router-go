@@ -43,6 +43,30 @@ export function groupConnectionsByProvider<T extends { provider: string }>(
   return Array.from(groups, ([provider, list]) => ({ provider, connections: list }))
 }
 
+/**
+ * Reorders provider groups to honour the operator's saved order.
+ *
+ * The stored list is a preference, not the source of truth for which providers
+ * exist: a provider the operator arranged but has since removed from the
+ * catalog is dropped, and a provider that appeared after they arranged the list
+ * lands after the ones they placed instead of vanishing or appearing on top.
+ * Without that repair a new provider would render below every arranged one —
+ * and a stale id would be a group that can never render.
+ */
+export function orderProviderGroups<T>(
+  groups: ProviderConnectionGroup<T>[],
+  order: readonly string[],
+): ProviderConnectionGroup<T>[] {
+  if (order.length === 0) return groups
+  const rank = new Map<string, number>()
+  order.forEach((provider, index) => rank.set(provider, index))
+  const arranged = groups
+    .filter((group) => rank.has(group.provider))
+    .sort((a, b) => rank.get(a.provider)! - rank.get(b.provider)!)
+  const rest = groups.filter((group) => !rank.has(group.provider))
+  return [...arranged, ...rest]
+}
+
 // Upstream emits Codex quota rows in this order. Unknown keys sort last but
 // keep a stable relative position, so a new window never displaces the known
 // ones.

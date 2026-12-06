@@ -8,6 +8,10 @@ export const REFRESH_INTERVAL_MS = 60000
 export const CLAUDE_REFRESH_INTERVAL_MS = 600000
 export const DEPLETED_QUOTA_THRESHOLD = 5
 export const AUTO_REFRESH_STORAGE_KEY = 'quotaAutoRefresh'
+// Which provider section the operator put first is a reading preference for
+// this screen, so it stays beside the other per-browser quota keys rather than
+// becoming a gateway setting every client shares.
+export const PROVIDER_ORDER_STORAGE_KEY = 'quotaProviderOrder'
 export const ACCOUNT_PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
 export const ACCOUNT_PAGE_SIZE_MAX = 500
 
