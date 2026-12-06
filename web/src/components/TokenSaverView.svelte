@@ -998,14 +998,18 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
   </div>
 
   <Card id="rtk">
-    <div class="flex items-center justify-between mb-2">
-      <h2 class="text-lg font-semibold flex items-center gap-2">
-        <span class="material-symbols-outlined text-primary">bolt</span>
-        Token Saver
-      </h2>
+    <!-- Three stages, each labelled: tool output is rewritten before it enters
+         the model's context; context & prompt savers shape the conversation
+         itself; caching answers without calling a provider at all. -->
+    <div class="flex items-center gap-2 pb-1">
+      <span class="material-symbols-outlined text-sm text-primary">terminal</span>
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+        >Tool output</span
+      >
+      <span class="h-px flex-1 bg-border"></span>
     </div>
 
-    <!-- 1. Compress tool output (RTK) -->
+    <!-- Compress tool output (RTK) -->
     <div class="pt-2 pb-4 border-b border-border">
       <div class="flex items-center justify-between gap-4">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -1401,7 +1405,17 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
     <div class="flex items-center justify-between py-4 border-t border-border gap-4 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
-          <p class="font-medium">Deduplicate repeated tool output</p>
+          <p class="font-medium">
+            Deduplicate repeated tool output{' '}
+            <a
+              href="https://github.com/lw-xiong"
+              target="_blank"
+              rel="noreferrer"
+              class="text-xs font-normal text-primary underline hover:opacity-80"
+            >
+              (lw-xiong)
+            </a>
+          </p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {toolDedupEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
             {toolDedupEnabled ? 'Active' : 'Disabled'}
           </span>
@@ -1421,7 +1435,17 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
     <div class="flex items-center justify-between py-4 border-t border-border gap-4 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
-          <p class="font-medium">Compact aged tool output</p>
+          <p class="font-medium">
+            Compact aged tool output{' '}
+            <a
+              href="https://github.com/lw-xiong"
+              target="_blank"
+              rel="noreferrer"
+              class="text-xs font-normal text-primary underline hover:opacity-80"
+            >
+              (lw-xiong)
+            </a>
+          </p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {compactEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
             {compactEnabled ? 'Active' : 'Disabled'}
           </span>
@@ -1441,7 +1465,17 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
     <div class="flex items-center justify-between py-4 border-t border-border gap-4 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
-          <p class="font-medium">Safe whitespace cleanup</p>
+          <p class="font-medium">
+            Safe whitespace cleanup{' '}
+            <a
+              href="https://github.com/lw-xiong"
+              target="_blank"
+              rel="noreferrer"
+              class="text-xs font-normal text-primary underline hover:opacity-80"
+            >
+              (lw-xiong)
+            </a>
+          </p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {safeCleanupEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
             {safeCleanupEnabled ? 'Active' : 'Disabled'}
           </span>
@@ -1457,7 +1491,16 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       />
     </div>
 
-    <!-- 2. Compress context (Headroom) -->
+    <!-- Context & prompt -->
+    <div class="flex items-center gap-2 pt-4 pb-1">
+      <span class="material-symbols-outlined text-sm text-primary">compress</span>
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+        >Context & prompt</span
+      >
+      <span class="h-px flex-1 bg-border"></span>
+    </div>
+
+    <!-- Compress context (Headroom) -->
     <div class="py-4 border-t border-border">
       <div class="flex items-center justify-between gap-4">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -2129,12 +2172,29 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       />
     </div>
 
-    <!-- 7. Prompt & Response Cache -->
+    <!-- Caching -->
+    <div class="flex items-center gap-2 pt-4 pb-1">
+      <span class="material-symbols-outlined text-sm text-primary">cached</span>
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+        >Caching</span
+      >
+      <span class="h-px flex-1 bg-border"></span>
+    </div>
+
+    <!-- Prompt & Response Cache -->
     <div class="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
-            Prompt / Response Cache
+            Prompt / Response Cache{' '}
+            <a
+              href="https://github.com/lw-xiong"
+              target="_blank"
+              rel="noreferrer"
+              class="text-xs font-normal text-primary underline hover:opacity-80"
+            >
+              (lw-xiong)
+            </a>
           </p>
           <span class="text-xs px-2 py-0.5 rounded bg-primary/10 text-primary font-medium">
             100% token savings
