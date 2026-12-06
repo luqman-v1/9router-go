@@ -59,12 +59,12 @@ func logProxyOnce(poolID, proxyURLStr, proxyType string) {
 // client: silently dropping the pool would send the request out from the real IP,
 // which is the one thing the assignment exists to prevent.
 func (h *ChatHandler) GetClientForConnection(connData *ConnectionData) (*http.Client, error) {
-	return h.getClientForConnection(connData)
+	return h.getClientForConnection(connData, "")
 }
 
-func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Client, error) {
+func (h *ChatHandler) getClientForConnection(connData *ConnectionData, provider string) (*http.Client, error) {
 	if connData == nil {
-		return h.Client, nil
+		return h.clientForProvider(h.Client, provider), nil
 	}
 
 	var proxyURLStr string
@@ -130,7 +130,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 			// itself — leaves through the relay without provider-specific code.
 			// The dial moves; the request keeps the URL it was built for.
 			logProxyOnce(connData.ProxyPoolID, proxyURLStr, proxyType)
-			return h.relayClient(proxyURLStr), nil
+			return h.relayClient(proxyURLStr, provider), nil
 		}
 	}
 
@@ -140,7 +140,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 		proxyURL := connData.ConnectionProxyURL
 		if connData.ProviderSpecificData != nil {
 			if u, ok := connData.ProviderSpecificData["vercelRelayUrl"].(string); ok && strings.TrimSpace(u) != "" {
-				return h.relayClient(strings.TrimSpace(u)), nil
+				return h.relayClient(strings.TrimSpace(u), provider), nil
 			}
 			if en, ok := connData.ProviderSpecificData["connectionProxyEnabled"].(bool); ok {
 				proxyEnabled = en
@@ -176,7 +176,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 			log.Error("proxy", "strict proxy enabled but none resolved", "pool", connData.ProxyPoolID, "proxyUrl", connData.ConnectionProxyURL)
 			return nil, fmt.Errorf("%w: the connection enables a proxy but resolves none", internalproxy.ErrStrictProxyRequired)
 		}
-		return h.Client, nil
+		return h.clientForProvider(h.Client, provider), nil
 	}
 	logProxyOnce(connData.ProxyPoolID, proxyURLStr, proxyType)
 
@@ -197,7 +197,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 			log.Error("proxy", "strict proxy enabled but proxy url invalid", "url", proxyURLStr)
 			return nil, fmt.Errorf("%w: unparseable proxy url %q", internalproxy.ErrStrictProxyRequired, proxyURLStr)
 		}
-		return h.Client, nil
+		return h.clientForProvider(h.Client, provider), nil
 	}
 
 	// noProxy names targets that must not travel through the proxy. It was read
@@ -206,7 +206,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 	// went out through the proxy.
 	if target := connData.BaseURL; target != "" && internalproxy.ShouldBypassNoProxy(target, noProxy) {
 		log.Debug("proxy", "target matches noProxy, routing direct", "pool", connData.ProxyPoolID, "target", target)
-		return h.Client, nil
+		return h.clientForProvider(h.Client, provider), nil
 	}
 
 	if proxyType == "http" || proxyType == "socks5" || proxyType == "socks" || proxyType == "" ||
@@ -215,6 +215,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 		if strictProxy {
 			cacheKey = strictCachePrefix + proxyURLStr
 		}
+		cacheKey = providerCachePrefix(provider) + cacheKey
 		proxyClientsMu.RLock()
 		client, ok := proxyClients[cacheKey]
 		proxyClientsMu.RUnlock()
@@ -239,7 +240,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 
 		baseTransport := internalproxy.NewSafeTransportForProxy(parsedURL.String())
 		client = &http.Client{
-			Transport: baseTransport,
+			Transport: internalproxy.WithResponseHeaderTimeout(baseTransport, provider),
 			Timeout:   h.Client.Timeout,
 		}
 		if strictProxy {
@@ -255,7 +256,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 
 	// A pool type the transport cannot dial falls back to the connection's
 	// plain client. Relay pools never reach here: they are answered above.
-	return h.Client, nil
+	return h.clientForProvider(h.Client, provider), nil
 }
 
 // relayClient is the client a relay pool hands out: the connection's own client
@@ -264,8 +265,8 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 // Clients are cached per relay URL for the same reason the CONNECT ones are —
 // each pins a transport and its idle sockets — and the cache is the same map,
 // namespaced so a relay and an HTTP proxy on one URL cannot share an entry.
-func (h *ChatHandler) relayClient(relayURL string) *http.Client {
-	cacheKey := relayCachePrefix + relayURL
+func (h *ChatHandler) relayClient(relayURL string, provider string) *http.Client {
+	cacheKey := providerCachePrefix(provider) + relayCachePrefix + relayURL
 	proxyClientsMu.RLock()
 	client, ok := proxyClients[cacheKey]
 	proxyClientsMu.RUnlock()
@@ -290,9 +291,68 @@ func (h *ChatHandler) relayClient(relayURL string) *http.Client {
 		}
 	}
 	clone := *base
-	clone.Transport = internalproxy.RelayTransport(relayURL, base.Transport)
+	// The relay wrapper carries the override to its inner transport, so a MiniMax
+	// Code region on a relay pool gets the bounded wait without losing the
+	// relay's target stamping.
+	clone.Transport = internalproxy.WithResponseHeaderTimeout(
+		internalproxy.RelayTransport(relayURL, base.Transport), provider)
 	proxyClients[cacheKey] = &clone
 	return &clone
+}
+
+// providerCachePrefix namespaces the bounded proxyClients cache per provider
+// ONLY when that provider has an active header-timeout override. Without an
+// override every provider shares the historical cache entry (same proxy URL +
+// strict flag = same client), so unrelated providers are not fragmented. With an
+// override the provider is part of the key so two MiniMax Code regions never
+// share a retimed client.
+func providerCachePrefix(provider string) string {
+	if _, ok := internalproxy.MiniMaxCodeHeaderTimeout(provider); !ok {
+		return ""
+	}
+	return "prov\x00" + provider + "\x00"
+}
+
+// directClientCache memoizes the per-provider direct (no-proxy) client clone so
+// the bounded lifecycle covers it too: without this the direct path cloned per
+// request and lost connection reuse. Keyed by provider + base client pointer;
+// bounded by maxProxyClients with the same random-victim eviction as the proxy
+// pool. The base client is never mutated.
+var directClientCache = struct {
+	sync.Mutex
+	m map[string]*http.Client
+}{m: make(map[string]*http.Client)}
+
+// clientForProvider returns base unchanged when the provider has no active
+// header-timeout override (the common case: media, dashboard, unrelated
+// providers). With an override it returns a memoized clone whose transport tree
+// has only ResponseHeaderTimeout bumped, preserving the SSRF dialer, proxy
+// resolver, keep-alive pool and any strict/relay marker.
+func (h *ChatHandler) clientForProvider(base *http.Client, provider string) *http.Client {
+	if base == nil {
+		base = http.DefaultClient
+	}
+	if _, ok := internalproxy.MiniMaxCodeHeaderTimeout(provider); !ok {
+		return base
+	}
+	key := fmt.Sprintf("%p|%s", base, provider)
+	directClientCache.Lock()
+	if c, ok := directClientCache.m[key]; ok {
+		directClientCache.Unlock()
+		return c
+	}
+	if len(directClientCache.m) >= maxProxyClients {
+		for victim := range directClientCache.m {
+			delete(directClientCache.m, victim)
+			break
+		}
+	}
+	replaced := internalproxy.WithResponseHeaderTimeout(base.Transport, provider)
+	c := *base
+	c.Transport = replaced
+	directClientCache.m[key] = &c
+	directClientCache.Unlock()
+	return &c
 }
 
 // nextProxyURL picks the pool URL this request should dial, skipping proxies it

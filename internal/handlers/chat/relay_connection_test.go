@@ -132,7 +132,7 @@ func TestRelayClient_MovesTheDialAndNamesTheRealURL(t *testing.T) {
 	defer relay.Close()
 
 	h := &ChatHandler{Client: &http.Client{}}
-	client := h.relayClient(relay.URL)
+	client := h.relayClient(relay.URL, "")
 
 	// A URL an executor built itself: a provider lane path plus a query the
 	// signature depends on.
@@ -171,7 +171,7 @@ func TestRelayTransport_KeepsAnExecutorChosenTarget(t *testing.T) {
 	defer relay.Close()
 
 	h := &ChatHandler{Client: &http.Client{}}
-	client := h.relayClient(relay.URL)
+	client := h.relayClient(relay.URL, "")
 
 	req, err := http.NewRequest(http.MethodPost, "https://opencode.ai/zen/v1/chat/completions", nil)
 	if err != nil {

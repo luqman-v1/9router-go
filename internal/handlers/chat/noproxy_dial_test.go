@@ -97,7 +97,7 @@ func TestDialablePoolNoProxyIsHonoured(t *testing.T) {
 			client, err := h.getClientForConnection(&ConnectionData{
 				ProxyPoolID: "pool-noproxy",
 				BaseURL:     tt.baseURL,
-			})
+			}, "")
 			if err != nil {
 				t.Fatalf("resolve client: %v", err)
 			}
@@ -119,7 +119,7 @@ func TestEmptyNoProxyStillProxies(t *testing.T) {
 	client, err := h.getClientForConnection(&ConnectionData{
 		ProxyPoolID: "pool-plain",
 		BaseURL:     "https://api.example.com/v1",
-	})
+	}, "")
 	if err != nil {
 		t.Fatalf("resolve client: %v", err)
 	}

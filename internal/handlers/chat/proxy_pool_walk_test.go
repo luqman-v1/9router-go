@@ -64,7 +64,7 @@ func TestResolveWalksPastARefusedProxy(t *testing.T) {
 	defer cleanup()
 
 	connData := &ConnectionData{ProxyPoolID: "walk-pool-1"}
-	first, err := h.getClientForConnection(connData)
+	first, err := h.getClientForConnection(connData, "")
 	if err != nil {
 		t.Fatalf("first resolve: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestResolveWalksPastARefusedProxy(t *testing.T) {
 
 	refuseProxy(connData)
 
-	second, err := h.getClientForConnection(connData)
+	second, err := h.getClientForConnection(connData, "")
 	if err != nil {
 		t.Fatalf("second resolve: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestResolveReportsExhaustionWhenEveryProxyIsRefused(t *testing.T) {
 
 	connData := &ConnectionData{ProxyPoolID: "walk-pool-2"}
 	for range urls {
-		if _, err := h.getClientForConnection(connData); err != nil {
+		if _, err := h.getClientForConnection(connData, ""); err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
 		refuseProxy(connData)
@@ -163,7 +163,7 @@ func TestRefusalsAreScopedPerPool(t *testing.T) {
 	defer cleanup()
 
 	connData := &ConnectionData{ProxyPoolID: "walk-pool-4"}
-	if _, err := h.getClientForConnection(connData); err != nil {
+	if _, err := h.getClientForConnection(connData, ""); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	refuseProxy(connData)

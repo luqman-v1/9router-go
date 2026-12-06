@@ -73,6 +73,14 @@ const DefaultResponseHeaderTimeout = 2 * time.Minute
 // the same variable for its fetch connect timeout.
 const ResponseHeaderTimeoutEnv = "FETCH_CONNECT_TIMEOUT_MS"
 
+// MiniMaxCodeResponseHeaderTimeoutEnv names the operator override for the
+// MiniMax Code response-header wait, in milliseconds. Both MiniMax Code regions
+// (minimax-code, minimax-code-global) can hold headers until generation has
+// finished, so this bound is looser than the global default. Unset falls back to
+// the global header timeout. Upstream decolua/9router@3ae3a417d6 reads the same
+// variable.
+const MiniMaxCodeResponseHeaderTimeoutEnv = "MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS"
+
 // maxResponseHeaderTimeout keeps a typo from turning the dead-connection guard
 // into an effectively unbounded wait.
 const maxResponseHeaderTimeout = 30 * time.Minute
@@ -107,6 +115,28 @@ func resolveResponseHeaderTimeout() (time.Duration, bool) {
 	// first lets a large value overflow time.Duration (int64 ns), and a
 	// negative duration from that wrap can slip past the ceiling check and
 	// reach the transport as a nonsensical timeout.
+	maxMS := int(maxResponseHeaderTimeout / time.Millisecond)
+	if ms > maxMS {
+		return maxResponseHeaderTimeout, true
+	}
+	return time.Duration(ms) * time.Millisecond, true
+}
+
+// MiniMaxCodeResponseHeaderTimeout reads MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS
+// and returns (value, true) when it holds a positive whole number. An unset,
+// empty, non-numeric or non-positive value means "use the global header timeout",
+// and a value above the ceiling is clamped rather than honoured.
+func MiniMaxCodeResponseHeaderTimeout() (time.Duration, bool) {
+	raw := os.Getenv(MiniMaxCodeResponseHeaderTimeoutEnv)
+	if raw == "" {
+		return 0, false
+	}
+	ms, err := strconv.Atoi(raw)
+	if err != nil || ms <= 0 {
+		return 0, false
+	}
+	// Clamp in milliseconds, before converting to nanoseconds, so a large value
+	// cannot overflow time.Duration (int64 ns) into a negative timeout.
 	maxMS := int(maxResponseHeaderTimeout / time.Millisecond)
 	if ms > maxMS {
 		return maxResponseHeaderTimeout, true

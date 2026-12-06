@@ -328,7 +328,7 @@ func newCooldownRepo(t *testing.T, poolID, poolType string, urls []string) (*Cha
 func resolvedProxyURL(t *testing.T, h *ChatHandler, provider string) string {
 	t.Helper()
 	connData := &ConnectionData{Provider: provider, ProxyPoolID: "cool"}
-	if _, err := h.getClientForConnection(connData); err != nil {
+	if _, err := h.getClientForConnection(connData, ""); err != nil {
 		t.Fatalf("resolve client: %v", err)
 	}
 	return connData.ResolvedProxyURL
@@ -402,7 +402,7 @@ func TestResolverFallsBackWhenEveryProxyIsCooling(t *testing.T) {
 	}
 
 	connData := &ConnectionData{Provider: "opencode", ProxyPoolID: "cool"}
-	client, err := h.getClientForConnection(connData)
+	client, err := h.getClientForConnection(connData, "")
 	if err != nil {
 		t.Fatalf("an all-cooling pool must still resolve, got error: %v", err)
 	}
