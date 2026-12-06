@@ -78,14 +78,6 @@ var freebuffRootOpenings = []string{
 	"You are Buffy, a strategic assistant that orchestrates complex coding tasks through specialized sub-agents.",
 }
 
-// generateFreebuffCliFingerprint mints the device identity the CLI registers
-// at login. It is the fallback form of the CLI's fingerprint: the shipped
-// binary prefers an "enhanced" fingerprint hashed from the machine's
-// characteristics, but a proxy has no business probing the host for those.
-func generateFreebuffCliFingerprint() string {
-	return freebuffDeviceFingerprint()
-}
-
 func rootAgentIdForModel(model string) string {
 	if root, ok := freebuffRootAgentByModel[model]; ok {
 		return root

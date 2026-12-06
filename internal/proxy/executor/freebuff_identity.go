@@ -2,7 +2,6 @@ package executor
 
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -196,19 +195,6 @@ func freebuffClientID() string {
 		return "codebuff-sdk-fallback"
 	}
 	return hex.EncodeToString(b[:])
-}
-
-// freebuffDeviceFingerprint mints the device identity the CLI registers at
-// login. The CLI prefers an "enhanced" fingerprint hashed from the machine's
-// characteristics and falls back to a short random id; the fallback form is
-// reproduced here because the enhanced form requires platform probes that a
-// proxy has no business performing.
-func freebuffDeviceFingerprint() string {
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "codebuff-cli-fallback"
-	}
-	return "codebuff-cli-" + base64.RawURLEncoding.EncodeToString(b[:])[:8]
 }
 
 // applyFreebuffIdentityHeaders stamps the headers every Freebuff request

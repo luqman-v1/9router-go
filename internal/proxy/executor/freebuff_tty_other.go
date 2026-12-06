@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package executor
 
@@ -8,15 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// terminalSize returns the terminal dimensions of the handle behind f.
-func terminalSize(f *os.File) (width, height int, err error) {
-	ws, err := unix.IoctlGetWinsize(int(f.Fd()), unix.TIOCGWINSZ)
-	if err != nil {
-		return 0, 0, err
-	}
-	return int(ws.Col), int(ws.Row), nil
-}
-
 // isTerminal reports whether the file handle is a terminal.
 func isTerminal(f *os.File) bool {
 	if f == nil {
@@ -24,4 +15,13 @@ func isTerminal(f *os.File) bool {
 	}
 	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
 	return err == nil
+}
+
+// terminalSize returns the terminal dimensions of the handle behind f.
+func terminalSize(f *os.File) (width, height int, err error) {
+	ws, err := unix.IoctlGetWinsize(int(f.Fd()), unix.TIOCGWINSZ)
+	if err != nil {
+		return 0, 0, err
+	}
+	return int(ws.Col), int(ws.Row), nil
 }

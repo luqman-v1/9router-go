@@ -131,7 +131,7 @@ func (c *freebuffCatalogCache) fetch(ctx context.Context, client *http.Client, b
 	if err != nil {
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
