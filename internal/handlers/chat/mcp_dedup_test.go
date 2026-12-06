@@ -251,6 +251,12 @@ func toolNames(t *testing.T, raw any) []string {
 		m, _ := item.(map[string]any)
 		if n, _ := m["name"].(string); n != "" {
 			out = append(out, n)
+			continue
+		}
+		if fn, ok := m["function"].(map[string]any); ok {
+			if n, _ := fn["name"].(string); n != "" {
+				out = append(out, n)
+			}
 		}
 	}
 	return out
