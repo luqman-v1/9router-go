@@ -61,3 +61,43 @@ func defaultWindowsRunDelete(name string) (bool, error) {
 	}
 	return true, nil
 }
+
+func defaultWindowsRunApproved(name string) (bool, error) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, windowsStartupApprovedRunKeyPath, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer k.Close()
+
+	val, _, err := k.GetBinaryValue(name)
+	if errors.Is(err, registry.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(val) > 0 && val[0]&1 != 0 {
+		return false, nil
+	}
+	return true, nil
+}
+
+func defaultWindowsRunClearApproved(name string) error {
+	k, err := registry.OpenKey(registry.CURRENT_USER, windowsStartupApprovedRunKeyPath, registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+
+	err = k.DeleteValue(name)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	return err
+}
