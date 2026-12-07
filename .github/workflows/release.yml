@@ -372,52 +372,44 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_TOPIC_ID: ${{ secrets.TELEGRAM_TOPIC_ID }}
 
-      # Ask the companion repositories to act on this release.
+      # Ask the Android companion (9router-go/android) to build for this tag.
       #
       # It lives here rather than in its own job because it must run *after*
-      # the release exists: every receiver reads this repository's release for
-      # the tag, and a dispatch fired in parallel with the build would ask for
-      # binaries that have not been uploaded yet - which is exactly the
-      # ordering the Telegram notification above explains.
-      #
-      # Three receivers, one event name (`gateway-release`) and one payload:
-      #
-      #   9router-go/android  builds the APK for the tag (stable or experimental
-      #                       from the `-exp` in it) and publishes its release.
-      #   9router-go/openwrt  bumps its VERSION to the tag, cuts and pushes the
-      #                       tag through scripts/release.sh, then publishes the
-      #                       .ipk set for it.
-      #   9router-go/wiki     syncs the mirrored wiki/docs paths and opens the
-      #                       sync pull request, so the published docs catch up.
+      # the release exists: the companion's pipeline reads this repository's
+      # release for the tag, and a dispatch fired in parallel with the build
+      # would ask it for binaries that have not been uploaded yet - which is
+      # exactly the ordering the Telegram notification above explains.
       #
       # continue-on-error is already set on this job, and that is deliberate
-      # here too: the release is published, so a companion that cannot be asked
-      # is a follow-up, not a failed release.
+      # here too: the release is published, so a companion build that cannot be
+      # asked is a follow-up, not a failed release.
       #
       # The token is a secret a maintainer adds to *this* repository, scoped to
-      # the companion repositories alone. It is never the default GITHUB_TOKEN:
+      # the companion repository alone. It is never the default GITHUB_TOKEN:
       # that one is scoped to this repository and cannot create a workflow run
       # in another one. When the secret is absent the step skips rather than
       # failing, so this workflow stays correct for everyone who forks without
       # one.
       #
-      # A dispatch needs a receiver. GitHub answers 204 No Content (not 404)
-      # for a repository that has no matching `repository_dispatch` subscriber,
-      # and starts nothing. Each dispatch in the loop below therefore prints its
-      # outcome, so a receiver that never subscribed reads as "accepted, started
-      # nothing" and not as "the build happened".
-      - name: Dispatch the companion builds
+      # A dispatch needs a receiver. The companion declares
+      # `repository_dispatch: types: [gateway-release]` on its release workflow
+      # in 9router-go/android#9; without that trigger the POST is accepted
+      # (GitHub answers 204 No Content, not 404) and starts nothing, which is
+      # why this step says so out loud rather than reporting a success it did
+      # not achieve. Until that PR lands this step is a no-op and the companion
+      # keeps building on its own daily schedule.
+      - name: Dispatch the Android companion build
         run: |
           set -euo pipefail
           TOKEN="${{ secrets.APP_DISPATCH_TOKEN }}"
           if [ -z "$TOKEN" ]; then
-            echo "APP_DISPATCH_TOKEN is not set; the companions build on their own schedules instead."
+            echo "APP_DISPATCH_TOKEN is not set; the companion builds on its own schedule instead."
             exit 0
           fi
 
           # Only a tag push is a release. A workflow_dispatch runs on a branch,
           # where GITHUB_REF_NAME is the branch name, so dispatching it would
-          # send tag=main and ask the companions to build a tag that does not
+          # send tag=main and ask the companion to build a tag that does not
           # exist. GITHUB_REF_TYPE is the one field that names the difference.
           if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
             echo "not a tag push (GITHUB_REF_TYPE=${GITHUB_REF_TYPE:-unset}); a release dispatch needs a tag, skipping"
@@ -427,34 +419,18 @@ jobs:
           # The channel comes from the tag, with the same rule the channel job
           # uses (`*-*`, not `*-exp*`): a future `-rc` tag is experimental in
           # that job, and this step classifying it as stable would ask the
-          # companions to publish the opposite channel under the same tag.
+          # companion to publish the opposite channel under the same tag.
           TAG="${GITHUB_REF_NAME}"
           case "$TAG" in
             *-*) CHANNEL=experimental ;;
             *) CHANNEL=stable ;;
           esac
 
-          # Each repository is dispatched on its own and a failure does not stop
-          # the rest: the three companions are independent, and one missing
-          # secret scope on the token must not also silence the other two. The
-          # failures are collected and the step still exits non-zero at the end,
-          # so a genuinely broken dispatch stays visible in the run.
-          FAILED=""
-          for repo in 9router-go/android 9router-go/openwrt 9router-go/wiki; do
-            echo "dispatching $repo for $TAG ($CHANNEL)"
-            if curl -fsSL -X POST \
-                 -H "Accept: application/vnd.github+json" \
-                 -H "Authorization: Bearer $TOKEN" \
-                 -H "X-GitHub-Api-Version: 2022-11-28" \
-                 "https://api.github.com/repos/$repo/dispatches" \
-                 -d "{\"event_type\":\"gateway-release\",\"client_payload\":{\"tag\":\"$TAG\",\"channel\":\"$CHANNEL\"}}"; then
-              echo "  accepted (204 means the repository has no matching subscriber)"
-            else
-              echo "  dispatch failed for $repo"
-              FAILED="$FAILED $repo"
-            fi
-          done
-          if [ -n "$FAILED" ]; then
-            echo "::error::the gateway-release dispatch failed for:$FAILED"
-            exit 1
-          fi
+          echo "dispatching 9router-go/android for $TAG ($CHANNEL)"
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/9router-go/android/dispatches" \
+            -d "{\"event_type\":\"gateway-release\",\"client_payload\":{\"tag\":\"$TAG\",\"channel\":\"$CHANNEL\"}}"
+          echo "dispatch accepted by 9router-go/android (204 means the repository has no matching subscriber)"
