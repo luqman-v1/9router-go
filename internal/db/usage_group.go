@@ -263,8 +263,17 @@ func (r *Repo) GetUsageTopModelSince(since string) (provider, model string, toke
 //   - the denominator is max(input, cached + writes), so a cache-exclusive
 //     row counts its cached part.
 func (r *Repo) GetUsageCacheHitTotalsSince(since string) (hit, total int64, err error) {
+	// SQLite's MAX(a, b) is a scalar function; PostgreSQL only has the
+	// aggregate, with GREATEST as its two-argument counterpart — the shared
+	// SQL raised SQLSTATE 42883 (function max(integer, integer) does not
+	// exist) there and the cache-hit KPI read as a dash. The expression holds
+	// no placeholders, so the engine picks one of two literals.
+	scalarMax := "MAX(prompt, cached + creation)"
+	if engineOf(r.db) == EnginePostgres {
+		scalarMax = "GREATEST(prompt, cached + creation)"
+	}
 	err = r.db.QueryRow( //nolint:noctx
-		`WITH raw AS (
+		fmt.Sprintf(`WITH raw AS (
 		   SELECT COALESCE(promptTokens, 0) AS prompt_column,
 		          CASE WHEN json_valid(tokens) THEN COALESCE(CAST(json_extract(tokens, '$.cached_tokens') AS INTEGER), 0) ELSE 0 END AS cached_primary,
 		          CASE WHEN json_valid(tokens) THEN COALESCE(CAST(json_extract(tokens, '$.cache_read_input_tokens') AS INTEGER), 0) ELSE 0 END AS cached_read,
@@ -282,8 +291,8 @@ func (r *Repo) GetUsageCacheHitTotalsSince(since string) (hit, total int64, err 
 		    WHERE cached > 0 AND prompt > 0 AND NOT (cached = prompt AND creation <= 0)
 		 )
 		 SELECT COALESCE(SUM(cached), 0),
-		        COALESCE(SUM(MAX(prompt, cached + creation)), 0)
-		   FROM counted`, since).
+		        COALESCE(SUM(%s), 0)
+		   FROM counted`, scalarMax), since).
 		Scan(&hit, &total)
 	if err != nil {
 		return 0, 0, fmt.Errorf("query usage cache hit totals since %s: %w", since, err)

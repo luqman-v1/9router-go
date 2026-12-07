@@ -205,10 +205,14 @@ func (r *Repo) ResolveConnectionRoutingByPrefix(prefix string) (provider string,
 		return p, id, true
 	}
 	// 2. Name lookup (case-insensitive, exact or space-to-dash normalized)
+	// lower() on both sides rather than SQLite's `COLLATE NOCASE`: PostgreSQL
+	// has no nocase collation (SQLSTATE 42704), so name routing silently
+	// returned ok=false there. lower() exists on both engines and compares
+	// case-insensitively on each.
 	err = r.db.QueryRowContext(
 		context.Background(),
 		`SELECT provider, id FROM providerConnections
-		 WHERE isActive = TRUE AND (name = ? COLLATE NOCASE OR replace(name, ' ', '-') = ? COLLATE NOCASE)
+		 WHERE isActive = TRUE AND (lower(name) = lower(?) OR lower(replace(name, ' ', '-')) = lower(?))
 		 LIMIT 1`,
 		prefix, normPrefix,
 	).Scan(&p, &id)
