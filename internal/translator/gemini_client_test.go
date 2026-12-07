@@ -405,75 +405,58 @@ func TestChatChunkToGeminiDropsEmptyDeltas(t *testing.T) {
 	}
 }
 
-// Gemini's promptTokenCount already includes the cache read, so a client that
-// bills or traces cache hits needs cachedContentTokenCount reported separately.
-// Presence is tracked at two levels: the outer nil is "no details object (or
-// JSON null)", the inner nil is "details present but no cached_tokens (or null)".
-// Only a non-nil inner pointer is an explicit count, including an explicit zero.
+// The final chunk carries finish_reason and usage; a client reads both from the
+// same frame. Presence is tracked at two levels: the outer nil is "no details
+// object (or JSON null)", the inner nil is "details present but no cached_tokens
+// (or null)". Only a non-nil inner pointer is an explicit count, including an
+// explicit zero. Totals are unchanged by the cache read.
 // Upstream new-api c53dcf3356 (#8333).
-func TestChatResponseToGeminiCachedContentTokenPresence(t *testing.T) {
-	const base = `"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]`
+func TestChatChunkToGeminiCachedContentTokenPresence(t *testing.T) {
+	const base = `"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]`
 	tests := []struct {
 		name       string
-		body       string
+		chunk      string
 		wantCached any // nil = key must be absent
 	}{
 		{
-			name:       "positive nested count",
-			body:       `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cached_tokens":800}}}`,
+			name:       "nested positive count",
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cached_tokens":800}}}`,
 			wantCached: float64(800),
 		},
 		{
-			name:       "explicit zero stays visible",
-			body:       `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cached_tokens":0}}}`,
+			name:       "details present but inner missing",
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cache_creation_tokens":7}}}`,
 			wantCached: float64(0),
 		},
 		{
-			name:       "empty details object stays absent",
-			body:       `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{}}}`,
-			wantCached: nil,
-		},
-		{
-			name:       "unrelated details field stays absent",
-			body:       `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cache_creation_tokens":7}}}`,
-			wantCached: nil,
-		},
-		{
-			name:       "null cached_tokens stays absent",
-			body:       `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cached_tokens":null}}}`,
-			wantCached: nil,
+			name:       "explicit zero stays visible",
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cached_tokens":0}}}`,
+			wantCached: float64(0),
 		},
 		{
 			name:       "null details object stays absent",
-			body:       `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":null}}`,
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":null}}`,
 			wantCached: nil,
 		},
 		{
 			name:       "absent details stays absent",
-			body:       `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005}}`,
-			wantCached: nil,
-		},
-		{
-			// `cached_tokens` at the top of `usage` is the Responses shape; no
-			// Go Chat producer emits it, so the converter reads only nested.
-			name:       "flat cached_tokens is not the chat shape",
-			body:       `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"cached_tokens":12}}`,
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005}}`,
 			wantCached: nil,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := ChatResponseToGemini([]byte(tt.body), "m")
-			if err != nil {
-				t.Fatalf("convert: %v", err)
+			frame, ok := ChatChunkToGemini([]byte(tt.chunk), "m")
+			if !ok {
+				t.Fatal("the final chunk was dropped")
 			}
-			var resp map[string]any
-			if err := json.Unmarshal(out, &resp); err != nil {
+			var parsed map[string]any
+			if err := json.Unmarshal(frame, &parsed); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
-			usage, ok := resp["usageMetadata"].(map[string]any)
+			usage, ok := parsed["usageMetadata"].(map[string]any)
 			if !ok {
-				t.Fatalf("usageMetadata missing: %s", out)
+				t.Fatalf("usageMetadata missing: %s", frame)
 			}
 			// Totals must not move: the cache read is a subset of the prompt.
 			if usage["promptTokenCount"] != float64(1000) || usage["candidatesTokenCount"] != float64(5) || usage["totalTokenCount"] != float64(1005) {

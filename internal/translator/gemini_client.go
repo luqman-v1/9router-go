@@ -412,7 +412,7 @@ func ChatResponseToGemini(body []byte, model string) ([]byte, error) {
 		out["modelVersion"] = model
 	}
 	if in.Usage.TotalTokens > 0 {
-		usage := map[string]any{
+		out["usageMetadata"] = map[string]any{
 			"promptTokenCount":     in.Usage.PromptTokens,
 			"candidatesTokenCount": in.Usage.CompletionTokens,
 			"totalTokenCount":      in.Usage.TotalTokens,
@@ -423,7 +423,6 @@ func ChatResponseToGemini(body []byte, model string) ([]byte, error) {
 		// there would claim a stat the upstream never made.
 		if d := in.Usage.PromptTokensDetails; d != nil {
 			usage["cachedContentTokenCount"] = d.CachedTokens
-		}
 		}
 		out["usageMetadata"] = usage
 	}
