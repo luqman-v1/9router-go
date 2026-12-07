@@ -88,6 +88,12 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 		return &ResponsesRequestResult{Body: body}, nil
 	}
 
+	// An input item with no role is malformed for every upstream, so it is
+	// refused here rather than bridged as an empty role the provider rejects.
+	if err := rejectResponsesMissingRole(rawInput); err != nil {
+		return nil, err
+	}
+
 	conv := newResponsesRequestConv()
 	if instructions, ok := envelope[responsesEnvelopeKeyInstructions]; ok && instructions != "" {
 		conv.messages = append(conv.messages, map[string]any{

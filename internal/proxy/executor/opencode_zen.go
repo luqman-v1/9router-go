@@ -149,7 +149,7 @@ func ForwardOpencodeZen(w http.ResponseWriter, req *Request) error {
 func zenChatLaneBody(body []byte) ([]byte, error) {
 	converted, err := translator.ResponsesToChatRequest(body)
 	if err != nil {
-		if errors.Is(err, translator.ErrInvalidToolChoice) {
+		if errors.Is(err, translator.ErrInvalidToolChoice) || errors.Is(err, translator.ErrMissingMessageRole) {
 			return nil, &proxy.UpstreamError{StatusCode: http.StatusBadRequest, Body: []byte(err.Error()), Local: true}
 		}
 		return nil, err
