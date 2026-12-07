@@ -2,6 +2,7 @@ package translator
 
 import (
 	json "encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -257,6 +258,97 @@ func TestChatResponseToGemini(t *testing.T) {
 	usage, _ := resp["usageMetadata"].(map[string]any)
 	if usage["totalTokenCount"] != float64(8) {
 		t.Errorf("totalTokenCount = %v", usage["totalTokenCount"])
+	}
+}
+
+// A Gemini SDK reads the cache-read count off usageMetadata, and a Chat
+// upstream only states it nested in prompt_tokens_details. A details object
+// that arrived reports its count even when that count is zero (an explicit
+// cache miss); an absent or null one reports nothing, so a zero must not be
+// invented, and the flat cached_tokens spelling is not a source at all.
+func TestChatResponseToGeminiReportsCachedTokens(t *testing.T) {
+	base := `{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005%s}}`
+	cases := []struct {
+		name string
+		args string
+		want any
+	}{
+		{
+			name: "nested cached_tokens reported",
+			args: `,"prompt_tokens_details":{"cached_tokens":800}`,
+			want: float64(800),
+		},
+		{
+			name: "nested zero is an explicit cache miss",
+			args: `,"prompt_tokens_details":{"cached_tokens":0}`,
+			want: float64(0),
+		},
+		{
+			name: "unrelated nested detail does not leak",
+			args: `,"prompt_tokens_details":{"cached_tokens":800,"cache_creation_tokens":4800}`,
+			want: float64(800),
+		},
+		{
+			name: "absent details object reports nothing",
+			args: ``,
+			want: nil,
+		},
+		{
+			name: "null details object reports nothing",
+			args: `,"prompt_tokens_details":null`,
+			want: nil,
+		},
+		{
+			name: "flat cached_tokens is not a source",
+			args: `,"cached_tokens":800`,
+			want: nil,
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(base, tt.args))
+			out, err := ChatResponseToGemini(body, "deepseek/deepseek-chat")
+			if err != nil {
+				t.Fatalf("convert: %v", err)
+			}
+			var resp map[string]any
+			if err := json.Unmarshal(out, &resp); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			usage, ok := resp["usageMetadata"].(map[string]any)
+			if !ok {
+				t.Fatalf("usageMetadata missing: %s", out)
+			}
+			if usage["promptTokenCount"] != float64(1000) {
+				t.Errorf("promptTokenCount = %v, want 1000", usage["promptTokenCount"])
+			}
+			if usage["candidatesTokenCount"] != float64(5) {
+				t.Errorf("candidatesTokenCount = %v, want 5", usage["candidatesTokenCount"])
+			}
+			if usage["totalTokenCount"] != float64(1005) {
+				t.Errorf("totalTokenCount = %v, want 1005", usage["totalTokenCount"])
+			}
+			got, present := usage["cachedContentTokenCount"]
+			if tt.want == nil {
+				if present {
+					t.Errorf("cachedContentTokenCount = %v, want the field absent", got)
+				}
+				return
+			}
+			if !present {
+				t.Fatalf("cachedContentTokenCount absent, want %v", tt.want)
+			}
+			if got != tt.want {
+				t.Errorf("cachedContentTokenCount = %v, want %v", got, tt.want)
+			}
+			// Only the nested field maps; a sibling count must not surface
+			// under any other usageMetadata key.
+			for _, leak := range []string{"cacheCreationTokens", "cacheCreationInputTokens", "cacheWriteTokens", "cachedTokens"} {
+				if _, extra := usage[leak]; extra {
+					t.Errorf("unrelated nested field %s leaked into usageMetadata: %v", leak, usage)
+				}
+			}
+		})
 	}
 }
 
