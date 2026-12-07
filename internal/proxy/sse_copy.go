@@ -134,6 +134,19 @@ type sseCopier struct {
 	seenInbandError bool
 	inbandCode      int
 	inbandMsg       string
+	// relayedOutput marks that client-visible content was already relayed,
+	// which makes a later billing-quota frame post-output: the turn is
+	// committed and final (issue #1774).
+	relayedOutput bool
+	// preOutputQuota records a first-frame structured billing-quota error:
+	// the frame is swallowed with no gateway error frame standing in for it,
+	// and the reported failure is the reversible one the combo rotates on.
+	preOutputQuota     bool
+	preOutputQuotaCode string
+	// committedQuota records a billing-quota frame that arrived after output
+	// was relayed: the committed stream keeps the error frame and the chain
+	// stops, because a committed turn is never retried on another account.
+	committedQuota bool
 	// format is the client wire format for a terminal frame this copier
 	// synthesizes; the Gemini lane needs the bare Google RPC envelope.
 	format SSEClientFormat
@@ -208,6 +221,11 @@ func (c *sseCopier) writeEvents(complete []byte) error {
 			start = eol + 1
 			continue
 		}
+		// The same predicate the peeker commits on: a line carrying
+		// client-visible content means the turn is no longer reversible.
+		if HasSSEContent(line) {
+			c.relayedOutput = true
+		}
 		if patched, ok := c.patchLine(line); ok {
 			if err := c.writeRaw(complete[segStart:start]); err != nil {
 				return err
@@ -271,6 +289,13 @@ func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 // 9ae6e147, #5592).
 func (c *sseCopier) writeDoneLine() error {
 	if c.seenInbandError && !c.hasTerminal {
+		if c.preOutputQuota {
+			// The swallowed billing-quota frame closes the stream with
+			// nothing: no gateway error frame may stand in for it, or the
+			// client would see the very frame that must never arrive.
+			c.hasDone = true
+			return &PreOutputQuotaError{Code: c.preOutputQuotaCode, Msg: c.inbandMsg}
+		}
 		return c.writeErrorClose()
 	}
 	// The sentinel must be its own SSE event. Some providers emit the terminal
@@ -315,6 +340,18 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 	if !ok {
 		return false
 	}
+	// A structured billing-quota frame splits on reversibility: before any
+	// output it is credential-scoped and the stream was never committed, so
+	// the account can be swapped; after output the turn is final and the
+	// chain must stop instead of retrying a committed stream (issue #1774).
+	if quota := InbandBillingQuotaCode(line); quota != "" {
+		if c.relayedOutput {
+			c.committedQuota = true
+		} else {
+			c.preOutputQuota = true
+			c.preOutputQuotaCode = quota
+		}
+	}
 	if !c.seenInbandError {
 		c.seenInbandError = true
 		c.inbandCode, c.inbandMsg = code, msg
@@ -348,6 +385,12 @@ func (c *sseCopier) writeErrorClose() error {
 	// fires while no completion was recorded, and the flags below would
 	// disarm it.
 	failure := UpstreamFailure(c.inbandCode, c.inbandMsg)
+	if c.committedQuota {
+		// Committed output plus a billing-quota frame is a final turn:
+		// the frame above was relayed, so report the in-band stop and the
+		// chain does not retry the committed stream on the next account.
+		failure = &inbandFinishError{msg: c.inbandMsg}
+	}
 	c.hasTerminal = true
 	c.hasDone = true
 	return failure
@@ -380,6 +423,13 @@ func (c *sseCopier) finish() error {
 	}
 	if c.seenSSE {
 		if c.seenInbandError && !c.hasTerminal {
+			if c.preOutputQuota {
+				// Nothing was relayed and the swallowed frame must not be
+				// replaced by the gateway's own: close empty and report the
+				// reversible failure the combo rotates on (issue #1774).
+				c.hasDone = true
+				return &PreOutputQuotaError{Code: c.preOutputQuotaCode, Msg: c.inbandMsg}
+			}
 			return c.writeErrorClose()
 		}
 		_ = c.ensureBlank()

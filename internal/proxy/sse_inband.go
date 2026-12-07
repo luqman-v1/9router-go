@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -64,6 +65,80 @@ func InbandErrorFailure(line []byte) error {
 		return nil
 	}
 	return UpstreamFailure(errorEnvelopeStatus(bytes.TrimSpace(env.Error)), msg)
+}
+
+// preOutputQuotaCodes are the structured billing codes that make a 200
+// stream's first frame credential-scoped: the account's budget is spent,
+// which is no verdict on the model or the request, so the combo can
+// rotate to the next account (issue #1774).
+var preOutputQuotaCodes = []string{"insufficient_quota", "credit_balance_exhausted"}
+
+// ErrStreamingPreOutputQuota reports a 200 stream whose first frame was a
+// structured billing-quota error before any output was committed. The frame
+// is swallowed rather than relayed: a spent budget is credential-scoped and
+// the stream was never committed, so the failure is reversible and the
+// caller rotates to the next combo account.
+var ErrStreamingPreOutputQuota = errors.New("streaming upstream carried a pre-output billing-quota error")
+
+// PreOutputQuotaError wraps ErrStreamingPreOutputQuota while keeping the
+// upstream's structured code and message. errors.Is against
+// ErrStreamingPreOutputQuota reports true.
+type PreOutputQuotaError struct {
+	Code string
+	Msg  string
+}
+
+func (e *PreOutputQuotaError) Error() string {
+	if e.Msg != "" {
+		return ErrStreamingPreOutputQuota.Error() + ": " + e.Msg
+	}
+	return ErrStreamingPreOutputQuota.Error()
+}
+
+func (e *PreOutputQuotaError) Unwrap() error { return ErrStreamingPreOutputQuota }
+
+// InbandBillingQuotaCode reports the structured billing-quota code carried
+// by a provider-injected error frame — read from `error.code` then
+// `error.type` — or "" when the frame carries none. A numeric code is an
+// application status, not a budget verdict, so it never matches.
+func InbandBillingQuotaCode(line []byte) string {
+	payload := inbandPayload(line)
+	if payload == nil {
+		return ""
+	}
+	var env inbandEnvelope
+	if err := json.Unmarshal(payload, &env, handlerutil.UpstreamBody); err != nil {
+		return ""
+	}
+	raw := bytes.TrimSpace(env.Error)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		raw = responsesNestedError(env.Response)
+	}
+	if len(raw) == 0 || raw[0] != '{' {
+		return ""
+	}
+	var obj inbandErrorObject
+	if err := json.Unmarshal(raw, &obj, handlerutil.UpstreamBody); err != nil {
+		return ""
+	}
+	for _, candidate := range []string{jsonStringValue(obj.Code), obj.Type} {
+		for _, code := range preOutputQuotaCodes {
+			if strings.EqualFold(candidate, code) {
+				return code
+			}
+		}
+	}
+	return ""
+}
+
+// jsonStringValue reads a JSON string member; any other shape (a number,
+// an object) reads as "".
+func jsonStringValue(raw jsontext.Value) string {
+	var s string
+	if err := json.Unmarshal(raw, &s, handlerutil.UpstreamBody); err != nil {
+		return ""
+	}
+	return s
 }
 
 // isEventErrorLine reports a standalone `event: error` label line. The label
