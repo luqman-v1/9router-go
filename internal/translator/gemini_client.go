@@ -331,9 +331,10 @@ func ChatResponseToGemini(body []byte, model string) ([]byte, error) {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-			TotalTokens      int `json:"total_tokens"`
+			PromptTokens        int                  `json:"prompt_tokens"`
+			CompletionTokens    int                  `json:"completion_tokens"`
+			TotalTokens         int                  `json:"total_tokens"`
+			PromptTokensDetails *PromptTokensDetails `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &in); err != nil {
@@ -386,11 +387,19 @@ func ChatResponseToGemini(body []byte, model string) ([]byte, error) {
 		out["modelVersion"] = model
 	}
 	if in.Usage.TotalTokens > 0 {
-		out["usageMetadata"] = map[string]any{
+		usage := map[string]any{
 			"promptTokenCount":     in.Usage.PromptTokens,
 			"candidatesTokenCount": in.Usage.CompletionTokens,
 			"totalTokenCount":      in.Usage.TotalTokens,
 		}
+		// A details object that arrived — even with cached_tokens: 0 — is the
+		// upstream stating a cache-read count, so the SDK must see the zero. An
+		// absent or null details object reports nothing, and inventing a zero
+		// there would claim a stat the upstream never made.
+		if d := in.Usage.PromptTokensDetails; d != nil {
+			usage["cachedContentTokenCount"] = d.CachedTokens
+		}
+		out["usageMetadata"] = usage
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
