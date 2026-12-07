@@ -335,6 +335,14 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Delete("/api/cache/entries", dashH.HandleDeleteCacheEntry)
 	r.Post("/api/cache/semantic/invalidate", dashH.HandleInvalidateSemanticCache)
 
+	// Blocked IPs blacklist management. Registered here (the real server's
+	// dashboard group, under RequireDashboardAuth + always-protected gate) as
+	// well as in dashboard.RegisterRoutes (tests-only): a route added to that
+	// table alone 404s on a production boot.
+	r.Get("/api/blocked-ips", dashH.HandleListBlockedIPs)
+	r.Post("/api/blocked-ips", dashH.HandleBlockIP)
+	r.Delete("/api/blocked-ips", dashH.HandleUnblockIP)
+
 	// Compression Analytics
 	r.Get("/api/analytics/compression", dashH.HandleGetCompressionAnalytics)
 
