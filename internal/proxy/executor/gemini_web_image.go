@@ -14,6 +14,7 @@ import (
 
 	json "encoding/json/v2"
 
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/proxy"
 )
 
@@ -101,11 +102,11 @@ type geminiWebImageSource struct {
 //
 // A data URL is decoded locally; a remote URL is fetched, because a client
 // that sends a link expects the image, not the link.
-func geminiWebCollectImages(ctx context.Context, messages []deepSeekMessage) ([]geminiWebImage, error) {
+func geminiWebCollectImages(ctx context.Context, messages []deepSeekMessage, configuredOrigin string) ([]geminiWebImage, error) {
 	var images []geminiWebImage
 	for _, message := range messages {
 		for _, source := range geminiWebImageSources(message.Content) {
-			image, err := geminiWebResolveImage(ctx, source)
+			image, err := geminiWebResolveImage(ctx, source, configuredOrigin)
 			if err != nil {
 				return nil, err
 			}
@@ -197,15 +198,17 @@ func geminiWebStringOf(value any) string {
 
 // geminiWebResolveImage turns one reference into bytes.
 //
-// A remote fetch is bounded in size and restricted to http(s), so a client
-// cannot make the router read a file:// path or an unbounded body.
-// geminiWebResolveImage turns one reference into bytes.
-//
-// A remote fetch is bounded in size, restricted to http(s), and dialled
-// through the repository's SSRF-guarded transport, so a client cannot make
-// the router read a file:// path, reach a private address, or pull an
-// unbounded body.
-func geminiWebResolveImage(ctx context.Context, source geminiWebImageSource) (*geminiWebImage, error) {
+// A remote fetch is bounded in size, restricted to http(s), and refused when
+// the URL names an address the gateway must not dial on a client's behalf.
+// configuredOrigin is the origin this connection was configured with (a
+// provider node's base URL): the operator named that host, so an image served
+// by it is fetched exactly as before. Every other host is caller-controlled,
+// so it goes through the same public-address pre-flight the media lanes use
+// (handlerutil.AssertPublicURL) and is dialled through the strict transport,
+// which refuses private/reserved addresses at connect time no matter how
+// ALLOW_PRIVATE_NETWORKING is set. A redirect hop is judged the same way, so a
+// public entry point cannot walk the gateway into an internal address.
+func geminiWebResolveImage(ctx context.Context, source geminiWebImageSource, configuredOrigin string) (*geminiWebImage, error) {
 	raw := strings.TrimSpace(source.URL)
 	if raw == "" {
 		return nil, nil
@@ -222,6 +225,15 @@ func geminiWebResolveImage(ctx context.Context, source geminiWebImageSource) (*g
 		return nil, geminiWebFailure(http.StatusBadRequest,
 			"gemini-web: only http and https image URLs are supported")
 	}
+	// The pre-flight answers before the dial, so a refused target costs no
+	// connection at all; the strict transport's connect-time guard is the
+	// boundary itself, covering the rebind between this lookup and the dial.
+	if !geminiWebConfiguredImageOrigin(parsed, configuredOrigin) {
+		if err := handlerutil.AssertPublicURL(raw); err != nil {
+			return nil, geminiWebFailure(http.StatusForbidden,
+				"gemini-web: the image could not be fetched: "+geminiWebSSRFRefusal)
+		}
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return nil, geminiWebFailure(http.StatusBadRequest,
@@ -229,7 +241,7 @@ func geminiWebResolveImage(ctx context.Context, source geminiWebImageSource) (*g
 	}
 	request.Header.Set("User-Agent", geminiWebRemoteImageUserAgent)
 	request.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-	response, err := geminiWebImageClient().Do(request)
+	response, err := geminiWebImageClientFor(configuredOrigin).Do(request)
 	if err != nil {
 		return nil, geminiWebFailure(http.StatusBadGateway,
 			"gemini-web: the image could not be fetched: "+err.Error())
@@ -262,17 +274,91 @@ func geminiWebResolveImage(ctx context.Context, source geminiWebImageSource) (*g
 // geminiWebRemoteImageUserAgent is the browser identity the fetch presents.
 const geminiWebRemoteImageUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 
-// geminiWebImageClient is the client a remote image is fetched with.
+// geminiWebSSRFRefusal is the reason a caller-supplied image URL is refused
+// without a dial. It names the control so a client can tell a refused internal
+// address from an unreachable public one.
+const geminiWebSSRFRefusal = "private address blocked by SSRF protection"
+
+// geminiWebImageRedirectLimit restates net/http's default ceiling:
+// CheckRedirect replaces the stdlib policy, so a chain that would have been
+// cut at ten hops would otherwise loop until the request context died.
+const geminiWebImageRedirectLimit = 10
+
+// geminiWebImageRedirectGuard judges every redirect hop a remote image fetch
+// follows. A host the client named publicly can answer 302 to loopback, an
+// RFC1918 address or the cloud metadata endpoint, and with the default
+// ALLOW_PRIVATE_NETWORKING (on) the dialer's socket-level guard is skipped —
+// for the configured-origin client that is the only refusal. Same policy and
+// same reason as checkRedirectPublic in the media lanes.
+func geminiWebImageRedirectGuard(req *http.Request, via []*http.Request) error {
+	if len(via) >= geminiWebImageRedirectLimit {
+		return fmt.Errorf("stopped after %d redirects", geminiWebImageRedirectLimit)
+	}
+	if err := handlerutil.AssertPublicURL(req.URL.String()); err != nil {
+		return fmt.Errorf("redirect refused: %s: %w", req.URL.Redacted(), err)
+	}
+	return nil
+}
+
+// geminiWebConfiguredImageOrigin reports whether the image is served by the
+// origin this connection was configured with.
+//
+// That host is not the SSRF surface: the operator named it in the provider
+// node's base URL, the turn itself is dialled against it, and an image on it
+// is fetched with the transport the node has always used. Anything else is
+// caller-controlled and goes through the guarded client.
+func geminiWebConfiguredImageOrigin(parsed *url.URL, configuredOrigin string) bool {
+	if parsed == nil || configuredOrigin == "" {
+		return false
+	}
+	return parsed.Scheme+"://"+parsed.Host == strings.TrimRight(configuredOrigin, "/")
+}
+
+// geminiWebImageClientFor picks the client a remote image is fetched with.
+func geminiWebImageClientFor(configuredOrigin string) *http.Client {
+	if configuredOrigin == "" {
+		return geminiWebImageClient()
+	}
+	return geminiWebConfiguredImageClient()
+}
+
+// geminiWebImageClient is the client a caller-supplied image is fetched with.
 //
 // It is a package-level singleton on purpose: the transport pools its
-// connections, and one image per turn would otherwise open a connection
-// pool per turn.
+// connections, and one image per turn would otherwise open a connection pool
+// per turn.
+//
+// The transport is proxy.NewStrictSafeTransport — the same control the vision
+// bridge's caller-supplied image fetch uses — because a client key holder can
+// otherwise make the router dial loopback, an RFC1918 peer, link-local or
+// 169.254.169.254 and read the answer: the plain safe transport's dial guard
+// consults ALLOW_PRIVATE_NETWORKING, which defaults to allowed. The strict
+// transport keeps the operator's egress proxy and refuses the private target
+// instead. Redirects are re-judged per hop by geminiWebImageRedirectGuard.
 var geminiWebImageClient = sync.OnceValue(func() *http.Client {
-	return &http.Client{
-		Timeout:   20 * time.Second,
-		Transport: proxy.NewSafeTransport(),
-	}
+	return newGeminiWebImageClient(proxy.NewStrictSafeTransport())
 })
+
+// geminiWebConfiguredImageClient is the client an image hosted on the
+// connection's own configured origin is fetched with.
+//
+// It keeps the transport that node has always used (proxy.NewSafeTransport),
+// so an operator pointing gemini-web at a mirror — or a test at a local
+// server — is not refused by a guard aimed at client input. Redirects off
+// that origin are still judged by geminiWebImageRedirectGuard: a hop's target
+// is never a host the gateway configured.
+var geminiWebConfiguredImageClient = sync.OnceValue(func() *http.Client {
+	return newGeminiWebImageClient(proxy.NewSafeTransport())
+})
+
+func newGeminiWebImageClient(transport *http.Transport) *http.Client {
+	transport.ResponseHeaderTimeout = 15 * time.Second
+	return &http.Client{
+		Timeout:       20 * time.Second,
+		Transport:     transport,
+		CheckRedirect: geminiWebImageRedirectGuard,
+	}
+}
 
 // geminiWebDecodeDataURL decodes a base64 data URL.
 func geminiWebDecodeDataURL(raw, name string) (*geminiWebImage, error) {
@@ -391,7 +477,10 @@ func (s *geminiWebSession) uploadMultipart(ctx context.Context, image geminiWebI
 // The upload is per image and per session: each one is a separate request to
 // content-push, and each one produces the path the turn's slot 0 carries.
 func geminiWebUploadAttachments(ctx context.Context, session *geminiWebSession, messages []deepSeekMessage) ([]geminiWebAttachment, error) {
-	images, err := geminiWebCollectImages(ctx, messages)
+	// The session's origin travels with the images: an image served by the
+	// configured node is the operator's own host, not a caller-supplied
+	// target, and keeps the transport that node has always been dialled with.
+	images, err := geminiWebCollectImages(ctx, messages, session.endpoints.origin)
 	if err != nil {
 		return nil, err
 	}
