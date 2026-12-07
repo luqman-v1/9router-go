@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"9router/proxy/internal/translator"
 )
 
 // WriteSSEHeaders sets standard SSE headers on the response and writes HTTP 200.
@@ -37,6 +39,7 @@ type HeartbeatWriter struct {
 	flusher   http.Flusher
 	interval  time.Duration
 	frame     []byte
+	keepalive *responsesKeepAlive
 	lastWrite time.Time
 	mu        sync.Mutex
 	stopCh    chan struct{}
@@ -46,11 +49,20 @@ type HeartbeatWriter struct {
 // DefaultHeartbeatFrame is the SSE comment heartbeat every OpenAI/Claude lane sends.
 var DefaultHeartbeatFrame = []byte(": keep-alive\n\n")
 
-// NewHeartbeatWriter starts a background ticker that emits ": keep-alive\n\n"
-// every interval if no writes occurred since the last interval.
+// NewHeartbeatWriter starts a background ticker that emits the lane's
+// keep-alive every interval if no writes occurred since the last interval.
+//
+// The frame follows the client wire format carried on ctx: the
+// ": keep-alive" comment every Chat Completions and Claude Messages lane
+// sends, or a response.in_progress event for a /v1/responses client, which
+// parses SSE events and has no reader for a comment line. An explicit
+// per-lane frame stays the job of NewHeartbeatWriterWithFrame.
 // Call Close() when the stream completes to terminate the ticker.
 func NewHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval time.Duration) *HeartbeatWriter {
-	return NewHeartbeatWriterWithFrame(ctx, w, interval, nil)
+	if translator.IsResponsesClient(ctx) {
+		return newHeartbeatWriter(ctx, w, interval, nil, newResponsesKeepAlive(translator.RequestedModelFromContext(ctx)))
+	}
+	return newHeartbeatWriter(ctx, w, interval, nil, nil)
 }
 
 // NewHeartbeatWriterWithFrame is NewHeartbeatWriter with a caller-chosen keep-alive
@@ -62,6 +74,13 @@ func NewHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval tim
 // parity). The frame is fixed per writer and never changes mid-stream, so one
 // writer serves one lane.
 func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, interval time.Duration, frame []byte) *HeartbeatWriter {
+	return newHeartbeatWriter(ctx, w, interval, frame, nil)
+}
+
+// newHeartbeatWriter is the shared constructor. keepalive is non-nil on the
+// Responses lane only: it rebuilds the frame from the stream's own identity
+// on every tick instead of holding a fixed one.
+func newHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval time.Duration, frame []byte, keepalive *responsesKeepAlive) *HeartbeatWriter {
 	if interval <= 0 {
 		interval = DefaultHeartbeatInterval
 	}
@@ -74,34 +93,37 @@ func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, int
 		flusher:   flusher,
 		interval:  interval,
 		frame:     frame,
+		keepalive: keepalive,
 		lastWrite: time.Now(),
 		stopCh:    make(chan struct{}),
 	}
-	go func() {
-		ticker := time.NewTicker(hw.interval)
-		defer ticker.Stop()
-		for {
-			if ctx != nil && ctx.Done() != nil {
-				select {
-				case <-hw.stopCh:
-					return
-				case <-ctx.Done():
-					_ = hw.Close()
-					return
-				case <-ticker.C:
-					hw.heartbeat()
-				}
-			} else {
-				select {
-				case <-hw.stopCh:
-					return
-				case <-ticker.C:
-					hw.heartbeat()
-				}
+	go hw.run(ctx)
+	return hw
+}
+
+func (hw *HeartbeatWriter) run(ctx context.Context) {
+	ticker := time.NewTicker(hw.interval)
+	defer ticker.Stop()
+	for {
+		if ctx != nil && ctx.Done() != nil {
+			select {
+			case <-hw.stopCh:
+				return
+			case <-ctx.Done():
+				_ = hw.Close()
+				return
+			case <-ticker.C:
+				hw.heartbeat()
+			}
+		} else {
+			select {
+			case <-hw.stopCh:
+				return
+			case <-ticker.C:
+				hw.heartbeat()
 			}
 		}
-	}()
-	return hw
+	}
 }
 
 // heartbeat emits the frame when the stream has been idle for the interval.
@@ -119,7 +141,11 @@ func (hw *HeartbeatWriter) heartbeat() {
 	if hw.done || time.Since(hw.lastWrite) < hw.interval {
 		return
 	}
-	if _, err := hw.w.Write(hw.frame); err == nil && hw.flusher != nil {
+	frame := hw.frame
+	if hw.keepalive != nil {
+		frame = hw.keepalive.frame()
+	}
+	if _, err := hw.w.Write(frame); err == nil && hw.flusher != nil {
 		hw.flusher.Flush()
 	}
 }
@@ -141,6 +167,9 @@ func (hw *HeartbeatWriter) Write(b []byte) (int, error) {
 		return 0, io.ErrClosedPipe
 	}
 	hw.lastWrite = time.Now()
+	if hw.keepalive != nil {
+		hw.keepalive.observe(b)
+	}
 	n, err := hw.w.Write(b)
 	return n, err
 }
