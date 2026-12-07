@@ -179,3 +179,104 @@ func TestDecloakClaudeResponseBody_ConvertsDecoysAndFixesStopReason(t *testing.T
 		t.Fatalf("expected stop_reason end_turn: %s", out)
 	}
 }
+
+// A decoy content_block_start whose "index" the upstream sent as anything
+// but a plain number (absent, null, string) must not panic: the synthetic
+// text_delta carries the same index the comma-ok read produced, and a
+// malformed index reads as 0. One row per bad shape plus a control row with
+// a valid index. Reverting the comma-ok fix panics the missing/null/string
+// rows with an interface-conversion panic.
+func TestClaudeStreamDecloaker_DecoyStartBadIndexShapesNoPanic(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+		wantIdx string // exact `"index":N` on the synthetic delta; "" skips the index check
+	}{
+		{
+			name:    "control_valid_index",
+			payload: `{"type":"content_block_start","index":7,"content_block":{"type":"tool_use","id":"t1","name":"Task"}}`,
+			wantIdx: `"index":7`,
+		},
+		{
+			name:    "missing_index",
+			payload: `{"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"Task"}}`,
+			wantIdx: `"index":0`,
+		},
+		{
+			name:    "null_index",
+			payload: `{"type":"content_block_start","index":null,"content_block":{"type":"tool_use","id":"t1","name":"Task"}}`,
+			wantIdx: `"index":0`,
+		},
+		{
+			name:    "string_index",
+			payload: `{"type":"content_block_start","index":"1","content_block":{"type":"tool_use","id":"t1","name":"Task"}}`,
+			wantIdx: `"index":0`,
+		},
+		{
+			name:    "float_index",
+			payload: `{"type":"content_block_start","index":1.5,"content_block":{"type":"tool_use","id":"t1","name":"Task"}}`,
+			wantIdx: `"index":1`,
+		},
+		{
+			// Absurd but in-range-undefined for int(): the contract is "no
+			// panic", the exact int of an out-of-range float is not.
+			name:    "absurd_index",
+			payload: `{"type":"content_block_start","index":1e30,"content_block":{"type":"tool_use","id":"t1","name":"Task"}}`,
+			wantIdx: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []SSEEvent
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("panic on %s: %v", tc.payload, r)
+					}
+				}()
+				d := NewClaudeStreamDecloaker(map[string]string{})
+				events = d.Events([]byte(tc.payload))
+			}()
+			if len(events) != 2 {
+				t.Fatalf("expected converted start + synthetic text_delta, got %d events: %v", len(events), events)
+			}
+			if !strings.Contains(string(events[0].Payload), `"type":"text"`) {
+				t.Fatalf("expected decoy block start converted to text: %s", string(events[0].Payload))
+			}
+			delta := string(events[1].Payload)
+			if events[1].Type != "content_block_delta" ||
+				!strings.Contains(delta, "[Tool Task is unavailable]") {
+				t.Fatalf("expected synthetic text_delta with notice: %s", delta)
+			}
+			if tc.wantIdx != "" && !strings.Contains(delta, tc.wantIdx) {
+				t.Fatalf("expected synthetic delta to carry %s: %s", tc.wantIdx, delta)
+			}
+		})
+	}
+}
+
+// The one hoisted comma-ok read must apply to every branch that keys off
+// "index": a decoy start with no index defaults to 0, so the following
+// delta/stop frames with no index are the same block and are suppressed
+// and cleared, not forwarded as an un-converted tool call.
+func TestClaudeStreamDecloaker_DecoyBadIndexSuppressionFollowsSameDefault(t *testing.T) {
+	d := NewClaudeStreamDecloaker(map[string]string{})
+	start := `{"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"Bash"}}`
+	if events := d.Events([]byte(start)); len(events) != 2 {
+		t.Fatalf("expected converted start + synthetic delta, got %d: %v", len(events), events)
+	}
+	if len(d.decoyBlocks) != 1 || !d.decoyBlocks[0] {
+		t.Fatalf("decoy start with no index should register block 0, got %v", d.decoyBlocks)
+	}
+	delta := `{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}`
+	if events := d.Events([]byte(delta)); len(events) != 0 {
+		t.Fatalf("expected index-less decoy delta suppressed on the same default, got %v", events)
+	}
+	stop := `{"type":"content_block_stop"}`
+	if events := d.Events([]byte(stop)); len(events) != 1 {
+		t.Fatalf("expected content_block_stop forwarded, got %v", events)
+	}
+	if len(d.decoyBlocks) != 0 {
+		t.Fatalf("decoy block not cleared on index-less stop, got %v", d.decoyBlocks)
+	}
+}
