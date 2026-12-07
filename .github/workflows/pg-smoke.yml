@@ -57,10 +57,10 @@ jobs:
       - name: Unit tests (SQLite)
         run: go test -count=1 ./internal/db/... ./internal/dbmigrate/...
 
-      - name: Differential JSON shim tests (PG16)
+      - name: Differential tests (PG16)
         env:
           TEST_PG_DSN: postgres://router:router@localhost:5432/router?sslmode=disable
-        run: go test -tags=integration -count=1 -run TestJSONShimDifferential ./internal/db/ -v
+        run: go test -tags=integration -count=1 -run 'TestJSONShimDifferential|TestPortableScalarSQLDifferential' ./internal/db/ -v
 
       - name: Export/Import round-trip
         env:
