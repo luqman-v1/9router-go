@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	json "encoding/json/v2"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -461,170 +462,202 @@ func TestGeminiClientToolResultPayloadByteStable(t *testing.T) {
 	}
 }
 
-// H1: an inlineData part whose MIME is text/* or application/json/+json must
-// decode from base64 into a text block, in part order, not become an image_url
-// data URI. Image parts stay image_url. Unsupported binary and invalid text are
-// rejected so the handler returns HTTP 400.
-func TestGeminiClientInlineTextBecomesTextBlock(t *testing.T) {
-	const doc = "# Hướng dẫn 🌿\nNội dung"
-	const b64 = "IyBIxrDhu5tuZyBk4bqrbiDwn4y/Ck7hu5lpIGR1bmc="
-	cases := []struct {
-		name string
-		mime string
+// A Gemini SDK client posts file attachments as inlineData parts. Only an
+// image is actually an image: a text/* , application/json or +json payload is
+// decoded from base64 and handed to the model as text, in the position the
+// part held; anything binary is refused rather than relabeled. Issue #2005;
+// upstream decolua/9router master@90e7293152 carries the same decode for the
+// Antigravity direction.
+func TestGeminiClientInlineTextAttachments(t *testing.T) {
+	// UTF-8 throughout: accents and an emoji, so a decode that dropped or
+	// mangled multibyte content fails here.
+	doc := "# Hướng dẫn 🌿\nNội dung tiếng Việt"
+	jsonDoc := `{"ok":true,"note":"café"}`
+
+	tests := []struct {
+		name  string
+		parts string
+		want  []string
 	}{
-		{"text/markdown", "text/markdown"},
-		{"TEXT/PLAIN; charset=utf-8", "TEXT/PLAIN; charset=utf-8"},
-		{"application/json", "application/json"},
-		{"ld+json", "application/ld+json"},
+		{
+			name:  "a text/plain attachment joins the text run it sits in",
+			parts: `[{"text":"Read this file:"},{"inlineData":{"mimeType":"text/plain","data":"` + b64(doc) + `"}}]`,
+			want:  []string{"text:Read this file:\n" + doc},
+		},
+		{
+			name:  "an application/json attachment decodes",
+			parts: `[{"inlineData":{"mimeType":"application/json","data":"` + b64(jsonDoc) + `"}}]`,
+			want:  []string{"text:" + jsonDoc},
+		},
+		{
+			name:  "a +json attachment decodes",
+			parts: `[{"inlineData":{"mimeType":"application/ld+json","data":"` + b64(jsonDoc) + `"}}]`,
+			want:  []string{"text:" + jsonDoc},
+		},
+		{
+			name:  "a charset parameter does not derail the decode",
+			parts: `[{"inlineData":{"mimeType":"TEXT/PLAIN; charset=utf-8","data":"` + b64("café") + `"}}]`,
+			want:  []string{"text:café"},
+		},
+		{
+			name:  "an image stays an image_url, between the text parts",
+			parts: `[{"text":"before"},{"inlineData":{"mimeType":"image/png","data":"AAAA"}},{"text":"after"}]`,
+			want: []string{
+				"text:before",
+				"image:data:image/png;base64,AAAA",
+				"text:after",
+			},
+		},
+		{
+			name:  "an image/* subtype reading +xml stays an image",
+			parts: `[{"inlineData":{"mimeType":"image/svg+xml","data":"PHN2Zz48L3N2Zz4="}}]`,
+			want:  []string{"image:data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="},
+		},
+		{
+			name:  "an image MIME keeps its case and parameters verbatim",
+			parts: `[{"inlineData":{"mimeType":"IMAGE/PNG; name=example.png","data":"iVBORw0KGgo="}}]`,
+			want:  []string{"image:data:IMAGE/PNG; name=example.png;base64,iVBORw0KGgo="},
+		},
+		{
+			name: "a decoded attachment after an image keeps its position",
+			parts: `[{"text":"look"},{"inlineData":{"mimeType":"image/png","data":"AAAA"}}` +
+				`,{"inlineData":{"mimeType":"text/plain","data":"` + b64(doc) + `"}},{"text":"done"}]`,
+			want: []string{
+				"text:look",
+				"image:data:image/png;base64,AAAA",
+				"text:" + doc + "\ndone",
+			},
+		},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			body := []byte(`{"contents":[{"role":"user","parts":[
-				{"text":"Read this file:"},
-				{"inlineData":{"mimeType":"` + tc.mime + `","data":"` + b64 + `"}},
-				{"text":"End of file."}
-			]}]}`)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"contents":[{"role":"user","parts":` + tt.parts + `}]}`)
 			out, err := GeminiClientToChatRequest(body, "m", false)
 			if err != nil {
 				t.Fatalf("convert: %v", err)
 			}
 			var chat struct {
 				Messages []struct {
-					Content []struct {
-						Type string `json:"type"`
-						Text string `json:"text"`
-					} `json:"content"`
+					Content any `json:"content"`
 				} `json:"messages"`
 			}
 			if err := json.Unmarshal(out, &chat); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 			if len(chat.Messages) != 1 {
-				t.Fatalf("messages = %d, want 1", len(chat.Messages))
+				t.Fatalf("messages = %d, want 1: %s", len(chat.Messages), out)
 			}
-			blocks := chat.Messages[0].Content
-			if len(blocks) != 2 {
-				t.Fatalf("content blocks = %d, want 2: %s", len(blocks), out)
-			}
-			if blocks[0].Type != "text" || blocks[0].Text != "Read this file:\nEnd of file." {
-				t.Errorf("first block = %+v", blocks[0])
-			}
-			if blocks[1].Type != "text" || blocks[1].Text != doc {
-				t.Errorf("second block = %+v, want text %q", blocks[1], doc)
-			}
-			if strings.Contains(string(out), "image_url") {
-				t.Errorf("text attachment became image_url: %s", out)
+			got := renderChatBlocks(t, chat.Messages[0].Content)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("content blocks = %q, want %q", got, tt.want)
 			}
 		})
 	}
 }
 
-// Mixed order: plain text, inline text, inline image, plain text stay in part
-// order as separate content blocks.
-func TestGeminiClientMixedOrderPreserved(t *testing.T) {
-	const textB64 = "IyBIxrDhu5tuZyBk4bqrbiDwn4y/Ck7hu5lpIGR1bmc="
-	const imgB64 = "iVBORw0KGgo="
-	const doc = "# Hướng dẫn 🌿\nNội dung"
-	body := []byte(`{"contents":[{"role":"user","parts":[
-		{"text":"a"},
-		{"inlineData":{"mimeType":"text/plain","data":"` + textB64 + `"}},
-		{"inlineData":{"mimeType":"image/png","data":"` + imgB64 + `"}},
-		{"text":"b"}
-	]}]}`)
+// The refusal cases: a payload the endpoint cannot hand to the model as text
+// is an HTTP 400 through the handler, not a silent relabeling.
+func TestGeminiClientInlineDataRejections(t *testing.T) {
+	atBound := strings.Repeat("a", maxInlineTextBytes)
+	nonUTF8 := b64(string([]byte{0xff, 0xfe}))
+
+	tests := []struct {
+		name    string
+		parts   string
+		wantErr string
+	}{
+		{
+			name:    "an unsupported binary media type",
+			parts:   `[{"inlineData":{"mimeType":"application/octet-stream","data":"AAEC"}}]`,
+			wantErr: "unsupported inline data media type",
+		},
+		{
+			name:    "an invalid base64 payload",
+			parts:   `[{"inlineData":{"mimeType":"text/plain","data":"not base64!"}}]`,
+			wantErr: "invalid inline text data",
+		},
+		{
+			name:    "a payload that is not UTF-8",
+			parts:   `[{"inlineData":{"mimeType":"text/plain","data":"` + nonUTF8 + `"}}]`,
+			wantErr: "not valid UTF-8",
+		},
+		{
+			name:    "a decoded payload over the size bound",
+			parts:   `[{"inlineData":{"mimeType":"text/plain","data":"` + b64(atBound+"a") + `"}}]`,
+			wantErr: "exceeds 1048576 bytes",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"contents":[{"role":"user","parts":` + tt.parts + `}]}`)
+			out, err := GeminiClientToChatRequest(body, "m", false)
+			if err == nil {
+				t.Fatalf("a refused payload was accepted: %s", out)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %q, want it to name %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+// The decoded-size bound is inclusive: a payload at the ceiling is a document
+// the model can be asked about, one byte more is not.
+func TestGeminiClientInlineTextAttachmentSizeBoundary(t *testing.T) {
+	atBound := strings.Repeat("a", maxInlineTextBytes)
+	body := []byte(`{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"text/plain","data":"` + b64(atBound) + `"}}]}]}`)
 	out, err := GeminiClientToChatRequest(body, "m", false)
 	if err != nil {
-		t.Fatalf("convert: %v", err)
+		t.Fatalf("a payload at the %d-byte ceiling was refused: %v", maxInlineTextBytes, err)
 	}
 	var chat struct {
 		Messages []struct {
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
+			Content any `json:"content"`
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(out, &chat); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	blocks := chat.Messages[0].Content
-	if len(blocks) != 3 {
-		t.Fatalf("content blocks = %d, want 3: %s", len(blocks), out)
-	}
-	if blocks[0].Type != "text" || blocks[0].Text != "a\nb" {
-		t.Errorf("first block = %+v", blocks[0])
-	}
-	if blocks[1].Type != "text" || blocks[1].Text != doc {
-		t.Errorf("second block = %+v, want inline text %q", blocks[1], doc)
-	}
-	if blocks[2].Type != "image_url" {
-		t.Errorf("third block = %+v, want image_url", blocks[2])
+	if text, _ := chat.Messages[0].Content.(string); text != atBound {
+		t.Errorf("content length = %d, want %d", len(text), len(atBound))
 	}
 }
 
-// Image inlineData stays an image_url block, MIME bytes preserved verbatim
-// (image/svg+xml stays image, not text).
-func TestGeminiClientInlineImageStaysImage(t *testing.T) {
-	const b64 = "iVBORw0KGgo="
-	for _, mime := range []string{"image/png", "IMAGE/PNG; name=example.png", "image/svg+xml"} {
-		t.Run(mime, func(t *testing.T) {
-			body := []byte(`{"contents":[{"role":"user","parts":[
-				{"inlineData":{"mimeType":"` + mime + `","data":"` + b64 + `"}}
-			]}]}`)
-			out, err := GeminiClientToChatRequest(body, "m", false)
-			if err != nil {
-				t.Fatalf("convert: %v", err)
+// renderChatBlocks flattens a message's content into one "kind:value" string
+// per block, in order, so a table can name the exact sequence the parts must
+// produce: a plain-string content is a single text block, the way a
+// text-only message has always travelled.
+func renderChatBlocks(t *testing.T, content any) []string {
+	t.Helper()
+	switch v := content.(type) {
+	case string:
+		return []string{"text:" + v}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			m, ok := item.(map[string]any)
+			if !ok {
+				t.Fatalf("block is not an object: %v", item)
 			}
-			if !strings.Contains(string(out), "image_url") {
-				t.Errorf("image block missing: %s", out)
+			switch m["type"] {
+			case "text":
+				text, _ := m["text"].(string)
+				out = append(out, "text:"+text)
+			case "image_url":
+				img, _ := m["image_url"].(map[string]any)
+				url, _ := img["url"].(string)
+				out = append(out, "image:"+url)
+			default:
+				t.Fatalf("unexpected block type %v", m["type"])
 			}
-			wantURI := "data:" + mime + ";base64," + b64
-			if !strings.Contains(string(out), wantURI) {
-				t.Errorf("image MIME/data not preserved verbatim for %s: %s", mime, out)
-			}
-		})
+		}
+		return out
+	default:
+		t.Fatalf("unexpected content shape %T", content)
+		return nil
 	}
 }
 
-// A non-image binary attachment (e.g. application/octet-stream) is rejected.
-func TestGeminiClientInlineBinaryRejected(t *testing.T) {
-	body := []byte(`{"contents":[{"role":"user","parts":[
-		{"inlineData":{"mimeType":"application/octet-stream","data":"AAEC"}}
-	]}]}`)
-	if _, err := GeminiClientToChatRequest(body, "m", false); err == nil {
-		t.Fatal("expected error for unsupported binary inline data, got nil")
-	}
-}
-
-// Invalid base64 or invalid UTF-8 in a text attachment is rejected.
-func TestGeminiClientInlineTextInvalidRejected(t *testing.T) {
-	cases := []struct {
-		name string
-		mime string
-		data string
-	}{
-		{"invalid base64", "text/plain", "not base64!"},
-		{"invalid utf-8", "text/plain", "/w=="},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			body := []byte(`{"contents":[{"role":"user","parts":[
-				{"inlineData":{"mimeType":"` + tc.mime + `","data":"` + tc.data + `"}}
-			]}]}`)
-			if _, err := GeminiClientToChatRequest(body, "m", false); err == nil {
-				t.Fatalf("expected error for %s, got nil", tc.name)
-			}
-		})
-	}
-}
-
-// A decoded text attachment larger than 1 MiB is rejected.
-func TestGeminiClientInlineTextTooLargeRejected(t *testing.T) {
-	tooBig := strings.Repeat("x", 1<<20+1)
-	tooBigB64 := base64.StdEncoding.EncodeToString([]byte(tooBig))
-	body := []byte(`{"contents":[{"role":"user","parts":[
-		{"inlineData":{"mimeType":"text/plain","data":"` + tooBigB64 + `"}}
-	]}]}`)
-	if _, err := GeminiClientToChatRequest(body, "m", false); err == nil {
-		t.Fatal("expected error for oversized inline text, got nil")
-	}
-}
+func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
