@@ -58,6 +58,9 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing model")
 		return
 	}
+	if !validateModelHeaderValue(w, reqBody.Model) {
+		return
+	}
 
 	// Per-key model policy: 403 before any translation work or connection
 	// selection.

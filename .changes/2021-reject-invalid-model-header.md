@@ -1,0 +1,7 @@
+### fix(chat): reject invalid model header values before provider dispatch
+
+- The requested model is copied into outbound HTTP header values on provider routes (`x-freebuff-model`, `X-Request-Model`, the gemini-web model header), so a model carrying CR, LF, NUL or another control byte failed later during outbound request construction — `net/http: invalid header field value for "X-Freebuff-Model"` — a transport error after dispatch, with nothing logged.
+- `POST /v1/chat/completions`, `POST /v1/messages` and `POST /v1/responses` now refuse such a model at the request boundary with HTTP 400 `malformed request: model name contains invalid characters`, before any provider dispatch. Verification: `golang.org/x/net/http/httpguts.ValidHeaderFieldValue`, the same rule the HTTP client applies when it writes the request, so SP and HTAB stay valid and only control bytes and DEL are refused.
+- Valid model ids keep routing: `provider/model` syntax, `:free`, `@cf/...`, and values containing permitted space or horizontal tab pass the gate. Model ids are not rewritten and providers are not switched.
+- `golang.org/x/net` moves from indirect to direct in `go.mod`; no new dependency, and `go mod tidy` is unchanged.
+- Regression test: `TestRejectInvalidModelHeaderValue_Endpoints` (one row per endpoint and per control-character class, asserting 400, the malformed-model message, and zero upstream hits) and `TestRejectInvalidModelHeaderValue_ValidModelsStillRoute`. Prior art: theagentrouter/agent-router `main@102b6e11c2`. Refs #2006.
