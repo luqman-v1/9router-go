@@ -1,11 +1,52 @@
 package executor
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
+
+// unsupportedToolChoiceMarkers identify an upstream refusal caused solely by
+// a forced/hosted tool_choice pin. The check is deliberately narrow and
+// status-gated by callers: a temporary model can enter service without a
+// capability declaration, answer this once, and be served by one rewritten
+// replay instead of failing every combo attempt.
+var unsupportedToolChoiceMarkers = [][]byte{
+	[]byte("unsupported_tool_choice"),
+	[]byte("Supports only tool_choice"),
+	[]byte("supports only tool_choice"),
+	[]byte("This model supports only tool_choice"),
+}
+
+// DowngradeRejectedToolChoice rewrites a rejected forced pin only when the
+// upstream error explicitly identifies tool_choice as unsupported. Other
+// 400s return false so unrelated validation failures keep their original
+// status and body.
+func DowngradeRejectedToolChoice(body []byte, status int, detail []byte) ([]byte, bool) {
+	if status != 400 && status != 422 {
+		return body, false
+	}
+	rejected := false
+	for _, marker := range unsupportedToolChoiceMarkers {
+		if bytes.Contains(detail, marker) {
+			rejected = true
+			break
+		}
+	}
+	if !rejected {
+		return body, false
+	}
+	rewritten := DowngradeForcedToolChoice(body)
+	if bytes.Equal(rewritten, body) {
+		return body, false
+	}
+	return rewritten, true
+}
 
 // deepSeekThinkingDisabled reports whether the request explicitly turns
 // DeepSeek's thinking mode off. V4 models think by default, so on the Chat
 // Completions wire the only ways to disable it are a top-level `thinking.type`
 // of "disabled" or a reasoning_effort of "none".
+
 func deepSeekThinkingDisabled(reqMap map[string]any) bool {
 	if t, ok := reqMap["thinking"].(map[string]any); ok {
 		if typ, _ := t["type"].(string); typ == "disabled" {
@@ -64,9 +105,9 @@ func NormalizeDeepSeekThinkingToolChoice(body []byte) []byte {
 // while serving the same turn fine with "auto": downgrading loses only the
 // forcing, never the tool declarations beside it. The three string values
 // pass through because the rejecting upstreams accept them by name.
-// Callers gate it on the exact provider/model that is known to reject the
-// pin — the allowlist stays closed until a model is probed (the
-// isOpenCodeAutoToolChoiceModel shape).
+// Callers use it when the target capability declares forcedToolChoice:false
+// or after DowngradeRejectedToolChoice identifies this exact refusal; no
+// provider or model name participates in either decision.
 func DowngradeForcedToolChoice(body []byte) []byte {
 	var reqMap map[string]any
 	if err := json.Unmarshal(body, &reqMap); err != nil {

@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -95,6 +96,14 @@ func (h *ChatHandler) forwardRequest(
 		}
 	}
 	resp, err := internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
+	if err != nil {
+		var upstreamErr *upstreamError
+		if errors.As(err, &upstreamErr) {
+			if rewritten, ok := executor.DowngradeRejectedToolChoice(body, upstreamErr.StatusCode, upstreamErr.Body); ok {
+				resp, err = internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, rewritten, isStream)
+			}
+		}
+	}
 	if err != nil {
 		// A transport failure never produced a status, which counts for the
 		// breaker exactly as a 503 does: the provider did not answer.

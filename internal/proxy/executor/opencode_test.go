@@ -666,29 +666,6 @@ func TestIsOpencodeResponsesModel(t *testing.T) {
 	}
 }
 
-// TestIsOpenCodeAutoToolChoiceModel pins the closed allowlist: only models
-// probed live to reject forced pins get their choice rewritten to "auto".
-// tinsel-alpha-free was probed 2026-12-07 (400 unsupported_tool_choice).
-func TestIsOpenCodeAutoToolChoiceModel(t *testing.T) {
-	tests := []struct {
-		model string
-		want  bool
-	}{
-		{"muse-spark-1.3-contributor-free", true},
-		{"tinsel-alpha-free", true},
-		{"subq-savant-1.4-free", false},
-		{"big-pickle", false},
-		{"", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.model, func(t *testing.T) {
-			if got := isOpenCodeAutoToolChoiceModel(tt.model); got != tt.want {
-				t.Errorf("isOpenCodeAutoToolChoiceModel(%q) = %v, want %v", tt.model, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestGoTargetFormat(t *testing.T) {
 	// Upstream resolveTransport (chatCore): a client that speaks a lane the
 	// model serves is forwarded on it, anything else is translated into the

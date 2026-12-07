@@ -143,6 +143,21 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 			}
 		}
 	}
+	if req.OnUpstreamError == nil {
+		req.OnUpstreamError = func(status int, detail []byte) ([]byte, bool) {
+			return DowngradeRejectedToolChoice(body, status, detail)
+		}
+	} else {
+		// Preserve an existing provider hook while still allowing the generic
+		// forced-pin repair. The composed hook remains one replay total.
+		providerHook := req.OnUpstreamError
+		req.OnUpstreamError = func(status int, detail []byte) ([]byte, bool) {
+			if rewritten, ok := providerHook(status, detail); ok {
+				return rewritten, true
+			}
+			return DowngradeRejectedToolChoice(body, status, detail)
+		}
+	}
 	// The response body is transferred to bodyCloser below, not leaked here.
 	resp, err := proxy.ForwardOpenAI(req.Ctx, req.Client, req.Config, req.APIKey, body, req.IsStream) //nolint:bodyclose
 	if err != nil && req.OnUpstreamError != nil {

@@ -96,20 +96,6 @@ func resolveExecutor(
 	return nil
 }
 
-// nousAutoToolChoiceModel reports whether a nous model is known to reject
-// every tool_choice except "auto"/"required"/"none". stealth/tinsel-alpha
-// answers a forced pin — a named tool, or a hosted object choice such as
-// {"type":"web_search"} arriving from a Responses client — with a hard 400
-// ("This model supports only tool_choice \"auto\", \"required\" or \"none\""),
-// which fails the whole combo attempt. The allowlist stays closed to models
-// probed live, mirroring isOpenCodeAutoToolChoiceModel.
-func nousAutoToolChoiceModel(provider, wireModel string) bool {
-	if provider != "nous" && provider != "ns" {
-		return false
-	}
-	return strings.TrimPrefix(wireModel, "nous/") == "stealth/tinsel-alpha"
-}
-
 func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	ctx, w := f.Ctx, f.W
 	provider, model := f.Provider, f.Model
@@ -422,9 +408,11 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			// turn is served instead of failing with 400.
 			pipedBody = executor.NormalizeDeepSeekThinkingToolChoice(pipedBody)
 		}
-		// nous/stealth/tinsel-alpha rejects every forced/hosted tool_choice
-		// with a hard 400; "required" stays valid there and needs no rewrite.
-		if nousAutoToolChoiceModel(provider, wireModel) {
+		// A model whose capabilities declare forcedToolChoice:false rejects
+		// every pin except "auto"/"required"/"none" with a hard 400; downgrade
+		// the pin before dispatch. The declaration is data (static table,
+		// operator override), never a provider/model name check here.
+		if !providers.GetCapabilitiesForModel(provider, wireModel).CanForceToolChoice() {
 			pipedBody = executor.DowngradeForcedToolChoice(pipedBody)
 		}
 	}

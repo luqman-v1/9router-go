@@ -213,8 +213,10 @@ func normalizeMuseSparkResponsesBody(body []byte, model string) ([]byte, error) 
 		}
 		m["input"] = cleanInput
 	}
-	// PR #4062: Normalize explicit non-auto tool_choice to "auto" on muse-spark-1.3
-	if strings.Contains(cleanModel, "muse-spark-1.3") {
+	// A model declaring forcedToolChoice:false rejects every non-"auto"
+	// choice on this Responses lane (the upstream PR #4062 shape); normalize
+	// from capability data rather than the model name.
+	if !providers.GetCapabilitiesForModel("opencode-go", cleanModel).CanForceToolChoice() {
 		if tc, ok := m["tool_choice"]; ok && tc != nil {
 			if tcStr, ok := tc.(string); !ok || tcStr != "auto" {
 				m["tool_choice"] = "auto"

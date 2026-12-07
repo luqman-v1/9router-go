@@ -163,7 +163,8 @@ var modelCapabilities = map[string]Capabilities{
 	"muse-spark-1.2-contributor":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	"muse-spark-1.3-contributor":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	"muse-spark-1.2-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
-	"muse-spark-1.3-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
+	"muse-spark-1.3-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1048576, MaxOutput: 131072},
+	"muse-spark-1.3":                  {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	// OpenCode Free Union Alpha — multimodal, 262K context, 131K output.
 	"union-alpha": {Vision: true, Tools: true, ContextWindow: 262144, MaxOutput: 131072},
 	// OpenCode Free ids newer than the tables above (upstream #2690): without
@@ -294,6 +295,7 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"iceman-free":                {ContextWindow: 262144, MaxOutput: 131072},
 		"beam-free":                  {ContextWindow: 1048576, MaxOutput: 131072},
 		"flint-40b-free":             {ContextWindow: 262144, MaxOutput: 65536},
+		"tinsel-alpha-free":          {ForcedToolChoice: new(false)},
 		"nemotron-3.5-super-vl-free": {ContextWindow: 1048576, MaxOutput: 131072},
 		"jev-1.13-free":              {ContextWindow: 64000, MaxOutput: 32000},
 	},
@@ -673,7 +675,7 @@ func init() {
 		"hy4-flash-free":             {Tools: true, ContextWindow: 1048576, MaxOutput: 65536},
 		"hy3":                        {Reasoning: true, Tools: true, ThinkingFormat: "hunyuan", ContextWindow: 256000},
 		"muse-spark-1.2-contributor": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 131072},
-		"muse-spark-1.3-contributor": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 131072},
+		"muse-spark-1.3-contributor": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ForcedToolChoice: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 		"beam-free":                  {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
 	}
 
@@ -698,6 +700,7 @@ func init() {
 		"poolside/laguna-s-2.1:free":       {Tools: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 262144, MaxOutput: 131072},
 		"poolside/laguna-xs-2.1:free":      {Tools: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 262144, MaxOutput: 32768},
 		"stealth/missingno":                {Tools: true, Reasoning: true, ThinkingFormat: "nous", ContextWindow: 262144, MaxOutput: 131072},
+		"stealth/tinsel-alpha":             {Tools: true, Reasoning: true, ThinkingFormat: "nous", ForcedToolChoice: new(false), ContextWindow: 262144, MaxOutput: 131072},
 	}
 
 	// `cx` is the alias codex publishes under, so it serves the same catalog
