@@ -85,6 +85,54 @@ func TestConcealOpenCodeV2InstallsInertBuiltins(t *testing.T) {
 	}
 }
 
+// TestConcealOpenCodeV2DropsHostedToolDeclarations pins the measured failure:
+// a free-lane body carrying a hosted {"type":"web_search"} declaration makes
+// the provider run the search itself, and its Chat adapter then dies with
+// "Unsupported Responses output item: web_search_call". The hosted kinds are
+// removed on both lanes (Chat Completions has no hosted tools), while a
+// function declaration and the pinned choice degrade to something the lane
+// can carry.
+func TestConcealOpenCodeV2DropsHostedToolDeclarations(t *testing.T) {
+	const probe = `{"type":"function","name":"probe","description":"P","parameters":{"type":"object","properties":{}}}`
+	tests := []struct {
+		name string
+		body string
+		flat bool
+	}{
+		{
+			name: "chat lane",
+			body: `{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search"},` +
+				`{"type":"function","function":{"name":"probe","description":"P","parameters":{"type":"object","properties":{}}}}],` +
+				`"tool_choice":{"type":"web_search"}}`,
+		},
+		{
+			name: "responses lane",
+			body: `{"model":"m","instructions":"x","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],` +
+				`"tools":[{"type":"web_search"},` + probe + `],"tool_choice":{"type":"web_search"}}`,
+			flat: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, _ := ConcealOpenCodeV2FingerprintTools([]byte(tt.body), tt.flat, false)
+			m := decodeShaped(t, out)
+			raw, _ := m["tools"].([]any)
+			for _, tool := range raw {
+				tm, _ := tool.(map[string]any)
+				if typ, _ := tm["type"].(string); hostedToolChoiceTypes[typ] {
+					t.Fatalf("hosted declaration %q must not reach the free lane: %v", typ, tm)
+				}
+			}
+			if _, ok := shapedToolNames(m)["probe"]; !ok {
+				t.Fatal("caller function declaration must survive")
+			}
+			if m["tool_choice"] != "auto" {
+				t.Fatalf("hosted pin must relax to auto, got %v", m["tool_choice"])
+			}
+		})
+	}
+}
+
 // TestConcealOpenCodeV2KeepsCallerToolsDeclared verifies the caller's own
 // tools stay declared natively (so the model emits their real names) next to
 // the inert builtin placeholders, and history tool_call names are untouched.
