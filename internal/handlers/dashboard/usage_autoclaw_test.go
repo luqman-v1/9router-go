@@ -129,7 +129,7 @@ func TestFetchProviderUsageDispatchesAutoclaw(t *testing.T) {
 		t.Fatalf("marshal response: %v", err)
 	}
 	quotas, _ := raw["quotas"].(map[string]any)
-	if quotas == nil || len(quotas) == 0 {
+	if len(quotas) == 0 {
 		t.Fatalf("toResponse quotas empty: %v", raw)
 	}
 	for name, v := range quotas {
