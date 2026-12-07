@@ -12,6 +12,7 @@ import (
 
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/models"
 )
 
 // authcodeConfig describes a plain OAuth2 authorization_code provider
@@ -139,6 +140,10 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 		RedirectUri string `json:"redirect_uri"`
 		State       string `json:"state"`
 		Name        string `json:"name"`
+		// ReconnectConnectionID names the existing OAuth row the operator
+		// selected. When set, the exchange renews that row's credentials
+		// instead of minting a second row for the new token hash.
+		ReconnectConnectionID string `json:"reconnectConnectionId"`
 	}
 	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
 		_ = json.Unmarshal(raw, &body)
@@ -151,6 +156,34 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 	if body.Code == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing code parameter")
 		return
+	}
+	// Resolve the reconnect target before any upstream call: a missing row, a
+	// foreign provider or an API-key row must fail before the popup even opened.
+	var target *models.ProviderConnection
+	var targetData map[string]any
+	if body.ReconnectConnectionID != "" {
+		if h.Repo == nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "reconnect is unavailable without a database")
+			return
+		}
+		row, err := h.Repo.GetProviderConnectionByID(body.ReconnectConnectionID)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to read connection %s: %v", body.ReconnectConnectionID, err))
+			return
+		}
+		if row == nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "the selected connection no longer exists")
+			return
+		}
+		if row.Provider != body.Provider || row.AuthType != "oauth" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "the selected connection is not an OAuth connection for this provider")
+			return
+		}
+		if err := json.Unmarshal([]byte(row.Data), &targetData); err != nil || targetData == nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "the selected connection has no stored account to verify against")
+			return
+		}
+		target = row
 	}
 	redirectURI := exchangeRedirectURI(r, body.RedirectURI, body.RedirectUri)
 	clientID, clientSecret := cfg.creds()
@@ -256,12 +289,30 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	// A reconnect must renew the account the operator selected, not swap in a
+	// different one: a mismatch is rejected before anything is written.
+	if target != nil {
+		storedEmail, _ := targetData["email"].(string)
+		if email == "" || !strings.EqualFold(strings.TrimSpace(email), strings.TrimSpace(storedEmail)) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "the signed-in account does not match the selected connection")
+			return
+		}
+	}
+
 	connName := connectionDisplayName(body.Provider, body.Name, email, displayName)
 	if connName == displayName && displayName == "" {
 		connName = cfg.display
 	}
 	connID := cfg.connPrefix + shortHash(credential)
-	dataMap := map[string]any{"apiKey": credential, "accessToken": tokens.AccessToken}
+	// Renewing a selected row starts from its stored payload, so the fields
+	// the operator owns (providerSpecificData, proxyPoolId, a stored refresh
+	// token the issuer did not reissue) survive the write.
+	dataMap := map[string]any{}
+	if target != nil {
+		dataMap = targetData
+	}
+	dataMap["apiKey"] = credential
+	dataMap["accessToken"] = tokens.AccessToken
 	if tokens.RefreshToken != "" {
 		dataMap["refreshToken"] = tokens.RefreshToken
 	}
@@ -274,27 +325,39 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 	if tokens.ExpiresIn > 0 {
 		dataMap["expiresAt"] = time.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
 	}
+	if target != nil {
+		// Renew in place: same id, same provider, same name, same priority,
+		// same enabled state and the same operator settings.
+		connID = target.ID
+		if target.Name != nil {
+			connName = *target.Name
+		}
+	}
 	dataBytes, err := json.Marshal(dataMap)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal connection data")
 		return
 	}
 	if h.Repo != nil {
-		existing, err := h.Repo.GetProviderConnectionByID(connID)
-		if err == nil && existing != nil {
-			if tokens.RefreshToken == "" {
-				var old map[string]any
-				if jerr := json.Unmarshal([]byte(existing.Data), &old); jerr == nil {
-					if rt, ok := old["refreshToken"].(string); ok && rt != "" {
-						dataMap["refreshToken"] = rt
-					}
-				}
-			}
-			dataBytes, _ = json.Marshal(dataMap)
+		if target != nil {
 			err = h.Repo.ReplaceProviderConnectionPayload(r.Context(), connID, connName, string(dataBytes))
 		} else {
-			priority := h.Repo.ResolveDefaultPriority(r.Context(), body.Provider)
-			err = h.Repo.CreateProviderConnectionFull(r.Context(), connID, body.Provider, "oauth", connName, &priority, string(dataBytes))
+			existing, lookErr := h.Repo.GetProviderConnectionByID(connID)
+			if lookErr == nil && existing != nil {
+				if tokens.RefreshToken == "" {
+					var old map[string]any
+					if jerr := json.Unmarshal([]byte(existing.Data), &old); jerr == nil {
+						if rt, ok := old["refreshToken"].(string); ok && rt != "" {
+							dataMap["refreshToken"] = rt
+						}
+					}
+				}
+				dataBytes, _ = json.Marshal(dataMap)
+				err = h.Repo.ReplaceProviderConnectionPayload(r.Context(), connID, connName, string(dataBytes))
+			} else {
+				priority := h.Repo.ResolveDefaultPriority(r.Context(), body.Provider)
+				err = h.Repo.CreateProviderConnectionFull(r.Context(), connID, body.Provider, "oauth", connName, &priority, string(dataBytes))
+			}
 		}
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
