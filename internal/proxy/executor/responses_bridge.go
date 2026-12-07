@@ -324,10 +324,12 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 	// the fitted name would leave the client holding a tool_call it never
 	// declared, which is the same class of break the fitting exists to avoid.
 	if req.IsStream {
-		hw := proxy.NewHeartbeatWriterResponses(req.Ctx, w, 0)
-		defer func() { _ = hw.Close() }()
+		// sseStream installs the Responses keep-alive itself via
+		// IsResponsesClient; wrapping w in a second HeartbeatWriter here put
+		// two tickers on one client, and the outer one emitted its own
+		// synthetic id before the inner's first frame.
 		return sseStream(sseStreamOpts{
-			W: hw, Upstream: upstream, Translate: false,
+			W: w, Upstream: upstream, Translate: false,
 			StartTime: req.StartTime, TTFT: req.TTFT, Buf: req.ResponseBuf, Ctx: req.Ctx,
 			ToolNameMap: req.ToolNameMap,
 		})

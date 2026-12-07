@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -124,14 +123,13 @@ func newHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval tim
 
 // NewHeartbeatWriterResponses is NewHeartbeatWriter for a /v1/responses client,
 // whose keep-alive must be a spec-valid `response.in_progress` event rather than
-// an SSE comment: strict Responses decoders (Vercel AI SDK @ai-sdk/openai)
-// require response.id, response.created_at and response.model on the event and
-// abort the whole stream on a stub object (OmniRoute 332e93b95
+// an SSE comment once a real response identity exists. Before then the frame is
+// the comment heartbeat: a synthetic id would break the official OpenAI Node
+// SDK's identity guard (openai-node ResponseStream throws "Lifecycle response
+// identity changed" when response.id differs across lifecycle events). A
+// keep-alive that lands before the real `response.created` keeps the socket warm
+// without inventing a second response (OmniRoute 332e93b95
 // responsesKeepaliveFrame.ts, prior art — not decolua parity).
-//
-// The frame reuses the identity of the real response once its
-// `response.created` has been written downstream, and a per-stream synthetic
-// identity before then, so a keep-alive that lands first still decodes.
 func NewHeartbeatWriterResponses(ctx context.Context, w http.ResponseWriter, interval time.Duration) *HeartbeatWriter {
 	return newHeartbeatWriter(ctx, w, interval, nil, true)
 }
@@ -222,12 +220,12 @@ func (hw *HeartbeatWriter) Close() error {
 // the identity of the real response as it passes through. Every method runs
 // with the owning HeartbeatWriter's lock held.
 type responsesKeepalive struct {
-	pending  bytes.Buffer
-	haveID   bool
-	id       string
-	created  int64
-	model    string
-	fallback string
+	pending bytes.Buffer
+	haveID  bool
+	id      string
+	created int64
+	model   string
+	maxSeq  int64
 }
 
 // maxKeepalivePendingLine caps the unterminated tail held between writes. A real
@@ -255,23 +253,32 @@ func (k *responsesKeepalive) observe(b []byte) {
 	}
 }
 
-// readIdentity takes id/created_at/model off one complete SSE line.
+// readIdentity takes id/created_at/model and the highest sequence_number off one
+// complete SSE line.
 func (k *responsesKeepalive) readIdentity(line []byte) {
 	line = bytes.TrimRight(line, "\r\n")
 	if !bytes.HasPrefix(line, []byte("data:")) {
 		return
 	}
-	if !bytes.Contains(line, []byte(`"response.created"`)) && !bytes.Contains(line, []byte(`"response.in_progress"`)) {
-		return
-	}
 	var event struct {
-		Response *struct {
+		Type           string `json:"type"`
+		SequenceNumber *int64 `json:"sequence_number"`
+		Response       *struct {
 			ID        *string `json:"id"`
 			CreatedAt *int64  `json:"created_at"`
 			Model     *string `json:"model"`
 		} `json:"response"`
 	}
-	if err := json.Unmarshal(line[5:], &event); err != nil || event.Response == nil {
+	if err := json.Unmarshal(line[5:], &event); err != nil {
+		return
+	}
+	if event.SequenceNumber != nil && *event.SequenceNumber > k.maxSeq {
+		k.maxSeq = *event.SequenceNumber
+	}
+	if event.Type != "response.created" && event.Type != "response.in_progress" {
+		return
+	}
+	if event.Response == nil {
 		return
 	}
 	r := event.Response
@@ -283,22 +290,20 @@ func (k *responsesKeepalive) readIdentity(line []byte) {
 
 // frame renders the keep-alive event. The caller holds the lock.
 func (k *responsesKeepalive) frame() []byte {
-	id, created, model := k.id, k.created, k.model
 	if !k.haveID {
-		if k.fallback == "" {
-			k.fallback = fmt.Sprintf("resp_keepalive_%d", time.Now().UnixNano())
-		}
-		id, created, model = k.fallback, time.Now().Unix(), "keepalive"
+		// No real identity yet: a synthetic id would break openai-node's
+		// identity guard, so keep the socket warm with the comment frame.
+		return DefaultHeartbeatFrame
 	}
 	payload, err := json.Marshal(map[string]any{
 		"type":            "response.in_progress",
-		"sequence_number": 1,
+		"sequence_number": k.maxSeq + 1,
 		"response": map[string]any{
-			"id":                  id,
+			"id":                  k.id,
 			"object":              "response",
-			"created_at":          created,
+			"created_at":          k.created,
 			"status":              "in_progress",
-			"model":               model,
+			"model":               k.model,
 			"output":              []any{},
 			"error":               nil,
 			"incomplete_details":  nil,

@@ -204,7 +204,10 @@ func (h *ChatHandler) handleClaudeUpstreamJSON(ctx context.Context, w http.Respo
 // handleClaudeUpstreamStream pipes a Claude Messages SSE stream to a Chat
 // Completions client, translating each event into an OpenAI chunk.
 func (h *ChatHandler) handleClaudeUpstreamStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, startTime time.Time, metrics *streamMetrics) error {
-	hw := internalproxy.NewHeartbeatWriterResponses(ctx, w, 0)
+	// The frames on this lane are Chat Completions chunks, so the keep-alive
+	// stays the comment frame a Chat client parses. A Responses client is
+	// served by the executor's bridge, not here (see claude_messages.go).
+	hw := internalproxy.NewHeartbeatWriter(ctx, w, 0)
 	defer func() { _ = hw.Close() }()
 	flusher := internalproxy.WriteSSEHeaders(hw)
 	// A Messages stream that omits `model` still has to echo one back, and the
