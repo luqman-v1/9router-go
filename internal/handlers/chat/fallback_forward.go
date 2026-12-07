@@ -408,6 +408,13 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			// turn is served instead of failing with 400.
 			pipedBody = executor.NormalizeDeepSeekThinkingToolChoice(pipedBody)
 		}
+		// A model whose capabilities declare forcedToolChoice:false rejects
+		// every pin except "auto"/"required"/"none" with a hard 400; downgrade
+		// the pin before dispatch. The declaration is data (static table,
+		// operator override), never a provider/model name check here.
+		if !providers.GetCapabilitiesForModel(provider, wireModel).CanForceToolChoice() {
+			pipedBody = executor.DowngradeForcedToolChoice(pipedBody)
+		}
 	}
 
 	// Fit tool names exceeding MaxToolNameLength (64 chars) to prevent upstream HTTP 400.

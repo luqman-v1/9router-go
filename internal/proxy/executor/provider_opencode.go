@@ -256,14 +256,6 @@ func opencodeChatURL(base string) string {
 	return base
 }
 
-// isOpenCodeAutoToolChoiceModel ports the upstream forceAutoToolChoiceModels
-// quirk (open-sse/executors/opencode.js): only models confirmed auto-only get
-// their explicit tool_choice rewritten, so the allowlist stays closed until a
-// model is probed.
-func isOpenCodeAutoToolChoiceModel(cleanModel string) bool {
-	return cleanModel == "muse-spark-1.3-contributor-free"
-}
-
 // isOpencodeFreeModel reports whether a bare model id belongs to the OpenCode
 // free tier. Keyed zen requests for these ids answer 403 ("free tier can only
 // be used from within OpenCode"), so the zen lane forwards them to the

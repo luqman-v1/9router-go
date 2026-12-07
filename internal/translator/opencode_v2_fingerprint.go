@@ -413,7 +413,7 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 		return false
 	}
 	if s, ok := choice.(string); ok {
-		if flat && s != "auto" && forceAutoChoice {
+		if forceAutoChoice && s != "auto" && s != "none" && s != "required" {
 			request["tool_choice"] = "auto"
 		}
 		return false
@@ -423,6 +423,13 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 		return false
 	}
 	kind, _ := m["type"].(string)
+	// A hosted pin ({"type":"web_search"}) names no genuine tool and no
+	// function: on either lane it would reach the gate verbatim, so relax
+	// it to "auto" like every other unresolvable pin above.
+	if hostedToolChoiceTypes[strings.TrimSpace(kind)] {
+		request["tool_choice"] = "auto"
+		return false
+	}
 	if kind != "function" && kind != "tool" {
 		return false
 	}
@@ -435,6 +442,10 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 			delete(request, "tool_choice")
 			return true
 		}
+		return false
+	}
+	if forceAutoChoice {
+		request["tool_choice"] = "auto"
 		return false
 	}
 	if !genuine[strings.TrimSpace(openCodeChoiceName(m))] {

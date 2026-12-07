@@ -113,6 +113,10 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 	if err := applyAllowedToolsFilter(envelope); err != nil {
 		return nil, err
 	}
+	// A pin on a hosted tool ({"type":"web_search"}) has no Chat equivalent:
+	// the declaration was dropped above, so relax the pin to "auto" instead
+	// of forwarding a choice the Chat wire cannot express.
+	relaxHostedToolChoice(envelope)
 	stripResponsesOnlyFields(envelope)
 
 	envelope["messages"] = conv.messages

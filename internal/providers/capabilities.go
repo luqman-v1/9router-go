@@ -329,6 +329,9 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 		res.ThinkingEffortSupported = overlay.ThinkingEffortSupported
 		res.ForcedToolChoice = overlay.ForcedToolChoice
 	}
+	if overlay.ForcedToolChoice != nil {
+		res.ForcedToolChoice = overlay.ForcedToolChoice
+	}
 	if overlay.ContextWindow != 0 {
 		res.ContextWindow = overlay.ContextWindow
 	}
@@ -542,11 +545,11 @@ func lookupCustomModelCaps(provider, model string) (Capabilities, bool) {
 	return Capabilities{}, false
 }
 
-// applyCustomCaps merges a custom model's saved block. Every modality flag is
+// applyCustomCaps merges a custom model's saved block. Modality flags are
 // additive, the same way the synced catalog overlay is: a custom row can only
-// turn a capability on, never off. The token limits are the exception — they
-// are a declaration, so a declared number replaces whatever the substring
-// table guessed, and zero means "not declared" and leaves the table alone.
+// turn a capability on, never off. Declared values are the exceptions — token
+// limits and the tri-state forced-tool-choice declaration replace the resolved
+// value when present, while zero/nil still means "not declared".
 func applyCustomCaps(dst *Capabilities, custom Capabilities) {
 	if custom.Vision {
 		dst.Vision = true
@@ -574,6 +577,9 @@ func applyCustomCaps(dst *Capabilities, custom Capabilities) {
 	}
 	if custom.Reasoning {
 		dst.Reasoning = true
+	}
+	if custom.ForcedToolChoice != nil {
+		dst.ForcedToolChoice = custom.ForcedToolChoice
 	}
 	if custom.Jailbreak {
 		dst.Jailbreak = true

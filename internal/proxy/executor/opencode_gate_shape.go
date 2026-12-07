@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/translator"
 )
 
@@ -26,5 +27,9 @@ func shapeOpenCodeFreeBody(body []byte, flat bool, cleanModel string) ([]byte, m
 	if translator.IsOpenCodeTitleRequest(body) {
 		return translator.ShapeOpenCodeV2TitleRequest(body, flat), map[string]string{}
 	}
-	return translator.ConcealOpenCodeV2FingerprintTools(body, flat, isOpenCodeAutoToolChoiceModel(cleanModel))
+	// forceAuto follows the model's declared capability, never a name list:
+	// a model that rejects forced pins (forcedToolChoice:false in its caps
+	// row, or the operator's override) gets its choice rewritten to "auto".
+	caps := providers.GetCapabilitiesForModel("opencode", cleanModel)
+	return translator.ConcealOpenCodeV2FingerprintTools(body, flat, !caps.CanForceToolChoice())
 }
