@@ -259,9 +259,16 @@ func opencodeChatURL(base string) string {
 // isOpenCodeAutoToolChoiceModel ports the upstream forceAutoToolChoiceModels
 // quirk (open-sse/executors/opencode.js): only models confirmed auto-only get
 // their explicit tool_choice rewritten, so the allowlist stays closed until a
-// model is probed.
+// model is probed. tinsel-alpha-free is probed live (2026-12-07): the gate
+// answers a named pin with 400 unsupported_tool_choice, accepting only
+// "auto"/"none"/"required" — the same rejection nous/stealth/tinsel-alpha
+// serves on its own lane.
 func isOpenCodeAutoToolChoiceModel(cleanModel string) bool {
-	return cleanModel == "muse-spark-1.3-contributor-free"
+	switch cleanModel {
+	case "muse-spark-1.3-contributor-free", "tinsel-alpha-free":
+		return true
+	}
+	return false
 }
 
 // isOpencodeFreeModel reports whether a bare model id belongs to the OpenCode

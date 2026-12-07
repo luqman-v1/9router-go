@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -308,5 +309,52 @@ func TestForwardOpencode_HealthyStreamSurvivesTheGate(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "ok") {
 		t.Errorf("stream content was lost: %q", rec.Body.String())
+	}
+}
+
+// TestForwardOpencode_TinselAlphaFreeRelaxesNamedPin pins the wire contract
+// for the probed rejection: tinsel-alpha-free answers a named tool_choice
+// with 400 unsupported_tool_choice, so the shaped body leaving for the gate
+// must carry "auto" instead — while a sibling free model keeps its pin.
+func TestForwardOpencode_TinselAlphaFreeRelaxesNamedPin(t *testing.T) {
+	tests := []struct {
+		name       string
+		model      string
+		pin        string
+		wantString string
+	}{
+		{name: "tinsel named pin becomes auto", model: "tinsel-alpha-free", pin: `{"type":"function","function":{"name":"calc"}}`, wantString: "auto"},
+		{name: "tinsel required passes through", model: "tinsel-alpha-free", pin: `"required"`, wantString: "required"},
+		{name: "subq non-genuine pin becomes required", model: "subq-savant-1.4-free", pin: `{"type":"function","function":{"name":"calc"}}`, wantString: "required"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent, _ = io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("data: {\"id\":\"c1\",\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"))
+			}))
+			defer srv.Close()
+
+			rec := httptest.NewRecorder()
+			req := &Request{
+				Client:   srv.Client(),
+				Config:   &providers.ProviderConfig{BaseURL: srv.URL},
+				Body:     []byte(`{"model":"` + tt.model + `","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"calc","parameters":{"type":"object"}}}] ,"tool_choice":` + tt.pin + `,"stream":true}`),
+				IsStream: true,
+			}
+			if err := ForwardOpencode(rec, req); err != nil {
+				t.Fatalf("forward must succeed against the healthy mock: %v", err)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(sent, &wire); err != nil {
+				t.Fatalf("decode wire body: %v", err)
+			}
+			if got, _ := wire["tool_choice"].(string); got != tt.wantString {
+				t.Errorf("wire tool_choice = %v, want %q", wire["tool_choice"], tt.wantString)
+			}
+		})
 	}
 }

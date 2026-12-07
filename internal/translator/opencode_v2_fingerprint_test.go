@@ -225,6 +225,20 @@ func TestConcealOpenCodeV2ToolChoiceRules(t *testing.T) {
 			t.Fatalf("auto-only model must force auto, got %v", m["tool_choice"])
 		}
 	})
+	t.Run("chat forceAuto rewrites named pin", func(t *testing.T) {
+		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"messages":[{"role":"user","content":"hi"}],"tool_choice":{"type":"function","function":{"name":"probe"}}}`), false, true)
+		m := decodeShaped(t, out)
+		if m["tool_choice"] != "auto" {
+			t.Fatalf("auto-only model must force auto on the chat lane, got %v", m["tool_choice"])
+		}
+	})
+	t.Run("chat forceAuto keeps required", func(t *testing.T) {
+		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"messages":[{"role":"user","content":"hi"}],"tool_choice":"required"}`), false, true)
+		m := decodeShaped(t, out)
+		if m["tool_choice"] != "required" {
+			t.Fatalf("required must pass through, got %v", m["tool_choice"])
+		}
+	})
 }
 
 // TestConcealOpenCodeV2LeavesUnparseableBodyAlone guards the passthrough.
