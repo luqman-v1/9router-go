@@ -9,8 +9,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"9router/proxy/internal/constants"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor/mcodelease"
@@ -103,6 +105,39 @@ func isMinimaxLease(req *Request) bool {
 	return mcodelease.IsLeaseConnection(req.ConnData)
 }
 
+// minimaxCodeClientCache memoizes one derived client per (base client,
+// timeout). Deriving a client clones its transport chain, and a clone starts
+// with an empty connection pool — so a per-request derivation would throw
+// keep-alive away on every turn. The map is bounded by the base clients the
+// chat handler owns (its own plus the bounded proxy-pool/relay cache), so it
+// cannot grow without limit.
+var minimaxCodeClientCache sync.Map
+
+// minimaxCodeClient applies the MiniMax Code response-header wait to req.Client.
+// Both regions can hold response headers until generation finishes, which
+// outlives the shared bound, so this lane gets its own wait while every other
+// provider keeps the global one (decolua/9router@3ae3a417d6). An unset, empty,
+// invalid or non-positive value falls back to the FETCH_CONNECT_TIMEOUT_MS
+// behaviour the base client already carries, and the base client — with its
+// proxy, relay and strict-proxy wiring — is never mutated.
+func minimaxCodeClient(req *Request) *http.Client {
+	client := req.Client
+	timeout, ok := constants.ResolveMinimaxCodeResponseHeaderTimeout()
+	if !ok {
+		return client
+	}
+	key := struct {
+		client  *http.Client
+		timeout time.Duration
+	}{client, timeout}
+	if cached, ok := minimaxCodeClientCache.Load(key); ok {
+		return cached.(*http.Client)
+	}
+	derived := proxy.WithResponseHeaderTimeout(client, timeout)
+	actual, _ := minimaxCodeClientCache.LoadOrStore(key, derived)
+	return actual.(*http.Client)
+}
+
 func ForwardMinimaxCode(w http.ResponseWriter, req *Request) error {
 	// A lease connection borrows the desktop app's sign-in instead of holding
 	// its own refresh token, so the bearer has to be fetched from the local
@@ -122,7 +157,7 @@ func ForwardMinimaxCode(w http.ResponseWriter, req *Request) error {
 		body = EnsureClaudeMessagesFor(body, "minimax-code", req.ModelName)
 	}
 
-	resp, err := proxy.DoRequest(reqCtx(req), req.Client, http.MethodPost,
+	resp, err := proxy.DoRequest(reqCtx(req), minimaxCodeClient(req), http.MethodPost,
 		minimaxCodeMessagesURL(req.Config), minimaxCodeHeaders(req), body)
 	if err != nil {
 		// A leased token that the desktop app has rotated since it was
