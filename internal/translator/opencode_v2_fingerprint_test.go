@@ -204,6 +204,20 @@ func TestConcealOpenCodeV2ToolChoiceRules(t *testing.T) {
 			t.Fatalf("genuine forced choice must survive, got %v", m["tool_choice"])
 		}
 	})
+	t.Run("hosted web_search pin relaxes to auto on chat lane", func(t *testing.T) {
+		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"messages":[{"role":"user","content":"hi"}],"tool_choice":{"type":"web_search"}}`), false, false)
+		m := decodeShaped(t, out)
+		if m["tool_choice"] != "auto" {
+			t.Fatalf("hosted pin must relax to auto, got %v", m["tool_choice"])
+		}
+	})
+	t.Run("hosted web_search pin relaxes to auto on responses lane", func(t *testing.T) {
+		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"instructions":"x","input":[{"role":"user","content":"hi"}],"tool_choice":{"type":"web_search"}}`), true, false)
+		m := decodeShaped(t, out)
+		if m["tool_choice"] != "auto" {
+			t.Fatalf("hosted pin must relax to auto, got %v", m["tool_choice"])
+		}
+	})
 	t.Run("responses forceAuto", func(t *testing.T) {
 		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"instructions":"x","input":[],"tool_choice":{"type":"function","name":"probe"}}`), true, true)
 		m := decodeShaped(t, out)

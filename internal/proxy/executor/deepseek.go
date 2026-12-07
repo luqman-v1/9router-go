@@ -56,3 +56,33 @@ func NormalizeDeepSeekThinkingToolChoice(body []byte) []byte {
 	}
 	return out
 }
+
+// DowngradeForcedToolChoice rewrites any tool_choice other than
+// "auto"/"required"/"none" to "auto", leaving every other field untouched.
+// It is the relaxation for upstreams that answer a forced pin (a named tool
+// or a hosted object choice such as {"type":"web_search"}) with a hard 400
+// while serving the same turn fine with "auto": downgrading loses only the
+// forcing, never the tool declarations beside it. The three string values
+// pass through because the rejecting upstreams accept them by name.
+// Callers gate it on the exact provider/model that is known to reject the
+// pin — the allowlist stays closed until a model is probed (the
+// isOpenCodeAutoToolChoiceModel shape).
+func DowngradeForcedToolChoice(body []byte) []byte {
+	var reqMap map[string]any
+	if err := json.Unmarshal(body, &reqMap); err != nil {
+		return body
+	}
+	tc, ok := reqMap["tool_choice"]
+	if !ok || tc == nil {
+		return body
+	}
+	if s, isStr := tc.(string); isStr && (s == "auto" || s == "required" || s == "none") {
+		return body
+	}
+	reqMap["tool_choice"] = "auto"
+	out, err := marshalStable(reqMap)
+	if err != nil {
+		return body
+	}
+	return out
+}

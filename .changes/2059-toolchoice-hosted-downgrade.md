@@ -1,0 +1,4 @@
+### Fixed
+
+- **nous/stealth/tinsel-alpha no longer 400s on a forced `tool_choice`** — the model accepts only `"auto"`/`"required"`/`"none"` and answered a named or hosted pin with a hard 400 that failed the whole combo attempt. The gateway now downgrades such a pin to `"auto"` for this exact provider/model at the last seam before dispatch (mirroring the DeepSeek thinking downgrade); the accepted string values pass through untouched.
+- **A hosted `tool_choice` pin (`{"type":"web_search"}`) no longer leaks onto the Chat wire** — a Responses client asking for hosted search had its declaration dropped by the Chat conversion but its pin forwarded verbatim, which strict upstreams reject (surfacing as an in-band stream error on the opencode free lane). The conversion now relaxes a hosted pin to `"auto"`, and the opencode v2 gate shape does the same, so the turn serves its declared function tools instead of dying mid-stream.
