@@ -139,7 +139,7 @@ func TestEnforceBlockedIPAuthenticatedOperatorRecovery(t *testing.T) {
 
 	// A valid dashboard session from the same blocked IP is admitted so the
 	// operator can reach /api/blocked-ips to unblock it.
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
