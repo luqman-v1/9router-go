@@ -450,3 +450,52 @@ func seedPruneRow(t *testing.T, db *sql.DB, id int64, provider, clientKey, apiKe
 		 VALUES (?, ?, ?, 'gpt-4o', 'pgprobe-conn', ?, ?, '/v1/chat/completions', ?, ?, 0, 'success', '{}', '')`,
 		id, ts, provider, apiKey, clientKey, prompt, compl)
 }
+
+// TestPostgresBootstrapWithoutRebind drives the schema bootstrap the way
+// dbmigrate's import path does: a raw pgx handle, no rebind connector. Every
+// `?` left in schema_postgres.go is a syntax error on that path while the
+// gateway's own queries work, so this is the only place a leak can be caught
+// before a release. It also re-checks the default-plan seed, which is the
+// statement that leaked.
+func TestPostgresBootstrapWithoutRebind(t *testing.T) {
+	dsn := os.Getenv("TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEST_PG_DSN not set: this bootstrap needs a live PG16")
+	}
+	ctx := context.Background()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open pg: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatalf("pg unreachable: %v", err)
+	}
+	if err := EnsureCoreSchema(db); err != nil {
+		t.Fatalf("EnsureCoreSchema(pg, no rebind): %v", err)
+	}
+	// Read back with the raw driver's own placeholder form: the Repo layer
+	// above always rides the rebind connector, so a `?` here would be an
+	// artifact of the test, not of the code under it.
+	var name string
+	if err := db.QueryRowContext(ctx,
+		`SELECT name FROM plans WHERE id = 'default'`,
+	).Scan(&name); err != nil {
+		t.Fatalf("read default plan: %v", err)
+	}
+	if name != "Default" {
+		t.Errorf("default plan name = %q, want Default", name)
+	}
+	// The json_extract shim is installed by the same bootstrap and must
+	// answer array-indexed paths on this path too.
+	var warning string
+	if err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(json_extract($1, '$.anomalies[0].message'), '')`,
+		`{"anomalies":[{"message":"loop detected"}]}`,
+	).Scan(&warning); err != nil {
+		t.Fatalf("json_extract array path: %v", err)
+	}
+	if warning != "loop detected" {
+		t.Errorf("json_extract('$.anomalies[0].message') = %q, want %q", warning, "loop detected")
+	}
+}

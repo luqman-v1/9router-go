@@ -546,9 +546,13 @@ func schemaPostgresWithSeed(ctx context.Context, db *sql.DB, seed bool) error {
 	// "default" reads as unplanned on PostgreSQL while the same key resolves
 	// to a plan on SQLite. ON CONFLICT DO NOTHING keeps it stable across
 	// boots, so an operator's edit of the row survives.
+	// $1/$2 placeholders, not `?`: this bootstrap also runs through
+	// dbmigrate's import path, which opens pgx directly without the rebind
+	// connector the gateway's queries rely on, and an unrebound `?` is a
+	// syntax error there.
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO plans (id, tenant_id, name, description, limit_micros, limit_tokens, rpm_limit, tpm_limit, concurrency_limit, period, alert_pct, hard_cutoff, allowed_models, created_at, updated_at)
-		 VALUES ('default', 'default', 'Default', 'Default plan for existing keys', 0, 0, 0, 0, 0, 'monthly', 80, FALSE, '', ?, ?)
+		 VALUES ('default', 'default', 'Default', 'Default plan for existing keys', 0, 0, 0, 0, 0, 'monthly', 80, FALSE, '', $1, $2)
 		 ON CONFLICT (id) DO NOTHING`,
 		time.Now().UTC().Format(time.RFC3339),
 		time.Now().UTC().Format(time.RFC3339),

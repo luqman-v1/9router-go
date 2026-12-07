@@ -65,7 +65,7 @@ jobs:
           TEST_PG_DSN: postgres://router:router@localhost:5432/router?sslmode=disable
         run: |
           go test -count=1 \
-            -run 'TestJSONShimDifferential|TestRenameProviderNodeCarriesReferences|TestPlansTableProbeAnswersOnBothEngines|TestDefaultPlanResolvesForKeyOnBothEngines|TestRequestDetailLoopWarningArrayPath|TestAuditQueryCaseFoldsOnBothEngines|TestPruneUsageHistoryRunsOnBothEngines' \
+            -run 'TestJSONShimDifferential|TestRenameProviderNodeCarriesReferences|TestPlansTableProbeAnswersOnBothEngines|TestDefaultPlanResolvesForKeyOnBothEngines|TestRequestDetailLoopWarningArrayPath|TestAuditQueryCaseFoldsOnBothEngines|TestPruneUsageHistoryRunsOnBothEngines|TestPostgresBootstrapWithoutRebind' \
             ./internal/db/ -v
 
       - name: Export/Import round-trip
