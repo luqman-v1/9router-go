@@ -261,10 +261,10 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 
 	converted, err := translator.ResponsesToChatRequest(*body)
 	if err != nil {
-		// A fail-closed allowed_tools filter is a client error, not a gateway
-		// fault: surface it as a 4xx instead of forwarding a body the provider
-		// would reject.
-		if errors.Is(err, translator.ErrInvalidToolChoice) {
+		// A fail-closed allowed_tools filter or an input item with no role is
+		// a client error, not a gateway fault: surface it as a 4xx instead of
+		// forwarding a body the provider would reject.
+		if errors.Is(err, translator.ErrInvalidToolChoice) || errors.Is(err, translator.ErrMissingMessageRole) {
 			return nil, err
 		}
 		log.Error("chat", "responses request conversion failed", "error", err)
