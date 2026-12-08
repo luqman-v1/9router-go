@@ -310,4 +310,25 @@ func TestGeminiWebImageClientGuardsBothTransports(t *testing.T) {
 			t.Errorf("%s client has no CheckRedirect policy, so a hop into a private range is followed", name)
 		}
 	}
+
+	// The strict dialer on the caller-supplied client refuses a loopback
+	// target at connect time even under the default ALLOW_PRIVATE_NETWORKING,
+	// which is what closes the rebind window between the pre-flight lookup
+	// and the dial. The configured-origin client keeps the operator's
+	// transport and reaches the same address.
+	for _, proxyEnv := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		t.Setenv(proxyEnv, "")
+	}
+	loopback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer loopback.Close()
+	if _, err := geminiWebImageClient().Get(loopback.URL); err == nil {
+		t.Error("the caller-supplied client reached a loopback address; the strict dialer must refuse it")
+	}
+	resp, err := geminiWebConfiguredImageClient().Get(loopback.URL)
+	if err != nil {
+		t.Fatalf("the configured-origin client could not reach the configured origin: %v", err)
+	}
+	_ = resp.Body.Close()
 }

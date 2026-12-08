@@ -228,7 +228,8 @@ func geminiWebResolveImage(ctx context.Context, source geminiWebImageSource, con
 	// The pre-flight answers before the dial, so a refused target costs no
 	// connection at all; the strict transport's connect-time guard is the
 	// boundary itself, covering the rebind between this lookup and the dial.
-	if !geminiWebConfiguredImageOrigin(parsed, configuredOrigin) {
+	configuredImageOrigin := geminiWebConfiguredImageOrigin(parsed, configuredOrigin)
+	if !configuredImageOrigin {
 		if err := handlerutil.AssertPublicURL(raw); err != nil {
 			return nil, geminiWebFailure(http.StatusForbidden,
 				"gemini-web: the image could not be fetched: "+geminiWebSSRFRefusal)
@@ -241,7 +242,7 @@ func geminiWebResolveImage(ctx context.Context, source geminiWebImageSource, con
 	}
 	request.Header.Set("User-Agent", geminiWebRemoteImageUserAgent)
 	request.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-	response, err := geminiWebImageClientFor(configuredOrigin).Do(request)
+	response, err := geminiWebImageClientFor(configuredImageOrigin).Do(request)
 	if err != nil {
 		return nil, geminiWebFailure(http.StatusBadGateway,
 			"gemini-web: the image could not be fetched: "+err.Error())
@@ -315,11 +316,15 @@ func geminiWebConfiguredImageOrigin(parsed *url.URL, configuredOrigin string) bo
 }
 
 // geminiWebImageClientFor picks the client a remote image is fetched with.
-func geminiWebImageClientFor(configuredOrigin string) *http.Client {
-	if configuredOrigin == "" {
-		return geminiWebImageClient()
+// The verdict is per URL, not per connection: only an image served by the
+// connection's own configured origin rides the configured-origin transport;
+// every caller-supplied URL gets the strict one, so the DNS-rebind window
+// between the pre-flight and the dial is closed by the strict dialer.
+func geminiWebImageClientFor(configuredOrigin bool) *http.Client {
+	if configuredOrigin {
+		return geminiWebConfiguredImageClient()
 	}
-	return geminiWebConfiguredImageClient()
+	return geminiWebImageClient()
 }
 
 // geminiWebImageClient is the client a caller-supplied image is fetched with.
