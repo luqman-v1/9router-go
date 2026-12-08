@@ -274,6 +274,38 @@ func TestComboAvailability_VendorQualifiedNodeSeatServedNotSilentlyDropped(t *te
 	}
 }
 
+// The inactive-provider gate reads ProviderActiveStatus, whose shared SQL
+// only compiled on SQLite: a failed read left the map empty and every entry
+// read as available, so a combo routed to a provider with no live connection
+// (#2050). The gate must actually exclude a provider whose rows are all off.
+func TestComboAvailability_InactiveProviderGateExcludesProvider(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections`); err != nil {
+		t.Fatalf("clear connections: %v", err)
+	}
+
+	repo := db.NewRepo(database)
+	seedAvailabilityConnection(t, repo, "conn-oai", "openai", 0, "http://127.0.0.1:1")
+	seedAvailabilityConnection(t, repo, "conn-ds", "deepseek", 1, "http://127.0.0.1:2")
+
+	h := NewChatHandler(repo)
+	avail := h.loadComboAvailability(context.Background())
+
+	if avail.providerActive["openai"] {
+		t.Error("openai must read inactive: every connection row is switched off")
+	}
+	if !avail.providerActive["deepseek"] {
+		t.Error("deepseek must read active")
+	}
+	if avail.isEntryAvailable("openai/gpt-4o") {
+		t.Error("an inactive provider's model must not be available to a combo")
+	}
+	if !avail.isEntryAvailable("deepseek/deepseek-chat") {
+		t.Error("an active provider's model must stay available to a combo")
+	}
+}
+
 func TestComboAvailability_AllDisabledFallsBackOrReturns503Safely(t *testing.T) {
 	var fbHits atomic.Int32
 	fbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

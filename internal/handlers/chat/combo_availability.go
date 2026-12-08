@@ -36,6 +36,11 @@ func (h *ChatHandler) loadComboAvailability(ctx context.Context) *comboAvailabil
 	}
 	if status, err := h.Repo.ProviderActiveStatus(ctx); err == nil {
 		avail.providerActive = status
+	} else {
+		// The read is a filter, so failing to load it is never silent: with no
+		// status map every entry reads as available and a combo routes to a
+		// provider whose connections are all switched off. Say so loudly.
+		log.WarnCtx(ctx, "chat", "provider active status unavailable; combo provider gate skipped", "err", err)
 	}
 	if prefixMap, err := h.Repo.GetProviderNodePrefixMap(); err == nil && len(prefixMap) > 0 {
 		avail.nodeIDToPrefix = prefixMap

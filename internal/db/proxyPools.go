@@ -197,17 +197,13 @@ func (r *Repo) InsertProxyPool(d ProxyPoolData) (map[string]any, error) {
 	if d.IsActive != nil {
 		active = *d.IsActive
 	}
-	isActiveInt := 0
-	if active {
-		isActiveInt = 1
-	}
 	dataBytes, err := json.Marshal(d)
 	if err != nil {
 		return nil, fmt.Errorf("marshal pool data: %w", err)
 	}
 	_, err = r.db.Exec(
 		`INSERT INTO proxyPools (id, isActive, testStatus, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, isActiveInt, "unknown", string(dataBytes), now, now,
+		id, active, "unknown", string(dataBytes), now, now,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("insert proxy pool: %w", err)

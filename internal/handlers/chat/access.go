@@ -363,6 +363,13 @@ func (h *ChatHandler) enforceModelAccess(w http.ResponseWriter, r *http.Request,
 	if modelID == "" {
 		return true
 	}
+	// A gateway-executed tool call (the hosted-web loop) re-enters the media
+	// lane on behalf of a request whose key already passed this gate; the
+	// synthesized request carries no credential of its own. The marker is set
+	// only by in-process code, never from an inbound header.
+	if handlerutil.IsInternalTool(r.Context()) {
+		return true
+	}
 	err := h.checkModelAccessCtx(r.Context(), requestKey(r), modelID)
 	if err == nil {
 		return true
