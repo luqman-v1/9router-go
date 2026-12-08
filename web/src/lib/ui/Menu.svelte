@@ -23,7 +23,8 @@
   header is tightest.
 -->
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { tick, type Snippet } from 'svelte'
+  import { pushEscapeHandler } from './escapeStack'
   import { portal } from './portal'
   import { maxPanelWidth, placePanel, placementStyle } from './menuPosition'
 
@@ -56,6 +57,7 @@
      * rather than one verb among several.
      */
     iconOnly?: boolean
+    compact?: boolean
     children?: Snippet
   }
 
@@ -68,6 +70,7 @@
     hideLabel = false,
     fullWidth = false,
     iconOnly = false,
+    compact = false,
     children,
   }: Props = $props()
 
@@ -101,16 +104,37 @@
     open = false
   }
 
+  function items(): HTMLButtonElement[] {
+    return [...(panel?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ?? [])]
+  }
+
+  function closeAndFocus(): void {
+    close()
+    trigger?.focus()
+  }
+
+  async function toggle(): Promise<void> {
+    open = !open
+    if (!open) return
+    await tick()
+    items()[0]?.focus()
+  }
+
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') {
-      close()
-      // Return focus to the trigger so the keyboard path resumes where it left off.
-      trigger?.focus()
+    if (event.key === 'Tab') {
+      closeAndFocus()
       return
     }
-    // A menu left open behind the next control makes the following focusable
-    // element unreachable, so Tab closes it instead.
-    if (event.key === 'Tab') close()
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const available = items()
+    if (available.length === 0) return
+    const current = available.findIndex((item) => item === document.activeElement)
+    const next = event.key === 'Home' ? 0
+      : event.key === 'End' ? available.length - 1
+        : event.key === 'ArrowDown' ? (current + 1) % available.length
+          : (current < 0 ? available.length - 1 : (current - 1 + available.length) % available.length)
+    available[next]?.focus()
   }
 
   $effect(() => {
@@ -127,13 +151,13 @@
     }
 
     document.addEventListener('click', handleDocClick)
-    document.addEventListener('keydown', onKeydown)
+    const stopEscape = pushEscapeHandler(closeAndFocus)
     window.addEventListener('resize', reposition)
     window.addEventListener('scroll', reposition, true)
 
     return () => {
       document.removeEventListener('click', handleDocClick)
-      document.removeEventListener('keydown', onKeydown)
+      stopEscape()
       window.removeEventListener('resize', reposition)
       window.removeEventListener('scroll', reposition, true)
     }
@@ -152,12 +176,13 @@
     aria-expanded={open}
     aria-label={label}
     disabled={disabled}
-    onclick={() => (open = !open)}
-    onkeydown={onKeydown}
+    onclick={toggle}
     class="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-main shadow-sm transition-colors hover:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 disabled:opacity-50 sm:px-3 sm:text-sm {fullWidth
       ? 'w-full justify-center py-2.5 text-sm'
       : iconOnly
-        ? 'w-9 justify-center bg-transparent px-0 py-0 shadow-none'
+        ? compact
+          ? 'size-7 justify-center rounded-lg bg-transparent p-0 shadow-none sm:px-0'
+          : 'w-9 justify-center bg-transparent px-0 py-0 shadow-none'
         : ''}"
   >
     <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">
@@ -194,7 +219,7 @@
         // Every entry is a verb that runs and is done, so the menu closes on
         // pick. Delegating here rather than in each item keeps the entries
         // plain buttons that do not need to know about the menu above them.
-        if ((e.target as HTMLElement).closest('button')) close()
+        if ((e.target as HTMLElement).closest('button')) closeAndFocus()
       }}
       class="fixed z-50 w-max max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-elev)]"
     >
