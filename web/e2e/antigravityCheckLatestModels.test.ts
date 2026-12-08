@@ -50,7 +50,18 @@ describe('Check Latest Models on Antigravity', () => {
   test('an upstream rejection keeps the operator on the provider page', async () => {
     await page.goto(`${app.baseURL}/dashboard/providers/antigravity`)
 
-    const button = page.getByRole('button', { name: /Check Latest Models/i })
+    const actions = page.getByRole('button', { name: 'Model actions' })
+    const menu = page.getByRole('menu', { name: 'Model actions' })
+    await actions.press('Enter')
+    await menu.waitFor()
+    expect(await menu.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('End')
+    expect(await menu.getByRole('menuitem', { name: 'Disable All' }).evaluate((el) => el === document.activeElement)).toBe(true)
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+    expect(await actions.evaluate((el) => el === document.activeElement)).toBe(true)
+    await actions.click()
+    const button = page.getByRole('menuitem', { name: 'Check Latest Models' })
     // The toolbar only renders once the connection poll has answered, so the
     // wait is about the page settling rather than the button being late work.
     await button.waitFor({ state: 'visible', timeout: 15_000 })

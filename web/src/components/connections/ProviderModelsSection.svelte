@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Button from '../../lib/ui/Button.svelte'
+  import MenuItem from '../../lib/ui/MenuItem.svelte'
+  import Menu from '../../lib/ui/Menu.svelte'
   import { untrack, type Snippet } from 'svelte'
   import {
     api,
@@ -1815,7 +1818,7 @@
   {:else}
   <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
     <!-- Header -->
-    <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <h2 class="text-lg font-semibold">Available Models</h2>
         {#if modelDeprecationCount > 0}
@@ -1842,17 +1845,58 @@
         {/if}
       </div>
 
-      <div class="flex gap-2">
-        <button
-          type="button"
-          onclick={handleToggleAllModels}
-          class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
-        >
-          <span class="material-symbols-outlined text-[18px]">block</span>
-          {allDisabled ? 'Enable All' : 'Disable All'}
-        </button>
+      <div class="flex flex-wrap items-center gap-2">
+        <Button variant="primary" size="sm" icon="add" onclick={() => {
+          editingModel = null
+          showAddCustomModelModal = true
+        }}>
+          Add Model
+        </Button>
+        <Menu label="Model actions" triggerIcon="more_vert" hideLabel iconOnly compact>
+          {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'commandcode' || providerId === 'commandcode-goat' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
+            <MenuItem
+              label={(providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team') ? 'Fetch Qoder Models' : 'Import from /models'}
+              icon="download"
+              disabled={isImportingLiveCatalogModels}
+              onSelect={handleImportLiveCatalogModels}
+            />
+          {/if}
+          {#if visibleModels.length > 0}
+            <MenuItem
+              label={`Check All Models (${visibleModels.length})`}
+              icon="troubleshoot"
+              disabled={isCheckingAll}
+              onSelect={handleCheckAllModels}
+            />
+          {/if}
+          {#if providerConnections.some((c) => c.isActive !== 0)}
+            {#if canListLiveModels}
+              <MenuItem label="Check Latest Models" icon="cached" disabled={isCheckingLatest} onSelect={handleCheckLatestModels} />
+            {/if}
+            <MenuItem label="Sync Models" icon="sync" disabled={isSyncingModels} onSelect={handleSyncModelDeprecations} />
+          {/if}
+          <div role="separator" class="my-1 border-t border-border-subtle"></div>
+          {#if visibleModels.length > 0}
+            <MenuItem label="Disable dead models" icon="heart_broken" danger disabled={isCheckingAll} onSelect={handleAutoDisableDeadModels} />
+          {/if}
+          <MenuItem
+            label={allDisabled ? 'Enable All' : 'Disable All'}
+            icon={allDisabled ? 'check' : 'block'}
+            danger={!allDisabled}
+            onSelect={handleToggleAllModels}
+          />
+        </Menu>
       </div>
     </div>
+
+    {#if isCheckingAll || isCheckingLatest || isImportingLiveCatalogModels || isSyncingModels}
+      <p role="status" class="mb-3 text-xs text-text-muted">
+        {#if isCheckingAll}Checking models ({checkAllProgress.done}/{checkAllProgress.total}).{/if}
+        {#if isCheckingLatest}Checking for new models.{/if}
+        {#if isImportingLiveCatalogModels}Fetching the model catalog.{/if}
+        {#if isSyncingModels}Syncing models.{/if}
+      </p>
+    {/if}
 
     {#if activeModelTestError}
       {@const isBlockedSeverity = checkAllSummary?.severity === 'blocked'}
@@ -2100,89 +2144,6 @@
         </div>
       {/each}
 
-      <!-- Add Model button inside the same flex-wrap -->
-      <button
-        type="button"
-        onclick={() => {
-          editingModel = null
-          showAddCustomModelModal = true
-        }}
-        class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-2 text-xs text-primary transition-colors hover:border-primary hover:bg-primary/5 sm:w-auto cursor-pointer"
-      >
-        <span class="material-symbols-outlined text-sm">add</span>
-        Add Model
-      </button>
-
-      {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'commandcode' || providerId === 'commandcode-goat' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
-        <button
-          type="button"
-          onclick={handleImportLiveCatalogModels}
-          disabled={isImportingLiveCatalogModels}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-        >
-          <span class="material-symbols-outlined text-sm {isImportingLiveCatalogModels ? 'animate-spin' : ''}">
-            {isImportingLiveCatalogModels ? 'progress_activity' : 'download'}
-          </span>
-          {isImportingLiveCatalogModels
-            ? 'Fetching...'
-            : providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team'
-              ? 'Fetch Qoder Models'
-              : 'Import from /models'}
-        </button>
-      {/if}
-
-      {#if visibleModels.length > 0}
-        <button
-          type="button"
-          onclick={handleCheckAllModels}
-          disabled={isCheckingAll}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title="Send a minimal request to every model and mark the ones that fail"
-        >
-          <span class="material-symbols-outlined text-sm">{isCheckingAll ? 'progress_activity' : 'troubleshoot'}</span>
-          {isCheckingAll
-            ? `Checking ${checkAllProgress.done}/${checkAllProgress.total}...`
-            : `Check All Models (${visibleModels.length})`}
-        </button>
-        <button
-          type="button"
-          onclick={handleAutoDisableDeadModels}
-          disabled={isCheckingAll}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-2 text-xs text-amber-600 transition-colors sm:w-auto cursor-pointer disabled:opacity-50 dark:text-amber-400"
-          title="Disable every model whose last probe failed or whose account is in cooldown. They stop appearing in /v1/models and every model picker, and leave the combos they were in."
-        >
-          <span class="material-symbols-outlined text-sm">heart_broken</span>
-          Disable dead models
-        </button>
-      {/if}
-
-      {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
-        <button
-          type="button"
-          onclick={handleCheckLatestModels}
-          disabled={isCheckingLatest}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title="Fetch the provider's live catalog and list models you have not added yet"
-        >
-          <span class="material-symbols-outlined text-sm">{isCheckingLatest ? 'progress_activity' : 'cached'}</span>
-          {isCheckingLatest ? 'Checking...' : 'Check Latest Models'}
-        </button>
-      {/if}
-
-      {#if providerConnections.some((c) => c.isActive !== 0)}
-        <button
-          type="button"
-          onclick={handleSyncModelDeprecations}
-          disabled={isSyncingModels}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title="Re-read the provider's live catalog and clear the Deprecated badge from any model it still serves"
-        >
-          <span class="material-symbols-outlined text-sm {isSyncingModels ? 'animate-spin' : ''}">
-            {isSyncingModels ? 'progress_activity' : 'sync'}
-          </span>
-          {isSyncingModels ? 'Syncing...' : 'Sync Models'}
-        </button>
-      {/if}
     </div>
 
     {#if latestModels.length > 0 || latestError}
