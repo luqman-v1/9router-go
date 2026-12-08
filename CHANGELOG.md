@@ -1,5 +1,62 @@
 # Changelog
 
+## [v1.9.18-exp.16] - 2026-12-08
+
+### OpenCode: lane routing reads each provider's live roster
+
+- The live OpenCode feed declares, per model, which APIs it serves (`api` plus `recommended_api`). The gateway now publishes that contract into routing before the static tables, so any Responses-only (or Messages-only, or Chat-only) model the feed lists is routed to its declared lane without a code change — including ids no static table has heard of.
+- The v2 fingerprint advertises builtin `websearch`/`webfetch` on every keyless lane (Chat, Responses, Messages; free executor, Zen, and Go-free). A call to a builtin this request's own shaping injected is now executed by the gateway and fed back as a results turn, instead of leaking `tool_calls` to a client that cannot run it. A builtin the caller declared itself keeps its own declaration and is never intercepted, and a native Responses client keeps its streamed tail untouched.
+
+### refactor(web): split the presets workspace out of JailbreakView
+
+`web/src/components/JailbreakView.svelte` was 1579 LOC. The presets workspace — filter/sort/search, pagination, multi-select with batch export/delete, per-row edit/duplicate/delete — is one self-contained lane. It reads the preset library and usage counters the parent loads; everything else (selection, paging, sorting, batch status) is its own.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `JailbreakView.svelte` | 1262 | page load, summary, global excludes, bindings, per-key editor, tester, preset modal, test-match |
+| `jailbreak/JailbreakPresets.svelte` | 369 | preset list: filter/sort/pagination, selection, batch actions, row actions |
+
+Create/edit stay with the parent because they drive the preset modal; the workspace calls back into them. Refresh and error reporting go through the callbacks the parent already had (`load`, `importStatus`). The markup is byte-identical apart from the three rewired callbacks.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+```
+
+Refs #1516
+
+### OpenCode: subq-savant tool rounds stop failing `input/N/output`
+
+- `subq-savant-1.4-free` is published by the live zen/go rosters with Responses as its only API, but the gateway routed it on `/chat/completions`. That adapter mints a `function_call_output` it cannot fill, so a replayed tool history (assistant `tool_calls` + `tool` results) answered `400 validation_error: input/4/output: must be string; must be array; must match a schema in anyOf`.
+- The model is now declared Responses-only on the `opencode`, `opencode-zen` and `opencode-go` lanes (curated entries plus a `subq-savant` family fallback), and the free executor translates a Chat body to `input[]` through the shared Responses lane. A `-free` id reached through the go provider takes the same keyless gate. Its v2 fingerprint also advertises builtin `websearch`/`webfetch`; calls to either name are buffered and executed by the gateway, then fed back as a user results turn.
+- Verified end to end against a gate-shaped mock: the reported history reaches `/inference/openai/v1/responses` as `function_call`/`function_call_output` pairs whose `output` is a string, and answers 200 for streaming and non-streaming Chat clients. A native `/v1/responses` client is still relayed untouched.
+- `TestForwardOpencode_SubqSavantToolHistoryUsesResponses`, `TestForwardOpencodeGoFree_SubqSavantUsesResponses`, the zen free-lane table, and `TestGetModelFormats_SubqSavantIsResponsesOnly` pin the routing; the undeclared-model fixture in the tool-choice test moved to an id that is still undeclared.
+
+### ci(release): dispatch the OpenWrt and wiki companions too
+
+The release workflow asked one companion (`9router-go/android`) to build for the
+tag it had just published. The other two companions had the same gap in reverse:
+`9router-go/openwrt` only built packages for a tag somebody cut by hand, and
+`9router-go/wiki` only refreshed its mirror on a daily cron, so a release could
+ship with packages and published docs still describing the previous one.
+
+The dispatch step now posts `gateway-release` (same event, same
+`{tag, channel}` payload) to `9router-go/android`, `9router-go/openwrt` and
+`9router-go/wiki`, in that order and in one loop. The receiver side is each
+repository's own change: openwrt replays `scripts/release.sh --yes <tag>` and
+then dispatches its `release.yml` for the tag; the wiki adds
+`repository_dispatch` to `sync-upstream.yml` and mirrors the released tag rather
+than `main`.
+
+Nothing else moved: the step still runs only for a tag push, still classifies the
+channel from the tag, still skips when `APP_DISPATCH_TOKEN` is unset, and still
+prints every accepted repository because a repository with no matching
+subscriber answers 204 and starts nothing.
+
 ## [v1.9.18-exp.15] - 2026-12-08
 
 ### OpenCode hosted web results reach the model as text
