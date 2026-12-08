@@ -45,9 +45,9 @@ func (s sqlPolicyStore) ListGuardrailPolicies(scope, scopeID string) ([]policy, 
 	rows, err := s.db.QueryContext(
 		ctx,
 		`SELECT config FROM guardrail_policies
-		 WHERE tenant_id = 'default' AND scope = ? AND scope_id = ? AND enabled = 1
+		 WHERE tenant_id = 'default' AND scope = ? AND scope_id = ? AND enabled = ?
 		 ORDER BY id`,
-		scope, scopeID,
+		scope, scopeID, true,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("guardrails: list policies: %w", err)
@@ -95,8 +95,9 @@ func (s sqlPolicyStore) ListAllGuardrailPolicies(ctx context.Context) (map[scope
 	rows, err := s.db.QueryContext(
 		ctx,
 		`SELECT scope, scope_id, config FROM guardrail_policies
-		 WHERE tenant_id = 'default' AND enabled = 1
+		 WHERE tenant_id = 'default' AND enabled = ?
 		 ORDER BY id`,
+		true,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("guardrails: list all policies: %w", err)

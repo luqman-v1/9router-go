@@ -70,8 +70,9 @@ func (h *OAuthHandler) saveFreePiConnection(w http.ResponseWriter, r *http.Reque
 	if getErr == nil && existing != nil {
 		err = h.Repo.ReplaceProviderConnectionPayload(ctx, connID, connName, string(dataBytes))
 		if err == nil && existing.IsActive == 0 {
+			// BOOLEAN on PostgreSQL: bind the flag, not the SQLite 1.
 			_, err = h.Repo.RawDB().ExecContext(ctx,
-				"UPDATE providerConnections SET isActive = 1 WHERE id = ?", connID)
+				"UPDATE providerConnections SET isActive = ? WHERE id = ?", true, connID)
 		}
 	} else {
 		err = h.createSealedConnection(ctx, connID, providers.FreePiProviderID, "oauth", connName, dataBytes)

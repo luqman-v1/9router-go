@@ -234,8 +234,11 @@ func zcodeExistingIdentity(ctx context.Context, db *sql.DB, email string) (strin
 	if db == nil || email == "" {
 		return "", nil
 	}
+	// isActive is BOOLEAN on PostgreSQL: bind the flag rather than the SQLite
+	// 1 literal, which has no boolean = integer operator there.
 	rows, err := db.QueryContext(ctx,
-		"SELECT id, data FROM providerConnections WHERE provider = 'zcode' AND isActive = 1 ORDER BY updatedAt DESC")
+		"SELECT id, data FROM providerConnections WHERE provider = 'zcode' AND isActive = ? ORDER BY updatedAt DESC",
+		true)
 	if err != nil {
 		return "", nil
 	}
