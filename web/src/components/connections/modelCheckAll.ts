@@ -81,3 +81,72 @@ export function getBlockedModelIds(statuses: Record<string, ModelTestStatus>): s
     .filter(([, s]) => s === 'blocked')
     .map(([id]) => id)
 }
+
+// --- Latest real-request outcome -------------------------------------------
+//
+// A probe is one short chat (`hi`, max_tokens=1024). A verified live case
+// passed that probe and then had a long `/v1/chat/completions` request
+// refused with 429 free_tier_quota_exhausted — the probe verdict was
+// correct, then stale. Real outcomes are already on disk: every served or
+// failed chat request writes a requestDetails row, and
+// `/api/usage/request-details` returns them newest-first with the canonical
+// provider (`resolveModel` output, e.g. `opencode`, never the `oc` alias)
+// and model. Overlaying that row on the probe verdict needs no new
+// telemetry and cannot paint one provider's failure on another's row.
+
+/** One `/api/usage/request-details` list row (list shape only). */
+export interface RequestDetailListRow {
+  provider?: string
+  model?: string
+  status?: string
+  timestamp?: string
+}
+
+export interface LiveRequestOutcome {
+  status: 'success' | 'error'
+  /** Raw row timestamp (RFC3339-ish), kept verbatim for the row title. */
+  at: string
+}
+
+const LIVE_FAILURE_STATUSES: Record<string, true> = { error: true }
+
+/**
+ * Latest real-request outcome for `provider`/`model` in a newest-first page.
+ *
+ * Matching is exact on both fields: rows for any other provider or model
+ * are ignored, so a global failure or another client's traffic can never be
+ * attributed to this row. `canceled` (client abort) is not a model failure
+ * and is skipped — the scan continues to the next older row. Returns null
+ * when the page carries no row for the pair.
+ */
+export function latestLiveRequestOutcome(
+  details: readonly RequestDetailListRow[],
+  provider: string,
+  model: string,
+): LiveRequestOutcome | null {
+  if (!provider || !model) return null
+  for (const row of details) {
+    if (row.provider !== provider || row.model !== model) continue
+    if (row.status === 'success') return { status: 'success', at: row.timestamp ?? '' }
+    if (LIVE_FAILURE_STATUSES[row.status ?? '']) {
+      return { status: 'error', at: row.timestamp ?? '' }
+    }
+    // canceled / unknown: not evidence about the model; keep scanning.
+  }
+  return null
+}
+
+/**
+ * Whether a probe pass is contradicted by a newer real failure: the latest
+ * real outcome is an error AND it is newer than the probe. A failure older
+ * than the probe says nothing about now (the probe already superseded it),
+ * and an unparseable timestamp on either side never paints stale.
+ */
+export function isProbeStale(
+  outcome: LiveRequestOutcome | null,
+  probeAtMs: number | undefined,
+): boolean {
+  if (!outcome || outcome.status !== 'error' || probeAtMs === undefined) return false
+  const at = Date.parse(outcome.at)
+  return !Number.isNaN(at) && at > probeAtMs
+}

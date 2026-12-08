@@ -57,9 +57,12 @@
   import {
     formatCheckAllSummary,
     getBlockedModelIds,
+    isProbeStale,
+    latestLiveRequestOutcome,
     parseModelTestVerdict,
     type CheckAllSummary,
     type ModelTestStatus,
+    type RequestDetailListRow,
   } from './modelCheckAll'
   import {
     applyModelListFilter,
@@ -250,12 +253,33 @@
   let connectionQuotas = $state<Record<string, ConnectionUsageResponse>>({})
   let currentTime = $state(Date.now())
 
+  // Newest real-request rows for the stale overlay. One bounded page,
+  // newest-first as the endpoint returns it; the panel this feeds is
+  // per-provider, and matching is exact provider+model, so other
+  // providers' rows in the page are simply ignored.
+  async function refreshLatestRequestDetails() {
+    const pid = providerId
+    try {
+      const res = await api.getRequestDetails(100, 0)
+      if (pid !== providerId) return
+      if (Array.isArray(res?.details)) latestRequestDetails = res.details
+    } catch {
+      // Keep the last page: a failed poll must not blank a stale chip that
+      // was already true, nor paint one that was not.
+    }
+  }
+
   onMount(() => {
     const timer = setInterval(() => {
       currentTime = Date.now()
     }, 1000)
+    void refreshLatestRequestDetails()
+    const detailsTimer = setInterval(() => {
+      void refreshLatestRequestDetails()
+    }, 10_000)
     return () => {
       clearInterval(timer)
+      clearInterval(detailsTimer)
       if (freebuffPollTimer) {
         clearInterval(freebuffPollTimer)
         freebuffPollTimer = null
@@ -795,6 +819,15 @@
   // which the latency sort reads as "put this row last", so it must stay
   // absent rather than default to 0.
   let modelTestLatency = $state<Record<string, number | undefined>>({})
+  // Probe verdicts are point-in-time: a short probe can pass while a later
+  // real request to the same model is refused (verified 429
+  // free_tier_quota_exhausted case). The verdict keeps its own timestamp so
+  // a newer real failure can paint the row stale instead of green forever.
+  let modelTestAt = $state<Record<string, number>>({})
+  // Newest real-request rows (provider/model/status/timestamp) for the
+  // stale overlay. Refreshed on mount/poll and after each sweep; a failed
+  // read keeps the last page rather than blanking rows.
+  let latestRequestDetails = $state<RequestDetailListRow[]>([])
   let activeModelTestError = $state<string | null>(null)
   let checkAllSummary = $state<CheckAllSummary | null>(null)
 
@@ -2794,6 +2827,7 @@
       const verdict = parseModelTestVerdict(res)
       modelTestStatuses[modelId] = verdict.status
       modelTestErrors[modelId] = verdict.error
+      modelTestAt[modelId] = Date.now()
       // The round trip is what the latency sort orders by, so it is kept
       // next to the verdict it came from. A failed probe still reports a
       // latency (the request completed, the model refused), and that number
@@ -2807,6 +2841,7 @@
       if (pid !== providerId) return
       modelTestStatuses[modelId] = 'error'
       modelTestLatency[modelId] = undefined
+      modelTestAt[modelId] = Date.now()
       const msg = err instanceof Error ? err.message : 'Model test failed'
       modelTestErrors[modelId] = msg
       if (!silent) activeModelTestError = `${modelId}: ${msg}`
@@ -3278,6 +3313,8 @@
     checkAllProgress = { done: 0, total: 0 }
     modelTestStatuses = {}
     modelTestErrors = {}
+    modelTestAt = {}
+    latestRequestDetails = []
     checkAllSummary = null
     activeModelTestError = null
     // The compatible-model probes share this panel's lifetime too: without
@@ -3406,6 +3443,19 @@
   // the browser (a ~30-model provider fires 30 simultaneous fetches).
   const TEST_CONCURRENCY = 6
 
+  // Latest real-request outcome for one row, or null. Provider matching
+  // tries the canonical provider id first (what resolveModel logs), then
+  // the storage alias for node-prefix rows — both exact, never fuzzy.
+  function liveOutcomeFor(modelId: string) {
+    const byCanonical = latestLiveRequestOutcome(latestRequestDetails, providerId, modelId)
+    if (byCanonical) return byCanonical
+    return latestLiveRequestOutcome(latestRequestDetails, storageAlias, modelId)
+  }
+
+  function isRowProbeStale(modelId: string): boolean {
+    return isProbeStale(liveOutcomeFor(modelId), modelTestAt[modelId])
+  }
+
   // Runs ids through the bounded pool, then publishes the sweep summary. A
   // run that outlives its provider panel publishes nothing: the verdicts it
   // produced belong to a provider this panel no longer shows.
@@ -3428,6 +3478,7 @@
       const summary = formatCheckAllSummary(modelTestStatuses)
       checkAllSummary = summary
       activeModelTestError = summary.message
+      void refreshLatestRequestDetails()
     } finally {
       if (pid === providerId) isCheckingAll = false
     }
@@ -3440,6 +3491,7 @@
     // failed verdicts it is not re-testing.
     modelTestStatuses = {}
     modelTestErrors = {}
+    modelTestAt = {}
     checkAllSummary = null
     // visibleModels, not allAvailableModels: the table below renders exactly
     // this list, so probing a disabled model produced a verdict no row could
@@ -5184,9 +5236,11 @@
         {@const rowCaps = modelCaps[model.id] ?? model.caps}
         {@const testStatus = modelTestStatuses[model.id]}
         {@const isTestingThis = testStatus === 'testing'}
+        {@const probeStale = testStatus === 'ok' && isRowProbeStale(model.id)}
+        {@const liveOutcome = liveOutcomeFor(model.id)}
         {@const isSessionActive = checkIsActiveSession(model.id)}
         <div
-          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
+          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {probeStale ? 'border-amber-500/40' : testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
         >
           <div class="flex min-w-0 items-start gap-2 sm:items-center">
             <input
@@ -5214,6 +5268,15 @@
                   </span>
                 {/if}
                 <DeprecatedBadge provider={providerId} model={model.id} />
+                {#if probeStale}
+                  <span
+                    data-testid="latest-request-failed"
+                    class="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30"
+                    title={`Latest real request failed at ${liveOutcome?.at ?? ''} — the passed probe is stale. Re-test to re-check.`}
+                  >
+                    Last failed · probe stale
+                  </span>
+                {/if}
               </div>
               <span class="flex min-w-0 items-center text-[9px] gap-1 pl-1">
                 <span class="truncate text-[9px] italic text-text-muted/70">{model.name}</span>
