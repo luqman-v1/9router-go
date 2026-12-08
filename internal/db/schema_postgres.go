@@ -651,12 +651,24 @@ func pgTableExists(ctx context.Context, db *sql.DB, table string) (bool, error) 
 // pgEnsureSQLiteCompat creates the SQLite JSON compatibility functions that
 // the gateway's query layer uses. The gateway was written against SQLite's
 // json_set/json_extract/json_valid/json()/json_each; these PL/pgSQL shims let
-// it run unchanged on PostgreSQL (PRD §4.1 option b).
+// it run unchanged on PostgreSQL (PRD §4.1 option b). The same list carries
+// the lenient-CAST shims (sqlite_int / sqlite_real) the rebind layer emits.
 //
 // All shims are idempotent (CREATE OR REPLACE FUNCTION) so they are safe to
 // re-run on every boot.
 func pgEnsureSQLiteCompat(ctx context.Context, db *sql.DB) error {
-	stmts := []string{
+	for _, stmt := range sqliteCompatStatements() {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("postgres schema: sqlite compat: %w", err)
+		}
+	}
+	return nil
+}
+
+// sqliteCompatStatements is the shim list pgEnsureSQLiteCompat installs, one
+// entry per CREATE OR REPLACE FUNCTION.
+func sqliteCompatStatements() []string {
+	return []string{
 		// json_valid(TEXT) → bool. Mirrors SQLite's json_valid: true for any
 		// text that parses as JSON (object, array, string, number, bool, null).
 		`CREATE OR REPLACE FUNCTION json_valid(v TEXT) RETURNS boolean
@@ -743,15 +755,55 @@ func pgEnsureSQLiteCompat(ctx context.Context, db *sql.DB) error {
 		   SELECT to_jsonb(args)
 		 $$`,
 
+		// sqlite_int(TEXT) → integer. Mirrors SQLite's CAST(text AS INTEGER),
+		// which coerces rather than rejects: a JSON boolean reads as 1/0 (the
+		// integer json_extract returns for it), and a leading numeric prefix
+		// is truncated ('38abc' → 38, '12.5' → 12) while a non-numeric scalar
+		// reads as 0. PostgreSQL's text→integer cast is strict and raises
+		// SQLSTATE 22P02 on every one of those shapes, which 500s the
+		// usage and compression aggregations that cast a json_extract result.
+		`CREATE OR REPLACE FUNCTION sqlite_int(v TEXT) RETURNS integer
+		 LANGUAGE plpgsql IMMUTABLE AS $$
+		 DECLARE
+		   m text[];
+		 BEGIN
+		   IF v IS NULL THEN RETURN NULL; END IF;
+		   IF v = 'true' THEN RETURN 1; END IF;
+		   IF v = 'false' THEN RETURN 0; END IF;
+		   BEGIN
+		     RETURN trunc(v::numeric)::integer;
+		   EXCEPTION WHEN OTHERS THEN
+		     m := regexp_match(v, '^\s*([-+]?[0-9]+)');
+		     IF m IS NULL THEN RETURN 0; END IF;
+		     RETURN m[1]::integer;
+		   END;
+		 END;
+		 $$`,
+
+		// sqlite_real(TEXT) → double precision. The REAL counterpart of
+		// sqlite_int: SQLite's CAST(text AS REAL) reads a leading numeric
+		// prefix and falls back to 0.0, where PostgreSQL raises 22P02.
+		`CREATE OR REPLACE FUNCTION sqlite_real(v TEXT) RETURNS double precision
+		 LANGUAGE plpgsql IMMUTABLE AS $$
+		 DECLARE
+		   m text[];
+		 BEGIN
+		   IF v IS NULL THEN RETURN NULL; END IF;
+		   IF v = 'true' THEN RETURN 1.0; END IF;
+		   IF v = 'false' THEN RETURN 0.0; END IF;
+		   BEGIN
+		     RETURN v::double precision;
+		   EXCEPTION WHEN OTHERS THEN
+		     m := regexp_match(v, '^\s*([-+]?[0-9]+\.?[0-9]*([eE][-+]?[0-9]+)?)');
+		     IF m IS NULL THEN RETURN 0.0; END IF;
+		     RETURN m[1]::double precision;
+		   END;
+		 END;
+		 $$`,
+
 		// rowid shim. PG has no rowid; a serial pk named id is the closest
 		// equivalent. The one caller (usage_retention_ledger.go:556) uses it
 		// as `WHERE rowid IN (SELECT value FROM json_each(?))`. We rewrite
 		// that call site to use `id` instead.
 	}
-	for _, stmt := range stmts {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("postgres schema: sqlite compat: %w", err)
-		}
-	}
-	return nil
 }

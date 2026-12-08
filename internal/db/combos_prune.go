@@ -144,7 +144,11 @@ func filterComboModelsJSON(rawModels string, shouldDrop func(entry string) bool)
 // providerConnections has at least one active (isActive = 1) connection.
 // Providers with zero connection rows are absent from the returned map.
 func (r *Repo) ProviderActiveStatus(ctx context.Context) (map[string]bool, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT provider, COALESCE(MAX(isActive), 0) FROM providerConnections GROUP BY provider`)
+	// The flag is cast to INTEGER before MAX: SQLite's MAX aggregates the 0/1
+	// INTEGER column directly, while PostgreSQL has no max(boolean) aggregate
+	// (SQLSTATE 42883) and needs the boolean cast first. The cast is a no-op
+	// on SQLite, so one statement serves both engines.
+	rows, err := r.db.QueryContext(ctx, `SELECT provider, COALESCE(MAX(CAST(isActive AS INTEGER)), 0) FROM providerConnections GROUP BY provider`)
 	if err != nil {
 		return nil, fmt.Errorf("provider active status: %w", err)
 	}
