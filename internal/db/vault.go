@@ -538,8 +538,8 @@ const sealedColumnsUpdate = `secretWrappedDEK = ?, secretCiphertext = ?, tokenWr
 // rawConnectionSnapshot reads a row's stored data and sealed column pairs
 // without hydrating, so a caller can pin the exact on-disk state a guarded
 // UPDATE was prepared against. A missing row returns an error.
-func (r *Repo) rawConnectionSnapshot(id string) (data string, sealed [6]string, err error) {
-	row := r.db.QueryRow(`SELECT data, `+sealedColumns+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
+func (r *Repo) rawConnectionSnapshot(ctx context.Context, id string) (data string, sealed [6]string, err error) {
+	row := r.db.QueryRowContext(ctx, `SELECT data, `+sealedColumns+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
 	if err = row.Scan(&data, &sealed[0], &sealed[1], &sealed[2], &sealed[3], &sealed[4], &sealed[5]); err != nil {
 		return "", [6]string{}, err
 	}

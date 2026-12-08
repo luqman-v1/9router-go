@@ -263,7 +263,7 @@ func (r *Repo) ReplaceProviderConnectionPayload(ctx context.Context, id, name, d
 // field untouched, so an omitted refresh token is preserved. identity is the
 // stored account identity the flow was authorized against.
 func (r *Repo) MergeReconnectOAuthData(ctx context.Context, id, provider, authType, identity string, fields map[string]any) error {
-	snapshot, snapshotPair, err := r.rawConnectionSnapshot(id)
+	snapshot, snapshotPair, err := r.rawConnectionSnapshot(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("connection %s no longer exists", id)

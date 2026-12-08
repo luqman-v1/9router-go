@@ -460,8 +460,7 @@ func TestAuthCodeReconnect_IflowForeignAccountRejected(t *testing.T) {
 // must land in the row: the reconnect merges onto the payload as it exists at
 // write time, not the snapshot taken when the popup opened.
 func TestAuthCodeReconnect_OperatorEditDuringFlowSurvives(t *testing.T) {
-	var mock *httptest.Server
-	mock = reconnectFixture(t, "fresh-access", "operator@example.com", nil, nil)
+	mock := reconnectFixture(t, "fresh-access", "operator@example.com", nil, nil)
 	defer mock.Close()
 	defer reconnectProvider(mock.URL)()
 
