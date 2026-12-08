@@ -1,0 +1,436 @@
+package executor
+
+import (
+	"bytes"
+	"context"
+	json "encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"9router/proxy/internal/proxy"
+)
+
+// Hosted web tools on the keyless OpenCode lanes.
+//
+// A client that declares a server-side tool — {"type":"web_search"} is the
+// common one — cannot have it forwarded: the provider runs the search itself,
+// and its Chat adapter then fails the turn mid-stream with "Unsupported
+// Responses output item: web_search_call". Dropping the declaration (see
+// dropHostedToolDeclarations) stops the crash but leaves the model with no
+// web access at all.
+//
+// This file is the missing half: a declared hosted web tool is replaced by a
+// function of the same purpose, and when the model calls it the gateway
+// executes the call through its own /v1/search or /v1/web/fetch lane and
+// feeds the result back as a tool message. From the model's point of view it
+// is an ordinary function tool; from the client's, the hosted capability it
+// asked for produced web-grounded text. The turn is buffered until the model
+// either answers or calls the tool, because a tool call cannot be retracted
+// once its preamble has been streamed.
+const (
+	hostedSearchName = "web_search"
+	hostedFetchName  = "web_fetch"
+
+	// hostedWebMaxRounds is how many tool executions one turn may run. A
+	// second round lets the model search, then fetch a promising result; a
+	// third only replays a loop the caller never asked to pay for.
+	hostedWebMaxRounds = 2
+
+	hostedSearchResultLimit = 8000
+	hostedFetchResultLimit  = 12000
+)
+
+// hostedWebPlan records which hosted tools the client asked for, so the
+// synthesized functions and their executions stay scoped to that request.
+type hostedWebPlan struct {
+	Search bool
+	Fetch  bool
+}
+
+// hostedSearchTypes / hostedFetchTypes are the declaration kinds that mean
+// server-side web access. Kept local: the Responses lane's hosted set also
+// covers file_search and code_interpreter, which have no lane here.
+var hostedSearchTypes = map[string]bool{
+	"web_search": true, "web_search_preview": true,
+	"web_search_2025_08_26": true, "web_search_preview_2025_03_11": true,
+}
+
+var hostedFetchTypes = map[string]bool{
+	"web_fetch": true, "web_fetch_preview": true,
+}
+
+// prepareHostedWebTools rewrites the client's hosted web declarations into
+// gateway-executed functions. A body with none is returned untouched, and the
+// whole feature stays off the ordinary path.
+func prepareHostedWebTools(body []byte) ([]byte, *hostedWebPlan) {
+	var request map[string]any
+	if len(body) == 0 || json.Unmarshal(body, &request) != nil {
+		return body, nil
+	}
+	tools, ok := request["tools"].([]any)
+	if !ok || len(tools) == 0 {
+		return body, nil
+	}
+	plan := &hostedWebPlan{}
+	out := make([]any, 0, len(tools))
+	for _, tool := range tools {
+		m, _ := tool.(map[string]any)
+		typ, _ := m["type"].(string)
+		typ = strings.TrimSpace(typ)
+		switch {
+		case hostedSearchTypes[typ]:
+			plan.Search = true
+			continue
+		case hostedFetchTypes[typ]:
+			plan.Fetch = true
+			continue
+		}
+		out = append(out, tool)
+	}
+	if !plan.Search && !plan.Fetch {
+		return body, nil
+	}
+	if plan.Search {
+		out = append(out, hostedWebFunction(hostedSearchName,
+			"Search the web. Call this with a short query whenever the answer needs current or external facts; it returns ranked results with titles, URLs and snippets.",
+			"query", "Search query"))
+	}
+	if plan.Fetch {
+		out = append(out, hostedWebFunction(hostedFetchName,
+			"Fetch a web page and return its readable text. Use it on a URL from a search result when the snippet is not enough.",
+			"url", "HTTP or HTTPS URL to fetch"))
+	}
+	request["tools"] = out
+	rewritten, err := json.Marshal(request, json.Deterministic(true))
+	if err != nil {
+		return body, nil
+	}
+	return rewritten, plan
+}
+
+// hostedWebFunction builds the function declaration the model will call.
+func hostedWebFunction(name, description, arg, argDescription string) map[string]any {
+	return map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name":        name,
+			"description": description,
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					arg: map[string]any{"type": "string", "description": argDescription},
+				},
+				"required":             []any{arg},
+				"additionalProperties": false,
+			},
+		},
+	}
+}
+
+// hostedWebCall is one function call the model made against the synthesized
+// tools.
+type hostedWebCall struct {
+	ID   string
+	Name string
+	Arg  string
+}
+
+// hostedWebCallsFromMessage reads the assistant message's tool_calls and keeps
+// only the synthesized web tools. Any other call belongs to the client and is
+// passed through untouched.
+func hostedWebCallsFromMessage(message map[string]any, plan *hostedWebPlan) []hostedWebCall {
+	rawCalls, _ := message["tool_calls"].([]any)
+	if len(rawCalls) == 0 {
+		return nil
+	}
+	calls := make([]hostedWebCall, 0, len(rawCalls))
+	for _, rawCall := range rawCalls {
+		call, _ := rawCall.(map[string]any)
+		fn, _ := call["function"].(map[string]any)
+		name, _ := fn["name"].(string)
+		if name != hostedSearchName && name != hostedFetchName {
+			continue
+		}
+		if name == hostedSearchName && !plan.Search {
+			continue
+		}
+		if name == hostedFetchName && !plan.Fetch {
+			continue
+		}
+		id, _ := call["id"].(string)
+		if id == "" {
+			id = fmt.Sprintf("call_web_%d", len(calls)+1)
+		}
+		args, _ := fn["arguments"].(string)
+		calls = append(calls, hostedWebCall{ID: id, Name: name, Arg: hostedWebArgument(args, name)})
+	}
+	return calls
+}
+
+// hostedWebArgument pulls the single string argument out of a call.
+func hostedWebArgument(arguments, name string) string {
+	key := "query"
+	if name == hostedFetchName {
+		key = "url"
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
+		return ""
+	}
+	value, _ := args[key].(string)
+	return strings.TrimSpace(value)
+}
+
+// executeHostedWebCalls runs the calls through the handler-supplied lanes. A
+// failure is returned to the model as text, not as a dead turn: the model can
+// still answer, and the client learns nothing about an internal search error.
+func executeHostedWebCalls(ctx context.Context, req *Request, calls []hostedWebCall) []string {
+	results := make([]string, len(calls))
+	for i, call := range calls {
+		var (
+			out string
+			err error
+		)
+		switch call.Name {
+		case hostedSearchName:
+			if req.WebSearch == nil {
+				err = fmt.Errorf("web search is not configured on this gateway")
+			} else if call.Arg == "" {
+				err = fmt.Errorf("the search query was empty")
+			} else {
+				out, err = req.WebSearch(ctx, call.Arg)
+				out = truncateHostedWebResult(out, hostedSearchResultLimit)
+			}
+		case hostedFetchName:
+			if req.WebFetch == nil {
+				err = fmt.Errorf("web fetch is not configured on this gateway")
+			} else if call.Arg == "" {
+				err = fmt.Errorf("the URL was empty")
+			} else {
+				out, err = req.WebFetch(ctx, call.Arg)
+				out = truncateHostedWebResult(out, hostedFetchResultLimit)
+			}
+		}
+		if err != nil {
+			results[i] = "Tool failed: " + err.Error()
+			continue
+		}
+		results[i] = out
+	}
+	return results
+}
+
+func truncateHostedWebResult(s string, limit int) string {
+	if limit <= 0 || len(s) <= limit {
+		return s
+	}
+	return s[:limit] + "\n… (truncated)"
+}
+
+// appendHostedWebRound adds the assistant tool-call turn and one tool result
+// per call to the request, so the next upstream call sees a complete exchange.
+func appendHostedWebRound(body []byte, message map[string]any, calls []hostedWebCall, results []string) ([]byte, error) {
+	var request map[string]any
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, err
+	}
+	messages, _ := request["messages"].([]any)
+
+	assistant := map[string]any{"role": "assistant"}
+	if content, ok := message["content"].(string); ok && content != "" {
+		assistant["content"] = content
+	} else {
+		assistant["content"] = ""
+	}
+	rawCalls, _ := message["tool_calls"].([]any)
+	assistant["tool_calls"] = rawCalls
+	messages = append(messages, assistant)
+
+	for i, call := range calls {
+		messages = append(messages, map[string]any{
+			"role":         "tool",
+			"tool_call_id": call.ID,
+			"name":         call.Name,
+			"content":      results[i],
+		})
+	}
+	request["messages"] = messages
+	return json.Marshal(request, json.Deterministic(true))
+}
+
+// forwardHostedWebTurn runs the buffered first round and, when the model asked
+// for web data, one or two executed rounds before the final answer is served.
+//
+// The send function is the lane's own transport (rotation, relay, retry), so
+// every round is as resilient as an ordinary request.
+func forwardHostedWebTurn(
+	w http.ResponseWriter,
+	req *Request,
+	ctx context.Context,
+	send func([]byte) (*http.Response, error),
+	body []byte,
+	plan *hostedWebPlan,
+) error {
+	current := body
+	for round := 0; ; round++ {
+		resp, err := send(current)
+		if err != nil {
+			return fmt.Errorf("ForwardOpencode (hosted web): %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
+			_ = resp.Body.Close()
+			return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header}
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return fmt.Errorf("read opencode response: %w", readErr)
+		}
+
+		aggregated, ok := sseToOpenAIJSON(raw)
+		if !ok {
+			return serveHostedWeb(w, req, raw, nil)
+		}
+		message := firstChatMessage(aggregated)
+		calls := hostedWebCallsFromMessage(message, plan)
+		// A mixed answer (web call plus a call the client owns) is passed
+		// through whole: executing only the web half would leave the assistant
+		// turn with a tool_call no tool message answers, which upstreams reject.
+		if all, _ := message["tool_calls"].([]any); len(all) != len(calls) {
+			return serveHostedWeb(w, req, raw, aggregated)
+		}
+		if len(calls) == 0 || round >= hostedWebMaxRounds {
+			if len(calls) > 0 {
+				aggregated = stripHostedWebCalls(aggregated)
+				raw = nil
+			}
+			return serveHostedWeb(w, req, raw, aggregated)
+		}
+
+		results := executeHostedWebCalls(ctx, req, calls)
+		next, appendErr := appendHostedWebRound(current, message, calls, results)
+		if appendErr != nil {
+			// The exchange cannot be continued; the model's own answer is still
+			// the best available response.
+			return serveHostedWeb(w, req, raw, aggregated)
+		}
+		current = next
+	}
+}
+
+// serveHostedWeb writes either the streamed bytes or the aggregated JSON,
+// matching the lane's ordinary tail (execSSEStream / jsonResponse).
+func serveHostedWeb(w http.ResponseWriter, req *Request, raw, aggregated []byte) error {
+	if req.IsStream {
+		if raw == nil {
+			raw = openAIJSONToSSE(aggregated, req)
+		}
+		return execSSEStream(w, bytes.NewReader(raw), req)
+	}
+	if aggregated == nil {
+		var ok bool
+		aggregated, ok = sseToOpenAIJSON(raw)
+		if !ok {
+			aggregated = raw
+		}
+	}
+	return jsonResponse(req.Ctx, w, bytes.NewReader(aggregated), req.TranslateResp, req.ResponseBuf)
+}
+
+// firstChatMessage returns choices[0].message or an empty map.
+func firstChatMessage(body []byte) map[string]any {
+	var envelope struct {
+		Choices []struct {
+			Message map[string]any `json:"message"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(body, &envelope) != nil || len(envelope.Choices) == 0 {
+		return map[string]any{}
+	}
+	return envelope.Choices[0].Message
+}
+
+// stripHostedWebCalls removes the synthesized tool calls from a final answer
+// the loop will not execute, so the client is not handed a call it has no
+// handler for. The text the model wrote is kept.
+func stripHostedWebCalls(body []byte) []byte {
+	var envelope map[string]any
+	if json.Unmarshal(body, &envelope) != nil {
+		return body
+	}
+	choices, _ := envelope["choices"].([]any)
+	for _, rawChoice := range choices {
+		choice, _ := rawChoice.(map[string]any)
+		message, _ := choice["message"].(map[string]any)
+		calls, _ := message["tool_calls"].([]any)
+		if len(calls) == 0 {
+			continue
+		}
+		kept := make([]any, 0, len(calls))
+		for _, rawCall := range calls {
+			call, _ := rawCall.(map[string]any)
+			fn, _ := call["function"].(map[string]any)
+			name, _ := fn["name"].(string)
+			if name == hostedSearchName || name == hostedFetchName {
+				continue
+			}
+			kept = append(kept, rawCall)
+		}
+		if len(kept) == 0 {
+			delete(message, "tool_calls")
+			if finish, _ := choice["finish_reason"].(string); finish == "tool_calls" {
+				choice["finish_reason"] = "stop"
+			}
+		} else {
+			message["tool_calls"] = kept
+		}
+	}
+	out, err := json.Marshal(envelope, json.Deterministic(true))
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// openAIJSONToSSE turns an aggregated completion into the minimum SSE a client
+// expects, used only when the loop had to replace a final answer.
+func openAIJSONToSSE(body []byte, req *Request) []byte {
+	var completion map[string]any
+	if json.Unmarshal(body, &completion) != nil {
+		return body
+	}
+	message := firstChatMessage(body)
+	content, _ := message["content"].(string)
+	model, _ := completion["model"].(string)
+
+	chunk := func(delta map[string]any, finish any) []byte {
+		envelope := map[string]any{
+			"id":      completion["id"],
+			"object":  "chat.completion.chunk",
+			"created": completion["created"],
+			"model":   model,
+			"choices": []any{map[string]any{
+				"index":         0,
+				"delta":         delta,
+				"finish_reason": finish,
+			}},
+		}
+		line, err := json.Marshal(envelope, json.Deterministic(true))
+		if err != nil {
+			return nil
+		}
+		return append(append([]byte("data: "), line...), '\n', '\n')
+	}
+
+	var out bytes.Buffer
+	out.Write(chunk(map[string]any{"role": "assistant"}, nil))
+	if content != "" {
+		out.Write(chunk(map[string]any{"content": content}, nil))
+	}
+	out.Write(chunk(map[string]any{}, "stop"))
+	out.WriteString("data: [DONE]\n\n")
+	return out.Bytes()
+}
