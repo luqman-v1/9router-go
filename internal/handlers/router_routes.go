@@ -35,6 +35,12 @@ func SetupRoutes(r interface {
 }, repo *db.Repo, ts *TokenSaverConfig) *chat.ChatHandler {
 	chatH := chat.NewChatHandler(repo, ts)
 	mediaH := media.NewMediaHandler(repo, ts, chatH)
+	// The hosted-web loop executes model-issued search/fetch calls through the
+	// very lanes a client would call. Wired here, the only place both handlers
+	// exist, and left nil when construction fails so the loop degrades to a
+	// tool error instead of a dead turn.
+	chatH.WebSearch = mediaH.RunWebSearch
+	chatH.WebFetch = mediaH.RunWebFetch
 	oauthH := oauth.NewOAuthHandler(repo)
 
 	dashH := dashboard.NewDashboardHandler(repo, ts)

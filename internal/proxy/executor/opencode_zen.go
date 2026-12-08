@@ -188,7 +188,7 @@ func stripOpenCodePrefix(model string, prefixes ...string) string {
 	for _, p := range prefixes {
 		clean = strings.TrimPrefix(clean, p+"/")
 	}
-	for _, p := range []string{"opencode-go/", "opencode/", "oc/"} {
+	for _, p := range []string{"opencode-go/", "opencode-zen/", "opencode/", "ocg/", "ocz/", "oc/"} {
 		clean = strings.TrimPrefix(clean, p)
 	}
 	if parenIdx := strings.IndexByte(clean, '('); parenIdx != -1 {
@@ -290,8 +290,11 @@ func normalizeZenResponsesBody(body []byte, cleanModel string) ([]byte, error) {
 		m["input"] = clean
 	}
 
-	// PR #4062: an explicit non-auto tool_choice is rejected on muse-spark-1.3.
-	if strings.Contains(cleanModel, "muse-spark-1.3") {
+	// A model that rejects forced pins (declared forcedToolChoice:false)
+	// answers any non-"auto" choice here with a hard 4xx (upstream PR #4062
+	// shape); normalize every other choice to "auto" for those models only.
+	// The decision is the model's capability declaration, never its name.
+	if !providers.GetCapabilitiesForModel("opencode-zen", cleanModel).CanForceToolChoice() {
 		if tc, ok := m["tool_choice"]; ok && tc != nil {
 			if s, isStr := tc.(string); !isStr || s != "auto" {
 				m["tool_choice"] = "auto"

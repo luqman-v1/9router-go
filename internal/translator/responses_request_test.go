@@ -486,3 +486,32 @@ func TestResponsesToChatRequest_NoToolsLeavesFieldAbsent(t *testing.T) {
 		t.Error("tools must stay absent when the request declared none")
 	}
 }
+
+func TestResponsesToChatRequest_HostedWebSearchChoiceRelaxesToAuto(t *testing.T) {
+	converted := convertedBody(t, `{"input":"hi","tools":[
+		{"type":"web_search"},
+		{"type":"function","name":"get_weather","parameters":{"type":"object"}}
+	],"tool_choice":{"type":"web_search"}}`)
+
+	if got := converted["tool_choice"]; got != "auto" {
+		t.Errorf("tool_choice = %v, want auto (a hosted pin has no Chat equivalent)", got)
+	}
+	tools := converted["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("got %d tools, want 1 (the hosted declaration dropped, the function kept)", len(tools))
+	}
+}
+
+func TestResponsesToChatRequest_FunctionChoicePassesThrough(t *testing.T) {
+	converted := convertedBody(t, `{"input":"hi","tools":[
+		{"type":"function","name":"get_weather","parameters":{"type":"object"}}
+	],"tool_choice":{"type":"function","name":"get_weather"}}`)
+
+	choice, ok := converted["tool_choice"].(map[string]any)
+	if !ok {
+		t.Fatalf("tool_choice = %v, want the caller's function pin preserved", converted["tool_choice"])
+	}
+	if choice["type"] != "function" || choice["name"] != "get_weather" {
+		t.Errorf("tool_choice = %v, want the function pin intact", choice)
+	}
+}

@@ -55,7 +55,7 @@ func (r *Repo) CreatePlan(p Plan) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.TenantID, p.Name, p.Description, p.LimitMicros, p.LimitTokens,
 		p.RPMLimit, p.TPMLimit, p.RPHLimit, p.RPDLimit, p.ConcurrencyLimit, p.Period,
-		p.AlertPct, boolToInt(p.HardCutoff), strings.Join(p.AllowedModels, ","),
+		p.AlertPct, p.HardCutoff, strings.Join(p.AllowedModels, ","),
 		now, now,
 	)
 	if err != nil {
@@ -193,7 +193,7 @@ func (r *Repo) UpdatePlan(p Plan) error {
 		`UPDATE `+planTable+` SET name = ?, description = ?, limit_micros = ?, limit_tokens = ?, rpm_limit = ?, tpm_limit = ?, rph_limit = ?, rpd_limit = ?, concurrency_limit = ?, period = ?, alert_pct = ?, hard_cutoff = ?, allowed_models = ?, updated_at = ? WHERE id = ?`,
 		p.Name, p.Description, p.LimitMicros, p.LimitTokens,
 		p.RPMLimit, p.TPMLimit, p.RPHLimit, p.RPDLimit, p.ConcurrencyLimit, p.Period,
-		p.AlertPct, boolToInt(p.HardCutoff), strings.Join(p.AllowedModels, ","),
+		p.AlertPct, p.HardCutoff, strings.Join(p.AllowedModels, ","),
 		time.Now().UTC().Format(time.RFC3339), p.ID,
 	)
 	if err != nil {
@@ -308,7 +308,7 @@ type rowScanner interface {
 // scanPlanRow scans one row into a Plan using the shared column order.
 func scanPlanRow(row rowScanner) (Plan, error) {
 	var p Plan
-	var hardCut int
+	var hardCut any
 	var created, updated string
 	var allowedModelsStr string
 	err := row.Scan(
@@ -320,7 +320,7 @@ func scanPlanRow(row rowScanner) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.HardCutoff = hardCut != 0
+	p.HardCutoff = scanBoolAsInt(hardCut) != 0
 	p.CreatedAt = parsePlanTime(created)
 	p.UpdatedAt = parsePlanTime(updated)
 	p.AllowedModels = splitPlanModels(allowedModelsStr)
@@ -336,7 +336,7 @@ func scanPlanRows(rows *sql.Rows) (Plan, error) {
 // then the plan columns in the shared order.
 func scanPlanRowsPrefixed(rows *sql.Rows, keyID *string) (Plan, error) {
 	var p Plan
-	var hardCut int
+	var hardCut any
 	var created, updated string
 	var allowedModelsStr string
 	err := rows.Scan(
@@ -349,7 +349,7 @@ func scanPlanRowsPrefixed(rows *sql.Rows, keyID *string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.HardCutoff = hardCut != 0
+	p.HardCutoff = scanBoolAsInt(hardCut) != 0
 	p.CreatedAt = parsePlanTime(created)
 	p.UpdatedAt = parsePlanTime(updated)
 	p.AllowedModels = splitPlanModels(allowedModelsStr)
@@ -384,7 +384,11 @@ func splitPlanModels(s string) []string {
 	return out
 }
 
-// boolToInt converts a bool to 0/1 for SQLite INTEGER columns.
+// boolToInt converts a bool to 0/1 for a column both engines declare INTEGER
+// (apiKeys.hardCutoff). Never use it for a column PG declares BOOLEAN —
+// providerConnections.isActive, apiKeys.isActive, proxyPools.isActive,
+// guardrail_policies.enabled, plans.hard_cutoff: bind the Go bool and let each
+// engine store its own form.
 func boolToInt(b bool) int {
 	if b {
 		return 1
