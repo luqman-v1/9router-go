@@ -406,7 +406,14 @@ jobs:
       # and starts nothing. Each dispatch in the loop below therefore prints its
       # outcome, so a receiver that never subscribed reads as "accepted, started
       # nothing" and not as "the build happened".
+      # `!cancelled()` and not the implicit `success()`: this step must run even
+      # when the Telegram notification above failed (an outage or a revoked
+      # token), because the whole point of this job is that a release exists and
+      # the companions still need to be told about it. Without it, a failed
+      # notification step skips all three dispatches while the job's
+      # continue-on-error keeps the run green.
       - name: Dispatch the companion builds
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           TOKEN="${{ secrets.APP_DISPATCH_TOKEN }}"
@@ -439,6 +446,10 @@ jobs:
           # secret scope on the token must not also silence the other two. The
           # failures are collected and the step still exits non-zero at the end,
           # so a genuinely broken dispatch stays visible in the run.
+          # jq, not string interpolation: a tag with a quote in it is a legal
+          # git ref name and would otherwise produce an invalid JSON body.
+          BODY="$(jq -nc --arg tag "$TAG" --arg channel "$CHANNEL" \
+            '{event_type:"gateway-release",client_payload:{tag:$tag,channel:$channel}}')"
           FAILED=""
           for repo in 9router-go/android 9router-go/openwrt 9router-go/wiki; do
             echo "dispatching $repo for $TAG ($CHANNEL)"
@@ -447,14 +458,14 @@ jobs:
                  -H "Authorization: Bearer $TOKEN" \
                  -H "X-GitHub-Api-Version: 2022-11-28" \
                  "https://api.github.com/repos/$repo/dispatches" \
-                 -d "{\"event_type\":\"gateway-release\",\"client_payload\":{\"tag\":\"$TAG\",\"channel\":\"$CHANNEL\"}}"; then
+                 -d "$BODY"; then
               echo "  accepted (204 means the repository has no matching subscriber)"
             else
               echo "  dispatch failed for $repo"
-              FAILED="$FAILED $repo"
+              FAILED="${FAILED:+$FAILED, }$repo"
             fi
           done
           if [ -n "$FAILED" ]; then
-            echo "::error::the gateway-release dispatch failed for:$FAILED"
+            echo "::error::the gateway-release dispatch failed for: $FAILED"
             exit 1
           fi
