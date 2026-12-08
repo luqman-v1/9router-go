@@ -1,6 +1,10 @@
 package providers
 
-import "strings"
+import (
+	"slices"
+	"strings"
+	"sync"
+)
 
 // Wire formats a provider endpoint speaks. Upstream open-sse calls these
 // FORMATS entries in the same places (open-sse/translator/formats.js), and
@@ -80,9 +84,79 @@ type ModelFormats struct {
 	// format has no matching transport ("openai-responses" | "claude").
 	TargetFormat string
 	// SupportedFormats lists the wire formats the upstream endpoint serves
+
 	// directly. A client speaking one of them is forwarded without
 	// translation; any other client is translated to TargetFormat.
 	SupportedFormats []string
+}
+
+// DynamicModelFormats holds lane contracts a provider feed itself declared
+// (OpenCode's `api` + `recommended_api`, for example). Routing consults it
+// before the static registry so a newly released Responses-only model does
+// not need a code change. Keys are canonical provider ids; values are keyed
+// by bare model id. The map is replaced wholesale on every refresh.
+var (
+	dynamicFormatsMu sync.RWMutex
+	dynamicFormats   = map[string]map[string]ModelFormats{}
+)
+
+// SetDynamicModelFormats replaces every feed-declared lane contract. Passing
+// no model for a provider drops its previous declaration.
+func SetDynamicModelFormats(provider string, models map[string]ModelFormats) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return
+	}
+	next := make(map[string]ModelFormats, len(models))
+	for model, formats := range models {
+		model = strings.TrimSpace(model)
+		if model == "" || formats.TargetFormat == "" || len(formats.SupportedFormats) == 0 {
+			continue
+		}
+		formats.SupportedFormats = slices.Clone(formats.SupportedFormats)
+		next[model] = formats
+	}
+	dynamicFormatsMu.Lock()
+	if len(next) == 0 {
+		delete(dynamicFormats, provider)
+	} else {
+		dynamicFormats[provider] = next
+	}
+	dynamicFormatsMu.Unlock()
+}
+
+// ClearDynamicModelFormats drops one provider's feed-declared contracts.
+func ClearDynamicModelFormats(provider string) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return
+	}
+	dynamicFormatsMu.Lock()
+	delete(dynamicFormats, provider)
+	dynamicFormatsMu.Unlock()
+}
+
+func dynamicModelFormats(provider, model string) (ModelFormats, bool) {
+	dynamicFormatsMu.RLock()
+	defer dynamicFormatsMu.RUnlock()
+	byModel, ok := dynamicFormats[strings.ToLower(provider)]
+	if !ok {
+		return ModelFormats{}, false
+	}
+	mf, ok := byModel[model]
+	if !ok {
+		return ModelFormats{}, false
+	}
+	mf.SupportedFormats = slices.Clone(mf.SupportedFormats)
+	return mf, true
+}
+
+// DynamicModelFormatsFor returns only the contract a provider feed itself
+// declared, without the static tables or family fallbacks. Callers that must
+// know whether the feed spoke (rather than whether the gateway has a static
+// opinion) use this.
+func DynamicModelFormatsFor(provider, model string) (ModelFormats, bool) {
+	return dynamicModelFormats(provider, baseModelID(model))
 }
 
 func openCodeZenFormats(target string, supported ...string) ModelFormats {
@@ -241,8 +315,20 @@ func baseModelID(modelID string) string {
 // whether the model has one at all. ok=false means "no declaration": callers
 // keep the provider's default transport, which is what upstream does for
 // undeclared ids outside the OpenCode family fallback.
+//
+// A feed-declared contract wins over the static tables: the roster itself
+// states each model's lanes. That is what makes a newly released
+// Responses-only id route correctly without a code change.
 func GetModelFormats(aliasOrID, modelID string) (ModelFormats, bool) {
 	base := baseModelID(modelID)
+	if mf, ok := dynamicModelFormats(aliasOrID, base); ok {
+		return mf, true
+	}
+	if canon := ResolveAlias(aliasOrID); canon != "" && canon != aliasOrID {
+		if mf, ok := dynamicModelFormats(canon, base); ok {
+			return mf, true
+		}
+	}
 	if byModel, ok := ProviderModelFormats[aliasOrID]; ok {
 		if mf, ok := byModel[base]; ok {
 			return mf, true

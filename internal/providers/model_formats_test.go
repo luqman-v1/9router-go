@@ -191,3 +191,50 @@ func TestGetModelFormats_SubqSavantIsResponsesOnly(t *testing.T) {
 		t.Errorf("family fallback = %+v, declared=%v", got, declared)
 	}
 }
+
+// A feed-declared contract outranks the static table: the roster is the
+// provider's own statement of each model's lanes.
+func TestGetModelFormats_DynamicDeclarationWins(t *testing.T) {
+	providers_test_dynamic_reset(t)
+	SetDynamicModelFormats("opencode", map[string]ModelFormats{
+		"brand-new-responses-id": openCodeZenResponsesFormat,
+		// Even an id the static table pins to chat follows the feed.
+		"big-pickle": openCodeZenResponsesFormat,
+	})
+	if mf, ok := GetModelFormats("opencode", "brand-new-responses-id"); !ok || mf.TargetFormat != FormatOpenAIResponses || mf.SupportsFormat(FormatOpenAI) {
+		t.Fatalf("dynamic responses-only contract = %+v, %v", mf, ok)
+	}
+	if mf, ok := GetModelFormats("oc", "big-pickle"); !ok || mf.TargetFormat != FormatOpenAIResponses {
+		t.Fatalf("dynamic declaration must outrank the static chat entry: %+v, %v", mf, ok)
+	}
+	// Clearing restores the static table.
+	ClearDynamicModelFormats("opencode")
+	if mf, ok := GetModelFormats("opencode", "big-pickle"); !ok || mf.TargetFormat != FormatOpenAI {
+		t.Fatalf("after clear, static chat entry must return: %+v, %v", mf, ok)
+	}
+}
+
+// helpers for dynamic-format tests: cache state is process-wide, so each test
+// isolates it and restores the previous snapshot on cleanup.
+func providers_test_dynamic_reset(t *testing.T) {
+	dynamicFormatsMu.RLock()
+	prev := make(map[string]map[string]ModelFormats, len(dynamicFormats))
+	for provider, models := range dynamicFormats {
+		cp := make(map[string]ModelFormats, len(models))
+		for id, mf := range models {
+			cp[id] = mf
+		}
+		prev[provider] = cp
+	}
+	dynamicFormatsMu.RUnlock()
+	t.Cleanup(func() {
+		dynamicFormatsMu.Lock()
+		for k := range dynamicFormats {
+			delete(dynamicFormats, k)
+		}
+		for k, v := range prev {
+			dynamicFormats[k] = v
+		}
+		dynamicFormatsMu.Unlock()
+	})
+}

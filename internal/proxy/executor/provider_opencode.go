@@ -52,7 +52,13 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	// there (upstream quirks.reasoningAliasFields).
 	req.LiftReasoningAliases = true
 	// opencode Chat Completions path: same conceal + restore of tool names.
+	// The v2 shaper also injects the CLI's builtin websearch/webfetch even
+	// when the client declared none; a call to one of those is the gateway's
+	// to execute (the client has no handler for a tool it never declared),
+	// while a builtin the caller declared itself stays the caller's.
+	preShapeBody := body
 	body, toolNameMap := shapeOpenCodeFreeBody(body, false, cleanModel)
+	webPlan = injectedWebPlan(webPlan, openCodeInjectedWebToolNames(preShapeBody, body))
 	body = translator.ApplyFingerprintSystemPrompt(body)
 	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
 	w = NewToolNameRestoringWriter(w, toolNameMap)
@@ -176,7 +182,7 @@ func forwardOpencodeResponses(
 	// reply, so the ordinary streamed tail is correct and retraction would
 	// corrupt its protocol. Send once and stream that tail unchanged.
 	if translator.IsResponsesClient(ctx) {
-		body, err := opencodeResponsesBody(req, requestedModel, cleanModel)
+		body, _, err := opencodeResponsesBody(req, requestedModel, cleanModel)
 		if err != nil {
 			return err
 		}
@@ -241,8 +247,8 @@ func forwardOpencodeResponsesOnce(
 }
 
 // forwardOpencodeResponsesLoop is the buffered Chat-client path. Each round
-// is fully read before anything reaches the client, so a builtin web call
-// can be intercepted. Results return as user text, following the chat
+// is fully read before anything reaches the client, so a gateway-owned web
+// call can be intercepted. Results return as user text, following the chat
 // lane's measured workaround: its adapter drops a tool message's body.
 func forwardOpencodeResponsesLoop(
 	w http.ResponseWriter,
@@ -250,10 +256,29 @@ func forwardOpencodeResponsesLoop(
 	apiKey, requestedModel, cleanModel, responsesURL string,
 	ctx context.Context,
 ) error {
-	current, err := opencodeResponsesBody(req, requestedModel, cleanModel)
+	current, injected, err := opencodeResponsesBody(req, requestedModel, cleanModel)
 	if err != nil {
 		return err
 	}
+	plan := injectedWebPlan(nil, injected)
+	return runResponsesWebLoop(w, req, ctx, plan, current, func(candidate []byte) ([]byte, error) {
+		return opencodeResponsesSend(ctx, req, apiKey, cleanModel, responsesURL, candidate)
+	})
+}
+
+// runResponsesWebLoop buffers a Responses turn for a Chat client and executes
+// gateway-owned web calls between rounds. A native Responses client owns
+// every function_call in its reply and never enters this loop. The send
+// function is the lane's own transport (rotation, relay, retry), so every
+// round is as resilient as an ordinary request.
+func runResponsesWebLoop(
+	w http.ResponseWriter,
+	req *Request,
+	ctx context.Context,
+	plan *hostedWebPlan,
+	body []byte,
+	send func([]byte) ([]byte, error),
+) error {
 	toolNameMap := translator.ToolNameMapFromContext(req.Ctx)
 	out := NewToolNameRestoringWriter(w, toolNameMap)
 
@@ -268,13 +293,14 @@ func forwardOpencodeResponsesLoop(
 		return jsonResponse(req.Ctx, out, bytes.NewReader(translated), req.TranslateResp, req.ResponseBuf)
 	}
 
+	current := body
 	for round := 0; ; round++ {
-		raw, err := opencodeResponsesSend(ctx, req, apiKey, cleanModel, responsesURL, current)
+		raw, err := send(current)
 		if err != nil {
 			return err
 		}
 
-		calls := responsesBuiltinWebCalls(raw)
+		calls := responsesWebCalls(raw, plan)
 		if len(calls) == 0 {
 			return serve(raw)
 		}
@@ -290,7 +316,7 @@ func forwardOpencodeResponsesLoop(
 			// The closing round still asks for a tool it cannot show. Keep
 			// the model's own text and drop the call rather than hand the
 			// client a call it has no handler for.
-			stripped := stripHostedWebCalls(aggregated)
+			stripped := stripHostedWebCalls(aggregated, plan)
 			if req.IsStream {
 				return execSSEStream(out, bytes.NewReader(openAIJSONToSSE(stripped, req)), req)
 			}
@@ -310,10 +336,10 @@ func forwardOpencodeResponsesLoop(
 // shape and applies the free-gate fingerprint exactly once, so every round
 // of the web loop replays the identical wire body plus its trailing results
 // turn.
-func opencodeResponsesBody(req *Request, requestedModel, cleanModel string) ([]byte, error) {
+func opencodeResponsesBody(req *Request, requestedModel, cleanModel string) ([]byte, map[string]bool, error) {
 	transformedBody, _, err := buildResponsesBody(req.Body)
 	if err != nil {
-		return nil, fmt.Errorf("transform body for %s: %w", cleanModel, err)
+		return nil, nil, fmt.Errorf("transform body for %s: %w", cleanModel, err)
 	}
 
 	// requestedModel, not cleanModel: the "(level)" override and the reasoning
@@ -321,7 +347,7 @@ func opencodeResponsesBody(req *Request, requestedModel, cleanModel string) ([]b
 	// normalizeMuseSparkResponsesBody).
 	transformedBody, err = normalizeMuseSparkResponsesBody(transformedBody, requestedModel)
 	if err != nil {
-		return nil, fmt.Errorf("normalize %s body: %w", cleanModel, err)
+		return nil, nil, fmt.Errorf("normalize %s body: %w", cleanModel, err)
 	}
 	// The wire id is the bare catalog id; a provider-prefixed replay
 	// ("ocg/subq-savant-1.4-free") is an unknown model to the gate.
@@ -329,11 +355,15 @@ func opencodeResponsesBody(req *Request, requestedModel, cleanModel string) ([]b
 
 	// The free-tier gate fingerprints the lowercase tool quartet; capitalised
 	// variants from Claude Code CLI are renamed here and restored on the
-	// response (translator.ConcealFingerprintTools).
+	// response (translator.ConcealFingerprintTools). The builtin web names
+	// this shaping injected are reported so the buffered loop can execute
+	// calls to them instead of leaking a tool the client cannot run.
+	preShapeBody := transformedBody
 	transformedBody, toolNameMap := shapeOpenCodeFreeBody(transformedBody, true, cleanModel)
+	injected := openCodeInjectedWebToolNames(preShapeBody, transformedBody)
 	transformedBody = translator.ApplyFingerprintSystemPrompt(transformedBody)
 	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
-	return transformedBody, nil
+	return transformedBody, injected, nil
 }
 
 // opencodeResponsesSend ships one buffered turn and returns its full SSE
@@ -396,12 +426,12 @@ func handleCodexResponsesBuffered(req *Request, raw []byte) ([]byte, error) {
 	return collect.buf.Bytes(), nil
 }
 
-// responsesBuiltinWebCalls scans a buffered Responses stream for the
-// gate's builtin web calls and separates them from the client's. The
-// fingerprint injects websearch/webfetch even when the caller declared
-// none, so a call to one of those names is the gateway's to execute; any
-// other function_call is the client's and is passed through whole.
-func responsesBuiltinWebCalls(raw []byte) []hostedWebCall {
+// responsesWebCalls scans a buffered Responses stream for gateway-owned web
+// calls and separates them from the client's. Only names the plan owns — the
+// hosted functions the caller asked for, and the builtins this request's own
+// shaping injected — execute here; any other function_call is the client's
+// and is passed through whole.
+func responsesWebCalls(raw []byte, plan *hostedWebPlan) []hostedWebCall {
 	var calls []hostedWebCall
 	for _, line := range strings.Split(string(raw), "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -423,7 +453,7 @@ func responsesBuiltinWebCalls(raw []byte) []hostedWebCall {
 				id, _ := item["call_id"].(string)
 				name, _ := item["name"].(string)
 				args, _ := item["arguments"].(string)
-				if hostedWebKind(name) != "" {
+				if plan.allows(name) {
 					calls = append(calls, hostedWebCall{ID: id, Name: name, Arg: hostedWebArgument(args, name)})
 				} else {
 					// A mixed answer (web call plus a call the client
@@ -442,7 +472,7 @@ func responsesBuiltinWebCalls(raw []byte) []hostedWebCall {
 						id, _ := item["call_id"].(string)
 						name, _ := item["name"].(string)
 						args, _ := item["arguments"].(string)
-						if hostedWebKind(name) != "" {
+						if plan.allows(name) {
 							calls = append(calls, hostedWebCall{ID: id, Name: name, Arg: hostedWebArgument(args, name)})
 						} else {
 							return nil

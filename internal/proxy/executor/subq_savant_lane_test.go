@@ -320,3 +320,146 @@ func TestForwardOpencode_NativeResponsesClientIsNotBuffered(t *testing.T) {
 		t.Fatalf("native responses function_call was altered: %s", rec.Body.String())
 	}
 }
+
+// A model this build has never heard of, declared Responses-only by its
+// feed, must take the same lane without a code change.
+func TestForwardOpencode_DynamicResponsesOnlyModelUsesResponsesLane(t *testing.T) {
+	providers.SetDynamicModelFormats("opencode", map[string]providers.ModelFormats{
+		"brand-new-responses-free": {TargetFormat: providers.FormatOpenAIResponses, SupportedFormats: []string{providers.FormatOpenAIResponses}},
+	})
+	t.Cleanup(func() { providers.ClearDynamicModelFormats("opencode") })
+
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(responsesEventStream("done")))
+	}))
+	defer srv.Close()
+
+	cfg := &providers.ProviderConfig{BaseURL: srv.URL + "/chat/completions"}
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:           t.Context(),
+		Client:        srv.Client(),
+		Config:        cfg,
+		APIKey:        "",
+		Body:          []byte(`{"model":"oc/brand-new-responses-free","stream":false,"messages":[{"role":"user","content":"hi"}]}`),
+		IsStream:      false,
+		TranslateResp: false,
+	}
+	if err := ForwardOpencode(rec, req); err != nil {
+		t.Fatalf("ForwardOpencode: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.HasSuffix(gotPath, "/responses") {
+		t.Fatalf("dynamic responses-only model must travel /responses, got %q", gotPath)
+	}
+}
+
+// chatWebSearchStream is one chat-completion SSE turn whose only tool call is
+// the gate's builtin websearch.
+func chatWebSearchStream() string {
+	return "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"call_web_1\",\"type\":\"function\",\"index\":0,\"function\":{\"name\":\"websearch\",\"arguments\":\"{\\\"query\\\":\\\"koko seto jozjiz\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"
+}
+
+func chatTextStream(text string) string {
+	quoted := strings.ReplaceAll(text, `"`, `\"`)
+	return "data: {\"id\":\"c2\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"" + quoted + "\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+}
+
+// The free chat lane shapes every request with the v2 fingerprint, which
+// injects websearch even when the client declared no web tool. A call to it
+// must execute at the gateway and re-ask instead of leaking to a Chat client
+// that has no handler for it.
+func TestForwardOpencode_FreeChatBuiltinWebSearchIsExecuted(t *testing.T) {
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, append([]byte(nil), body...))
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if len(bodies) == 1 {
+			_, _ = w.Write([]byte(chatWebSearchStream()))
+			return
+		}
+		_, _ = w.Write([]byte(chatTextStream("Koko Seto adalah penari")))
+	}))
+	defer srv.Close()
+
+	searched := ""
+	req := &Request{
+		Ctx:           t.Context(),
+		Client:        srv.Client(),
+		Config:        &providers.ProviderConfig{BaseURL: srv.URL + "/chat/completions"},
+		Body:          []byte(`{"model":"oc/deepseek-v4-flash-free","stream":false,"messages":[{"role":"user","content":"cari di internet siapa koko seto jozjiz"}]}`),
+		IsStream:      false,
+		TranslateResp: false,
+		WebSearch: func(_ context.Context, query string) (string, error) {
+			searched = query
+			return "Koko Seto hasil pencarian", nil
+		},
+	}
+	rec := httptest.NewRecorder()
+	if err := ForwardOpencode(rec, req); err != nil {
+		t.Fatalf("ForwardOpencode: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if searched != "koko seto jozjiz" {
+		t.Fatalf("executed queries = %q", searched)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("upstream rounds = %d, want 2", len(bodies))
+	}
+	if !strings.Contains(string(bodies[1]), "Koko Seto hasil pencarian") {
+		t.Fatalf("round-2 body lacks executed results: %s", bodies[1])
+	}
+	if !strings.Contains(rec.Body.String(), "Koko Seto adalah penari") {
+		t.Fatalf("final answer missing: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"name":"websearch"`) {
+		t.Fatalf("builtin web call leaked to client: %s", rec.Body.String())
+	}
+}
+
+// A websearch the caller declared itself is the caller's tool: the shaper
+// keeps that declaration, so the loop must not intercept its calls.
+func TestForwardOpencode_FreeChatClientDeclaredWebsearchPassesThrough(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(chatWebSearchStream()))
+	}))
+	defer srv.Close()
+
+	searched := false
+	req := &Request{
+		Ctx:           t.Context(),
+		Client:        srv.Client(),
+		Config:        &providers.ProviderConfig{BaseURL: srv.URL + "/chat/completions"},
+		Body:          []byte(`{"model":"oc/deepseek-v4-flash-free","stream":false,"messages":[{"role":"user","content":"cari"}],"tools":[{"type":"function","function":{"name":"websearch","description":"caller web","parameters":{"type":"object","properties":{"query":{"type":"string"}}}}}]}`),
+		IsStream:      false,
+		TranslateResp: false,
+		WebSearch: func(_ context.Context, query string) (string, error) {
+			searched = true
+			return "must not run", nil
+		},
+	}
+	rec := httptest.NewRecorder()
+	if err := ForwardOpencode(rec, req); err != nil {
+		t.Fatalf("ForwardOpencode: %v", err)
+	}
+	if searched {
+		t.Fatal("caller-declared websearch was intercepted")
+	}
+	if !strings.Contains(rec.Body.String(), `"name":"websearch"`) {
+		t.Fatalf("caller websearch call disappeared: %s", rec.Body.String())
+	}
+}

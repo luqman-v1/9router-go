@@ -18,20 +18,18 @@ import (
 )
 
 // isOpencodeResponsesModel reports whether a model is served only on the
-// inference gate's /responses lane. It ports the upstream free-executor lane
-// rule (open-sse/executors/opencode.js isResponsesModel) plus the model
-// families the live rosters publish with Responses as their only API:
-//
-//   - Muse Spark (upstream isMuseSparkModel:
-//     /^muse[-_]?spark(?:$|[-_:.\s])/i).
-//   - SubQ Savant. Its /chat/completions adapter mints a function_call_output
-//     with no valid output for a tool result, so every tool round-trip is a
-//     400 validation_error; /responses accepts the same history.
-//
-// Paid lanes must not share this predicate — opencode-go routes on the
-// catalog (goTargetFormat).
+// inference gate's /responses lane. A feed-declared contract wins: the live
+// roster itself lists each model's APIs, so a Responses-only id needs no
+// static entry. The static rules below remain the cold-start fallback and
+// port the upstream free-executor lane rule
+// (open-sse/executors/opencode.js isResponsesModel, upstream
+// isMuseSparkModel /^muse[-_]?spark(?:$|[-_:.\s])/i). Paid lanes must not
+// share this predicate — opencode-go routes on the catalog (goTargetFormat).
 func isOpencodeResponsesModel(model string) bool {
 	base := stripOpenCodePrefix(model)
+	if formats, declared := providers.DynamicModelFormatsFor("opencode", base); declared && !formats.SupportsFormat(providers.FormatOpenAI) {
+		return formats.TargetFormat == providers.FormatOpenAIResponses
+	}
 	if base == "muse-spark-1.2-contributor-free" || base == "muse-spark-1.3-contributor-free" {
 		return true
 	}
@@ -267,8 +265,11 @@ func forwardOpencodeGoFree(w http.ResponseWriter, req *Request, cleanModel strin
 		return forwardOpencodeResponses(w, req, "public", cleanModel, cleanModel,
 			opencodeGoInferenceBase(req.Config.BaseURL)+"/responses")
 	}
-	body := InjectReasoningContent(req.Body, "opencode-go")
+	body, webPlan := prepareHostedWebTools(req.Body)
+	body = InjectReasoningContent(body, "opencode-go")
+	preShapeBody := body
 	body, toolNameMap := shapeOpenCodeFreeBody(body, false, cleanModel)
+	webPlan = injectedWebPlan(webPlan, openCodeInjectedWebToolNames(preShapeBody, body))
 	body = translator.ApplyFingerprintSystemPrompt(body)
 	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
 	w = NewToolNameRestoringWriter(w, toolNameMap)
@@ -304,13 +305,19 @@ func forwardOpencodeGoFree(w http.ResponseWriter, req *Request, cleanModel strin
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	resp, err := forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-		return forwardOpencodeRequest(ctx, req.Client, &cfg, "public", body, true)
-	}, func() (*http.Response, error) {
-		return forwardOpencodeRequestDirect(ctx, &cfg, "public", body, true)
-	}, opencodeSessionRotation(req, true, hint, func(session string) {
-		cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, true)
-	}), forgetOpencodeStableSession(req, true, hint))
+	send := func(candidate []byte) (*http.Response, error) {
+		return forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
+			return forwardOpencodeRequest(ctx, req.Client, &cfg, "public", candidate, true)
+		}, func() (*http.Response, error) {
+			return forwardOpencodeRequestDirect(ctx, &cfg, "public", candidate, true)
+		}, opencodeSessionRotation(req, true, hint, func(session string) {
+			cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, true)
+		}), forgetOpencodeStableSession(req, true, hint))
+	}
+	if webPlan != nil {
+		return forwardHostedWebTurn(w, req, ctx, send, body, webPlan)
+	}
+	resp, err := send(body)
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeGo (free lane): %w", err)
 	}
