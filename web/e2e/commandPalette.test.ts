@@ -125,7 +125,7 @@ describe('Pinned entries', () => {
 })
 
 describe('Collapsible groups', () => {
-  test('a labelled group folds, and the group holding the active tab stays open', async () => {
+  test('a labelled group folds, and the folded group keeps the active row visible', async () => {
     // Groups start open: a build that never wrote a collapsed list draws every
     // group the way it always did.
     const advanced = page.locator('nav button:has-text("ADVANCED FEATURES")')
@@ -144,11 +144,13 @@ describe('Collapsible groups', () => {
     await page.waitForTimeout(1_500)
     expect(await advanced.getAttribute('aria-expanded')).toBe('false')
 
-    // Navigating to a page inside the folded group reopens it: folding it would
-    // hide the page the operator is looking at.
+    // Navigating to a page inside the folded group keeps it folded — the fold
+    // is honoured whatever the operator is looking at. The row they are on
+    // stays drawn under the folded header, so the page they opened never
+    // disappears under a fold.
     await page.goto(`${app.baseURL}/dashboard/security`)
     await page.waitForTimeout(1_500)
-    expect(await advanced.getAttribute('aria-expanded')).toBe('true')
+    expect(await advanced.getAttribute('aria-expanded')).toBe('false')
     expect(await page.locator('nav a:has-text("Security")').count()).toBe(1)
   }, SLOW)
 })

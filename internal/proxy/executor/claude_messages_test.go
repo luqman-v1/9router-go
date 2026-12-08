@@ -41,6 +41,41 @@ func TestHandleClaudeMessagesStream_ClaudeClientCapturesUsage(t *testing.T) {
 	}
 }
 
+// Some Messages-compatible upstreams (commandcode-goat) append an OpenAI
+// `data: [DONE]` after message_stop. It is not an Anthropic event, and Claude
+// Code reports the stream as malformed when it arrives.
+func TestHandleClaudeMessagesStream_ClaudeClientDropsDoneSentinel(t *testing.T) {
+	sseData := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\"}}\n\n" +
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" +
+		"data: [DONE]\n\n"
+	rec := httptest.NewRecorder()
+	req := &Request{Ctx: context.Background(), ClaudeClient: true}
+	if err := handleClaudeMessagesStream(rec, req, strings.NewReader(sseData)); err != nil {
+		t.Fatalf("handleClaudeMessagesStream: %v", err)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "[DONE]") {
+		t.Errorf("[DONE] forwarded to a Claude client:\n%s", body)
+	}
+	if strings.Contains(body, "event: error") {
+		t.Errorf("a complete stream must not get an error event:\n%s", body)
+	}
+}
+
+// An upstream that ends mid-turn (no message_stop) answered 200, so the
+// failure must be reported in-band as an Anthropic error event instead of a
+// silently truncated stream.
+func TestHandleClaudeMessagesStream_ClaudeClientReportsTruncatedStream(t *testing.T) {
+	sseData := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\"}}\n\n" +
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"half\"}}\n\n"
+	rec := httptest.NewRecorder()
+	req := &Request{Ctx: context.Background(), ClaudeClient: true}
+	_ = handleClaudeMessagesStream(rec, req, strings.NewReader(sseData))
+	if body := rec.Body.String(); !strings.Contains(body, "event: error") {
+		t.Errorf("truncated stream ended without an error event:\n%s", body)
+	}
+}
+
 // TestSSEStream_ClaudePassthroughWithToolMapCapturesUsage covers the other
 // passthrough branch: translate=false with a decloaker tool map, i.e. a
 // Claude-native combo member whose tool names were fitted. That branch used to

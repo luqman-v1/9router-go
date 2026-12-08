@@ -1,5 +1,0 @@
-### Changed
-
-- Split `internal/proxy/executor/providers.go` into same-package files by provider family/lane: codex, iflow/kimchi, kiro, azure, commandcode, opencode, claude-messages conversion, and opencode-go. No behavior, provider routing, or contract change; all executor tests are unchanged.
-
-Refs #1516

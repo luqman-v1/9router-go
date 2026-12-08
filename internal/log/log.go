@@ -302,6 +302,15 @@ func Info(tag, msg string, kv ...any) {
 	output(LevelInfo, tag, msg, kv...)
 }
 
+// InfoEnabled reports whether an Info line would be emitted at the current
+// level. It exists for callers whose key-values are expensive to build — the
+// per-request usage line appends two metric calls and a formatted compression
+// summary onto its slice — so they can skip building KV pairs that shouldLog
+// would discard. Cheap and read-locked, like shouldLog itself.
+func InfoEnabled() bool {
+	return shouldLog(LevelInfo)
+}
+
 // Warn logs a warning-level message.
 func Warn(tag, msg string, kv ...any) {
 	if !shouldLog(LevelWarn) {

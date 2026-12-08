@@ -182,7 +182,44 @@ func runColdTurn(ctx context.Context, opts TurnOptions, bin, canonical string, p
 	if err := json.Unmarshal(newResult, &session); err != nil || session.SessionID == "" {
 		return fmt.Errorf("agy-acp: session/new returned no sessionId")
 	}
+	// session/new opens the session on the account default: agy 1.5.23
+	// ignores the model field (live capture 2026-12-03, session/new with
+	// "model":"gemini-4-hydrogen-medium" still answered
+	// currentModelId=gemini-4-hydrogen-high). The explicit switch is what
+	// honours the requested model.
+	if err := selectModel(ctx, client, session.SessionID, canonical); err != nil {
+		return err
+	}
 	return streamPrompt(ctx, client, session.SessionID, prompt, bridge, onEvent)
+}
+
+// selectModel switches the session to the requested model. agy answers
+// -32602 "Unknown model ID" for a model the account does not offer; that is
+// a model the caller asked for and cannot get, so it must fail loudly
+// instead of silently serving the account default.
+func selectModel(ctx context.Context, client *Client, sessionID, model string) error {
+	if model == "" {
+		return nil
+	}
+	_, err := client.Call(ctx, "session/set_model", map[string]any{
+		"sessionId": sessionID,
+		"modelId":   model,
+	})
+	if err == nil {
+		return nil
+	}
+	var rpcErr *rpcError
+	if errors.As(err, &rpcErr) {
+		if rpcErr.Code == jsonRPCMethodNotFound {
+			// Older agy has no session/set_model and honours session/new's
+			// model field instead.
+			return nil
+		}
+		if rpcErr.Code == jsonRPCInvalidParams && strings.Contains(strings.ToLower(rpcErr.Message), "unknown model") {
+			return fmt.Errorf("%w: agy does not offer %q", ErrNoModel, model)
+		}
+	}
+	return classifyError(err)
 }
 
 // errStatusOnly signals that agy ended a turn with only a deferred-status
@@ -460,6 +497,12 @@ func isAgentDiagnostic(text string) bool {
 		"quota", "rate limit", "rate_limit",
 		"unauthorized", "invalid_grant", "authentication",
 		"permission denied", "403",
+		// Google's permanent account ban. agy reports it as a "⚠" line
+		// followed by end_turn, so without this marker it was billed as
+		// model output and the failover loop never advanced past the
+		// banned account (live capture 2026-12-03, agy 1.5.23).
+		"disabled in this account", "violation of terms of service",
+		"not have a valid license",
 	} {
 		if strings.Contains(strings.ToLower(t), marker) {
 			return true
@@ -520,7 +563,8 @@ func classifyError(err error) error {
 		return fmt.Errorf("%w: %w", ErrAuth, err)
 	case strings.Contains(msg, "quota"), strings.Contains(msg, "429"), strings.Contains(msg, "rate_limit"):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
-	case strings.Contains(msg, "403"), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"), strings.Contains(msg, "tos"):
+	case strings.Contains(msg, "403"), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
+		strings.Contains(msg, "tos"), strings.Contains(msg, "not have a valid license"):
 		return fmt.Errorf("%w: %w", ErrPolicy, err)
 	default:
 		return err

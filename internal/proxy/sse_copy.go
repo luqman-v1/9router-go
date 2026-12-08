@@ -16,6 +16,10 @@ const (
 	// ([DONE] received) but never closed with finish_reason. DONE is an
 	// intentional end, so the turn completed: "stop".
 	sseStopTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	// sseToolCallsTerminal is sseStopTerminal for a turn that streamed
+	// tool-call deltas: a client that dispatches tools off finish_reason
+	// must see "tool_calls", not "stop".
+	sseToolCallsTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
 	// sseTruncatedTerminal marks a stream that died mid-turn (EOF or read
 	// error before [DONE]): the turn did not complete.
 	sseTruncatedTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"network_error\"}]}\n\n"
@@ -52,12 +56,18 @@ const (
 // locked out of rotation. Detection is inline per line — no holdback, so the
 // first content byte still reaches the client as fast as before.
 func SSECopy(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, onChunk func([]byte), patchers ...func([]byte) []byte) error {
+	return SSECopyFormat(w, upstream, flusher, SSEFormatOpenAI, onChunk, patchers...)
+}
+
+// SSECopyFormat is SSECopy for a lane whose terminal frame is not OpenAI-shaped:
+// the native Gemini lane needs the bare Google RPC error envelope.
+func SSECopyFormat(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, format SSEClientFormat, onChunk func([]byte), patchers ...func([]byte) []byte) error {
 	// Allocate a local buffer instead of using the shared pool. The buffer is
 	// alive for the entire read loop, so there is no safe point to return it
 	// to the pool, and the pool would add a race window between ReleaseByteSlice
 	// and the next iteration's write/flush completing.
 	buf := make([]byte, 4096)
-	c := &sseCopier{w: w, flusher: flusher, trailingNL: 2, toolFill: NewStreamToolCallIDFill(), patchers: patchers}
+	c := &sseCopier{w: w, flusher: flusher, trailingNL: 2, toolFill: NewStreamToolCallIDFill(), patchers: patchers, format: format}
 	for {
 		n, err := upstream.Read(buf)
 		if n > 0 {
@@ -109,6 +119,9 @@ type sseCopier struct {
 	hasTerminal bool
 	hasDone     bool
 	seenSSE     bool
+	// sawToolCall records a relayed delta carrying a non-empty tool_calls
+	// array, so the injected terminal can report "tool_calls".
+	sawToolCall bool
 	// toolFill mints ids for tool-call fragments that open a new index
 	// without one; nil when the relay carries no chat chunks worth patching.
 	toolFill *StreamToolCallIDFill
@@ -121,6 +134,22 @@ type sseCopier struct {
 	seenInbandError bool
 	inbandCode      int
 	inbandMsg       string
+	// relayedOutput marks that client-visible content was already relayed,
+	// which makes a later billing-quota frame post-output: the turn is
+	// committed and final (issue #1774).
+	relayedOutput bool
+	// preOutputQuota records a first-frame structured billing-quota error:
+	// the frame is swallowed with no gateway error frame standing in for it,
+	// and the reported failure is the reversible one the combo rotates on.
+	preOutputQuota     bool
+	preOutputQuotaCode string
+	// committedQuota records a billing-quota frame that arrived after output
+	// was relayed: the committed stream keeps the error frame and the chain
+	// stops, because a committed turn is never retried on another account.
+	committedQuota bool
+	// format is the client wire format for a terminal frame this copier
+	// synthesizes; the Gemini lane needs the bare Google RPC envelope.
+	format SSEClientFormat
 }
 
 // feed observes a raw read, forwards complete lines, and holds back the
@@ -192,6 +221,11 @@ func (c *sseCopier) writeEvents(complete []byte) error {
 			start = eol + 1
 			continue
 		}
+		// The same predicate the peeker commits on: a line carrying
+		// client-visible content means the turn is no longer reversible.
+		if HasSSEContent(line) {
+			c.relayedOutput = true
+		}
 		if patched, ok := c.patchLine(line); ok {
 			if err := c.writeRaw(complete[segStart:start]); err != nil {
 				return err
@@ -255,6 +289,13 @@ func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 // 9ae6e147, #5592).
 func (c *sseCopier) writeDoneLine() error {
 	if c.seenInbandError && !c.hasTerminal {
+		if c.preOutputQuota {
+			// The swallowed billing-quota frame closes the stream with
+			// nothing: no gateway error frame may stand in for it, or the
+			// client would see the very frame that must never arrive.
+			c.hasDone = true
+			return &PreOutputQuotaError{Code: c.preOutputQuotaCode, Msg: c.inbandMsg}
+		}
 		return c.writeErrorClose()
 	}
 	// The sentinel must be its own SSE event. Some providers emit the terminal
@@ -267,7 +308,11 @@ func (c *sseCopier) writeDoneLine() error {
 		return err
 	}
 	if !c.hasTerminal {
-		if err := c.writeRaw([]byte(sseStopTerminal)); err != nil {
+		terminal := sseStopTerminal
+		if c.sawToolCall {
+			terminal = sseToolCallsTerminal
+		}
+		if err := c.writeRaw([]byte(terminal)); err != nil {
 			return err
 		}
 		c.hasTerminal = true
@@ -295,6 +340,18 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 	if !ok {
 		return false
 	}
+	// A structured billing-quota frame splits on reversibility: before any
+	// output it is credential-scoped and the stream was never committed, so
+	// the account can be swapped; after output the turn is final and the
+	// chain must stop instead of retrying a committed stream (issue #1774).
+	if quota := InbandBillingQuotaCode(line); quota != "" {
+		if c.relayedOutput {
+			c.committedQuota = true
+		} else {
+			c.preOutputQuota = true
+			c.preOutputQuotaCode = quota
+		}
+	}
 	if !c.seenInbandError {
 		c.seenInbandError = true
 		c.inbandCode, c.inbandMsg = code, msg
@@ -321,13 +378,19 @@ func (c *sseCopier) writeErrorClose() error {
 	if err := c.ensureBlank(); err != nil {
 		return err
 	}
-	if err := c.writeRaw(BuildStreamErrorBytes(c.inbandCode, c.inbandMsg, SSEFormatOpenAI)); err != nil {
+	if err := c.writeRaw(BuildStreamErrorBytes(c.inbandCode, c.inbandMsg, c.format)); err != nil {
 		return err
 	}
 	// Build the failure before marking the stream closed: inbandFailure only
 	// fires while no completion was recorded, and the flags below would
 	// disarm it.
 	failure := UpstreamFailure(c.inbandCode, c.inbandMsg)
+	if c.committedQuota {
+		// Committed output plus a billing-quota frame is a final turn:
+		// the frame above was relayed, so report the in-band stop and the
+		// chain does not retry the committed stream on the next account.
+		failure = &inbandFinishError{msg: c.inbandMsg}
+	}
 	c.hasTerminal = true
 	c.hasDone = true
 	return failure
@@ -360,6 +423,13 @@ func (c *sseCopier) finish() error {
 	}
 	if c.seenSSE {
 		if c.seenInbandError && !c.hasTerminal {
+			if c.preOutputQuota {
+				// Nothing was relayed and the swallowed frame must not be
+				// replaced by the gateway's own: close empty and report the
+				// reversible failure the combo rotates on (issue #1774).
+				c.hasDone = true
+				return &PreOutputQuotaError{Code: c.preOutputQuotaCode, Msg: c.inbandMsg}
+			}
 			return c.writeErrorClose()
 		}
 		_ = c.ensureBlank()
@@ -389,10 +459,11 @@ func (c *sseCopier) abort(cause error) {
 	}
 	code, message := ClassifyStreamAbort(cause)
 	_ = c.ensureBlank()
-	// OpenAI shape only: SSECopy only ever serves OpenAI-format clients. The
-	// Claude-named path terminates in the executor that already owns that
-	// translation, and sends its own event: error frame.
-	_ = c.writeRaw(BuildStreamErrorBytes(code, message, SSEFormatOpenAI))
+	// The copier's own client format: OpenAI for every OpenAI lane, the bare
+	// Google RPC envelope for the native Gemini lane. The Claude-named path
+	// terminates in the executor that already owns that translation, and sends
+	// its own event: error frame.
+	_ = c.writeRaw(BuildStreamErrorBytes(code, message, c.format))
 	c.hasTerminal = true
 	c.hasDone = true
 }
@@ -400,6 +471,9 @@ func (c *sseCopier) abort(cause error) {
 // observe records terminal tokens from raw bytes, including tokens split
 // across two reads via the rolling tail window.
 func (c *sseCopier) observe(chunk []byte) {
+	if !c.sawToolCall && sseCarriesToolCall(chunk) {
+		c.sawToolCall = true
+	}
 	if !c.hasTerminal {
 		if sseHasTerminalToken(chunk) {
 			c.hasTerminal = true
@@ -501,9 +575,11 @@ func ssePayloadIsDone(line []byte) bool {
 	return bytes.Equal(payload, []byte("[DONE]"))
 }
 
-// sseHasTerminalToken reports whether bytes carry a non-null terminal token:
-// a real finish_reason, a Claude stop_reason, or message_stop. Explicit null
-// values do not count.
+// sseHasTerminalToken reports whether bytes carry a non-null, non-empty
+// terminal token: a real finish_reason, a Claude stop_reason, or message_stop.
+// Explicit null and the empty string do not count: CodeBuddy streams pad every
+// per-choice frame with `"finish_reason": ""`, and treating that as terminal
+// disarmed the injector, leaving a strict client an out-of-schema "".
 func sseHasTerminalToken(p []byte) bool {
 	if bytes.Contains(p, []byte(`"message_stop"`)) {
 		return true
@@ -511,7 +587,30 @@ func sseHasTerminalToken(p []byte) bool {
 	if sseHasResponsesTerminal(p) {
 		return true
 	}
-	return sseHasNonNullValue(p, `"stop_reason"`) || sseHasNonNullValue(p, `"finish_reason"`)
+	return sseHasTerminalValue(p, `"stop_reason"`) || sseHasTerminalValue(p, `"finish_reason"`)
+}
+
+// sseHasTerminalValue reports whether key appears with a value that is
+// neither null nor the empty string.
+func sseHasTerminalValue(p []byte, key string) bool {
+	needle := []byte(key + ":")
+	for len(p) > 0 {
+		idx := bytes.Index(p, needle)
+		if idx < 0 {
+			return false
+		}
+		rest := p[idx+len(needle):]
+		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '	') {
+			rest = rest[1:]
+		}
+		// A value split across a read boundary reads as not-a-terminal here;
+		// observe's joined tail window resolves it.
+		if len(rest) >= 2 && rest[0] != 'n' && rest[1] != '"' {
+			return true
+		}
+		p = rest
+	}
+	return false
 }
 
 // sseHasResponsesTerminal reports a Responses API turn-end event (#1073).
@@ -554,4 +653,67 @@ func sseHasNonNullValue(p []byte, key string) bool {
 		p = rest
 	}
 	return false
+}
+
+// sseCarriesToolCall reports a delta with a tool_calls array that is not empty.
+// The needle spans the key and its bracket so escaped content quoting the field
+// back cannot match; an empty array keeps the turn a plain "stop".
+func sseCarriesToolCall(p []byte) bool {
+	needle := []byte(`"tool_calls":[`)
+	for len(p) > 0 {
+		idx := bytes.Index(p, needle)
+		if idx < 0 {
+			return false
+		}
+		open := idx + len(needle)
+		for len(p) > open && (p[open] == ' ' || p[open] == '	') {
+			open++
+		}
+		if open < len(p) && p[open] != ']' {
+			return true
+		}
+		p = p[idx+len(needle):]
+	}
+	return false
+}
+
+// NormalizeEmptyFinishReason rewrites an empty-string finish_reason/stop_reason
+// to null in one relayed data payload (decolua/9router #4640, CodeBuddy). null
+// is the OpenAI spelling for "no terminal yet", so the client never sees the
+// out-of-schema "" and the terminal injector stays armed.
+func NormalizeEmptyFinishReason(p []byte) []byte {
+	for _, f := range []string{"finish_reason", "stop_reason"} {
+		// index is the next search start: past the key+colon, or past a match
+		// already normalized, so "null" is never re-read as a half-empty value.
+		index := 0
+		for index >= 0 {
+			at := bytes.Index(p[index:], []byte(`"`+f+`"`))
+			if at < 0 {
+				break
+			}
+			val := index + at + len(f) + 2
+			if val >= len(p) || p[val] != ':' {
+				index = val
+				continue
+			}
+			val++
+			val += skippedSpace(p[val:])
+			if val+1 < len(p) && p[val] == '"' && p[val+1] == '"' {
+				p = append(append(append([]byte{}, p[:val]...), "null"...), p[val+2:]...)
+				index = val + len("null")
+			} else {
+				index = val
+			}
+		}
+	}
+	return p
+}
+
+// skippedSpace returns how many ' ' and '	' bytes prefix p.
+func skippedSpace(p []byte) int {
+	n := 0
+	for n < len(p) && (p[n] == ' ' || p[n] == '	') {
+		n++
+	}
+	return n
 }

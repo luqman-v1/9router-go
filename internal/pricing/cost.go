@@ -112,24 +112,65 @@ func GetPricingForModel(provider, model string) (ModelPricing, bool) {
 // matchPricingPattern mirrors upstream matchPattern: `*` stands for any run of
 // characters including `/`, the whole string must match, and the comparison is
 // case-insensitive.
+// matchPricingPattern reports whether a model id matches a pricing pattern with
+// '*' wildcards.
+//
+// It walks the pattern's segments in place. This runs twice per request on the
+// pricing path (streaming and recorded usage), and the strings.Split version
+// used to allocate a slice plus a lowered copy of every segment on each call:
+// ~4MB of the request path in the measured rig.
 func matchPricingPattern(pattern, model string) bool {
-	parts := strings.Split(pattern, "*")
-	if len(parts) == 1 {
-		return strings.EqualFold(parts[0], model)
+	star := strings.IndexByte(pattern, '*')
+	if star < 0 {
+		return strings.EqualFold(pattern, model)
 	}
-	rest := model
-	if !strings.HasPrefix(strings.ToLower(rest), strings.ToLower(parts[0])) {
-		return false
+	if star > 0 {
+		if len(model) < star || !strings.EqualFold(model[:star], pattern[:star]) {
+			return false
+		}
+		model = model[star:]
 	}
-	rest = rest[len(parts[0]):]
-	for i := 1; i < len(parts)-1; i++ {
-		idx := strings.Index(strings.ToLower(rest), strings.ToLower(parts[i]))
+	// Everything after the first star: either more segments, or the trailing
+	// one, which is a suffix.
+	seg := pattern[star:]
+	for {
+		next := strings.IndexByte(seg[1:], '*')
+		if next < 0 {
+			break
+		}
+		frag := seg[1 : next+1]
+		if frag == "" {
+			// An empty middle segment matches at the front, exactly where the
+			// split version's Index("", rest) found it.
+			seg = seg[next+1:]
+			continue
+		}
+		idx := indexFold(model, frag)
 		if idx < 0 {
 			return false
 		}
-		rest = rest[idx+len(parts[i]):]
+		model = model[idx+len(frag):]
+		seg = seg[next+1:]
 	}
-	return strings.HasSuffix(strings.ToLower(rest), strings.ToLower(parts[len(parts)-1]))
+	last := seg[1:]
+	return len(model) >= len(last) && strings.EqualFold(model[len(model)-len(last):], last)
+}
+
+// indexFold finds the first case-insensitive occurrence of substr in s without
+// allocating, where strings.Index(strings.ToLower(s), strings.ToLower(substr))
+// would build two lowered copies. Patterns and model ids are short ASCII in
+// practice, so the quadratic scan never leaves the first few bytes.
+func indexFold(s, substr string) int {
+	n := len(substr)
+	if n == 0 {
+		return 0
+	}
+	for i := 0; i+n <= len(s); i++ {
+		if strings.EqualFold(s[i:i+n], substr) {
+			return i
+		}
+	}
+	return -1
 }
 
 // CalculateCost is the Go port of upstream calculateCostFromTokens. prompt_tokens

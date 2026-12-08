@@ -124,14 +124,19 @@ func TestJailbreakNativeWire(t *testing.T) {
 				"messages":   []any{map[string]any{"role": "system", "content": "be helpful"}, map[string]any{"role": "user", "content": "hi"}},
 			})
 			modelInfo := &ModelInfo{Provider: tc.provider, Model: tc.model, ConnectionID: tc.connID}
-			// Unarmed: use a different client id, same connection.
+			// Unarmed: a different client id AND a different model on the same
+			// connection. The model has to differ too, not just the client id:
+			// the resolver arms a binding by the leg it forwards to as well as
+			// by the id the client sent, so reusing tc.model here would arm the
+			// control through the leg.
 			unarmedID := tc.clientID + "-unarmed"
+			unarmedInfo := &ModelInfo{Provider: tc.provider, Model: tc.model + "-unarmed", ConnectionID: tc.connID}
 			unarmedBody := mustJSON(map[string]any{
 				"model":      unarmedID,
 				"max_tokens": 50,
 				"messages":   []any{map[string]any{"role": "system", "content": "be helpful"}, map[string]any{"role": "user", "content": "hi"}},
 			})
-			h.handleSingleModel(context.Background(), httptest.NewRecorder(), unarmedBody, modelInfo, false, false)
+			h.handleSingleModel(context.Background(), httptest.NewRecorder(), unarmedBody, unarmedInfo, false, false)
 			unarmed, _ := gotBody.Load().(string)
 			if unarmed == "" {
 				t.Fatalf("%s control: upstream never called", tc.name)

@@ -117,6 +117,74 @@ func TestHandleUpdateSettings_RejectsANonNumericQuota(t *testing.T) {
 	}
 }
 
+// TestHandleUpdateSettings_BlankOidcClientSecretPreservesStored pins the
+// issue #1749 contract: the SSO form sends oidcClientSecret only when the
+// operator typed a new value, and a blank value in a PUT must not wipe the
+// stored secret — UpdateSettingsRaw merges key by key, so the handler has
+// to drop the blank key before the write.
+func TestHandleUpdateSettings_BlankOidcClientSecretPreservesStored(t *testing.T) {
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+
+	const storedSecret = "super-secret-idp-client-value"
+	if err := repo.UpdateSettingsRaw(map[string]any{
+		"oidcClientSecret": storedSecret,
+		"oidcIssuerUrl":    "https://idp.example.com",
+	}); err != nil {
+		t.Fatalf("seed settings: %v", err)
+	}
+
+	put := func(body string) (int, string) {
+		req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+
+	tests := []struct {
+		name       string
+		body       string
+		wantSecret string
+	}{
+		{
+			name:       "a blank secret keeps the stored value",
+			body:       `{"oidcClientSecret":"","oidcClientId":"rotated-client-id"}`,
+			wantSecret: storedSecret,
+		},
+		{
+			name:       "a whitespace-only secret keeps the stored value",
+			body:       `{"oidcClientSecret":"   ","oidcClientId":"rotated-client-id"}`,
+			wantSecret: storedSecret,
+		},
+		{
+			name:       "a non-empty secret replaces the stored value",
+			body:       `{"oidcClientSecret":"rotated-secret","oidcClientId":"rotated-client-id"}`,
+			wantSecret: "rotated-secret",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if code, body := put(tt.body); code != http.StatusOK {
+				t.Fatalf("PUT /api/settings: status = %d, want 200: %s", code, body)
+			}
+			raw, err := repo.GetSettingsRaw()
+			if err != nil {
+				t.Fatalf("read settings: %v", err)
+			}
+			if raw["oidcClientSecret"] != tt.wantSecret {
+				t.Errorf("oidcClientSecret = %#v, want %#v", raw["oidcClientSecret"], tt.wantSecret)
+			}
+			// The other fields in the same payload still land.
+			if raw["oidcClientId"] != "rotated-client-id" {
+				t.Errorf("oidcClientId = %#v, want %q", raw["oidcClientId"], "rotated-client-id")
+			}
+		})
+	}
+}
+
 func TestHandleUpdateSettings_PasswordChange(t *testing.T) {
 	repo, cleanup := setupSettingsTestDB(t)
 	defer cleanup()

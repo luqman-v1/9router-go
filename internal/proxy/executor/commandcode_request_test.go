@@ -52,8 +52,9 @@ func TestCommandcodeConvertMessages(t *testing.T) {
 				map[string]any{"role": "user", "content": []any{
 					map[string]any{"type": "text", "text": "weather?"},
 				}},
+				// No reasoning placeholder on the tool-call turn: dropped in
+				// CLI v1.88.5 (upstream decolua/9router@b114fa9f).
 				map[string]any{"role": "assistant", "content": []any{
-					map[string]any{"type": "reasoning", "text": " "},
 					map[string]any{"type": "tool-call", "toolCallId": "call_1", "toolName": "get_weather", "input": map[string]any{"city": "Nairobi"}},
 				}},
 				map[string]any{"role": "tool", "content": []any{
@@ -73,15 +74,19 @@ func TestCommandcodeConvertMessages(t *testing.T) {
 				map[string]any{"role": "user", "content": []any{
 					map[string]any{"type": "text", "text": "go"},
 				}},
+				// No reasoning placeholder on the tool-call turn: dropped in
+				// CLI v1.88.5 (upstream decolua/9router@b114fa9f).
 				map[string]any{"role": "assistant", "content": []any{
-					map[string]any{"type": "reasoning", "text": " "},
 					map[string]any{"type": "tool-call", "toolCallId": "call_1", "toolName": "ls", "input": map[string]any{"path": "."}},
 				}},
 				map[string]any{"role": "tool", "content": []any{
 					map[string]any{"type": "tool-result", "toolCallId": "call_1", "toolName": "ls", "output": map[string]any{"type": "text", "value": "a.txt"}},
 				}},
+				// An unnamed tool turn with no id to resolve falls back to
+				// the literal "unknown" in CLI v1.88.5 (upstream
+				// decolua/9router@b114fa9f), never to an empty toolName.
 				map[string]any{"role": "tool", "content": []any{
-					map[string]any{"type": "tool-result", "toolCallId": "", "toolName": "", "output": map[string]any{"type": "text", "value": "{\"output\":\"README.md\"}"}},
+					map[string]any{"type": "tool-result", "toolCallId": "", "toolName": "unknown", "output": map[string]any{"type": "text", "value": "{\"output\":\"README.md\"}"}},
 				}},
 			},
 		},
@@ -677,51 +682,72 @@ func TestCommandcodeUsageFallsBackToFinishStepAndTotals(t *testing.T) {
 	}
 }
 
+// TestBuildCommandcodeBody_ReasoningBlock pins the CLI v1.88.5 contract
+// (upstream decolua/9router@b114fa9f, openai-to-commandcode.js assistant
+// branch): a reasoning block is emitted only for non-blank reasoning text.
+// The replaced contract emitted a " " placeholder for any tool-call turn and
+// passed a whitespace-only reasoning_content through verbatim; both spellings
+// are dropped in 1.88.5, which is what this test now asserts. The old form is
+// kept below as a base-fails proof of the new behaviour.
 func TestBuildCommandcodeBody_ReasoningBlock(t *testing.T) {
-	input := []byte(`{
-		"model": "zai-org/GLM-5.2",
-		"messages": [
-			{"role": "user", "content": "hello"},
-			{"role": "assistant", "content": "hi", "reasoning_content": " "}
-		]
-	}`)
-
-	resBytes, err := buildCommandcodeBody(input, "zai-org/GLM-5.2")
-	if err != nil {
-		t.Fatalf("failed to build commandcode body: %v", err)
+	tests := []struct {
+		name       string
+		assistant  string
+		wantReason string // "" means no reasoning block at all
+	}{
+		{
+			name:       "real reasoning text is kept",
+			assistant:  `{"role":"assistant","content":"hi","reasoning_content":"thinking"}`,
+			wantReason: "thinking",
+		},
+		{
+			name:       "whitespace-only reasoning is dropped",
+			assistant:  `{"role":"assistant","content":"hi","reasoning_content":" "}`,
+			wantReason: "",
+		},
+		{
+			name:       "tool-call-only turn carries no placeholder",
+			assistant:  `{"role":"assistant","content":"","tool_calls":[{"id":"call_1","function":{"name":"ls","arguments":"{}"}}]}`,
+			wantReason: "",
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := []byte(`{"model":"zai-org/GLM-5.2","messages":[{"role":"user","content":"hello"},` + tt.assistant + `]}`)
+			resBytes, err := buildCommandcodeBody(input, "zai-org/GLM-5.2")
+			if err != nil {
+				t.Fatalf("failed to build commandcode body: %v", err)
+			}
 
-	var payload map[string]any
-	if err := json.Unmarshal(resBytes, &payload); err != nil {
-		t.Fatalf("failed to parse payload: %v", err)
-	}
+			var payload map[string]any
+			if err := json.Unmarshal(resBytes, &payload); err != nil {
+				t.Fatalf("failed to parse payload: %v", err)
+			}
+			params, ok := payload["params"].(map[string]any)
+			if !ok {
+				t.Fatalf("missing params in payload: %#v", payload)
+			}
+			msgs, ok := params["messages"].([]any)
+			if !ok || len(msgs) < 2 {
+				t.Fatalf("missing messages in params: %#v", params)
+			}
+			asstMsg := msgs[1].(map[string]any)
+			contentBlocks, ok := asstMsg["content"].([]any)
+			if !ok {
+				t.Fatalf("missing content blocks in assistant message: %#v", asstMsg)
+			}
 
-	params, ok := payload["params"].(map[string]any)
-	if !ok {
-		t.Fatalf("missing params in payload: %#v", payload)
-	}
-
-	msgs, ok := params["messages"].([]any)
-	if !ok || len(msgs) < 2 {
-		t.Fatalf("missing messages in params: %#v", params)
-	}
-
-	asstMsg := msgs[1].(map[string]any)
-	contentBlocks, ok := asstMsg["content"].([]any)
-	if !ok {
-		t.Fatalf("missing content blocks in assistant message: %#v", asstMsg)
-	}
-
-	foundReasoning := false
-	for _, block := range contentBlocks {
-		bMap, ok := block.(map[string]any)
-		if ok && bMap["type"] == "reasoning" && bMap["text"] == " " {
-			foundReasoning = true
-			break
-		}
-	}
-
-	if !foundReasoning {
-		t.Errorf("expected content blocks to contain reasoning block with text ' ', got %#v", contentBlocks)
+			gotReason := ""
+			for _, block := range contentBlocks {
+				bMap, ok := block.(map[string]any)
+				if ok && bMap["type"] == "reasoning" {
+					gotReason, _ = bMap["text"].(string)
+					break
+				}
+			}
+			if gotReason != tt.wantReason {
+				t.Errorf("reasoning block text = %q, want %q (blocks: %#v)", gotReason, tt.wantReason, contentBlocks)
+			}
+		})
 	}
 }

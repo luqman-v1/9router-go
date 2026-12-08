@@ -139,7 +139,7 @@ func TestSetupServerRouter_PprofAuthenticated(t *testing.T) {
 	r := chi.NewRouter()
 	SetupServerRouter(r, repo, nil)
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestSetupServerRouter_PprofDisabledByDefault(t *testing.T) {
 	r := chi.NewRouter()
 	SetupServerRouter(r, repo, nil)
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestSetupServerRouter_ModelTestDashboardSession(t *testing.T) {
 		t.Fatalf("anonymous /api/models/test status = %d, want 401", anonRec.Code)
 	}
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -413,7 +413,7 @@ func TestSetupServerRouter_CLIToolsStatusIsADashboardRead(t *testing.T) {
 		t.Fatalf("anonymous /api/cli-tools/all-statuses status = %d, want 401: %s", anonRec.Code, anonRec.Body.String())
 	}
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -478,7 +478,7 @@ func TestSetupServerRouter_CodexResetCreditsAreLive(t *testing.T) {
 	r := chi.NewRouter()
 	SetupServerRouter(r, repo, nil)
 
-	token, err := auth.Sign("router-test-secret", time.Now())
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -513,6 +513,45 @@ func TestSetupServerRouter_CodexResetCreditsAreLive(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/usage/codex-1/reset-credits", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("anonymous status = %d, want 401", rec.Code)
+	}
+}
+
+// TestSetupServerRouter_TunnelRepairOriginIsLive pins the origin-repair route on
+// the router the server actually mounts.
+//
+// It was registered only in dashboard.RegisterRoutes — the table the dashboard
+// handler tests use and SetupServerRouter does not — so the handler's own unit
+// test passed while every real gateway answered 404 to the dashboard's Repair
+// button. Same failure shape as the CLI Tools and codex reset-credits routes
+// above: wired into the table the tests exercise, not the one production mounts.
+func TestSetupServerRouter_TunnelRepairOriginIsLive(t *testing.T) {
+	t.Setenv("JWT_SECRET", "router-test-secret")
+
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := db.NewRepo(database)
+
+	r := chi.NewRouter()
+	SetupServerRouter(r, repo, nil)
+
+	token, err := auth.Sign("router-test-secret", time.Now(), auth.TokenTTL)
+	if err != nil {
+		t.Fatalf("sign session token: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/tunnel/repair-origin", nil)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	// Without a stored Cloudflare token the handler answers 400 naming it —
+	// anything but chi's 404 proves the request reached the handler.
+	if rec.Code == http.StatusNotFound {
+		t.Errorf("POST /api/tunnel/repair-origin is not registered on the production router: %s",
+			rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "404 page not found") {
+		t.Error("POST /api/tunnel/repair-origin fell through to chi's not-found handler")
 	}
 }
 

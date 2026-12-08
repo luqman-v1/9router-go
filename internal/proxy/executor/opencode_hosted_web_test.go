@@ -1,0 +1,218 @@
+package executor
+
+import (
+	"bytes"
+	"context"
+	json "encoding/json/v2"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// hostedWebSSE builds one SSE answer for the loop tests.
+func hostedWebSSE(t *testing.T, chunks ...map[string]any) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	for _, chunk := range chunks {
+		line, err := json.Marshal(chunk)
+		if err != nil {
+			t.Fatalf("marshal chunk: %v", err)
+		}
+		out.WriteString("data: ")
+		out.Write(line)
+		out.WriteString("\n\n")
+	}
+	out.WriteString("data: [DONE]\n\n")
+	return out.Bytes()
+}
+
+func hostedWebChunk(delta map[string]any, finish any) map[string]any {
+	return map[string]any{
+		"id": "chatcmpl-test", "object": "chat.completion.chunk", "model": "m",
+		"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}},
+	}
+}
+
+func TestPrepareHostedWebTools(t *testing.T) {
+	body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[` +
+		`{"type":"web_search"},` +
+		`{"type":"function","function":{"name":"weather","description":"W","parameters":{"type":"object","properties":{}}}}],` +
+		`"tool_choice":"auto"}`)
+	out, plan := prepareHostedWebTools(body)
+	if plan == nil || !plan.Search || plan.Fetch {
+		t.Fatalf("plan = %+v, want search only", plan)
+	}
+	var request map[string]any
+	if err := json.Unmarshal(out, &request); err != nil {
+		t.Fatalf("shaped body is not JSON: %v", err)
+	}
+	tools, _ := request["tools"].([]any)
+	names := map[string]string{}
+	for _, tool := range tools {
+		m, _ := tool.(map[string]any)
+		typ, _ := m["type"].(string)
+		if typ == "web_search" {
+			t.Fatalf("hosted declaration survived: %v", m)
+		}
+		if fn, ok := m["function"].(map[string]any); ok {
+			name, _ := fn["name"].(string)
+			names[name] = typ
+		}
+	}
+	if _, ok := names["weather"]; !ok {
+		t.Fatal("caller function tool was dropped")
+	}
+	if names[hostedSearchName] != "function" {
+		t.Fatalf("web_search function not installed: %v", names)
+	}
+
+	// No hosted declaration: the body is untouched and the loop stays off.
+	plain := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"weather"}}]}`)
+	if got, plan := prepareHostedWebTools(plain); plan != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("plain body was rewritten (plan=%+v)", plan)
+	}
+}
+
+// TestForwardHostedWebTurnExecutesSearch covers the measured shape: the model
+// calls the synthesized web_search function, the gateway executes it through
+// the injected runner, and the final answer reaches the client.
+func TestForwardHostedWebTurnExecutesSearch(t *testing.T) {
+	first := hostedWebSSE(t,
+		hostedWebChunk(map[string]any{"role": "assistant", "content": "Mencari dulu."}, nil),
+		hostedWebChunk(map[string]any{"tool_calls": []any{map[string]any{
+			"index": 0, "id": "call_1", "type": "function",
+			"function": map[string]any{"name": hostedSearchName, "arguments": `{"query":"koko seto jozjiz"}`},
+		}}}, "tool_calls"),
+	)
+	second := hostedWebSSE(t,
+		hostedWebChunk(map[string]any{"role": "assistant", "content": "Menurut hasil pencarian, Koko Seto adalah penari."}, nil),
+		hostedWebChunk(map[string]any{}, "stop"),
+	)
+
+	var sent [][]byte
+	send := func(body []byte) (*http.Response, error) {
+		sent = append(sent, append([]byte(nil), body...))
+		payload := first
+		if len(sent) == 2 {
+			payload = second
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(bytes.NewReader(payload)),
+		}, nil
+	}
+
+	searched := ""
+	req := &Request{
+		Ctx:      context.Background(),
+		IsStream: true,
+		WebSearch: func(_ context.Context, query string) (string, error) {
+			searched = query
+			return "HASIL PENCARIAN", nil
+		},
+	}
+	rec := httptest.NewRecorder()
+	body := []byte(`{"model":"m","messages":[{"role":"user","content":"cari tau koko seto"}],"tools":[{"type":"web_search"}]}`)
+	if err := forwardHostedWebTurn(rec, req, req.Ctx, send, body, &hostedWebPlan{Search: true}); err != nil {
+		t.Fatalf("forwardHostedWebTurn: %v", err)
+	}
+	if searched != "koko seto jozjiz" {
+		t.Fatalf("search query = %q", searched)
+	}
+	if len(sent) != 2 {
+		t.Fatalf("upstream rounds = %d, want 2", len(sent))
+	}
+
+	var round2 map[string]any
+	if err := json.Unmarshal(sent[1], &round2); err != nil {
+		t.Fatalf("round-2 body is not JSON: %v", err)
+	}
+	messages, _ := round2["messages"].([]any)
+	if len(messages) != 3 {
+		t.Fatalf("round-2 messages = %d, want user + assistant + tool", len(messages))
+	}
+	assistant, _ := messages[1].(map[string]any)
+	if assistant["role"] != "assistant" || assistant["tool_calls"] == nil {
+		t.Fatalf("assistant tool-call turn missing: %v", assistant)
+	}
+	toolMsg, _ := messages[2].(map[string]any)
+	if toolMsg["role"] != "tool" || toolMsg["tool_call_id"] != "call_1" {
+		t.Fatalf("tool result missing: %v", toolMsg)
+	}
+	if toolMsg["content"] != "HASIL PENCARIAN" {
+		t.Fatalf("tool result = %v", toolMsg["content"])
+	}
+	if !strings.Contains(rec.Body.String(), "Menurut hasil pencarian") {
+		t.Fatalf("final answer missing from the client stream: %s", rec.Body.String())
+	}
+}
+
+// TestForwardHostedWebTurnPassesThroughWithoutCalls keeps ordinary turns
+// single-shot: no web call means no second upstream request.
+func TestForwardHostedWebTurnPassesThroughWithoutCalls(t *testing.T) {
+	answer := hostedWebSSE(t,
+		hostedWebChunk(map[string]any{"role": "assistant", "content": "jawaban biasa"}, nil),
+		hostedWebChunk(map[string]any{}, "stop"),
+	)
+	calls := 0
+	send := func(body []byte) (*http.Response, error) {
+		calls++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(bytes.NewReader(answer)),
+		}, nil
+	}
+	req := &Request{Ctx: context.Background(), IsStream: true}
+	rec := httptest.NewRecorder()
+	body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search"}]}`)
+	if err := forwardHostedWebTurn(rec, req, req.Ctx, send, body, &hostedWebPlan{Search: true}); err != nil {
+		t.Fatalf("forwardHostedWebTurn: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("upstream rounds = %d, want 1", calls)
+	}
+	if !strings.Contains(rec.Body.String(), "jawaban biasa") {
+		t.Fatalf("answer missing: %s", rec.Body.String())
+	}
+}
+
+// TestForwardHostedWebTurnKeepsClientToolCalls leaves calls the client owns
+// alone: only the synthesized names are executed.
+func TestForwardHostedWebTurnKeepsClientToolCalls(t *testing.T) {
+	answer := hostedWebSSE(t,
+		hostedWebChunk(map[string]any{"tool_calls": []any{map[string]any{
+			"index": 0, "id": "call_client", "type": "function",
+			"function": map[string]any{"name": "weather", "arguments": `{"city":"jakarta"}`},
+		}}}, "tool_calls"),
+	)
+	calls := 0
+	send := func(body []byte) (*http.Response, error) {
+		calls++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(bytes.NewReader(answer)),
+		}, nil
+	}
+	req := &Request{Ctx: context.Background(), IsStream: true,
+		WebSearch: func(context.Context, string) (string, error) {
+			t.Fatal("search must not run for a client tool call")
+			return "", nil
+		},
+	}
+	rec := httptest.NewRecorder()
+	body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search"}]}`)
+	if err := forwardHostedWebTurn(rec, req, req.Ctx, send, body, &hostedWebPlan{Search: true}); err != nil {
+		t.Fatalf("forwardHostedWebTurn: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("upstream rounds = %d, want 1", calls)
+	}
+	if !strings.Contains(rec.Body.String(), `"weather"`) {
+		t.Fatalf("client tool call missing from the stream: %s", rec.Body.String())
+	}
+}

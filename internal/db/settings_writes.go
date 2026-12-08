@@ -154,7 +154,7 @@ func (r *Repo) GetProviderOverride(provider string) (*ProviderOverrides, error) 
 // settings row is read at most once per request through the request holder, so
 // the forward path's header-override merge does not pay a row read of its own.
 func (r *Repo) GetProviderOverrideForRequest(ctx context.Context, provider string) (*ProviderOverrides, error) {
-	raw, err := r.SettingsRawForRequest(ctx)
+	raw, err := r.settingsRawShared(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +254,7 @@ func (r *Repo) GetGuardrailsEnabled() bool {
 // through the request holder — the outbound tap used to pay a row read of its
 // own on top of the inbound one.
 func (r *Repo) GuardrailsEnabledForRequest(ctx context.Context) bool {
-	raw, err := r.SettingsRawForRequest(ctx)
+	raw, err := r.settingsRawShared(ctx)
 	if err != nil || raw == nil {
 		return true
 	}
@@ -334,7 +334,7 @@ func (r *Repo) GetRateLimitDefaults() RateLimitDefaults {
 // the chain already paid for.
 func (r *Repo) RateLimitDefaultsForRequest(ctx context.Context) RateLimitDefaults {
 	out := RateLimitDefaults{WindowSeconds: DefaultRateLimitSeconds}
-	raw, err := r.SettingsRawForRequest(ctx)
+	raw, err := r.settingsRawShared(ctx)
 	if err != nil || raw == nil {
 		return out
 	}

@@ -292,3 +292,75 @@ func TestOutboundRelaysFramingIntact(t *testing.T) {
 		t.Errorf("clean stream was altered:\n got %d bytes\nwant %d bytes", len(got), len(want))
 	}
 }
+
+func claudeTextDelta(text string) string {
+	return "event: content_block_delta\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + text + `"}}` + "\n\n"
+}
+
+func claudeThinkingDelta(thinking string) string {
+	return "event: content_block_delta\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"` + thinking + `"}}` + "\n\n"
+}
+
+func TestOutboundMasksAnthropicContentBlockDelta(t *testing.T) {
+	t.Run("text_delta across frames", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatClaude)
+
+		out.Write([]byte(claudeTextDelta("Send it to billing@acme-")))
+		out.Write([]byte(claudeTextDelta("corp.com now.")))
+		out.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+		out.Close()
+
+		got := rec.Body.String()
+		for _, leak := range []string{"billing@acme-", "corp.com", "billing@acme-corp.com"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("split address survived Claude text_delta tap (%q): %q", leak, got)
+			}
+		}
+		if !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("Claude text_delta was not masked: %q", got)
+		}
+		if !strings.Contains(got, "Send it to") || !strings.Contains(got, "now.") {
+			t.Errorf("redaction destroyed surrounding text: %q", got)
+		}
+	})
+
+	t.Run("thinking_delta across frames", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatClaude)
+
+		out.Write([]byte(claudeThinkingDelta("User email billing@acme-")))
+		out.Write([]byte(claudeThinkingDelta("corp.com stored.")))
+		out.Close()
+
+		got := rec.Body.String()
+		if strings.Contains(got, "billing@acme-") || strings.Contains(got, "corp.com") {
+			t.Errorf("split address survived Claude thinking_delta tap: %q", got)
+		}
+		if !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("Claude thinking_delta was not masked: %q", got)
+		}
+	})
+}
+
+func TestOutboundBlocksAnthropicContentBlockDelta(t *testing.T) {
+	rec := httptest.NewRecorder()
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, FormatClaude)
+	out.WriteHeader(200)
+	out.Write([]byte(claudeTextDelta("here it is: billing@acme-corp.com ")))
+	out.Write([]byte(claudeTextDelta("SECRET-UPSTREAM-PAYLOAD")))
+	out.Close()
+
+	if !out.Blocked() {
+		t.Fatal("outbound tap did not latch block on Anthropic content_block_delta")
+	}
+	got := rec.Body.String()
+	if strings.Contains(got, "billing@acme-corp.com") || strings.Contains(got, "SECRET-UPSTREAM-PAYLOAD") {
+		t.Errorf("blocked Anthropic content reached client: %q", got)
+	}
+	if !strings.Contains(got, `"type":"message_stop"`) {
+		t.Errorf("blocked Claude stream was not terminated with message_stop: %q", got)
+	}
+}

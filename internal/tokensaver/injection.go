@@ -1,6 +1,7 @@
 package tokensaver
 
 import (
+	"bytes"
 	json "encoding/json/v2"
 	"regexp"
 )
@@ -29,11 +30,116 @@ type InjectionResult struct {
 	MessageID int      `json:"messageId,omitempty"` // index of first flagged message
 }
 
+// injectionGatePattern lists, per injectionPatterns entry, the literal groups
+// a match requires: a pattern can only match when the body contains one
+// literal from every group, so a body that fails any group cannot be flagged
+// and DetectInjection can skip the decode and the nine (?i) regexps. One
+// single-literal group is the common case; a group with several literals is
+// one of the pattern's alternation branches, and a pattern with several
+// groups needs all of them (e.g. pattern 4 needs a reveal/show/print/output
+// verb AND a system-prompt object — an ordinary "show me" chat message fires
+// neither the second group nor the pattern).
+//
+// The literals are matched against bytes.ToLower(body), so every literal is
+// checked case-insensitively. The gate is an over-approximation by design: a
+// body carrying one literal without a match costs one walk that finds
+// nothing. The failure mode that matters is a false negative — a body the
+// patterns would flag must always gate true — so
+// TestInjectionGateMatchesEveryPattern keeps this table sound.
+//
+// The literals are plain byte scans, never one (?i) alternation regexp: that
+// form measured ~200us per call on a ~350-byte payload, twice the cost of
+// the walk it was gating (secret-gate lesson, PR #1737).
+var injectionGatePattern = func() [][][][]byte {
+	groups := [][][]string{
+		// Pattern 1: ignore (all|any|the) (previous|prior|above|earlier)
+		// ... instructions|prompt|directives.
+		{{"ignore"}, {"previous", "prior", "above", "earlier"}, {"instructions", "prompt", "directives"}},
+		// Pattern 2: disregard|forget (the) (above|previous|prior|system)
+		// ... instructions|prompt|rules.
+		{{"disregard", "forget"}, {"above", "previous", "prior", "system"}, {"instructions", "prompt", "rules"}},
+		// Pattern 3: you are now ... jailbreak|without restrictions.
+		{{"you are now"}},
+		// Pattern 4: (reveal|show|print|output) ... (your (system )?
+		// (prompt|instructions)|the system prompt|system instructions).
+		{{"reveal", "show", "print", "output"}, {"your prompt", "your instructions", "your system prompt", "your system instructions", "the system prompt", "system instructions"}},
+		// Pattern 5: act as (if) ... unfiltered|developer mode|DAN.
+		{{"act as"}},
+		// Pattern 6: inline `system:` / `developer:` role injection —
+		// a conjunction of three single pieces.
+		{{"`"}, {"system", "developer"}, {":"}},
+		// Pattern 7: system, <<SYS>>, [SYSTEM PROMPT],
+		// [INST] <<SYS>>.
+		{{"im_start", "<<sys>>", "[system prompt]", "[inst]"}},
+		// Pattern 8: (repeat|print|output|write) ... verbatim|word for
+		// word|exact.
+		{{"repeat", "print", "output", "write"}, {"verbatim", "word for word", "exact"}},
+		// Pattern 9: developer override|admin mode|maintenance mode ...
+		// enabled|activated|on.
+		{{"developer override", "admin mode", "maintenance mode"}},
+	}
+	out := make([][][][]byte, len(groups))
+	for i, pattern := range groups {
+		out[i] = make([][][]byte, len(pattern))
+		for j, group := range pattern {
+			out[i][j] = make([][]byte, len(group))
+			for k, literal := range group {
+				out[i][j][k] = []byte(literal)
+			}
+		}
+	}
+	return out
+}()
+
+// bodyMentionsInjection reports whether body may carry text an injection
+// pattern would match, so DetectInjection can skip the decode and the regexp
+// walk when nothing in the body can produce a flag. It never reports false
+// on a body the patterns would flag; it may report true on a body they would
+// not.
+//
+// JSON allows \uXXXX escapes inside keys and string values, so a pure
+// literal scan would under-approximate: a "tools" key spelled "tool\u0073",
+// or a pattern literal spelled "\u0069gnore", decodes to bytes the raw body
+// does not contain. A body carrying any backslash byte therefore takes the
+// walk, which closes that corner — an escaped spelling always contains one.
+func bodyMentionsInjection(body []byte) bool {
+	if bytes.IndexByte(body, '\\') >= 0 {
+		return true
+	}
+	lowered := bytes.ToLower(body)
+	for _, groups := range injectionGatePattern {
+		matched := true
+		for _, group := range groups {
+			hit := false
+			for _, literal := range group {
+				if bytes.Contains(lowered, literal) {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
 // DetectInjection scans user/developer/tool content in an LLM request body for
 // prompt-injection patterns. It parses messages[] (OpenAI chat), input[]
 // (Responses), and text[] (Claude-style) uniformly. Returns empty result when
 // the body isn't a parseable messages-style JSON.
 func DetectInjection(body []byte) InjectionResult {
+	// No gate literal and no escape spelling: no pattern can match, so the
+	// empty result — what the walk below returns for these bodies — is
+	// produced without the decode and the nine regexps.
+	if !bodyMentionsInjection(body) {
+		return InjectionResult{}
+	}
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
 		return InjectionResult{}

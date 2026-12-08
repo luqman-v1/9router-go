@@ -97,6 +97,13 @@ func (h *ChatHandler) recordModelCooldown(ctx context.Context, provider, model, 
 	if ue.Local {
 		return
 	}
+	// A classified pre-output 502 (empty completion, early EOF, readiness
+	// timeout) is not a verdict on the model either: the upstream produced
+	// nothing before the first token, so the model stays available and the
+	// account stays in rotation (OmniRoute `332e93b95`).
+	if isClassifiedEmptyContentError(ue) {
+		return
+	}
 
 	isGatewayFault := ue.StatusCode >= 500 && ue.StatusCode <= 504
 	errorText := extractErrorText(ue.Body)
@@ -201,7 +208,7 @@ func (h *ChatHandler) clearModelDeprecation(provider, model string) {
 		// Nothing recorded (or unreadable): there is no badge to retract.
 		return
 	}
-	if err := h.Repo.ClearModelDeprecation(provider, model); err != nil {
+	if err := h.Repo.ClearModelDeprecationFiling(provider, model, dep); err != nil {
 		log.Warn("deprecation", "clear failed", "provider", provider, "model", model, "error", err)
 		return
 	}

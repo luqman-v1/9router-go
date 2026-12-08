@@ -1,9 +1,11 @@
 package translator
 
 import (
+	"encoding/base64"
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // Gemini API client direction: a Gemini SDK (the @google/genai client, the
@@ -54,7 +56,11 @@ func GeminiClientToChatRequest(body []byte, model string, stream bool) ([]byte, 
 	}
 
 	for _, content := range in.Contents {
-		msgs = append(msgs, convertGeminiClientContent(content)...)
+		msg, err := convertGeminiClientContent(content)
+		if err != nil {
+			return nil, err
+		}
+		msgs = append(msgs, msg...)
 	}
 
 	out["messages"] = msgs
@@ -111,9 +117,9 @@ func GeminiClientToChatRequest(body []byte, model string, stream bool) ([]byte, 
 // parallel-tool turn carries several results in one content block, and keeping
 // only the last one (or interleaving them after the assistant message) leaves
 // the other tool_call ids unanswered, which providers reject.
-func convertGeminiClientContent(content GeminiContent) []any {
+func convertGeminiClientContent(content GeminiContent) ([]any, error) {
 	if len(content.Parts) == 0 {
-		return nil
+		return nil, nil
 	}
 	role := "assistant"
 	if content.Role == "user" || content.Role == "" {
@@ -135,12 +141,9 @@ func convertGeminiClientContent(content GeminiContent) []any {
 		case part.Text != "":
 			texts = append(texts, part.Text)
 		case part.InlineData != nil && part.InlineData.Data != "":
-			images = append(images, map[string]any{
-				"type": "image_url",
-				"image_url": map[string]any{
-					"url": "data:" + part.InlineData.MimeType + ";base64," + part.InlineData.Data,
-				},
-			})
+			if err := appendInlineDataPart(part.InlineData, &images); err != nil {
+				return nil, err
+			}
 		case part.FunctionCall != nil:
 			// Gemini has no native call id, so derive one from the name. The
 			// matching functionResponse derives the same id, and providers
@@ -229,14 +232,14 @@ func convertGeminiClientContent(content GeminiContent) []any {
 
 	if len(toolResults) > 0 {
 		if msg != nil {
-			return append(toolResults, msg)
+			return append(toolResults, msg), nil
 		}
-		return toolResults
+		return toolResults, nil
 	}
 	if msg == nil {
-		return nil
+		return nil, nil
 	}
-	return []any{msg}
+	return []any{msg}, nil
 }
 
 // toolResultBody renders a functionResponse payload the way the upstream
@@ -331,9 +334,10 @@ func ChatResponseToGemini(body []byte, model string) ([]byte, error) {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-			TotalTokens      int `json:"total_tokens"`
+			PromptTokens        int                  `json:"prompt_tokens"`
+			CompletionTokens    int                  `json:"completion_tokens"`
+			TotalTokens         int                  `json:"total_tokens"`
+			PromptTokensDetails *PromptTokensDetails `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &in); err != nil {
@@ -386,11 +390,19 @@ func ChatResponseToGemini(body []byte, model string) ([]byte, error) {
 		out["modelVersion"] = model
 	}
 	if in.Usage.TotalTokens > 0 {
-		out["usageMetadata"] = map[string]any{
+		usage := map[string]any{
 			"promptTokenCount":     in.Usage.PromptTokens,
 			"candidatesTokenCount": in.Usage.CompletionTokens,
 			"totalTokenCount":      in.Usage.TotalTokens,
 		}
+		// A details object that arrived — even with cached_tokens: 0 — is the
+		// upstream stating a cache-read count, so the SDK must see the zero. An
+		// absent or null details object reports nothing, and inventing a zero
+		// there would claim a stat the upstream never made.
+		if d := in.Usage.PromptTokensDetails; d != nil {
+			usage["cachedContentTokenCount"] = d.CachedTokens
+		}
+		out["usageMetadata"] = usage
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -469,4 +481,63 @@ func ChatChunkToGemini(chunk []byte, model string) ([]byte, bool) {
 		return nil, false
 	}
 	return raw, true
+}
+
+// maxInlineTextBytes bounds a decoded text/JSON inline attachment. The request
+// body already carries the global JSON ceiling (middleware.DefaultMaxBodySize),
+// but a base64 payload expands 4/3 on the wire, so a body that fits the ceiling
+// can still decode to more than the caller expects to hold in memory at once.
+const maxInlineTextBytes = 1 << 20 // 1 MiB decoded
+
+// appendInlineDataPart converts one inlineData part into either an image_url
+// block (image/*) or a text block (UTF-8 text/* and JSON), appending it to
+// blocks in the order the parts arrived. A non-text, non-image attachment or an
+// invalid UTF-8/JSON payload is rejected with an error so the caller surfaces
+// HTTP 400 instead of mislabeling the bytes.
+//
+// Divergence from decolua master@90e7293152: that commit also transcodes
+// declared charsets (latin1, ...) and treats XML/YAML as text. This port keeps
+// the bounded scope agreed for H1 — UTF-8 text and JSON only, no charset
+// transcoding — so a non-UTF-8 charset parameter is ignored rather than
+// transcoded, and XML/YAML attachments keep their existing image_url path.
+func appendInlineDataPart(in *GeminiInlineData, blocks *[]any) error {
+	mime := in.MimeType
+	if i := strings.IndexByte(mime, ';'); i >= 0 {
+		mime = mime[:i]
+	}
+	mime = strings.ToLower(strings.TrimSpace(mime))
+
+	if strings.HasPrefix(mime, "image/") {
+		*blocks = append(*blocks, map[string]any{
+			"type": "image_url",
+			"image_url": map[string]any{
+				"url": "data:" + in.MimeType + ";base64," + in.Data,
+			},
+		})
+		return nil
+	}
+
+	if !isTextMIME(mime) {
+		return fmt.Errorf("gemini client: unsupported inline data media type %q", in.MimeType)
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(in.Data)
+	if err != nil {
+		return fmt.Errorf("gemini client: invalid inline text data: %w", err)
+	}
+	if len(raw) > maxInlineTextBytes {
+		return fmt.Errorf("gemini client: inline text data exceeds %d bytes", maxInlineTextBytes)
+	}
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("gemini client: invalid inline text data: not valid UTF-8")
+	}
+	*blocks = append(*blocks, map[string]any{"type": "text", "text": string(raw)})
+	return nil
+}
+
+// isTextMIME reports whether a normalized (lowercase, parameter-free) MIME is
+// in the bounded H1 scope: UTF-8 text and JSON.
+func isTextMIME(mime string) bool {
+	return strings.HasPrefix(mime, "text/") ||
+		mime == "application/json" || strings.HasSuffix(mime, "+json")
 }

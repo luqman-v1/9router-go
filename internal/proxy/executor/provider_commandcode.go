@@ -128,7 +128,16 @@ func buildCommandcodeBodyForSession(body []byte, model, sessionID string) ([]byt
 			m["threadId"] = commandcodeSessionUUID(sessionID)
 		}
 		if _, hasMem := m["memory"]; !hasMem {
-			m["memory"] = ""
+			m["memory"] = nil
+		}
+		if _, ok := m["taste"]; !ok {
+			m["taste"] = nil
+		}
+		if _, ok := m["skills"]; !ok {
+			m["skills"] = nil
+		}
+		if _, ok := m["permissionMode"]; !ok {
+			m["permissionMode"] = "standard"
 		}
 		if _, hasCfg := m["config"]; !hasCfg {
 			m["config"] = map[string]any{
@@ -169,7 +178,13 @@ func buildCommandcodeBodyForSession(body []byte, model, sessionID string) ([]byt
 	if tools, ok := m["tools"].([]any); ok && len(tools) > 0 {
 		params["tools"] = commandcodeTools(convertOpenAIToolsToClaude(tools))
 	}
-	if effort, ok := m["reasoning_effort"]; ok && effort != nil {
+	// Reasoning effort: the client may spell it as the OpenAI
+	// reasoning_effort, the Claude output_config.effort, or the nested
+	// reasoning.effort (upstream decolua/9router@b114fa9f, CLI v1.88.5). Only a
+	// string is read, and the value is clamped to the level set the provider
+	// accepts (auto → high, minimal → low, anything outside the set dropped) —
+	// an unmapped spelling is rejected by the provider's schema.
+	if effort, ok := commandcodeEffort(m); ok {
 		params["reasoning_effort"] = effort
 	}
 
@@ -183,8 +198,11 @@ func buildCommandcodeBodyForSession(body []byte, model, sessionID string) ([]byt
 	}
 
 	payload := map[string]any{
-		"threadId": commandcodeSessionUUID(sessionID),
-		"memory":   "",
+		"threadId":       commandcodeSessionUUID(sessionID),
+		"memory":         nil,
+		"taste":          nil,
+		"skills":         nil,
+		"permissionMode": "standard",
 		"config": map[string]any{
 			"workingDir":    commandcodeWorkingDir,
 			"date":          time.Now().UTC().Format("2006-01-02"),
@@ -272,10 +290,10 @@ func forwardCommandcodeOnce(ctx context.Context, w http.ResponseWriter, req *Req
 	// x-session-id mirrors the body's threadId, as the official CLI does.
 	r.Header.Set("x-session-id", threadID)
 	r.Header.Set("x-project-slug", commandcodeProjectSlug)
-	// Defaults mirror the registry StaticHeaders (command-code@1.88.0);
+	// Defaults mirror the registry StaticHeaders (command-code@1.88.5);
 	// the loop below lets a configured value win.
 	r.Header.Set("User-Agent", "cli")
-	r.Header.Set("x-command-code-version", "1.88.0")
+	r.Header.Set("x-command-code-version", "1.88.5")
 	r.Header.Set("x-cli-environment", "production")
 	r.Header.Set("x-cli-surface", "cli")
 	r.Header.Set("x-taste-learning", "false")

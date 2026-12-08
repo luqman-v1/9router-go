@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"maps"
 	"net/http"
@@ -41,6 +42,23 @@ func upstreamErrorBody(message string) []byte {
 	})
 	if err != nil {
 		return []byte(`{"error":{"message":"upstream error","type":"upstream_error","code":502}}`)
+	}
+	return body
+}
+
+// preOutputQuotaBody words the terminal billing-quota refusal with the
+// upstream's structured code, so the account earns the quota cooldown
+// instead of a generic rate-limit lock.
+func preOutputQuotaBody(code, message string) []byte {
+	body, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    code,
+			"code":    code,
+		},
+	})
+	if err != nil {
+		return upstreamErrorBody(message)
 	}
 	return body
 }
@@ -196,6 +214,111 @@ func isLocalQueueRefusal(ue *upstreamError) bool {
 	return ue != nil && ue.Local
 }
 
+// isComboGatewayFault reports whether a retryable failure names the endpoint
+// that answered rather than the credential in front of it. A 502/503/504 from
+// one model says that route is unhealthy at this instant; it does not prove
+// that the account behind it cannot serve a sibling model, because the combo's
+// members frequently share one provider and one connection. Locking the model
+// and this entry's connection (recordModelCooldown + `tried`) is enough; an
+// account-wide park here made a single failing model answer 503 for every
+// later member on the same account.
+//
+// Local refusals and the classified pre-output 502s keep their existing
+// pass-scoped exclusion: the first says our own queue was busy, the second says
+// the stream died before the first token, and neither is a sibling-model
+// verdict.
+func isComboGatewayFault(ue *upstreamError) bool {
+	if ue == nil || ue.Local || isClassifiedEmptyContentError(ue) {
+		return false
+	}
+	switch ue.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+// emptyContentErrorCodes are the structured `error.code` values an upstream
+// uses to say it produced no output before the first token: an empty
+// completion, a stream that closed early, or a readiness probe that timed
+// out. Ported from OmniRoute `332e93b95`
+// (open-sse/services/combo/emptyContentRetry.ts + comboPredicates.ts), which
+// keeps these shapes out of the connection-cooldown path: the credential was
+// never given a verdict, so cooling it parks a healthy account.
+const (
+	emptyContentErrorCode      = "empty_content"
+	streamReadinessTimeoutCode = "STREAM_READINESS_TIMEOUT"
+	streamEarlyEOFCode         = "STREAM_EARLY_EOF"
+)
+
+// isClassifiedEmptyContentError reports whether ue is a pre-output upstream
+// fault the cooldown path must not read as an account verdict. The code comes
+// from the upstream's own structured envelope, never from prose: a body that
+// only quotes the phrase is request text and keeps its normal classification.
+func isClassifiedEmptyContentError(ue *upstreamError) bool {
+	if ue == nil || ue.Local || ue.StatusCode != http.StatusBadGateway {
+		return false
+	}
+	switch structuredErrorCode(ue.Body) {
+	case emptyContentErrorCode, streamReadinessTimeoutCode, streamEarlyEOFCode:
+		return true
+	}
+	return false
+}
+
+// structuredErrorCode reads `error.code` (or a top-level `code`) from an
+// upstream envelope. An absent or non-string code is empty, so a body without
+// one never matches a classification.
+func structuredErrorCode(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	var envelope struct {
+		Error struct {
+			Code jsontext.Value `json:"code"`
+		} `json:"error"`
+		Code jsontext.Value `json:"code"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return ""
+	}
+	for _, raw := range []jsontext.Value{envelope.Error.Code, envelope.Code} {
+		var code string
+		if len(raw) > 0 && json.Unmarshal(raw, &code) == nil {
+			return code
+		}
+	}
+	return ""
+}
+
+// comboSkipClassifiedEmptyContent keeps a classified pre-output fault out of
+// the combo cooldown path: the connection stays selectable for the rest of the
+// pass and the next entry is tried, the same shape as the local-queue refusal
+// below. It reports whether the caller must skip its lock step.
+func (h *ChatHandler) comboSkipClassifiedEmptyContent(ctx context.Context, excludeIDs *[]string, connID, provider, model string, ue *upstreamError) bool {
+	if !isClassifiedEmptyContentError(ue) {
+		return false
+	}
+	*excludeIDs = append(*excludeIDs, connID)
+	log.Warn("combo", "classified empty content, not locking the account",
+		"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
+	return true
+}
+
+// skipClassifiedEmptyContent is the single-provider half of the same contract:
+// a classified pre-output 502 leaves the account in rotation instead of cooling
+// it. The connection is still excluded for the rest of this turn.
+func (h *ChatHandler) skipClassifiedEmptyContent(ctx context.Context, excludeIDs *[]string, connID, provider, model string, ue *upstreamError) bool {
+	if !isClassifiedEmptyContentError(ue) {
+		return false
+	}
+	*excludeIDs = append(*excludeIDs, connID)
+	log.Warn("fallback", "classified empty content, not locking the account",
+		"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
+	return true
+}
+
 func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]string, connID, provider, model string, ue *upstreamError) {
 	if handlerutil.IsProbeContext(ctx) {
 		*excludeIDs = append(*excludeIDs, connID)
@@ -221,6 +344,12 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 		*excludeIDs = append(*excludeIDs, connID)
 		log.Warn("combo", "local queue full, not locking the account",
 			"provider", provider, "model", model, "conn", connID)
+		return
+	}
+	// A classified pre-output 502 (empty completion, early EOF, readiness
+	// timeout) is not a verdict on the credential: exclude the connection for
+	// this pass and leave its cooldown and backoff alone.
+	if h.comboSkipClassifiedEmptyContent(ctx, excludeIDs, connID, provider, model, ue) {
 		return
 	}
 	currentLevel := h.Repo.GetConnectionBackoffLevel(ctx, connID)

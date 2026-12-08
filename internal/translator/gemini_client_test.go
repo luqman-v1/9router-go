@@ -1,7 +1,9 @@
 package translator
 
 import (
+	"encoding/base64"
 	json "encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -260,6 +262,97 @@ func TestChatResponseToGemini(t *testing.T) {
 	}
 }
 
+// A Gemini SDK reads the cache-read count off usageMetadata, and a Chat
+// upstream only states it nested in prompt_tokens_details. A details object
+// that arrived reports its count even when that count is zero (an explicit
+// cache miss); an absent or null one reports nothing, so a zero must not be
+// invented, and the flat cached_tokens spelling is not a source at all.
+func TestChatResponseToGeminiReportsCachedTokens(t *testing.T) {
+	base := `{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005%s}}`
+	cases := []struct {
+		name string
+		args string
+		want any
+	}{
+		{
+			name: "nested cached_tokens reported",
+			args: `,"prompt_tokens_details":{"cached_tokens":800}`,
+			want: float64(800),
+		},
+		{
+			name: "nested zero is an explicit cache miss",
+			args: `,"prompt_tokens_details":{"cached_tokens":0}`,
+			want: float64(0),
+		},
+		{
+			name: "unrelated nested detail does not leak",
+			args: `,"prompt_tokens_details":{"cached_tokens":800,"cache_creation_tokens":4800}`,
+			want: float64(800),
+		},
+		{
+			name: "absent details object reports nothing",
+			args: ``,
+			want: nil,
+		},
+		{
+			name: "null details object reports nothing",
+			args: `,"prompt_tokens_details":null`,
+			want: nil,
+		},
+		{
+			name: "flat cached_tokens is not a source",
+			args: `,"cached_tokens":800`,
+			want: nil,
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(base, tt.args))
+			out, err := ChatResponseToGemini(body, "deepseek/deepseek-chat")
+			if err != nil {
+				t.Fatalf("convert: %v", err)
+			}
+			var resp map[string]any
+			if err := json.Unmarshal(out, &resp); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			usage, ok := resp["usageMetadata"].(map[string]any)
+			if !ok {
+				t.Fatalf("usageMetadata missing: %s", out)
+			}
+			if usage["promptTokenCount"] != float64(1000) {
+				t.Errorf("promptTokenCount = %v, want 1000", usage["promptTokenCount"])
+			}
+			if usage["candidatesTokenCount"] != float64(5) {
+				t.Errorf("candidatesTokenCount = %v, want 5", usage["candidatesTokenCount"])
+			}
+			if usage["totalTokenCount"] != float64(1005) {
+				t.Errorf("totalTokenCount = %v, want 1005", usage["totalTokenCount"])
+			}
+			got, present := usage["cachedContentTokenCount"]
+			if tt.want == nil {
+				if present {
+					t.Errorf("cachedContentTokenCount = %v, want the field absent", got)
+				}
+				return
+			}
+			if !present {
+				t.Fatalf("cachedContentTokenCount absent, want %v", tt.want)
+			}
+			if got != tt.want {
+				t.Errorf("cachedContentTokenCount = %v, want %v", got, tt.want)
+			}
+			// Only the nested field maps; a sibling count must not surface
+			// under any other usageMetadata key.
+			for _, leak := range []string{"cacheCreationTokens", "cacheCreationInputTokens", "cacheWriteTokens", "cachedTokens"} {
+				if _, extra := usage[leak]; extra {
+					t.Errorf("unrelated nested field %s leaked into usageMetadata: %v", leak, usage)
+				}
+			}
+		})
+	}
+}
+
 // `length` is MAX_TOKENS in Gemini's vocabulary, and a client switches on it.
 func TestChatResponseToGeminiMapsFinishReasons(t *testing.T) {
 	cases := map[string]string{
@@ -365,5 +458,173 @@ func TestGeminiClientToolResultPayloadByteStable(t *testing.T) {
 			t.Errorf("distinct payload: %s", s)
 		}
 		t.Fatalf("payload unstable: %d distinct bodies across 300 runs", len(seen))
+	}
+}
+
+// H1: an inlineData part whose MIME is text/* or application/json/+json must
+// decode from base64 into a text block, in part order, not become an image_url
+// data URI. Image parts stay image_url. Unsupported binary and invalid text are
+// rejected so the handler returns HTTP 400.
+func TestGeminiClientInlineTextBecomesTextBlock(t *testing.T) {
+	const doc = "# Hướng dẫn 🌿\nNội dung"
+	const b64 = "IyBIxrDhu5tuZyBk4bqrbiDwn4y/Ck7hu5lpIGR1bmc="
+	cases := []struct {
+		name string
+		mime string
+	}{
+		{"text/markdown", "text/markdown"},
+		{"TEXT/PLAIN; charset=utf-8", "TEXT/PLAIN; charset=utf-8"},
+		{"application/json", "application/json"},
+		{"ld+json", "application/ld+json"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"contents":[{"role":"user","parts":[
+				{"text":"Read this file:"},
+				{"inlineData":{"mimeType":"` + tc.mime + `","data":"` + b64 + `"}},
+				{"text":"End of file."}
+			]}]}`)
+			out, err := GeminiClientToChatRequest(body, "m", false)
+			if err != nil {
+				t.Fatalf("convert: %v", err)
+			}
+			var chat struct {
+				Messages []struct {
+					Content []struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(out, &chat); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(chat.Messages) != 1 {
+				t.Fatalf("messages = %d, want 1", len(chat.Messages))
+			}
+			blocks := chat.Messages[0].Content
+			if len(blocks) != 2 {
+				t.Fatalf("content blocks = %d, want 2: %s", len(blocks), out)
+			}
+			if blocks[0].Type != "text" || blocks[0].Text != "Read this file:\nEnd of file." {
+				t.Errorf("first block = %+v", blocks[0])
+			}
+			if blocks[1].Type != "text" || blocks[1].Text != doc {
+				t.Errorf("second block = %+v, want text %q", blocks[1], doc)
+			}
+			if strings.Contains(string(out), "image_url") {
+				t.Errorf("text attachment became image_url: %s", out)
+			}
+		})
+	}
+}
+
+// Mixed order: plain text, inline text, inline image, plain text stay in part
+// order as separate content blocks.
+func TestGeminiClientMixedOrderPreserved(t *testing.T) {
+	const textB64 = "IyBIxrDhu5tuZyBk4bqrbiDwn4y/Ck7hu5lpIGR1bmc="
+	const imgB64 = "iVBORw0KGgo="
+	const doc = "# Hướng dẫn 🌿\nNội dung"
+	body := []byte(`{"contents":[{"role":"user","parts":[
+		{"text":"a"},
+		{"inlineData":{"mimeType":"text/plain","data":"` + textB64 + `"}},
+		{"inlineData":{"mimeType":"image/png","data":"` + imgB64 + `"}},
+		{"text":"b"}
+	]}]}`)
+	out, err := GeminiClientToChatRequest(body, "m", false)
+	if err != nil {
+		t.Fatalf("convert: %v", err)
+	}
+	var chat struct {
+		Messages []struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(out, &chat); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	blocks := chat.Messages[0].Content
+	if len(blocks) != 3 {
+		t.Fatalf("content blocks = %d, want 3: %s", len(blocks), out)
+	}
+	if blocks[0].Type != "text" || blocks[0].Text != "a\nb" {
+		t.Errorf("first block = %+v", blocks[0])
+	}
+	if blocks[1].Type != "text" || blocks[1].Text != doc {
+		t.Errorf("second block = %+v, want inline text %q", blocks[1], doc)
+	}
+	if blocks[2].Type != "image_url" {
+		t.Errorf("third block = %+v, want image_url", blocks[2])
+	}
+}
+
+// Image inlineData stays an image_url block, MIME bytes preserved verbatim
+// (image/svg+xml stays image, not text).
+func TestGeminiClientInlineImageStaysImage(t *testing.T) {
+	const b64 = "iVBORw0KGgo="
+	for _, mime := range []string{"image/png", "IMAGE/PNG; name=example.png", "image/svg+xml"} {
+		t.Run(mime, func(t *testing.T) {
+			body := []byte(`{"contents":[{"role":"user","parts":[
+				{"inlineData":{"mimeType":"` + mime + `","data":"` + b64 + `"}}
+			]}]}`)
+			out, err := GeminiClientToChatRequest(body, "m", false)
+			if err != nil {
+				t.Fatalf("convert: %v", err)
+			}
+			if !strings.Contains(string(out), "image_url") {
+				t.Errorf("image block missing: %s", out)
+			}
+			wantURI := "data:" + mime + ";base64," + b64
+			if !strings.Contains(string(out), wantURI) {
+				t.Errorf("image MIME/data not preserved verbatim for %s: %s", mime, out)
+			}
+		})
+	}
+}
+
+// A non-image binary attachment (e.g. application/octet-stream) is rejected.
+func TestGeminiClientInlineBinaryRejected(t *testing.T) {
+	body := []byte(`{"contents":[{"role":"user","parts":[
+		{"inlineData":{"mimeType":"application/octet-stream","data":"AAEC"}}
+	]}]}`)
+	if _, err := GeminiClientToChatRequest(body, "m", false); err == nil {
+		t.Fatal("expected error for unsupported binary inline data, got nil")
+	}
+}
+
+// Invalid base64 or invalid UTF-8 in a text attachment is rejected.
+func TestGeminiClientInlineTextInvalidRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		mime string
+		data string
+	}{
+		{"invalid base64", "text/plain", "not base64!"},
+		{"invalid utf-8", "text/plain", "/w=="},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"contents":[{"role":"user","parts":[
+				{"inlineData":{"mimeType":"` + tc.mime + `","data":"` + tc.data + `"}}
+			]}]}`)
+			if _, err := GeminiClientToChatRequest(body, "m", false); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+// A decoded text attachment larger than 1 MiB is rejected.
+func TestGeminiClientInlineTextTooLargeRejected(t *testing.T) {
+	tooBig := strings.Repeat("x", 1<<20+1)
+	tooBigB64 := base64.StdEncoding.EncodeToString([]byte(tooBig))
+	body := []byte(`{"contents":[{"role":"user","parts":[
+		{"inlineData":{"mimeType":"text/plain","data":"` + tooBigB64 + `"}}
+	]}]}`)
+	if _, err := GeminiClientToChatRequest(body, "m", false); err == nil {
+		t.Fatal("expected error for oversized inline text, got nil")
 	}
 }

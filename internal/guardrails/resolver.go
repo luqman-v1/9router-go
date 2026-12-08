@@ -41,7 +41,9 @@ type sqlPolicyStore struct{ db *sql.DB }
 
 // ListGuardrailPolicies implements PolicyStore.
 func (s sqlPolicyStore) ListGuardrailPolicies(scope, scopeID string) ([]policy, error) {
-	rows, err := s.db.Query(
+	ctx := context.Background()
+	rows, err := s.db.QueryContext(
+		ctx,
 		`SELECT config FROM guardrail_policies
 		 WHERE tenant_id = 'default' AND scope = ? AND scope_id = ? AND enabled = 1
 		 ORDER BY id`,
@@ -50,7 +52,7 @@ func (s sqlPolicyStore) ListGuardrailPolicies(scope, scopeID string) ([]policy, 
 	if err != nil {
 		return nil, fmt.Errorf("guardrails: list policies: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []policy
 	for rows.Next() {
@@ -68,6 +70,53 @@ func (s sqlPolicyStore) ListGuardrailPolicies(scope, scopeID string) ([]policy, 
 
 // NewStore returns a PolicyStore backed directly by the database handle.
 func NewStore(db *sql.DB) PolicyStore { return sqlPolicyStore{db: db} }
+
+// scopeKey identifies one row of the scope chain.
+type scopeKey struct {
+	Scope   string
+	ScopeID string
+}
+
+// allPolicies is the optional bulk capability a store may implement. Resolving
+// one target walks the scope chain, and the per-scope store pays one round-trip
+// per link in it — three for a request carrying a provider and a model. The bulk
+// shape reads every enabled policy in one statement and answers the same chain
+// from memory.
+//
+// It is optional so the existing stores and the test fakes keep working: a store
+// that does not implement it is resolved one scope at a time, exactly as before.
+type allPolicies interface {
+	ListAllGuardrailPolicies(ctx context.Context) (map[scopeKey][]policy, error)
+}
+
+// ListAllGuardrailPolicies reads every enabled policy in one statement, grouped
+// by the scope the resolver walks.
+func (s sqlPolicyStore) ListAllGuardrailPolicies(ctx context.Context) (map[scopeKey][]policy, error) {
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT scope, scope_id, config FROM guardrail_policies
+		 WHERE tenant_id = 'default' AND enabled = 1
+		 ORDER BY id`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("guardrails: list all policies: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make(map[scopeKey][]policy)
+	for rows.Next() {
+		var key scopeKey
+		var p policy
+		if err := rows.Scan(&key.Scope, &key.ScopeID, &p.Config); err != nil {
+			return nil, fmt.Errorf("guardrails: scan all policies: %w", err)
+		}
+		out[key] = append(out[key], p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("guardrails: read all policies: %w", err)
+	}
+	return out, nil
+}
 
 // scopeChain lists the scopes to consult, least specific first. The last
 // non-empty result wins, which is what "most specific overrides" means in
@@ -162,10 +211,42 @@ func ResolveForRequest(ctx context.Context, store PolicyStore, t Target) (*Engin
 	return engine, err
 }
 
+// ErrNoPolicyStore is returned when a caller asks for a policy with no store to
+// read one from. It is an error rather than a panic so a missing dependency fails
+// a request instead of taking the gateway down.
+var ErrNoPolicyStore = errors.New("no guardrail policy store is configured")
+
 func resolve(store PolicyStore, t Target) (*Engine, error) {
+	// A nil store has no policies, so there is nothing to resolve. Returning the
+	// error rather than dereferencing the store keeps a caller that has not
+	// wired a store — a test, or a build with the feature off — from taking the
+	// whole gateway down over a missing dependency.
+	if store == nil {
+		return nil, ErrNoPolicyStore
+	}
+	chain := scopeChain(t)
+
+	// One statement for the whole chain when the store can answer that shape.
+	var bulk map[scopeKey][]policy
+	if all, ok := store.(allPolicies); ok {
+		var err error
+		if bulk, err = all.ListAllGuardrailPolicies(context.Background()); err != nil {
+			return nil, err
+		}
+	}
+	policiesFor := func(sc struct {
+		Scope   string
+		ScopeID string
+	}) ([]policy, error) {
+		if bulk != nil {
+			return bulk[scopeKey{Scope: sc.Scope, ScopeID: sc.ScopeID}], nil
+		}
+		return store.ListGuardrailPolicies(sc.Scope, sc.ScopeID)
+	}
+
 	var resolved *policyConfig
-	for _, sc := range scopeChain(t) {
-		policies, err := store.ListGuardrailPolicies(sc.Scope, sc.ScopeID)
+	for _, sc := range chain {
+		policies, err := policiesFor(sc)
 		if err != nil {
 			return nil, err
 		}

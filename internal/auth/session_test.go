@@ -8,7 +8,7 @@ import (
 )
 
 func TestSignVerifyRoundTrip(t *testing.T) {
-	token, err := Sign("test-secret", time.Now())
+	token, err := Sign("test-secret", time.Now(), TokenTTL)
 	if err != nil {
 		t.Fatalf("Sign failed: %v", err)
 	}
@@ -22,7 +22,7 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 
 func TestVerifyRejectsBadInput(t *testing.T) {
 	secret := "test-secret"
-	token, _ := Sign(secret, time.Now())
+	token, _ := Sign(secret, time.Now(), TokenTTL)
 
 	cases := map[string]struct {
 		token  string
@@ -44,7 +44,7 @@ func TestVerifyRejectsBadInput(t *testing.T) {
 
 func TestVerifyRejectsExpired(t *testing.T) {
 	secret := "test-secret"
-	expired, err := Sign(secret, time.Now().Add(-25*time.Hour))
+	expired, err := Sign(secret, time.Now().Add(-25*time.Hour), TokenTTL)
 	if err != nil {
 		t.Fatalf("Sign failed: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestSessionValidReadsCookie(t *testing.T) {
 	t.Setenv("JWT_SECRET", "session-test-secret")
 	t.Setenv("DATA_DIR", t.TempDir())
 
-	token, err := Sign(Secret(), time.Now())
+	token, err := Sign(Secret(), time.Now(), TokenTTL)
 	if err != nil {
 		t.Fatalf("Sign failed: %v", err)
 	}
@@ -216,4 +216,79 @@ func itoa(i int) string {
 		i /= 10
 	}
 	return string(b[p:])
+}
+
+func TestSessionTTLValue(t *testing.T) {
+	cases := map[string]time.Duration{
+		"15m":   15 * time.Minute,
+		"1h":    time.Hour,
+		"24h":   24 * time.Hour,
+		"7d":    7 * 24 * time.Hour,
+		"never": 0,
+	}
+	for value, want := range cases {
+		got, ok := SessionTTLValue(value)
+		if !ok || got != want {
+			t.Errorf("SessionTTLValue(%q) = %v, %v; want %v, true", value, got, ok, want)
+		}
+	}
+	if _, ok := SessionTTLValue("30m"); ok {
+		t.Error("an unknown value must not be accepted")
+	}
+	if got := SessionTTLFromSettings(map[string]any{}); got != TokenTTL {
+		t.Errorf("unset sessionTimeout = %v, want %v", got, TokenTTL)
+	}
+	if got := SessionTTLFromSettings(map[string]any{"sessionTimeout": "nonsense"}); got != TokenTTL {
+		t.Errorf("unknown sessionTimeout = %v, want %v", got, TokenTTL)
+	}
+	if got := SessionTTLFromSettings(map[string]any{"sessionTimeout": "never"}); got != 0 {
+		t.Errorf("never sessionTimeout = %v, want 0", got)
+	}
+}
+
+func TestNeverTokenHasNoExpiry(t *testing.T) {
+	epochReset(t)
+	t.Setenv("JWT_SECRET", "test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	token, err := Sign(Secret(), time.Now().Add(-365*24*time.Hour), 0)
+	if err != nil {
+		t.Fatalf("Sign failed: %v", err)
+	}
+	if !Verify(token, Secret()) {
+		t.Error("a token issued a year ago with a never lifetime must still verify")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: CookieName, Value: token})
+	claims := SessionClaimSet(req)
+	if claims == nil {
+		t.Fatal("never token must decode")
+	}
+	if claims.Exp != 0 {
+		t.Errorf("never token Exp = %d, want 0", claims.Exp)
+	}
+}
+
+func TestSetCookieUsesConfiguredLifetime(t *testing.T) {
+	cases := []struct {
+		name string
+		ttl  time.Duration
+		want int
+	}{
+		{"15m", 15 * time.Minute, 900},
+		{"never", 0, int(NeverSessionMaxAge.Seconds())},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			SetCookie(rec, httptest.NewRequest(http.MethodGet, "/", nil), "token", tc.ttl)
+			cookies := rec.Result().Cookies()
+			if len(cookies) != 1 {
+				t.Fatalf("SetCookie wrote %d cookies, want 1", len(cookies))
+			}
+			if cookies[0].MaxAge != tc.want {
+				t.Errorf("cookie MaxAge = %d, want %d", cookies[0].MaxAge, tc.want)
+			}
+		})
+	}
 }

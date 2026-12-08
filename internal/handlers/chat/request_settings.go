@@ -17,9 +17,14 @@ func withRequestSettingsHolder(ctx context.Context) context.Context {
 // settingsForRequest returns the settings row this request resolved, reading
 // the row at most once. A nil repo — the failure-closed shape several tests
 // and probe paths use — resolves to nil without a query.
+//
+// The returned value is shared with the request's memo and the repo's parse
+// cache, so every caller here must read it and never write into it: the nine
+// request-path helpers each used to pay a full deep clone of the row. A caller
+// that needs to mutate takes db.Repo.SettingsForRequest, which clones.
 func (h *ChatHandler) settingsForRequest(ctx context.Context) *db.SettingsData {
 	if h == nil || h.Repo == nil {
 		return nil
 	}
-	return h.Repo.SettingsForRequest(ctx)
+	return h.Repo.SettingsSharedForRequest(ctx)
 }

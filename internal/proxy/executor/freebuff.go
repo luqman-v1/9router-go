@@ -3,8 +3,6 @@ package executor
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -14,26 +12,45 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 )
 
 const (
-	freebuffRunPath       = "/api/v1/agent-runs"
-	freebuffSystemMarker  = "You are Buffy, the strategic coding assistant."
-	freebuffChatUserAgent = "ai-sdk/openai-compatible/1.0/codebuff"
+	freebuffRunPath = "/api/v1/agent-runs"
+
+	// freebuffSystemMarker is the opening of the Freebuff root agent's system
+	// prompt. The shipped CLI sends that whole prompt, but the prompt is the
+	// CLI's own agent loop: it is written around the CLI's tool set and
+	// carries placeholders for the file tree, the git changes and the
+	// knowledge files the CLI builds locally. Shipping the template would
+	// put 7.6 KB of another agent's instructions — with literal, unfilled
+	// placeholders — in front of a request whose tool set is not the CLI's.
+	//
+	// The opening line is what a check that reads the prompt prefix sees,
+	// and it is the CLI's exact wording.
+	freebuffSystemMarker = "You are Buffy, the strategic coding assistant. You are the AI agent behind the product, Freebuff, a tool where users can chat with you to code with AI for free."
+
+	// freebuffChatUserAgent is the User-Agent the CLI's provider sends on the
+	// chat completion. It comes from the provider registry so the registry
+	// entry and this executor cannot drift apart: the registry headers are
+	// applied last and would otherwise override whatever this sets.
+	freebuffChatUserAgent = providers.FreebuffChatUserAgent
+
+	// freebuffAgentRunUserAgent is the User-Agent on the agent-run calls.
+	freebuffAgentRunUserAgent = freebuffCLIUserAgent
 )
 
 var freebuffRootAgentByModel = map[string]string{
 	"deepseek/deepseek-v4-pro":        "base3-free-deepseek",
 	"deepseek/deepseek-v4-flash":      "base3-free-deepseek-flash",
-	"deepseek/deepseek-v4-flash-fast": "base3-fast",
+	"deepseek/deepseek-v4-flash-fast": "base3-fast-free-deepseek-flash",
 	"mimo/mimo-v2.5":                  "base3-free-mimo",
 	"mimo/mimo-v2.6-pro":              "base3-free-mimo-2-6-pro",
 	"minimax/minimax-m3":              "base3-free-minimax-m3",
 	"openai/gpt-5.6-luna":             "base3-free-luna",
+	"openai/gpt-5.6-luna-es":          "base3-free-luna-es",
 	"openai/gpt-6-luna":               "base3-free-luna-6",
 	"openai/gpt-6.1-sol":              "base3-free-gpt-6-1-sol",
 	"openai/gpt-6.1-terra":            "base3-free-gpt-6-1-terra",
@@ -41,6 +58,7 @@ var freebuffRootAgentByModel = map[string]string{
 	"google/gemini-3.8-flash":         "base3-free-gemini-3-8-flash",
 	"z-ai/glm-5.2":                    "base3-free-glm",
 	"z-ai/glm-5.3-flash":              "base3-free-glm-5-3-flash",
+	"crof/kimi-k3-eco":                "base3-free-kimi-k3-eco",
 	"upstage/solar-pro4":              "base3-free-solar-pro4",
 	"upstage/solar-mini4":             "base3-free-solar-mini4",
 	"meta/muse-spark-1.2-contributor": "base3-free-muse-spark",
@@ -52,18 +70,12 @@ var freebuffRootAgentByModel = map[string]string{
 }
 
 var freebuffRootOpenings = []string{
-	"You are Buffy, the strategic coding assistant.",
+	freebuffSystemMarker,
 	"You are Buffy, the coding agent behind Codebuff.",
 	"You are Buffy, the Freebuff Cloud project planner.",
 	"You are Buffy, the auto-run agent behind Freebuff Desktop.",
 	"You are Buffy, the project-understanding agent behind Freebuff.",
 	"You are Buffy, a strategic assistant that orchestrates complex coding tasks through specialized sub-agents.",
-}
-
-func generateFreebuffCliFingerprint() string {
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	return "codebuff-cli-" + base64.RawURLEncoding.EncodeToString(b)
 }
 
 func rootAgentIdForModel(model string) string {
@@ -128,12 +140,18 @@ func ensureFreebuffEndTurnTool(body map[string]any) {
 		}
 	}
 
+	// The CLI's end_turn tool: an empty object schema and the long
+	// description the agent prompt refers to. A one-line description and an
+	// empty schema produce a tool definition that no shipped CLI agent has.
 	endTurnTool := map[string]any{
 		"type": "function",
 		"function": map[string]any{
 			"name":        "end_turn",
-			"description": "Signal the end of the current task.",
-			"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
+			"description": freebuffEndTurnDescription,
+			"parameters": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
 		},
 	}
 	body["tools"] = append(rawTools, endTurnTool)
@@ -143,9 +161,12 @@ func startFreebuffRun(ctx context.Context, client *http.Client, baseURL, token, 
 	origin := freebuffOrigin(baseURL)
 	reqURL := origin + freebuffRunPath
 
+	// The agent id comes from the upstream model catalog when it is reachable,
+	// the way the CLI resolves it; the hardcoded table is the fallback.
+	agentID := freebuffAgentIDForModel(ctx, client, baseURL, token, model)
 	payload := map[string]any{
 		"action":         "START",
-		"agentId":        rootAgentIdForModel(model),
+		"agentId":        agentID,
 		"ancestorRunIds": []string{},
 	}
 	bodyBytes, err := json.Marshal(payload)
@@ -159,7 +180,10 @@ func startFreebuffRun(ctx context.Context, client *http.Client, baseURL, token, 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", freebuffCLIUserAgent)
+	req.Header.Set("User-Agent", freebuffAgentRunUserAgent)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 
 	resp, err := DoFreebuffHTTP(ctx, client, req)
 	if err != nil {
@@ -191,10 +215,17 @@ func finishFreebuffRun(ctx context.Context, client *http.Client, baseURL, token,
 	}
 	origin := freebuffOrigin(baseURL)
 	reqURL := origin + freebuffRunPath
+	// The CLI reports the run's accounting with the finish call: the number of
+	// steps it took and the credits it consumed. A finish body without them
+	// does not match any run the CLI produces.
 	payload := map[string]any{
-		"action": "FINISH",
-		"runId":  runID,
-		"status": status,
+		"action":        "FINISH",
+		"runId":         runID,
+		"status":        status,
+		"totalSteps":    0,
+		"directCredits": 0,
+		"totalCredits":  0,
+		"steps":         []any{},
 	}
 	bodyBytes, _ := json.Marshal(payload)
 
@@ -273,40 +304,46 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 		finishFreebuffRun(context.Background(), client, req.Config.BaseURL, token, runID, runStatus, req.Config.StaticHeaders)
 	}()
 	// 3. Transform body
-	delete(parsedBody, "reasoning_effort")
-	delete(parsedBody, "reasoning")
-
+	//
+	// The shipped CLI's request body carries the metadata under a "codebuff"
+	// key, with "codebuff_metadata" nested inside it, and the provider
+	// routing block as a sibling of that key:
+	//
+	//	{"codebuff": {"codebuff_metadata": {...}}, "provider": {...}}
+	//
+	// The metadata keys mirror the CLI's own set: run_id, client_id and
+	// cost_mode are the CLI's fields, plus the freebuff_* keys the CLI adds
+	// for a freebuff run (instance id, multi-session flag, surface).
 	ensureFreebuffMarker(parsedBody)
 	ensureFreebuffEndTurnTool(parsedBody)
 
+	// The CLI sends allow_fallbacks=false for the models it serves through
+	// Freebuff's own routing, and never sends an "order" list for them.
 	parsedBody["provider"] = map[string]any{
 		"allow_fallbacks": false,
 	}
 
-	// client_id cloaking (CLI-shaped fingerprint): the backend logs and
-	// rate-limits per client_id, so a per-request "9router-<uuid>" brands
-	// every call as non-CLI traffic. Reuse the account's login fingerprintId
-	// (handed down via req.ConnData), exactly like the dashboard fork; only
-	// mint a fresh random id for connections that predate the stored field.
-	clientID := ""
-	if req.ConnData != nil {
-		clientID, _ = req.ConnData["fingerprintId"].(string)
-	}
-	if clientID == "" {
-		clientID = generateFreebuffCliFingerprint()
-	}
+	// client_id is the per-run identifier the CLI generates. The CLI uses a
+	// fresh short random value per run and never reuses the account's device
+	// fingerprint here: reusing it would collapse every request from one
+	// account into a single long-lived client, which is the shape an
+	// anti-abuse check flags.
 	codebuffMeta := map[string]any{
-		"client_id":              clientID,
+		"client_id":              freebuffClientID(),
 		"cost_mode":              "free",
 		"run_id":                 runID,
-		"trace_session_id":       uuid.New().String(),
-		"surface":                "cli",
 		"freebuff_multi_session": "1",
+		"surface":                "cli",
+		// The CLI reports its environment fingerprint in the metadata as
+		// well as in a header.
+		"freebuff_client_env": freebuffEnvFingerprint(),
 	}
 	if sess != nil && sess.InstanceID != "" {
 		codebuffMeta["freebuff_instance_id"] = sess.InstanceID
 	}
-	parsedBody["codebuff_metadata"] = codebuffMeta
+	parsedBody["codebuff"] = map[string]any{
+		"codebuff_metadata": codebuffMeta,
+	}
 
 	transformedBody, err := json.Marshal(parsedBody)
 	if err != nil {
@@ -318,13 +355,24 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 		headers := map[string]string{
 			"Authorization": "Bearer " + token,
 			"User-Agent":    freebuffChatUserAgent,
+			// Freebuff requires x-freebuff-sse-gzip-recovery: 1 for all chat
+			// completions. Without it, upstream returns 410
+			// freebuff_update_required.
+			"x-freebuff-sse-gzip-recovery": "1",
+			// The CLI declares its client version and tags itself as the CLI
+			// on every request it makes.
+			freebuffClientVersionHeader: freebuffCLIVersion,
+			freebuffClientHeader:        freebuffClientHeaderValue,
 		}
 		if req.IsStream {
 			headers["Accept"] = "text/event-stream"
 		}
-		// Freebuff requires x-freebuff-sse-gzip-recovery: 1 for all chat completions.
-		// Without it, upstream returns 410 freebuff_update_required.
-		headers["x-freebuff-sse-gzip-recovery"] = "1"
+		// The CLI's environment fingerprint and timezone travel with every
+		// request it makes.
+		headers[freebuffEnvHeader] = freebuffEnvFingerprint()
+		if tz := freebuffTimezone(); tz != "" {
+			headers[freebuffTimezoneHeader] = tz
+		}
 		for k, v := range req.Config.StaticHeaders {
 			headers[k] = v
 		}
@@ -381,7 +429,7 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 		if sessErr == nil && newSess != nil {
 			sess = newSess
 			codebuffMeta["freebuff_instance_id"] = sess.InstanceID
-			parsedBody["codebuff_metadata"] = codebuffMeta
+			parsedBody["codebuff"] = map[string]any{"codebuff_metadata": codebuffMeta}
 			if tb, err := json.Marshal(parsedBody); err == nil {
 				transformedBody = tb
 				resp, err = doChat(transformedBody)

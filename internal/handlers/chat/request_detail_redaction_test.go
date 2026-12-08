@@ -217,7 +217,7 @@ func TestRedactStoredSecretsKeepsCleanTypedPayload(t *testing.T) {
 			t.Fatalf("key %q changed on the clean fast path: %#v != %#v", key, got[key], want)
 		}
 	}
-	if _, ok := got["request"].(map[string]any)["messages"].([]map[string]string); !ok {
+	if _, ok := got["request"].(map[string]any)["messages"].([]loggedMessage); !ok {
 		t.Fatal("typed messages lost their type — the walk ran on a clean payload")
 	}
 }

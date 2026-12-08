@@ -1,71 +1,60 @@
 package proxy
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
-	"net/http"
+	json "encoding/json/v2"
 	"strings"
 	"testing"
 	"time"
+
+	"9router/proxy/internal/translator"
 )
 
-// keepaliveFrames returns the `data:` payloads of every complete SSE event in out.
-func keepaliveFrames(t *testing.T, out string) []string {
-	t.Helper()
-	var frames []string
-	sc := bufio.NewScanner(strings.NewReader(out))
-	for sc.Scan() {
-		line := strings.TrimRight(sc.Text(), "\r")
-		if strings.HasPrefix(line, "data:") {
-			frames = append(frames, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
-		}
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-	return frames
-}
-
-// keepaliveEvent is the subset of a `response.in_progress` event a strict
-// Responses decoder validates.
-type keepaliveEvent struct {
+// keepAliveEvent is one decoded keep-alive frame: the SSE event name plus the
+// JSON of its data line.
+type keepAliveEvent struct {
 	Type     string `json:"type"`
+	Sequence int64  `json:"sequence_number"`
 	Response struct {
-		ID        string `json:"id"`
-		Object    string `json:"object"`
-		CreatedAt int64  `json:"created_at"`
-		Status    string `json:"status"`
-		Model     string `json:"model"`
-		Output    []any  `json:"output"`
+		ID        string  `json:"id"`
+		CreatedAt float64 `json:"created_at"`
+		Model     string  `json:"model"`
 	} `json:"response"`
 }
 
-// lastKeepalive decodes the final `response.in_progress` event in out.
-func lastKeepalive(t *testing.T, out string) keepaliveEvent {
+// lastKeepAliveFrame decodes the most recent frame the writer emitted, so a
+// test sees the identity in force at that moment rather than the first tick's.
+func lastKeepAliveFrame(t *testing.T, out string) keepAliveEvent {
 	t.Helper()
-	frames := keepaliveFrames(t, out)
-	for i := len(frames) - 1; i >= 0; i-- {
-		var ev keepaliveEvent
-		if err := json.Unmarshal([]byte(frames[i]), &ev); err != nil {
-			t.Fatalf("frame %d is not one JSON object: %v (%q)", i, err, frames[i])
-		}
-		if ev.Type == "response.in_progress" {
-			return ev
-		}
+	frames := strings.Split(strings.TrimRight(out, "\n"), "\n\n")
+	frame := frames[len(frames)-1]
+	if !strings.HasPrefix(frame, "event: ") {
+		t.Fatalf("keep-alive is not an SSE event: %q", out)
 	}
-	t.Fatalf("no response.in_progress keep-alive in %q", out)
-	return keepaliveEvent{}
+	lines := strings.SplitN(frame, "\n", 3)
+	if len(lines) < 2 || !strings.HasPrefix(lines[1], "data: ") {
+		t.Fatalf("keep-alive frame carries no data line: %q", frame)
+	}
+	var ev keepAliveEvent
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[1], "data: ")), &ev); err != nil {
+		t.Fatalf("keep-alive is not a decodable Responses event: %v", err)
+	}
+	return ev
 }
 
 // Before any real identity exists the keep-alive is the comment frame: a
-// synthetic id would break openai-node's identity guard.
-func TestHeartbeatWriterResponsesInProgress_CommentBeforeCreated(t *testing.T) {
+// synthetic id would break openai-node's identity guard. The Vercel AI SDK
+// (@ai-sdk/openai) requirement (response.id/created_at/model on every
+// response.in_progress) applies once the real response.created has passed;
+// before then no event is invented.
+func TestResponsesKeepAlive_CommentBeforeCreated(t *testing.T) {
+	ctx := translator.WithClientFormat(context.Background(), translator.ClientFormatResponses)
+	ctx = translator.WithRequestedModel(ctx, "gpt-5-codex")
 	rec := &mockResponseWriter{}
-	hw := NewHeartbeatWriterResponses(context.Background(), rec, 20*time.Millisecond)
+	hw := NewHeartbeatWriter(ctx, rec, 20*time.Millisecond)
 	defer hw.Close()
 
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(70 * time.Millisecond)
 
 	out := rec.String()
 	if !strings.Contains(out, ": keep-alive\n\n") {
@@ -76,140 +65,116 @@ func TestHeartbeatWriterResponsesInProgress_CommentBeforeCreated(t *testing.T) {
 	}
 }
 
-// A /v1/responses client gets its keep-alive in the Responses dialect once the
-// real `response.created` has been written downstream: a complete
-// `response.in_progress` event reusing that identity (OmniRoute 332e93b95
-// responsesKeepaliveFrame.ts, prior art — not decolua parity).
-func TestHeartbeatWriterResponsesInProgress_UsesRealIdentityAfterCreated(t *testing.T) {
+// Once a whole response.created data line has been written downstream, the
+// keep-alive reuses that response's identity instead of inventing a second
+// one. A line that carries no identity (a content delta) rewrites nothing.
+func TestResponsesKeepAlive_ReusesIdentityFromWholeDataLine(t *testing.T) {
+	ctx := translator.WithClientFormat(context.Background(), translator.ClientFormatResponses)
+	ctx = translator.WithRequestedModel(ctx, "gpt-5-codex")
 	rec := &mockResponseWriter{}
-	hw := NewHeartbeatWriterResponses(context.Background(), rec, 20*time.Millisecond)
+	hw := NewHeartbeatWriter(ctx, rec, 20*time.Millisecond)
 	defer hw.Close()
 
-	created := "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"resp_real\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"in_progress\",\"model\":\"m1\"}}\n\n"
-	if _, err := hw.Write([]byte(created)); err != nil {
+	delta := "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"delta\":\"hi\"}\n\n"
+	if _, err := hw.Write([]byte(delta)); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-
 	time.Sleep(70 * time.Millisecond)
 
-	out := rec.String()
-	ev := lastKeepalive(t, out)
-	if ev.Response.ID != "resp_real" || ev.Response.CreatedAt != 1700000000 || ev.Response.Model != "m1" {
-		t.Errorf("keep-alive did not reuse the real identity: %+v", ev.Response)
+	if out := rec.String(); !strings.Contains(out, ": keep-alive\n\n") || strings.Contains(out, "response.in_progress") {
+		t.Errorf("identity-less delta must leave the keep-alive as the comment frame, got %q", out)
 	}
-	if ev.Response.Status != "in_progress" || ev.Response.Object != "response" || ev.Response.Output == nil {
-		t.Errorf("keep-alive is not a complete Response object: %+v", ev.Response)
-	}
-}
 
-// The keep-alive's sequence_number continues past the highest observed event,
-// so gap-detecting clients never see a duplicate.
-func TestHeartbeatWriterResponsesInProgress_SequenceAfterObservedMax(t *testing.T) {
-	rec := &mockResponseWriter{}
-	hw := NewHeartbeatWriterResponses(context.Background(), rec, 20*time.Millisecond)
-	defer hw.Close()
-
-	created := "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":7,\"response\":{\"id\":\"resp_real\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"in_progress\",\"model\":\"m1\"}}\n\n"
+	created := "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":9,\"response\":{\"id\":\"resp_upstream_1\",\"object\":\"response\",\"created_at\":1767000000,\"status\":\"in_progress\",\"model\":\"gpt-5-codex\"}}\n\n"
 	if _, err := hw.Write([]byte(created)); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
+	time.Sleep(70 * time.Millisecond)
 
-	time.Sleep(60 * time.Millisecond)
-
-	frames := keepaliveFrames(t, rec.String())
-	var seq int64
-	for i := len(frames) - 1; i >= 0; i-- {
-		var ev struct {
-			Type           string `json:"type"`
-			SequenceNumber int64  `json:"sequence_number"`
-		}
-		if err := json.Unmarshal([]byte(frames[i]), &ev); err != nil {
-			t.Fatalf("frame %d is not one JSON object: %v (%q)", i, err, frames[i])
-		}
-		if ev.Type == "response.in_progress" {
-			seq = ev.SequenceNumber
-			break
-		}
+	ev := lastKeepAliveFrame(t, rec.String())
+	if ev.Response.ID != "resp_upstream_1" {
+		t.Errorf("response.id = %q, want resp_upstream_1", ev.Response.ID)
 	}
-	if seq != 8 {
-		t.Errorf("keep-alive sequence_number = %d, want 8 (max observed 7 + 1)", seq)
+	if ev.Response.CreatedAt != 1767000000 {
+		t.Errorf("response.created_at = %v, want 1767000000", ev.Response.CreatedAt)
+	}
+	if ev.Response.Model != "gpt-5-codex" {
+		t.Errorf("response.model = %q, want gpt-5-codex", ev.Response.Model)
+	}
+	if ev.Sequence != 10 {
+		t.Errorf("sequence_number = %d, want 10 (max observed 9 + 1)", ev.Sequence)
 	}
 }
 
-// The identity may only be taken from a whole frame: half an event on the wire
-// is not an identity.
-func TestHeartbeatWriterResponsesInProgress_IgnoresPartialFrame(t *testing.T) {
+// The identity is only taken from a whole data: line. A frame split across
+// writes must never be spliced or half-read: no keep-alive is emitted until
+// the frame's blank terminator has been written, and no malformed frame
+// reaches the client.
+func TestResponsesKeepAlive_SplitFrameIsNeverHalfRead(t *testing.T) {
+	ctx := translator.WithClientFormat(context.Background(), translator.ClientFormatResponses)
+	ctx = translator.WithRequestedModel(ctx, "gpt-5-codex")
 	rec := &mockResponseWriter{}
-	hw := NewHeartbeatWriterResponses(context.Background(), rec, 20*time.Millisecond)
+	hw := NewHeartbeatWriter(ctx, rec, 20*time.Millisecond)
 	defer hw.Close()
 
-	if _, err := hw.Write([]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_half")); err != nil {
-		t.Fatalf("Write: %v", err)
+	created := "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":3,\"response\":{\"id\":\"resp_split\",\"object\":\"response\",\"created_at\":1767000001,\"status\":\"in_progress\",\"model\":\"gpt-5-codex\"}}\n\n"
+	cut := len(created) / 2
+	if _, err := hw.Write([]byte(created[:cut])); err != nil {
+		t.Fatalf("Write first half: %v", err)
 	}
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(70 * time.Millisecond)
 
-	// The partial line is still in the writer's tail, so the keep-alive must
-	// stay the comment frame rather than splice "resp_half" into an event.
+	if got := rec.String(); got != created[:cut] {
+		t.Errorf("heartbeat injected into half-written frame: got %q, want %q", got, created[:cut])
+	}
+
+	if _, err := hw.Write([]byte(created[cut:])); err != nil {
+		t.Fatalf("Write second half: %v", err)
+	}
+	time.Sleep(70 * time.Millisecond)
+
+	ev := lastKeepAliveFrame(t, rec.String())
+	if ev.Response.ID != "resp_split" {
+		t.Errorf("response.id = %q, want resp_split", ev.Response.ID)
+	}
+	if ev.Response.CreatedAt != 1767000001 {
+		t.Errorf("response.created_at = %v, want 1767000001", ev.Response.CreatedAt)
+	}
+	// The client-visible bytes are the two writes plus the keep-alives; no
+	// frame reordering or splicing of the split line is allowed.
 	out := rec.String()
-	if strings.Contains(out, "response.in_progress") {
-		t.Errorf("keep-alive spliced a partial frame into an event: %q", out)
+	if !strings.HasPrefix(out, created[:cut]) {
+		t.Errorf("client stream does not start with the first half verbatim: %q", out[:min(len(out), 64)])
 	}
-	if !strings.Contains(out, ": keep-alive\n\n") {
-		t.Errorf("keep-alive after a partial frame must be the comment frame, got %q", out)
-	}
-}
-
-// Every other lane keeps the comment heartbeat.
-func TestHeartbeatWriterDefault_KeepsCommentFrame(t *testing.T) {
-	rec := &mockResponseWriter{}
-	hw := NewHeartbeatWriter(context.Background(), rec, 20*time.Millisecond)
-	defer hw.Close()
-
-	if _, err := hw.Write([]byte("event: response.created\ndata: {\"type\":\"response.created\"}\n\n")); err != nil {
-		t.Fatalf("Write: %v", err)
-	}
-
-	time.Sleep(60 * time.Millisecond)
-
-	if out := rec.String(); !strings.Contains(out, ": keep-alive\n\n") {
-		t.Errorf("default heartbeat changed, got %q", out)
+	if !strings.Contains(out, created[cut:]) {
+		t.Errorf("client stream is missing the second half verbatim: %q", out)
 	}
 }
 
-// The writer already exists on the lanes that commit the 200 through it, so the
-// Responses shape is installed on it rather than built beside it.
-func TestNewHeartbeatWriterResponsesFor_InstallsOnExistingWriter(t *testing.T) {
-	t.Run("comment before identity", func(t *testing.T) {
-		rec := &mockResponseWriter{}
-		hw := NewHeartbeatWriter(context.Background(), rec, 20*time.Millisecond)
-		defer hw.Close()
-		NewHeartbeatWriterResponsesFor(hw)
+// Negative control: every lane that is not /v1/responses — Chat Completions
+// and the Claude Messages lanes alike — keeps the byte-identical
+// ": keep-alive" comment heartbeat.
+func TestHeartbeatWriter_NonResponsesLanesKeepComment(t *testing.T) {
+	contexts := map[string]context.Context{
+		"chat default":  context.Background(),
+		"chat explicit": translator.WithClientFormat(context.Background(), translator.ClientFormatChat),
+	}
+	for name, ctx := range contexts {
+		t.Run(name, func(t *testing.T) {
+			rec := &mockResponseWriter{}
+			hw := NewHeartbeatWriter(ctx, rec, 20*time.Millisecond)
+			defer hw.Close()
 
-		time.Sleep(60 * time.Millisecond)
+			time.Sleep(60 * time.Millisecond)
 
-		if out := rec.String(); !strings.Contains(out, ": keep-alive\n\n") {
-			t.Errorf("installed keep-alive before identity must be the comment frame, got %q", out)
-		}
-	})
-
-	t.Run("event after identity", func(t *testing.T) {
-		rec := &mockResponseWriter{}
-		hw := NewHeartbeatWriter(context.Background(), rec, 20*time.Millisecond)
-		defer hw.Close()
-		NewHeartbeatWriterResponsesFor(hw)
-
-		created := "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"resp_real\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"in_progress\",\"model\":\"m1\"}}\n\n"
-		if _, err := hw.Write([]byte(created)); err != nil {
-			t.Fatalf("Write: %v", err)
-		}
-
-		time.Sleep(60 * time.Millisecond)
-
-		if out := rec.String(); strings.Contains(out, ": keep-alive") {
-			t.Errorf("installed Responses keep-alive still sent a comment, got %q", out)
-		}
-		lastKeepalive(t, rec.String())
-	})
+			out := rec.String()
+			frame, _, _ := strings.Cut(out, "\n\n")
+			if frame != ": keep-alive" {
+				t.Errorf("keep-alive frame = %q, want \": keep-alive\"", frame)
+			}
+			if strings.Contains(out, "event:") {
+				t.Errorf("non-Responses lane must not emit an SSE event: %q", out)
+			}
+		})
+	}
 }
-
-var _ http.ResponseWriter = (*mockResponseWriter)(nil)

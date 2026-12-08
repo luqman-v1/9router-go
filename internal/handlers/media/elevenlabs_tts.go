@@ -30,35 +30,54 @@ func (h *MediaHandler) forwardElevenLabsTTS(w http.ResponseWriter, r *http.Reque
 	}
 	usePinned := preferredConnID != ""
 	excludeIDs := []string{}
+	tried := make(map[string]struct{})
 	var lastStatus int
 	var lastMsg string
 	for {
+		if r.Context().Err() != nil {
+			if lastStatus != 0 {
+				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
+				return
+			}
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, r.Context().Err().Error())
+			return
+		}
 		conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), "elevenlabs", preferredConnID, excludeIDs, modelInfo.Model)
-		if err != nil || connData == nil {
-			if lastMsg != "" {
+		if err != nil || conn == nil || connData == nil {
+			if lastStatus != 0 {
 				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
 				return
 			}
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "no active connections for provider: elevenlabs")
 			return
 		}
-		status, msg, done := h.tryElevenLabsTTSConn(w, r, modelInfo, input, voice, respFmt, raw, conn, connData)
-		if done {
+		if _, seen := tried[conn.ID]; seen {
+			if lastStatus != 0 {
+				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
+				return
+			}
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "no active connections for provider: elevenlabs")
+			return
+		}
+		tried[conn.ID] = struct{}{}
+
+		status, msg, retryable, written := h.tryElevenLabsTTSConn(w, r, modelInfo, input, voice, respFmt, raw, conn, connData)
+		if written {
 			return
 		}
 		lastStatus, lastMsg = status, msg
-		if usePinned {
-			handlerutil.WriteJSONError(w, status, msg)
+		if usePinned || !retryable || r.Context().Err() != nil {
+			handlerutil.WriteJSONError(w, lastStatus, lastMsg)
 			return
 		}
 		excludeIDs = append(excludeIDs, conn.ID)
 	}
 }
 
-func (h *MediaHandler) tryElevenLabsTTSConn(w http.ResponseWriter, r *http.Request, modelInfo *chat.ModelInfo, input, voice, respFmt string, raw map[string]any, conn *models.ProviderConnection, connData *chat.ConnectionData) (int, string, bool) {
+func (h *MediaHandler) tryElevenLabsTTSConn(w http.ResponseWriter, r *http.Request, modelInfo *chat.ModelInfo, input, voice, respFmt string, raw map[string]any, conn *models.ProviderConnection, connData *chat.ConnectionData) (int, string, bool, bool) {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
-		return http.StatusUnauthorized, "no API key found for elevenlabs", false
+		return http.StatusUnauthorized, "no API key found for elevenlabs", true, false
 	}
 
 	model := modelInfo.Model
@@ -120,7 +139,7 @@ func (h *MediaHandler) tryElevenLabsTTSConn(w http.ResponseWriter, r *http.Reque
 
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, strings.NewReader(string(payloadBytes)))
 	if err != nil {
-		return http.StatusInternalServerError, "failed to create elevenlabs tts request", false
+		return http.StatusInternalServerError, "failed to create elevenlabs tts request", false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	providerCfg, _ := h.ChatH.GetProviderConfig("elevenlabs", connData)
@@ -141,12 +160,12 @@ func (h *MediaHandler) tryElevenLabsTTSConn(w http.ResponseWriter, r *http.Reque
 
 	client, clientErr := h.ChatH.GetClientForConnection(connData)
 	if clientErr != nil {
-		return http.StatusBadGateway, clientErr.Error(), false
+		return http.StatusBadGateway, clientErr.Error(), true, false
 	}
 	client = guardMediaRedirects(client)
 	resp, err := client.Do(req)
 	if err != nil {
-		return http.StatusBadGateway, "elevenlabs tts request failed: " + err.Error(), true
+		return http.StatusBadGateway, "elevenlabs tts request failed: " + err.Error(), r.Context().Err() == nil, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -165,24 +184,23 @@ func (h *MediaHandler) tryElevenLabsTTSConn(w http.ResponseWriter, r *http.Reque
 			}
 		}
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnprocessableEntity {
-			return http.StatusBadRequest, msg, false
+			return http.StatusBadRequest, msg, false, false
 		}
 		log.Warn("media", "elevenlabs tts upstream error", "status", resp.StatusCode, "body", snippet)
+		backoff := 0
 		if h.Repo != nil {
-			backoff := h.Repo.GetConnectionBackoffLevel(r.Context(), conn.ID)
-			if classification := providers.ClassifyError(resp.StatusCode, snippet, backoff, respBody); classification.ShouldFallback {
-				cooldownSec := max(classification.CooldownMs/1000, 1)
-				if !handlerutil.IsProbeContext(r.Context()) {
-					_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, modelInfo.Model, cooldownSec, classification.NewBackoffLevel)
-				}
-				return resp.StatusCode, msg, true
-			}
+			backoff = h.Repo.GetConnectionBackoffLevel(r.Context(), conn.ID)
 		}
-		return resp.StatusCode, msg, false
+		classification := providers.ClassifyError(resp.StatusCode, snippet, backoff, respBody)
+		if classification.ShouldFallback && h.Repo != nil && !handlerutil.IsProbeContext(r.Context()) {
+			cooldownSec := max(classification.CooldownMs/1000, 1)
+			_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, modelInfo.Model, cooldownSec, classification.NewBackoffLevel)
+		}
+		return resp.StatusCode, msg, classification.ShouldFallback, false
 	}
 
 	if len(respBody) < 1024 {
-		return http.StatusBadGateway, "ElevenLabs TTS returned empty audio", false
+		return http.StatusBadGateway, "ElevenLabs TTS returned empty audio", true, false
 	}
 
 	if h.Repo != nil {
@@ -198,7 +216,7 @@ func (h *MediaHandler) tryElevenLabsTTSConn(w http.ResponseWriter, r *http.Reque
 		wtFmt = "mp3"
 	}
 	h.writeTTSResponse(w, r, wtFmt, respBody, out.mime, out.format)
-	return 0, "", true
+	return 0, "", false, true
 }
 
 func elevenLabsTTSURL(chatH *chat.ChatHandler, connData *chat.ConnectionData) string {

@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/providers"
 )
 
 func init() {
@@ -110,10 +112,16 @@ func refreshAutoclaw(ctx context.Context, p *Params) (*TokenResult, error) {
 		return nil, err
 	}
 	if code == autoclawRefreshCodeAgent {
-		result, _, err = requestAutoclawRefresh(ctx, client, baseURL, autoclawAgentRefreshPath, raw, p.AccessToken)
+		var retryCode int
+		result, retryCode, err = requestAutoclawRefresh(ctx, client, baseURL, autoclawAgentRefreshPath, raw, p.AccessToken)
 		if err != nil {
 			return nil, err
 		}
+		if result == nil {
+			return nil, fmt.Errorf("autoclaw: agent refresh failed: code=%d", retryCode)
+		}
+	} else if result == nil {
+		return nil, fmt.Errorf("autoclaw: refresh returned empty result: code=%d", code)
 	}
 	return result, nil
 }
@@ -146,6 +154,12 @@ func requestAutoclawRefresh(ctx context.Context, client *http.Client, baseURL, p
 	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if err != nil {
 		return nil, 0, fmt.Errorf("autoclaw: read refresh response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, 0, fmt.Errorf("autoclaw: %w", &providers.OAuthRefreshError{
+			Status: resp.StatusCode,
+			Body:   truncateBody(rawBody),
+		})
 	}
 
 	var envelope struct {

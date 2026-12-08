@@ -167,3 +167,44 @@ func TestClassifyError_AntigravityTOSBan(t *testing.T) {
 		t.Error("expected throttle to not classify as permanent failure")
 	}
 }
+
+// The `rate_limit_exceeded` code is free-pi's hourly cap wording, not a
+// verdict every provider shares. With the rule unscoped, Kiro's CreateResponse
+// 429 ("Too many requests... rate_limit_exceeded") matched it first and got a
+// flat 5s with no backoff level, so the account was re-dialled forever.
+// Upstream decolua has no such text rule: every other provider must keep
+// its growing exponential backoff.
+func TestClassifyError_RateLimitExceededOnlyScopesFreePi(t *testing.T) {
+	const text = "Too many requests, please wait before trying again. rate_limit_exceeded"
+
+	tests := []struct {
+		name        string
+		provider    string
+		wantCool    int
+		wantBackoff bool
+	}{
+		{name: "free-pi keeps the hourly short lock", provider: "free-pi", wantCool: cooldownShort},
+		{name: "kiro keeps exponential backoff", provider: "kiro", wantCool: GetQuotaCooldown(1), wantBackoff: true},
+		{name: "unspecified provider keeps exponential backoff", provider: "", wantCool: GetQuotaCooldown(1), wantBackoff: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ClassifyErrorForProvider(http.StatusTooManyRequests, text, 0, tt.provider)
+			if got.CooldownMs != tt.wantCool {
+				t.Errorf("CooldownMs = %d, want %d", got.CooldownMs, tt.wantCool)
+			}
+			if gotBackoff := got.NewBackoffLevel > 0; gotBackoff != tt.wantBackoff {
+				t.Errorf("backoff = %v, want %v", gotBackoff, tt.wantBackoff)
+			}
+		})
+	}
+
+	// A backoff rule advances the level before computing the cooldown: the
+	// 3rd consecutive 429 is level 3's 16s, and the cap is reached at level 15.
+	for level, want := range map[int]int{1: 4000, 2: 8000, 3: 16000, 14: 5 * 60 * 1000} {
+		got := ClassifyErrorForProvider(http.StatusTooManyRequests, text, level, "kiro")
+		if got.CooldownMs != want {
+			t.Errorf("level %d cooldown = %d, want %d", level, got.CooldownMs, want)
+		}
+	}
+}

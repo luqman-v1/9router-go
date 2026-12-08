@@ -19,3 +19,11 @@ func defaultWindowsRunWrite(string, string) error {
 func defaultWindowsRunDelete(string) (bool, error) {
 	return false, nil
 }
+
+func defaultWindowsRunApproved(string) (bool, error) {
+	return true, nil
+}
+
+func defaultWindowsRunClearApproved(string) error {
+	return nil
+}
