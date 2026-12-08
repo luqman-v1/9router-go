@@ -88,6 +88,25 @@ func TestSettingsImportBindsIsActiveAsBool(t *testing.T) {
 
 // boolValue keeps boolToInt's default (a missing field restores as true) while
 // returning the Go bool the PG-declared columns bind natively.
+// boolToInt is the INTEGER-column twin of boolValue: the same int-shaped
+// backup value must read the same way through both helpers, or a restored
+// hardCutoff and its isActive neighbour disagree.
+func TestBoolToIntReadsIntShapedBackups(t *testing.T) {
+	for _, v := range []any{false, int64(0), 0, float64(0)} {
+		if got := boolToInt(v); got != 0 {
+			t.Errorf("boolToInt(%v) = %d, want 0", v, got)
+		}
+	}
+	for _, v := range []any{true, int64(1), 1, float64(1)} {
+		if got := boolToInt(v); got != 1 {
+			t.Errorf("boolToInt(%v) = %d, want 1", v, got)
+		}
+	}
+	if got := boolToInt(nil); got != 1 {
+		t.Errorf("boolToInt(nil) = %d, want 1 (the historical default)", got)
+	}
+}
+
 func TestBoolValueDefault(t *testing.T) {
 	if !boolValue(nil) {
 		t.Error("boolValue(nil) = false, want true (the documented default)")
@@ -100,5 +119,18 @@ func TestBoolValueDefault(t *testing.T) {
 	}
 	if !boolValue("not a bool") {
 		t.Error("boolValue(non-bool) = false, want true (the documented default)")
+	}
+	// The spelling pre-normalizeBool and the Node-era exporter wrote: 0/1
+	// integers, not JSON booleans. Reading 0 as true would silently enable a
+	// disabled row on restore.
+	for _, v := range []any{int64(0), 0, float64(0)} {
+		if boolValue(v) {
+			t.Errorf("boolValue(%v) = true, want false", v)
+		}
+	}
+	for _, v := range []any{int64(1), 1, float64(1)} {
+		if !boolValue(v) {
+			t.Errorf("boolValue(%v) = false, want true", v)
+		}
 	}
 }
