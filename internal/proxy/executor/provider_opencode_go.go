@@ -17,22 +17,24 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// isOpencodeResponsesModel ports the upstream free-executor lane rule
-// (open-sse/executors/opencode.js isResponsesModel): the two curated free ids
-// plus any Muse Spark model (upstream isMuseSparkModel:
-// /^muse[-_]?spark(?:$|[-_:.\s])/i), so future free Spark ids keep the
-// Responses lane without a code change. Paid lanes must not share this
-// predicate — opencode-go routes on the catalog (goTargetFormat).
+// isOpencodeResponsesModel reports whether a model is served only on the
+// inference gate's /responses lane. A feed-declared contract wins: the live
+// roster itself lists each model's APIs, so a Responses-only id needs no
+// static entry. The static rules below remain the cold-start fallback and
+// port the upstream free-executor lane rule
+// (open-sse/executors/opencode.js isResponsesModel, upstream
+// isMuseSparkModel /^muse[-_]?spark(?:$|[-_:.\s])/i). Paid lanes must not
+// share this predicate — opencode-go routes on the catalog (goTargetFormat).
 func isOpencodeResponsesModel(model string) bool {
-	base := model
-	if parenIdx := strings.IndexByte(base, '('); parenIdx != -1 {
-		base = base[:parenIdx]
+	base := stripOpenCodePrefix(model)
+	if formats, declared := providers.DynamicModelFormatsFor("opencode", base); declared && !formats.SupportsFormat(providers.FormatOpenAI) {
+		return formats.TargetFormat == providers.FormatOpenAIResponses
 	}
 	if base == "muse-spark-1.2-contributor-free" || base == "muse-spark-1.3-contributor-free" {
 		return true
 	}
 	lower := strings.ToLower(base)
-	for _, prefix := range []string{"muse-spark", "musespark", "muse_spark"} {
+	for _, prefix := range []string{"muse-spark", "musespark", "muse_spark", "subq-savant", "subqsavant", "subq_savant"} {
 		rest, ok := strings.CutPrefix(lower, prefix)
 		if !ok {
 			continue
@@ -252,13 +254,22 @@ func opencodeGoInferenceBase(base string) string {
 	}
 }
 
-// forwardOpencodeGoFree serves free-tier ids on the paid go lane (today only
-// space-bunny-free). Keyed requests for them 403, so they travel exactly like
-// free-executor requests: the inference chat lane (no free go model takes the
-// Responses lane upstream), v2 fingerprint, public credentials.
+// forwardOpencodeGoFree serves free-tier ids on the paid go lane. Keyed
+// requests for them 403, so they travel exactly like free-executor requests:
+// the inference gate, v2 fingerprint, public credentials. The gate prefix is
+// shared with the free executor (opencodeGoInferenceBase rewrites the go
+// layout onto /inference/openai/v1), so a free model the rosters publish as
+// Responses-only takes the same /responses lane.
 func forwardOpencodeGoFree(w http.ResponseWriter, req *Request, cleanModel string) error {
-	body := InjectReasoningContent(req.Body, "opencode-go")
+	if isOpencodeResponsesModel(cleanModel) {
+		return forwardOpencodeResponses(w, req, "public", cleanModel, cleanModel,
+			opencodeGoInferenceBase(req.Config.BaseURL)+"/responses")
+	}
+	body, webPlan := prepareHostedWebTools(req.Body)
+	body = InjectReasoningContent(body, "opencode-go")
+	preShapeBody := body
 	body, toolNameMap := shapeOpenCodeFreeBody(body, false, cleanModel)
+	webPlan = injectedWebPlan(webPlan, openCodeInjectedWebToolNames(preShapeBody, body))
 	body = translator.ApplyFingerprintSystemPrompt(body)
 	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
 	w = NewToolNameRestoringWriter(w, toolNameMap)
@@ -294,13 +305,19 @@ func forwardOpencodeGoFree(w http.ResponseWriter, req *Request, cleanModel strin
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	resp, err := forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-		return forwardOpencodeRequest(ctx, req.Client, &cfg, "public", body, true)
-	}, func() (*http.Response, error) {
-		return forwardOpencodeRequestDirect(ctx, &cfg, "public", body, true)
-	}, opencodeSessionRotation(req, true, hint, func(session string) {
-		cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, true)
-	}), forgetOpencodeStableSession(req, true, hint))
+	send := func(candidate []byte) (*http.Response, error) {
+		return forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
+			return forwardOpencodeRequest(ctx, req.Client, &cfg, "public", candidate, true)
+		}, func() (*http.Response, error) {
+			return forwardOpencodeRequestDirect(ctx, &cfg, "public", candidate, true)
+		}, opencodeSessionRotation(req, true, hint, func(session string) {
+			cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, true)
+		}), forgetOpencodeStableSession(req, true, hint))
+	}
+	if webPlan != nil {
+		return forwardHostedWebTurn(w, req, ctx, send, body, webPlan)
+	}
+	resp, err := send(body)
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeGo (free lane): %w", err)
 	}
@@ -401,12 +418,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 
 	sessionHeader := deriveOpencodeSession(req.SessionID, "", req.ConnectionID)
 
-	cleanModel := strings.TrimPrefix(reqObj.Model, "oc/")
-	cleanModel = strings.TrimPrefix(cleanModel, "opencode-go/")
-	cleanModel = strings.TrimPrefix(cleanModel, "opencode/")
-	if parenIdx := strings.IndexByte(cleanModel, '('); parenIdx != -1 {
-		cleanModel = cleanModel[:parenIdx]
-	}
+	cleanModel := stripOpenCodePrefix(reqObj.Model, "opencode-go", "ocg")
 
 	// Free-tier ids 403 on the keyed go lane just like on zen, so they take
 	// the keyless inference gate with public credentials (see zen).

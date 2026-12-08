@@ -1,0 +1,4 @@
+### OpenCode: lane routing reads each provider's live roster
+
+- The live OpenCode feed declares, per model, which APIs it serves (`api` plus `recommended_api`). The gateway now publishes that contract into routing before the static tables, so any Responses-only (or Messages-only, or Chat-only) model the feed lists is routed to its declared lane without a code change — including ids no static table has heard of.
+- The v2 fingerprint advertises builtin `websearch`/`webfetch` on every keyless lane (Chat, Responses, Messages; free executor, Zen, and Go-free). A call to a builtin this request's own shaping injected is now executed by the gateway and fed back as a results turn, instead of leaking `tool_calls` to a client that cannot run it. A builtin the caller declared itself keeps its own declaration and is never intercepted, and a native Responses client keeps its streamed tail untouched.

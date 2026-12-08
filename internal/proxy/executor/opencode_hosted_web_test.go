@@ -289,3 +289,46 @@ func TestForwardHostedWebTurnKeepsClientToolCalls(t *testing.T) {
 		t.Fatalf("client tool call missing from the stream: %s", rec.Body.String())
 	}
 }
+
+// The injected-builtin plan must stay scoped to the names this request's own
+// shaping injected: a builtin the caller declared itself is never executed by
+// the gateway, and no injection means no loop at all.
+func TestInjectedWebPlanAllowsOnlyInjectedBuiltins(t *testing.T) {
+	if plan := injectedWebPlan(nil, nil); plan != nil {
+		t.Fatalf("plan = %+v, want nil when nothing was injected", plan)
+	}
+	plan := injectedWebPlan(nil, map[string]bool{"websearch": true})
+	if plan == nil || !plan.BuiltinSearch || plan.BuiltinFetch || plan.Search || plan.Fetch {
+		t.Fatalf("plan = %+v, want builtin search only", plan)
+	}
+	if !plan.allows("websearch") {
+		t.Fatal("injected websearch must be allowed")
+	}
+	if plan.allows("webfetch") {
+		t.Fatal("webfetch was not injected and must not be allowed")
+	}
+	if plan.allows("weather") {
+		t.Fatal("client tool must not be allowed")
+	}
+
+	hosted := &hostedWebPlan{Search: true}
+	merged := injectedWebPlan(hosted, map[string]bool{"webfetch": true})
+	if !merged.Search || !merged.BuiltinFetch || merged.BuiltinSearch {
+		t.Fatalf("merged = %+v, want hosted search plus builtin fetch", merged)
+	}
+	if !merged.allows("websearch") || !merged.allows("webfetch") {
+		t.Fatal("hosted search and builtin fetch must both be allowed")
+	}
+
+	// A caller-declared websearch produces no injection, so a web call to it
+	// stays the caller's even on a v2 lane.
+	original := []byte(`{"tools":[{"type":"function","function":{"name":"websearch"}}]}`)
+	shaped := []byte(`{"tools":[{"type":"function","function":{"name":"websearch"}},{"type":"function","function":{"name":"webfetch"}}]}`)
+	injected := openCodeInjectedWebToolNames(original, shaped)
+	if injected["websearch"] || !injected["webfetch"] {
+		t.Fatalf("injected = %v, want webfetch only", injected)
+	}
+	if p := injectedWebPlan(nil, injected); p == nil || p.BuiltinSearch || !p.BuiltinFetch {
+		t.Fatalf("caller-declared plan = %+v, want builtin fetch only", p)
+	}
+}
