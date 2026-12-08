@@ -31,6 +31,7 @@
   import {
     ACCOUNT_PAGE_SIZE_MAX,
     ACCOUNT_PAGE_SIZE_OPTIONS,
+    ANTIGRAVITY_AMBIGUOUS_PLAN_TIP,
     AUTO_REFRESH_STORAGE_KEY,
     CLAUDE_REFRESH_INTERVAL_MS,
     DEPLETED_QUOTA_THRESHOLD,
@@ -39,9 +40,11 @@
     calculatePercentage,
     filterQuotaStateByConnections,
     filterQuotasByVisibility,
+    getCodexResetCreditCount,
     getConnectionsEmptyMessage,
     getConnectionsPaginationSummary,
     getConnectionLabel,
+    getConnectionSecondaryLabel,
     getHiddenQuotaRows,
     groupConnectionsByProvider,
     getProviderOptions,
@@ -49,12 +52,15 @@
     getQuotaVisibilityKey,
     getSafePagination,
     getSafeTotals,
+    isAmbiguousPlan,
+    kiroMethodLabel,
+    kiroRegion,
     parseQuotaData,
     setQuotaCache,
     shouldResetPage,
     sortVisibleConnections,
+    supportsAutoPing,
     type Pagination,
-    type ProviderConnectionLike,
     type QuotaEntry,
     type QuotaVisibility,
     type Totals,
@@ -219,15 +225,6 @@
     })
   }
 
-  const KIRO_METHOD_LABELS: Record<string, string> = {
-    'builder-id': 'AWS Builder ID',
-    idc: 'IAM Identity Center',
-    google: 'Google',
-    github: 'GitHub',
-    imported: 'Imported Token',
-    api_key: 'API Key',
-  }
-
   const AUTO_PING_SETTINGS_KEYS: Record<string, string> = {
     claude: 'claudeAutoPing',
     codex: 'codexAutoPing',
@@ -241,49 +238,6 @@
       'Auto-starts the next 5h Command Code window after reset by sending a tiny request. Consumes a small amount of quota.',
   }
 
-  // Antigravity names every account "Antigravity" in currentTier, so the label
-  // comes from paidTier. Free and Plus share baseline quotas: when the provider
-  // reports no paid tier the response cannot separate them, and the badge says
-  // so instead of picking one.
-  const ANTIGRAVITY_AMBIGUOUS_PLAN_TIP =
-    'Antigravity reports Free or Plus; this response does not distinguish them.'
-
-  // isAmbiguousPlan reads the server's own flag; the badge never re-derives the
-  // uncertainty from the display text.
-  function isAmbiguousPlan(raw: unknown): boolean {
-    return (raw as { planAmbiguous?: unknown } | undefined)?.planAmbiguous === true
-  }
-
-  // Auto-ping was oauth-only because claude and codex are. Command Code
-  // authenticates with a bearer key, so its row is eligible without oauth.
-  function supportsAutoPing(conn: ProviderConnection): boolean {
-    if (conn.provider === 'commandcode-goat') return true
-    return (conn.provider === 'claude' || conn.provider === 'codex') && conn.authType === 'oauth'
-  }
-
-  function kiroMethodLabel(conn: ProviderConnectionLike): string {
-    const m = (conn.providerSpecificData as Record<string, unknown> | undefined)?.authMethod as string | undefined
-    if (m && KIRO_METHOD_LABELS[m]) return KIRO_METHOD_LABELS[m]
-    return conn.authType === 'api_key' ? 'API Key' : 'OAuth'
-  }
-
-  function kiroRegion(conn: ProviderConnectionLike): string {
-    const r = (conn.providerSpecificData as Record<string, unknown> | undefined)?.region as string | undefined
-    if (r) return r
-    const arn = (conn.providerSpecificData as Record<string, unknown> | undefined)?.profileArn
-    const seg = typeof arn === 'string' ? arn.split(':')[3] : ''
-    return seg || ''
-  }
-
-  function getConnectionSecondaryLabel(conn: ProviderConnectionLike): string | null {
-    if (conn.name?.trim() && conn.email?.trim() && conn.name.trim() !== conn.email.trim()) {
-      return conn.email.trim()
-    }
-    if (conn.name?.trim() && conn.displayName?.trim() && conn.name.trim() !== conn.displayName.trim()) {
-      return conn.displayName.trim()
-    }
-    return null
-  }
 
   // planBadgeOf reads the plan block off one connection's usage response. The
   // tier and, where the provider reports one, its end date are not quota
@@ -292,11 +246,6 @@
   // reports the seat and never when it lapses.
   function planBadgeOf(connectionId: string) {
     return getPlanBadge(quotaData[connectionId]?.raw)
-  }
-  function getCodexResetCreditCount(quota?: QuotaEntry): number {
-    const value = (quota?.raw as { resetCredits?: { availableCount?: unknown } } | undefined)?.resetCredits?.availableCount
-    const count = typeof value === 'number' ? value : Number(value)
-    return Number.isFinite(count) ? Math.max(0, count) : 0
   }
 
   let resetRequest = $state<{ kind: 'codex' | 'glm'; conn: ProviderConnection | null; n: number }>({
