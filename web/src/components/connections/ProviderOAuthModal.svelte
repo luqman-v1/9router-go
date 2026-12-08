@@ -989,13 +989,18 @@
         return
       }
       if (isAuthCodeOAuth) {
+        // The reconnect id is single-use: it rides this one exchange and is
+        // cleared the moment it is consumed, so a later ordinary login on the
+        // same page can never replay it onto an unrelated connection.
+        const reconnectId = reconnectConnectionId
+        if (reconnectId) onModalClose?.()
         try {
           const res = await api.authcodeExchange({
             provider: providerId,
             code,
             redirectUri: redirectUri || pkceRedirectUri || undefined,
             state: pkceState || undefined,
-            reconnectConnectionId: reconnectConnectionId || undefined,
+            reconnectConnectionId: reconnectId || undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
             oauthError = (res as { error?: string })?.error || 'Authorization failed'
