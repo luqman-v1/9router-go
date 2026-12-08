@@ -193,12 +193,16 @@ func (h *OAuthHandler) HandleAutoclawAuthorize(w http.ResponseWriter, r *http.Re
 	}
 	data, err := autoclawOAuthPost(r.Context(), "/userapi/overseasv1/zai-oauth-url", payload)
 	if err != nil {
+		// No authorize URL, so no redirect can land: give the waiter back now
+		// instead of holding the shared listener until the idle window ends.
+		autoclawLoopback.release()
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	respPayload, _ := data["data"].(map[string]any)
 	authURL, _ := respPayload["oauth_url"].(string)
 	if authURL == "" {
+		autoclawLoopback.release()
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "autoclaw oauth: missing oauth_url")
 		return
 	}
