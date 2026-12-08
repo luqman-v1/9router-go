@@ -153,9 +153,17 @@ func EnsureAdditiveColumns(db *sql.DB) error {
 	return nil
 }
 
-// tableExistsOnDB reports whether a table is present, probed through sqlite_master
-// so the answer does not depend on rewordable driver error strings.
+// tableExistsOnDB reports whether a table is present, probed through the
+// catalog of the engine db belongs to: sqlite_master on SQLite,
+// information_schema on PostgreSQL. Probing a catalog that actually exists on
+// this engine is what keeps "the table is absent" distinguishable from "this
+// probe failed" — a probe of sqlite_master on PostgreSQL errors with
+// relation "sqlite_master" does not exist (42P01) and every caller reads that
+// as an answer instead of a failure.
 func tableExistsOnDB(db *sql.DB, table string) (bool, error) {
+	if engineOfHandle(db) == EnginePostgres {
+		return pgTableExists(context.Background(), db, table)
+	}
 	var count int
 	err := db.QueryRow(
 		`SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = ?`, table,

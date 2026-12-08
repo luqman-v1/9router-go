@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // postgresTables is the PostgreSQL mirror of coreSchema() plus
@@ -538,6 +539,26 @@ func schemaPostgresWithSeed(ctx context.Context, db *sql.DB, seed bool) error {
 			return err
 		}
 	}
+	// The default plan is part of the table's shape, not operator data, so it
+	// is seeded here rather than inside the seed flag below: every path that
+	// creates the plans table also guarantees the row exists, which is what
+	// EnsureKeiRouterTables does for SQLite. Without it a key assigned to
+	// "default" reads as unplanned on PostgreSQL while the same key resolves
+	// to a plan on SQLite. ON CONFLICT DO NOTHING keeps it stable across
+	// boots, so an operator's edit of the row survives.
+	// $1/$2 placeholders, not `?`: this bootstrap also runs through
+	// dbmigrate's import path, which opens pgx directly without the rebind
+	// connector the gateway's queries rely on, and an unrebound `?` is a
+	// syntax error there.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO plans (id, tenant_id, name, description, limit_micros, limit_tokens, rpm_limit, tpm_limit, concurrency_limit, period, alert_pct, hard_cutoff, allowed_models, created_at, updated_at)
+		 VALUES ('default', 'default', 'Default', 'Default plan for existing keys', 0, 0, 0, 0, 0, 'monthly', 80, FALSE, '', $1, $2)
+		 ON CONFLICT (id) DO NOTHING`,
+		time.Now().UTC().Format(time.RFC3339),
+		time.Now().UTC().Format(time.RFC3339),
+	); err != nil {
+		return fmt.Errorf("postgres schema: seed default plan: %w", err)
+	}
 	for _, c := range postgresAdditiveColumns {
 		exists, err := pgTableExists(ctx, db, c.table)
 		if err != nil {
@@ -685,10 +706,20 @@ func sqliteCompatStatements() []string {
 		// json_extract(TEXT, path TEXT) → TEXT. Mirrors SQLite's json_extract,
 		// which returns the raw scalar value (not a JSON fragment). Returns
 		// NULL when the path is absent or the value is not JSON.
+		//
+		// SQLite accepts an array index either as its own segment or attached
+		// to a key ($.a[0].b and $.a.0.b are the same path), while PG's
+		// #>/#>> want it as its own element with no brackets. The brackets are
+		// therefore lifted out into separate path elements rather than left
+		// attached to the key: leaving them attached made PG look up a member
+		// literally named "anomalies[0]", which does not exist, so every
+		// array-indexed path read as NULL on PG and as its value on SQLite.
 		`CREATE OR REPLACE FUNCTION json_extract(v TEXT, path TEXT) RETURNS text
 		 LANGUAGE plpgsql IMMUTABLE AS $$
 		 DECLARE
 		   jb jsonb;
+		   rel text;
+		   elems text[];
 		 BEGIN
 		   IF v IS NULL OR path IS NULL THEN RETURN NULL; END IF;
 		   BEGIN
@@ -696,7 +727,12 @@ func sqliteCompatStatements() []string {
 		   EXCEPTION WHEN OTHERS THEN
 		     RETURN NULL;
 		   END;
-		   RETURN jb#>>string_to_array(substring(path from 3), '.');
+		   rel := btrim(regexp_replace(regexp_replace(path, '^[$]\.?', ''), '\[([0-9]+)\]', '.\1', 'g'), '.');
+		   SELECT array_agg(elem ORDER BY ord) INTO elems
+		     FROM (SELECT elem, ord FROM unnest(string_to_array(rel, '.')) WITH ORDINALITY AS t(elem, ord)
+		            WHERE elem <> '') s;
+		   IF elems IS NULL THEN RETURN NULL; END IF;
+		   RETURN jb #>> elems;
 		 EXCEPTION WHEN OTHERS THEN
 		   RETURN NULL;
 		 END;
