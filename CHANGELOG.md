@@ -14194,7 +14194,6 @@ models plus the flatten behavior.
 - **Verifiable warnings**: `extractMessagesForLogging` dropped `tool_calls`, so assistant turns logged as `content: ""` and a loop warning could not be checked in the request-detail modal. Each turn that carried tool calls now keeps `tool_calls: "name#hash8,name#hash8,..."` — the name (what the finding reports) plus a short fnv hash of the trimmed arguments (enough to prove whether the flagged calls were identical, without storing full, possibly large or secret-laden arguments).
 - Verified: `TestDetectLoops_SameToolDifferentArgsNeverFlagsEvenAt15` (the 15× different-commands case that filed this), `TestDetectLoops_SameArgsStillFlagsAtAnyLength`, `TestExtractRequestMessagesToolCallsPreserved`; `go vet` + `go test ./internal/detection/... ./internal/handlers/chat/...`.
 
-<<<<<<< HEAD
 ### Normalize NVIDIA NIM assistant reasoning aliases before forwarding
 
 NVIDIA NIM treats `reasoning` and `reasoning_content` as aliases for one field, so a client that sends both on an assistant turn gets a duplicate-field 400. Assistant `reasoning` is now renamed to `reasoning_content` before the request leaves the gateway (upstream v0.5.112, `ced0cf6`, upstream PR #5247).
@@ -14204,17 +14203,6 @@ NVIDIA NIM treats `reasoning` and `reasoning_content` as aliases for one field, 
 - Only `role: "assistant"` messages are touched; that is the only place clients replay reasoning.
 
 Verified: `nvidia_test.go` covers both branches (alias fills a blank canonical field; a populated canonical field survives and the alias is dropped), and `wire_body_determinism_test.go` pins that the rewrite marshals stably, so the request prefix stays byte-stable across turns.
-=======
-### Normalize NVIDIA NIM assistant reasoning aliases before forwarding
-
-NVIDIA NIM treats `reasoning` and `reasoning_content` as aliases for one field, so a client that sends both on an assistant turn gets a duplicate-field 400. Assistant `reasoning` is now renamed to `reasoning_content` before the request leaves the gateway (upstream v0.5.112, `ced0cf6`, upstream PR #5247).
-
-- The rename only fills a canonical field that is absent, null, or whitespace, so a non-blank `reasoning_content` the client already sent always wins — the alias is a fallback, never an override.
-- `reasoning` is deleted either way, which is what removes the duplicate.
-- Only `role: "assistant"` messages are touched; that is the only place clients replay reasoning.
-
-Verified: `nvidia_test.go` covers both branches (alias fills a blank canonical field; a populated canonical field survives and the alias is dropped), and `wire_body_determinism_test.go` pins that the rewrite marshals stably, so the request prefix stays byte-stable across turns.
->>>>>>> 1b5688b (docs(changes): fragments for the Nace and NVIDIA NIM ports)
 
 ### fix(commandcode): conversation-stable session identity so the upstream prompt cache actually hits
 
@@ -14222,7 +14210,6 @@ Verified: `nvidia_test.go` covers both branches (alias fills a blank canonical f
 - Kept the pair byte-identical to the official CLI's derivation (`toCommandCodeSessionUuid`), matching upstream `decolua/9router` #5006, so one conversation keeps one warm prompt-cache key even for clients that carry their session only in the body.
 - Added unit tests for body-field session extraction, per-conversation stability, and an end-to-end check that session-less requests no longer mint a fresh `threadId` per request.
 
-<<<<<<< HEAD
 ### Register the Nace Drex System One lane
 
 Nace Drex serves decision models on the System One protocol from `console.nace.ai` — the same lane shape as v1m: a state plus typed questions (`noul` / `choice` / `score`) in, calibrated probabilities out. The lane forwards the body and the JSON reply untouched, so a score answer's `legend` array and every `confidence` reach the client as Drex returns them. `drex-max` also reads a top-level `images` array; the text-only `drex-v2.0` answers 422 when it is non-empty, so nothing rewrites images here (upstream v0.5.112, `f7f6f5e`; catalog verified live against `console.nace.ai/v1/models`).
@@ -14233,18 +14220,6 @@ Nace Drex serves decision models on the System One protocol from `console.nace.a
 - `validate.go`: `validateV1M`'s body becomes a shared `validateSystemOneLane`, since both lanes prove a key with one single-token noul evaluation and only a 401/403 means an invalid key.
 
 Verified: `TestAggregatorProviders/nace` pins the registration (catalog, alias, empty chat base), and the `providers` and `dashboard` packages pass.
-=======
-### Register the Nace Drex System One lane
-
-Nace Drex serves decision models on the System One protocol from `console.nace.ai` — the same lane shape as v1m: a state plus typed questions (`noul` / `choice` / `score`) in, calibrated probabilities out. The lane forwards the body and the JSON reply untouched, so a score answer's `legend` array and every `confidence` reach the client as Drex returns them. `drex-max` also reads a top-level `images` array; the text-only `drex-v2.0` answers 422 when it is non-empty, so nothing rewrites images here (upstream v0.5.112, `f7f6f5e`; catalog verified live against `console.nace.ai/v1/models`).
-
-- `providers.go`: `nace` rides the System One endpoint only; `BaseURL` stays empty so an empty base never resolves a chat connection, exactly as v1m.
-- `registry_models.go`: `drex-max` and `drex-v2.0` in both the catalog (`ProviderModels`) and the model-kind map (`ProviderModelKinds`).
-- `aliases.go`: `drex -> nace`, so `drex/<model>` reaches the lane.
-- `validate.go`: `validateV1M`'s body becomes a shared `validateSystemOneLane`, since both lanes prove a key with one single-token noul evaluation and only a 401/403 means an invalid key.
-
-Verified: `TestAggregatorProviders/nace` pins the registration (catalog, alias, empty chat base), and the `providers` and `dashboard` packages pass.
->>>>>>> 1b5688b (docs(changes): fragments for the Nace and NVIDIA NIM ports)
 
 ### fix(claude): normalize final Claude assistant whitespace after compression
 
