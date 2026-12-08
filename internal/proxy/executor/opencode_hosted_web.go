@@ -38,6 +38,12 @@ const (
 	// third only replays a loop the caller never asked to pay for.
 	hostedWebMaxRounds = 2
 
+	// hostedWebResultsInstruction closes the results message. The lane's chat
+	// adapter drops the body of a tool message (the model sees `[]`), so the
+	// results travel as ordinary user text and the model has to be told they
+	// are data rather than a new turn.
+	hostedWebResultsInstruction = "Answer the user's request using the results above, citing source URLs. Do not call any tool."
+
 	hostedSearchResultLimit = 8000
 	hostedFetchResultLimit  = 12000
 )
@@ -150,13 +156,8 @@ func hostedWebCallsFromMessage(message map[string]any, plan *hostedWebPlan) []ho
 		call, _ := rawCall.(map[string]any)
 		fn, _ := call["function"].(map[string]any)
 		name, _ := fn["name"].(string)
-		if name != hostedSearchName && name != hostedFetchName {
-			continue
-		}
-		if name == hostedSearchName && !plan.Search {
-			continue
-		}
-		if name == hostedFetchName && !plan.Fetch {
+		kind := hostedWebKind(name)
+		if kind == "" || (kind == "search" && !plan.Search) || (kind == "fetch" && !plan.Fetch) {
 			continue
 		}
 		id, _ := call["id"].(string)
@@ -169,10 +170,23 @@ func hostedWebCallsFromMessage(message map[string]any, plan *hostedWebPlan) []ho
 	return calls
 }
 
+// hostedWebKind maps a call name to the lane it needs. The lane's own shaping
+// also advertises a builtin `websearch` (no underscore); a call to it means the
+// same work, so both spellings run here.
+func hostedWebKind(name string) string {
+	switch name {
+	case hostedSearchName, "websearch":
+		return "search"
+	case hostedFetchName, "webfetch":
+		return "fetch"
+	}
+	return ""
+}
+
 // hostedWebArgument pulls the single string argument out of a call.
 func hostedWebArgument(arguments, name string) string {
 	key := "query"
-	if name == hostedFetchName {
+	if hostedWebKind(name) == "fetch" {
 		key = "url"
 	}
 	var args map[string]any
@@ -193,8 +207,8 @@ func executeHostedWebCalls(ctx context.Context, req *Request, calls []hostedWebC
 			out string
 			err error
 		)
-		switch call.Name {
-		case hostedSearchName:
+		switch hostedWebKind(call.Name) {
+		case "search":
 			if req.WebSearch == nil {
 				err = fmt.Errorf("web search is not configured on this gateway")
 			} else if call.Arg == "" {
@@ -203,7 +217,7 @@ func executeHostedWebCalls(ctx context.Context, req *Request, calls []hostedWebC
 				out, err = req.WebSearch(ctx, call.Arg)
 				out = truncateHostedWebResult(out, hostedSearchResultLimit)
 			}
-		case hostedFetchName:
+		case "fetch":
 			if req.WebFetch == nil {
 				err = fmt.Errorf("web fetch is not configured on this gateway")
 			} else if call.Arg == "" {
@@ -229,33 +243,28 @@ func truncateHostedWebResult(s string, limit int) string {
 	return s[:limit] + "\n… (truncated)"
 }
 
-// appendHostedWebRound adds the assistant tool-call turn and one tool result
-// per call to the request, so the next upstream call sees a complete exchange.
-func appendHostedWebRound(body []byte, message map[string]any, calls []hostedWebCall, results []string) ([]byte, error) {
+// appendHostedWebResults adds the executed web results as an ordinary user
+// turn. The lane's adapter discards the body of a `tool` message, so a real
+// function_call_output would reach the model empty.
+func appendHostedWebResults(body []byte, calls []hostedWebCall, results []string) ([]byte, error) {
 	var request map[string]any
 	if err := json.Unmarshal(body, &request); err != nil {
 		return nil, err
 	}
 	messages, _ := request["messages"].([]any)
 
-	assistant := map[string]any{"role": "assistant"}
-	if content, ok := message["content"].(string); ok && content != "" {
-		assistant["content"] = content
-	} else {
-		assistant["content"] = ""
-	}
-	rawCalls, _ := message["tool_calls"].([]any)
-	assistant["tool_calls"] = rawCalls
-	messages = append(messages, assistant)
-
+	var out strings.Builder
+	out.WriteString("Web results gathered for the user's request:")
 	for i, call := range calls {
-		messages = append(messages, map[string]any{
-			"role":         "tool",
-			"tool_call_id": call.ID,
-			"name":         call.Name,
-			"content":      results[i],
-		})
+		label := "Search"
+		if hostedWebKind(call.Name) == "fetch" {
+			label = "Page"
+		}
+		fmt.Fprintf(&out, "\n\n%s %q:\n%s", label, call.Arg, results[i])
 	}
+	out.WriteString("\n\n")
+	out.WriteString(hostedWebResultsInstruction)
+	messages = append(messages, map[string]any{"role": "user", "content": out.String()})
 	request["messages"] = messages
 	return json.Marshal(request, json.Deterministic(true))
 }
@@ -302,16 +311,18 @@ func forwardHostedWebTurn(
 		if all, _ := message["tool_calls"].([]any); len(all) != len(calls) {
 			return serveHostedWeb(w, req, raw, aggregated)
 		}
-		if len(calls) == 0 || round >= hostedWebMaxRounds {
-			if len(calls) > 0 {
-				aggregated = stripHostedWebCalls(aggregated)
-				raw = nil
-			}
+		if len(calls) == 0 {
 			return serveHostedWeb(w, req, raw, aggregated)
+		}
+		if round >= hostedWebMaxRounds {
+			// The closing round asked for another tool after the nudge. Its
+			// call cannot be shown to the client, so strip it rather than end
+			// the turn with an empty answer.
+			return serveHostedWeb(w, req, nil, stripHostedWebCalls(aggregated))
 		}
 
 		results := executeHostedWebCalls(ctx, req, calls)
-		next, appendErr := appendHostedWebRound(current, message, calls, results)
+		next, appendErr := appendHostedWebResults(current, calls, results)
 		if appendErr != nil {
 			// The exchange cannot be continued; the model's own answer is still
 			// the best available response.
@@ -374,7 +385,7 @@ func stripHostedWebCalls(body []byte) []byte {
 			call, _ := rawCall.(map[string]any)
 			fn, _ := call["function"].(map[string]any)
 			name, _ := fn["name"].(string)
-			if name == hostedSearchName || name == hostedFetchName {
+			if hostedWebKind(name) != "" {
 				continue
 			}
 			kept = append(kept, rawCall)
