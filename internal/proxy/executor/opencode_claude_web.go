@@ -275,7 +275,7 @@ func claudeJSONFromOpenAISSE(raw []byte) []byte {
 			}
 		case "content_block_delta":
 			delta, _ := payload["delta"].(map[string]any)
-			idx, _ := payload["index"].(float64)
+			idx, _ := jsonNumber(payload["index"])
 			if text, _ := delta["text"].(string); text != "" && int(idx) < len(content) {
 				if block, ok := content[int(idx)].(map[string]any); ok {
 					if cur, _ := block["text"].(string); true {

@@ -443,7 +443,7 @@ func qoderResolveMaxTokens(modelConfig map[string]any, body map[string]any) int 
 // qoderPositiveInt reads a decoded JSON number that must be a positive
 // integer, returning 0 for anything else (absent, null, string, negative).
 func qoderPositiveInt(v any) int {
-	value, ok := v.(float64)
+	value, ok := jsonNumber(v)
 	if !ok || value <= 0 {
 		return 0
 	}
