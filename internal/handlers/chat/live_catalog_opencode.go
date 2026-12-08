@@ -110,6 +110,7 @@ func parseOpenCodeLiveModels(body []byte) []LiveModel {
 			MaxOutput:           maxOut,
 			Capabilities:        caps,
 			LimitsAuthoritative: ctxLen > 0 || maxOut > 0,
+			Formats:             declaredModelFormats(m),
 		})
 	}
 	return out

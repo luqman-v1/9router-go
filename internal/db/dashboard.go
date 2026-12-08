@@ -12,10 +12,6 @@ import (
 // sort the row ahead of every other account (priority 0 beats every positive
 // rank) and silently promote it to the top of the rotation.
 func (r *Repo) UpdateProviderConnection(id string, name string, priority *int, isActive bool, data string) error {
-	activeInt := 0
-	if isActive {
-		activeInt = 1
-	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	var nameVal any
 	if name != "" {
@@ -23,7 +19,7 @@ func (r *Repo) UpdateProviderConnection(id string, name string, priority *int, i
 	}
 	_, err := r.db.Exec(
 		`UPDATE providerConnections SET name = ?, priority = ?, isActive = ?, data = ?, updatedAt = ? WHERE id = ?`,
-		nameVal, priority, activeInt, data, now, id,
+		nameVal, priority, isActive, data, now, id,
 	)
 	if err != nil {
 		return fmt.Errorf("update provider connection %s: %w", id, err)
@@ -65,14 +61,10 @@ func (r *Repo) DeleteProviderConnection(id string) error {
 
 // SetConnectionStatus updates the isActive status and updatedAt of a provider connection.
 func (r *Repo) SetConnectionStatus(id string, isActive bool) error {
-	activeInt := 0
-	if isActive {
-		activeInt = 1
-	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := r.db.Exec(
 		`UPDATE providerConnections SET isActive = ?, updatedAt = ? WHERE id = ?`,
-		activeInt, now, id,
+		isActive, now, id,
 	)
 	if err != nil {
 		return fmt.Errorf("set connection status %s: %w", id, err)

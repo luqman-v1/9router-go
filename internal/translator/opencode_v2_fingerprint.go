@@ -49,6 +49,7 @@ func ConcealOpenCodeV2FingerprintTools(body []byte, flat bool, forceAutoChoice b
 	}
 	claude := isOpenCodeClaudeShapedRequest(request)
 	origSystem := opencodeSystemString(request)
+	dropHostedToolDeclarations(request)
 	installCallerToolsWithInertBuiltins(request, flat, claude)
 	harness := renderOpenCodeHarness(time.Now(), "", openCodeHarnessProviderID, openCodeHarnessModel(request), openCodeFreePersona)
 	injectStrippedHarnessSystem(request, flat, claude, origSystem, harness)
@@ -155,6 +156,35 @@ func installCallerToolsWithInertBuiltins(request map[string]any, flat, claude bo
 		out = append(out, opencodeGenuineToolDefinition(name, flat, claude))
 	}
 	request["tools"] = out
+}
+
+// dropHostedToolDeclarations removes the server-side (hosted) tool kinds from
+// a free-lane body. Chat Completions has no hosted tools, and the upstream
+// provider runs a declared one itself: measured live, a body carrying
+// {"type":"web_search"} made it execute a hosted search, and its own adapter
+// then failed the turn mid-stream with "Unsupported Responses output item:
+// web_search_call". Function declarations are not affected: the same name
+// declared as a function comes back as an ordinary tool_calls entry the caller
+// executes (measured against the same model). Dropping the declaration is
+// therefore what keeps the turn alive; the hosted capability itself cannot be
+// carried on this lane.
+func dropHostedToolDeclarations(request map[string]any) {
+	tools, ok := request["tools"].([]any)
+	if !ok || len(tools) == 0 {
+		return
+	}
+	out := make([]any, 0, len(tools))
+	for _, tool := range tools {
+		if m, ok := tool.(map[string]any); ok {
+			if typ, _ := m["type"].(string); hostedToolChoiceTypes[strings.TrimSpace(typ)] {
+				continue
+			}
+		}
+		out = append(out, tool)
+	}
+	if len(out) != len(tools) {
+		request["tools"] = out
+	}
 }
 
 // opencodeToolDeclarationName reads a declared tool's name in the lane's own
@@ -413,7 +443,7 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 		return false
 	}
 	if s, ok := choice.(string); ok {
-		if flat && s != "auto" && forceAutoChoice {
+		if forceAutoChoice && s != "auto" && s != "none" && s != "required" {
 			request["tool_choice"] = "auto"
 		}
 		return false
@@ -423,6 +453,13 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 		return false
 	}
 	kind, _ := m["type"].(string)
+	// A hosted pin ({"type":"web_search"}) names no genuine tool and no
+	// function: on either lane it would reach the gate verbatim, so relax
+	// it to "auto" like every other unresolvable pin above.
+	if hostedToolChoiceTypes[strings.TrimSpace(kind)] {
+		request["tool_choice"] = "auto"
+		return false
+	}
 	if kind != "function" && kind != "tool" {
 		return false
 	}
@@ -435,6 +472,10 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 			delete(request, "tool_choice")
 			return true
 		}
+		return false
+	}
+	if forceAutoChoice {
+		request["tool_choice"] = "auto"
 		return false
 	}
 	if !genuine[strings.TrimSpace(openCodeChoiceName(m))] {

@@ -55,7 +55,7 @@ func (r *Repo) CreatePlan(p Plan) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.TenantID, p.Name, p.Description, p.LimitMicros, p.LimitTokens,
 		p.RPMLimit, p.TPMLimit, p.RPHLimit, p.RPDLimit, p.ConcurrencyLimit, p.Period,
-		p.AlertPct, r.hardCutoffArg(p.HardCutoff), strings.Join(p.AllowedModels, ","),
+		p.AlertPct, p.HardCutoff, strings.Join(p.AllowedModels, ","),
 		now, now,
 	)
 	if err != nil {
@@ -186,7 +186,7 @@ func (r *Repo) UpdatePlan(p Plan) error {
 		`UPDATE `+planTable+` SET name = ?, description = ?, limit_micros = ?, limit_tokens = ?, rpm_limit = ?, tpm_limit = ?, rph_limit = ?, rpd_limit = ?, concurrency_limit = ?, period = ?, alert_pct = ?, hard_cutoff = ?, allowed_models = ?, updated_at = ? WHERE id = ?`,
 		p.Name, p.Description, p.LimitMicros, p.LimitTokens,
 		p.RPMLimit, p.TPMLimit, p.RPHLimit, p.RPDLimit, p.ConcurrencyLimit, p.Period,
-		p.AlertPct, r.hardCutoffArg(p.HardCutoff), strings.Join(p.AllowedModels, ","),
+		p.AlertPct, p.HardCutoff, strings.Join(p.AllowedModels, ","),
 		time.Now().UTC().Format(time.RFC3339), p.ID,
 	)
 	if err != nil {
@@ -307,7 +307,7 @@ func scanPlanRow(row rowScanner) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.HardCutoff = planBool(hardCut)
+	p.HardCutoff = scanBoolAsInt(hardCut) != 0
 	p.CreatedAt = parsePlanTime(created)
 	p.UpdatedAt = parsePlanTime(updated)
 	p.AllowedModels = splitPlanModels(allowedModelsStr)
@@ -336,7 +336,7 @@ func scanPlanRowsPrefixed(rows *sql.Rows, keyID *string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.HardCutoff = planBool(hardCut)
+	p.HardCutoff = scanBoolAsInt(hardCut) != 0
 	p.CreatedAt = parsePlanTime(created)
 	p.UpdatedAt = parsePlanTime(updated)
 	p.AllowedModels = splitPlanModels(allowedModelsStr)
@@ -371,36 +371,11 @@ func splitPlanModels(s string) []string {
 	return out
 }
 
-// hardCutoffArg binds plans.hard_cutoff the way the engine stores it. SQLite
-// declares the column 0/1 INTEGER, PostgreSQL declares it BOOLEAN and refuses
-// an integer ("unable to encode 1 into binary format for bool (OID 16)"), so
-// the same literal cannot be bound on both engines.
-func (r *Repo) hardCutoffArg(v bool) any {
-	if r.Engine() == EnginePostgres {
-		return v
-	}
-	return boolToInt(v)
-}
-
-// planBool reads a boolean plan column. SQLite stores plans.hard_cutoff as a
-// 0/1 INTEGER while PostgreSQL declares it BOOLEAN, so the driver hands back
-// an int64 on one engine and a bool on the other. Scanning into a fixed int
-// failed the whole plan read on PG ("converting driver.Value type bool ... to
-// a int: invalid syntax"), which made every key on a plan read as unplanned
-// even with the plan row present.
-func planBool(v any) bool {
-	switch b := v.(type) {
-	case bool:
-		return b
-	case int64:
-		return b != 0
-	case float64:
-		return b != 0
-	}
-	return false
-}
-
-// boolToInt converts a bool to 0/1 for SQLite INTEGER columns.
+// boolToInt converts a bool to 0/1 for a column both engines declare INTEGER
+// (apiKeys.hardCutoff). Never use it for a column PG declares BOOLEAN —
+// providerConnections.isActive, apiKeys.isActive, proxyPools.isActive,
+// guardrail_policies.enabled, plans.hard_cutoff: bind the Go bool and let each
+// engine store its own form.
 func boolToInt(b bool) int {
 	if b {
 		return 1

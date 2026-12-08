@@ -64,6 +64,12 @@ type Request struct {
 	// (Mistral Vibe's reasoning_effort snap). The executor replays at most
 	// once; leaving it nil keeps the ordinary single-attempt path.
 	OnUpstreamError func(status int, detail []byte) ([]byte, bool)
+	// WebSearch/WebFetch execute a model-issued web tool call for the
+	// hosted-web loop (opencode_hosted_web.go). The chat handler wires them to
+	// the gateway's own /v1/search and /v1/web/fetch lanes; nil reports the
+	// capability as unavailable to the model instead of failing the turn.
+	WebSearch func(ctx context.Context, query string) (string, error)
+	WebFetch  func(ctx context.Context, url string) (string, error)
 }
 
 // markTTFT stamps the time-to-first-token on the first emitted chunk, once.

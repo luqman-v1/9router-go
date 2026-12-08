@@ -1,5 +1,222 @@
 # Changelog
 
+## [v1.9.18-exp.16] - 2026-12-08
+
+### OpenCode: lane routing reads each provider's live roster
+
+- The live OpenCode feed declares, per model, which APIs it serves (`api` plus `recommended_api`). The gateway now publishes that contract into routing before the static tables, so any Responses-only (or Messages-only, or Chat-only) model the feed lists is routed to its declared lane without a code change — including ids no static table has heard of.
+- The v2 fingerprint advertises builtin `websearch`/`webfetch` on every keyless lane (Chat, Responses, Messages; free executor, Zen, and Go-free). A call to a builtin this request's own shaping injected is now executed by the gateway and fed back as a results turn, instead of leaking `tool_calls` to a client that cannot run it. A builtin the caller declared itself keeps its own declaration and is never intercepted, and a native Responses client keeps its streamed tail untouched.
+
+### refactor(web): split the presets workspace out of JailbreakView
+
+`web/src/components/JailbreakView.svelte` was 1579 LOC. The presets workspace — filter/sort/search, pagination, multi-select with batch export/delete, per-row edit/duplicate/delete — is one self-contained lane. It reads the preset library and usage counters the parent loads; everything else (selection, paging, sorting, batch status) is its own.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `JailbreakView.svelte` | 1262 | page load, summary, global excludes, bindings, per-key editor, tester, preset modal, test-match |
+| `jailbreak/JailbreakPresets.svelte` | 369 | preset list: filter/sort/pagination, selection, batch actions, row actions |
+
+Create/edit stay with the parent because they drive the preset modal; the workspace calls back into them. Refresh and error reporting go through the callbacks the parent already had (`load`, `importStatus`). The markup is byte-identical apart from the three rewired callbacks.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+```
+
+Refs #1516
+
+### OpenCode: subq-savant tool rounds stop failing `input/N/output`
+
+- `subq-savant-1.4-free` is published by the live zen/go rosters with Responses as its only API, but the gateway routed it on `/chat/completions`. That adapter mints a `function_call_output` it cannot fill, so a replayed tool history (assistant `tool_calls` + `tool` results) answered `400 validation_error: input/4/output: must be string; must be array; must match a schema in anyOf`.
+- The model is now declared Responses-only on the `opencode`, `opencode-zen` and `opencode-go` lanes (curated entries plus a `subq-savant` family fallback), and the free executor translates a Chat body to `input[]` through the shared Responses lane. A `-free` id reached through the go provider takes the same keyless gate. Its v2 fingerprint also advertises builtin `websearch`/`webfetch`; calls to either name are buffered and executed by the gateway, then fed back as a user results turn.
+- Verified end to end against a gate-shaped mock: the reported history reaches `/inference/openai/v1/responses` as `function_call`/`function_call_output` pairs whose `output` is a string, and answers 200 for streaming and non-streaming Chat clients. A native `/v1/responses` client is still relayed untouched.
+- `TestForwardOpencode_SubqSavantToolHistoryUsesResponses`, `TestForwardOpencodeGoFree_SubqSavantUsesResponses`, the zen free-lane table, and `TestGetModelFormats_SubqSavantIsResponsesOnly` pin the routing; the undeclared-model fixture in the tool-choice test moved to an id that is still undeclared.
+
+### ci(release): dispatch the OpenWrt and wiki companions too
+
+The release workflow asked one companion (`9router-go/android`) to build for the
+tag it had just published. The other two companions had the same gap in reverse:
+`9router-go/openwrt` only built packages for a tag somebody cut by hand, and
+`9router-go/wiki` only refreshed its mirror on a daily cron, so a release could
+ship with packages and published docs still describing the previous one.
+
+The dispatch step now posts `gateway-release` (same event, same
+`{tag, channel}` payload) to `9router-go/android`, `9router-go/openwrt` and
+`9router-go/wiki`, in that order and in one loop. The receiver side is each
+repository's own change: openwrt replays `scripts/release.sh --yes <tag>` and
+then dispatches its `release.yml` for the tag; the wiki adds
+`repository_dispatch` to `sync-upstream.yml` and mirrors the released tag rather
+than `main`.
+
+Nothing else moved: the step still runs only for a tag push, still classifies the
+channel from the tag, still skips when `APP_DISPATCH_TOKEN` is unset, and still
+prints every accepted repository because a repository with no matching
+subscriber answers 204 and starts nothing.
+
+## [v1.9.18-exp.15] - 2026-12-08
+
+### OpenCode hosted web results reach the model as text
+
+- A `tool` message carrying the result in `content` failed the lane's Responses validation (`input/N/output: must be string; must be array; ...`). Moving the result to `output` passed validation but the lane's chat adapter dropped the body: the model saw `[]` and answered "no results" while the search lane had returned real hits.
+- Probe matrix against the live lane: `content` only → 400; `content` + `output` → 400; `output` only, `output` + `name`, and an array `output` → 200, but the model receives an empty result in every accepted shape.
+- The hosted web loop now appends the executed search/fetch output as an ordinary user turn that ends with "answer using these results, citing source URLs", and drops the assistant tool-call turn. The model answers from the real hits instead of an empty tool slot.
+- Calls named `websearch`/`webfetch` (the lane's own builtin spelling) run through the same lanes as `web_search`/`web_fetch`.
+- The turn stays capped at two executed rounds; after that the closing answer is served and a leftover tool call is stripped rather than ending with an empty message.
+
+### refactor(web): split the apply-proxy modal out of ProviderConnectionsCard
+
+`web/src/components/connections/ProviderConnectionsCard.svelte` was 1586 LOC. The bulk Apply Proxy modal — pool list with search, one-to-one rotation, unbind-all, and the sequential assignment loop with its cancel flag and progress counter — is one self-contained lane.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `ProviderConnectionsCard.svelte` | 1415 | toolbar, tabs, connection rows, per-row proxy picker, add actions |
+| `connections/ApplyProxyModal.svelte` | 204 | bulk apply: pool search, rotate/unbind, assignment loop, progress |
+
+The modal owns its search, progress and abort state; the parent keeps only the open flag (bindable `show`) and passes the same `proxyAssignmentPayload` helper both lanes already shared. The markup is byte-identical apart from the visibility flag's name.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+```
+
+Refs #1516
+
+## [v1.9.18-exp.14] - 2026-12-08
+
+### refactor(web): split the Kiro connect panel out of ProviderOAuthModal
+
+`web/src/components/connections/ProviderOAuthModal.svelte` was 1609 LOC. The Kiro lane — method picker (Builder ID, IDC, API key, import token, CLIProxyAPI JSON, Google/GitHub social) and its five sub-forms — is one self-contained lane with its own fields and submit handlers.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `ProviderOAuthModal.svelte` | 1367 | OAuth dispatch, PKCE/auth-code/device flows, special providers, manual callback |
+| `connections/oauth/KiroConnectPanel.svelte` | 307 | Kiro method picker and sub-forms |
+
+The panel owns its eleven fields and submits; the parent keeps `kiroMethod` (bindable), the device-flow opener and the shared poll loop. Error/connecting/close effects go through callbacks the parent already had, and dismissing the modal still clears the social verifier via a reset signal. The markup is byte-identical.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+```
+
+Refs #1516
+
+### refactor(web): split the auto-sync card out of JailbreakView
+
+`web/src/components/JailbreakView.svelte` was 1754 LOC. The auto-sync card — repositories the preset library follows, re-read on boot and every hour — is one self-contained lane: it owns its source list, save/rollback, pass runner and status line, and nothing else on the page reads that state.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `JailbreakView.svelte` | 1579 | summary, how-it-works, global excludes, presets, bindings, per-key editor, tester, preset modal |
+| `jailbreak/JailbreakAutoSync.svelte` | 184 | source list, follow form, sync pass, status line |
+
+The child loads its sources on mount exactly as the parent's `load()` did, calling the same endpoints; the markup is byte-identical.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+```
+
+Refs #1516
+
+### refactor(web): split the quota tracker controls out of QuotaTrackerView
+
+`web/src/components/QuotaTrackerView.svelte` was 1661 LOC. The header controls — provider filter dropdown, account-status filter, Codex quota sort, and the actions menu (email masking, expiring-first, bulk toggles, auto-refresh, refresh-all) — are one presentational lane. The filter state they edit stays in the parent because grouping, empty states and the fetch cycle read it; only the dropdown's own state moved.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `QuotaTrackerView.svelte` | 1450 | fetch cycle, grouping, empty states, connection cards, modals |
+| `quota/QuotaTrackerControls.svelte` | 301 | provider dropdown, status/sort selects, actions menu, expiring-first notice |
+
+Five filter fields are bindable props; bulk/refresh actions arrive as callbacks the parent already had. The dropdown's placement effect and its outside-click / resize / scroll listeners moved with it verbatim, and its selector still closes the menu exactly as before. The markup is byte-identical.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+bun test e2e/antigravityQuotaCard.test.ts e2e/kiroQuotaTracker.test.ts   # 4 pass
+```
+
+Refs #1516
+
+### OpenCode free lane executes hosted web tools instead of failing
+
+- A Chat client that declared a server-side tool (`{"type":"web_search"}`) had it forwarded to the free lane. The provider ran the search itself and its own adapter failed the turn mid-stream with `Unsupported Responses output item: web_search_call`.
+- Declared hosted web tools are now replaced by gateway-executed functions (`web_search`, `web_fetch`). When the model calls one, the gateway runs it through its own `/v1/search` or `/v1/web/fetch` lane, feeds the result back as a tool message, and returns the grounded answer — so search actually works on the lane that cannot carry hosted items.
+- Lanes that share the shaping without the loop (`opencode-zen`, `opencode-go` free ids, and the Responses lane) still drop hosted declarations, so no turn dies on the unserialisable item; function declarations and client-owned tool calls are untouched.
+- The turn is buffered only when a hosted web tool was requested, until the model answers or calls the tool; ordinary turns keep the existing single-shot streaming path.
+
+### refactor(web): split the Caveman output saver out of TokenSaverView
+
+`web/src/components/TokenSaverView.svelte` was 1785 LOC. The Caveman stage — terse-style output compression, its language/level pickers, live prompt preview and compressor bench — is one self-contained lane: it synced seven fields from `settings`, patched them back, and touched no other stage's state.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `TokenSaverView.svelte` | 1344 | guide, RTK, dedup/compact/cleanup, headroom, Ponytail, ADHD, custom prompt, caching |
+| `token-saver/TokenSaverCaveman.svelte` | 473 | Caveman enable/level/language, sub-tabs, prompt preview, compressor bench |
+
+The child receives the same `settings`/`onRefresh` props the parent already had, so its sync and `patchSetting` are the parent's own logic moved verbatim; the markup is byte-identical. The recommended-preset button stays in the parent and still patches `cavemanEnabled`/`cavemanLevel` — the child's settings sync picks the values up on refresh, exactly as the other stages do.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+```
+
+Refs #1516
+
+## [v1.9.18-exp.13] - 2026-12-07
+
+### Fixed
+
+- **Forced `tool_choice` pins no longer fail temporary models with a hard 400.** The gateway now follows the target model's declared `forcedToolChoice` capability: models that accept only `"auto"`/`"required"`/`"none"` receive downgraded pins, and operators can declare that behavior per model in the capability editor. If an undeclared temporary model rejects a pin with `unsupported_tool_choice`, the gateway rewrites it to `"auto"` and replays the request once. No provider or model allowlists participate in either path.
+- **A hosted `tool_choice` pin (`{"type":"web_search"}`) no longer leaks onto the Chat wire** — a Responses client asking for hosted search had its declaration dropped by the Chat conversion but its pin forwarded verbatim, which strict upstreams reject (surfacing as an in-band stream error on the opencode free lane). The conversion now relaxes a hosted pin to `"auto"`, and the opencode v2 gate shape does the same, so the turn serves its declared function tools instead of dying mid-stream.
+
+### refactor(web): split the test-match modal out of JailbreakView
+
+`web/src/components/JailbreakView.svelte` was 1913 LOC. The test-match modal — type a model id, see which preset wins and why, then expand the outbound payload preview — is one self-contained lane: all of its state (`testMatchId`, result, error, preview) is local, and the only thing the parent owns is whether the modal is open.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `JailbreakView.svelte` | 1754 | presets workspace, bindings workspace, per-key editor, tester, auto-sync, preset modal |
+| `jailbreak/JailbreakTestMatch.svelte` | 181 | test-match verdict + payload preview |
+
+The parent keeps `testMatchOpen` as a bindable prop because the Presets header button opens the modal; everything else moved with the component, calling the same `api.explainJailbreak` / `api.previewJailbreak` endpoints. The markup is byte-identical.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+go test ./... -count=1 -timeout 1800s   # green (one unrelated tunnel flake passed on rerun)
+```
+
+Refs #1516
+
 ## [v1.9.18-exp.12] - 2026-12-07
 
 ### Fixed
