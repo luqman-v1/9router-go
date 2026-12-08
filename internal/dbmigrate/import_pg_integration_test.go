@@ -50,6 +50,12 @@ func TestImportPreservesSeededValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pg.Close()
+	// Bootstrap the target before touching it: this package's binary runs
+	// concurrently with internal/db's under one `go test` invocation, so relying
+	// on a sibling package to have created the schema is an ordering race.
+	if err := coredb.EnsureSchemaPostgres(pg); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pg.Exec(`DELETE FROM settings; DELETE FROM _meta`); err != nil {
 		t.Fatal(err)
 	}
