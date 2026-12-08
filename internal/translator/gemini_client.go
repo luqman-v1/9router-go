@@ -56,11 +56,11 @@ func GeminiClientToChatRequest(body []byte, model string, stream bool) ([]byte, 
 	}
 
 	for _, content := range in.Contents {
-		msg, err := convertGeminiClientContent(content)
+		turn, err := convertGeminiClientContent(content)
 		if err != nil {
 			return nil, err
 		}
-		msgs = append(msgs, msg...)
+		msgs = append(msgs, turn...)
 	}
 
 	out["messages"] = msgs
@@ -117,6 +117,14 @@ func GeminiClientToChatRequest(body []byte, model string, stream bool) ([]byte, 
 // parallel-tool turn carries several results in one content block, and keeping
 // only the last one (or interleaving them after the assistant message) leaves
 // the other tool_call ids unanswered, which providers reject.
+//
+// Content blocks follow the order the parts arrived in: an inlineData
+// attachment between two text parts stays between them. Adjacent text parts
+// — ordinary text and decoded text attachments alike — still merge into one
+// block, as they did before.
+// A refusal from the inlineData decode (unsupported media type, invalid
+// base64/UTF-8, oversized payload) bubbles out to the caller, which answers
+// HTTP 400.
 func convertGeminiClientContent(content GeminiContent) ([]any, error) {
 	if len(content.Parts) == 0 {
 		return nil, nil
@@ -126,11 +134,20 @@ func convertGeminiClientContent(content GeminiContent) ([]any, error) {
 		role = "user"
 	}
 
-	var texts []string
 	var reasoningParts []string
-	var images []any
 	var toolCalls []any
 	var toolResults []any
+	var blocks []any
+	var pendingText []string
+
+	// flushText closes the run of adjacent text parts: the next non-text
+	// block must land after them, not before.
+	flushText := func() {
+		if len(pendingText) > 0 {
+			blocks = append(blocks, map[string]any{"type": "text", "text": strings.Join(pendingText, "\n")})
+			pendingText = nil
+		}
+	}
 
 	for _, part := range content.Parts {
 		switch {
@@ -139,10 +156,20 @@ func convertGeminiClientContent(content GeminiContent) ([]any, error) {
 				reasoningParts = append(reasoningParts, part.Text)
 			}
 		case part.Text != "":
-			texts = append(texts, part.Text)
+			pendingText = append(pendingText, part.Text)
 		case part.InlineData != nil && part.InlineData.Data != "":
-			if err := appendInlineDataPart(part.InlineData, &images); err != nil {
+			var decoded []any
+			if err := appendInlineDataPart(part.InlineData, &decoded); err != nil {
 				return nil, err
+			}
+			for _, block := range decoded {
+				if text, ok := block.(map[string]any)["text"].(string); ok {
+					// A decoded text attachment joins the text run it sits in.
+					pendingText = append(pendingText, text)
+					continue
+				}
+				flushText()
+				blocks = append(blocks, block)
 			}
 		case part.FunctionCall != nil:
 			// Gemini has no native call id, so derive one from the name. The
@@ -179,6 +206,7 @@ func convertGeminiClientContent(content GeminiContent) ([]any, error) {
 			})
 		}
 	}
+	flushText()
 
 	// A functionResponse is its own turn: the OpenAI shape pairs it with the
 	// call by id, not by role.
@@ -186,35 +214,11 @@ func convertGeminiClientContent(content GeminiContent) ([]any, error) {
 	switch {
 	case len(toolCalls) > 0:
 		msg = map[string]any{"role": "assistant"}
-		switch {
-		case len(images) > 0:
-			blocks := make([]any, 0, len(texts)+len(images))
-			if len(texts) > 0 {
-				blocks = append(blocks, map[string]any{"type": "text", "text": strings.Join(texts, "\n")})
-			}
-			blocks = append(blocks, images...)
-			msg["content"] = blocks
-		case len(texts) == 1:
-			msg["content"] = texts[0]
-		case len(texts) > 1:
-			msg["content"] = strings.Join(texts, "\n")
-		}
+		writeContentBlocks(msg, blocks)
 		msg["tool_calls"] = toolCalls
-	case len(images) > 0 || len(texts) > 0 || len(reasoningParts) > 0:
+	case len(blocks) > 0 || len(reasoningParts) > 0:
 		msg = map[string]any{"role": role}
-		switch {
-		case len(images) > 0:
-			blocks := make([]any, 0, len(texts)+len(images))
-			if len(texts) > 0 {
-				blocks = append(blocks, map[string]any{"type": "text", "text": strings.Join(texts, "\n")})
-			}
-			blocks = append(blocks, images...)
-			msg["content"] = blocks
-		case len(texts) == 1:
-			msg["content"] = texts[0]
-		case len(texts) > 1:
-			msg["content"] = strings.Join(texts, "\n")
-		default:
+		if !writeContentBlocks(msg, blocks) {
 			msg["content"] = ""
 		}
 	default:
@@ -240,6 +244,24 @@ func convertGeminiClientContent(content GeminiContent) ([]any, error) {
 		return nil, nil
 	}
 	return []any{msg}, nil
+}
+
+// writeContentBlocks puts the ordered blocks on the message, keeping a lone
+// text block as a plain string the way a text-only message has always
+// travelled. It reports whether it wrote anything, so a turn carrying only a
+// tool call or only reasoning still omits the content key.
+func writeContentBlocks(msg map[string]any, blocks []any) bool {
+	if len(blocks) == 0 {
+		return false
+	}
+	if len(blocks) == 1 {
+		if text, ok := blocks[0].(map[string]any)["text"].(string); ok {
+			msg["content"] = text
+			return true
+		}
+	}
+	msg["content"] = blocks
+	return true
 }
 
 // toolResultBody renders a functionResponse payload the way the upstream
