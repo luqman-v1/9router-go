@@ -42,7 +42,10 @@ async function captureRow(name: string) {
   mkdirSync(SHOTS, { recursive: true })
   const code = page.locator('code', { hasText: MODEL }).first()
   await code.scrollIntoViewIfNeeded()
-  await code.screenshot({ path: join(SHOTS, name) })
+  // Element-scoped capture of the whole model card (border + chip), not just
+  // the <code> text node, so the before/after diff is actually visible.
+  const card = code.locator('xpath=ancestor::div[contains(@class,"rounded-lg") and contains(@class,"border")][1]')
+  await card.screenshot({ path: join(SHOTS, name) })
 }
 
 beforeAll(async () => {
