@@ -569,7 +569,6 @@
     stopDevicePoll()
     stopCodexPoll()
     kiroResetSignal++
-    kiroSocialCodeVerifier = ''
     if (freebuffPollTimer) {
       clearInterval(freebuffPollTimer)
       freebuffPollTimer = null

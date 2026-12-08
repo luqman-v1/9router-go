@@ -141,7 +141,7 @@ describe('Gemini CLI reconnect', () => {
   test(
     'dismissing the reconnect clears the id, so ordinary Connect omits it',
     async () => {
-      const id = await seedConnection(app.baseURL)
+      await seedConnection(app.baseURL)
       await page.reload()
       await page.getByText(CONN_NAME, { exact: true }).last().waitFor({ timeout: SLOW })
 
