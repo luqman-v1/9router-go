@@ -58,8 +58,8 @@ func (r *Repo) CreateProviderConnection(ctx context.Context, id, provider, authT
 	}
 	now := nowUTC()
 	if _, err = r.db.ExecContext(ctx,
-		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
-		id, provider, authType, name, string(data), now, now,
+		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, provider, authType, name, true, string(data), now, now,
 	); err != nil {
 		return fmt.Errorf("create provider connection: %w", err)
 	}
@@ -94,8 +94,8 @@ func (r *Repo) CreateProviderConnectionFull(ctx context.Context, id, provider, a
 	}
 	now := nowUTC()
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-		id, provider, authType, name, priorityVal, dataJSON, now, now,
+		`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, provider, authType, name, priorityVal, true, dataJSON, now, now,
 	)
 	if err != nil {
 		return fmt.Errorf("create provider connection: %w", err)
