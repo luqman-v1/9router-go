@@ -296,9 +296,12 @@ func (h *OAuthHandler) saveDeviceConnection(ctx context.Context, provider string
 	if h.Repo != nil {
 		if provider == "muse" {
 			now := currentTimestamp()
+			// isActive is BOOLEAN on PostgreSQL, so the flags ride as bound
+			// bools rather than the SQLite 0/1 literals (SQLSTATE 42804/42883
+			// on PG otherwise).
 			_, _ = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET isActive = 0, updatedAt = ? WHERE provider = ? AND id != ? AND isActive = 1",
-				now, provider, id)
+				"UPDATE providerConnections SET isActive = ?, updatedAt = ? WHERE provider = ? AND id != ? AND isActive = ?",
+				false, now, provider, id, true)
 		}
 		raw, _ := json.Marshal(dataMap)
 		existing, _ := h.Repo.GetProviderConnectionByID(id)
