@@ -17,11 +17,12 @@ const keepaliveFallbackModel = "keepalive"
 // unbounded memory on a 1 vCPU box.
 const maxPendingKeepAliveLine = 256 * 1024
 
-// syntheticKeepAliveSequenceNumber numbers a keep-alive emitted before the
-// real stream has been observed. With the id-stable contract such a tick is
-// the comment frame instead (see responsesKeepAlive), so this is kept for the
-// pre-stream seed and the translator's own first-event convention (OmniRoute
-// open-sse/utils/responsesSequence.ts prior art).
+// syntheticKeepAliveSequenceNumber is the seed sequence for a
+// keep-alive emitted before the real stream has been observed; the
+// translator numbers its own first event 1, so the seed mirrors that
+// convention (OmniRoute open-sse/utils/responsesSequence.ts prior art).
+// With the id-stable contract such a tick is the comment frame instead
+// (see responsesKeepAlive), so the seed only bounds maxSeq.
 const syntheticKeepAliveSequenceNumber = 1
 
 // responsesKeepAlive rebuilds the Responses-lane keep-alive frame from the
@@ -47,7 +48,6 @@ type responsesKeepAlive struct {
 	id            string
 	createdAt     int64
 	model         string
-	seq           int64
 	maxSeq        int64
 	// pending holds a line the writer has not yet seen complete, so a
 	// frame split across writes is never spliced or half-read.
@@ -60,7 +60,6 @@ type responsesKeepAlive struct {
 func newResponsesKeepAlive(fallbackModel string) *responsesKeepAlive {
 	return &responsesKeepAlive{
 		fallbackModel: fallbackModel,
-		seq:           syntheticKeepAliveSequenceNumber,
 	}
 }
 
