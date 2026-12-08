@@ -174,6 +174,16 @@
     authRequest = { kind, n: authRequest.n + 1 }
   }
 
+  // The OAuth row a reconnect renews. Cleared as soon as the modal closes so
+  // the next ordinary login does not inherit it and silently become a
+  // reconnect of a row nobody selected.
+  let reconnectConnectionId = $state<string | null>(null)
+
+  function handleOAuthConnected() {
+    reconnectConnectionId = null
+    onRefresh()
+  }
+
 
   let showAddKeyModal = $state(false)
   let addConnectionError = $state('')
@@ -544,6 +554,10 @@
     onCustomHeaders={() => (showHeaderOverrides = true)}
     onExportKeys={() => (showExportKeysModal = true)}
     onShare={() => (showShareProviderModal = true)}
+    onReconnectOAuth={(conn) => {
+      reconnectConnectionId = conn.id
+      requestAuth('oauth')
+    }}
     onSelectFreebuffAccount={selectFreebuffAccount}
     onStrategiesChange={(strategies: Settings['providerStrategies']) => {
       if (settings) settings.providerStrategies = strategies
@@ -629,12 +643,14 @@
   {providerName}
   {isOAuth}
   request={authRequest}
-  onConnected={onRefresh}
+  onConnected={handleOAuthConnected}
   onRiskNotice={() => (showRiskNoticeModal = true)}
   onAddKey={openAddKeyModal}
   onFreePiConnect={() => (showFreePiConnect = true)}
   onAuthorizingChange={(value: boolean) => (isAuthorizingFreebuff = value)}
   onFreebuffAuthorized={loadFreebuffSession}
+  {reconnectConnectionId}
+  onModalClose={() => (reconnectConnectionId = null)}
 />
 
 

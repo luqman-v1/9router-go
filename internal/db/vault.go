@@ -528,3 +528,130 @@ func (r *Repo) sealedPairFor(id string) (sealed [6]string) {
 func (r *Repo) sealOnWrite(ctx context.Context, id, data string) (string, error) {
 	return r.sealConnectionData(ctx, id, data)
 }
+
+// sealedColumnsUpdate is the fixed SET list that writes every sealed column pair
+// in one statement, in slot order. A writer that seals prepares all three pairs
+// up front so the row's sealed state can be persisted in the same guarded
+// UPDATE as the JSON payload it belongs to.
+const sealedColumnsUpdate = `secretWrappedDEK = ?, secretCiphertext = ?, tokenWrappedDEK = ?, tokenCiphertext = ?, refreshWrappedDEK = ?, refreshCiphertext = ?`
+
+// rawConnectionSnapshot reads a row's stored data and sealed column pairs
+// without hydrating, so a caller can pin the exact on-disk state a guarded
+// UPDATE was prepared against. A missing row returns an error.
+func (r *Repo) rawConnectionSnapshot(ctx context.Context, id string) (data string, sealed [6]string, err error) {
+	row := r.db.QueryRowContext(ctx, `SELECT data, `+sealedColumns+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
+	if err = row.Scan(&data, &sealed[0], &sealed[1], &sealed[2], &sealed[3], &sealed[4], &sealed[5]); err != nil {
+		return "", [6]string{}, err
+	}
+	return data, sealed, nil
+}
+
+// preparedSeal is the write-free result of sealing a payload: the redacted JSON
+// to store in data and the three sealed column pairs to store alongside it.
+// prepareSeal performs no database writes, so a caller can revalidate the row
+// and persist the result in one guarded statement.
+type preparedSeal struct {
+	data       string
+	sealedPair [6]string
+}
+
+// prepareSeal seals the whitelisted credentials in data without writing
+// anything. It returns the redacted JSON and the sealed column values a
+// persist step must store together. A vault-less install returns data unchanged
+// with the row's current sealed pair, so persisting it writes the columns back
+// as they were read.
+func (r *Repo) prepareSeal(id, data string) (preparedSeal, error) {
+	out := preparedSeal{data: data}
+	out.sealedPair = r.sealedPairFor(id)
+	if !r.sealingEnabled() || data == "" {
+		return out, nil
+	}
+	fields, ok := decodeObject(data)
+	if !ok {
+		return out, nil
+	}
+	sealedAny := false
+	for _, slot := range SealedSlots {
+		payload, taken := takeSlotFields(fields, slot)
+		if !taken {
+			continue
+		}
+		if slot == SlotSecret {
+			if psd, ok := fields["providerSpecificData"].(map[string]any); ok {
+				if payload == nil {
+					payload = make(map[string]any)
+				}
+				for _, name := range providerSpecificSecretFields {
+					if s, ok := psd[name].(string); ok && s != "" {
+						payload["nested.providerSpecificData."+name] = s
+						delete(psd, name)
+					}
+				}
+			}
+			r.mergeExistingSecretSlot(id, payload)
+		}
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return out, fmt.Errorf("prepare seal connection %s/%s: marshal: %w", id, slot, err)
+		}
+		wrapped, ciphertext, err := r.Vault().Seal(string(encoded))
+		if err != nil {
+			return out, fmt.Errorf("prepare seal connection %s/%s: %w", id, slot, err)
+		}
+		r.setSealedPairSlot(&out.sealedPair, slot, wrapped, ciphertext)
+		for name := range payload {
+			if len(name) > 28 && name[:28] == "nested.providerSpecificData." {
+				continue
+			}
+			delete(fields, name)
+		}
+		sealedAny = true
+	}
+	if psd, ok := fields["providerSpecificData"].(map[string]any); ok {
+		nestedPayload := make(map[string]any)
+		for _, name := range providerSpecificSecretFields {
+			if s, ok := psd[name].(string); ok && s != "" {
+				nestedPayload["nested.providerSpecificData."+name] = s
+				delete(psd, name)
+			}
+		}
+		if len(nestedPayload) > 0 {
+			r.mergeExistingSecretSlot(id, nestedPayload)
+			encoded, err := json.Marshal(nestedPayload)
+			if err != nil {
+				return out, fmt.Errorf("prepare seal connection %s/nested: marshal: %w", id, err)
+			}
+			wrapped, ciphertext, err := r.Vault().Seal(string(encoded))
+			if err != nil {
+				return out, fmt.Errorf("prepare seal connection %s/nested: %w", id, err)
+			}
+			r.setSealedPairSlot(&out.sealedPair, SlotSecret, wrapped, ciphertext)
+			sealedAny = true
+		}
+	}
+	if !sealedAny {
+		return out, nil
+	}
+	redacted, err := json.Marshal(fields)
+	if err != nil {
+		return out, fmt.Errorf("prepare seal connection %s: marshal redacted: %w", id, err)
+	}
+	out.data = string(redacted)
+	return out, nil
+}
+
+// setSealedPairSlot writes one slot's sealed pair into the fixed-width array.
+func (r *Repo) setSealedPairSlot(pair *[6]string, slot, wrapped, ciphertext string) {
+	cols, known := slotColumns[slot]
+	if !known {
+		return
+	}
+	for i, name := range []string{"secretWrappedDEK", "secretCiphertext", "tokenWrappedDEK", "tokenCiphertext", "refreshWrappedDEK", "refreshCiphertext"} {
+		switch name {
+		case cols[0]:
+			pair[i] = wrapped
+		case cols[1]:
+			pair[i] = ciphertext
+		}
+	}
+}

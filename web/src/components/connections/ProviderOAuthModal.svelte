@@ -30,6 +30,14 @@
     onFreePiConnect: () => void
     onAuthorizingChange: (value: boolean) => void
     onFreebuffAuthorized: () => void
+    /**
+     * The id of the OAuth row the operator asked to reconnect, or null for an
+     * ordinary login. It rides the exchange so the server renews that row in
+     * place instead of minting a second one for the new token.
+     */
+    reconnectConnectionId?: string | null
+    /** Called whenever this modal closes itself, so the caller can clear state. */
+    onModalClose?: () => void
   }
 
   let {
@@ -43,6 +51,8 @@
     onFreePiConnect,
     onAuthorizingChange,
     onFreebuffAuthorized,
+    reconnectConnectionId = null,
+    onModalClose,
   }: Props = $props()
 
   let isOpen = $state(false)
@@ -559,6 +569,12 @@
     stopDevicePoll()
     stopCodexPoll()
     kiroResetSignal++
+    if (freebuffPollTimer) {
+      clearInterval(freebuffPollTimer)
+      freebuffPollTimer = null
+    }
+    setAuthorizing(false)
+    onModalClose?.()
     if (providerId === 'codex') {
       void api.codexStopProxy().catch(() => {})
     }
@@ -972,12 +988,18 @@
         return
       }
       if (isAuthCodeOAuth) {
+        // The reconnect id is single-use: it rides this one exchange and is
+        // cleared the moment it is consumed, so a later ordinary login on the
+        // same page can never replay it onto an unrelated connection.
+        const reconnectId = reconnectConnectionId
+        if (reconnectId) onModalClose?.()
         try {
           const res = await api.authcodeExchange({
             provider: providerId,
             code,
             redirectUri: redirectUri || pkceRedirectUri || undefined,
             state: pkceState || undefined,
+            reconnectConnectionId: reconnectId || undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
             oauthError = (res as { error?: string })?.error || 'Authorization failed'
@@ -1129,7 +1151,9 @@
       ></div>
     <div class="relative w-full bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-w-lg p-6">
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
-        <h2 class="text-lg font-semibold text-text-main">Connect {providerName}</h2>
+        <h2 class="text-lg font-semibold text-text-main">
+          {reconnectConnectionId ? 'Reconnect' : 'Connect'} {providerName}
+        </h2>
         <button
           type="button"
           onclick={closeOAuthModal}
@@ -1346,15 +1370,7 @@
           </button>
           <button
             type="button"
-            onclick={() => {
-              isOpen = false
-              stopDevicePoll()
-              if (freebuffPollTimer) {
-                clearInterval(freebuffPollTimer)
-                freebuffPollTimer = null
-              }
-              setAuthorizing(false)
-            }}
+            onclick={closeOAuthModal}
             class="flex-1 py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 text-text-main border border-border cursor-pointer"
           >
             Cancel
