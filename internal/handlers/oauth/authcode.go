@@ -304,13 +304,12 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 		connName = cfg.display
 	}
 	connID := cfg.connPrefix + shortHash(credential)
-	// Renewing a selected row starts from its stored payload, so the fields
-	// the operator owns (providerSpecificData, proxyPoolId, a stored refresh
-	// token the issuer did not reissue) survive the write.
+	// Only the OAuth-owned fields travel with the write. Operator-owned fields
+	// (providerSpecificData, proxyPoolId, testStatus, ...) are never carried
+	// through this payload: the reconnect path re-reads the row at write time
+	// and merges onto what is actually stored, so an edit that lands while the
+	// popup is open survives.
 	dataMap := map[string]any{}
-	if target != nil {
-		dataMap = targetData
-	}
 	dataMap["apiKey"] = credential
 	dataMap["accessToken"] = tokens.AccessToken
 	if tokens.RefreshToken != "" {
@@ -340,7 +339,13 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 	}
 	if h.Repo != nil {
 		if target != nil {
-			err = h.Repo.ReplaceProviderConnectionPayload(r.Context(), connID, connName, string(dataBytes))
+			// Seal + merge + guarded write happen inside one statement,
+			// pinned to the row state read at write time; a row that changed
+			// mid-flow matches zero rows and is rejected with 409.
+			if mErr := h.Repo.MergeReconnectOAuthData(r.Context(), connID, body.Provider, "oauth", email, dataMap); mErr != nil {
+				handlerutil.WriteJSONError(w, http.StatusConflict, "the connection changed while you were signing in; nothing was written — sign in again")
+				return
+			}
 		} else {
 			existing, lookErr := h.Repo.GetProviderConnectionByID(connID)
 			if lookErr == nil && existing != nil {
