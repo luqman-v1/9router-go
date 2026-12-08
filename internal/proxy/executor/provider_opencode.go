@@ -97,7 +97,12 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 		return handleCodexStream(w, req, responsesBody)
 	}
 
-	body := InjectReasoningContent(req.Body, "opencode")
+	// A hosted web declaration cannot travel this lane: the provider runs the
+	// tool itself and its Chat adapter cannot carry the result. Replace it with
+	// gateway-executed functions before shaping, and remember the plan so the
+	// calls are executed after the model asks for them.
+	body, webPlan := prepareHostedWebTools(req.Body)
+	body = InjectReasoningContent(body, "opencode")
 	// The free lane's MiMo route streams thinking as reasoning +
 	// reasoning_details[] instead of reasoning_content; the passthrough lifts
 	// the alias so OpenAI-shaped clients see the thinking. Every other model
@@ -157,13 +162,21 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	resp, err := forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-		return forwardOpencodeRequest(ctx, req.Client, &cfg, apiKey, body, true)
-	}, func() (*http.Response, error) {
-		return forwardOpencodeRequestDirect(ctx, &cfg, apiKey, body, true)
-	}, opencodeSessionRotation(req, true, hint, func(session string) {
-		cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, true)
-	}), forgetOpencodeStableSession(req, true, hint))
+	send := func(candidate []byte) (*http.Response, error) {
+		return forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
+			return forwardOpencodeRequest(ctx, req.Client, &cfg, apiKey, candidate, true)
+		}, func() (*http.Response, error) {
+			return forwardOpencodeRequestDirect(ctx, &cfg, apiKey, candidate, true)
+		}, opencodeSessionRotation(req, true, hint, func(session string) {
+			cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, true)
+		}), forgetOpencodeStableSession(req, true, hint))
+	}
+	// The hosted-web loop buffers the turn until the model either answers or
+	// calls a web tool; ordinary turns take the single-shot path below.
+	if webPlan != nil {
+		return forwardHostedWebTurn(w, req, ctx, send, body, webPlan)
+	}
+	resp, err := send(body)
 	if err != nil {
 		return fmt.Errorf("ForwardOpencode: %w", err)
 	}

@@ -753,6 +753,8 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			ResponseBuf:    &streamNoteWriter{w: &metrics.ResponseBuf, note: metrics.NoteOutput},
 			StartTime:      start,
 			TTFT:           &metrics.TTFT,
+			WebSearch:      h.WebSearch,
+			WebFetch:       h.WebFetch,
 		}
 		if provider == "agy-acp" {
 			acpData := map[string]any{}
