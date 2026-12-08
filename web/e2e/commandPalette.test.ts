@@ -37,6 +37,22 @@ function queryInput() {
 }
 
 describe('Search palette', () => {
+  test('Search keeps keyboard focus in the dialog and returns it on Escape', async () => {
+    const trigger = page.getByRole('button', { name: 'Open search' })
+    await trigger.focus()
+    await trigger.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Search' })
+    await dialog.waitFor()
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Shift+Tab')
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Tab')
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    expect(await trigger.evaluate((el) => el === document.activeElement)).toBe(true)
+  })
+
   test('typing stages the query without running it', async () => {
     await openPalette()
 
@@ -57,7 +73,7 @@ describe('Search palette', () => {
     await page.waitForTimeout(300)
     expect(await page.locator('ul[role="listbox"] li').count()).toBe(0)
 
-    await page.locator('.fixed.inset-0.z-50 button:has-text("Search")').click()
+    await page.getByRole('dialog', { name: 'Search' }).getByRole('button', { name: /Search$/ }).click()
     await page.waitForTimeout(400)
     expect(await page.locator('ul[role="listbox"] li').count()).toBeGreaterThan(0)
   }, SLOW)

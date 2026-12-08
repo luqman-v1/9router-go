@@ -8,36 +8,18 @@
   let { onCreateClick }: Props = $props()
 </script>
 
-<div class="flex flex-col gap-4">
-  <div class="min-w-0">
-    <p class="text-sm text-text-muted">
-      Group models under one name, then pick a strategy per combo:
-    </p>
-    <ul class="text-sm text-text-muted mt-2 flex flex-col gap-1">
-      <li>
-        <span class="font-medium text-text-main">Fallback</span> — tries models in order (next on failure)
-      </li>
-      <li>
-        <span class="font-medium text-text-main">Round Robin</span> — rotates models across requests to spread load
-      </li>
-      <li>
-        <span class="font-medium text-text-main">Fusion</span> — queries all models in parallel, then a judge
-        synthesizes one answer. Best quality, but costs the most: every request bills all panel models + the judge
-        (N+1 calls)
-      </li>
+<div class="flex flex-wrap items-start gap-x-4 gap-y-2">
+  <Button icon="add" size="sm" onclick={onCreateClick}>
+    Create Combo
+  </Button>
+  <details class="min-w-0 text-sm text-text-muted">
+    <summary class="w-fit cursor-pointer rounded-md py-1.5 font-medium hover:text-text-main focus-visible:outline-2 focus-visible:outline-brand-500">
+      Routing strategy guide
+    </summary>
+    <ul class="mt-2 grid max-w-2xl gap-1">
+      <li><strong class="text-text-main">Fallback</strong> tries models in order and moves on after a failure.</li>
+      <li><strong class="text-text-main">Round Robin</strong> rotates models across requests to spread load.</li>
+      <li><strong class="text-text-main">Fusion</strong> queries models in parallel. The judge combines their answers, so each request bills the models and the judge.</li>
     </ul>
-  </div>
-
-  <!-- Upstream parity: the header carries one control. Bulk actions live in the
-       selection bar next to the combos, so a destructive button never sits
-       permanently beside Create. -->
-  <div
-    class="flex flex-wrap items-center gap-2 border-t border-border pt-4"
-    role="group"
-    aria-label="Combo actions"
-  >
-    <Button icon="add" size="sm" onclick={onCreateClick} class="whitespace-nowrap">
-      Create Combo
-    </Button>
-  </div>
+  </details>
 </div>
