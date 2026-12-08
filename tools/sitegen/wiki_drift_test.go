@@ -35,8 +35,11 @@ import (
 // inGatewayTree reports whether this checkout is the gateway repository —
 // the only place the paths these tests read can exist.
 func inGatewayTree() bool {
-	_, err := os.Stat(filepath.Join("..", "..", "internal", "providers", "provider_registry.go"))
-	return err == nil
+	// The directory, not provider_registry.go: a refactor that splits or renames
+	// that file must not silently turn the ratchets into skips. internal/ is the
+	// thing whose absence makes the mirror readable, and it is not going away.
+	info, err := os.Stat(filepath.Join("..", "..", "internal"))
+	return err == nil && info.IsDir()
 }
 
 func skipOutsideGateway(t *testing.T) {
