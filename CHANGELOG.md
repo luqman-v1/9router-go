@@ -1,5 +1,49 @@
 # Changelog
 
+## [v1.9.18] - 2026-12-08
+
+### fix(db): portable SQL for the scalar functions only SQLite has
+
+Four shared SQL statements were written against SQLite's scalar function set and raised a PostgreSQL error at runtime (or silently returned nothing), because PostgreSQL rejects the same text. One root cause, one fix per shape:
+
+- `COLLATE NOCASE` — PostgreSQL has no `nocase` collation (SQLSTATE 42704), so `ResolveConnectionRoutingByPrefix`'s name lookup returned `ok=false` for every name spelling while the by-id lookup still worked (#2049). The predicate now folds case with `lower(name) = lower(?)`, which both engines compare case-insensitively.
+- `COALESCE(MAX(isActive), 0)` — PostgreSQL has no `max(boolean)` aggregate (SQLSTATE 42883), so `ProviderActiveStatus` errored and the caller's `if err == nil` swallowed it, leaving the combo availability filter with an empty map and the inactive-provider gate never running (#2050). The flag is cast to INTEGER before MAX (a no-op on SQLite, which stores 0/1), and the caller now logs a warning when the read fails so a filter that silently passes everything is visible.
+- `SUM(MAX(prompt, cached + creation))` — two-argument `MAX` is a SQLite scalar function; PostgreSQL only has the aggregate (SQLSTATE 42883), so the cache-hit KPI always rendered as a dash (#2051). The engine branch beside the existing engine probes picks `GREATEST(...)` on PostgreSQL.
+- `CAST(json_extract(...) AS INTEGER|REAL)` — SQLite's cast coerces a JSON boolean, a real written as text, or a string with a leading number; PostgreSQL's raises `invalid input syntax for type integer` (SQLSTATE 22P02) and 500s the aggregation (#2056). The rebind layer now routes those casts to the new `sqlite_int` / `sqlite_real` shims, which mirror SQLite's coercion — the same shared-layer bridge `json_set` already uses, applied to every call site at once (`usage_group.go`, `usage.go`, `cache_analytics.go`, `compression_analytics_backfill.go`) rather than one per site.
+
+Two further SQLite-only shapes surfaced while proving the four above and are fixed in the same PR: `COALESCE(id, '')` in the compression backfill's top-savers list (a numeric id cannot be unified with `''` on PostgreSQL), and `LIKE`, which is case-insensitive on SQLite and case-sensitive on PostgreSQL — the audit trail's substring search matched fewer rows on PostgreSQL, so the rebind layer emits `ILIKE` to keep the two engines answering the same rows.
+
+Verification: a differential test per site runs the production reads against SQLite and live PostgreSQL 16 and compares the answers, with an always-on SQLite regression test per site, plus unit tests pinning the rewrites and the shim list. The repository's existing PG16 smoke job (`.github/workflows/pg-smoke.yml`) ran only the JSON shim differential; its differential step now also runs the new test, so these regressions are guarded in CI and not only by a manual run. On `origin/main` the PostgreSQL side of the differential fails with SQLSTATE 42704 / 42883 / 22P02 at each site and the audit search returns a different row count; with the fix both engines answer identically.
+
+Refs #2049, #2050, #2051, #2056
+
+### fix(db): bind Go bools into BOOLEAN columns so PostgreSQL stops rejecting them
+
+Nine writes in `internal/db` sent a 0/1 integer into a column PostgreSQL declares `BOOLEAN`, so every create/update on the PG backend failed with `ERROR: column "isactive" is of type boolean but expression is of type integer (SQLSTATE 42804)` or `failed to encode args[13]: unable to encode 1 into binary format for bool (OID 16)`. SQLite stored the integer happily, so the SQLite-only suite stayed green — no repo test exercised the PostgreSQL path before this change.
+
+Each site now binds the Go `bool` the driver already converts per engine (`true` is stored as `1` on SQLite and `TRUE` on PostgreSQL), the same shape `internal/db/apikeys_import.go`, `internal/db/guardrails.go` and `UpdateProxyPool` already use:
+
+- `providerConnections.isActive`: `CreateProviderConnection`, `CreateProviderConnectionFull` (literal `1` in the VALUES list), `UpdateProviderConnection`, `SetConnectionStatus`
+- `apiKeys.isActive`: `CreateApiKeyWithLimits` (literal `1`), `SetApiKeyStatus`
+- `proxyPools.isActive`: `InsertProxyPool`
+- `plans.hard_cutoff`: `CreatePlan`, `UpdatePlan` (via `boolToInt`)
+
+`plans.hard_cutoff` reads scanned into an `int`, which cannot take a PG `bool`; both plan scanners now normalize through the existing `scanBoolAsInt` helper. `boolToInt` keeps its job for the columns both engines declare INTEGER (`apiKeys.hardCutoff`) and its comment names the columns it must never touch.
+
+Verification:
+
+```
+go test -count=1 ./internal/db/                       # ok, 20.4s
+go test -race -count=1 ./internal/db/                  # ok, 273.6s
+TEST_PG_DSN=postgres://... go test -count=1 \
+  -run 'TestBoolColumnBindsPGDifferential|TestBoolColumnBindingsAreBoolOnSQLite' \
+  ./internal/db/                                      # 27 subtests: 9 SQLite + 9 PG + 9 bind-type
+```
+
+New `internal/db/bool_column_binds_test.go` carries a PG16 differential test (skipped when `TEST_PG_DSN` is unset) and an always-on SQLite test that records the args the driver receives; both fail on all nine sites with the fix reverted.
+
+Refs #2047, #2048
+
 ## [v1.9.18-exp.16] - 2026-12-08
 
 ### OpenCode: lane routing reads each provider's live roster
