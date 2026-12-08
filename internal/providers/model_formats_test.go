@@ -163,3 +163,31 @@ func TestGetModelFormats_OpenCodeGoLanes(t *testing.T) {
 		})
 	}
 }
+
+// subq-savant's live roster lists Responses as its only API: its
+// /chat/completions adapter rejects every tool round-trip
+// (input/N/output validation_error). A Chat client must therefore be
+// translated, never forwarded on the chat lane.
+func TestGetModelFormats_SubqSavantIsResponsesOnly(t *testing.T) {
+	for _, provider := range []string{"oc", "opencode", "ocz", "opencode-zen", "ocg", "opencode-go"} {
+		t.Run(provider, func(t *testing.T) {
+			got, declared := GetModelFormats(provider, "subq-savant-1.4-free")
+			if !declared {
+				t.Fatal("subq-savant must be a declared model")
+			}
+			if got.TargetFormat != FormatOpenAIResponses {
+				t.Errorf("TargetFormat = %q, want %q", got.TargetFormat, FormatOpenAIResponses)
+			}
+			if !got.SupportsFormat(FormatOpenAIResponses) {
+				t.Errorf("expected %q among supported formats %v", FormatOpenAIResponses, got.SupportedFormats)
+			}
+			if got.SupportsFormat(FormatOpenAI) {
+				t.Errorf("the chat lane must not be advertised, got %v", got.SupportedFormats)
+			}
+		})
+	}
+	// A future id on the same family keeps the lane without a table edit.
+	if got, declared := GetModelFormats("ocg", "subq-savant-1.5-free"); !declared || got.TargetFormat != FormatOpenAIResponses {
+		t.Errorf("family fallback = %+v, declared=%v", got, declared)
+	}
+}

@@ -17,22 +17,26 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// isOpencodeResponsesModel ports the upstream free-executor lane rule
-// (open-sse/executors/opencode.js isResponsesModel): the two curated free ids
-// plus any Muse Spark model (upstream isMuseSparkModel:
-// /^muse[-_]?spark(?:$|[-_:.\s])/i), so future free Spark ids keep the
-// Responses lane without a code change. Paid lanes must not share this
-// predicate — opencode-go routes on the catalog (goTargetFormat).
+// isOpencodeResponsesModel reports whether a model is served only on the
+// inference gate's /responses lane. It ports the upstream free-executor lane
+// rule (open-sse/executors/opencode.js isResponsesModel) plus the model
+// families the live rosters publish with Responses as their only API:
+//
+//   - Muse Spark (upstream isMuseSparkModel:
+//     /^muse[-_]?spark(?:$|[-_:.\s])/i).
+//   - SubQ Savant. Its /chat/completions adapter mints a function_call_output
+//     with no valid output for a tool result, so every tool round-trip is a
+//     400 validation_error; /responses accepts the same history.
+//
+// Paid lanes must not share this predicate — opencode-go routes on the
+// catalog (goTargetFormat).
 func isOpencodeResponsesModel(model string) bool {
-	base := model
-	if parenIdx := strings.IndexByte(base, '('); parenIdx != -1 {
-		base = base[:parenIdx]
-	}
+	base := stripOpenCodePrefix(model)
 	if base == "muse-spark-1.2-contributor-free" || base == "muse-spark-1.3-contributor-free" {
 		return true
 	}
 	lower := strings.ToLower(base)
-	for _, prefix := range []string{"muse-spark", "musespark", "muse_spark"} {
+	for _, prefix := range []string{"muse-spark", "musespark", "muse_spark", "subq-savant", "subqsavant", "subq_savant"} {
 		rest, ok := strings.CutPrefix(lower, prefix)
 		if !ok {
 			continue
@@ -252,11 +256,17 @@ func opencodeGoInferenceBase(base string) string {
 	}
 }
 
-// forwardOpencodeGoFree serves free-tier ids on the paid go lane (today only
-// space-bunny-free). Keyed requests for them 403, so they travel exactly like
-// free-executor requests: the inference chat lane (no free go model takes the
-// Responses lane upstream), v2 fingerprint, public credentials.
+// forwardOpencodeGoFree serves free-tier ids on the paid go lane. Keyed
+// requests for them 403, so they travel exactly like free-executor requests:
+// the inference gate, v2 fingerprint, public credentials. The gate prefix is
+// shared with the free executor (opencodeGoInferenceBase rewrites the go
+// layout onto /inference/openai/v1), so a free model the rosters publish as
+// Responses-only takes the same /responses lane.
 func forwardOpencodeGoFree(w http.ResponseWriter, req *Request, cleanModel string) error {
+	if isOpencodeResponsesModel(cleanModel) {
+		return forwardOpencodeResponses(w, req, "public", cleanModel, cleanModel,
+			opencodeGoInferenceBase(req.Config.BaseURL)+"/responses")
+	}
 	body := InjectReasoningContent(req.Body, "opencode-go")
 	body, toolNameMap := shapeOpenCodeFreeBody(body, false, cleanModel)
 	body = translator.ApplyFingerprintSystemPrompt(body)
@@ -401,12 +411,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 
 	sessionHeader := deriveOpencodeSession(req.SessionID, "", req.ConnectionID)
 
-	cleanModel := strings.TrimPrefix(reqObj.Model, "oc/")
-	cleanModel = strings.TrimPrefix(cleanModel, "opencode-go/")
-	cleanModel = strings.TrimPrefix(cleanModel, "opencode/")
-	if parenIdx := strings.IndexByte(cleanModel, '('); parenIdx != -1 {
-		cleanModel = cleanModel[:parenIdx]
-	}
+	cleanModel := stripOpenCodePrefix(reqObj.Model, "opencode-go", "ocg")
 
 	// Free-tier ids 403 on the keyed go lane just like on zen, so they take
 	// the keyless inference gate with public credentials (see zen).

@@ -500,6 +500,7 @@ func TestForwardOpencodeZen_FreeModelTakesInferenceGate(t *testing.T) {
 	}{
 		{"deepseek-v4-flash-free", "/inference/openai/v1/chat/completions", zenChatReply},
 		{"muse-spark-1.3-contributor-free", "/inference/openai/v1/responses", zenResponsesReply},
+		{"subq-savant-1.4-free", "/inference/openai/v1/responses", zenResponsesReply},
 	}
 	for _, tt := range tests {
 		t.Run(tt.model, func(t *testing.T) {

@@ -172,6 +172,10 @@ var openCodeZenModelFormats = map[string]ModelFormats{
 	// Free tier on the keyed lane (responses)
 	"muse-spark-1.3-contributor-free": openCodeZenResponsesFormat,
 	"muse-spark-1.2-contributor-free": openCodeZenResponsesFormat,
+	// SubQ Savant's roster entry lists Responses as its only API; the chat
+	// adapter answers every tool round-trip with a 400 validation_error
+	// (input/N/output), so the id must never route on /chat/completions.
+	"subq-savant-1.4-free": openCodeZenResponsesFormat,
 }
 
 // openCodeGoModelFormats mirrors open-sse/providers/registry/opencode-go.js models[].
@@ -185,6 +189,7 @@ var openCodeGoModelFormats = map[string]ModelFormats{
 	"step-5-preview":             openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"beam-free":                  openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"deepseek-v4.1-flash":        openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude, FormatOpenAIResponses),
+	"subq-savant-1.4-free":       openCodeZenResponsesFormat,
 }
 
 var openCodeZenResponsesFormat = openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses)
@@ -201,6 +206,9 @@ var openCodeFamilyFormats = []struct {
 	{"gpt", openCodeZenResponsesFormat},
 	{"muse-spark", openCodeZenResponsesFormat},
 	{"muse_spark", openCodeZenResponsesFormat},
+	{"subq-savant", openCodeZenResponsesFormat},
+	{"subqsavant", openCodeZenResponsesFormat},
+	{"subq_savant", openCodeZenResponsesFormat},
 	{"deepseek-v4-pro", openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude, FormatOpenAIResponses)},
 	{"deepseek-v4-flash", openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude, FormatOpenAIResponses)},
 	{"minimax", openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude)},

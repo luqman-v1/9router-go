@@ -325,7 +325,7 @@ func TestForwardOpencode_CapabilityDeclaredToolChoiceRelaxation(t *testing.T) {
 	}{
 		{name: "declared model named pin becomes auto", model: "tinsel-alpha-free", pin: `{"type":"function","function":{"name":"calc"}}`, wantString: "auto"},
 		{name: "declared model required passes through", model: "tinsel-alpha-free", pin: `"required"`, wantString: "required"},
-		{name: "undeclared model keeps v2 relaxation", model: "subq-savant-1.4-free", pin: `{"type":"function","function":{"name":"calc"}}`, wantString: "required"},
+		{name: "undeclared model keeps v2 relaxation", model: "brand-new-lane-free", pin: `{"type":"function","function":{"name":"calc"}}`, wantString: "required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
