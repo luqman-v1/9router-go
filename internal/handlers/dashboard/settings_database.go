@@ -369,7 +369,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			 priority=excluded.priority, isActive=excluded.isActive, data=excluded.data,
 			 createdAt=excluded.createdAt, updatedAt=excluded.updatedAt`,
 			c["id"], c["provider"], stringDefault(c["authType"], "oauth"), stringDefault(c["name"], nil),
-			stringDefault(c["email"], nil), c["priority"], boolToInt(c["isActive"]), data,
+			stringDefault(c["email"], nil), c["priority"], boolValue(c["isActive"]), data,
 			stringDefault(c["createdAt"], nowISO()), stringDefault(c["updatedAt"], nowISO()),
 		); err != nil {
 			return nil, err
@@ -424,7 +424,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			`INSERT INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET isActive=excluded.isActive, testStatus=excluded.testStatus,
 			 data=excluded.data, createdAt=excluded.createdAt, updatedAt=excluded.updatedAt`,
-			p["id"], boolToInt(p["isActive"]), stringDefault(p["testStatus"], "unknown"), data,
+			p["id"], boolValue(p["isActive"]), stringDefault(p["testStatus"], "unknown"), data,
 			stringDefault(p["createdAt"], nowISO()), stringDefault(p["updatedAt"], nowISO()),
 		); err != nil {
 			return nil, err
@@ -454,7 +454,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			 limitTokens=excluded.limitTokens, budgetPeriod=excluded.budgetPeriod,
 			 alertPct=excluded.alertPct, hardCutoff=excluded.hardCutoff`,
 			k["id"], k["key"], stringDefault(k["name"], nil), stringDefault(k["machineId"], nil),
-			boolToInt(k["isActive"]), stringDefault(k["createdAt"], nowISO()),
+			boolValue(k["isActive"]), stringDefault(k["createdAt"], nowISO()),
 			// A restored key must come back with the limits it had: a backup
 			// that silently lifted every rate limit and token quota would turn
 			// disaster recovery into an accidental opening of the throttle.

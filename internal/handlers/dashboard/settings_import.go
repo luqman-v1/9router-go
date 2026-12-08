@@ -266,12 +266,26 @@ func normalizeBool(row map[string]any, key string) {
 	}
 }
 
-// boolToInt converts a JSON boolean backup value back to SQLite 0/1.
+// boolToInt converts a JSON boolean backup value back to SQLite 0/1. It is for
+// columns every engine declares INTEGER (apiKeys.hardCutoff).
 func boolToInt(v any) int {
 	if b, ok := v.(bool); ok && !b {
 		return 0
 	}
 	return 1
+}
+
+// boolValue reads a JSON boolean backup value as a Go bool, the same default as
+// boolToInt: a missing or non-boolean field restores as true. It is for the
+// columns PostgreSQL declares BOOLEAN (providerConnections.isActive,
+// proxyPools.isActive, apiKeys.isActive) — binding the int there fails with
+// SQLSTATE 42804, while the Go bool stores as 1 on SQLite and TRUE on
+// PostgreSQL.
+func boolValue(v any) bool {
+	if b, ok := v.(bool); ok {
+		return b
+	}
+	return true
 }
 
 // stringDefault returns v when it is a non-empty string, otherwise fallback
