@@ -186,7 +186,7 @@ func kiroConvertMessages(messages []map[string]any, model string) ([]map[string]
 		rawRole, _ := msg["role"].(string)
 		wasSystem := rawRole == "system" || rawRole == "developer"
 		role := rawRole
-		if role == "system" || role == "tool" {
+		if role == "system" || role == "developer" || role == "tool" {
 			role = "user"
 		}
 
