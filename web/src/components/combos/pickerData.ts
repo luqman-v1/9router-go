@@ -230,9 +230,14 @@ export function resolveModelPickerGroups(
       if (!m.type || m.type === 'llm') return true
       return !MEDIA_KINDS[m.type]
     })
-    const visibleCustoms = hasHardcoded
-      ? validCustoms.filter((m) => (m.name || m.id) === m.id)
-      : validCustoms
+    // Upstream parity (ModelSelectModal.js): custom models registered via
+    // /api/models/custom are ALWAYS listed for a catalog provider whether or
+    // not its built-ins exist. The (name || id) === id filter that used to
+    // gate them dropped every named custom — name `Qwen Free` for id
+    // `qwen-free` is the normal registration shape (#2104), not an alias:
+    // only the alias enumeration below is name-gated, because an operator
+    // can define `my-alias -> provider/id` and that pair is one row.
+    const visibleCustoms = validCustoms
 
     // Upstream parity: aliases stored as {aliasName: "alias/modelId"}.
     const aliasEntries = Object.entries(extras.modelAliases || {}).filter(
