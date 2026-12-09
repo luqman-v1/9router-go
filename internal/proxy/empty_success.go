@@ -122,6 +122,7 @@ type messageProbe struct {
 	FunctionCall     jsontext.Value `json:"function_call"`
 	ReasoningContent jsontext.Value `json:"reasoning_content"`
 	Reasoning        jsontext.Value `json:"reasoning"`
+	ReasoningDetails jsontext.Value `json:"reasoning_details"`
 	Refusal          jsontext.Value `json:"refusal"`
 }
 
@@ -131,7 +132,8 @@ type messageProbe struct {
 // those carriers count.
 func (m messageProbe) carriesAnswer() bool {
 	return carriesValue(m.Content) || carriesValue(m.ToolCalls) || carriesValue(m.FunctionCall) ||
-		carriesValue(m.ReasoningContent) || carriesValue(m.Reasoning) || carriesValue(m.Refusal)
+		carriesValue(m.ReasoningContent) || carriesValue(m.Reasoning) || carriesValue(m.ReasoningDetails) ||
+		carriesValue(m.Refusal)
 }
 
 // missingCompletion names the specific gap in a 200 body, or "" when it
@@ -409,6 +411,7 @@ func IsZeroContentResponse(body []byte) bool {
 					ToolCalls        jsontext.Value `json:"tool_calls"`
 					FunctionCall     jsontext.Value `json:"function_call"`
 					ReasoningContent jsontext.Value `json:"reasoning_content"`
+					ReasoningDetails jsontext.Value `json:"reasoning_details"`
 				}
 				if len(bytes.TrimSpace(msgRaw)) > 0 {
 					_ = json.Unmarshal(msgRaw, &msg, handlerutil.UpstreamBody)
@@ -416,7 +419,7 @@ func IsZeroContentResponse(body []byte) bool {
 
 				hasContent := probeHasContent(msg.Content)
 				hasToolCalls := probeHasToolCalls(msg.ToolCalls, msg.FunctionCall)
-				hasReasoning := probeHasReasoning(msg.ReasoningContent)
+				hasReasoning := probeHasReasoning(msg.ReasoningContent) || probeHasReasoningDetails(msg.ReasoningDetails)
 
 				var finish string
 				trimmedFR := bytes.TrimSpace(c.FinishReason)
@@ -521,6 +524,30 @@ func probeHasReasoning(raw jsontext.Value) bool {
 	var s string
 	if err := json.Unmarshal(trimmed, &s, handlerutil.UpstreamBody); err == nil {
 		return strings.TrimSpace(s) != ""
+	}
+	return false
+}
+
+// probeHasReasoningDetails accepts the array form gateways modelled on
+// OpenRouter stream a model's thinking under (`reasoning_details: [{type,
+// text}]`), plus the bare string form. The singular `reasoning_content` probe
+// deliberately rejects arrays because that field is specified as a string;
+// `reasoning_details` is the array field, so without this a reasoning-only
+// reply reads as silence and the peek refuses a healthy turn with
+// NoCompletionInStream.
+func probeHasReasoningDetails(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	switch trimmed[0] {
+	case '"':
+		return probeHasReasoning(trimmed)
+	case '[':
+		var items []jsontext.Value
+		if err := json.Unmarshal(trimmed, &items, handlerutil.UpstreamBody); err == nil {
+			return len(items) > 0
+		}
 	}
 	return false
 }

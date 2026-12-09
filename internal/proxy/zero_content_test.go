@@ -56,6 +56,16 @@ func TestIsZeroContentResponse(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "reasoning_details present is not zero content",
+			body: `{"choices":[{"message":{"content":"","reasoning_details":[{"type":"reasoning.text","text":"thought"}]},"finish_reason":"in_progress"}]}`,
+			want: false,
+		},
+		{
+			name: "empty reasoning_details stays zero content",
+			body: `{"choices":[{"message":{"content":"","reasoning_details":[]},"finish_reason":"in_progress"}]}`,
+			want: true,
+		},
+		{
 			name: "content text present is not zero content",
 			body: `{"choices":[{"message":{"content":"Hello world"},"finish_reason":"stop"}]}`,
 			want: false,
