@@ -42,13 +42,12 @@ func lastKeepAliveFrame(t *testing.T, out string) keepAliveEvent {
 	return ev
 }
 
-// A /v1/responses client parses SSE events only: the Vercel AI SDK
-// (@ai-sdk/openai) requires response.id (string), response.created_at
-// (number) and response.model (string) on a response.in_progress event and
-// aborts the stream on a ": keep-alive" comment. Before the stream names a
-// response, the keep-alive carries a per-stream synthetic identity so the
-// frame still decodes.
-func TestResponsesKeepAlive_SyntheticIdentityBeforeCreated(t *testing.T) {
+// Before any real identity exists the keep-alive is the comment frame: a
+// synthetic id would break openai-node's identity guard. The Vercel AI SDK
+// (@ai-sdk/openai) requirement (response.id/created_at/model on every
+// response.in_progress) applies once the real response.created has passed;
+// before then no event is invented.
+func TestResponsesKeepAlive_CommentBeforeCreated(t *testing.T) {
 	ctx := translator.WithClientFormat(context.Background(), translator.ClientFormatResponses)
 	ctx = translator.WithRequestedModel(ctx, "gpt-5-codex")
 	rec := &mockResponseWriter{}
@@ -57,21 +56,12 @@ func TestResponsesKeepAlive_SyntheticIdentityBeforeCreated(t *testing.T) {
 
 	time.Sleep(70 * time.Millisecond)
 
-	ev := lastKeepAliveFrame(t, rec.String())
-	if ev.Type != "response.in_progress" {
-		t.Errorf("event type = %q, want response.in_progress", ev.Type)
+	out := rec.String()
+	if !strings.Contains(out, ": keep-alive\n\n") {
+		t.Errorf("keep-alive before response.created must be the comment frame, got %q", out)
 	}
-	if !strings.HasPrefix(ev.Response.ID, "resp_keepalive_") {
-		t.Errorf("response.id = %q, want a synthetic resp_keepalive_ identity", ev.Response.ID)
-	}
-	if ev.Response.CreatedAt <= 0 {
-		t.Errorf("response.created_at = %v, want a positive number", ev.Response.CreatedAt)
-	}
-	if ev.Response.Model != "gpt-5-codex" {
-		t.Errorf("response.model = %q, want gpt-5-codex", ev.Response.Model)
-	}
-	if ev.Sequence != 1 {
-		t.Errorf("sequence_number = %d, want 1", ev.Sequence)
+	if strings.Contains(out, "response.in_progress") {
+		t.Errorf("keep-alive before response.created must not emit a synthetic event, got %q", out)
 	}
 }
 
@@ -91,8 +81,8 @@ func TestResponsesKeepAlive_ReusesIdentityFromWholeDataLine(t *testing.T) {
 	}
 	time.Sleep(70 * time.Millisecond)
 
-	if ev := lastKeepAliveFrame(t, rec.String()); !strings.HasPrefix(ev.Response.ID, "resp_keepalive_") {
-		t.Errorf("identity-less delta rewrote the keep-alive identity: %q", ev.Response.ID)
+	if out := rec.String(); !strings.Contains(out, ": keep-alive\n\n") || strings.Contains(out, "response.in_progress") {
+		t.Errorf("identity-less delta must leave the keep-alive as the comment frame, got %q", out)
 	}
 
 	created := "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":9,\"response\":{\"id\":\"resp_upstream_1\",\"object\":\"response\",\"created_at\":1767000000,\"status\":\"in_progress\",\"model\":\"gpt-5-codex\"}}\n\n"
@@ -111,14 +101,15 @@ func TestResponsesKeepAlive_ReusesIdentityFromWholeDataLine(t *testing.T) {
 	if ev.Response.Model != "gpt-5-codex" {
 		t.Errorf("response.model = %q, want gpt-5-codex", ev.Response.Model)
 	}
-	if ev.Sequence != 9 {
-		t.Errorf("sequence_number = %d, want 9", ev.Sequence)
+	if ev.Sequence != 10 {
+		t.Errorf("sequence_number = %d, want 10 (max observed 9 + 1)", ev.Sequence)
 	}
 }
 
 // The identity is only taken from a whole data: line. A frame split across
-// writes must never be spliced or half-read: the keep-alive stays synthetic
-// until the line completes, and no malformed frame reaches the client.
+// writes must never be spliced or half-read: no keep-alive is emitted until
+// the frame's blank terminator has been written, and no malformed frame
+// reaches the client.
 func TestResponsesKeepAlive_SplitFrameIsNeverHalfRead(t *testing.T) {
 	ctx := translator.WithClientFormat(context.Background(), translator.ClientFormatResponses)
 	ctx = translator.WithRequestedModel(ctx, "gpt-5-codex")
@@ -133,8 +124,8 @@ func TestResponsesKeepAlive_SplitFrameIsNeverHalfRead(t *testing.T) {
 	}
 	time.Sleep(70 * time.Millisecond)
 
-	if ev := lastKeepAliveFrame(t, rec.String()); !strings.HasPrefix(ev.Response.ID, "resp_keepalive_") {
-		t.Errorf("half-written line adopted an identity: %q", ev.Response.ID)
+	if got := rec.String(); got != created[:cut] {
+		t.Errorf("heartbeat injected into half-written frame: got %q, want %q", got, created[:cut])
 	}
 
 	if _, err := hw.Write([]byte(created[cut:])); err != nil {

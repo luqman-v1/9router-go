@@ -41,9 +41,17 @@ type HeartbeatWriter struct {
 	frame     []byte
 	keepalive *responsesKeepAlive
 	lastWrite time.Time
-	mu        sync.Mutex
-	stopCh    chan struct{}
-	done      bool
+	// frameComplete is false while bytes after the last blank SSE line remain
+	// pending. currentLineHasContent tracks the line being scanned and
+	// pendingCR holds a trailing CR until the next byte proves CRLF or
+	// another byte, so a heartbeat never splits a CRLF blank line. Supported
+	// terminators are LF and CRLF; a lone CR defers the boundary (see below).
+	currentLineHasContent bool
+	pendingCR             bool
+	frameComplete         bool
+	mu                    sync.Mutex
+	stopCh                chan struct{}
+	done                  bool
 }
 
 // DefaultHeartbeatFrame is the SSE comment heartbeat every OpenAI/Claude lane sends.
@@ -63,6 +71,29 @@ func NewHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval tim
 		return newHeartbeatWriter(ctx, w, interval, nil, newResponsesKeepAlive(translator.RequestedModelFromContext(ctx)))
 	}
 	return newHeartbeatWriter(ctx, w, interval, nil, nil)
+}
+
+// NewHeartbeatWriterResponses is NewHeartbeatWriter for a /v1/responses
+// client. The keep-alive is the comment frame until the real
+// response.created has been observed, then a complete
+// response.in_progress event reusing that identity: a synthetic id would
+// break openai-node's identity guard (see responsesKeepAlive).
+func NewHeartbeatWriterResponses(ctx context.Context, w http.ResponseWriter, interval time.Duration) *HeartbeatWriter {
+	return newHeartbeatWriter(ctx, w, interval, nil, newResponsesKeepAlive(translator.RequestedModelFromContext(ctx)))
+}
+
+// NewHeartbeatWriterResponsesFor installs the Responses keep-alive on a
+// writer that already exists, for lanes that commit the 200 through a
+// HeartbeatWriter built before the Responses shape was chosen. The writer
+// must not have started streaming yet; the lock orders the install against
+// the first tick.
+func NewHeartbeatWriterResponsesFor(hw *HeartbeatWriter) *HeartbeatWriter {
+	hw.mu.Lock()
+	defer hw.mu.Unlock()
+	if hw.keepalive == nil {
+		hw.keepalive = newResponsesKeepAlive("")
+	}
+	return hw
 }
 
 // NewHeartbeatWriterWithFrame is NewHeartbeatWriter with a caller-chosen keep-alive
@@ -89,13 +120,14 @@ func newHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval tim
 	}
 	flusher, _ := w.(http.Flusher)
 	hw := &HeartbeatWriter{
-		w:         w,
-		flusher:   flusher,
-		interval:  interval,
-		frame:     frame,
-		keepalive: keepalive,
-		lastWrite: time.Now(),
-		stopCh:    make(chan struct{}),
+		w:             w,
+		flusher:       flusher,
+		interval:      interval,
+		frame:         frame,
+		keepalive:     keepalive,
+		lastWrite:     time.Now(),
+		frameComplete: true,
+		stopCh:        make(chan struct{}),
 	}
 	go hw.run(ctx)
 	return hw
@@ -138,7 +170,7 @@ func (hw *HeartbeatWriter) run(ctx context.Context) {
 func (hw *HeartbeatWriter) heartbeat() {
 	hw.mu.Lock()
 	defer hw.mu.Unlock()
-	if hw.done || time.Since(hw.lastWrite) < hw.interval {
+	if hw.done || !hw.frameComplete || time.Since(hw.lastWrite) < hw.interval {
 		return
 	}
 	frame := hw.frame
@@ -171,7 +203,51 @@ func (hw *HeartbeatWriter) Write(b []byte) (int, error) {
 		hw.keepalive.observe(b)
 	}
 	n, err := hw.w.Write(b)
+	if n > 0 && n <= len(b) {
+		hw.observeSSEBoundary(b[:n])
+	}
 	return n, err
+}
+
+// observeSSEBoundary advances a constant-size SSE frame-boundary state machine.
+// A heartbeat is emitted only after a blank LF or CRLF line and before the
+// next event byte. The exact writer bytes remain untouched; this only scans
+// the accepted prefix so split Writes cannot invite a keep-alive into a frame.
+// A trailing CR stays pending: a heartbeat must never land between CR and LF
+// of a CRLF blank line. A lone CR therefore defers the boundary until the
+// next byte arrives; every producer in this repo terminates lines with LF
+// (formatSSE) or CRLF, so no heartbeat is lost in practice.
+func (hw *HeartbeatWriter) observeSSEBoundary(b []byte) {
+	for _, c := range b {
+		if hw.pendingCR {
+			hw.pendingCR = false
+			if c == '\n' {
+				if !hw.currentLineHasContent {
+					hw.frameComplete = true
+				}
+				hw.currentLineHasContent = false
+				continue
+			}
+			if !hw.currentLineHasContent {
+				hw.frameComplete = true
+			}
+			hw.currentLineHasContent = false
+			// Fall through: c starts the next line.
+		}
+		switch c {
+		case '\r':
+			hw.pendingCR = true
+			hw.frameComplete = false
+		case '\n':
+			if !hw.currentLineHasContent {
+				hw.frameComplete = true
+			}
+			hw.currentLineHasContent = false
+		default:
+			hw.currentLineHasContent = true
+			hw.frameComplete = false
+		}
+	}
 }
 
 func (hw *HeartbeatWriter) Flush() {
