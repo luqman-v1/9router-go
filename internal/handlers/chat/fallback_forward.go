@@ -371,13 +371,16 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 	}
 
-	// Sanitize tool schemas for all OpenAI-compatible providers (opencode, gemini-openai, etc.)
+	// Sanitize tool schemas for Gemini-backed OpenAI-compatible providers (gemini-openai, opencode, etc.)
 	// Fixes misplaced `required` inside `properties` and missing `items` for arrays.
-	if sanitized, err := translator.SanitizeOpenAITools(pipedBody); err == nil && sanitized != nil && string(sanitized) != string(pipedBody) {
-		log.Debug("fallback", "sanitized tools", "provider", provider, "model", model, "conn", connectionID[:min(8, len(connectionID))], "beforeBytes", len(pipedBody), "afterBytes", len(sanitized))
-		pipedBody = sanitized
-	} else if err != nil {
-		log.Warn("fallback", "sanitize failed", "provider", provider, "model", model, "error", err)
+	// Skip for OpenAI / Codex / Responses upstreams, where strict tool schemas require `additionalProperties: false`.
+	if shouldSanitizeOpenAITools(provider, providerCfg) {
+		if sanitized, err := translator.SanitizeOpenAITools(pipedBody); err == nil && sanitized != nil && string(sanitized) != string(pipedBody) {
+			log.Debug("fallback", "sanitized tools", "provider", provider, "model", model, "conn", connectionID[:min(8, len(connectionID))], "beforeBytes", len(pipedBody), "afterBytes", len(sanitized))
+			pipedBody = sanitized
+		} else if err != nil {
+			log.Warn("fallback", "sanitize failed", "provider", provider, "model", model, "error", err)
+		}
 	}
 	// DeepSeek answers 400 "Tool names must be unique" for a request that
 	// declares the same tool twice, so same-name definitions are collapsed at
@@ -1118,4 +1121,21 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		return &upstreamError{StatusCode: http.StatusGatewayTimeout, Body: requestDeadlineBody(), Local: true}
 	}
 	return fwdErr
+}
+
+// shouldSanitizeOpenAITools reports whether Gemini-style tool schema sanitization
+// (which strips JSON Schema keywords like additionalProperties) should run for
+// this upstream provider. OpenAI and Codex upstreams require additionalProperties:false
+// on strict schemas, so they must not have it stripped.
+func shouldSanitizeOpenAITools(provider string, cfg *providers.ProviderConfig) bool {
+	if cfg != nil && cfg.IsGeminiOpenAICompat() {
+		return true
+	}
+	if provider == "codex" || provider == "openai" || strings.HasPrefix(provider, "openai-") {
+		return false
+	}
+	if cfg != nil && cfg.Format == "openai-responses" {
+		return false
+	}
+	return true
 }
