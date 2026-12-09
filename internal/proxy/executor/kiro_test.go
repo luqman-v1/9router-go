@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/translator"
 )
 
 func TestKiroUpstreamBody_ConvertsOpenAIToConversationState(t *testing.T) {
@@ -321,5 +322,32 @@ func TestHandleKiroNonStream_ClaudeClientStillFoldsToClaudeJSON(t *testing.T) {
 	}
 	if !strings.Contains(body, "KIRO-OK") {
 		t.Errorf("answer text missing: %s", body)
+	}
+}
+
+// Kiro sends no token counts. contextUsageEvent reports the share of the
+// model's context window the turn filled, and that is the input figure usage
+// should carry instead of a zero the caller replaces with a body-size guess.
+func TestHandleKiroStream_ContextUsageBecomesPromptTokens(t *testing.T) {
+	stream := kiroEventFrame("assistantResponseEvent", `{"content":"ok"}`)
+	stream = append(stream, kiroEventFrame("contextUsageEvent", `{"contextUsagePercentage":25}`)...)
+	stream = append(stream, kiroEventFrame("meteringEvent", `{"unit":"credit","unitPlural":"credits","usage":4.3}`)...)
+
+	ctx := context.Background()
+	// The live chat path leaves ModelName empty; the model comes from the body.
+	req := &Request{Ctx: ctx, Body: []byte(`{"model":"kr/claude-opus-5-5-thinking"}`)}
+	if err := handleKiroStream(httptest.NewRecorder(), req, bytes.NewReader(stream)); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("handleKiroStream: %v", err)
+	}
+	usage := translator.GetAndClearUsage(ctx)
+	if usage == nil {
+		t.Fatal("no usage recorded")
+	}
+	window := providers.GetCapabilitiesForModel("kiro", "claude-opus-5-5").ContextWindow
+	if window == 0 {
+		t.Skip("catalog has no context window for kiro claude-opus-5-5")
+	}
+	if want := window / 4; usage.PromptTokens != want {
+		t.Errorf("PromptTokens = %d, want %d (25%% of %d)", usage.PromptTokens, want, window)
 	}
 }

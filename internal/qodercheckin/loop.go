@@ -121,11 +121,11 @@ func (l *Loop) tick(ctx context.Context) {
 
 // RepoAccounts builds an account source from the stored provider connections.
 // Credentials stay in the database; only the bearer token is copied into the
-// request, and qoder/qoder-cn never share one another's credentials.
+// request, and qoder/qoder-cn/qoder-team never share one another's credentials.
 func RepoAccounts(repo *db.Repo) AccountSource {
 	return func(ctx context.Context) ([]Account, error) {
 		var out []Account
-		for _, provider := range []string{"qoder", "qoder-cn"} {
+		for _, provider := range []string{"qoder", "qoder-cn", "qoder-team"} {
 			conns, err := repo.GetProviderConnections(provider, true)
 			if err != nil {
 				return nil, fmt.Errorf("qodercheckin: list %s: %w", provider, err)

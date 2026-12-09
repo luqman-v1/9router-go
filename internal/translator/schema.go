@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strconv"
+	"strings"
 
 	"9router/proxy/internal/log"
 )
@@ -15,46 +16,27 @@ func cleanGeminiSchema(schema map[string]any) {
 		return
 	}
 
-	// Keywords rejected by Gemini
-	unsupported := []string{
-		"exclusiveMinimum", "exclusiveMaximum",
-		"format", "multipleOf",
-		// Array/2020-12 keywords the Gemini schema proto has no field for.
-		// Agent tool schemas set these routinely; one occurrence rejects the
-		// whole request (Next.js UNSUPPORTED_SCHEMA_CONSTRAINTS parity).
-		"uniqueItems", "contains", "unevaluatedProperties", "unevaluatedItems", "contentSchema",
-		"default", "examples",
-		"$schema", "$defs", "definitions", "const", "$ref", "$comment",
-		"deprecated", "readOnly", "writeOnly",
-		// additionalItems (draft-07 tuple tail) is rejected like prefixItems:
-		// `Unknown name "additionalItems" at functionDeclaration.parameters` 400.
-		// Listed here, not deleted locally, so the strip re-runs on keys an
-		// anyOf/oneOf branch merges back in.
-		"additionalItems", "additionalProperties", "propertyNames", "patternProperties", "enumDescriptions",
-		"allOf", "not",
-		"dependencies", "dependentSchemas", "dependentRequired",
-		"title", "optional", "~optional", "if", "then", "else", "contentMediaType", "contentEncoding",
-		"cornerRadius", "fillColor", "fontFamily", "fontSize", "fontWeight",
-		"gap", "padding", "strokeColor", "strokeThickness", "textColor",
-		// Non-standard annotation/error keywords some MCP tool schemas emit
-		// (upstream #4283). Gemini's schema proto has no field for these and
-		// rejects the whole request with "Unknown name X: Cannot find field"
-		// if any nested node carries one. Bare names: the x- rule below only
-		// catches the vendor-prefixed spellings.
-		"errorMessage", "errorMessages", "markdownDescription",
-		"doNotSuggest", "suggestSortText", "minProperties", "maxProperties",
-		"encrypted",
+	// Keywords the Gemini Schema proto defines. Everything else is dropped by
+	// construction: a denylist has to name each new JSON-Schema dialect keyword
+	// (minContains, $id, externalDocs, discriminator, ...) only after it has
+	// already 400'd a production request. Upstream decolua/9router befb210
+	// (open-sse/translator/formats/gemini.js) does the same.
+	allowed := map[string]bool{
+		"type": true, "description": true, "enum": true, "items": true,
+		"properties": true, "required": true, "nullable": true, "minimum": true,
+		"maximum": true, "pattern": true, "propertyOrdering": true,
+		// Gemini accepts these as integers; parseStringIntConstraints coerces them.
+		"minLength": true, "maxLength": true, "minItems": true, "maxItems": true,
+		// Consumed by the flattening / tuple handling below, then removed; they must
+		// survive this first strip or the conversion never sees them.
+		"anyOf": true, "oneOf": true, "prefixItems": true,
 	}
 
-	// stripUnsupported removes keywords Gemini rejects. Called again after anyOf/oneOf
-	// flattening, which can re-inject them (e.g. const) from a merged branch.
+	// stripUnsupported removes keywords Gemini's proto has no field for. Called again
+	// after anyOf/oneOf flattening, which can re-inject keys from a merged branch.
 	stripUnsupported := func(s map[string]any) {
-		for _, k := range unsupported {
-			delete(s, k)
-		}
-		// Delete all vendor extensions (x- prefixes)
 		for k := range s {
-			if len(k) > 2 && k[0] == 'x' && k[1] == '-' {
+			if !allowed[k] {
 				delete(s, k)
 			}
 		}
@@ -75,15 +57,20 @@ func cleanGeminiSchema(schema map[string]any) {
 		}
 	}
 
-	// cleanEnum coerces enum to a string array, drops empty entries, removes the
-	// key when nothing remains, and sets type="string" when missing. Called both
-	// before and after anyOf/oneOf flattening because a merged branch can re-inject
-	// an enum (with empty strings) that the first pass already cleaned.
+	// cleanEnum coerces enum to a string array, drops null and blank members,
+	// removes the key when nothing remains, and sets type="string" when missing.
+	// Called both before and after anyOf/oneOf flattening because a merged branch
+	// can re-inject an enum (with null/blank members) that the first pass already
+	// cleaned. Null members stringify to "null" and blank members to spaces, both
+	// of which Gemini's Schema validator rejects ("enum[N]: cannot be empty").
 	cleanEnum := func() {
 		if enumRaw, hasEnum := schema["enum"]; hasEnum {
 			if enumArr, ok := enumRaw.([]any); ok {
 				strArr := make([]string, 0, len(enumArr))
 				for _, item := range enumArr {
+					if item == nil {
+						continue // null member: no string form is valid
+					}
 					var s string
 					if itemStr, ok := item.(string); ok {
 						s = itemStr
@@ -94,8 +81,8 @@ func cleanGeminiSchema(schema map[string]any) {
 							s = string(b)
 						}
 					}
-					if s == "" {
-						continue // filter out empty strings from enum
+					if strings.TrimSpace(s) == "" {
+						continue // drop empty and whitespace-only members
 					}
 					strArr = append(strArr, s)
 				}

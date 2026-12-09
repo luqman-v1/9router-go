@@ -72,8 +72,9 @@ func TestClassifyError_FreePiQuotaTaxonomy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ClassifyError(tt.status, tt.body, 0)
-
+			// The hourly rule is now scoped to free-pi: upstream has no such
+			// text rule, so an unscoped match froze every other provider at 5s.
+			got := ClassifyErrorForProvider(tt.status, tt.body, 0, "free-pi")
 			if !got.ShouldFallback {
 				t.Fatalf("ShouldFallback = false; %s should move the request to another account", tt.name)
 			}

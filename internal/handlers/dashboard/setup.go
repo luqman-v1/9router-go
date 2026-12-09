@@ -134,7 +134,8 @@ func (h *DashboardHandler) HandlePostSetup(w http.ResponseWriter, r *http.Reques
 			})
 			return
 		}
-		token, err := auth.Sign(auth.Secret(), time.Now())
+		ttl := auth.SessionTTL(h.Repo)
+		token, err := auth.Sign(auth.Secret(), time.Now(), ttl)
 		if err != nil {
 			noStore(w)
 			handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
@@ -143,7 +144,7 @@ func (h *DashboardHandler) HandlePostSetup(w http.ResponseWriter, r *http.Reques
 			})
 			return
 		}
-		auth.SetCookie(w, r, token)
+		auth.SetCookie(w, r, token, ttl)
 		h.RecordLogin(r, http.StatusOK, token)
 		noStore(w)
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "passwordSkipped": true})
@@ -194,7 +195,8 @@ func (h *DashboardHandler) HandlePostSetup(w http.ResponseWriter, r *http.Reques
 	// below is signed, so the token it carries verifies against it.
 	h.refreshSessionEpoch()
 
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	ttl := auth.SessionTTL(h.Repo)
+	token, err := auth.Sign(auth.Secret(), time.Now(), ttl)
 	if err != nil {
 		noStore(w)
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
@@ -203,7 +205,7 @@ func (h *DashboardHandler) HandlePostSetup(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	auth.SetCookie(w, r, token)
+	auth.SetCookie(w, r, token, ttl)
 	h.RecordLogin(r, http.StatusOK, token)
 	noStore(w)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})

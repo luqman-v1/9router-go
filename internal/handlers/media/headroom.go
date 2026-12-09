@@ -71,7 +71,7 @@ func NewHeadroomHandler(repo *db.Repo) *HeadroomHandler {
 		Repo:    repo,
 		DataDir: config.ResolveDataDir(),
 		Client:  newHeadroomHTTPClient(),
-		mcp:     headroom.NewMCPServer(headroom.NewBuiltinEngine()),
+		mcp:     headroom.NewMCPServer(headroom.NewBuiltinEngine(), repo),
 	}
 }
 

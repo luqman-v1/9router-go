@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/log"
 )
@@ -84,6 +85,8 @@ func syncEnvFromViper(v *viper.Viper) {
 		"STRICT_SSL",
 		"FORCE_FALLBACK_ON_ALL_UNAVAILABLE",
 		"MAX_JSON_BODY_SIZE_MB",
+		"FETCH_CONNECT_TIMEOUT_MS",
+		"MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS",
 	}
 	for _, key := range proxyKeys {
 		if os.Getenv(key) == "" {
@@ -294,7 +297,7 @@ func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	}
 
 	generated := hex.EncodeToString(bytes)
-	if err := os.WriteFile(secretFile, []byte(generated), constants.FilePermKey); err != nil {
+	if err := atomicfile.WriteFile(secretFile, []byte(generated), constants.FilePermKey); err != nil {
 		log.Warn("config", "write JWT secret failed", "file", secretFile, "error", err)
 	}
 	return generated

@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"fmt"
@@ -261,8 +262,15 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 	base := strings.TrimSuffix(strings.TrimSpace(body.BaseURL), "/")
 	if base == "" {
 		base = "https://gitlab.com"
+	} else if !validRedirectURI(base) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GitLab baseUrl")
+		return
 	}
-	ureq, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v4/user", nil)
+	ureq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v4/user", nil)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GitLab baseUrl")
+		return
+	}
 	ureq.Header.Set("Accept", "application/json")
 	ureq.Header.Set("Private-Token", token)
 	uresp, err := (&http.Client{Timeout: 15 * time.Second}).Do(ureq)
@@ -415,27 +423,14 @@ func (h *OAuthHandler) HandleIflowCookie(w http.ResponseWriter, r *http.Request)
 
 // saveSpecialConnection upserts an oauth-family connection and writes the standard response.
 func (h *OAuthHandler) saveSpecialConnection(w http.ResponseWriter, provider, connID, name, email string, dataMap map[string]any, _ map[string]any) {
-	now := currentTimestamp()
 	dataBytes, err := json.Marshal(dataMap)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal connection data")
 		return
 	}
-	if h.Repo != nil && h.Repo.RawDB() != nil {
-		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
-		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?", name, string(dataBytes), now, connID)
-		} else {
-			_, err = h.Repo.RawDB().Exec(
-				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
-				connID, provider, name, string(dataBytes), now, now)
-		}
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
-			return
-		}
+	if err := h.upsertSealedConnection(context.Background(), connID, provider, "oauth", name, dataBytes); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
+		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"success": true, "status": "authorized", "id": connID, "connectionId": connID,

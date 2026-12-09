@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"9router/proxy/internal/constants"
@@ -116,7 +115,15 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 	case projectID != "":
 		requestURL = fmt.Sprintf("%s/v1internal:%s", baseURL, action)
 	default:
-		requestURL = fmt.Sprintf("%s/v1beta/models/%s:%s", baseURL, modelName, action)
+		modelSeg, segErr := ModelURLSegment(modelName)
+		if segErr != nil {
+			return nil, &UpstreamError{
+				StatusCode: http.StatusUnprocessableEntity,
+				Body:       []byte(`{"error":{"message":"` + segErr.Error() + `","type":"invalid_request_error","code":422}}`),
+				Local:      true,
+			}
+		}
+		requestURL = fmt.Sprintf("%s/v1beta/models/%s:%s", baseURL, modelSeg, action)
 	}
 
 	accept := "application/json"
@@ -216,19 +223,18 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		if readErr != nil {
 			return nil, fmt.Errorf("upstream returned %d and body read failed: %w", resp.StatusCode, readErr)
 		}
-		// Always dump 400 INVALID_ARGUMENT payloads for post-mortem (covers
-		// "items.items: missing field." and other schema rejections).
+		// A 400 payload goes to the log only, never to disk: sendBody carries
+		// the user's prompts, and a request body must never reach a shared path
+		// (issue #2034). The truncated preview below is the post-mortem record.
 		if resp.StatusCode == http.StatusBadRequest {
-			_ = os.WriteFile("/tmp/9router-gemini-400.json", sendBody, 0644)
 			preview := sendBody
 			if len(preview) > 8000 {
 				preview = preview[:8000]
 			}
-			log.Warn("gemini", "dumped 400 request to /tmp/9router-gemini-400.json", "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(500, len(errBody))]), "preview", string(preview))
+			log.Warn("gemini", "upstream 400 request", "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(500, len(errBody))]), "preview", string(preview))
 		}
 		if bytes.Contains(errBody, []byte("thought signature")) || bytes.Contains(errBody, []byte("Thought signature")) {
-			_ = os.WriteFile("/tmp/9router-ag-debug.json", sendBody, 0644)
-			log.Warn("gemini", "dumped thought-signature request to /tmp/9router-ag-debug.json", "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(200, len(errBody))]))
+			log.Warn("gemini", "thought-signature request", "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(200, len(errBody))]))
 			preview := sendBody
 			if len(preview) > 4000 {
 				preview = preview[:4000]

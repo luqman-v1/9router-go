@@ -48,6 +48,7 @@ describe('resolveComboStrategy', () => {
       'capacity',
       'fusion',
       'tokenmaxxing',
+      'expiry-first',
       'nonsense-from-a-hand-edited-backup'
     ]
 
@@ -64,7 +65,7 @@ describe('resolveComboStrategy', () => {
   })
 
   it('passes a real per-combo strategy through unchanged', () => {
-    for (const value of ['round-robin', 'sticky', 'capacity', 'fusion', 'tokenmaxxing']) {
+    for (const value of ['round-robin', 'sticky', 'capacity', 'fusion', 'tokenmaxxing', 'expiry-first']) {
       expect(resolveComboStrategy(value)).toBe(value)
     }
   })

@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	json "encoding/json/v2"
 	"math"
 	"sort"
 	"strings"
@@ -237,113 +236,11 @@ func (h *ChatHandler) applyTokenmaxxingRouting(ctx context.Context, modelsList [
 }
 
 func (h *ChatHandler) resolveProviderTokenmaxxingScore(ctx context.Context, canonicalProvider string, now time.Time, allTableConns *[]*models.ProviderConnection, allTableConnsFetched *bool) *float64 {
-	if h.Repo == nil {
-		return nil
-	}
-	conns, err := h.Repo.GetProviderConnections(canonicalProvider, true)
-	if err != nil || len(conns) == 0 {
-		if !*allTableConnsFetched {
-			*allTableConnsFetched = true
-			if conns2, err2 := h.Repo.GetProviderConnections("", true); err2 == nil {
-				*allTableConns = conns2
-			}
-		}
-		var filtered []*models.ProviderConnection
-		for _, c := range *allTableConns {
-			if c != nil && (strings.EqualFold(c.Provider, canonicalProvider) || strings.EqualFold(resolveProviderAlias(c.Provider), canonicalProvider)) {
-				filtered = append(filtered, c)
-			}
-		}
-		conns = filtered
-		if len(conns) == 0 {
-			return nil
-		}
-	}
-
 	var bestScore *float64
-
-	for _, c := range conns {
-		if c == nil {
-			continue
-		}
-
-		var quotas []QuotaWindow
-
-		// Check agQuotaCache for antigravity connections (RefreshAntigravityQuota already folds weekly buckets here)
-		if strings.EqualFold(canonicalProvider, "antigravity") {
-			agQuotaMu.RLock()
-			if modelQuotas, ok := agQuotaCache[c.ID]; ok {
-				for modelName, mq := range modelQuotas {
-					rp := mq.RemainingPercentage
-					reset := mq.ResetAt
-					quotas = append(quotas, QuotaWindow{
-						Name:                modelName,
-						RemainingPercentage: &rp,
-						ResetAt:             &reset,
-					})
-				}
-			}
-			agQuotaMu.RUnlock()
-		}
-
-		if c.Data != "" {
-			var data map[string]any
-			if json.Unmarshal([]byte(c.Data), &data) == nil {
-				if qMap, ok := data["quotas"].(map[string]any); ok {
-					for name, qVal := range qMap {
-						qw := QuotaWindow{Name: name}
-						if qObj, ok := qVal.(map[string]any); ok {
-							if rp, ok := qObj["remainingPercentage"].(float64); ok {
-								qw.RemainingPercentage = &rp
-							} else if rpInt, ok := qObj["remainingPercentage"].(int); ok {
-								f := float64(rpInt)
-								qw.RemainingPercentage = &f
-							}
-							if used, ok := qObj["used"].(float64); ok {
-								qw.Used = &used
-							} else if usedInt, ok := qObj["used"].(int); ok {
-								f := float64(usedInt)
-								qw.Used = &f
-							}
-							if total, ok := qObj["total"].(float64); ok {
-								qw.Total = &total
-							} else if totalInt, ok := qObj["total"].(int); ok {
-								f := float64(totalInt)
-								qw.Total = &f
-							}
-							if unlim, ok := qObj["unlimited"].(bool); ok {
-								qw.Unlimited = unlim
-							} else if unlimStr, ok := qObj["isUnlimited"].(bool); ok {
-								qw.Unlimited = unlimStr
-							}
-							if resetStr, ok := qObj["resetAt"].(string); ok && resetStr != "" {
-								if t, err := time.Parse(time.RFC3339, resetStr); err == nil {
-									qw.ResetAt = &t
-								}
-							}
-						}
-						quotas = append(quotas, qw)
-					}
-				}
-
-				if rateLimitedUntil, ok := data["rateLimitedUntil"].(string); ok && rateLimitedUntil != "" {
-					if t, err := time.Parse(time.RFC3339, rateLimitedUntil); err == nil && t.After(now) {
-						zeroVal := 0.0
-						quotas = append(quotas, QuotaWindow{
-							Name:                "rateLimited",
-							RemainingPercentage: &zeroVal,
-							ResetAt:             &t,
-						})
-					}
-				}
-			}
-		}
-
+	for _, quotas := range h.resolveProviderTokenmaxxingQuotas(ctx, canonicalProvider, now, allTableConns, allTableConnsFetched) {
 		sc := ScoreQuotas(quotas, now)
-		if sc != nil {
-			if bestScore == nil || *sc > *bestScore {
-				bestScore = sc
-			}
+		if sc != nil && (bestScore == nil || *sc > *bestScore) {
+			bestScore = sc
 		}
 	}
 

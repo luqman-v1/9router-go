@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/atomicfile"
 	"9router/proxy/internal/config"
 )
 
@@ -194,8 +195,8 @@ func RecordTunnelURL(url string) error {
 	return SaveState(st)
 }
 
-// SaveState writes the identity atomically enough for this use: a truncated
-// state.json would only cost a re-register, never a broken tunnel.
+// SaveState replaces state.json through a temp file, so a crash mid-write keeps
+// the previous identity instead of leaving a truncated file behind.
 func SaveState(st *State) error {
 	if err := ensureTunnelDir(); err != nil {
 		return fmt.Errorf("tunnel.SaveState: create dir: %w", err)
@@ -204,7 +205,7 @@ func SaveState(st *State) error {
 	if err != nil {
 		return fmt.Errorf("tunnel.SaveState: marshal: %w", err)
 	}
-	if err := os.WriteFile(stateFilePath(), data, 0o600); err != nil {
+	if err := atomicfile.WriteFile(stateFilePath(), data, 0o600); err != nil {
 		return fmt.Errorf("tunnel.SaveState: write: %w", err)
 	}
 	return nil

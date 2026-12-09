@@ -169,36 +169,6 @@ jobs:
           GOAMD64: v1
         run: make cross
 
-      # The OpenWrt packages ride along with the release so `opkg install` can
-      # pull them, and the opkg-feed workflow indexes them afterwards. They are
-      # built here rather than in a separate job because this runner already has
-      # the Go toolchain, the Bun web build and a warm module cache; a second
-      # job would pay for all three again to rebuild two binaries.
-      #
-      # IPK_BASE_URL points the generated Packages index at this tag's assets.
-      # A relative Filename would resolve against the Pages URL and 404.
-      - name: Build OpenWrt packages
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          make ipk IPK_BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-          mkdir -p ipk-assets
-          # Every architecture directory the build produced, discovered rather
-          # than listed: a hardcoded list here silently drops a new alias that
-          # the Makefile added, and the feed then misses it for that target.
-          for dir in dist/ipk/*/; do
-            arch=$(basename "$dir")
-            cp "$dir"/*.ipk ipk-assets/
-            cp "$dir/Packages" "ipk-assets/Packages.$arch"
-            cp "$dir/Packages.gz" "ipk-assets/Packages.$arch.gz"
-          done
-          find ipk-assets -maxdepth 1 -type f -printf '%s %p\n' | sort | head -40
-          test "$(find ipk-assets -maxdepth 1 -name '*.ipk' | wc -l)" -ge 2 || {
-            echo "::error::no OpenWrt packages were produced"
-            exit 1
-          }
-
       - name: Generate changelog
         run: |
           set -euo pipefail
@@ -327,7 +297,6 @@ jobs:
             9router-go-tray-windows-amd64.exe
             9router-go-android-arm64
             SHA256SUMS.txt
-            ipk-assets/*
           body_path: /tmp/notes.md
           generate_release_notes: false
         env:
@@ -402,3 +371,101 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_TOPIC_ID: ${{ secrets.TELEGRAM_TOPIC_ID }}
+
+      # Ask the companion repositories to act on this release.
+      #
+      # It lives here rather than in its own job because it must run *after*
+      # the release exists: every receiver reads this repository's release for
+      # the tag, and a dispatch fired in parallel with the build would ask for
+      # binaries that have not been uploaded yet - which is exactly the
+      # ordering the Telegram notification above explains.
+      #
+      # Three receivers, one event name (`gateway-release`) and one payload:
+      #
+      #   9router-go/android  builds the APK for the tag (stable or experimental
+      #                       from the `-exp` in it) and publishes its release.
+      #   9router-go/openwrt  bumps its VERSION to the tag, cuts and pushes the
+      #                       tag through scripts/release.sh, then publishes the
+      #                       .ipk set for it.
+      #   9router-go/wiki     syncs the mirrored wiki/docs paths and opens the
+      #                       sync pull request, so the published docs catch up.
+      #
+      # continue-on-error is already set on this job, and that is deliberate
+      # here too: the release is published, so a companion that cannot be asked
+      # is a follow-up, not a failed release.
+      #
+      # The token is a secret a maintainer adds to *this* repository, scoped to
+      # the companion repositories alone. It is never the default GITHUB_TOKEN:
+      # that one is scoped to this repository and cannot create a workflow run
+      # in another one. When the secret is absent the step skips rather than
+      # failing, so this workflow stays correct for everyone who forks without
+      # one.
+      #
+      # A dispatch needs a receiver. GitHub answers 204 No Content (not 404)
+      # for a repository that has no matching `repository_dispatch` subscriber,
+      # and starts nothing. Each dispatch in the loop below therefore prints its
+      # outcome, so a receiver that never subscribed reads as "accepted, started
+      # nothing" and not as "the build happened".
+      # `!cancelled()` and not the implicit `success()`: this step must run even
+      # when the Telegram notification above failed (an outage or a revoked
+      # token), because the whole point of this job is that a release exists and
+      # the companions still need to be told about it. Without it, a failed
+      # notification step skips all three dispatches while the job's
+      # continue-on-error keeps the run green.
+      - name: Dispatch the companion builds
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          TOKEN="${{ secrets.APP_DISPATCH_TOKEN }}"
+          if [ -z "$TOKEN" ]; then
+            echo "APP_DISPATCH_TOKEN is not set; the companions build on their own schedules instead."
+            exit 0
+          fi
+
+          # Only a tag push is a release. A workflow_dispatch runs on a branch,
+          # where GITHUB_REF_NAME is the branch name, so dispatching it would
+          # send tag=main and ask the companions to build a tag that does not
+          # exist. GITHUB_REF_TYPE is the one field that names the difference.
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "not a tag push (GITHUB_REF_TYPE=${GITHUB_REF_TYPE:-unset}); a release dispatch needs a tag, skipping"
+            exit 0
+          fi
+
+          # The channel comes from the tag, with the same rule the channel job
+          # uses (`*-*`, not `*-exp*`): a future `-rc` tag is experimental in
+          # that job, and this step classifying it as stable would ask the
+          # companions to publish the opposite channel under the same tag.
+          TAG="${GITHUB_REF_NAME}"
+          case "$TAG" in
+            *-*) CHANNEL=experimental ;;
+            *) CHANNEL=stable ;;
+          esac
+
+          # Each repository is dispatched on its own and a failure does not stop
+          # the rest: the three companions are independent, and one missing
+          # secret scope on the token must not also silence the other two. The
+          # failures are collected and the step still exits non-zero at the end,
+          # so a genuinely broken dispatch stays visible in the run.
+          # jq, not string interpolation: a tag with a quote in it is a legal
+          # git ref name and would otherwise produce an invalid JSON body.
+          BODY="$(jq -nc --arg tag "$TAG" --arg channel "$CHANNEL" \
+            '{event_type:"gateway-release",client_payload:{tag:$tag,channel:$channel}}')"
+          FAILED=""
+          for repo in 9router-go/android 9router-go/openwrt 9router-go/wiki; do
+            echo "dispatching $repo for $TAG ($CHANNEL)"
+            if curl -fsSL -X POST \
+                 -H "Accept: application/vnd.github+json" \
+                 -H "Authorization: Bearer $TOKEN" \
+                 -H "X-GitHub-Api-Version: 2022-11-28" \
+                 "https://api.github.com/repos/$repo/dispatches" \
+                 -d "$BODY"; then
+              echo "  accepted (204 means the repository has no matching subscriber)"
+            else
+              echo "  dispatch failed for $repo"
+              FAILED="${FAILED:+$FAILED, }$repo"
+            fi
+          done
+          if [ -n "$FAILED" ]; then
+            echo "::error::the gateway-release dispatch failed for: $FAILED"
+            exit 1
+          fi

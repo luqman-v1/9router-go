@@ -36,6 +36,11 @@ func (h *ChatHandler) loadComboAvailability(ctx context.Context) *comboAvailabil
 	}
 	if status, err := h.Repo.ProviderActiveStatus(ctx); err == nil {
 		avail.providerActive = status
+	} else {
+		// The read is a filter, so failing to load it is never silent: with no
+		// status map every entry reads as available and a combo routes to a
+		// provider whose connections are all switched off. Say so loudly.
+		log.WarnCtx(ctx, "chat", "provider active status unavailable; combo provider gate skipped", "err", err)
 	}
 	if prefixMap, err := h.Repo.GetProviderNodePrefixMap(); err == nil && len(prefixMap) > 0 {
 		avail.nodeIDToPrefix = prefixMap
@@ -84,10 +89,18 @@ func (a *comboAvailability) isEntryAvailable(entry string) bool {
 		}
 	}
 
-	for _, key := range disabledKeys {
-		if set := a.disabled[key]; len(set) > 0 {
-			if set[modelID] || set[prefix+"/"+modelID] {
-				return false
+	// disabledModels is a listing-scoped row keyed by the ids a provider
+	// published, so it can only describe the canonical single-slash
+	// "<provider>/<model>" shape. A vendor-qualified tail ("node/vendor/model")
+	// is served verbatim by the direct-request path, so matching it here
+	// silently drops a combo seat that a direct request for the same id still
+	// serves (#1706). Only the canonical shape may be gated on this row.
+	if !strings.Contains(modelID, "/") {
+		for _, key := range disabledKeys {
+			if set := a.disabled[key]; len(set) > 0 {
+				if set[modelID] || set[prefix+"/"+modelID] {
+					return false
+				}
 			}
 		}
 	}

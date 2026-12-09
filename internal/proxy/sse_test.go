@@ -238,6 +238,66 @@ func TestHeartbeatWriter_ClosesOnContextCancel(t *testing.T) {
 	}
 }
 
+// The Gemini native lane must heartbeat with an empty SSE frame, and the
+// default must stay the comment line: google.golang.org/genai skips "\n\n" but
+// rejects ": keep-alive" with "invalid stream chunk" (CLIProxyAPI 173baf1de
+// prior art, not decolua parity).
+func TestHeartbeatWriterWithFrame_EmitsCustomFrameOnly(t *testing.T) {
+	rec := &mockResponseWriter{}
+	hw := NewHeartbeatWriterWithFrame(context.Background(), rec, 20*time.Millisecond, []byte("\n\n"))
+	defer hw.Close()
+
+	time.Sleep(70 * time.Millisecond)
+
+	out := rec.String()
+	if !strings.Contains(out, "\n\n") {
+		t.Errorf("expected empty keep-alive frame, got %q", out)
+	}
+	if strings.Contains(out, ": keep-alive") {
+		t.Errorf("custom frame must not emit the comment heartbeat, got %q", out)
+	}
+	if !rec.wasFlushed() {
+		t.Errorf("expected flusher to be called")
+	}
+}
+
+// Negative control: the same call with no frame is the OpenAI/Claude comment
+// heartbeat every existing lane relies on.
+func TestHeartbeatWriterWithFrame_NilFrameKeepsDefault(t *testing.T) {
+	for name, frame := range map[string][]byte{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			rec := &mockResponseWriter{}
+			hw := NewHeartbeatWriterWithFrame(context.Background(), rec, 20*time.Millisecond, frame)
+			defer hw.Close()
+
+			time.Sleep(60 * time.Millisecond)
+
+			if out := rec.String(); !strings.Contains(out, ": keep-alive\n\n") {
+				t.Errorf("expected default keep-alive comment, got %q", out)
+			}
+		})
+	}
+}
+
+// A data write and a heartbeat tick are one critical section: the frame can
+// never land in the middle of a data frame.
+func TestHeartbeatWriterWithFrame_FrameNeverSplitsDataWrite(t *testing.T) {
+	rec := &mockResponseWriter{}
+	hw := NewHeartbeatWriterWithFrame(context.Background(), rec, time.Millisecond, []byte("\n\n"))
+	defer hw.Close()
+
+	payload := []byte("data: {\"candidates\":[]}\n\n")
+	for range 200 {
+		if _, err := hw.Write(payload); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+	}
+
+	if n := strings.Count(rec.String(), string(payload)); n != 200 {
+		t.Errorf("data frames intact = %d, want 200", n)
+	}
+}
+
 func TestSSECopy_SynthesizesTerminalOnAbruptClose(t *testing.T) {
 	t.Run("synthesizes network_error and DONE when stream ends without finish_reason", func(t *testing.T) {
 		rec := &mockResponseWriter{}

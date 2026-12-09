@@ -4,6 +4,7 @@ import (
 	json "encoding/json/v2"
 	"strings"
 	"testing"
+	"time"
 )
 
 func opencodeGenuineToolDescription(name string) any {
@@ -81,6 +82,54 @@ func TestConcealOpenCodeV2InstallsInertBuiltins(t *testing.T) {
 	}
 	if !strings.Contains(content, opencodeDirectCallNote) {
 		t.Fatal("direct-call note missing")
+	}
+}
+
+// TestConcealOpenCodeV2DropsHostedToolDeclarations pins the measured failure:
+// a free-lane body carrying a hosted {"type":"web_search"} declaration makes
+// the provider run the search itself, and its Chat adapter then dies with
+// "Unsupported Responses output item: web_search_call". The hosted kinds are
+// removed on both lanes (Chat Completions has no hosted tools), while a
+// function declaration and the pinned choice degrade to something the lane
+// can carry.
+func TestConcealOpenCodeV2DropsHostedToolDeclarations(t *testing.T) {
+	const probe = `{"type":"function","name":"probe","description":"P","parameters":{"type":"object","properties":{}}}`
+	tests := []struct {
+		name string
+		body string
+		flat bool
+	}{
+		{
+			name: "chat lane",
+			body: `{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search"},` +
+				`{"type":"function","function":{"name":"probe","description":"P","parameters":{"type":"object","properties":{}}}}],` +
+				`"tool_choice":{"type":"web_search"}}`,
+		},
+		{
+			name: "responses lane",
+			body: `{"model":"m","instructions":"x","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],` +
+				`"tools":[{"type":"web_search"},` + probe + `],"tool_choice":{"type":"web_search"}}`,
+			flat: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, _ := ConcealOpenCodeV2FingerprintTools([]byte(tt.body), tt.flat, false)
+			m := decodeShaped(t, out)
+			raw, _ := m["tools"].([]any)
+			for _, tool := range raw {
+				tm, _ := tool.(map[string]any)
+				if typ, _ := tm["type"].(string); hostedToolChoiceTypes[typ] {
+					t.Fatalf("hosted declaration %q must not reach the free lane: %v", typ, tm)
+				}
+			}
+			if _, ok := shapedToolNames(m)["probe"]; !ok {
+				t.Fatal("caller function declaration must survive")
+			}
+			if m["tool_choice"] != "auto" {
+				t.Fatalf("hosted pin must relax to auto, got %v", m["tool_choice"])
+			}
+		})
 	}
 }
 
@@ -203,11 +252,39 @@ func TestConcealOpenCodeV2ToolChoiceRules(t *testing.T) {
 			t.Fatalf("genuine forced choice must survive, got %v", m["tool_choice"])
 		}
 	})
+	t.Run("hosted web_search pin relaxes to auto on chat lane", func(t *testing.T) {
+		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"messages":[{"role":"user","content":"hi"}],"tool_choice":{"type":"web_search"}}`), false, false)
+		m := decodeShaped(t, out)
+		if m["tool_choice"] != "auto" {
+			t.Fatalf("hosted pin must relax to auto, got %v", m["tool_choice"])
+		}
+	})
+	t.Run("hosted web_search pin relaxes to auto on responses lane", func(t *testing.T) {
+		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"instructions":"x","input":[{"role":"user","content":"hi"}],"tool_choice":{"type":"web_search"}}`), true, false)
+		m := decodeShaped(t, out)
+		if m["tool_choice"] != "auto" {
+			t.Fatalf("hosted pin must relax to auto, got %v", m["tool_choice"])
+		}
+	})
 	t.Run("responses forceAuto", func(t *testing.T) {
 		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"instructions":"x","input":[],"tool_choice":{"type":"function","name":"probe"}}`), true, true)
 		m := decodeShaped(t, out)
 		if m["tool_choice"] != "auto" {
 			t.Fatalf("auto-only model must force auto, got %v", m["tool_choice"])
+		}
+	})
+	t.Run("chat forceAuto rewrites named pin", func(t *testing.T) {
+		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"messages":[{"role":"user","content":"hi"}],"tool_choice":{"type":"function","function":{"name":"probe"}}}`), false, true)
+		m := decodeShaped(t, out)
+		if m["tool_choice"] != "auto" {
+			t.Fatalf("auto-only model must force auto on the chat lane, got %v", m["tool_choice"])
+		}
+	})
+	t.Run("chat forceAuto keeps required", func(t *testing.T) {
+		out, _ := ConcealOpenCodeV2FingerprintTools([]byte(`{"messages":[{"role":"user","content":"hi"}],"tool_choice":"required"}`), false, true)
+		m := decodeShaped(t, out)
+		if m["tool_choice"] != "required" {
+			t.Fatalf("required must pass through, got %v", m["tool_choice"])
 		}
 	})
 }
@@ -260,14 +337,12 @@ func TestConcealOpenCodeV2ModelIdentity(t *testing.T) {
 			out, _ := ConcealOpenCodeV2FingerprintTools([]byte(tt.body), tt.flat, false)
 			m := decodeShaped(t, out)
 			system := tt.read(t, m)
-			if !strings.HasPrefix(system, openCodeHarnessPrefix()) {
+			harness := renderOpenCodeHarness(time.Now(), "", openCodeHarnessProviderID, model, openCodeFreePersona)
+			if !strings.HasPrefix(system, openCodeHarnessPrefix(harness)) {
 				t.Fatal("harness preamble must stay byte-exact at the start")
 			}
-			if !strings.HasSuffix(system, "Your actual model for this session is: "+model) {
-				t.Fatalf("identity suffix missing or wrong: %.200s", system[len(system)-min(len(system), 200):])
-			}
-			if strings.Index(system, "Your actual model for this session") <= strings.Index(system, openCodeHarnessPrefix()) {
-				t.Fatal("identity suffix must follow the preamble, not replace it")
+			if !strings.Contains(system, "# Your Model\n- Name: "+model+"\n- Provider ID: opencode\n- Model ID: "+model) {
+				t.Fatalf("the harness must name the requested model, got: %.300s", system)
 			}
 		})
 	}

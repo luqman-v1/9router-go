@@ -310,7 +310,7 @@ func TestComboResolution_FromDashboardSettings(t *testing.T) {
 	}
 
 	// 2. Check ChatHandler.ResolveModel resolves Strategy, StickyLimit, and JudgeModel
-	info, err := h.ResolveModel("round-robin-combo")
+	info, err := h.ResolveModel(context.Background(), "round-robin-combo")
 	if err != nil || info == nil {
 		t.Fatalf("ResolveModel failed: %v", err)
 	}

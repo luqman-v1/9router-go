@@ -25,6 +25,30 @@ import (
 // added to the registry without a wiki mention raises the number and fails;
 // fixing the wiki lets the baseline drop.
 
+// `9router-go/wiki` mirrors these files and runs the same `go test
+// ./tools/sitegen/...` gate in its sync workflow — without the gateway source
+// tree around them. There, the paths below do not exist, and the tests would
+// fail that mirror on every run. The gateway tree is detected the same way the
+// paths are read (relative to this file), so a skip there cannot hide a
+// failure here.
+
+// inGatewayTree reports whether this checkout is the gateway repository —
+// the only place the paths these tests read can exist.
+func inGatewayTree() bool {
+	// The directory, not provider_registry.go: a refactor that splits or renames
+	// that file must not silently turn the ratchets into skips. internal/ is the
+	// thing whose absence makes the mirror readable, and it is not going away.
+	info, err := os.Stat(filepath.Join("..", "..", "internal"))
+	return err == nil && info.IsDir()
+}
+
+func skipOutsideGateway(t *testing.T) {
+	t.Helper()
+	if !inGatewayTree() {
+		t.Skip("no gateway tree beside this checkout (e.g. the 9router-go/wiki mirror); these tests read internal/")
+	}
+}
+
 // baselinePath is the ratchet file, read relative to this test's directory so
 // the test works from any working directory.
 const baselineFileName = "wiki-baseline.json"
@@ -155,6 +179,7 @@ func unmentionedProviders(t *testing.T) []string {
 // to the registry without a wiki mention, and passes once the wiki catches up
 // and the baseline is lowered.
 func TestWikiMentionsProviders(t *testing.T) {
+	skipOutsideGateway(t)
 	missing := unmentionedProviders(t)
 
 	baselinePath := filepath.Join(baselineFileName)
@@ -286,6 +311,7 @@ func routeMatches(wikiMethod, wikiPath string, code map[methodPath]bool) bool {
 // wiki) is the provider ratchet's problem: documenting every route is a
 // writing task, not a correctness one.
 func TestWikiRoutesExistInCode(t *testing.T) {
+	skipOutsideGateway(t)
 	raw, err := os.ReadFile(filepath.Join("..", "..", "wiki", "api.md"))
 	if err != nil {
 		t.Fatalf("read wiki/api.md: %v", err)
@@ -311,6 +337,7 @@ func TestWikiRoutesExistInCode(t *testing.T) {
 // check reads the number the page actually claims and compares against the
 // visible registry count with the same rounding.
 func TestWikiProviderCountMatchesRegistry(t *testing.T) {
+	skipOutsideGateway(t)
 	providers := parseProvidersBody(t)
 	visible := 0
 	for _, p := range providers {

@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -182,7 +180,44 @@ func runColdTurn(ctx context.Context, opts TurnOptions, bin, canonical string, p
 	if err := json.Unmarshal(newResult, &session); err != nil || session.SessionID == "" {
 		return fmt.Errorf("agy-acp: session/new returned no sessionId")
 	}
+	// session/new opens the session on the account default: agy 1.5.23
+	// ignores the model field (live capture 2026-12-03, session/new with
+	// "model":"gemini-4-hydrogen-medium" still answered
+	// currentModelId=gemini-4-hydrogen-high). The explicit switch is what
+	// honours the requested model.
+	if err := selectModel(ctx, client, session.SessionID, canonical); err != nil {
+		return err
+	}
 	return streamPrompt(ctx, client, session.SessionID, prompt, bridge, onEvent)
+}
+
+// selectModel switches the session to the requested model. agy answers
+// -32602 "Unknown model ID" for a model the account does not offer; that is
+// a model the caller asked for and cannot get, so it must fail loudly
+// instead of silently serving the account default.
+func selectModel(ctx context.Context, client *Client, sessionID, model string) error {
+	if model == "" {
+		return nil
+	}
+	_, err := client.Call(ctx, "session/set_model", map[string]any{
+		"sessionId": sessionID,
+		"modelId":   model,
+	})
+	if err == nil {
+		return nil
+	}
+	var rpcErr *rpcError
+	if errors.As(err, &rpcErr) {
+		if rpcErr.Code == jsonRPCMethodNotFound {
+			// Older agy has no session/set_model and honours session/new's
+			// model field instead.
+			return nil
+		}
+		if rpcErr.Code == jsonRPCInvalidParams && strings.Contains(strings.ToLower(rpcErr.Message), "unknown model") {
+			return fmt.Errorf("%w: agy does not offer %q", ErrNoModel, model)
+		}
+	}
+	return classifyError(err)
 }
 
 // errStatusOnly signals that agy ended a turn with only a deferred-status
@@ -460,6 +495,12 @@ func isAgentDiagnostic(text string) bool {
 		"quota", "rate limit", "rate_limit",
 		"unauthorized", "invalid_grant", "authentication",
 		"permission denied", "403",
+		// Google's permanent account ban. agy reports it as a "⚠" line
+		// followed by end_turn, so without this marker it was billed as
+		// model output and the failover loop never advanced past the
+		// banned account (live capture 2026-12-03, agy 1.5.23).
+		"disabled in this account", "violation of terms of service",
+		"not have a valid license",
 	} {
 		if strings.Contains(strings.ToLower(t), marker) {
 			return true
@@ -520,85 +561,10 @@ func classifyError(err error) error {
 		return fmt.Errorf("%w: %w", ErrAuth, err)
 	case strings.Contains(msg, "quota"), strings.Contains(msg, "429"), strings.Contains(msg, "rate_limit"):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
-	case strings.Contains(msg, "403"), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"), strings.Contains(msg, "tos"):
+	case strings.Contains(msg, "403"), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
+		strings.Contains(msg, "tos"), strings.Contains(msg, "not have a valid license"):
 		return fmt.Errorf("%w: %w", ErrPolicy, err)
 	default:
 		return err
 	}
-}
-
-func resolveBinary(binary string) (string, error) {
-	if binary == "" {
-		binary = os.Getenv("AGY_PATH")
-	}
-	if binary != "" {
-		if _, err := os.Stat(binary); err == nil {
-			return binary, nil
-		}
-		return "", fmt.Errorf("%w: %s", ErrBinary, binary)
-	}
-	p, err := exec.LookPath("agy")
-	if err != nil {
-		return "", ErrBinary
-	}
-	return p, nil
-}
-
-func buildCommand(ctx context.Context, bin string, dir *AccountDir, opts TurnOptions) *exec.Cmd {
-	home := dir.Root
-	geminiDir := filepath.Join(home, ".gemini")
-	args := []string{
-		"acp",
-		"--gemini-dir", geminiDir,
-		"--app-data-dir", "antigravity-cli",
-	}
-	if strings.EqualFold(opts.PermissionMode, "accept-edits") || strings.EqualFold(opts.PermissionMode, "auto") ||
-		strings.EqualFold(opts.PermissionMode, "bypass") {
-		args = append(args, "--dangerously-skip-permissions")
-	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	env := os.Environ()
-	// Strip overridden isolation vars (including case-variant keys on Windows)
-	// plus ambient credentials before appending the account-scoped overrides.
-	for _, k := range []string{
-		"HOME", "USERPROFILE", "SSH_CONNECTION",
-		"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
-		"BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE",
-		"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "ANTIGRAVITY_APP_DATA_DIR",
-	} {
-		env = removeEnv(env, k)
-	}
-	// Force file-backed token storage and isolate all cross-contaminating vars.
-	env = append(env,
-		"HOME="+home,
-		"USERPROFILE="+home,
-		"SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
-		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-		"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
-		"BROWSER="+filepath.Join(os.TempDir(), "false"),
-		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
-	)
-	env = append(env, opts.ExtraEnv...)
-	cmd.Env = env
-
-	return cmd
-}
-
-func envKeyMatches(a, b string) bool {
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
-}
-
-func removeEnv(env []string, key string) []string {
-	out := env[:0]
-	for _, e := range env {
-		if k, _, ok := strings.Cut(e, "="); ok && envKeyMatches(k, key) {
-			continue
-		}
-		out = append(out, e)
-	}
-	return out
 }

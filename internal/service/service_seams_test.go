@@ -24,6 +24,7 @@ func stubHost(t *testing.T, h hostStub) {
 	previousLook, previousIsDir := lookPath, isDir
 	previousElevated := windowsIsElevated
 	previousRead, previousWrite, previousDelete := windowsRunRead, windowsRunWrite, windowsRunDelete
+	previousApproved, previousClear := windowsRunApproved, windowsRunClearApproved
 	goos = h.goos
 	geteuid = func() int { return h.euid }
 	lookPath = func(name string) string { return h.bins[name] }
@@ -45,16 +46,20 @@ func stubHost(t *testing.T, h hostStub) {
 		delete(runEntries, name)
 		return true, nil
 	}
+	windowsRunApproved = func(string) (bool, error) { return true, nil }
+	windowsRunClearApproved = func(string) error { return nil }
 	t.Cleanup(func() {
 		goos, geteuid, lookPath, isDir = previousGoos, previousEuid, previousLook, previousIsDir
 		windowsIsElevated = previousElevated
 		windowsRunRead, windowsRunWrite, windowsRunDelete = previousRead, previousWrite, previousDelete
+		windowsRunApproved, windowsRunClearApproved = previousApproved, previousClear
 	})
 }
 
 func stubWindowsRun(t *testing.T, initial map[string]string) map[string]string {
 	t.Helper()
 	previousRead, previousWrite, previousDelete := windowsRunRead, windowsRunWrite, windowsRunDelete
+	previousApproved, previousClear := windowsRunApproved, windowsRunClearApproved
 	entries := map[string]string{}
 	maps.Copy(entries, initial)
 	windowsRunRead = func(name string) (string, bool, error) {
@@ -72,8 +77,11 @@ func stubWindowsRun(t *testing.T, initial map[string]string) map[string]string {
 		delete(entries, name)
 		return true, nil
 	}
+	windowsRunApproved = func(string) (bool, error) { return true, nil }
+	windowsRunClearApproved = func(string) error { return nil }
 	t.Cleanup(func() {
 		windowsRunRead, windowsRunWrite, windowsRunDelete = previousRead, previousWrite, previousDelete
+		windowsRunApproved, windowsRunClearApproved = previousApproved, previousClear
 	})
 	return entries
 }

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -207,7 +208,7 @@ func TestSingleModelFromComboResolvesRegistryProvider(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 
-	got := h.singleModelFromCombo(nil, []string{"deepseek/deepseek-chat"})
+	got := h.singleModelFromCombo(context.Background(), nil, []string{"deepseek/deepseek-chat"})
 	if got == nil {
 		t.Fatal("expected a resolved single-model target")
 	}
@@ -241,7 +242,7 @@ func TestSingleModelFromComboNestedComboName(t *testing.T) {
 		t.Fatalf("insert inner combo: %v", err)
 	}
 
-	got := h.singleModelFromCombo(nil, []string{"inner-combo"})
+	got := h.singleModelFromCombo(context.Background(), nil, []string{"inner-combo"})
 	if got == nil {
 		t.Fatal("expected the nested combo to resolve")
 	}
@@ -260,7 +261,7 @@ func TestSingleModelFromComboSplitsUnknownProvider(t *testing.T) {
 	defer cleanup()
 	h := NewChatHandler(db.NewRepo(database))
 
-	got := h.singleModelFromCombo(nil, []string{"no-such-provider/no-such-model"})
+	got := h.singleModelFromCombo(context.Background(), nil, []string{"no-such-provider/no-such-model"})
 	if got == nil {
 		t.Fatal("expected a target")
 	}
@@ -281,7 +282,7 @@ func TestSingleModelFromComboFallsBackToComboInfo(t *testing.T) {
 	h := NewChatHandler(db.NewRepo(database))
 
 	info := &ModelInfo{Provider: "deepseek", Model: "deepseek-chat", ConnectionID: "conn-1", ComboModels: []string{"a", "b"}}
-	got := h.singleModelFromCombo(info, nil)
+	got := h.singleModelFromCombo(context.Background(), info, nil)
 	if got.Provider != "deepseek" || got.Model != "deepseek-chat" {
 		t.Errorf("got %s/%s, want the combo info's own target", got.Provider, got.Model)
 	}

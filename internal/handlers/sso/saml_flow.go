@@ -167,6 +167,11 @@ func (h *Handler) HandleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		redirectToLoginError(w, r, "saml_not_configured")
 		return
 	}
+	if !originIsTrustworthy(r) {
+		log.Warn("sso", "saml acs refused: BASE_URL is unset and the request did not arrive over TLS")
+		redirectToLoginError(w, r, "saml_base_url_required")
+		return
+	}
 
 	profile, err := verifySAMLAssertion(raw, cfg, publicOrigin(r)+samlACSPath, storedRequestID)
 	if err != nil {
@@ -175,17 +180,18 @@ func (h *Handler) HandleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ttl := auth.SessionTTL(h.Repo)
 	session, err := auth.SignWith(auth.Secret(), time.Now(), auth.SessionClaims{
 		Authenticated: true,
 		Saml:          true,
 		SamlEmail:     profile.Email,
 		SamlName:      profile.Name,
-	})
+	}, ttl)
 	if err != nil {
 		redirectToLoginError(w, r, "saml_session_failed")
 		return
 	}
-	auth.SetCookie(w, r, session)
+	auth.SetCookie(w, r, session, ttl)
 	http.Redirect(w, r, "/dashboard", http.StatusFound)
 }
 
@@ -274,6 +280,8 @@ func verifySAMLAssertion(raw []byte, cfg samlSettings, acsURL, expectedRequestID
 	// check is fail-closed — an assertion that does not name the request this
 	// server started was not minted for it, so it cannot be honoured.
 	if expectedRequestID != "" {
+		// goxmldsig's Validate(root) requires the signature to reference root
+		// itself, so root is already verified when execution reaches here.
 		inResponseTo := findInResponseTo(root)
 		if inResponseTo == "" {
 			return nil, fmt.Errorf("saml: assertion carries no InResponseTo")
@@ -357,23 +365,27 @@ func findInResponseTo(el *etree.Element) string {
 	return ""
 }
 
-// checkConditions enforces the validity window.
+// checkConditions enforces the validity window fail-closed.
 func checkConditions(assertion samlAssertionDoc) error {
 	now := time.Now().UTC()
-	parse := func(s string) (time.Time, bool) {
-		if s == "" {
-			return time.Time{}, false
-		}
-		t, err := time.Parse(time.RFC3339, s)
+	if nbRaw := strings.TrimSpace(assertion.Conditions.NotBefore); nbRaw != "" {
+		notBefore, err := time.Parse(time.RFC3339, nbRaw)
 		if err != nil {
-			return time.Time{}, false
+			return fmt.Errorf("saml: malformed NotBefore condition: %w", err)
 		}
-		return t, true
+		if now.Before(notBefore.Add(-2 * time.Minute)) {
+			return fmt.Errorf("saml: assertion is not valid yet")
+		}
 	}
-	if notBefore, ok := parse(assertion.Conditions.NotBefore); ok && now.Before(notBefore.Add(-2*time.Minute)) {
-		return fmt.Errorf("saml: assertion is not valid yet")
+	naRaw := strings.TrimSpace(assertion.Conditions.NotOnOrAfter)
+	if naRaw == "" {
+		return fmt.Errorf("saml: assertion carries no NotOnOrAfter condition")
 	}
-	if notAfter, ok := parse(assertion.Conditions.NotOnOrAfter); ok && now.After(notAfter) {
+	notAfter, err := time.Parse(time.RFC3339, naRaw)
+	if err != nil {
+		return fmt.Errorf("saml: malformed NotOnOrAfter condition: %w", err)
+	}
+	if !now.Before(notAfter) {
 		return fmt.Errorf("saml: assertion has expired")
 	}
 	return nil

@@ -197,6 +197,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// API Keys
 		r.Get("/keys", h.HandleGetApiKeys)
 		r.Post("/keys", h.HandleCreateApiKey)
+		// Idempotent import (#1557). The static segment has to be registered
+		// before the parameterised /keys/{id} routes below, which would
+		// otherwise read "import" as an id.
+		r.Post("/keys/import", h.HandleImportApiKey)
 		r.Delete("/keys/{id}", h.HandleDeleteApiKey)
 		r.Put("/keys/{id}/toggle", h.HandleToggleApiKey)
 		r.Post("/keys/{id}/rotate", h.HandleRotateApiKey)
@@ -228,6 +232,9 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Jailbreak: agent prompt presets library; per-model preset binding.
 		r.Get("/jailbreak", h.HandleGetJailbreak)
 		r.Put("/jailbreak", h.HandlePutJailbreak)
+		// Agent-skills discovery: live GitHub search plus a curated list.
+		r.Get("/skills/search", h.HandleSkillsSearch)
+		r.Get("/skills/featured", h.HandleSkillsFeatured)
 		r.Get("/jailbreak/presets", h.HandleListJailbreakPresets)
 		r.Put("/jailbreak/presets", h.HandlePutJailbreakPreset)
 		r.Delete("/jailbreak/presets/{id}", h.HandleDeleteJailbreakPreset)
@@ -253,6 +260,11 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Get("/jailbreak/github", h.HandleGetJailbreakGithub)
 		r.Put("/jailbreak/github/token", h.HandleSaveJailbreakGithubToken)
 
+		// Blocked IPs
+		r.Get("/blocked-ips", h.HandleListBlockedIPs)
+		r.Post("/blocked-ips", h.HandleBlockIP)
+		r.Delete("/blocked-ips", h.HandleUnblockIP)
+
 		// Models
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)
@@ -261,6 +273,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Delete("/models/custom/*", h.HandleDeleteCustomModel)
 		r.Get("/models/disabled", h.HandleGetDisabledModels)
 		r.Put("/models/disabled/{provider}", h.HandleSaveDisabledModels)
+		r.Get("/models/inventory", h.HandleGetModelInventory)
 		r.Post("/models/auto-disable", h.HandleAutoDisableModels)
 		r.Get("/models/health", h.HandleGetModelHealth)
 		r.Put("/models/health", h.HandleSaveModelHealth)
@@ -309,6 +322,9 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// route: chi matches in order, so a route added after it would be
 		// read as a connection id.
 		r.Get("/usage/api-keys", h.HandleGetUsageByAPIKey)
+		// AutoClaw credits. A static segment registered before the
+		// {connectionId} route for the same reason as api-keys above.
+		r.Get("/usage/autoclaw-credits", h.HandleGetAutoClawCredits)
 		r.Get("/usage/{connectionId}", h.HandleGetConnectionUsage)
 		// Codex reset credits. These sit one segment deeper than the
 		// per-connection usage route, so chi matches them without the static

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -149,18 +148,12 @@ func (r *Repo) SetAllowedModels(apiKeyID string, models []string) error {
 
 // HasAllowedModelsTable reports whether the per-key access table exists. A
 // database created before F-7 answers false, which keeps a missing table a
-// "no allowlist" case instead of a startup failure.
+// "no allowlist" case instead of a startup failure. The probe reads the
+// catalog of this engine, so PostgreSQL answers it too.
 func (r *Repo) HasAllowedModelsTable() bool {
 	if r == nil || r.db == nil {
 		return false
 	}
-	var name string
-	err := r.db.QueryRow(
-		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`,
-		modelAccessTable,
-	).Scan(&name)
-	if err == sql.ErrNoRows {
-		return false
-	}
-	return err == nil && name == modelAccessTable
+	present, err := tableExistsOnDB(r.db, modelAccessTable)
+	return err == nil && present
 }

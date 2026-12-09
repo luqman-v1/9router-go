@@ -61,7 +61,7 @@ func TestRequireDashboardAuth(t *testing.T) {
 	}
 
 	// A real signed cookie passes.
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestRequireConsoleLogAuth(t *testing.T) {
 		t.Fatalf("client API key console status = %d", rec.Code)
 	}
 
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestRequireAdminAuth(t *testing.T) {
 	}
 
 	// Valid signed session cookie → 200 OK
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestPasswordHeaderScopeKeepsOtherCredentialsWorking(t *testing.T) {
 
 	adminGate := RequireAdminAuth()(okHandler())
 	dashGate := RequireDashboardAuth(repo)(okHandler())
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -433,5 +433,91 @@ func TestRequireDashboardPage_Redirects(t *testing.T) {
 	page.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 when requireLogin=false, got %d", rec.Code)
+	}
+}
+
+func TestCommandcodeAutoImportAlwaysProtected(t *testing.T) {
+	t.Setenv("JWT_SECRET", "middleware-test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	gate := RequireDashboardAuth(repo)(okHandler())
+
+	if err := repo.UpdateSettingsRaw(map[string]any{"requireLogin": false}); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+
+	const path = "/api/oauth/commandcode/auto-import"
+
+	anonRec := httptest.NewRecorder()
+	gate.ServeHTTP(anonRec, httptest.NewRequest(http.MethodGet, path, nil))
+	if anonRec.Code != http.StatusUnauthorized {
+		t.Errorf("anonymous request with requireLogin=false got %d, want 401", anonRec.Code)
+	}
+
+	keyReq := httptest.NewRequest(http.MethodGet, path, nil)
+	keyReq.Header.Set("Authorization", "Bearer valid-token")
+	keyRec := httptest.NewRecorder()
+	gate.ServeHTTP(keyRec, keyReq)
+	if keyRec.Code != http.StatusUnauthorized {
+		t.Errorf("client API key request got %d, want 401", keyRec.Code)
+	}
+
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	cookieReq := httptest.NewRequest(http.MethodGet, path, nil)
+	cookieReq.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	cookieRec := httptest.NewRecorder()
+	gate.ServeHTTP(cookieRec, cookieReq)
+	if cookieRec.Code != http.StatusOK {
+		t.Errorf("session cookie request got %d, want 200", cookieRec.Code)
+	}
+
+	cliReq := httptest.NewRequest(http.MethodGet, path, nil)
+	cliReq.Header.Set(auth.CLITokenHeader, auth.CLIToken())
+	cliRec := httptest.NewRecorder()
+	gate.ServeHTTP(cliRec, cliReq)
+	if cliRec.Code != http.StatusOK {
+		t.Errorf("CLI token request got %d, want 200", cliRec.Code)
+	}
+}
+
+func TestRequireDashboardAuthRejectsExpiredApiKey(t *testing.T) {
+	t.Setenv("JWT_SECRET", "middleware-test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	gate := RequireDashboardAuth(repo)(okHandler())
+
+	pastExpiry := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	futureExpiry := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+
+	if _, err := database.Exec(
+		`INSERT INTO apiKeys (id, key, name, machineId, isActive, expiresAt, createdAt) VALUES
+		 ('expired-1', 'expired-dash-token', 'Expired Key', 'mac-exp', 1, ?, '2026-07-18T00:00:00Z'),
+		 ('future-1', 'future-dash-token', 'Future Key', 'mac-fut', 1, ?, '2026-07-18T00:00:00Z')`,
+		pastExpiry, futureExpiry,
+	); err != nil {
+		t.Fatalf("seed expiring keys: %v", err)
+	}
+
+	expiredReq := httptest.NewRequest(http.MethodGet, "/api/connections", nil)
+	expiredReq.Header.Set("Authorization", "Bearer expired-dash-token")
+	expiredRec := httptest.NewRecorder()
+	gate.ServeHTTP(expiredRec, expiredReq)
+	if expiredRec.Code != http.StatusUnauthorized {
+		t.Errorf("expired API key got %d, want 401", expiredRec.Code)
+	}
+
+	futureReq := httptest.NewRequest(http.MethodGet, "/api/connections", nil)
+	futureReq.Header.Set("Authorization", "Bearer future-dash-token")
+	futureRec := httptest.NewRecorder()
+	gate.ServeHTTP(futureRec, futureReq)
+	if futureRec.Code != http.StatusOK {
+		t.Errorf("non-expired API key got %d, want 200", futureRec.Code)
 	}
 }

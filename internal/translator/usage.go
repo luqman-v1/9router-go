@@ -52,6 +52,8 @@ func promptEstimateFor(sessionKey string) int {
 	if sessionKey == "" {
 		return 0
 	}
+	statesMu.Lock()
+	defer statesMu.Unlock()
 	est, ok := promptEstimates[sessionKey]
 	if !ok {
 		return 0
@@ -97,11 +99,28 @@ func isTruncatedJSON(err error) bool {
 	return strings.Contains(s, "unexpected end of JSON input") || strings.Contains(s, "unexpected EOF")
 }
 
+// pruneInterval is the minimum gap between two stale-state prune passes.
+// It is a var so tests and benchmarks can drive the window without sleeping.
+var pruneInterval = 30 * time.Second
+
+// lastPruneAt stamps the last prune pass; guarded by statesMu like the maps
+// it protects.
+var lastPruneAt time.Time
+
+// pruneStaleStatesLocked drops sessions idle past the staleness bound from
+// the three per-session maps.
+//
+// The scan is O(live sessions), so callers on the per-chunk path go through
+// pruneStaleStatesLockedThrottled: a pass runs at most once per pruneInterval
+// (the staleness bound is 10 minutes, so a 30 s granularity shifts every
+// eviction by at most that window — bounded and harmless). The stream-tail
+// paths call this unconditionally: they run once per stream, not per chunk.
 func pruneStaleStatesLocked() {
 	if len(states) < 50 && len(pendingJSON) < 50 && len(promptEstimates) < 50 {
 		return
 	}
 	now := time.Now()
+	lastPruneAt = now
 	for k, v := range states {
 		if v == nil || v.CreatedAt.IsZero() || now.Sub(v.CreatedAt) > 10*time.Minute {
 			delete(states, k)
@@ -118,6 +137,23 @@ func pruneStaleStatesLocked() {
 			delete(promptEstimates, k)
 		}
 	}
+}
+
+// pruneStaleStatesLockedThrottled is the per-chunk entry point: it pays one
+// time check per call and only scans when the window has elapsed. Previously
+// every SSE chunk on the OpenAI→Claude lane walked all three maps under the
+// global mutex once 50 sessions were live, which serialized chunk processing
+// across concurrent streams (issue #1629: 18.1 µs/chunk at GOMAXPROCS=1 grew
+// to 47.8 µs at 12 cores because of it).
+func pruneStaleStatesLockedThrottled() {
+	if len(states) < 50 && len(pendingJSON) < 50 && len(promptEstimates) < 50 {
+		return
+	}
+	now := time.Now()
+	if now.Sub(lastPruneAt) < pruneInterval {
+		return
+	}
+	pruneStaleStatesLocked()
 }
 
 // GetStreamUsage returns the accumulated usage for a stream session and removes it.
@@ -207,7 +243,7 @@ func SeedStreamState(sessionKey, model string) {
 		MessageId:      "",
 		Model:          model,
 		ToolCalls:      make(map[int]ToolCallState),
-		ToolArgBuffers: make(map[int]string),
+		ToolArgBuffers: make(map[int]*strings.Builder),
 	}
 }
 

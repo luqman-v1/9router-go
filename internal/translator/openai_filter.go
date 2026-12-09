@@ -10,6 +10,12 @@ import (
 // fails the request locally instead of spending the call.
 var ErrNoMessages = errors.New("the request carries no messages")
 
+// ErrInvalidToolChoice reports that a Responses request's `tool_choice:
+// {"type":"allowed_tools", ...}` admitted no declared tool. The request is
+// answered with a 4xx locally instead of forwarding a body the provider would
+// reject, matching the fail-closed contract.
+var ErrInvalidToolChoice = errors.New("allowed_tools matched no declared tool")
+
 // OpenAI content/message block types missing from the package's existing
 // sets (claude_blocks.go, responses_request.go), mirroring
 // open-sse/translator/schema/blocks.js.
@@ -203,6 +209,24 @@ func shallowCopy(m map[string]any) map[string]any {
 func stringField(m map[string]any, key string) string {
 	s, _ := m[key].(string)
 	return s
+}
+
+// openAIToolFunction builds the Chat Completions `{type:"function",function:{…}}`
+// tool. "description" is set only for a non-empty value: Bedrock Converse
+// rejects a tool declaration whose description is "" with HTTP 400, and an MCP
+// tool with no description is common.
+func openAIToolFunction(name, description string, parameters any) map[string]any {
+	fn := map[string]any{
+		"name":       name,
+		"parameters": parameters,
+	}
+	if description != "" {
+		fn["description"] = description
+	}
+	return map[string]any{
+		"type":     openaiBlockFunction,
+		"function": fn,
+	}
 }
 
 func parametersField(m map[string]any, key string) any {

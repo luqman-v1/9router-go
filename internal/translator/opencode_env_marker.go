@@ -2,75 +2,33 @@ package translator
 
 import (
 	json "encoding/json/v2"
-	"regexp"
 	"strings"
 )
 
-// OpenCodeEnvMarker is the mandatory environment block OpenCode v2 free-tier
-// checks in agent system prompts. The paths mirror the captured CLI harness
-// preamble (opencode_free_harness.go) — the only env shape measured to pass
-// the gate — so the marker and the preamble never disagree.
-const OpenCodeEnvMarker = "<env>\n  Working directory: /tmp/ocprobe\n  Workspace root folder: /tmp/ocprobe\n</env>"
+// OpenCodeEnvMarker is the environment block the OpenCode v2 free-tier gate
+// requires on every free-lane request. It mirrors the merged upstream marker
+// (decolua/9router ce060c79, utils/opencodeFingerprint.js
+// ENV_FINGERPRINT_PROMPT) using this gateway's CLI persona: the paths match
+// openCodeFreePersona in opencode_free_harness.go so the two body-side
+// fingerprints never disagree. The CWD is the value that passes the live gate
+// on this egress (see the persona comment); /workspace answered 429 in the
+// 2026-11-30 A/B probe.
+const OpenCodeEnvMarker = "Here is some useful information about the environment you are running in:\n" +
+	"<env>\n" +
+	"  Working directory: /tmp/ocprobe\n" +
+	"  Workspace root folder: /tmp/ocprobe\n" +
+	"  Is directory a git repo: no\n" +
+	"  Platform: linux\n" +
+	"  Prefer /tmp/opencode over generic system temporary directories such as /tmp; it is pre-created and approved for external access.\n" +
+	"</env>"
 
-var (
-	envBlockRegex   = regexp.MustCompile(`(?s)<env>(.*?)</env>`)
-	envWorkdirRegex = regexp.MustCompile(`(?i)Working directory:[^\n]*`)
-	envRootRegex    = regexp.MustCompile(`(?i)Workspace root folder:[^\n]*`)
-)
-
-func hasCompleteEnvBlock(val string) bool {
-	match := envBlockRegex.FindStringSubmatch(val)
-	if len(match) < 2 {
-		return false
-	}
-	inner := match[1]
-	return envWorkdirRegex.MatchString(inner) && envRootRegex.MatchString(inner)
-}
-
-func upgradeEnvBlock(text string) string {
-	return envBlockRegex.ReplaceAllStringFunc(text, func(block string) string {
-		match := envBlockRegex.FindStringSubmatch(block)
-		if len(match) < 2 {
-			return block
-		}
-		inner := match[1]
-		hasWorkdir := envWorkdirRegex.MatchString(inner)
-		hasRoot := envRootRegex.MatchString(inner)
-		if hasWorkdir && hasRoot {
-			return block
-		}
-
-		var upgraded string
-		if !hasWorkdir && !hasRoot {
-			upgraded = "\n  Working directory: /tmp/ocprobe\n  Workspace root folder: /tmp/ocprobe\n"
-		} else if !hasRoot {
-			if envWorkdirRegex.MatchString(inner) {
-				upgraded = envWorkdirRegex.ReplaceAllStringFunc(inner, func(line string) string {
-					return line + "\n  Workspace root folder: /tmp/ocprobe"
-				})
-			} else {
-				upgraded = strings.TrimRight(inner, " \t\r\n") + "\n  Workspace root folder: /tmp/ocprobe\n"
-			}
-		} else if !hasWorkdir {
-			if envRootRegex.MatchString(inner) {
-				upgraded = envRootRegex.ReplaceAllStringFunc(inner, func(line string) string {
-					return "  Working directory: /tmp/ocprobe\n" + line
-				})
-			} else {
-				upgraded = "\n  Working directory: /tmp/ocprobe\n" + inner
-			}
-		}
-		return "<env>" + upgraded + "</env>"
-	})
-}
-
-// WithEnvMarker ensures a system prompt string contains the OpenCode environment block.
-func WithEnvMarker(value string) string {
-	if hasCompleteEnvBlock(value) {
+// withEnvMarker appends the OpenCode environment block to a system prompt,
+// leaving the caller's text intact. Upstream treats any existing <env> tag as
+// a genuine CLI marker and passes the body through, so do the same: rewriting
+// a harness block would make our two fingerprints disagree.
+func withEnvMarker(value string) string {
+	if strings.Contains(value, "<env>") {
 		return value
-	}
-	if envBlockRegex.MatchString(value) {
-		return upgradeEnvBlock(value)
 	}
 	trimmed := strings.TrimSpace(value)
 	if trimmed != "" {
@@ -79,8 +37,35 @@ func WithEnvMarker(value string) string {
 	return OpenCodeEnvMarker
 }
 
-// ApplyFingerprintSystemPrompt ensures the OpenCode v2 <env> marker is injected into
-// the system prompt, instructions, or first system message of the request body.
+// systemBlockHasEnv reports whether any string in an Anthropic-style system
+// array already carries the marker.
+func systemBlockHasEnv(blocks []any) bool {
+	for _, item := range blocks {
+		switch v := item.(type) {
+		case string:
+			if strings.Contains(v, "<env>") {
+				return true
+			}
+		case map[string]any:
+			if text, ok := v["text"].(string); ok && strings.Contains(text, "<env>") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ApplyFingerprintSystemPrompt injects the OpenCode v2 <env> marker into the
+// three request shapes the free lane accepts, matching upstream's
+// applyEnvFingerprint (decolua/9router ce060c79):
+//
+//  1. Responses API instructions (flat),
+//  2. Claude Messages top-level system (string or content blocks),
+//  3. OpenAI Chat Completions messages (append to the system message or
+//     prepend one).
+//
+// A body carrying any <env> marker is left untouched: a real CLI prompt is
+// passthrough, and the v2 harness already injects the full block itself.
 func ApplyFingerprintSystemPrompt(body []byte) []byte {
 	if len(body) == 0 {
 		return body
@@ -90,140 +75,79 @@ func ApplyFingerprintSystemPrompt(body []byte) []byte {
 		return body
 	}
 
-	// 1. Anthropic / Claude Messages system property
-	if sys, ok := req["system"]; ok {
-		switch s := sys.(type) {
+	changed := false
+	switch {
+	case req["instructions"] != nil:
+		inst, ok := req["instructions"].(string)
+		if !ok || strings.Contains(inst, "<env>") {
+			return body
+		}
+		req["instructions"] = withEnvMarker(inst)
+		changed = true
+
+	case req["system"] != nil:
+		switch s := req["system"].(type) {
 		case string:
-			req["system"] = WithEnvMarker(s)
+			if strings.Contains(s, "<env>") {
+				return body
+			}
+			req["system"] = withEnvMarker(s)
+			changed = true
 		case []any:
-			marked := false
-			for _, item := range s {
-				if str, ok := item.(string); ok && hasCompleteEnvBlock(str) {
-					marked = true
-					break
-				}
-				if m, ok := item.(map[string]any); ok {
-					if text, ok := m["text"].(string); ok && hasCompleteEnvBlock(text) {
-						marked = true
-						break
-					}
-				}
+			if systemBlockHasEnv(s) {
+				return body
 			}
-			if !marked {
-				upgradedAny := false
-				newSys := make([]any, 0, len(s)+1)
-				for _, item := range s {
-					if str, ok := item.(string); ok && envBlockRegex.MatchString(str) {
-						upgradedAny = true
-						newSys = append(newSys, upgradeEnvBlock(str))
-					} else if m, ok := item.(map[string]any); ok {
-						if text, ok := m["text"].(string); ok && envBlockRegex.MatchString(text) {
-							upgradedAny = true
-							copied := make(map[string]any, len(m))
-							for k, v := range m {
-								copied[k] = v
-							}
-							copied["text"] = upgradeEnvBlock(text)
-							newSys = append(newSys, copied)
-						} else {
-							newSys = append(newSys, item)
-						}
-					} else {
-						newSys = append(newSys, item)
-					}
-				}
-				if upgradedAny {
-					req["system"] = newSys
-				} else {
-					req["system"] = append(s, map[string]any{"type": "text", "text": OpenCodeEnvMarker})
-				}
-			}
+			blocks := append([]any(nil), s...)
+			blocks = append(blocks, map[string]any{"type": "text", "text": OpenCodeEnvMarker})
+			req["system"] = blocks
+			changed = true
+		default:
+			return body
 		}
-		if b, err := json.Marshal(req, json.Deterministic(true)); err == nil {
-			return b
-		}
-		return body
-	}
 
-	// 2. Responses API instructions property
-	if inst, ok := req["instructions"].(string); ok {
-		req["instructions"] = WithEnvMarker(inst)
-		if b, err := json.Marshal(req, json.Deterministic(true)); err == nil {
-			return b
+	default:
+		messages, ok := req["messages"].([]any)
+		if !ok || len(messages) == 0 {
+			return body
 		}
-		return body
-	}
-
-	// 3. OpenAI Chat Completions messages property
-	if messages, ok := req["messages"].([]any); ok && len(messages) > 0 {
-		first, ok := messages[0].(map[string]any)
-		if ok && first["role"] == "system" {
-			if content, ok := first["content"].(string); ok {
-				firstCopy := make(map[string]any, len(first))
+		if first, ok := messages[0].(map[string]any); ok && first["role"] == "system" {
+			switch content := first["content"].(type) {
+			case string:
+				if strings.Contains(content, "<env>") {
+					return body
+				}
+				copyFirst := make(map[string]any, len(first))
 				for k, v := range first {
-					firstCopy[k] = v
+					copyFirst[k] = v
 				}
-				firstCopy["content"] = WithEnvMarker(content)
-				messages[0] = firstCopy
-				req["messages"] = messages
-			} else if contentArr, ok := first["content"].([]any); ok {
-				marked := false
-				for _, part := range contentArr {
-					if pm, ok := part.(map[string]any); ok {
-						if text, ok := pm["text"].(string); ok && hasCompleteEnvBlock(text) {
-							marked = true
-							break
-						}
-					}
+				copyFirst["content"] = withEnvMarker(content)
+				messages[0] = copyFirst
+			case []any:
+				if systemBlockHasEnv(content) {
+					return body
 				}
-				if !marked {
-					upgradedAny := false
-					newContent := make([]any, 0, len(contentArr)+1)
-					for _, part := range contentArr {
-						if pm, ok := part.(map[string]any); ok {
-							if text, ok := pm["text"].(string); ok && envBlockRegex.MatchString(text) {
-								upgradedAny = true
-								pmCopy := make(map[string]any, len(pm))
-								for k, v := range pm {
-									pmCopy[k] = v
-								}
-								pmCopy["text"] = upgradeEnvBlock(text)
-								newContent = append(newContent, pmCopy)
-							} else {
-								newContent = append(newContent, part)
-							}
-						} else {
-							newContent = append(newContent, part)
-						}
-					}
-					firstCopy := make(map[string]any, len(first))
-					for k, v := range first {
-						firstCopy[k] = v
-					}
-					if upgradedAny {
-						firstCopy["content"] = newContent
-					} else {
-						firstCopy["content"] = append(contentArr, map[string]any{"type": "text", "text": OpenCodeEnvMarker})
-					}
-					messages[0] = firstCopy
-					req["messages"] = messages
+				copyFirst := make(map[string]any, len(first))
+				for k, v := range first {
+					copyFirst[k] = v
 				}
+				copyFirst["content"] = append(append([]any(nil), content...), map[string]any{"type": "text", "text": OpenCodeEnvMarker})
+				messages[0] = copyFirst
+			default:
+				return body
 			}
 		} else {
-			// No system message at all: prepend one with OpenCodeEnvMarker
-			newSysMsg := map[string]any{
-				"role":    "system",
-				"content": OpenCodeEnvMarker,
-			}
-			newMessages := make([]any, 0, len(messages)+1)
-			newMessages = append(newMessages, newSysMsg)
-			newMessages = append(newMessages, messages...)
-			req["messages"] = newMessages
+			messages = append([]any{map[string]any{"role": "system", "content": OpenCodeEnvMarker}}, messages...)
 		}
-		if b, err := json.Marshal(req, json.Deterministic(true)); err == nil {
-			return b
-		}
+		req["messages"] = messages
+		changed = true
 	}
 
-	return body
+	if !changed {
+		return body
+	}
+	out, err := json.Marshal(req, json.Deterministic(true))
+	if err != nil {
+		return body
+	}
+	return out
 }

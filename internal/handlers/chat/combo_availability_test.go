@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -191,6 +192,117 @@ func TestComboAvailability_MessagesAndFusionAndCustomNodes(t *testing.T) {
 	h.handleFusion(context.Background(), rec, []byte(`{"model":"combo-fusion","messages":[{"role":"user","content":"hi"}]}`), []string{"nodea/shared-model", "nodeb/shared-model"}, "fallback", false, false, "combo-fusion", 0, "")
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("all disabled fusion status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A combo seat spelled with a custom provider node's prefix plus a
+// vendor-qualified id the node serves ad hoc ("node/vendor/model") must reach
+// the node lane, exactly as a direct request for the same id does. The
+// node's disabledModels row stores ids as the node publishes them, and for
+// such a node those ids are vendor-qualified, so a listing-scoped row can
+// never gate this shape without silently dropping a seat the direct path
+// serves (#1706).
+func TestComboAvailability_VendorQualifiedNodeSeatServedNotSilentlyDropped(t *testing.T) {
+	var nodeHits atomic.Int32
+	nodeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nodeHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"from-martllm"}}]}`))
+	}))
+	defer nodeSrv.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections`); err != nil {
+		t.Fatalf("clear connections: %v", err)
+	}
+	if _, err := database.Exec(`DELETE FROM combos`); err != nil {
+		t.Fatalf("clear combos: %v", err)
+	}
+
+	repo := db.NewRepo(database)
+	if _, err := repo.CreateProviderNode("node-mart", "openai-compatible", "martllm",
+		`{"prefix":"martllm","apiType":"openai-compatible","baseUrl":"`+nodeSrv.URL+`"}`); err != nil {
+		t.Fatalf("CreateProviderNode: %v", err)
+	}
+	seedAvailabilityConnection(t, repo, "conn-mart", "node-mart", 1, nodeSrv.URL)
+	// The row holds the id as the node serves it — vendor-qualified — keyed
+	// by the node's id, which is how both writers (dashboard model delete,
+	// model-health scheduler) store it.
+	if err := repo.SetKV("disabledModels", "node-mart", `["deepseek/deepseek-v4.1-flash-1017"]`); err != nil {
+		t.Fatalf("SetKV disabledModels: %v", err)
+	}
+
+	seat := "martllm/deepseek/deepseek-v4.1-flash-1017"
+	comboModels, _ := json.Marshal([]string{seat})
+	if _, err := database.Exec(
+		`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES ('probe-mart', 'probe-mart', 'fallback', ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`,
+		string(comboModels),
+	); err != nil {
+		t.Fatalf("seed combo: %v", err)
+	}
+
+	h := NewChatHandler(repo)
+	call := func(model string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.HandleChatCompletions(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hi"}],"max_tokens":8}`)))
+		return rec
+	}
+
+	// 1. Direct request for the same id: the node lane answers.
+	rec := call(seat)
+	if rec.Code != http.StatusOK || nodeHits.Load() != 1 {
+		t.Fatalf("direct request: status=%d hits=%d body=%s", rec.Code, nodeHits.Load(), rec.Body.String())
+	}
+
+	// 2. Combo whose only seat is that id: it must reach the same lane, not
+	// answer 503 "all combo models are currently disabled or unavailable".
+	rec = call("probe-mart")
+	if rec.Code != http.StatusOK || nodeHits.Load() != 2 {
+		t.Fatalf("combo request: status=%d hits=%d body=%s", rec.Code, nodeHits.Load(), rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "from-martllm") {
+		t.Fatalf("combo answer not from the node lane: %s", rec.Body.String())
+	}
+
+	// 3. The same seat written with the node's own id as its prefix reaches
+	// the lane too.
+	rec = call("node-mart/deepseek/deepseek-v4.1-flash-1017")
+	if rec.Code != http.StatusOK || nodeHits.Load() != 3 {
+		t.Fatalf("node-id-prefixed request: status=%d hits=%d body=%s", rec.Code, nodeHits.Load(), rec.Body.String())
+	}
+}
+
+// The inactive-provider gate reads ProviderActiveStatus, whose shared SQL
+// only compiled on SQLite: a failed read left the map empty and every entry
+// read as available, so a combo routed to a provider with no live connection
+// (#2050). The gate must actually exclude a provider whose rows are all off.
+func TestComboAvailability_InactiveProviderGateExcludesProvider(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections`); err != nil {
+		t.Fatalf("clear connections: %v", err)
+	}
+
+	repo := db.NewRepo(database)
+	seedAvailabilityConnection(t, repo, "conn-oai", "openai", 0, "http://127.0.0.1:1")
+	seedAvailabilityConnection(t, repo, "conn-ds", "deepseek", 1, "http://127.0.0.1:2")
+
+	h := NewChatHandler(repo)
+	avail := h.loadComboAvailability(context.Background())
+
+	if avail.providerActive["openai"] {
+		t.Error("openai must read inactive: every connection row is switched off")
+	}
+	if !avail.providerActive["deepseek"] {
+		t.Error("deepseek must read active")
+	}
+	if avail.isEntryAvailable("openai/gpt-4o") {
+		t.Error("an inactive provider's model must not be available to a combo")
+	}
+	if !avail.isEntryAvailable("deepseek/deepseek-chat") {
+		t.Error("an active provider's model must stay available to a combo")
 	}
 }
 

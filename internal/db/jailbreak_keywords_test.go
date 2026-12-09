@@ -214,6 +214,59 @@ func TestResolveJailbreakDocExactBindingBeatsKeyword(t *testing.T) {
 	}
 }
 
+// A model id that itself contains ":" (the free-tier suffix, e.g.
+// "provider/model:free") must not be mistaken for a key-scoped binding: the
+// stored key "model:provider/model:free" has a colon in it just like
+// "model:<apiKeyID>:<modelID>", so only the value's APIKeyID can tell the two
+// apart. A global binding on such an id resolves for every key, and a
+// key-scoped binding on the same id still outranks it for its own key only.
+func TestResolveJailbreakDocColonModelIDIsNotKeyScoped(t *testing.T) {
+	repo := newJailbreakTestRepo(t)
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "global", Name: "GLOBAL", Prompt: "GLOBAL COLON"}); err != nil {
+		t.Fatalf("save global preset: %v", err)
+	}
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "key", Name: "KEY", Prompt: "KEY COLON"}); err != nil {
+		t.Fatalf("save key preset: %v", err)
+	}
+	const colonModel = "provider/model:free"
+
+	// Global binding on a colon id: the reported bug. It must resolve with no
+	// key and with an unrelated key.
+	if err := repo.SetJailbreakModelPreset(colonModel, "global", true); err != nil {
+		t.Fatalf("bind global colon model: %v", err)
+	}
+	for _, key := range []string{"", "some-other-key"} {
+		doc, err := repo.ResolveJailbreakDoc(key, colonModel)
+		if err != nil {
+			t.Fatalf("resolve global colon (key %q): %v", key, err)
+		}
+		if doc == nil || doc.Prompt != "GLOBAL COLON" {
+			t.Errorf("global colon (key %q) got %+v, want the global binding", key, doc)
+		}
+	}
+
+	// A key-scoped binding on the same colon id outranks the global one for
+	// its own key only.
+	const keyID = "11111111-2222-3333-4444-555555555555"
+	if err := repo.SetJailbreakKeyModelPreset(keyID, colonModel, "key", true); err != nil {
+		t.Fatalf("bind key colon model: %v", err)
+	}
+	doc, err := repo.ResolveJailbreakDoc(keyID, colonModel)
+	if err != nil {
+		t.Fatalf("resolve key colon: %v", err)
+	}
+	if doc == nil || doc.Prompt != "KEY COLON" {
+		t.Errorf("key colon got %+v, want the key-scoped binding to win", doc)
+	}
+	doc, err = repo.ResolveJailbreakDoc("some-other-key", colonModel)
+	if err != nil {
+		t.Fatalf("resolve other key colon: %v", err)
+	}
+	if doc == nil || doc.Prompt != "GLOBAL COLON" {
+		t.Errorf("other key colon got %+v, want the global binding", doc)
+	}
+}
+
 func TestResolveJailbreakDocLongestKeywordWins(t *testing.T) {
 	repo := newJailbreakTestRepo(t)
 	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "aaa-short", Name: "Short", Prompt: "SHORT RULE", Keywords: []JailbreakKeyword{{Text: "deepseek"}}}); err != nil {
@@ -601,5 +654,101 @@ func TestExplainJailbreakDocReportsDisabledPreset(t *testing.T) {
 	}
 	if match.Injected {
 		t.Errorf("explain got %+v, want no injection for a disabled preset", match)
+	}
+}
+
+// A binding written under a provider alias must also arm the canonical id the
+// request path resolves to. A combo lists its member as "cmc-goat/deepseek/…",
+// but every leg is forwarded as "commandcode-goat/deepseek/…", so an exact
+// binding keyed on the alias alone never matched a real request and the
+// toggle looked on while nothing was injected.
+func TestResolveJailbreakDocBindingUnderAliasArmsCanonicalID(t *testing.T) {
+	repo := newJailbreakTestRepo(t)
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "ds", Name: "DS", Prompt: "ALIAS RULE"}); err != nil {
+		t.Fatalf("save preset: %v", err)
+	}
+	if err := repo.SetJailbreakModelPreset("cmc-goat/deepseek/deepseek-v4.1-flash", "ds", true); err != nil {
+		t.Fatalf("bind alias: %v", err)
+	}
+	for _, ids := range [][]string{
+		{"cmc-goat/deepseek/deepseek-v4.1-flash"},
+		{"commandcode-goat/deepseek/deepseek-v4.1-flash"},
+		{"claude-sonnet-5-5", "commandcode-goat/deepseek/deepseek-v4.1-flash"},
+	} {
+		doc, err := repo.ResolveJailbreakDoc("", ids...)
+		if err != nil {
+			t.Fatalf("resolve %v: %v", ids, err)
+		}
+		if doc == nil || doc.Prompt != "ALIAS RULE" {
+			t.Errorf("ids %v got %+v, want the alias binding", ids, doc)
+		}
+	}
+}
+
+// An operator who writes both spellings keeps what they wrote for each: the
+// literal entry must not be overwritten by the other row's alias expansion.
+func TestResolveJailbreakDocLiteralBindingBeatsAliasExpansion(t *testing.T) {
+	repo := newJailbreakTestRepo(t)
+	for _, p := range []JailbreakDoc{
+		{ID: "alias", Name: "Alias", Prompt: "FROM ALIAS"},
+		{ID: "canon", Name: "Canon", Prompt: "FROM CANON"},
+	} {
+		if err := repo.SaveJailbreakPreset(&p); err != nil {
+			t.Fatalf("save %s: %v", p.ID, err)
+		}
+	}
+	if err := repo.SetJailbreakModelPreset("cmc-goat/deepseek/x", "alias", true); err != nil {
+		t.Fatalf("bind alias: %v", err)
+	}
+	if err := repo.SetJailbreakModelPreset("commandcode-goat/deepseek/x", "canon", true); err != nil {
+		t.Fatalf("bind canon: %v", err)
+	}
+	doc, err := repo.ResolveJailbreakDoc("", "commandcode-goat/deepseek/x")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if doc == nil || doc.Prompt != "FROM CANON" {
+		t.Errorf("canonical id got %+v, want its own binding", doc)
+	}
+	doc, err = repo.ResolveJailbreakDoc("", "cmc-goat/deepseek/x")
+	if err != nil {
+		t.Fatalf("resolve alias: %v", err)
+	}
+	if doc == nil || doc.Prompt != "FROM ALIAS" {
+		t.Errorf("alias id got %+v, want its own binding", doc)
+	}
+}
+
+// The key-scoped twin gets the same alias expansion, and its key scope still
+// outranks the global binding for its own key only.
+func TestResolveJailbreakDocKeyBindingUnderAliasArmsCanonicalID(t *testing.T) {
+	repo := newJailbreakTestRepo(t)
+	for _, p := range []JailbreakDoc{
+		{ID: "global", Name: "Global", Prompt: "GLOBAL RULE"},
+		{ID: "keyed", Name: "Keyed", Prompt: "KEYED RULE"},
+	} {
+		if err := repo.SaveJailbreakPreset(&p); err != nil {
+			t.Fatalf("save %s: %v", p.ID, err)
+		}
+	}
+	if err := repo.SetJailbreakModelPreset("commandcode-goat/deepseek/x", "global", true); err != nil {
+		t.Fatalf("bind global: %v", err)
+	}
+	if err := repo.SetJailbreakKeyModelPreset("k1", "cmc-goat/deepseek/x", "keyed", true); err != nil {
+		t.Fatalf("bind keyed: %v", err)
+	}
+	doc, err := repo.ResolveJailbreakDoc("k1", "commandcode-goat/deepseek/x")
+	if err != nil {
+		t.Fatalf("resolve keyed: %v", err)
+	}
+	if doc == nil || doc.Prompt != "KEYED RULE" {
+		t.Errorf("keyed resolve got %+v, want the key-scoped alias binding", doc)
+	}
+	doc, err = repo.ResolveJailbreakDoc("other", "commandcode-goat/deepseek/x")
+	if err != nil {
+		t.Fatalf("resolve other key: %v", err)
+	}
+	if doc == nil || doc.Prompt != "GLOBAL RULE" {
+		t.Errorf("other key got %+v, want the global binding", doc)
 	}
 }

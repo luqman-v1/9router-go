@@ -56,7 +56,23 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 				translator.SetUsage(req.Ctx, streamUsage)
 			}
 		}
-		return proxy.ScanStreamEvents(upstream, func(upstreamEv proxy.SSEEvent) bool {
+		// sawTerminal: the client is owed message_stop. An upstream that ends
+		// without one (truncated or aborted) still answered 200, so the failure
+		// has to be reported in-band or the client reports a malformed stream.
+		sawTerminal := false
+		forward := func(evType string, payload []byte) {
+			// [DONE] is an OpenAI sentinel some Messages-compatible upstreams
+			// append; it is not an Anthropic event and a strict client cannot
+			// parse it.
+			if bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
+				return
+			}
+			if bytes.Contains(payload, []byte(`"message_stop"`)) {
+				sawTerminal = true
+			}
+			writeFrame(evType, payload)
+		}
+		err := proxy.ScanStreamEvents(upstream, func(upstreamEv proxy.SSEEvent) bool {
 			if len(upstreamEv.Data) == 0 {
 				return true
 			}
@@ -66,13 +82,21 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 					if evType == "" {
 						evType = upstreamEv.Event
 					}
-					writeFrame(evType, ev.Payload)
+					forward(evType, ev.Payload)
 				}
 				return true
 			}
-			writeFrame(upstreamEv.Event, upstreamEv.Data)
+			forward(upstreamEv.Event, upstreamEv.Data)
 			return true
 		})
+		if err != nil || !sawTerminal {
+			code, message := proxy.ClassifyStreamAbort(err)
+			_, _ = hw.Write(proxy.BuildStreamErrorBytes(code, message, proxy.SSEFormatClaude))
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		return err
 	}
 
 	// Client requested OpenAI format (/v1/chat/completions) but upstream is Claude Messages SSE.
@@ -105,6 +129,9 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 	}
 	doneSeen := false
 	sawTerminal := false // saw message_delta (with stop_reason) or message_stop
+	sawInbandError := false
+	var inbandCode int
+	var inbandMsg string
 	var writeErr error
 	emit := func(payload []byte) {
 		if doneSeen || writeErr != nil {
@@ -112,6 +139,20 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 		}
 		if bytes.Contains(payload, []byte(`"message_delta"`)) || bytes.Contains(payload, []byte(`"message_stop"`)) {
 			sawTerminal = true
+		}
+		// A provider-injected error event is a failure, not content: the
+		// translator has no frame for it and used to drop the turn's only
+		// explanation, leaving the client a truncated stream with a
+		// fabricated network_error. Swallow it here and report it below,
+		// exactly like the passthrough path's inband handling (#1505).
+		if !sawTerminal {
+			if code, msg, ok := proxy.DetectInbandSSEError(payload); ok {
+				if !sawInbandError {
+					sawInbandError = true
+					inbandCode, inbandMsg = code, msg
+				}
+				return
+			}
 		}
 		trimmed := bytes.TrimSpace(payload)
 		if string(trimmed) == "[DONE]" {
@@ -190,6 +231,26 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 		doneSeen = true
 	}
 
+	// The turn was killed by a provider error event swallowed above. HTTP 200
+	// is already on the wire, so the failure is reported in-band — an error
+	// frame carrying the provider's own reason, never a fabricated
+	// network_error finish_reason — and as the upstream error the fallback
+	// layer classifies (#1505). A Responses client speaks its own event
+	// vocabulary, so it keeps the close the bridge already wrote; the failure
+	// return is what tells the router the turn did not serve. A stream that
+	// recovered past the error and still delivered a terminal frame is not a
+	// failure: the answer stands (sseCopier.inbandFailure's !hasTerminal
+	// rule), and failing it would both retry a served answer and append an
+	// error frame after the [DONE] a strict client already stopped at.
+	if sawInbandError && !sawTerminal {
+		if bridge == nil {
+			if _, werr := hw.Write(proxy.BuildStreamErrorBytes(inbandCode, inbandMsg, proxy.SSEFormatOpenAI)); werr == nil && flusher != nil {
+				flusher.Flush()
+			}
+		}
+		return proxy.UpstreamFailure(inbandCode, inbandMsg)
+	}
+
 	if !doneSeen {
 		// Truncated or mid-stream aborted upstream: mirror SSECopy's terminal
 		// synthesis (PR #4079) so clients like Oh My Pi get an explicit
@@ -214,6 +275,15 @@ func handleClaudeMessagesNonStream(w http.ResponseWriter, req *Request, upstream
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return fmt.Errorf("read claude response body: %w", err)
+	}
+
+	// A 200 body can still be a refusal: MiniMax's mavis gateway answers a
+	// rejected tool call with a Claude-shaped error envelope under HTTP 200.
+	// Translating that first would turn the provider's reason into an empty
+	// completion, so the envelope is read before any conversion and reported
+	// as the upstream failure it is (#1505).
+	if err := proxy.InbandErrorFailure(body); err != nil {
+		return err
 	}
 
 	// Decloak before either return. The passthrough is not exempt: a

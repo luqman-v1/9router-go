@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	json "encoding/json/v2"
 	"reflect"
 	"strings"
@@ -600,5 +601,21 @@ func TestEnsureMessagesFor_Claude55DottedThinking(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A clamped display re-encodes the whole body. The re-encode must not reorder
+// history: Anthropic's prompt cache keys on the exact bytes of every earlier
+// turn, and a transport that sends the bytes as-is (gzip) cannot fix them later.
+func TestSanitizeClaudeThinkingBody_reencodeIsDeterministic(t *testing.T) {
+	body := []byte(`{"model":"m","thinking":{"type":"adaptive","display":"updates"},"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"x","input":{"z":1,"y":2,"x":3,"w":4,"v":5,"u":6,"t":7,"s":8}}]}]}`)
+	first := SanitizeClaudeThinkingBody(body)
+	if bytes.Equal(first, body) {
+		t.Fatal("display was not clamped")
+	}
+	for range 50 {
+		if got := SanitizeClaudeThinkingBody(body); !bytes.Equal(got, first) {
+			t.Fatalf("re-encode changed between calls:\n%s\n%s", first, got)
+		}
 	}
 }

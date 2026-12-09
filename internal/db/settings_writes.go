@@ -147,29 +147,81 @@ func (r *Repo) GetProviderOverride(provider string) (*ProviderOverrides, error) 
 	if err != nil {
 		return nil, err
 	}
+	return providerOverrideFromRaw(raw, provider), nil
+}
+
+// GetProviderOverrideForRequest is the per-request twin: same answer, but the
+// settings row is read at most once per request through the request holder, so
+// the forward path's header-override merge does not pay a row read of its own.
+func (r *Repo) GetProviderOverrideForRequest(ctx context.Context, provider string) (*ProviderOverrides, error) {
+	raw, err := r.settingsRawShared(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return providerOverrideFromRaw(raw, provider), nil
+}
+
+func providerOverrideFromRaw(raw map[string]any, provider string) *ProviderOverrides {
 	all, ok := raw["providerOverrides"].(map[string]any)
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	entry, ok := all[provider].(map[string]any)
 	if !ok {
-		return nil, nil
+		return nil
 	}
-	return &ProviderOverrides{Headers: stringMap(entry["headers"])}, nil
+	ov := &ProviderOverrides{Headers: stringMap(entry["headers"])}
+	if sb, ok := entry["seatBudgetMs"].(float64); ok && sb >= 0 {
+		ov.SeatBudgetMs = int(sb)
+	}
+	if mc, ok := entry["comboMemberAttemptCap"].(float64); ok {
+		v := int(mc)
+		if v < 0 {
+			v = 0
+		}
+		ov.ComboMemberAttemptCap = &v
+	}
+	return ov
 }
 
-// SetProviderOverride stores or clears one provider's override. A nil override
-// deletes the entry, which is how an empty PUT clears it.
+// GetHeaders reports the header overrides, which is the only field the
+// dashboard's provider modal writes. A nil receiver reads as none so a caller
+// clearing an entry needs no separate branch.
+func (o *ProviderOverrides) GetHeaders() map[string]string {
+	if o == nil {
+		return nil
+	}
+	return o.Headers
+}
+
+// SetProviderOverride stores or clears one provider's header override. A nil
+// override, or an empty header set, clears the headers, which is how an empty
+// PUT does it.
+//
+// The entry carries more than headers — seatBudgetMs and the combo member
+// attempt cap are stored beside them — so this writes the headers key and
+// leaves its neighbours alone. Replacing the whole entry would silently drop a
+// cap the operator set from Settings the moment they saved a header from the
+// provider modal, and the cap would revert to the global value without a word.
 func (r *Repo) SetProviderOverride(provider string, override *ProviderOverrides) error {
 	return r.updateSettings(func(existing map[string]any) error {
 		all, _ := existing["providerOverrides"].(map[string]any)
 		if all == nil {
 			all = make(map[string]any)
 		}
-		if override == nil || len(override.Headers) == 0 {
+		entry, _ := all[provider].(map[string]any)
+		if len(override.GetHeaders()) == 0 {
+			delete(entry, "headers")
+		} else {
+			if entry == nil {
+				entry = make(map[string]any, 1)
+			}
+			entry["headers"] = override.Headers
+		}
+		if len(entry) == 0 {
 			delete(all, provider)
 		} else {
-			all[provider] = map[string]any{"headers": override.Headers}
+			all[provider] = entry
 		}
 		if len(all) == 0 {
 			existing["providerOverrides"] = nil
@@ -194,6 +246,22 @@ func (r *Repo) GetGuardrailsEnabled() bool {
 	if err != nil || raw == nil {
 		return true
 	}
+	return guardrailsEnabledFromRaw(raw)
+}
+
+// GuardrailsEnabledForRequest is the per-request twin: same answer and same
+// default-on failure, but the settings row is read at most once per request
+// through the request holder — the outbound tap used to pay a row read of its
+// own on top of the inbound one.
+func (r *Repo) GuardrailsEnabledForRequest(ctx context.Context) bool {
+	raw, err := r.settingsRawShared(ctx)
+	if err != nil || raw == nil {
+		return true
+	}
+	return guardrailsEnabledFromRaw(raw)
+}
+
+func guardrailsEnabledFromRaw(raw map[string]any) bool {
 	switch v := raw["guardrailsEnabled"].(type) {
 	case bool:
 		return v
@@ -249,12 +317,31 @@ const DefaultRateLimitSeconds = 60
 // than through GetSettings: a failed read must not stop a key's own limits from
 // being enforced, so every field falls back to the zero value rather than
 // erroring.
+// GetRateLimitDefaults reads the operator's global fallback. The rate-limit
+// middleware consults it once per request, so the request path uses
+// RateLimitDefaultsForRequest and rides the request's settings holder instead.
 func (r *Repo) GetRateLimitDefaults() RateLimitDefaults {
 	out := RateLimitDefaults{WindowSeconds: DefaultRateLimitSeconds}
 	raw, err := r.GetSettingsRaw()
 	if err != nil || raw == nil {
 		return out
 	}
+	return rateLimitDefaultsFromRaw(raw, out)
+}
+
+// RateLimitDefaultsForRequest is GetRateLimitDefaults on the request's settings
+// holder, so the per-request fallback lookup shares the one row read the rest of
+// the chain already paid for.
+func (r *Repo) RateLimitDefaultsForRequest(ctx context.Context) RateLimitDefaults {
+	out := RateLimitDefaults{WindowSeconds: DefaultRateLimitSeconds}
+	raw, err := r.settingsRawShared(ctx)
+	if err != nil || raw == nil {
+		return out
+	}
+	return rateLimitDefaultsFromRaw(raw, out)
+}
+
+func rateLimitDefaultsFromRaw(raw map[string]any, out RateLimitDefaults) RateLimitDefaults {
 	if v, ok := raw["rateLimitEnabled"].(bool); ok {
 		out.Enabled = v
 	}

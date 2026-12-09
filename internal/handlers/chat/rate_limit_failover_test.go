@@ -104,6 +104,44 @@ func TestRetryAfterWait_Extraction(t *testing.T) {
 	}
 }
 
+func TestRetryInfoDelay_SnakeCase(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want time.Duration
+	}{
+		{"detail snake_case", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retry_delay":"60s"}]}}`, 60 * time.Second},
+		{"metadata snake_case", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","metadata":{"retry_delay":"45s"}}]}}`, 45 * time.Second},
+		{"detail camelCase wins", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"30s","retry_delay":"90s"}]}}`, 30 * time.Second},
+		{"detail snake_case fallback when camelCase invalid", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"invalid","retry_delay":"75s"}]}}`, 75 * time.Second},
+		{"metadata snake_case fallback", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","metadata":{"retryDelay":"","retry_delay":"50s"}}]}}`, 50 * time.Second},
+		// Mixed carriers across details: an existing valid camelCase value in a
+		// later detail still wins over a snake_case value in an earlier one,
+		// matching upstream parseStructuredRetryDelayField precedence.
+		{"mixed detail snake then metadata camel", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retry_delay":"90s"},{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"retryDelay":"30s"}}]}}`, 30 * time.Second},
+		{"mixed metadata snake then detail camel", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"retry_delay":"90s"}},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"30s"}]}}`, 30 * time.Second},
+		// With every camelCase carrier empty the snake_case tier decides in
+		// document order, so the earlier detail's 90s wins.
+		{"mixed both camel empty falls to snake in document order", `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retry_delay":"90s"},{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"retryDelay":"","retry_delay":"45s"}}]}}`, 90 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := retryInfoDelay([]byte(tt.body))
+			if !ok || got != tt.want {
+				t.Errorf("retryInfoDelay() = (%v, %v), want (%v, true)", got, ok, tt.want)
+			}
+			ue := &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(tt.body)}
+			gotWait, okWait := retryAfterWait(ue)
+			if !okWait || gotWait != tt.want {
+				t.Errorf("retryAfterWait() = (%v, %v), want (%v, true)", gotWait, okWait, tt.want)
+			}
+			if gotCooldown := retryableCooldownSec(http.StatusTooManyRequests, 2*time.Second, ue, ""); gotCooldown != int(tt.want/time.Second) {
+				t.Errorf("retryableCooldownSec() = %d, want %d", gotCooldown, int(tt.want/time.Second))
+			}
+		})
+	}
+}
+
 // TestRetryableCooldownSec pins how long a failed account stays parked. The
 // classifier's own backoff is the baseline, not the answer: an account Google
 // said to leave alone for two minutes used to be handed back after two

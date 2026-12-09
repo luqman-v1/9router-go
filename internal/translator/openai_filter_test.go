@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"testing"
 )
@@ -200,6 +201,17 @@ func TestFilterToOpenAIFormat(t *testing.T) {
 			t.Fatalf("messages = %+v, want the emptied message removed", msgs)
 		}
 	})
+	t.Run("user with missing or null content dropped", func(t *testing.T) {
+		out := filterBody(t, map[string]any{"messages": []any{
+			map[string]any{"role": "user"},
+			map[string]any{"role": "user", "content": nil},
+			map[string]any{"role": "user", "content": "hi"},
+		}})
+		msgs := out["messages"].([]any)
+		if len(msgs) != 1 || msgs[0].(map[string]any)["content"] != "hi" {
+			t.Fatalf("messages = %+v, want only user message with content", msgs)
+		}
+	})
 }
 
 func TestNormalizeToolChoice(t *testing.T) {
@@ -345,5 +357,168 @@ func TestStripContentTypes(t *testing.T) {
 	StripContentTypes(b, []string{"image"})
 	if b["messages"].([]any)[0].(map[string]any)["content"] != "" {
 		t.Fatalf("emptied = %+v", b["messages"])
+	}
+}
+
+// A tool declaration with no description, or with "", must not carry
+// "description": "" to the wire: Bedrock Converse rejects that with HTTP 400
+// (Bifrost prior art 8b159112ed (#10464) — not decolua parity).
+func TestNormalizeToolsOmitsEmptyDescription(t *testing.T) {
+	const emptySchema = `{"properties":{},"type":"object"}`
+	tests := []struct {
+		name        string
+		tool        map[string]any
+		wantDesc    string
+		wantNoDesc  bool
+		wantParams  string
+		cacheMarked bool
+	}{
+		{
+			name: "input_schema without description",
+			tool: map[string]any{
+				"name":         "read",
+				"input_schema": jsontext.Value(emptySchema),
+			},
+			wantNoDesc: true,
+			wantParams: emptySchema,
+		},
+		{
+			name: "input_schema with empty description",
+			tool: map[string]any{
+				"name":         "read",
+				"description":  "",
+				"input_schema": jsontext.Value(emptySchema),
+			},
+			wantNoDesc: true,
+			wantParams: emptySchema,
+		},
+		{
+			name: "input_schema with description",
+			tool: map[string]any{
+				"name":         "read",
+				"description":  "read a file",
+				"input_schema": jsontext.Value(emptySchema),
+			},
+			wantDesc:   "read a file",
+			wantParams: emptySchema,
+		},
+		{
+			name: "input_schema without description keeps cache_control",
+			tool: map[string]any{
+				"name":          "read",
+				"input_schema":  jsontext.Value(emptySchema),
+				"cache_control": map[string]any{"type": "ephemeral"},
+			},
+			wantNoDesc:  true,
+			wantParams:  emptySchema,
+			cacheMarked: true,
+		},
+		{
+			name:        "description only with empty description",
+			tool:        map[string]any{"name": "noop", "description": ""},
+			wantNoDesc:  true,
+			wantParams:  `{"properties":{},"type":"object"}`,
+			cacheMarked: false,
+		},
+		{
+			name:        "description only with description",
+			tool:        map[string]any{"name": "noop", "description": "does nothing"},
+			wantDesc:    "does nothing",
+			wantParams:  `{"properties":{},"type":"object"}`,
+			cacheMarked: false,
+		},
+	}
+
+	enc := json.Deterministic(true)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := filterBodyWith(t, map[string]any{
+				"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+				"tools":    []any{tt.tool},
+			}, FilterOptions{PreserveCacheControl: true})
+			tools, ok := out["tools"].([]any)
+			if !ok || len(tools) != 1 {
+				t.Fatalf("tools = %+v", out["tools"])
+			}
+			fnWrap := tools[0].(map[string]any)
+			if fnWrap["type"] != "function" {
+				t.Fatalf("type = %v", fnWrap["type"])
+			}
+			if _, marked := fnWrap["cache_control"]; marked != tt.cacheMarked {
+				t.Fatalf("cache_control present = %v, want %v", marked, tt.cacheMarked)
+			}
+			fn := fnWrap["function"].(map[string]any)
+			if fn["name"] != tt.tool["name"] {
+				t.Errorf("name = %v, want %v", fn["name"], tt.tool["name"])
+			}
+			desc, has := fn["description"]
+			switch {
+			case tt.wantNoDesc && has:
+				t.Errorf("description = %q, want the key omitted", desc)
+			case !tt.wantNoDesc && !has:
+				t.Errorf("description omitted, want %q", tt.wantDesc)
+			case !tt.wantNoDesc && desc != tt.wantDesc:
+				t.Errorf("description = %q, want %q", desc, tt.wantDesc)
+			}
+			gotParams, err := json.Marshal(fn["parameters"], enc)
+			if err != nil {
+				t.Fatalf("marshal parameters: %v", err)
+			}
+			if string(gotParams) != tt.wantParams {
+				t.Errorf("parameters = %s, want %s", gotParams, tt.wantParams)
+			}
+		})
+	}
+}
+
+func TestNormalizeToolsFunctionDeclarationsOmitsEmptyDescription(t *testing.T) {
+	decl := func(extra map[string]any) map[string]any {
+		d := map[string]any{"name": "read_file"}
+		for k, v := range extra {
+			d[k] = v
+		}
+		return map[string]any{"functionDeclarations": []any{d}}
+	}
+	params := `{"properties":{},"type":"object"}`
+	tests := []struct {
+		name       string
+		decl       map[string]any
+		wantDesc   string
+		wantNoDesc bool
+	}{
+		{name: "declaration without description", decl: decl(nil), wantNoDesc: true},
+		{name: "declaration with empty description", decl: decl(map[string]any{"description": ""}), wantNoDesc: true},
+		{name: "declaration with description", decl: decl(map[string]any{"description": "read a file"}), wantDesc: "read a file"},
+	}
+
+	enc := json.Deterministic(true)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := filterBody(t, map[string]any{
+				"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+				"tools":    []any{tt.decl},
+			})
+			tools := out["tools"].([]any)
+			if len(tools) != 1 {
+				t.Fatalf("tools = %+v", tools)
+			}
+			fn := tools[0].(map[string]any)["function"].(map[string]any)
+			desc, has := fn["description"]
+			switch {
+			case tt.wantNoDesc && has:
+				t.Errorf("description = %q, want the key omitted", desc)
+			case !tt.wantNoDesc && !has:
+				t.Errorf("description omitted, want %q", tt.wantDesc)
+			case !tt.wantNoDesc && desc != tt.wantDesc:
+				t.Errorf("description = %q, want %q", desc, tt.wantDesc)
+			}
+			gotParams, err := json.Marshal(fn["parameters"], enc)
+			if err != nil {
+				t.Fatalf("marshal parameters: %v", err)
+			}
+			if string(gotParams) != params {
+				t.Errorf("parameters = %s, want %s", gotParams, params)
+			}
+		})
 	}
 }

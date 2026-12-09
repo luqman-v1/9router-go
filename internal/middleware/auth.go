@@ -61,25 +61,22 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			}
 
 			// F-14: Check key expiry
-			if apiKeyObj.ExpiresAt != nil && *apiKeyObj.ExpiresAt != "" {
-				expires, err := time.Parse(time.RFC3339, *apiKeyObj.ExpiresAt)
-				if err == nil && time.Now().After(expires) {
-					handlerutil.WriteJSONError(w, http.StatusUnauthorized, "API key expired.")
-					return
-				}
+			if isApiKeyExpired(apiKeyObj, time.Now()) {
+				handlerutil.WriteJSONError(w, http.StatusUnauthorized, "API key expired.")
+				return
 			}
 
 			// F-14 usage accounting. Best-effort: the row write must never turn
 			// a served request into a failure, and a failed write only means the
-			// resale bookkeeping undercounts by one.
+			// resale bookkeeping undercounts. The count is accumulated in memory
+			// and flushed as one delta per key per interval, so this no longer
+			// costs a SQLite write on every request.
 			//
 			// It runs after every check that can reject, so a request refused for
 			// a bad key, a disabled key, or an expired contract is never counted
 			// as usage.
 			if apiKeyObj.ID != "" {
-				if uErr := repo.UpdateApiKeyUsage(apiKeyObj.ID); uErr != nil {
-					log.Warn("auth", "api key usage update failed", "key", apiKeyObj.ID, "error", uErr)
-				}
+				repo.RecordApiKeyUsage(apiKeyObj.ID)
 			}
 
 			// Inject API Key info into the request context for downstream handlers/logging
@@ -117,6 +114,14 @@ func verifyApiKey(plaintext string, apiKey *models.APIKey) bool {
 		return true
 	}
 	return keikey.Verify(plaintext, *apiKey.KeyHash)
+}
+
+func isApiKeyExpired(apiKey *models.APIKey, now time.Time) bool {
+	if apiKey == nil || apiKey.ExpiresAt == nil || *apiKey.ExpiresAt == "" {
+		return false
+	}
+	expires, err := time.Parse(time.RFC3339, *apiKey.ExpiresAt)
+	return err == nil && now.After(expires)
 }
 
 // GetAuthenticatedApiKey retrieves the authenticated APIKey object from the request context.

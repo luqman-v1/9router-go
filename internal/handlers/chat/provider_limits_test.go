@@ -387,7 +387,7 @@ func TestResolveModel_UnusableNodeStillResolvesToTheNode(t *testing.T) {
 		ContractExpiresAt: time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339),
 	})
 
-	info, err := handler.resolveModel("node-nara/glm-5.3")
+	info, err := handler.resolveModel(context.Background(), "node-nara/glm-5.3")
 	if err != nil {
 		t.Fatalf("resolveModel: %v", err)
 	}

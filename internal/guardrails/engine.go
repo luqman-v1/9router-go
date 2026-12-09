@@ -24,7 +24,55 @@ func NewEngine(detectors []string, action Action) *Engine {
 	if action == "" {
 		action = ActionLogOnly
 	}
-	return &Engine{detectors: detectors, action: action}
+	return &Engine{detectors: resolveDetectorNames(detectors), action: action}
+}
+
+// detectorGroups maps a detector name to the group it runs in. The detectors are
+// declared in three lists and the engine runs lists, so a request naming a single
+// detector has to be resolved to its list or it matches nothing.
+var detectorGroups = func() map[string]string {
+	out := map[string]string{}
+	for group, list := range map[string][]detector{
+		"pii":       piiDetectors,
+		"injection": injectionDetectors,
+		"secrets":   secretDetectors,
+	} {
+		for _, d := range list {
+			out[d.name] = group
+		}
+	}
+	return out
+}()
+
+// resolveDetectorNames widens what NewEngine accepts.
+//
+// The engine runs detector GROUPS — pii, injection, secrets — because the
+// detectors are declared in lists. An operator who names one detector, as the
+// settings surface invites them to, got an engine that ran nothing at all: the
+// name matched no group and every group's run was skipped. That is a silent
+// failure, the worst kind for a security policy, so a name is now resolved to the
+// group it belongs to and both spellings work.
+//
+// A group name passes through, and a name that is neither a group nor a known
+// detector passes through too, so an unknown spelling fails loudly elsewhere
+// rather than being quietly dropped here.
+func resolveDetectorNames(names []string) []string {
+	if len(names) == 0 {
+		return names
+	}
+	out := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, n := range names {
+		if group, ok := detectorGroups[n]; ok {
+			n = group
+		}
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
 }
 
 // NewEngineWithCustom builds an engine with detector names, action, and custom patterns.
@@ -145,6 +193,27 @@ func (e *Engine) ScanJSON(payload any) (any, *Decision) {
 			return t
 		case map[string]any:
 			for k, val := range t {
+				// A string value is scanned with its key in front of it: the
+				// labelled detector needs "client_secret" to be in the scanned
+				// text to fire, and a structured body presents the value alone.
+				// The value is masked from its own findings, never sliced out
+				// of the mutated join: a detector that fires inside the key
+				// shortens the join, and slicing at the original key length
+				// then runs past the end of the shortened text.
+				if s, ok := val.(string); ok {
+					prefix := len(k) + len(": ")
+					d := e.Scan(k + ": " + s)
+					worst = StrictestAction(worst, d.Action)
+					findings, spans := splitMapFindings(prefix, d.Findings)
+					all = append(all, findings...)
+					if d.Action == ActionMask {
+						if masked := maskFindings(s, spans); masked != s {
+							mutated = true
+							t[k] = masked
+						}
+					}
+					continue
+				}
 				t[k] = walk(val)
 			}
 			return t
@@ -170,4 +239,51 @@ func boolMutated(b bool) string {
 		return "1"
 	}
 	return ""
+}
+
+// splitMapFindings splits the findings of a map value that was scanned
+// together with its key into the audit entries and the mask spans.
+//
+// The findings carry offsets into the joined "key: value" text, so the key's
+// own matches and the value's matches have to be told apart before anything
+// is rewritten: a match inside the key says nothing about the value's bytes,
+// and a match that starts in the key and runs into the value — the labelled
+// detector firing on "client_secret: <value>" — redacts only the value's half
+// of it, because the label itself stays in the key.
+//
+// Key matches keep their key-relative offsets in the audit entries but never
+// become mask spans: a JSON key is request structure, and renaming it would
+// change the shape of the request the provider receives. Value matches are
+// rebased onto the value. Spans are ordered widest-first at the same start, so
+// the span covering more of the value wins the overlap instead of leaving a
+// tail of it unmasked.
+func splitMapFindings(prefix int, findings []Finding) ([]Finding, []Finding) {
+	if len(findings) == 0 {
+		return nil, nil
+	}
+	var kept []Finding
+	var spans []Finding
+	for _, f := range findings {
+		start := f.Start - prefix
+		end := f.End - prefix
+		switch {
+		case end <= 0:
+			// Wholly inside the key: audited, left alone.
+			kept = append(kept, f)
+		case start < 0:
+			// Starts in the key, runs into the value: the label lives in the
+			// key, so the value's half is masked flat.
+			kept = append(kept, Finding{Detector: f.Detector, Entity: f.Entity, Start: 0, End: end, Severity: f.Severity, Redacted: redactMask})
+			spans = append(spans, Finding{Start: 0, End: end, Redacted: redactMask})
+		default:
+			kept = append(kept, Finding{Detector: f.Detector, Entity: f.Entity, Start: start, End: end, Severity: f.Severity, Redacted: f.Redacted})
+			spans = append(spans, Finding{Start: start, End: end, Redacted: f.Redacted})
+		}
+	}
+	for i := 1; i < len(spans); i++ {
+		for j := i; j > 0 && (spans[j].Start < spans[j-1].Start || spans[j].Start == spans[j-1].Start && spans[j].End > spans[j-1].End); j-- {
+			spans[j], spans[j-1] = spans[j-1], spans[j]
+		}
+	}
+	return kept, spans
 }

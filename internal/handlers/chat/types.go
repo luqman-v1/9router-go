@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -53,6 +54,13 @@ type ChatHandler struct {
 	Repo       *db.Repo
 	Client     *http.Client
 	TokenSaver *shared.TokenSaverConfig
+	// WebSearch/WebFetch execute model-issued web tool calls for the
+	// hosted-web loop (`shapeOpenCodeFreeBody` replaces a hosted web_search /
+	// web_fetch declaration with these functions, and the executor feeds the
+	// results back to the model). Nil means the loop reports "unavailable" to
+	// the model instead of failing the turn.
+	WebSearch func(context.Context, string) (string, error)
+	WebFetch  func(context.Context, string) (string, error)
 	// RateLimiter is the process-wide limiter the request path charges against.
 	// The handler holds it so the metering path can reconcile a TPM
 	// reservation once the real usage is known: the estimate is taken
@@ -72,6 +80,19 @@ type ChatHandler struct {
 	stickyMu    sync.Mutex
 	stickyState map[string]*comboStickyState
 
+	// strategyMu guards strategyState, the per-combo order state behind the
+	// lkgp, least-used and strict-random orderings (combo_order_strategies.go).
+	strategyMu    sync.Mutex
+	strategyState map[string]*comboOrderState
+
+	// sortMetrics/sortMu is the provider.sort snapshot cache: one TTL'd
+	// fold of the requestDetails ring per handler, shared by every
+	// steered request, so latency/throughput sorting costs nothing extra
+	// on the hot path (provider_sort.go). Zero value serves an empty
+	// snapshot, which degrades to no reordering until the first load.
+	sortMu     sync.Mutex
+	sortSnap   sortMetrics
+	sortSnapAt time.Time
 	// deprecationCache throttles kv writes when a provider retires a model:
 	// every request at a dead combo entry arrives as a fresh 410, and each
 	// one would otherwise upsert the same row.

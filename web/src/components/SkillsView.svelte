@@ -1,5 +1,6 @@
 <script lang="ts">
   import { copyToClipboard } from '../lib/clipboard'
+  import { api, type FeaturedSkill, type SkillSearchHit } from '../api/client'
 
   interface Skill {
     id: string
@@ -87,6 +88,43 @@
   ]
 
   let copiedMap = $state<Record<string, boolean>>({})
+
+  // Live search over the GitHub topic:agent-skills ecosystem, plus the curated
+  // featured list served by the same endpoint pair.
+  let ghQuery = $state('')
+  let ghResults = $state<SkillSearchHit[]>([])
+  let ghLoading = $state(false)
+  let ghError = $state('')
+  let ghSearched = $state(false)
+  let featured = $state<FeaturedSkill[]>([])
+
+  $effect(() => {
+    api
+      .featuredSkills()
+      .then((res) => {
+        featured = res.skills
+      })
+      .catch(() => {
+        // A featured list is decoration; the search below is the feature.
+      })
+  })
+
+  async function searchSkills() {
+    const q = ghQuery.trim()
+    if (!q || ghLoading) return
+    ghLoading = true
+    ghError = ''
+    ghSearched = true
+    try {
+      const res = await api.searchSkills(q)
+      ghResults = res.results
+    } catch (err) {
+      ghResults = []
+      ghError = err instanceof Error ? err.message : 'Search failed'
+    } finally {
+      ghLoading = false
+    }
+  }
 
   function getSkillRawUrl(id: string): string {
     return `${rawBaseUrl}/${id}/SKILL.md`
@@ -205,6 +243,94 @@
         </div>
       </div>
     {/each}
+  </div>
+
+  <!-- GitHub agent-skills live search -->
+  <div class="p-5 rounded-[14px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)] space-y-4">
+    <div>
+      <h2 class="text-sm font-semibold text-text-main">Agent Skills on GitHub</h2>
+      <p class="text-xs text-text-muted mt-0.5">
+        Search the <code class="font-mono text-[11px]">topic:agent-skills</code> ecosystem — 37,000+ open-source
+        agent skills.
+      </p>
+    </div>
+
+    <div class="flex gap-2">
+      <input
+        bind:value={ghQuery}
+        type="search"
+        placeholder="Search skills — e.g. reverse engineering, diagrams, humanizer"
+        onkeydown={(e) => e.key === 'Enter' && searchSkills()}
+        class="min-w-0 flex-1 px-3.5 py-2 rounded-lg bg-surface-2 border border-border-subtle text-xs text-text-main placeholder:text-text-subtle focus:outline-none focus:border-brand-500"
+      />
+      <button
+        type="button"
+        onclick={() => searchSkills()}
+        disabled={ghLoading}
+        class="px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+      >
+        <span class="material-symbols-outlined text-[14px]">{ghLoading ? 'progress_activity' : 'search'}</span>
+        <span>{ghLoading ? 'Searching' : 'Search'}</span>
+      </button>
+    </div>
+
+    {#if ghError}
+      <p class="text-xs text-red-500">{ghError}</p>
+    {/if}
+
+    {#if ghSearched && !ghLoading && !ghError && ghResults.length === 0}
+      <p class="text-xs text-text-muted">No skills matched. Try a broader term.</p>
+    {/if}
+
+    {#each ghResults as hit (hit.fullName)}
+      <div class="flex items-start gap-3 p-3 rounded-lg bg-surface-2 border border-border-subtle">
+        <img
+          src={hit.avatar}
+          alt=""
+          class="w-7 h-7 rounded-full shrink-0 border border-border-subtle"
+          loading="lazy"
+        />
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <a
+              href={hit.url}
+              target="_blank"
+              rel="noreferrer"
+              class="text-xs font-semibold text-text-main hover:text-brand-500 transition-colors truncate"
+            >
+              {hit.fullName}
+            </a>
+            <span class="inline-flex items-center gap-1 text-[11px] text-text-muted">
+              <span class="material-symbols-outlined text-[12px]">star</span>
+              {hit.stars}
+            </span>
+          </div>
+          {#if hit.description}
+            <p class="text-[11px] text-text-muted mt-0.5 line-clamp-2">{hit.description}</p>
+          {/if}
+        </div>
+      </div>
+    {/each}
+
+    {#if featured.length > 0}
+      <div class="pt-1">
+        <h3 class="text-xs font-medium text-text-muted mb-2">Featured</h3>
+        <div class="flex flex-wrap gap-2">
+          {#each featured as f (f.repo)}
+            <a
+              href={`https://github.com/${f.repo}`}
+              target="_blank"
+              rel="noreferrer"
+              title={`${f.why} — install: ${f.install}`}
+              class="px-2.5 py-1.5 rounded-lg bg-surface-2 border border-border-subtle text-[11px] font-medium text-text-main hover:border-brand-500 hover:text-brand-500 transition-colors inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[12px]">extension</span>
+              {f.name}
+            </a>
+          {/each}
+        </div>
+      </div>
+    {/if}
   </div>
 
   <!-- Bottom card: More on GitHub -->

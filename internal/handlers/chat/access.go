@@ -7,7 +7,7 @@ import (
 	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
-	"9router/proxy/internal/thinking"
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -292,46 +292,14 @@ func parseAllowRules(patterns []string) (allows, denies []string, entries int) {
 // allowlist written as `gpt-4o` covers an `openai/gpt-4o` call and vice versa.
 // It only READS the resolved provider, for matching; it never substitutes one.
 func (h *ChatHandler) accessCandidates(modelID string) []string {
-	bare := stripModelContextMarker(strings.TrimSpace(modelID))
-	// A "(level)" suffix is a request override, not part of the model id, so
-	// it comes off before the candidates are derived: an allowlist names
-	// models, and "gpt-5(high)" is the same model as "gpt-5".
-	if clean, _ := thinking.ParseSuffix(bare); clean != "" {
-		bare = clean
-	}
-	out := make([]string, 0, 3)
-	add := func(v string) {
-		if v == "" {
-			return
-		}
-		for _, existing := range out {
-			if existing == v {
-				return
-			}
-		}
-		out = append(out, v)
-	}
-
-	add(bare)
-	add(modelID)
-	if info, err := h.resolveModel(bare); err == nil && info != nil && info.Provider != "" {
-		add(info.Provider + "/" + info.Model)
-	}
-	return out
+	return h.accessCandidatesCtx(context.Background(), modelID)
 }
 
 // checkModelAccess is the dispatch gate. Callers run it after the bypass path
 // (synthetic warmup/keepalive traffic never reaches a provider and so is never
 // a real access request) and before any connection selection.
 func (h *ChatHandler) checkModelAccess(key *models.APIKey, modelID string) error {
-	patterns, err := h.effectiveAllowedModels(key)
-	if err != nil {
-		return err
-	}
-	if modelAllowed(patterns, h.accessCandidates(modelID)...) {
-		return nil
-	}
-	return &ErrModelNotAllowed{Model: modelID}
+	return h.checkModelAccessCtx(context.Background(), key, modelID)
 }
 
 // writeModelAccessError maps a gate error onto the wire: a policy failure is 503,
@@ -395,7 +363,14 @@ func (h *ChatHandler) enforceModelAccess(w http.ResponseWriter, r *http.Request,
 	if modelID == "" {
 		return true
 	}
-	err := h.checkModelAccess(requestKey(r), modelID)
+	// A gateway-executed tool call (the hosted-web loop) re-enters the media
+	// lane on behalf of a request whose key already passed this gate; the
+	// synthesized request carries no credential of its own. The marker is set
+	// only by in-process code, never from an inbound header.
+	if handlerutil.IsInternalTool(r.Context()) {
+		return true
+	}
+	err := h.checkModelAccessCtx(r.Context(), requestKey(r), modelID)
 	if err == nil {
 		return true
 	}
@@ -419,8 +394,8 @@ func (h *ChatHandler) EnforceModelAccess(w http.ResponseWriter, r *http.Request,
 // filterModelsByAccess narrows a published model list to what the calling key
 // may dispatch. It reads the allowlist through effectiveAllowedModels — the
 // same loader checkModelAccess uses — so the two cannot disagree.
-func (h *ChatHandler) filterModelsByAccess(key *models.APIKey, data []ModelInfoObject) ([]ModelInfoObject, error) {
-	patterns, err := h.effectiveAllowedModels(key)
+func (h *ChatHandler) filterModelsByAccess(r *http.Request, key *models.APIKey, data []ModelInfoObject) ([]ModelInfoObject, error) {
+	patterns, err := h.allowedModelsForRequest(r.Context(), key)
 	if err != nil {
 		return nil, err
 	}

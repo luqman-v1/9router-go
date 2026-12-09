@@ -67,6 +67,10 @@ type CodexConnectionQuota struct {
 	HasSession bool
 	HasWeekly  bool
 	Plan       string
+	// LimitLifted records a snapshot that explicitly reported the limit NOT
+	// reached — the only trace an out-of-band reset (a reset credit consumed
+	// in the Codex app) leaves behind.
+	LimitLifted bool
 }
 
 var (
@@ -144,20 +148,62 @@ func BlockCodexConnectionUntil(connectionID string, resetAt time.Time) {
 	log.Warn("codex_quota", "connection blocked until reset", "conn", shortConnID(connectionID), "resetAt", resetAt.Format(time.RFC3339))
 }
 
+// codexQuotaAccessToken finds the bearer RefreshCodexQuota needs on a row so a
+// probe can run from the picker, read the way the plan ranking reads it.
+func codexQuotaAccessToken(c *models.ProviderConnection) string {
+	data := connDataForRanking(c)
+	if data == nil {
+		return ""
+	}
+	if data.APIKey != "" {
+		return data.APIKey
+	}
+	return data.AccessToken
+}
+
+// probeCodexQuotaUnblocks re-reads wham/usage for parked rows and reports
+// whether any was released. The only other refresh trigger is a fresh 429 on
+// the row — which the filter exists to avoid spending — so without this an
+// out-of-band reset stays locked until the stale deadline. Throttled by
+// MinCodexQuotaRefreshInterval; a probe error leaves the block alone, so a
+// failing wham endpoint keeps today's behavior.
+func probeCodexQuotaUnblocks(ctx context.Context, conns []*models.ProviderConnection) bool {
+	released := false
+	for _, c := range conns {
+		if c == nil {
+			continue
+		}
+		if tok := codexQuotaAccessToken(c); tok != "" {
+			if _, err := RefreshCodexQuota(ctx, nil, c.ID, tok); err != nil {
+				continue
+			}
+		}
+		released = released || !IsCodexConnectionExhausted(c.ID)
+	}
+	return released
+}
+
 // filterCodexQuotaExhausted drops the Codex accounts whose cached window is
 // spent. The 429 failover rotates over the whole candidate list and the
 // least-recently-used pick stamps whichever row it reaches, so a parked
 // account consumed the rotation's stamp — and a resolver pass — for a request
-// it could never serve. An empty result keeps the input: the selector still
-// refuses those rows one by one, so the all-parked case keeps its existing
-// error path instead of turning into "no available connections".
-func filterCodexQuotaExhausted(provider string, conns []*models.ProviderConnection) []*models.ProviderConnection {
+// it could never serve. When every candidate is parked the rows are re-probed
+// before the all-parked answer, so the fail-open path does not spend a real
+// request rediscovering the same 429. An empty result keeps the input: the
+// selector still refuses those rows one by one, so the all-parked case keeps
+// its existing error path instead of turning into "no available connections".
+func filterCodexQuotaExhausted(ctx context.Context, provider string, conns []*models.ProviderConnection) []*models.ProviderConnection {
 	if provider != "codex" {
 		return conns
 	}
 	live := lo.Filter(conns, func(c *models.ProviderConnection, _ int) bool {
 		return c != nil && !IsCodexConnectionExhausted(c.ID)
 	})
+	if len(live) == 0 && probeCodexQuotaUnblocks(ctx, conns) {
+		live = lo.Filter(conns, func(c *models.ProviderConnection, _ int) bool {
+			return c != nil && !IsCodexConnectionExhausted(c.ID)
+		})
+	}
 	if len(live) == 0 {
 		return conns
 	}
@@ -237,7 +283,7 @@ func RefreshCodexQuota(ctx context.Context, client *http.Client, connectionID, a
 
 // codexQuotaFromUsage converts a wham snapshot into the cached shape.
 func codexQuotaFromUsage(usage *codexquota.Usage) CodexConnectionQuota {
-	q := CodexConnectionQuota{Plan: usage.Plan}
+	q := CodexConnectionQuota{Plan: usage.Plan, LimitLifted: usage.LimitReached != nil && !*usage.LimitReached}
 	if usage.Session != nil {
 		q.Session = CodexQuotaWindow{
 			RemainingPercentage: usage.Session.Remaining(),
@@ -257,13 +303,17 @@ func codexQuotaFromUsage(usage *codexquota.Usage) CodexConnectionQuota {
 
 // codexApplyActiveBlock re-asserts a block that has not yet expired. A 429
 // proved the window closed even if wham/usage still reads optimistic, so an
-// optimistic refresh must not resurrect the connection. Caller holds
-// codexQuotaMu.
+// optimistic refresh must not resurrect the connection. The one exception is a
+// snapshot explicitly reporting limit_reached false: that is upstream saying
+// the window was opened out of band, which the percentages lag behind.
+// Caller holds codexQuotaMu.
 func codexApplyActiveBlock(connectionID string, fresh CodexConnectionQuota, now time.Time) CodexConnectionQuota {
 	prev, ok := codexQuotaCache[connectionID]
-	if !ok || !prev.HasSession {
+	if !ok || !prev.HasSession || fresh.LimitLifted {
 		return fresh
 	}
+	// The 429 path only ever parks the session width, so the weekly reading
+	// always wins: re-asserting a stale weekly value would be this bug again.
 	if prev.Session.codexQuotaExhausted(now) && !fresh.Session.codexQuotaExhausted(now) {
 		fresh.Session = prev.Session
 		fresh.HasSession = true

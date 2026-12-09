@@ -1,20 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import {
-    Check,
-    Download,
-    Key,
-    Laptop,
-    Loader2,
-    PanelLeft,
-    RefreshCw,
-    Save,
-    Shield,
-    Sliders,
-    Upload,
-    User,
-    Zap
-  } from 'lucide-svelte'
+  import { Check, Download, Laptop, Loader2, RefreshCw, Save, Shield, Sliders, Upload, User, Zap } from 'lucide-svelte'
   import Card from '../lib/ui/Card.svelte'
   import Toggle from '../lib/ui/Toggle.svelte'
   import Modal from '../lib/ui/Modal.svelte'
@@ -22,54 +8,16 @@
   import Input from '../lib/ui/Input.svelte'
   import { api, getAuthHeaders, responseErrorMessage, type DatabaseStats, type Settings } from '../api/client'
   import { isCompactUnitsEnabled, isProviderTogglePersistent, setCompactUnits, setProviderTogglePersistent } from '../lib/compactNumber'
-  import {
-    isAdvancedSettingsVisible,
-    isDetailsExpandedByDefault,
-    setAdvancedSettingsVisible,
-    setDetailsExpandedByDefault,
-    ANIMATION_LEVELS,
-    getAnimationLevel,
-    setAnimationLevel,
-  } from '../lib/displayPrefs'
+  import { oidcClientSecretUpdate } from '../lib/oidcSettings'
+  import { isAdvancedSettingsVisible, setAdvancedSettingsVisible, ANIMATION_LEVELS, getAnimationLevel, setAnimationLevel } from '../lib/displayPrefs'
   import {
     isFavoritesEnabled,
     isIconRailEnabled,
     setFavoritesEnabled,
     setIconRailEnabled,
   } from '../lib/sidebarPrefs.svelte'
-  import {
-    USAGE_PANEL_FIXED_POSITION,
-    USAGE_PANEL_GROUPS,
-    USAGE_PANEL_ORDERABLE_GROUPS,
-    USAGE_PANEL_PRESETS,
-    type UsagePanelGroupId,
-    type UsagePanelId,
-    type UsagePanelPreset,
-    activeUsagePreset,
-    applyUsagePreset,
-    isPanelVisible,
-    movePanel,
-    panelOrder,
-    resetPanelOrder,
-    saveUsagePanels,
-    sendPanelTo,
-    setPanelVisible,
-    usagePanelsDirty,
-  } from '../lib/usagePanel.svelte'
-  import {
-    ALWAYS_VISIBLE_NAV_IDS,
-    NAV_PRESETS,
-    activeNavPreset,
-    arrangedNavGroups,
-    dropNavEntry,
-    moveNavEntry,
-    navPresetHidden,
-    normalizeNavOrder,
-    orderHiddenNav,
-    setNavVisible,
-    type NavEntry,
-    type NavPreset,
-  } from '../lib/nav'
+  import { saveUsagePanels, usagePanelsDirty } from '../lib/usagePanel.svelte'
+  import { normalizeNavOrder, orderHiddenNav } from '../lib/nav'
   import {
     CURRENCY_CATALOG,
     DEFAULT_RATES,
@@ -79,6 +27,10 @@
     normalizeDisplayCurrency,
     type DisplayCurrency
   } from '../lib/currency'
+  import ProfileLayoutEditor from './profile/ProfileLayoutEditor.svelte'
+  import RoutingStrategyCard from './profile/RoutingStrategyCard.svelte'
+  import SsoCard from './profile/SsoCard.svelte'
+  import BrandingCard from './profile/BrandingCard.svelte'
   import { setDisplayCurrency } from '../lib/currency.svelte'
 
   interface Props {
@@ -94,7 +46,6 @@
   // General Settings State
   let requireLogin = $state(false)
   let sessionTimeout = $state('24h')
-  let enableObservability = $state(false)
   let observabilityMode = $state<'full' | 'errors_only' | 'off'>('full')
   let retentionDays = $state<number>(7)
   let maxRequestRecords = $state<number>(5000)
@@ -116,9 +67,6 @@
   let loginLogo = $state('')
   let trayAppName = $state('')
   let trayIcon = $state('')
-  let isUploadingLogo = $state(false)
-  let logoUploadError = $state('')
-  let logoFileInput = $state<HTMLInputElement | null>(null)
 
   const ANTI_POISONING_PRESET =
     '[CRITICAL CODE INTEGRITY & ANTI-POISONING RULE]\n' +
@@ -137,7 +85,6 @@
   let compactUnits = $state(isCompactUnitsEnabled())
   // Usage detail panels (Activity Heatmap, Node Health) start collapsed; the
   // switch below flips that default (detailsExpandedByDefault, localStorage).
-  let detailsExpanded = $state(isDetailsExpandedByDefault())
   // Pinned sidebar entries (navFavoritesEnabled, localStorage). On by default:
   // the section is empty until something is pinned, so an untouched install
   // gains nothing and loses nothing.
@@ -155,94 +102,7 @@
   // Usage-page panel visibility and arrangement. The card below edits the draft
   // in lib/usagePanel.svelte.ts; the global Save writes it with the rest of the
   // form, so an edit there raises the same bottom-right reminder a switch does.
-  let panelPreset = $derived(activeUsagePreset())
-  let panelHint = $derived(
-    USAGE_PANEL_PRESETS.find((p) => p.id === panelPreset)?.hint ?? 'Custom selection'
-  )
 
-  // Drag-and-drop arrangement, shared by the Usage panel list and the sidebar
-  // list. A row's handle is the drag source and the row is the drop target, so a
-  // drag never starts from the toggle; the arrows stay as the keyboard path,
-  // since a drag has no keyboard equivalent. Both write the same draft, so one
-  // Save covers either — and a drag that started in one list cannot land in the
-  // other, which is what `zone` is for.
-  type DragZone = 'panel' | 'nav'
-  let dragZone = $state<DragZone | null>(null)
-  let dragGroup = $state<UsagePanelGroupId | null>(null)
-  let dragId = $state<string | null>(null)
-  let dragTarget = $state<{ id: string; before: boolean } | null>(null)
-
-  function startRowDrag(
-    event: DragEvent,
-    zone: DragZone,
-    id: string,
-    group: UsagePanelGroupId | null = null
-  ) {
-    dragZone = zone
-    dragGroup = group
-    dragId = id
-    dragTarget = null
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = 'move'
-      event.dataTransfer.setData('text/plain', id)
-    }
-  }
-
-  // Which half of the row the pointer is over decides whether the row lands above
-  // or below it, which is the only drop feedback the list needs.
-  function trackRowDrop(
-    event: DragEvent,
-    zone: DragZone,
-    id: string,
-    group: UsagePanelGroupId | null = null
-  ) {
-    if (dragZone !== zone || !dragId || dragId === id) return
-    // The Usage list is drawn one section at a time, and a panel belongs to its
-    // section: a drop across sections has no destination.
-    if (zone === 'panel' && group !== dragGroup) return
-    event.preventDefault()
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-    dragTarget = { id, before: event.clientY < rect.top + rect.height / 2 }
-  }
-
-  function leaveRowDrop(event: DragEvent, id: string) {
-    const row = event.currentTarget as HTMLElement
-    if (dragTarget?.id === id && !row.contains(event.relatedTarget as Node | null)) dragTarget = null
-  }
-
-  function dropOnRow(
-    event: DragEvent,
-    zone: DragZone,
-    id: string,
-    group: UsagePanelGroupId | null = null
-  ) {
-    if (dragZone !== zone || !dragId) return
-    if (zone === 'panel' && group !== dragGroup) return
-    event.preventDefault()
-    const before = dragTarget?.id === id ? dragTarget.before : true
-    if (zone === 'panel' && dragGroup) {
-      sendPanelTo(dragGroup, dragId as UsagePanelId, id as UsagePanelId, before)
-    }
-    if (zone === 'nav') navOrder = dropNavEntry(navOrder, dragId, id, before)
-    endRowDrag()
-    markUnsaved()
-  }
-
-  function endRowDrag() {
-    dragZone = null
-    dragGroup = null
-    dragId = null
-    dragTarget = null
-  }
-
-  // The cards have no Save of their own. A preset, an arrow, a drop or a switch
-  // inside them is not a form field, so each edit raises the settings reminder
-  // itself — the same one a settings input raises through the form handler.
-  function markLayoutEdit(apply: () => void) {
-    apply()
-    markUnsaved()
-  }
   let stickyRoundRobinLimit = $state(3)
   let comboStrategy = $state('first-model')
   // 0 means off: the member walk keeps its exhaustive behaviour until an
@@ -253,6 +113,10 @@
   let forceFallback = $state(false)
   let qoderCheckin = $state(false)
   let minimaxCheckin = $state(false)
+  // Codex plan order: off by default, and the tier list is empty until the
+  // operator fills it, so an untouched install keeps today's routing.
+  let codexPlanOrderEnabled = $state(false)
+  let codexPlanOrderTiers = $state<string[]>([])
 
   // Feature Visibility: ids of the sidebar entries this deployment hides. The
   // entry list itself lives in web/src/lib/nav.ts, shared with the sidebar.
@@ -260,12 +124,6 @@
   // The order those entries are drawn in. Empty means "the order
   // web/src/lib/nav.ts declares", which is what Reset order writes back.
   let navOrder = $state<string[]>([])
-  // The preset the hide list currently equals, and what it leaves out — the same
-  // read-back the Usage panel list does, so "Custom" means the same thing here.
-  let navPreset = $derived(activeNavPreset(hiddenNav))
-  let navPresetHint = $derived(
-    NAV_PRESETS.find((preset) => preset.id === navPreset)?.hint ?? 'A selection of your own'
-  )
   // A visibility change is not saved until the operator presses Save, so the
   // button is offered on its own for a few seconds after a change.
   let showSaveHint = $state(false)
@@ -295,6 +153,11 @@
   let authMode = $state<'password' | 'oidc' | 'saml'>('password')
   let oidcIssuerUrl = $state('')
   let oidcClientId = $state('')
+  // The client secret is write-only: GET /api/settings strips it, so it is
+  // never loaded into this field (see the loadSettings SSO block, which
+  // deliberately has no oidcClientSecret line). A blank field keeps the
+  // stored secret; typing a value replaces it.
+  let oidcClientSecret = $state('')
   let oidcScopes = $state('openid profile email')
   let oidcLoginLabel = $state('Sign in with OIDC')
 
@@ -318,7 +181,6 @@
   $effect(() => {
     if (settings) {
       requireLogin = !!settings.requireLogin
-      enableObservability = !!settings.enableObservability
       if (settings.observabilityMode === 'full' || settings.observabilityMode === 'errors_only' || settings.observabilityMode === 'off') {
         observabilityMode = settings.observabilityMode
       }
@@ -336,6 +198,12 @@
       if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
       if (typeof settings.qoderCheckin === 'boolean') qoderCheckin = settings.qoderCheckin
       if (typeof settings.minimaxCheckin === 'boolean') minimaxCheckin = settings.minimaxCheckin
+      if (typeof settings.codexPlanOrderEnabled === 'boolean') {
+        codexPlanOrderEnabled = settings.codexPlanOrderEnabled
+      }
+      if (Array.isArray(settings.codexPlanOrderTiers)) {
+        codexPlanOrderTiers = settings.codexPlanOrderTiers.filter((t) => typeof t === 'string')
+      }
 
       // Global system prompt
       enableSystemPrompt = !!settings.systemPromptEnabled
@@ -377,7 +245,6 @@
       const s = await api.getSettings()
       if (s) {
         requireLogin = !!s.requireLogin
-        enableObservability = !!s.enableObservability
         if (s.sessionTimeout) sessionTimeout = String(s.sessionTimeout)
         if (s.fallbackStrategy) fallbackStrategy = String(s.fallbackStrategy)
         if (typeof s.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = s.stickyRoundRobinLimit
@@ -388,6 +255,12 @@
         if (typeof s.comboMemberAttemptCap === 'number') comboMemberAttemptCap = s.comboMemberAttemptCap
         if (typeof s.totalRequestTimeoutMs === 'number') totalRequestTimeoutMs = s.totalRequestTimeoutMs
         if (typeof s.forceFallback === 'boolean') forceFallback = s.forceFallback
+        if (typeof s.codexPlanOrderEnabled === 'boolean') {
+          codexPlanOrderEnabled = s.codexPlanOrderEnabled
+        }
+        if (Array.isArray(s.codexPlanOrderTiers)) {
+          codexPlanOrderTiers = s.codexPlanOrderTiers.filter((t) => typeof t === 'string')
+        }
         enableSystemPrompt = !!s.systemPromptEnabled
         if (typeof s.systemPromptPrefix === 'string') systemPromptPrefix = s.systemPromptPrefix
         if (typeof s.systemPromptSuffix === 'string') systemPromptSuffix = s.systemPromptSuffix
@@ -525,31 +398,6 @@
     }
   }
 
-  /** Uploads the white-label logo and adopts the URL the gateway stored it
-      under. The upload writes appLogoUrl on the server, so the field is
-      refreshed from the response rather than guessed here. */
-  async function uploadLogoFile(file: File) {
-    isUploadingLogo = true
-    logoUploadError = ''
-    try {
-      const res = await api.uploadLogo(file)
-      appLogoUrl = res.appLogoUrl
-      onRefresh?.()
-    } catch (err) {
-      logoUploadError = err instanceof Error ? err.message : String(err)
-    } finally {
-      isUploadingLogo = false
-    }
-  }
-  /** Reads the picked file off the input and clears it afterwards, so choosing
-      the same file twice in a row fires change again. The File is captured
-      before the reset: clearing the input drops its files list. */
-  function handleLogoFileSelected(e: Event) {
-    const input = e.target as HTMLInputElement
-    const file = input.files?.[0]
-    input.value = ''
-    if (file) uploadLogoFile(file)
-  }
   async function handleSaveAll() {
     isSavingSettings = true
     saveSuccess = false
@@ -557,7 +405,7 @@
       await api.updateSettings({
         requireLogin,
         sessionTimeout,
-        enableObservability,
+        enableObservability: observabilityMode !== 'off',
         observabilityMode,
         retentionDays,
         maxRequestRecords,
@@ -570,6 +418,8 @@
         forceFallback,
         qoderCheckin,
         minimaxCheckin,
+        codexPlanOrderEnabled,
+        codexPlanOrderTiers,
         systemPromptEnabled: enableSystemPrompt,
         systemPromptPrefix,
         systemPromptSuffix,
@@ -583,6 +433,7 @@
         authMode,
         oidcIssuerUrl,
         oidcClientId,
+        ...oidcClientSecretUpdate(oidcClientSecret),
         oidcScopes,
         oidcLoginLabel,
         navVisibility: { hidden: hiddenNav, order: navOrder },
@@ -596,6 +447,9 @@
       // the settings it was edited alongside have been kept.
       if (usagePanelsDirty()) saveUsagePanels()
       saveSuccess = true
+      // The secret was just stored server-side; clear it from the form so a
+      // later save does not resend it (and it never sits in the page state).
+      oidcClientSecret = ''
       showSaveHint = false
       if (saveHintTimer) clearTimeout(saveHintTimer)
       saveHintTimer = null
@@ -1105,229 +959,29 @@
         </div>
       </div>
     </Card>
-
-    <!-- SECTION 3: Single Sign-On (SSO) -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Key class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Single Sign-On (SSO)</h2>
-        </div>
-      </div>
-
-      <div class="space-y-3 text-xs">
-        <div class="space-y-1">
-          <label for="auth-mode-select" class="block font-semibold text-text-main">Authentication Mode</label>
-          <select
-            id="auth-mode-select"
-            bind:value={authMode}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-          >
-            <option value="password">Password Only</option>
-            <option value="oidc">OpenID Connect (OIDC)</option>
-            <option value="saml">SAML 2.0 SSO</option>
-          </select>
-        </div>
-
-        {#if authMode === 'oidc'}
-          <div class="space-y-2 pt-2 border-t border-border/60">
-            <div class="space-y-1">
-              <label for="oidc-issuer" class="block font-semibold text-text-muted">Issuer URL</label>
-              <input
-                id="oidc-issuer"
-                type="text"
-                bind:value={oidcIssuerUrl}
-                placeholder="https://accounts.google.com or Okta URL"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="oidc-client-id" class="block font-semibold text-text-muted">Client ID</label>
-              <input
-                id="oidc-client-id"
-                type="text"
-                bind:value={oidcClientId}
-                placeholder="client-id"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="oidc-scopes" class="block font-semibold text-text-muted">Scopes</label>
-              <input
-                id="oidc-scopes"
-                type="text"
-                bind:value={oidcScopes}
-                placeholder="openid profile email"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-          </div>
-        {:else if authMode === 'saml'}
-          <div class="space-y-2 pt-2 border-t border-border/60">
-            <div class="space-y-1">
-              <label for="saml-entrypoint" class="block font-semibold text-text-muted">SAML EntryPoint (SSO URL)</label>
-              <input
-                id="saml-entrypoint"
-                type="text"
-                bind:value={samlEntryPoint}
-                placeholder="https://idp.example.com/sso"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="saml-issuer" class="block font-semibold text-text-muted">SP Entity ID / Issuer</label>
-              <input
-                id="saml-issuer"
-                type="text"
-                bind:value={samlIssuer}
-                placeholder="https://9router.local"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="saml-cert" class="block font-semibold text-text-muted">X.509 Certificate (PEM)</label>
-              <textarea
-                id="saml-cert"
-                bind:value={samlCert}
-                rows={3}
-                placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
-                class="w-full p-2.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              ></textarea>
-            </div>
-          </div>
-        {/if}
-      </div>
-    </Card>
-
-    <!-- SECTION 4: Routing Strategy & Limits -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center gap-2 pb-2 border-b border-border">
-        <Sliders class="w-4 h-4 text-brand-500" />
-        <h2 class="text-sm font-bold text-text-main">Default Routing Strategy</h2>
-      </div>
-
-      <div class="space-y-3 text-xs">
-        <div class="space-y-1">
-          <label for="fallback-strat" class="block font-semibold text-text-main">Connection Fallback Strategy</label>
-          <select
-            id="fallback-strat"
-            bind:value={fallbackStrategy}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-          >
-            <option value="failover">Failover (Try next on error/rate-limit)</option>
-            <option value="round-robin">Round Robin (Distribute requests across all connections)</option>
-            <option value="least-busy">
-              Least Busy (Send each request to the least-loaded connection)
-            </option>
-            <option value="sticky-round-robin">Sticky Round-Robin (Keep active connection up to limit)</option>
-          </select>
-        </div>
-
-        {#if fallbackStrategy === 'sticky-round-robin'}
-          <div class="space-y-1">
-            <label for="sticky-limit" class="block font-semibold text-text-main">Sticky Request Limit</label>
-            <input
-              id="sticky-limit"
-              type="number"
-              bind:value={stickyRoundRobinLimit}
-              min="1"
-              max="100"
-              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-            />
-            <p class="text-[11px] text-text-subtle">
-              Number of consecutive requests routed to the same credential before rotating.
-            </p>
-          </div>
-        {/if}
-
-        <div class="space-y-1">
-          <label for="combo-strat" class="block font-semibold text-text-main">Combo Routing Mode</label>
-          <select
-            id="combo-strat"
-            bind:value={comboStrategy}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-          >
-            <option value="first-model">First Model (Always try primary model first)</option>
-            <option value="round-robin">Round Robin (Rotate starting model)</option>
-          </select>
-        </div>
-
-        <div class="space-y-1">
-          <label for="combo-member-cap" class="block font-semibold text-text-main"
-            >Combo Member Attempt Cap</label
-          >
-          <input
-            id="combo-member-cap"
-            type="number"
-            bind:value={comboMemberAttemptCap}
-            min="0"
-            max="10"
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-          />
-          <p class="text-[11px] text-text-subtle">
-            How many failed accounts one combo member may spend before the combo moves to its
-            next model. <strong>0 (default) means off</strong>: the member tries every account it
-            has. <strong>3</strong> is the suggested value when you turn it on. Values are
-            capped at 10, which is the most the member loop will ever try.
-          </p>
-        </div>
-
-        <div class="space-y-1">
-          <label for="total-request-timeout" class="block font-semibold text-text-main"
-            >Total Request Timeout (ms)</label
-          >
-          <input
-            id="total-request-timeout"
-            type="number"
-            bind:value={totalRequestTimeoutMs}
-            min="0"
-            step="1000"
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-          />
-          <p class="text-[11px] text-text-subtle">
-            How long one chat request may run end to end, headers plus body. <strong
-              >0 (default) means off.</strong
-            > This exists to reclaim a hung upstream, not to cut a slow one: reasoning models
-            legitimately stream for many minutes, so keep this well above any real generation.
-            A request cut by it fails with HTTP 504.
-          </p>
-        </div>
-
-        <Toggle
-          checked={forceFallback}
-          size="sm"
-          label="Force Fallback (all accounts cooling down)"
-          onChange={(v: boolean) => (forceFallback = v)}
-        />
-        <p class="text-[11px] text-text-subtle">
-          When every account is in cooldown, send the request through the account that
-          frees up first instead of failing. Requests can still be rejected upstream.
-        </p>
-
-        <Toggle
-          checked={qoderCheckin}
-          size="sm"
-          label="Qoder daily credit check-in"
-          onChange={(v: boolean) => (qoderCheckin = v)}
-        />
-        <p class="text-[11px] text-text-subtle">
-          Claim Qoder and Qoder CN daily credits automatically every 30 minutes.
-          Last result per account is available at <code>GET /api/qoder/checkins</code>.
-        </p>
-
-        <Toggle
-          checked={minimaxCheckin}
-          size="sm"
-          label="MiniMax Code daily check-in"
-          onChange={(v: boolean) => (minimaxCheckin = v)}
-        />
-        <p class="text-[11px] text-text-subtle">
-          Claim MiniMax Code daily check-in credits automatically every 30 minutes.
-          Last result per account is available at <code>GET /api/minimax/checkins</code>.
-        </p>
-
-      </div>
-    </Card>
+    <SsoCard
+      bind:authMode
+      bind:oidcIssuerUrl
+      bind:oidcClientId
+      bind:oidcClientSecret
+      bind:oidcScopes
+      bind:samlEntryPoint
+      bind:samlIssuer
+      bind:samlCert
+    />
+    <RoutingStrategyCard
+      bind:fallbackStrategy
+      bind:stickyRoundRobinLimit
+      bind:comboStrategy
+      bind:comboMemberAttemptCap
+      bind:totalRequestTimeoutMs
+      bind:forceFallback
+      bind:qoderCheckin
+      bind:minimaxCheckin
+      bind:codexPlanOrderEnabled
+      bind:codexPlanOrderTiers
+      onDirty={markUnsaved}
+    />
 
     <!-- SECTION 5: Observability & Storage Retention -->
     <Card padding="md" class="space-y-4">
@@ -1337,10 +991,10 @@
           <h2 class="text-sm font-bold text-text-main">Observability & Storage Retention</h2>
         </div>
         <Toggle
-          checked={enableObservability}
+          checked={observabilityMode !== 'off'}
           size="sm"
           label="Enable Observability"
-          onChange={(val) => (enableObservability = val)}
+          onChange={(val) => (observabilityMode = val ? (observabilityMode === 'off' ? 'full' : observabilityMode) : 'off')}
         />
       </div>
 
@@ -1568,88 +1222,16 @@
         </div>
       </div>
     </Card>
-    <!-- SECTION: White-label branding. The sidebar renders these two values, so
-         the card is the only place the product name and logo are set. An empty
-         value falls back to the project defaults, which is what an operator who
-         never opens this card keeps. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center gap-2 pb-2 border-b border-border">
-        <Sliders class="w-4 h-4 text-brand-500" />
-        <h2 class="text-sm font-bold text-text-main">White-label branding</h2>
-      </div>
-      <p class="text-xs text-text-muted">
-        Customize the name and logo shown in the dashboard sidebar. Leave blank to use the 9router-go defaults.
-      </p>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Application name</span>
-        <Input bind:value={appName} placeholder="9router-go" />
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Logo URL</span>
-        <Input bind:value={appLogoUrl} placeholder="https://example.com/logo.png" />
-        <span class="text-[11px] text-text-subtle">An HTTPS URL, or a local absolute path such as /logo.png</span>
-      </label>
-      <!-- Upload writes the file into the gateway's own data directory and
-           rewrites the URL above, so an operator with no public host still
-           gets a branded sidebar: the <img> points at this gateway. -->
-      <div class="flex items-center gap-2">
-        <input
-          type="file"
-          accept=".png,.svg,.webp,.jpg,.jpeg,image/png,image/svg+xml,image/webp,image/jpeg"
-          bind:this={logoFileInput}
-          onchange={handleLogoFileSelected}
-          class="hidden"
-        />
-        <button
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2 text-xs font-medium text-text-main transition-colors hover:border-brand-500/40 disabled:opacity-50"
-          disabled={isUploadingLogo}
-          onclick={() => logoFileInput?.click()}
-        >
-          <Upload class="h-3.5 w-3.5" />
-          {isUploadingLogo ? 'Uploading…' : 'Upload image'}
-        </button>
-        <span class="text-[11px] text-text-subtle">PNG, SVG, WebP or JPEG · max 2 MB</span>
-      </div>
-      {#if logoUploadError}
-        <p class="text-[11px] font-medium text-error">{logoUploadError}</p>
-      {/if}
-      {#if appLogoUrl}
-        <div class="flex items-center gap-3 rounded-lg bg-surface-2 p-3">
-          <img src={appLogoUrl} alt="Logo preview" class="h-10 w-10 rounded object-contain" />
-          <span class="text-xs text-text-muted">Preview</span>
-        </div>
-      {/if}
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Application description</span>
-        <textarea
-          bind:value={appDescription}
-          placeholder="A short description shown in the dashboard footer."
-          rows="3"
-          class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-        ></textarea>
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Tagline</span>
-        <Input bind:value={appTagline} placeholder="Your gateway, your rules" />
-        <span class="text-[11px] text-text-subtle">Shown on the login screen beneath the app name.</span>
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Login logo URL</span>
-        <Input bind:value={loginLogo} placeholder="https://example.com/login-logo.png" />
-        <span class="text-[11px] text-text-subtle">An HTTPS URL, or a local absolute path such as /login-logo.png</span>
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Tray app name</span>
-        <Input bind:value={trayAppName} placeholder="9router-go" />
-        <span class="text-[11px] text-text-subtle">Name shown in the system tray companion.</span>
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Tray icon URL</span>
-        <Input bind:value={trayIcon} placeholder="https://example.com/tray-icon.ico" />
-        <span class="text-[11px] text-text-subtle">An HTTPS URL for the tray companion icon (.ico, .png).</span>
-      </label>
-    </Card>
+    <BrandingCard
+      bind:appName
+      bind:appLogoUrl
+      bind:appDescription
+      bind:appTagline
+      bind:loginLogo
+      bind:trayAppName
+      bind:trayIcon
+      {onRefresh}
+    />
     <!-- SECTION: Display. Unit abbreviation, the usage-detail default, an
          advanced-settings disclosure that unfolds the currency rates, the
          per-panel Usage list and the sidebar features, and the display currency
@@ -1841,293 +1423,12 @@
         {/if}
       </div>
     </Card>
-    {#if advancedSettings}
-    <!-- SECTION: Sidebar. Which entries this deployment draws, and in what order
-         they sit, folded behind the Display switch with the Usage panel card: both
-         are arrangement surfaces rather than day-to-day preferences. Both facts
-         ride the one server-side navVisibility value, so a single Save publishes
-         them; the preset fills the switches and leaves the arrangement where the
-         operator put it. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between gap-2 pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <PanelLeft class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Sidebar</h2>
-        </div>
-        <button
-          type="button"
-          onclick={() => markLayoutEdit(() => (navOrder = []))}
-          class="text-[10px] font-medium text-text-muted transition-colors hover:text-text-main cursor-pointer"
-        >
-          Reset order
-        </button>
-      </div>
-
-      <div class="space-y-2">
-        <div class="space-y-1">
-          <label class="text-[11px] font-medium text-text-muted" for="sidebar-preset">Preset</label>
-          <select
-            id="sidebar-preset"
-            value={navPreset}
-            title={navPresetHint}
-            onchange={(event) =>
-              markLayoutEdit(() =>
-                (hiddenNav = navPresetHidden(
-                  (event.currentTarget as HTMLSelectElement).value as NavPreset
-                ))
-              )}
-            class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
-          >
-            <!-- Shown only while the switches match no preset: a selection of
-                 one's own is a state to read, not one to pick. -->
-            <option value="custom" disabled>Custom</option>
-            {#each NAV_PRESETS as preset (preset.id)}
-              <option value={preset.id} title={preset.hint}>{preset.label}</option>
-            {/each}
-          </select>
-          <p class="text-[11px] text-text-subtle">{navPresetHint}</p>
-        </div>
-
-        {#snippet navRow(entry: NavEntry, siblings: NavEntry[])}
-          {@const index = siblings.findIndex((candidate) => candidate.id === entry.id)}
-          <div
-            class="relative flex items-center justify-between gap-3 rounded-md px-1 py-1 {dragZone ===
-            'nav' && dragId === entry.id
-              ? 'opacity-40'
-              : ''}"
-            ondragover={(event) => trackRowDrop(event, 'nav', entry.id)}
-            ondragleave={(event) => leaveRowDrop(event, entry.id)}
-            ondrop={(event) => dropOnRow(event, 'nav', entry.id)}
-          >
-            {#if dragTarget?.id === entry.id && dragId !== entry.id}
-              <div
-                class="pointer-events-none absolute inset-x-0 h-0.5 bg-primary {dragTarget?.before
-                  ? 'top-0'
-                  : 'bottom-0'}"
-              ></div>
-            {/if}
-            <div class="flex min-w-0 items-center gap-1.5">
-              <span
-                class="material-symbols-outlined cursor-grab text-[14px] text-text-subtle active:cursor-grabbing"
-                title="Drag to reorder"
-                aria-hidden="true"
-                draggable="true"
-                ondragstart={(event) => startRowDrag(event, 'nav', entry.id)}
-                ondragend={endRowDrag}>drag_indicator</span
-              >
-              <p class="min-w-0 truncate text-xs text-text-main">{entry.label}</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  title="Move up"
-                  aria-label="Move {entry.label} up"
-                  disabled={index === 0}
-                  onclick={() =>
-                    markLayoutEdit(() => (navOrder = moveNavEntry(navOrder, entry.id, -1)))}
-                  class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <span class="material-symbols-outlined text-[14px]">arrow_upward</span>
-                </button>
-                <button
-                  type="button"
-                  title="Move down"
-                  aria-label="Move {entry.label} down"
-                  disabled={index === siblings.length - 1}
-                  onclick={() =>
-                    markLayoutEdit(() => (navOrder = moveNavEntry(navOrder, entry.id, 1)))}
-                  class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <span class="material-symbols-outlined text-[14px]">arrow_downward</span>
-                </button>
-              </div>
-              <Toggle
-                checked={!hiddenNav.includes(entry.id)}
-                disabled={ALWAYS_VISIBLE_NAV_IDS.includes(entry.id)}
-                title={ALWAYS_VISIBLE_NAV_IDS.includes(entry.id)
-                  ? 'Always visible: this is the page the panel lives on'
-                  : 'Show or hide this entry in the sidebar'}
-                size="sm"
-                label="{entry.label} in the sidebar"
-                onChange={(val: boolean) => {
-                  markLayoutEdit(() => (hiddenNav = setNavVisible(hiddenNav, entry.id, val)))
-                }}
-              />
-            </div>
-          </div>
-        {/snippet}
-
-        {#each arrangedNavGroups(navOrder) as group (group.id)}
-          <div class="space-y-1">
-            {#if group.label}
-              <p class="text-[10px] font-semibold uppercase tracking-wider text-text-subtle">
-                {group.label}
-              </p>
-            {/if}
-            {#each group.entries as entry (entry.id)}
-              {@render navRow(entry, group.entries)}
-              {#if entry.kind === 'accordion'}
-                <div class="ml-4 space-y-1 border-l border-border-subtle pl-2">
-                  {#each entry.children as child (child.id)}
-                    {@render navRow(child, entry.children)}
-                  {/each}
-                </div>
-              {/if}
-            {/each}
-          </div>
-        {/each}
-      </div>
-    </Card>
-    {/if}
-    {#if advancedSettings}
-    <!-- SECTION: Usage dashboard. Per-panel visibility and arrangement for every
-         Usage section (Overview, Details, Cache Analytics, Compression
-         Analytics), folded away with the rest of the advanced settings: the
-         arrangement keeps driving the Usage page while the card is hidden. It has
-         no Save of its own on purpose — the presets, the toggles, the arrows and a
-         drag all raise the global reminder, and the global Save writes the
-         arrangement with the rest of the form. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between gap-2 pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Sliders class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Usage dashboard</h2>
-        </div>
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <p class="text-xs font-semibold text-text-main">Expand usage details</p>
-          <p class="text-[11px] text-text-subtle">
-            Activity Heatmap and Node Health open instead of starting collapsed
-          </p>
-        </div>
-        <Toggle
-          checked={detailsExpanded}
-          size="sm"
-          label="Expand usage details"
-          onChange={(val: boolean) => {
-            setDetailsExpandedByDefault(val)
-            detailsExpanded = isDetailsExpandedByDefault()
-          }}
-        />
-      </div>
-      <div class="space-y-4">
-        <div class="space-y-2">
-        <div class="space-y-1">
-          <label class="text-[11px] font-medium text-text-muted" for="usage-panel-preset">Preset</label>
-          <select
-            id="usage-panel-preset"
-            value={panelPreset}
-            title={panelHint}
-            onchange={(event) =>
-              markLayoutEdit(() =>
-                applyUsagePreset((event.currentTarget as HTMLSelectElement).value as UsagePanelPreset)
-              )}
-            class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
-          >
-            <!-- Shown only while the toggles match no preset: an arrangement of
-                 one's own is a state to read, not one to pick. -->
-            <option value="custom" disabled>Custom</option>
-            {#each USAGE_PANEL_PRESETS as preset (preset.id)}
-              <option value={preset.id} title={preset.hint}>{preset.label}</option>
-            {/each}
-          </select>
-        </div>
-          <p class="text-[11px] text-text-subtle">{panelHint}</p>
-        </div>
-        {#each USAGE_PANEL_GROUPS as group (group.id)}
-          {@const orderable = USAGE_PANEL_ORDERABLE_GROUPS.includes(group.id)}
-          <div class="space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <p class="text-[10px] font-semibold uppercase tracking-wider text-text-subtle">
-                {group.label}
-              </p>
-              {#if orderable}
-                <button
-                  type="button"
-                  onclick={() => markLayoutEdit(() => resetPanelOrder(group.id))}
-                  class="text-[10px] font-medium text-text-muted transition-colors hover:text-text-main cursor-pointer"
-                >
-                  Reset order
-                </button>
-              {:else}
-                <span class="text-[10px] text-text-subtle">Order fixed by the layout</span>
-              {/if}
-            </div>
-            {#each panelOrder(group.id) as itemId, index (itemId)}
-              {@const item = group.items.find((candidate) => candidate.id === itemId)}
-              {@const fixed = USAGE_PANEL_FIXED_POSITION[itemId]}
-              {@const grabbable = orderable && !fixed}
-              {@const landing = dragTarget?.id === itemId && dragId !== itemId}
-              <div
-                class="relative flex items-center justify-between gap-3 rounded-md px-1 py-1 {dragId ===
-                itemId
-                  ? 'opacity-40'
-                  : ''}"
-                ondragover={(event) => trackRowDrop(event, 'panel', itemId, group.id)}
-                ondragleave={(event) => leaveRowDrop(event, itemId)}
-                ondrop={(event) => dropOnRow(event, 'panel', itemId, group.id)}
-              >
-                {#if landing}
-                  <div
-                    class="pointer-events-none absolute inset-x-0 h-0.5 bg-primary {dragTarget?.before
-                      ? 'top-0'
-                      : 'bottom-0'}"
-                  ></div>
-                {/if}
-                <div class="flex min-w-0 items-center gap-1.5">
-                  {#if grabbable}
-                    <span
-                      class="material-symbols-outlined cursor-grab text-[14px] text-text-subtle active:cursor-grabbing"
-                      title="Drag to reorder"
-                      aria-hidden="true"
-                      draggable="true"
-                      ondragstart={(event) => startRowDrag(event, 'panel', itemId, group.id)}
-                      ondragend={endRowDrag}>drag_indicator</span
-                    >
-                  {/if}
-                  <p class="min-w-0 text-xs text-text-main">{item?.label}</p>
-                </div>
-                <div class="flex items-center gap-2">
-                  {#if orderable}
-                    <div class="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        title={fixed ?? 'Move up'}
-                        aria-label="Move {item?.label} up"
-                        disabled={Boolean(fixed) || index === 0}
-                        onclick={() => markLayoutEdit(() => movePanel(group.id, itemId, -1))}
-                        class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                      >
-                        <span class="material-symbols-outlined text-[14px]">arrow_upward</span>
-                      </button>
-                      <button
-                        type="button"
-                        title={fixed ?? 'Move down'}
-                        aria-label="Move {item?.label} down"
-                        disabled={Boolean(fixed) || index === panelOrder(group.id).length - 1}
-                        onclick={() => markLayoutEdit(() => movePanel(group.id, itemId, 1))}
-                        class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                      >
-                        <span class="material-symbols-outlined text-[14px]">arrow_downward</span>
-                      </button>
-                    </div>
-                  {/if}
-                  <Toggle
-                    checked={isPanelVisible(itemId)}
-                    size="sm"
-                    label={item?.label ?? itemId}
-                    onChange={(val: boolean) => setPanelVisible(itemId, val)}
-                  />
-                </div>
-              </div>
-            {/each}
-          </div>
-        {/each}
-      </div>
-    </Card>
-    {/if}
+<ProfileLayoutEditor
+  {advancedSettings}
+  bind:hiddenNav
+  bind:navOrder
+  onDirty={markUnsaved}
+/>
 
     <!-- Save reminder: an operator who flipped a switch must not walk away
          without saving. It appears on a change and hides itself again after a

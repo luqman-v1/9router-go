@@ -1,7 +1,10 @@
 package translator
 
 import (
+	"encoding/base64"
 	json "encoding/json/v2"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -260,6 +263,97 @@ func TestChatResponseToGemini(t *testing.T) {
 	}
 }
 
+// A Gemini SDK reads the cache-read count off usageMetadata, and a Chat
+// upstream only states it nested in prompt_tokens_details. A details object
+// that arrived reports its count even when that count is zero (an explicit
+// cache miss); an absent or null one reports nothing, so a zero must not be
+// invented, and the flat cached_tokens spelling is not a source at all.
+func TestChatResponseToGeminiReportsCachedTokens(t *testing.T) {
+	base := `{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005%s}}`
+	cases := []struct {
+		name string
+		args string
+		want any
+	}{
+		{
+			name: "nested cached_tokens reported",
+			args: `,"prompt_tokens_details":{"cached_tokens":800}`,
+			want: float64(800),
+		},
+		{
+			name: "nested zero is an explicit cache miss",
+			args: `,"prompt_tokens_details":{"cached_tokens":0}`,
+			want: float64(0),
+		},
+		{
+			name: "unrelated nested detail does not leak",
+			args: `,"prompt_tokens_details":{"cached_tokens":800,"cache_creation_tokens":4800}`,
+			want: float64(800),
+		},
+		{
+			name: "absent details object reports nothing",
+			args: ``,
+			want: nil,
+		},
+		{
+			name: "null details object reports nothing",
+			args: `,"prompt_tokens_details":null`,
+			want: nil,
+		},
+		{
+			name: "flat cached_tokens is not a source",
+			args: `,"cached_tokens":800`,
+			want: nil,
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(base, tt.args))
+			out, err := ChatResponseToGemini(body, "deepseek/deepseek-chat")
+			if err != nil {
+				t.Fatalf("convert: %v", err)
+			}
+			var resp map[string]any
+			if err := json.Unmarshal(out, &resp); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			usage, ok := resp["usageMetadata"].(map[string]any)
+			if !ok {
+				t.Fatalf("usageMetadata missing: %s", out)
+			}
+			if usage["promptTokenCount"] != float64(1000) {
+				t.Errorf("promptTokenCount = %v, want 1000", usage["promptTokenCount"])
+			}
+			if usage["candidatesTokenCount"] != float64(5) {
+				t.Errorf("candidatesTokenCount = %v, want 5", usage["candidatesTokenCount"])
+			}
+			if usage["totalTokenCount"] != float64(1005) {
+				t.Errorf("totalTokenCount = %v, want 1005", usage["totalTokenCount"])
+			}
+			got, present := usage["cachedContentTokenCount"]
+			if tt.want == nil {
+				if present {
+					t.Errorf("cachedContentTokenCount = %v, want the field absent", got)
+				}
+				return
+			}
+			if !present {
+				t.Fatalf("cachedContentTokenCount absent, want %v", tt.want)
+			}
+			if got != tt.want {
+				t.Errorf("cachedContentTokenCount = %v, want %v", got, tt.want)
+			}
+			// Only the nested field maps; a sibling count must not surface
+			// under any other usageMetadata key.
+			for _, leak := range []string{"cacheCreationTokens", "cacheCreationInputTokens", "cacheWriteTokens", "cachedTokens"} {
+				if _, extra := usage[leak]; extra {
+					t.Errorf("unrelated nested field %s leaked into usageMetadata: %v", leak, usage)
+				}
+			}
+		})
+	}
+}
+
 // `length` is MAX_TOKENS in Gemini's vocabulary, and a client switches on it.
 func TestChatResponseToGeminiMapsFinishReasons(t *testing.T) {
 	cases := map[string]string{
@@ -367,3 +461,203 @@ func TestGeminiClientToolResultPayloadByteStable(t *testing.T) {
 		t.Fatalf("payload unstable: %d distinct bodies across 300 runs", len(seen))
 	}
 }
+
+// A Gemini SDK client posts file attachments as inlineData parts. Only an
+// image is actually an image: a text/* , application/json or +json payload is
+// decoded from base64 and handed to the model as text, in the position the
+// part held; anything binary is refused rather than relabeled. Issue #2005;
+// upstream decolua/9router master@90e7293152 carries the same decode for the
+// Antigravity direction.
+func TestGeminiClientInlineTextAttachments(t *testing.T) {
+	// UTF-8 throughout: accents and an emoji, so a decode that dropped or
+	// mangled multibyte content fails here.
+	doc := "# Hướng dẫn 🌿\nNội dung tiếng Việt"
+	jsonDoc := `{"ok":true,"note":"café"}`
+
+	tests := []struct {
+		name  string
+		parts string
+		want  []string
+	}{
+		{
+			name:  "a text/plain attachment joins the text run it sits in",
+			parts: `[{"text":"Read this file:"},{"inlineData":{"mimeType":"text/plain","data":"` + b64(doc) + `"}}]`,
+			want:  []string{"text:Read this file:\n" + doc},
+		},
+		{
+			name:  "an application/json attachment decodes",
+			parts: `[{"inlineData":{"mimeType":"application/json","data":"` + b64(jsonDoc) + `"}}]`,
+			want:  []string{"text:" + jsonDoc},
+		},
+		{
+			name:  "a +json attachment decodes",
+			parts: `[{"inlineData":{"mimeType":"application/ld+json","data":"` + b64(jsonDoc) + `"}}]`,
+			want:  []string{"text:" + jsonDoc},
+		},
+		{
+			name:  "a charset parameter does not derail the decode",
+			parts: `[{"inlineData":{"mimeType":"TEXT/PLAIN; charset=utf-8","data":"` + b64("café") + `"}}]`,
+			want:  []string{"text:café"},
+		},
+		{
+			name:  "an image stays an image_url, between the text parts",
+			parts: `[{"text":"before"},{"inlineData":{"mimeType":"image/png","data":"AAAA"}},{"text":"after"}]`,
+			want: []string{
+				"text:before",
+				"image:data:image/png;base64,AAAA",
+				"text:after",
+			},
+		},
+		{
+			name:  "an image/* subtype reading +xml stays an image",
+			parts: `[{"inlineData":{"mimeType":"image/svg+xml","data":"PHN2Zz48L3N2Zz4="}}]`,
+			want:  []string{"image:data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="},
+		},
+		{
+			name:  "an image MIME keeps its case and parameters verbatim",
+			parts: `[{"inlineData":{"mimeType":"IMAGE/PNG; name=example.png","data":"iVBORw0KGgo="}}]`,
+			want:  []string{"image:data:IMAGE/PNG; name=example.png;base64,iVBORw0KGgo="},
+		},
+		{
+			name: "a decoded attachment after an image keeps its position",
+			parts: `[{"text":"look"},{"inlineData":{"mimeType":"image/png","data":"AAAA"}}` +
+				`,{"inlineData":{"mimeType":"text/plain","data":"` + b64(doc) + `"}},{"text":"done"}]`,
+			want: []string{
+				"text:look",
+				"image:data:image/png;base64,AAAA",
+				"text:" + doc + "\ndone",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"contents":[{"role":"user","parts":` + tt.parts + `}]}`)
+			out, err := GeminiClientToChatRequest(body, "m", false)
+			if err != nil {
+				t.Fatalf("convert: %v", err)
+			}
+			var chat struct {
+				Messages []struct {
+					Content any `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(out, &chat); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(chat.Messages) != 1 {
+				t.Fatalf("messages = %d, want 1: %s", len(chat.Messages), out)
+			}
+			got := renderChatBlocks(t, chat.Messages[0].Content)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("content blocks = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// The refusal cases: a payload the endpoint cannot hand to the model as text
+// is an HTTP 400 through the handler, not a silent relabeling.
+func TestGeminiClientInlineDataRejections(t *testing.T) {
+	atBound := strings.Repeat("a", maxInlineTextBytes)
+	nonUTF8 := b64(string([]byte{0xff, 0xfe}))
+
+	tests := []struct {
+		name    string
+		parts   string
+		wantErr string
+	}{
+		{
+			name:    "an unsupported binary media type",
+			parts:   `[{"inlineData":{"mimeType":"application/octet-stream","data":"AAEC"}}]`,
+			wantErr: "unsupported inline data media type",
+		},
+		{
+			name:    "an invalid base64 payload",
+			parts:   `[{"inlineData":{"mimeType":"text/plain","data":"not base64!"}}]`,
+			wantErr: "invalid inline text data",
+		},
+		{
+			name:    "a payload that is not UTF-8",
+			parts:   `[{"inlineData":{"mimeType":"text/plain","data":"` + nonUTF8 + `"}}]`,
+			wantErr: "not valid UTF-8",
+		},
+		{
+			name:    "a decoded payload over the size bound",
+			parts:   `[{"inlineData":{"mimeType":"text/plain","data":"` + b64(atBound+"a") + `"}}]`,
+			wantErr: "exceeds 1048576 bytes",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"contents":[{"role":"user","parts":` + tt.parts + `}]}`)
+			out, err := GeminiClientToChatRequest(body, "m", false)
+			if err == nil {
+				t.Fatalf("a refused payload was accepted: %s", out)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %q, want it to name %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+// The decoded-size bound is inclusive: a payload at the ceiling is a document
+// the model can be asked about, one byte more is not.
+func TestGeminiClientInlineTextAttachmentSizeBoundary(t *testing.T) {
+	atBound := strings.Repeat("a", maxInlineTextBytes)
+	body := []byte(`{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"text/plain","data":"` + b64(atBound) + `"}}]}]}`)
+	out, err := GeminiClientToChatRequest(body, "m", false)
+	if err != nil {
+		t.Fatalf("a payload at the %d-byte ceiling was refused: %v", maxInlineTextBytes, err)
+	}
+	var chat struct {
+		Messages []struct {
+			Content any `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(out, &chat); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if text, _ := chat.Messages[0].Content.(string); text != atBound {
+		t.Errorf("content length = %d, want %d", len(text), len(atBound))
+	}
+}
+
+// renderChatBlocks flattens a message's content into one "kind:value" string
+// per block, in order, so a table can name the exact sequence the parts must
+// produce: a plain-string content is a single text block, the way a
+// text-only message has always travelled.
+func renderChatBlocks(t *testing.T, content any) []string {
+	t.Helper()
+	switch v := content.(type) {
+	case string:
+		return []string{"text:" + v}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			m, ok := item.(map[string]any)
+			if !ok {
+				t.Fatalf("block is not an object: %v", item)
+			}
+			switch m["type"] {
+			case "text":
+				text, _ := m["text"].(string)
+				out = append(out, "text:"+text)
+			case "image_url":
+				img, _ := m["image_url"].(map[string]any)
+				url, _ := img["url"].(string)
+				out = append(out, "image:"+url)
+			default:
+				t.Fatalf("unexpected block type %v", m["type"])
+			}
+		}
+		return out
+	default:
+		t.Fatalf("unexpected content shape %T", content)
+		return nil
+	}
+}
+
+func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }

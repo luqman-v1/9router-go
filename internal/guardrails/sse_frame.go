@@ -104,6 +104,8 @@ func decodePayload(payload []byte) (map[string]any, bool) {
 	return decoded, true
 }
 
+var anthropicDeltaKeys = [...]string{"text", "thinking", "partial_json"}
+
 // payloadText returns, in document order, the strings a policy judges: the
 // delta content on an OpenAI or Responses chunk, or the text delta on an
 // Anthropic one.
@@ -132,8 +134,15 @@ func payloadText(payload map[string]any) []string {
 			out = append(out, text)
 		}
 	}
-	if text, ok := payload["delta"].(string); ok {
-		out = append(out, text)
+	switch d := payload["delta"].(type) {
+	case string:
+		out = append(out, d)
+	case map[string]any:
+		for _, k := range anthropicDeltaKeys {
+			if text, ok := d[k].(string); ok {
+				out = append(out, text)
+			}
+		}
 	}
 	return out
 }
@@ -171,8 +180,15 @@ func setPayloadText(payload map[string]any, values []string) {
 			block["text"] = next()
 		}
 	}
-	if _, ok := payload["delta"].(string); ok {
+	switch d := payload["delta"].(type) {
+	case string:
 		payload["delta"] = next()
+	case map[string]any:
+		for _, k := range anthropicDeltaKeys {
+			if _, ok := d[k].(string); ok {
+				d[k] = next()
+			}
+		}
 	}
 }
 

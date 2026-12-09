@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/providers"
@@ -27,7 +26,11 @@ var channelMarkers = []string{
 	"Main branch (you will usually use this for PRs):",
 }
 
-var channelMarkerRegex = regexp.MustCompile(`(?i)you are claude code|claude.?code.+official.+cli|anthropic.+official.+cli|anxthxropic.+official.+cli|you are (?:cursor|windsurf|cline|aider|continue|copilot|cody)|cc_entrypoint\s*=\s*(?:cli|vscode|jetbrains|gui)|claude.?code.+issues|give feedback.+claude.?code|OhMyOpenCode`)
+// channelMarkerRegex mirrors upstream AGENT_PATTERN (decolua/9router
+// 3ca046398, open-sse/executors/codebuddy-intl.js): Tencent's WAF flags
+// third-party CLI agent identity strings, so only matching markers are
+// neutralized while user system prompts are preserved.
+var channelMarkerRegex = regexp.MustCompile(`(?i)you are claude code|claude.?code.+official.+cli|anthropic.+official.+cli|anxthxropic.+official.+cli|you are (?:cursor|windsurf|cline|aider|continue|copilot|cody)|you are an? (?:ai )?(?:coding |code )?agent|cc_entrypoint\s*=\s*(?:cli|vscode|jetbrains|gui)|claude.?code.+issues|give feedback.+claude.?code|you are .{0,30}(?:powerful )?ai agent|orchestration capabilities|OhMyOpenCode|<agent-identity>|<Role>|<Behavior_Instructions>`)
 
 var codebuddyRateLimitRegex = regexp.MustCompile(`(?i)超出频率限制|frequency limit|限额`)
 
@@ -41,8 +44,9 @@ var codebuddyRateLimitRegex = regexp.MustCompile(`(?i)超出频率限制|frequen
 //
 // It also handles reasoning_effort:
 //   - "none"/"off" → stripped (CodeBuddy gateway has no "none")
-//   - any other value → injects reasoning_summary="auto" so CodeBuddy
-//     surfaces the model's reasoning output.
+//   - non-empty value → injects reasoning_summary="auto" so CodeBuddy
+//     surfaces the model's reasoning output (upstream decolua/9router #2071)
+//   - absent or "" → no reasoning params (reasoning is opt-in)
 func ForwardCodebuddyCN(w http.ResponseWriter, req *Request) error {
 	body, err := transformCodebuddyBody(req.Body)
 	if err != nil {
@@ -105,7 +109,10 @@ func ForwardCodebuddyCN(w http.ResponseWriter, req *Request) error {
 		}
 		stallReader := proxy.NewStallReaderWithContext(req.Ctx, resp.Body, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "codebuddy-cn")
 		defer func() { _ = stallReader.Close() }() // stops the shutdown watcher + stall timer
-		return execSSEStream(w, stallReader, req)
+		// CodeBuddy pads every per-choice frame with finish_reason "" and
+		// closes with a bare [DONE]; normalize before the relay so the client
+		// gets null and the terminal injector stays armed.
+		return execSSEStream(w, stallReader, req, proxy.NormalizeEmptyFinishReason)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
@@ -198,8 +205,11 @@ func transformCodebuddyBody(body []byte) ([]byte, error) {
 	// Force stream — CodeBuddy rejects non-stream (HTTP 400, code 11101)
 	reqMap["stream"] = true
 
-	// Handle reasoning_effort / reasoning_summary
-	if eff, ok := reqMap["reasoning_effort"].(string); ok {
+	// Handle reasoning_effort / reasoning_summary. Reasoning is opt-in:
+	// upstream decolua/9router #2071 only mirrors reasoning_summary when the
+	// client actually asked for reasoning. An empty string is falsy upstream
+	// (JS `else if (eff)`), so it must not trip the content filter either.
+	if eff, ok := reqMap["reasoning_effort"].(string); ok && eff != "" {
 		switch eff {
 		case "none", "off":
 			delete(reqMap, "reasoning_effort")
@@ -425,166 +435,4 @@ func firstUserText(body []byte) string {
 		return ""
 	}
 	return ""
-}
-
-// sseToOpenAIJSON re-aggregates OpenAI chat-completions SSE chunks into a
-// single chat.completion JSON object. Returns (nil, false) when raw is not
-// SSE-shaped (e.g. an upstream error JSON that should pass through).
-func sseToOpenAIJSON(raw []byte) ([]byte, bool) {
-	var chunks []map[string]any
-	var streamErr map[string]any
-	for _, line := range strings.Split(string(raw), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(trimmed[5:])
-		if payload == "" || payload == "[DONE]" {
-			continue
-		}
-		var chunk map[string]any
-		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-			continue
-		}
-		if e, ok := chunk["error"]; ok {
-			streamErr, _ = e.(map[string]any)
-			continue
-		}
-		chunks = append(chunks, chunk)
-	}
-	if streamErr != nil {
-		b, _ := json.Marshal(map[string]any{"error": streamErr})
-		return b, true
-	}
-	if len(chunks) == 0 {
-		return nil, false
-	}
-
-	var contentParts, reasoningParts []string
-	toolCallIdx := map[int]map[string]any{}
-	var toolCalls []map[string]any
-	finishReason := "stop"
-	var usage any
-	var first map[string]any
-
-	for _, chunk := range chunks {
-		if first == nil {
-			first = chunk
-		}
-		// usage is read before the choices guard on purpose. An upstream told
-		// stream_options.include_usage sends a FINAL chunk carrying usage and an
-		// empty choices array; reading usage after the guard skipped exactly
-		// that chunk and threw the counts away, so a caller that asked for them
-		// still got none. Reading it first also keeps the last write winning,
-		// which is the trailing summary chunk when there is one.
-		if u, ok := chunk["usage"]; ok {
-			usage = u
-		}
-		choices, _ := chunk["choices"].([]any)
-		if len(choices) == 0 {
-			continue
-		}
-		choice, _ := choices[0].(map[string]any)
-		delta, _ := choice["delta"].(map[string]any)
-		if c, ok := delta["content"].(string); ok && c != "" {
-			contentParts = append(contentParts, c)
-		}
-		// Vendor aliases (`reasoning`, `reasoning_details[]`) count as
-		// reasoning too: without this an alias lane's thinking is silently
-		// dropped before the empty-content rescue below could keep it.
-		if r := reasoningTextFromDeltaMap(delta); r != "" {
-			reasoningParts = append(reasoningParts, r)
-		}
-		if fr, ok := choice["finish_reason"].(string); ok {
-			finishReason = fr
-		}
-		if tcs, ok := delta["tool_calls"].([]any); ok {
-			for _, tcAny := range tcs {
-				tc, _ := tcAny.(map[string]any)
-				idx, _ := tc["index"].(float64)
-				entry, ok := toolCallIdx[int(idx)]
-				if !ok {
-					entry = map[string]any{
-						"id":       "",
-						"type":     "function",
-						"function": map[string]any{"name": "", "arguments": ""},
-					}
-					toolCallIdx[int(idx)] = entry
-					toolCalls = append(toolCalls, entry)
-				}
-				if id, ok := tc["id"].(string); ok && id != "" {
-					entry["id"] = id
-				}
-				if fn, ok := tc["function"].(map[string]any); ok {
-					fEntry, _ := entry["function"].(map[string]any)
-					if n, ok := fn["name"].(string); ok && n != "" {
-						if existing, _ := fEntry["name"].(string); existing == "" {
-							fEntry["name"] = n
-						} else {
-							fEntry["name"] = existing + n
-						}
-					}
-					if a, ok := fn["arguments"].(string); ok && a != "" {
-						existing, _ := fEntry["arguments"].(string)
-						fEntry["arguments"] = existing + a
-					}
-				}
-			}
-		}
-	}
-
-	msg := map[string]any{"role": "assistant"}
-	content := strings.Join(contentParts, "")
-	if content == "" {
-		if len(toolCalls) > 0 {
-			msg["content"] = nil
-		} else {
-			msg["content"] = ""
-		}
-	} else {
-		msg["content"] = content
-	}
-	var validToolCalls []map[string]any
-	for _, tc := range toolCalls {
-		if fn, ok := tc["function"].(map[string]any); ok {
-			if n, ok := fn["name"].(string); ok && strings.TrimSpace(n) != "" {
-				validToolCalls = append(validToolCalls, tc)
-			}
-		}
-	}
-	if len(validToolCalls) > 0 {
-		msg["tool_calls"] = validToolCalls
-	}
-	if len(reasoningParts) > 0 {
-		msg["reasoning_content"] = strings.Join(reasoningParts, "")
-	}
-
-	result := map[string]any{
-		"id":      first["id"],
-		"object":  "chat.completion",
-		"created": first["created"],
-		"model":   first["model"],
-		"choices": []map[string]any{{
-			"index":         0,
-			"message":       msg,
-			"finish_reason": finishReason,
-		}},
-	}
-	if usage != nil {
-		result["usage"] = usage
-	}
-	if result["id"] == nil {
-		result["id"] = fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
-	}
-	if result["created"] == nil {
-		result["created"] = time.Now().Unix()
-	}
-	if result["model"] == nil {
-		result["model"] = ""
-	}
-	b, err := json.Marshal(result)
-	if err != nil {
-		return nil, false
-	}
-	return b, true
 }

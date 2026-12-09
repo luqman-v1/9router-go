@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // postgresTables is the PostgreSQL mirror of coreSchema() plus
@@ -538,6 +539,26 @@ func schemaPostgresWithSeed(ctx context.Context, db *sql.DB, seed bool) error {
 			return err
 		}
 	}
+	// The default plan is part of the table's shape, not operator data, so it
+	// is seeded here rather than inside the seed flag below: every path that
+	// creates the plans table also guarantees the row exists, which is what
+	// EnsureKeiRouterTables does for SQLite. Without it a key assigned to
+	// "default" reads as unplanned on PostgreSQL while the same key resolves
+	// to a plan on SQLite. ON CONFLICT DO NOTHING keeps it stable across
+	// boots, so an operator's edit of the row survives.
+	// $1/$2 placeholders, not `?`: this bootstrap also runs through
+	// dbmigrate's import path, which opens pgx directly without the rebind
+	// connector the gateway's queries rely on, and an unrebound `?` is a
+	// syntax error there.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO plans (id, tenant_id, name, description, limit_micros, limit_tokens, rpm_limit, tpm_limit, concurrency_limit, period, alert_pct, hard_cutoff, allowed_models, created_at, updated_at)
+		 VALUES ('default', 'default', 'Default', 'Default plan for existing keys', 0, 0, 0, 0, 0, 'monthly', 80, FALSE, '', $1, $2)
+		 ON CONFLICT (id) DO NOTHING`,
+		time.Now().UTC().Format(time.RFC3339),
+		time.Now().UTC().Format(time.RFC3339),
+	); err != nil {
+		return fmt.Errorf("postgres schema: seed default plan: %w", err)
+	}
 	for _, c := range postgresAdditiveColumns {
 		exists, err := pgTableExists(ctx, db, c.table)
 		if err != nil {
@@ -651,12 +672,24 @@ func pgTableExists(ctx context.Context, db *sql.DB, table string) (bool, error) 
 // pgEnsureSQLiteCompat creates the SQLite JSON compatibility functions that
 // the gateway's query layer uses. The gateway was written against SQLite's
 // json_set/json_extract/json_valid/json()/json_each; these PL/pgSQL shims let
-// it run unchanged on PostgreSQL (PRD §4.1 option b).
+// it run unchanged on PostgreSQL (PRD §4.1 option b). The same list carries
+// the lenient-CAST shims (sqlite_int / sqlite_real) the rebind layer emits.
 //
 // All shims are idempotent (CREATE OR REPLACE FUNCTION) so they are safe to
 // re-run on every boot.
 func pgEnsureSQLiteCompat(ctx context.Context, db *sql.DB) error {
-	stmts := []string{
+	for _, stmt := range sqliteCompatStatements() {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("postgres schema: sqlite compat: %w", err)
+		}
+	}
+	return nil
+}
+
+// sqliteCompatStatements is the shim list pgEnsureSQLiteCompat installs, one
+// entry per CREATE OR REPLACE FUNCTION.
+func sqliteCompatStatements() []string {
+	return []string{
 		// json_valid(TEXT) → bool. Mirrors SQLite's json_valid: true for any
 		// text that parses as JSON (object, array, string, number, bool, null).
 		`CREATE OR REPLACE FUNCTION json_valid(v TEXT) RETURNS boolean
@@ -673,10 +706,20 @@ func pgEnsureSQLiteCompat(ctx context.Context, db *sql.DB) error {
 		// json_extract(TEXT, path TEXT) → TEXT. Mirrors SQLite's json_extract,
 		// which returns the raw scalar value (not a JSON fragment). Returns
 		// NULL when the path is absent or the value is not JSON.
+		//
+		// SQLite accepts an array index either as its own segment or attached
+		// to a key ($.a[0].b and $.a.0.b are the same path), while PG's
+		// #>/#>> want it as its own element with no brackets. The brackets are
+		// therefore lifted out into separate path elements rather than left
+		// attached to the key: leaving them attached made PG look up a member
+		// literally named "anomalies[0]", which does not exist, so every
+		// array-indexed path read as NULL on PG and as its value on SQLite.
 		`CREATE OR REPLACE FUNCTION json_extract(v TEXT, path TEXT) RETURNS text
 		 LANGUAGE plpgsql IMMUTABLE AS $$
 		 DECLARE
 		   jb jsonb;
+		   rel text;
+		   elems text[];
 		 BEGIN
 		   IF v IS NULL OR path IS NULL THEN RETURN NULL; END IF;
 		   BEGIN
@@ -684,7 +727,12 @@ func pgEnsureSQLiteCompat(ctx context.Context, db *sql.DB) error {
 		   EXCEPTION WHEN OTHERS THEN
 		     RETURN NULL;
 		   END;
-		   RETURN jb#>>string_to_array(substring(path from 3), '.');
+		   rel := btrim(regexp_replace(regexp_replace(path, '^[$]\.?', ''), '\[([0-9]+)\]', '.\1', 'g'), '.');
+		   SELECT array_agg(elem ORDER BY ord) INTO elems
+		     FROM (SELECT elem, ord FROM unnest(string_to_array(rel, '.')) WITH ORDINALITY AS t(elem, ord)
+		            WHERE elem <> '') s;
+		   IF elems IS NULL THEN RETURN NULL; END IF;
+		   RETURN jb #>> elems;
 		 EXCEPTION WHEN OTHERS THEN
 		   RETURN NULL;
 		 END;
@@ -743,15 +791,55 @@ func pgEnsureSQLiteCompat(ctx context.Context, db *sql.DB) error {
 		   SELECT to_jsonb(args)
 		 $$`,
 
+		// sqlite_int(TEXT) → integer. Mirrors SQLite's CAST(text AS INTEGER),
+		// which coerces rather than rejects: a JSON boolean reads as 1/0 (the
+		// integer json_extract returns for it), and a leading numeric prefix
+		// is truncated ('38abc' → 38, '12.5' → 12) while a non-numeric scalar
+		// reads as 0. PostgreSQL's text→integer cast is strict and raises
+		// SQLSTATE 22P02 on every one of those shapes, which 500s the
+		// usage and compression aggregations that cast a json_extract result.
+		`CREATE OR REPLACE FUNCTION sqlite_int(v TEXT) RETURNS integer
+		 LANGUAGE plpgsql IMMUTABLE AS $$
+		 DECLARE
+		   m text[];
+		 BEGIN
+		   IF v IS NULL THEN RETURN NULL; END IF;
+		   IF v = 'true' THEN RETURN 1; END IF;
+		   IF v = 'false' THEN RETURN 0; END IF;
+		   BEGIN
+		     RETURN trunc(v::numeric)::integer;
+		   EXCEPTION WHEN OTHERS THEN
+		     m := regexp_match(v, '^\s*([-+]?[0-9]+)');
+		     IF m IS NULL THEN RETURN 0; END IF;
+		     RETURN m[1]::integer;
+		   END;
+		 END;
+		 $$`,
+
+		// sqlite_real(TEXT) → double precision. The REAL counterpart of
+		// sqlite_int: SQLite's CAST(text AS REAL) reads a leading numeric
+		// prefix and falls back to 0.0, where PostgreSQL raises 22P02.
+		`CREATE OR REPLACE FUNCTION sqlite_real(v TEXT) RETURNS double precision
+		 LANGUAGE plpgsql IMMUTABLE AS $$
+		 DECLARE
+		   m text[];
+		 BEGIN
+		   IF v IS NULL THEN RETURN NULL; END IF;
+		   IF v = 'true' THEN RETURN 1.0; END IF;
+		   IF v = 'false' THEN RETURN 0.0; END IF;
+		   BEGIN
+		     RETURN v::double precision;
+		   EXCEPTION WHEN OTHERS THEN
+		     m := regexp_match(v, '^\s*([-+]?[0-9]+\.?[0-9]*([eE][-+]?[0-9]+)?)');
+		     IF m IS NULL THEN RETURN 0.0; END IF;
+		     RETURN m[1]::double precision;
+		   END;
+		 END;
+		 $$`,
+
 		// rowid shim. PG has no rowid; a serial pk named id is the closest
 		// equivalent. The one caller (usage_retention_ledger.go:556) uses it
 		// as `WHERE rowid IN (SELECT value FROM json_each(?))`. We rewrite
 		// that call site to use `id` instead.
 	}
-	for _, stmt := range stmts {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("postgres schema: sqlite compat: %w", err)
-		}
-	}
-	return nil
 }

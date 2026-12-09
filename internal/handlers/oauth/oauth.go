@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -108,12 +109,7 @@ func (h *OAuthHandler) HandleOAuthImport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	now := currentTimestamp()
-	_, err = h.Repo.RawDB().Exec(
-		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'apikey', ?, 1, ?, ?, ?)`,
-		connID, provider, connName, string(data), now, now,
-	)
-	if err != nil {
+	if err := h.createSealedConnection(r.Context(), connID, provider, "apikey", connName, data); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("save connection: %v", err))
 		return
 	}
@@ -260,14 +256,8 @@ func (h *OAuthHandler) HandleOAuthKiroSocialExchange(w http.ResponseWriter, r *h
 	data, err := json.Marshal(dataMap)
 	if err != nil {
 		log.Error("oauth", "marshal Kiro social data failed", "error", err)
-	} else if h.Repo != nil && h.Repo.RawDB() != nil {
-		now := currentTimestamp()
-		if _, err := h.Repo.RawDB().Exec(
-			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)`,
-			connID, "kiro", "Kiro Social", string(data), now, now,
-		); err != nil {
-			log.Error("oauth", "save Kiro social connection failed", "error", err)
-		}
+	} else if err := h.createSealedConnection(r.Context(), connID, "kiro", "oauth", "Kiro Social", data); err != nil {
+		log.Error("oauth", "save Kiro social connection failed", "error", err)
 	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -315,12 +305,7 @@ func (h *OAuthHandler) HandleOAuthCodexBulkImport(w http.ResponseWriter, r *http
 			log.Error("oauth", "marshal Codex bulk import failed", "error", err)
 			continue
 		}
-		now := currentTimestamp()
-		_, err = h.Repo.RawDB().Exec(
-			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, 'codex', 'oauth', ?, 1, ?, ?, ?)`,
-			connID, name, string(data), now, now,
-		)
-		if err == nil {
+		if err := h.createSealedConnection(r.Context(), connID, "codex", "oauth", name, data); err == nil {
 			imported = append(imported, connID)
 		}
 	}
@@ -329,6 +314,29 @@ func (h *OAuthHandler) HandleOAuthCodexBulkImport(w http.ResponseWriter, r *http
 		"imported": imported,
 		"count":    len(imported),
 	})
+}
+
+// createSealedConnection inserts a new provider connection through Repo's
+// vault-aware API so credentials are sealed at rest when ROUTER_MASTER_KEY is set.
+func (h *OAuthHandler) createSealedConnection(ctx context.Context, connID, provider, authType, connName string, dataBytes []byte) error {
+	if h.Repo == nil || h.Repo.RawDB() == nil {
+		return nil
+	}
+	priority := h.Repo.ResolveDefaultPriority(ctx, provider)
+	return h.Repo.CreateProviderConnectionFull(ctx, connID, provider, authType, connName, &priority, string(dataBytes))
+}
+
+// upsertSealedConnection creates or updates a provider connection via Repo's
+// vault-aware API so existing rows stay sealed across re-imports and relogins.
+func (h *OAuthHandler) upsertSealedConnection(ctx context.Context, connID, provider, authType, connName string, dataBytes []byte) error {
+	if h.Repo == nil || h.Repo.RawDB() == nil {
+		return nil
+	}
+	existing, getErr := h.Repo.GetProviderConnectionByID(connID)
+	if getErr == nil && existing != nil {
+		return h.Repo.ReplaceProviderConnectionPayload(ctx, connID, connName, string(dataBytes))
+	}
+	return h.createSealedConnection(ctx, connID, provider, authType, connName, dataBytes)
 }
 
 func titleProvider(p string) string {

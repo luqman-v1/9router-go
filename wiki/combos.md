@@ -24,11 +24,17 @@ subscription, the next is cheap, the last is free.
 | Fusion | Combine several models into one panel |
 | Tokenmaxxing | Order by remaining quota and reset time, so the bucket that frees up soonest is spent first |
 | Cascade | Cheapest unit price first |
+| Last Known Good (lkgp) | The member that led the previous order tries first; the rest keep stored order |
+| Least Used | The member scheduled to lead least often tries first, so requests spread across the chain |
+| Random | Shuffle the chain per request |
+| Strict Random | Deal from a shuffled deck: every member leads once before any leads again |
 
 Stored order is a strategy of its own: the order you arrange in the editor is
 walked as-is, and the three dynamic strategies (`smart`, `tokenmaxxing`,
 `cascade`) are exempt from it because honouring a fixed order would defeat the
-ranking they exist to compute.
+ranking they exist to compute. The ordering-only strategies (`lkgp`,
+`least-used`, `random`, `strict-random`) reorder the chain too, but they never
+add or drop members.
 
 The connection-level strategies — failover, round-robin, sticky round-robin and
 **least busy** — live in [Settings](settings.html) under *Default Routing
