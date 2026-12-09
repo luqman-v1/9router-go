@@ -817,3 +817,143 @@ make release VER=1.9.16-exp.3          # same thing via make
 rtk git status
 rtk git diff
 ```
+
+---
+
+## 9. Provider Addition & Bugfix Playbooks (MANDATORY)
+
+§3 (provider isolation), §4 (Go), §5 (tests) and §7 (sync/PR/fragments) still
+bind. This section fixes the order of operations and the file map for the two
+most common changes, because a provider registered in one table and missing from
+another is half-wired and passes every narrow test.
+
+### A. Adding a provider
+
+Classify the lane first. A provider is registered by data; it does not get a new
+branch in the router.
+
+| Lane | Required edits beyond the core tables |
+| :--- | :--- |
+| LLM, OpenAI-wire API key | none: `ForwardOpenAI` is the default |
+| LLM with a non-OpenAI wire | `internal/proxy/executor/<id>.go` + `Register` in `init.go` + executor tests |
+| OAuth / CLI session | `KnownOAuthConfigs`, `internal/handlers/oauth/`, `internal/proxy/oauth/`, dashboard probe/validate |
+| Media (image/TTS/STT/video) | the lane URL in `ProviderConfig` + handler under `internal/handlers/media/` |
+| Web search / fetch | `SearchURL`/`SearchMethod` or `FetchURL`/`FetchMethod` + builder wired in **both** `media_forward.go` (combo) and `media_forward_conn.go` (connection) |
+| Live catalog (`modelsFetcher`) | parser in `internal/handlers/chat/live_catalog*.go` + a fake-feed test |
+| Custom compatible node | no registry entry; `openai-compatible-*` / `anthropic-compatible-*` fetches its own baseUrl feed |
+
+The core tables every provider needs:
+
+| Concern | File / symbol |
+| :--- | :--- |
+| Display metadata | `internal/providers/provider_registry.go` → `ProviderRegistry` |
+| Wire config | `internal/providers/providers.go` → `KnownProviders` |
+| Incoming alias | `internal/providers/aliases.go` → `ProviderAliasMap` |
+| Published prefix | `internal/providers/registry_aliases.go` → `RegistryAliases` (only when it differs from the id) |
+| Static catalog | `internal/providers/registry_models.go` → `ProviderModels` (key by published alias, and by id when different) |
+| Capabilities / window | `internal/providers/capabilities.go` → `providerCapabilities` |
+
+`provider_registry.go` and `registry_models.go` are generated from the upstream
+registry. Add entries in the shape they already use; never reformat the files.
+
+1. **Both registry halves or neither.** `ProviderRegistry` without
+   `KnownProviders` is shown in the dashboard and cannot be dialled; the reverse
+   is invisible. Add the incoming alias to `ProviderAliasMap` and the published
+   prefix to `RegistryAliases` when they differ.
+2. **Capability gate (§3.E).** Verify the *resolved* value with
+   `providers.GetCapabilitiesDetailForModel`, not the table row: an earlier
+   window-less entry wins over your later one. The provider's own feed is
+   authoritative; models.dev and the upstream tables are the fallback. If the id
+   carries a vendor namespace or `:suffix` (`hf:openai/...`,
+   `meta-llama/...:free`), confirm `catalogBaseID` and `ProviderAliases` resolve
+   it — a missing alias silently drops the provider to the floor. Sweep the
+   catalog and pin the exact window in `catalog_sweep_test.go` or a focused test.
+3. **Every lane resolves the same window.** Free/paid/zen/go/reseller rows pin
+   `ContextWindow`/`MaxOutput`; leave `Reasoning`/`ThinkingFormat` to the shared
+   resolution so the `thinking_levels.json` fixture stays green.
+4. **Executor only when the wire differs.** A standard OpenAI body needs no
+   executor file; a custom envelope must not leak into the shared path (§3.C).
+5. **Dashboard surfaces are registry-driven.** Add the icon at
+   `web/public/providers/<id>.png`; add `web/src/lib/models.ts`
+   (`PROVIDER_ID_TO_ALIAS`, `BUILTIN_MODELS_BY_PROVIDER`) when the builtin
+   catalog must list it. No `else if (providerId === ...)` branches.
+6. **Wiki is a ratchet.** `wiki/providers.md` must mention the provider;
+   `go test ./tools/sitegen/...` fails when a visible registry provider is
+   unmentioned, and `tools/sitegen/wiki-baseline.json` may only shrink.
+7. **No cross-provider aliasing or substring routing** (§3.A–B). A new provider
+   keeps its own id, hosts, credentials and catalog.
+8. **Tests:** registry discoverability (a dropped provider fails a test instead
+   of silently disappearing), capabilities, executor/forwarder, and a
+   `web/e2e/` case only when a Svelte component changed (§6.H).
+
+### B. Fixing a bug
+
+1. **Reproduce first.** A failing test, or a command whose output is the bug.
+   `Closes #<n>` belongs in the PR title (GitHub auto-closes from the title only
+   on squash merge).
+2. **Fix the root cause where it lives.** No input special-casing, no swallowed
+   error, no retry for a deterministic failure.
+3. **Write the regression test first.** Show it fail on the base commit and pass
+   after the fix; both results go in the PR body. If the fix changes an existing
+   assertion, name the contract that changed and its source of truth — "tests
+   updated" is not a justification (§5.C.5).
+4. **Run the callers' tests, not only the new package's.** Green feature tests do
+   not prove the call site uses the feature; the intent-routing PR passed its own
+   tests while the combo path discarded the result.
+5. **Errors:** wrap with `%w`, inspect with `errors.Is`/`errors.As`; never
+   `strings.Contains(err.Error(), ...)`; no panic (§4.E).
+6. **State the residual gap.** A limitation recorded in code and pinned by a test
+   is acceptable; a silent gap is not.
+
+### C. Verification before opening the PR
+
+```bash
+go vet ./...
+go test -count=1 ./...                  # narrow packages while iterating, full suite before push
+make test-integration                   # routing / auth / rotation / usage changes
+go test ./tools/sitegen/...             # provider wiki ratchet
+make vet-svelte                         # any web/src change
+make build
+```
+
+A change to `go.mod` also runs the portability gate (§4.F). A UI change needs the
+e2e gate (§6.H) and the weight/first-paint numbers (§6.F–G).
+
+### D. PR shape
+
+- Branch from clean `origin/main`, never `dev`; keep the diff ≤ ~300 lines.
+- Title: `type(scope): sentence (Closes #<n>)`; types from the PR template.
+- One `.changes/<pr-number>-<slug>.md` fragment; **never** edit `CHANGELOG.md`
+  (the `changeset` CI job rejects it).
+- The PR body states the user-visible effect, the failing case before and the
+  passing case after, and pastes the verification output.
+
+### E. Other change types
+
+- **Refactor:** behavior-preserving, one responsibility per PR, existing tests
+  stay green unmodified; migrate every caller and remove the obsolete code
+  instead of leaving an alias or shim.
+- **UI:** Svelte 5 runes and the design tokens only; a user-visible change needs
+  the `web/e2e/` gate and before/after screenshots (§6.H), plus the bundle and
+  first-paint numbers (§6.F–G).
+- **DB:** the schema or query change lands on SQLite and PostgreSQL in the same
+  PR, with parity and differential tests plus the PG smoke job (§4.H).
+- **Dependency:** `go mod tidy` leaves `go.mod` unchanged, the module is a direct
+  require, and every `CROSS_TARGETS` pair still builds with `CGO_ENABLED=0`
+  (§4.F).
+
+### F. Pitfalls seen in review
+
+- A capability row that exists but loses to an earlier window-less entry; always
+  assert the resolved value.
+- Provider id ≠ published prefix (`opencode` vs `oc`): display and storage
+  aliases stay separate, and a copied model id must resolve through the gateway.
+- A media/search provider wired in the connection lane but not the combo lane,
+  or the reverse (`media_forward.go` vs `media_forward_conn.go`).
+- Green feature tests while the call site is broken; run the callers' tests.
+- Editing an existing assertion to match the new behavior without naming the
+  contract; that is a recording, not verification.
+- A PR cut from `dev` drags unrelated commits; a file absent from `main` blocks
+  the PR instead of widening the base.
+- A registry entry added without its wiki mention fails `tools/sitegen`; the
+  baseline may only shrink.
