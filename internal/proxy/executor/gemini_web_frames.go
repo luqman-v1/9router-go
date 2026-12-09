@@ -221,7 +221,7 @@ func (l *geminiWebLine) readPayload(pj []any) {
 			}
 		}
 		if state, ok := jspbField(candidate, 8).([]any); ok && len(state) > 0 {
-			if code, ok := state[0].(float64); ok && int(code) == 2 {
+			if code, ok := jsonNumber(state[0]); ok && int(code) == 2 {
 				frame.Done = true
 			}
 		}
@@ -270,7 +270,7 @@ func sanitizeGeminiWebCandidate(text, thoughts string) (string, string) {
 // shape puts it.
 func extractGeminiWebErrCode(entry []any) int {
 	for i := len(entry) - 1; i >= 1; i-- {
-		if f, ok := entry[i].(float64); ok && f > 0 {
+		if f, ok := jsonNumber(entry[i]); ok && f > 0 {
 			return int(f)
 		}
 	}

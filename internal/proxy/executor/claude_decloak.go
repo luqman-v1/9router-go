@@ -232,7 +232,7 @@ func (d *ClaudeStreamDecloaker) Events(chunk []byte) []SSEEvent {
 	// or malformed index reads as 0) and reuse the value below; an
 	// unchecked assertion on it panicked the streaming goroutine on a decoy
 	// content_block_start.
-	idxVal, _ := event["index"].(float64)
+	idxVal, _ := jsonNumber(event["index"])
 	blockIdx := int(idxVal)
 	switch eventType {
 	case "content_block_start":

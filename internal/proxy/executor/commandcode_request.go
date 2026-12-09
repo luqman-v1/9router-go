@@ -406,7 +406,7 @@ func commandcodeMaxTokens(body map[string]any) any {
 	} else {
 		return 1024
 	}
-	if n, ok := v.(float64); ok && n > commandCodeMaxTokensLimit {
+	if n, ok := jsonNumber(v); ok && n > commandCodeMaxTokensLimit {
 		return float64(commandCodeMaxTokensLimit)
 	}
 	if n, ok := v.(int); ok && n > commandCodeMaxTokensLimit {

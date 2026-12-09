@@ -32,7 +32,7 @@ type CodexStreamState struct {
 // Responses output indexes include non-tool items (e.g. reasoning), so they
 // must be mapped to chat tool indexes rather than used directly.
 func (state *CodexStreamState) toolIndexForOutput(event map[string]any) (int, bool) {
-	outputIndex, ok := event["output_index"].(float64)
+	outputIndex, ok := jsonNumber(event["output_index"])
 	if !ok {
 		return 0, false
 	}
@@ -156,7 +156,7 @@ func ProcessCodexEvent(data string, state *CodexStreamState, responseID string, 
 			if itemID != "" {
 				state.ItemIDToIdx[itemID] = idx
 			}
-			if outputIndex, ok := event["output_index"].(float64); ok {
+			if outputIndex, ok := jsonNumber(event["output_index"]); ok {
 				if state.OutputIndexToIdx == nil {
 					state.OutputIndexToIdx = make(map[int]int)
 				}
@@ -501,17 +501,17 @@ func codexUsageMap(resp map[string]any) map[string]any {
 		{"output_tokens", "completion_tokens"},
 		{"total_tokens", "total_tokens"},
 	} {
-		if v, ok := usage[f.from].(float64); ok {
+		if v, ok := jsonNumber(usage[f.from]); ok {
 			chunkUsage[f.to] = int(v)
 		}
 	}
 	if inDetails, ok := usage["input_tokens_details"].(map[string]any); ok {
-		if cTok, ok := inDetails["cached_tokens"].(float64); ok {
+		if cTok, ok := jsonNumber(inDetails["cached_tokens"]); ok {
 			chunkUsage["prompt_tokens_details"] = map[string]any{"cached_tokens": int(cTok)}
 		}
 	}
 	if outDetails, ok := usage["output_tokens_details"].(map[string]any); ok {
-		if rTok, ok := outDetails["reasoning_tokens"].(float64); ok {
+		if rTok, ok := jsonNumber(outDetails["reasoning_tokens"]); ok {
 			chunkUsage["completion_tokens_details"] = map[string]any{"reasoning_tokens": int(rTok)}
 		}
 	}

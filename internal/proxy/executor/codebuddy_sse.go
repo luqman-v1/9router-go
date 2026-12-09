@@ -84,7 +84,7 @@ func sseToOpenAIJSON(raw []byte) ([]byte, bool) {
 		if tcs, ok := delta["tool_calls"].([]any); ok {
 			for _, tcAny := range tcs {
 				tc, _ := tcAny.(map[string]any)
-				idx, _ := tc["index"].(float64)
+				idx, _ := jsonNumber(tc["index"])
 				entry, ok := toolCallIdx[int(idx)]
 				if !ok {
 					entry = map[string]any{
