@@ -69,7 +69,7 @@ beforeAll(async () => {
           : { session: { used: 10, total: 100, remaining: 90, resetAt: null, unlimited: false } },
         subscription: isClaude
           ? { plan: 'Max 20x' }
-          : { plan: codexPlan, expiresAt: '2026-12-09T15:04:05Z' },
+          : { plan: codexPlan, expiresAt: '2030-12-09T15:04:05Z' },
       }),
     })
   })
