@@ -140,8 +140,10 @@ func InjectSystemPrompt(body []byte, prompt string) ([]byte, bool) {
 		} else {
 			req["instructions"] = prompt
 		}
-		out, _ := json.Marshal(req, json.Deterministic(true))
-		return out, true
+		if out, ok := marshalBody(req); ok {
+			return out, true
+		}
+		return body, false
 	}
 
 	// messages[] and input[] are different wire contracts, so they get
@@ -150,14 +152,20 @@ func InjectSystemPrompt(body []byte, prompt string) ([]byte, bool) {
 	// answers `400 Unknown parameter: 'input[0].content'` — a Chat turn's
 	// content is a string where the item schema wants a block array.
 	if arr := toMessageArray(req["input"]); arr != nil {
-		return injectResponsesSystemPrompt(req, arr, prompt)
+		if out, ok := injectResponsesSystemPrompt(req, arr, prompt); ok {
+			return out, true
+		}
+		return body, false
 	}
 
 	arr := toMessageArray(req["messages"])
 	if arr == nil {
 		return body, false
 	}
-	return injectChatSystemPrompt(req, arr, prompt)
+	if out, ok := injectChatSystemPrompt(req, arr, prompt); ok {
+		return out, true
+	}
+	return body, false
 }
 
 // injectChatSystemPrompt appends the prompt to the first system/developer turn
@@ -205,15 +213,13 @@ func injectChatSystemPrompt(req map[string]any, arr []any, prompt string) ([]byt
 		clone[i] = msg
 
 		req["messages"] = clone
-		out, _ := json.Marshal(req, json.Deterministic(true))
-		return out, true
+		return marshalBody(req)
 	}
 
 	// No system message: insert at position 0
 	newMsg := map[string]any{"role": "system", "content": prompt}
 	req["messages"] = append([]any{newMsg}, clone...)
-	out, _ := json.Marshal(req, json.Deterministic(true))
-	return out, true
+	return marshalBody(req)
 }
 
 // chatBlocksCarry reports whether a Chat content block array already holds the
@@ -258,13 +264,11 @@ func injectResponsesSystemPrompt(req map[string]any, arr []any, prompt string) (
 		clone[i] = appendResponsesPrompt(itemMap, prompt)
 
 		req["input"] = clone
-		out, _ := json.Marshal(req, json.Deterministic(true))
-		return out, true
+		return marshalBody(req)
 	}
 
 	req["input"] = append([]any{newResponsesSystemItem(prompt)}, clone...)
-	out, _ := json.Marshal(req, json.Deterministic(true))
-	return out, true
+	return marshalBody(req)
 }
 
 // newResponsesSystemItem builds the system turn used when the conversation
