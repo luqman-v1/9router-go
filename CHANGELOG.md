@@ -1,5 +1,759 @@
 # Changelog
 
+## [v1.9.19-exp.1] - 2026-12-09
+
+### refactor(executor): split the DeepSeek stream delivery out of deepseek_web.go
+
+`internal/proxy/executor/deepseek_web.go` was 692 LOC and held the forward orchestration plus the whole delivery layer: streaming to the client, abort reporting, collecting a buffered response, draining, enforcement parsing and the failure constructors. Delivery runs after the upstream call and is exercised by the DeepSeek stream tests.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `deepseek_web.go` | 429 | fingerprint, forward orchestration, turn prompt, session acquire/settle/abandon, base URL, history window |
+| `deepseek_web_delivery.go` | 263 | stream/collect to client, abort report, drain, enforcement, response id, failure constructors |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so no caller changed and the existing DeepSeek tests run unedited. One `defer hw.Close()` that the lint ratchet flags only once its line moves uses the repo's explicit `_ =` idiom, as in #1977; behavior is unchanged. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'DeepSeek' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                      # full suite
+```
+
+Refs #1516
+
+### refactor(executor): split the response delivery out of openai.go
+
+`internal/proxy/executor/openai.go` was 654 LOC and held the request path plus the response delivery layer: the SSE stream loop, usage capture, the JSON response writer and frame splitting. Delivery is downstream of the request and is exercised on its own by the stream tests.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `openai.go` | 257 | stream sniffing, tool-name alias, `ForwardOpenAI` |
+| `openai_response.go` | 401 | SSE/JSON delivery: stream loop, usage capture, JSON writer, data frames |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so no caller changed and the existing stream tests run unedited. Six writes that the lint ratchet flags only once their lines move were made explicit with the repo's `_, _ =` / `_ =` idiom, exactly as in #1977; behavior is unchanged.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'OpenAI|SSE' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                        # full suite
+```
+
+Refs #1516
+
+### refactor(dashboard): split the model and key binding handlers out of jailbreak_handler.go
+
+`internal/handlers/dashboard/jailbreak_handler.go` was 630 LOC and served three resources: presets and their documents, per-model bindings, and per-key bindings. The model/key group is a contiguous set of seven endpoints that only touch the model-binding methods of the repo.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `jailbreak_handler.go` | 472 | preset/doc CRUD, excludes, explain, usage, preview, duplicate, reorder, catalog |
+| `jailbreak_model_handler.go` | 169 | model and key binding endpoints (list, set, delete, key bindings) |
+
+The block moved verbatim (byte-identical to the original lines) within the same `dashboard` package, so routes and tests kept the same method names with no edit.
+
+Verification:
+
+```
+go build ./internal/handlers/dashboard/
+go vet ./internal/handlers/dashboard/
+go test ./internal/handlers/dashboard/ -run 'Jailbreak' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/handlers/dashboard/   # 0 issues
+go test ./... -count=1                              # full suite
+```
+
+Refs #1516
+
+### refactor(executor): split the DeepSeek access-token cache out of deepseek_web_client.go
+
+`internal/proxy/executor/deepseek_web_client.go` was 667 LOC: the web turn client, its envelopes and errors, the PoW solver, and the bounded access-token cache. The cache is a self-contained unit with one job and its own concurrency.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `deepseek_web_client.go` | 600 | turn client, headers, envelopes, PoW, completion |
+| `deepseek_web_tokens.go` | 74 | userToken → access token cache with TTL and bounded eviction |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so no caller changed and the existing DeepSeek tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'DeepSeek' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                      # full suite
+```
+
+Refs #1516
+
+### refactor(acp/agy): split the command and environment helpers out of turn.go
+
+`internal/acp/agy/turn.go` was 648 LOC and held the pooled/cold turn loop and streaming next to the process helpers that build the CLI invocation: binary resolution, the command line, and environment-key handling. The helpers are independent of the streaming state.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `turn.go` | 572 | run/pool/cold turn, model select, prompt streaming, diagnostics, error classification |
+| `turn_command.go` | 86 | binary resolution, command construction, env key match/removal |
+
+The block moved verbatim (byte-identical to the original lines) within the same `agy` package, so `pool.go` and `client_test.go` kept the same symbols with no edit. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/acp/agy/
+go vet ./internal/acp/agy/
+go test ./internal/acp/agy/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/acp/agy/   # 0 issues
+go test ./... -count=1                # full suite
+```
+
+Refs #1516
+
+### Fixed
+
+- Every `.(float64)` read of an upstream-shaped value in `internal/proxy/**`
+  silently dropped the integer spelling: this harness's `encoding/json/v2`
+  decodes an integer JSON number as `int`/`int64`, so a comma-ok float64 read
+  answered `(0, false)` for values the upstream is free to send as `1` instead
+  of `1.0` — identical wire bytes either way. `output_index`, token counts,
+  `statusCode` and quota figures were the affected shapes, so a Codex tool call
+  could go out without its OpenAI index and a usage row could record zero.
+  One shared `jsonNumber` helper reads all three numeric spellings and every
+  read in the tree now goes through it.
+
+Refs #2101
+
+### refactor(handlers): split the usage presentation helpers out of usage_window_cache.go
+
+`internal/handlers/usage_window_cache.go` was 690 LOC and held the incremental raw-history aggregate next to the presentation layer that shapes it into a `UsageStatsResponse`. The presentation helpers only read an aggregate and the name maps; the cache itself is untouched by them.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `usage_window_cache.go` | 549 | raw aggregate, window shapes, incremental fold/unfold and cache |
+| `usage_window_display.go` | 147 | provider/account/key display names and response projection |
+
+The block moved verbatim (byte-identical to the original lines) within the same `handlers` package, so `usage_stats.go` and the endpoint tests kept the same symbols with no edit.
+
+Verification:
+
+```
+go build ./internal/handlers/
+go vet ./internal/handlers/
+go test ./internal/handlers/ -run 'Usage' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/handlers/   # 0 issues
+go test ./... -count=1                              # full suite
+```
+
+Refs #1516
+
+### Fixed
+
+- The backup/restore path read every boolean column as "JSON bool or default",
+  so a backup written before the exporter's `normalizeBool` (and any Node-era
+  backup, which wrote SQLite's 0/1 integers) restored a **disabled** row as
+  **enabled**: `boolToInt(0)` and `boolValue(0)` both answered 1/true. Both
+  helpers now read the integer spellings as themselves — 0 stays 0, 1 stays 1 —
+  and keep the historical true default only for a missing or non-numeric field.
+  Same value shape, same answer, through both helpers, so a restored
+  `apiKeys.hardCutoff` (INTEGER bind) and its `isActive` neighbours (BOOLEAN
+  bind) cannot drift apart.
+
+Refs #2098
+
+### Fixed
+
+- pg-smoke's differential `-run` list now covers every PG differential in the
+  tree: `TestBoolColumnBindsPGDifferential` (#2062's bool-bind differential —
+  it carries no build tag, so the SQLite unit job ran it and silently skipped
+  the PostgreSQL half), and `internal/dbmigrate`'s integration-tagged import
+  differential (`TestImportPreservesSeededValues`,
+  `TestResetSequencesSkipsTextPrimaryKey`) — no job selected that package at
+  all. The differential step now runs `./internal/db/ ./internal/dbmigrate/`
+  and the list is documented as exhaustive, with the reason in the step's
+  comment.
+
+Refs #2096
+
+### refactor(executor): split the Qoder attachment wire helpers out of qoder_attachments.go
+
+`internal/proxy/executor/qoder_attachments.go` was 632 LOC and held two layers: the byte-level wire helpers (mime detection, base64 size, stub text, multipart body, upload-response URL) and the rewrite orchestration that walks messages and uploads images. The wire helpers are pure and stateless.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `qoder_attachments.go` | 511 | upload plumbing and the message rewrite orchestration |
+| `qoder_attachments_wire.go` | 127 | mime/base64/multipart/upload-response helpers and their limits |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so no caller changed; `qoder_attachments_test.go` runs unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'Qoder' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                    # full suite
+```
+
+Refs #1516
+
+### Fixed
+
+- Five remaining statements bound a SQLite int into a PostgreSQL BOOLEAN
+  column, so a PG install failed on the paths that kept the literal:
+  the guardrail resolver's own store reads (`enabled = 1`, both the
+  per-scope and the bulk read — the store `router.go` and the outbound
+  guardrail actually construct), the muse deactivation
+  (`SET isActive = 0 ... AND isActive = 1`), the free-pi reactivation
+  (`SET isActive = 1`) and the zcode identity read (`isActive = 1`). All
+  five now bind the Go bool, the pattern #2062 set and #2087 confirmed;
+  `apiKeys.hardCutoff` (INTEGER on both engines) keeps its int bind.
+
+Refs #2093
+
+### refactor(translator): split the tool-name traversal out of tool_fit.go
+
+`internal/translator/tool_fit.go` was 643 LOC and held two layers: the naming policy (max length per provider, sanitising, hashing, alias assignment) and the request traversal that visits and rewrites every place a tool name can appear. The traversal is a set of pure functions over `map[string]any` with no state.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `tool_fit.go` | 292 | naming policy: provider limits, sanitise, hash, alias, assignment |
+| `tool_fit_traverse.go` | 352 | request traversal: visit/replace across tools, functions, messages, contents, tool_choice, input |
+
+The block moved verbatim (byte-identical to the original lines) within the same `translator` package, so no caller changed and the translator tests run unedited.
+
+Verification:
+
+```
+go build ./internal/translator/
+go vet ./internal/translator/
+go test ./internal/translator/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/translator/   # 0 issues
+go test ./... -count=1                  # full suite
+```
+
+Refs #1516
+
+### Fixed
+
+- The dashboard backup/restore path rebound `isActive` through `boolToInt`,
+  the SQLite 0/1 spelling, while PostgreSQL declares
+  `providerConnections.isActive`, `proxyPools.isActive` and
+  `apiKeys.isActive` BOOLEAN: every restore on a PostgreSQL install failed
+  with SQLSTATE 42804. Those three binds now pass the Go `bool`
+  (`boolValue`, same nil-defaults-true semantics as before), and
+  `apiKeys.hardCutoff` — INTEGER on both engines — keeps its int bind.
+
+Refs #2090
+
+### refactor(auth): split client-IP resolution out of session.go
+
+`internal/auth/session.go` was 678 LOC and carried three domains: the signed session token and cookie, the login-failure limiter, and the client-IP resolution the limiter keys on. The IP block is self-contained: CIDR parsing, the Cloudflare and trusted-proxy defaults, prefix membership, and the two resolvers.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `session.go` | 512 | token signing/verification, claims, cookies, login limiter |
+| `clientip.go` | 175 | CIDR lists, trusted/Cloudflare defaults, client-IP resolution |
+
+The block moved verbatim (byte-identical to the original lines) within the same `auth` package, so no caller changed; only the imports each side needs were adjusted. Existing auth tests run unedited.
+
+Verification:
+
+```
+go build ./internal/auth/
+go vet ./internal/auth/
+go test ./internal/auth/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/auth/   # 0 issues
+go test ./... -count=1              # full suite
+```
+
+Refs #1516
+
+### Fixed
+
+- pg-smoke's differential `-run` filter now names
+  `TestPGReconnectMergeGuardedUpdate`, the PostgreSQL reproducer #2027 added for
+  the reconnect merge's guarded write. An integration-tagged test no CI job
+  selects is a test nothing runs, and that file is the engine-differential
+  proof for the guarded UPDATE (identity guard, sealed-column pinning).
+
+### Fixed
+
+- Both guardrail policy reads (`ListGuardrailPolicies`,
+  `ListGuardrailPoliciesForScope`) compared `enabled = 1`, the SQLite spelling.
+  PostgreSQL declares `guardrail_policies.enabled` BOOLEAN and has no
+  boolean = integer operator, so on a PostgreSQL install the read failed with
+  SQLSTATE 42883 — and the guardrail resolver fails closed on a store error,
+  which took the whole request path down with it. The comparison now binds the
+  Go `bool` the writes already bind, and each engine stores its own form.
+- The dashboard scope list and the resolver chain both see exactly the enabled
+  policies on either engine. Writes were already portable; only the two reads
+  moved.
+
+Refs #2086
+
+### refactor(proxy): split the SSE terminal detectors out of sse_copy.go
+
+`internal/proxy/sse_copy.go` was 719 LOC: the streaming state machine plus the pure helpers that decide whether a `data:` line already carries a terminal frame. The helpers hold no state and touch no copier field, so they are their own unit.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `sse_copy.go` | 565 | `SSECopy`/`SSECopyFormat` and the `sseCopier` state machine |
+| `sse_terminal.go` | 126 | terminal detection: `[DONE]` payloads, finish/tool-call/Responses tokens |
+
+The block moved verbatim. One helper, `sseHasNonNullValue`, was already dead on `main` (declared, never called; the only other mention is a comment in `sse_test.go`), and the lint ratchet flags it once its line moves, so it is deleted with the move, as `toolCallIndex` was in #1978. `sse_test.go` is unedited.
+
+Verification:
+
+```
+go build ./internal/proxy/
+go test ./internal/proxy/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/   # 0 issues
+go test ./... -count=1              # full suite
+```
+
+Refs #1516
+
+### refactor(db): split the keyword matcher out of jailbreak_keywords.go
+
+`internal/db/jailbreak_keywords.go` was 731 LOC and held two layers: the stored keyword shape with its normalisation, and the compiled matcher a request runs against a model id. The matcher is self-contained: a rule type, its constructor, and the word-boundary helpers, with no database access.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `jailbreak_keywords.go` | 658 | stored keyword shape, normalisation, ruleset build, resolve/explain, excludes |
+| `jailbreak_keyword_rules.go` | 83 | compiled matcher: rule type, constructor, match modes, word boundaries |
+
+The block moved verbatim (byte-identical to the original lines) within the same `db` package, so `repos.go` and `jailbreak_keywords_test.go` kept compiling against the same symbols with no edit.
+
+Verification:
+
+```
+go build ./internal/db/
+go vet ./internal/db/
+go test ./internal/db/ -run 'Jailbreak' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/db/   # 0 issues
+go test ./... -count=1                            # full suite
+```
+
+Refs #1516
+
+### refactor(dashboard): split the model-capability enrichment out of connections_models.go
+
+`internal/handlers/dashboard/connections_models.go` was 806 LOC and mixed the provider-by-provider discovery chain with the pure enrichment that normalises live catalogues. The enrichment is its own unit: it reads the capability tables and writes the picker fields, with no HTTP or connection state.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `connections_models.go` | 723 | connection model discovery per provider, session-error rewrite, Cline free tier |
+| `connections_models_caps.go` | 83 | catalogue normalisation: capability enrichment and id/field helpers |
+
+The block moved verbatim (byte-identical to the original lines) into the same `dashboard` package, so no caller or test changed; `connection_models_caps_test.go` runs unedited against the same symbols.
+
+Verification:
+
+```
+go build ./internal/handlers/dashboard/
+go test ./internal/handlers/dashboard/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/handlers/dashboard/   # 0 issues
+go test ./... -count=1                            # full suite
+```
+
+Refs #1516
+
+### refactor(executor): split the Claude hosted-web lane out of opencode_hosted_web.go
+
+`internal/proxy/executor/opencode_hosted_web.go` was 813 LOC and carried two wire lanes: the OpenAI-shaped hosted-web turn and the Claude-shaped one that converts the upstream Claude stream back to the client's shape. The Claude lane only depends on the shared plan/call/execution helpers, so it moves to its own file.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `opencode_hosted_web.go` | 503 | hosted plan, call parsing, execution, OpenAI-shaped turn |
+| `opencode_claude_web.go` | 324 | Claude-shaped turn: result append, JSON→SSE, completion→Claude SSE, buffered round, raw serve |
+
+The block moved verbatim (byte-identical to the original lines) and only the `translator` import followed it; every symbol stays package-private in the same `executor` package, so no caller or test changed. `opencode_hosted_web_test.go` runs unedited.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                        # full suite
+```
+
+Refs #1516
+
+### refactor(web): move the quota display-label helpers out of QuotaTrackerView
+
+`QuotaTrackerView.svelte` keeps a view plus the pure helpers that name things: Kiro auth method and region, the secondary account label, auto-ping eligibility, the ambiguous-plan read, and the Codex reset-credit count. They were inline in a 1451-line file although the `quota/` module already holds the rest of the pure helpers behind one barrel.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `QuotaTrackerView.svelte` | 1401 | state, data loading, timers, per-connection actions |
+| `quota/labels.ts` | 62 | connection and usage-response display labels |
+| `quota/labels.test.ts` | 102 | pins each helper's behavior |
+
+The functions moved verbatim and the view imports them from the existing `./quota/types` barrel, the same path every other helper uses, so no call site changed shape. The new tests exercise the branches the view already relied on: Kiro region from an explicit field versus a profile ARN, label precedence, non-oauth auto-ping for Command Code, and reset-credit clamping.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1178 pass (1161 existing + 17 new helper tests)
+cd web && bun test e2e/antigravityQuotaCard.test.ts e2e/kiroQuotaTracker.test.ts  # 4 pass
+go test ./...                      # full suite
+```
+
+Refs #1516
+
+### refactor(web): split the preset modal out of JailbreakView
+
+`web/src/components/JailbreakView.svelte` was 891 LOC. The preset modal — write-a-preset form with markdown preview, import-from-files queue, and import-from-URLs with its result log — is one self-contained unit. It writes through the same preset API and reports through the same page status line; the create/edit openers stay with the parent because they also seed the form.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `JailbreakView.svelte` | 424 | page load, summary, global excludes, presets + bindings workspaces, per-key editor, tester, bind modal |
+| `jailbreak/JailbreakPresetModal.svelte` | 530 | preset modal: write/files/source tabs, save, file queue upload, URL import, import log |
+
+The modal's open state, editing id, form, error, tab, and preview flag stay bindable props the parent's openers already set; the import state and its handlers move with the modal. The status line remains the parent's string, passed read-only and written through a callback, so the summary strip and both import tabs keep showing the same message. The markup is byte-identical.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+cd web && bun test e2e/personaKeyScope.test.ts e2e/personaTester.test.ts  # 6 pass
+go test ./...                      # full suite
+```
+
+Refs #1516
+
+### refactor(web): split the model-bindings workspace out of JailbreakView
+
+`web/src/components/JailbreakView.svelte` was 1262 LOC. The model-bindings workspace — provider-prefix and text filters, pagination, multi-select with batch enable/disable/rebind/unbind, per-row edit/toggle/unbind — is one self-contained lane. It reads the armed bindings and the preset library the parent loads; everything else (filters, paging, selection, batch status) is its own.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `JailbreakView.svelte` | 889 | page load, summary, global excludes, presets, per-key editor, tester, preset modal, bind modal |
+| `jailbreak/JailbreakBindings.svelte` | 415 | bindings list: filters/pagination, selection, batch actions, row actions |
+
+The bind modal stays with the parent because it owns the bind request; the workspace calls back into its openers. One flag crosses the other way: the child mirrors its batch-busy state to the parent so the modal keeps disabling its save button during a batch, exactly as before. The markup is byte-identical apart from the two rewired callbacks and the busy mirror at the existing assignment points.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+cd web && bun test e2e/personaKeyScope.test.ts e2e/personaTester.test.ts e2e/modalBackdropClose.test.ts  # 9 pass
+go test ./...                      # full suite
+```
+
+Refs #1516
+
+### refactor(web): split the tool-output compression lane out of TokenSaverView
+
+`web/src/components/TokenSaverView.svelte` was 1344 LOC. The RTK tool-output compression lane — enable toggle, simple/advance tabs, intensity and limits, deduplication, per-category and per-filter granular controls, raw-retention selector, and the live test bench — is one self-contained lane. It syncs from the same `settings` prop the parent passes and writes through the same `patchSetting` path; the filters list and the test-bench samples are its own.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `TokenSaverView.svelte` | 750 | page load, recommended preset, headroom, caveman, dedup/compact/safe-cleanup toggles, ponytail/adhd, system prompt, cache |
+| `token-saver/TokenSaverRtk.svelte` | 639 | tool-output compression: modes, intensity, category/filter controls, retention, test bench |
+
+The recommended-preset action stays in the parent and already patches `rtkEnabled: true`; the child picks that up through its settings sync, exactly as the caveman lane did in #2063. The toggle markup and handler bodies are byte-identical; the only other change is dropping the parent's now-unused clipboard import and the local `rtkEnabled = true` assignment the patch already performs.
+
+Verification:
+
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun run lint             # clean
+cd web && bun run build            # ok
+cd web && bun test src             # 1161 pass
+cd web && bun test e2e/tokenSaverWiring.test.ts e2e/tokenSaverDedup.test.ts e2e/tokenSaverSafeCleanup.test.ts  # 4 pass
+go test ./...                      # full suite
+```
+
+Refs #1516
+
+### test(sitegen): skip the drift ratchets outside the gateway tree
+
+`9router-go/wiki` mirrors `tools/sitegen/` and runs the same `go test
+./tools/sitegen/...` gate its sync workflow applies, but the mirror has no
+`internal/`. The three drift tests read `../../internal/providers/provider_registry.go`
+and walk `../../internal`, so every wiki sync run has failed since they shipped:
+8 of the last 40 runs on `9router-go/wiki` — 5 `schedule` and 3
+`repository_dispatch`.
+
+The tests now `t.Skip` when the gateway tree is not beside them. Detection stats
+`../../internal` as a directory rather than one file inside it, so a refactor
+that splits or renames `provider_registry.go` cannot quietly turn the ratchets
+into skips. A gateway checkout (CI included) still runs every ratchet; a mirror
+without the source tree skips instead of failing. Nothing about the provider
+ratchet, the route check or the provider count check changes where the source
+tree exists.
+
+### fix(db): port the schema probes and per-engine SQL to PostgreSQL
+
+Six dual-engine gaps in `internal/db`, all reproduced against a live PostgreSQL 16. One root cause: the schema-probe/bootstrap layer and the per-engine SQL were written for SQLite and never ported. SQLite is the zero-config default, so every one of these passed CI while a `DATABASE_URL` install failed at runtime.
+
+| Issue | Symptom on PostgreSQL | Fix |
+|---|---|---|
+| #2052 | Provider node rename: the `usageHistory`/`requestDetails` probe read `sqlite_master` (`relation "sqlite_master" does not exist`, 42P01), the transaction aborted (`current transaction is aborted`, 25P02) and history stayed under the old id | engine-aware probe in the rename transaction |
+| #2053 | `HasPlansTable()` returned false and `plansTableMissing()` errored (42P01), so `ErrNoPlansTable` was unreachable and a failed plan read could not be told from a database that predates the table | one shared catalog probe |
+| #2054 | PG bootstrap created the `plans` table but never inserted the default row SQLite seeds, so keys on `"default"` read as unplanned; `hard_cutoff` (BOOLEAN vs 0/1 INTEGER) also failed on write and on scan | seed the row in `schemaPostgres`; bind and scan the boolean per engine |
+| #2055 | `$.anomalies[0].message` read NULL because the `json_extract` shim left the index attached to the key | shim lifts `[n]` into its own path element |
+| #2058 | Audit search returned 0 rows on PG where SQLite returned every row, because SQLite's `LIKE` folds ASCII case and PG's does not | `ILIKE` on PG; ILIKE changes which stored rows match, no stored value is rewritten, so existing rows are searched exactly as they are stored, now with the case folding the operator expects |
+| #2060 | `PruneUsageHistory` never ran on PG: `sqlite_master` probe (42P01), `json_each`'s value is `json` and cannot cast to an integer (42846), and the carryover upsert hit an ambiguous column reference (42702) | engine-aware probe, `jsonb_array_elements_text`, qualified upsert target |
+
+Evidence: a differential test per site (SQLite + PG16, skipped when `TEST_PG_DSN` is unset) plus the always-on SQLite halves, proven to fail on the pre-fix tree. The `pg-smoke` job now runs them, because no repo test exercised PostgreSQL before this change — which is why all six survived CI.
+
+Follows the in-repo engine-aware precedents rather than adding a new abstraction: `apikeys.go`'s additive-column probe, `semanticcache/persistent_store.go`'s dual-catalog probe, and the engine branches `usage_retention*.go` already carries.
+
+Refs #2052, #2053, #2054, #2055, #2058, #2060
+
+### fix(oauth): keep the AutoClaw loopback listener alive across concurrent logins
+
+`internal/handlers/oauth/autoclaw_loopback.go` served every AutoClaw login from one shared `localhost:18432` listener, but `ServeHTTP` called `go s.stop()` after relaying a callback, so the first callback closed the port. A second login started while the first was still pending had its provider redirect refused (`dial tcp [::1]:18432: connect: connection refused`) and that authorization hung until its own timeout.
+
+The listener is now reference counted. `start()` takes one waiter per authorize call (and holds the mutex across the bind, so two concurrent authorize calls can no longer both claim the port and one of them fail with `bind: address already in use` against a listener this process already owns), a served callback releases one waiter, and the listener closes only when the last waiter leaves. The idle timer still arms from the most recent login, so a login whose callback never arrives cannot hold the port or a waiter forever, and the authorize error paths release their waiter immediately rather than waiting out the idle window.
+
+Verification:
+
+```
+go test ./internal/handlers/oauth/ -run 'TestAutoclawLoopback' -count=1 -v
+go test ./internal/handlers/oauth/ -count=1
+go test -race ./internal/handlers/oauth/ -count=1
+gofmt -s -l internal/handlers/oauth/autoclaw_loopback.go internal/handlers/oauth/autoclaw_loopback_test.go internal/handlers/oauth/autoclaw.go
+```
+
+With `go s.release()` reverted to `go s.stop()` and everything else unchanged, `TestAutoclawLoopbackServesConcurrentLogins` fails with `callback for login-b: Get "http://127.0.0.1:<port>/auth/callback-zai?state=login-b&code=code-login-b": dial tcp 127.0.0.1:<port>: connect: connection refused`. The same three tests also fail to compile on unmodified `origin/main` (`undefined: newAutoclawLoopbackServer`). On this branch all three pass.
+
+Refs #2035
+
+### fix(proxy): guard the Claude decloaker's synthetic-event index
+
+- `ClaudeStreamDecloaker.Events` (`internal/proxy/executor/claude_decloak.go`)
+  read `event["index"]` with an unchecked `.(float64)` in the synthetic
+  `content_block_delta` branch, so a decoy `content_block_start` whose index
+  the upstream sent missing, null, or as a string panicked the streaming
+  request goroutine with an interface-conversion panic on the Claude
+  Messages and cloaked-OpenAI lanes (no recover on that path).
+- `index` is now read once with the comma-ok form before the event switch and
+  that single value feeds every branch (`content_block_start`,
+  `content_block_delta`, `content_block_stop`, and the synthetic delta); a
+  missing or malformed index reads as 0, matching how the sibling lines
+  already read the same field.
+- Regression table (missing, null, string, float, absurd, valid control): the
+  missing/null/string rows fail with the original interface-conversion panic
+  when the fix is reverted.
+
+Refs #2038
+
+### fix(executor): refuse private image URLs on the gemini-web lane
+
+`geminiWebResolveImage` dialled the image URL a client named with no
+private-address pre-flight, on `proxy.NewSafeTransport` whose dial guard is
+skipped under the default `ALLOW_PRIVATE_NETWORKING` (unset = allowed), and
+with no `CheckRedirect` policy. A `/v1/chat/completions` turn addressed to
+`gemini-web` with an `image_url` part therefore read whatever
+`http://127.0.0.1:PORT/...`, an RFC1918 peer, `169.254.169.254` — or a public
+host's 302 into any of them — answered, and uploaded the bytes into the turn.
+
+The lane now uses the control the media lanes already had:
+
+- `handlerutil.AssertPublicURL` runs before the dial, so a refused target costs
+  no connection and the caller gets a refusal that names the SSRF guard
+  (403 `gemini-web: the image could not be fetched: private address blocked by
+  SSRF protection`) instead of a transport error.
+- The caller-supplied fetch is dialled through `proxy.NewStrictSafeTransport`
+  (the vision bridge's `visionImageDownloadClient` control), whose connect-time
+  guard refuses loopback / RFC1918 / link-local / metadata regardless of
+  `ALLOW_PRIVATE_NETWORKING`, and covers the rebind between the pre-flight and
+  the dial.
+- Every redirect hop is re-judged by `geminiWebImageRedirectGuard` — the same
+  policy and reason as `checkRedirectPublic` — so a public entry point cannot
+  walk the gateway into an internal address.
+- An image served by the origin the connection itself was configured with (a
+  provider node's base URL) is the operator's own host, not client input: it
+  keeps the transport that node has always been dialled with, and only its
+  redirect hops are judged.
+
+Verification (each case red before the fix, green after):
+
+```
+go test -count=1 -run 'TestGeminiWebResolveImage|TestGeminiWebImage|TestGeminiWebConfiguredImageOrigin|TestGeminiWebRefusesACallerSupplied|TestGeminiWebUploadsAnImageFromTheConfiguredOrigin|TestGeminiWebImageClientGuards' ./internal/proxy/executor/
+go test -count=1 ./internal/proxy/executor/          # 33s, existing gemini-web suite green
+gofmt -s -l internal/proxy/executor/                 # empty
+```
+
+Refs #2036
+
+### feat(connections): reconnect a selected OAuth row in place
+
+The provider dashboard had no way to renew an OAuth connection's credentials
+except deleting the row and signing in again. A relogin that carried a new
+token hash minted a *second* row, so the operator's name, priority, enabled
+state and `providerSpecificData` stayed on the stale one.
+
+- `POST /api/oauth/authcode/exchange` accepts an optional
+  `reconnectConnectionId`. When it is set, the target row is resolved and
+  validated (same provider, `authType: oauth`, stored account present) *before*
+  any token call, so a missing row, an API-key row or a row of another provider
+  fails closed with no upstream request and no write.
+- The fresh userinfo email must match the stored account's email
+  (case-insensitive). A mismatch is rejected with no mutation — the original
+  row is left exactly as it was.
+- On success the OAuth-owned fields (`apiKey`, `accessToken`, `refreshToken`,
+  `email`, `expiresAt`) are merged onto the **selected** row by
+  `Repo.MergeReconnectOAuthData`: the row is re-read at write time, the fields
+  merge onto the payload as it exists then (an operator edit landing while the
+  sign-in popup is open survives, the authorize-time snapshot is gone), and the
+  redacted payload plus its sealed columns persist in ONE guarded UPDATE that
+  pins provider, authType, the stored account email and the exact data/sealed
+  bytes the merge prepared against. A row changed underneath the flow matches
+  zero rows and the exchange answers 409 with nothing written. An omitted
+  refresh token is preserved. The row keeps its id, name, priority, enabled
+  state and operator settings, and the credential never sits plaintext in `data`.
+- The dashboard's per-connection Actions menu gains **Reconnect** for the
+  authorization-code flows (`gemini-cli`, `iflow`) on OAuth rows only. It opens
+  the same popup sign-in the provider's Connect button uses and carries the
+  selected id into the exchange. The id is single-use: it rides that one
+  exchange and is dropped when the modal closes, so an ordinary login
+  afterwards stays ordinary.
+- Ordinary sign-in is unchanged: without `reconnectConnectionId` the exchange
+  behaves exactly as before.
+
+Upstream prior art: decolua/9router@84b88962266cd41f7fe8dd3bad2b1c7d53662c63
+(adds Reconnect to the connection editor and links it to the existing OAuth
+flow). The upstream test is JavaScript; the behaviour, not the file, is ported.
+
+Verification:
+
+```
+go test -count=1 ./internal/db/ -run TestMergeReconnectOAuthData   # ok
+go test -count=1 ./internal/handlers/oauth/          # ok
+go test -count=1 -tags integration -run TestPGReconnectMergeGuardedUpdate ./internal/db/   # ok (local PG, via pg-smoke in CI)
+go vet ./internal/db/ ./internal/handlers/oauth/     # clean
+golangci-lint run --new-from-rev=$(git merge-base origin/main HEAD) ./...   # 0 issues
+cd web && bunx oxlint --deny-warnings                # clean
+cd web && make vet-svelte                            # 0 unresolved identifiers, 0 errors
+cd web && bun test src scripts                       # 1177 pass, 0 fail
+cd web && bun run e2e                                # 173 pass, 0 fail (real binary + Chromium)
+```
+
+§6.H evidence: `web/e2e/providerOAuthReconnect.test.ts` drives the built
+binary through the real sign-in modal and asserts the exchange carries the
+selected id, and that dismissal clears it (an ordinary Connect omits it).
+Before/after screenshots at 1440x900 are committed under
+`docs/pr2027-screenshots/`.
+
+Refs #1943
+
+### Fixed
+
+- Content blocks from Gemini `generateContent` inline parts now follow the
+  order the parts arrived in: an inlineData attachment between two text
+  parts stays between them (decoded text merges into the surrounding text
+  run) instead of all attachments hoisting after the text. Builds on the
+  inline-attachment decode merged in #2014, including its 1 MiB decoded-payload
+  bound; refs #2005.
+
+### Fixed
+
+- Assign tables absent from `importOrder` a rank after known tables in `migrationFiles` instead of zero, so unknown/legacy tables are imported alphabetically last rather than before parent tables like `providerConnections` and `accounts`.
+
+### Fixed
+
+- Map `developer` role messages to `user` alongside `system` and `tool` in `kiroConvertMessages` so developer instructions are wrapped in `<instructions>` instead of being silently dropped.
+
+### Fixed
+
+- Return the original request body instead of `nil` when `InjectSystemPrompt` skips a duplicate prompt in OpenAI Chat `messages[]` or Responses `input[]`, preventing callers like `ApplyReaAllow` from wiping the request body.
+
+### fix(proxy): count `reasoning_details` as an answer carrier
+
+A stream whose only output is thinking under `delta.reasoning_details` — the
+array field gateways modelled on OpenRouter use — was read as an empty turn.
+`completionProbe` knew `content`, `tool_calls`, `function_call`,
+`reasoning_content`, `reasoning` and `refusal`, but not `reasoning_details`, so
+the pre-commit peek refused a healthy stream with 502
+`upstream event stream carried no completion chunk` and combo fallback moved on
+from a model that had answered. The non-stream checks (`EmptyUpstreamError`,
+`IsZeroContentResponse`) shared the same blind spot.
+
+The probe now counts a non-empty `reasoning_details` array (or string) as an
+answer, via `probeHasReasoningDetails`, matching what
+`reasoningTextFromDeltaMap` already does when aggregating the same alias. An
+empty array still reads as no answer.
+
+Verified: `go test ./internal/proxy/ -run
+'TestEmptyUpstreamError|TestIsZeroContentResponse|TestPeekFirstStreamEvent'`,
+`go test ./internal/proxy/...`, `go test ./internal/handlers/chat/`, and
+`go build ./...` all pass. New cases pin the positive (reasoning-only stream is
+committed and replayed byte for byte) and the negative (empty array is not an
+answer).
+
+### Fixed
+
+- A `/v1/responses` client no longer receives `": keep-alive\n\n"` for the whole of an idle turn. Once the real `response.created` has been written downstream, the keep-alive on that lane is a complete `response.in_progress` event carrying `response.id`, `response.created_at`, `response.model` and a `sequence_number` past the highest observed event, which strict Responses decoders (Vercel AI SDK `@ai-sdk/openai`) require. Before any real identity exists the keep-alive stays the comment frame: a synthetic id makes the official OpenAI Node SDK throw `Lifecycle response identity changed` when the real id arrives. The Gemini native lane keeps its empty frame and every other lane keeps the comment heartbeat (OmniRoute `332e93b95` `open-sse/utils/responsesKeepaliveFrame.ts` and `sseHeartbeat.ts`, secondary prior art — not decolua parity). Verified with `internal/proxy/sse_responses_keepalive_test.go`.
+
+### fix(proxy): heartbeat never lands inside a half-written SSE frame
+
+Reconciled onto upstream/main (merged #2025) with the PR #1754 branch: residual audit of #2025 (`1741bdbfd`) on `upstream/main`: the
+Responses keep-alive identity was read only from whole `data:` lines, but
+the heartbeat itself could still be emitted between frame halves — after a
+complete `data:` line and before its blank terminator, or mid-line when a
+caller split one frame across `Write` calls. The spliced bytes corrupt the
+real event (`"id":"respevent: response.in_progress...`), dispatch it under
+the keep-alive's identity, and make the client observe the keep-alive's
+repeated `sequence_number` before the real event carrying that number
+arrives. `HeartbeatWriter` now tracks a constant-size frame-boundary state
+(`currentLineHasContent`, `pendingCR`, `frameComplete`) over the accepted
+prefix of every `Write` and emits a heartbeat only at a blank LF or CRLF
+line; a trailing CR is held pending until the next byte proves CRLF vs
+another byte, so a CRLF blank line is never split either. A lone CR defers
+the boundary until the next byte arrives — deferral, never injection; every
+producer here ends lines with LF (`formatSSE`) or CRLF, so no heartbeat is
+lost in practice. Short writes scan only the accepted prefix `b[:n]` and
+return the downstream `(n, err)` untouched. Client bytes are forwarded
+verbatim; no output is buffered and no new allocation is added on the hot
+path. The reconciled branch also carries the PR #1754 id-stable contract from `6706296de`: comment frame before any real identity (no synthetic id for openai-node), `sequence_number` past the highest observed event, and one writer per lane (outer writer dropped in `passthroughResponses`, Claude-upstream chat lane keeps the comment frame). Only the emission point moves to frame boundaries.
+
+Contract change: `TestResponsesKeepAlive_SplitFrameIsNeverHalfRead`
+previously asserted a synthetic keep-alive was emitted while a frame was
+half-written; that behavior is the bug, so the test now asserts the client
+sees exactly the first half until the terminator lands. New
+`TestHeartbeatWriterDoesNotInjectInsideSSEFrame` at the public
+`HeartbeatWriter` boundary covers LF and CRLF splits before the blank
+terminator. Both fail on the pre-fix `sse.go` (base splices
+`respevent: response.in_progress` into the data line) and pass after.
+
+Verification (offline lanes only; the full `go test -race ./internal/proxy/...`
+lane is unsafe here — executor tests make live requests to `api3.qoder.sh` /
+`api3.zed.dev` and timed out at 10m; do not rerun it):
+
+```
+go vet ./internal/proxy/...                                        # ok (VET-OK)
+go test -race ./internal/proxy/ -count=1                           # ok 26.341s
+go test -race ./internal/proxy/ -run 'HeartbeatWriter|ResponsesKeepAlive' -count=1  # ok
+go test ./internal/proxy/executor/ -run '^TestForwardQoder_UnknownModelNamesTheModel$' -count=1
+  # base 056e056f0: ok 0.606s; fix branch: FAIL 30.053s once (live api3.qoder.sh
+  # context deadline), then ok 4.320s and ok 0.347s — network flake, executor
+  # tree byte-identical to base (git diff empty)
+git merge-tree --write-tree fab2f7ba2 HEAD                        # clean, f1d162f5
+```
+
 ## [v1.9.18] - 2026-12-08
 
 ### fix(db): portable SQL for the scalar functions only SQLite has
