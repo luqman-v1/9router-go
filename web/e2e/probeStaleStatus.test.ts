@@ -132,23 +132,37 @@ describe('Check All probe status vs real request outcome', () => {
     await page.goto(`${app.baseURL}/dashboard/providers/${PROVIDER}`)
     await page.waitForLoadState('networkidle')
 
+    // Wait for the model list to render before probing, otherwise the
+    // sweep has nothing to run and no verdict lands.
+    await page.waitForFunction(
+      (model) => [...document.querySelectorAll('code')].some((el) => el.textContent?.includes(model)),
+      MODEL,
+      { timeout: 30_000 },
+    )
     // Run the sweep. The fake upstream passes every short probe.
     await page.getByRole('button', { name: /Check All Models/ }).click()
 
     // Probe verdict lands: green check on the row, and no stale chip yet —
     // a probe's own rows must never paint the row stale.
     const chip = page.getByTestId('latest-request-failed')
+    // The probe must actually have landed as green, and no stale chip may
+    // exist yet — otherwise the test is proving nothing about the before
+    // state. Do not swallow this assertion.
     await page.waitForFunction(
       (model) => {
         const code = [...document.querySelectorAll('code')].find((el) =>
           el.textContent?.includes(model),
         )
-        return !!code?.closest('div')?.parentElement?.textContent?.includes('check')
+        const card = code?.closest('.group')
+        if (!card) return false
+        const isGreen = card.className.includes('border-green-500')
+        const hasNoStaleChip = !card.querySelector('[data-testid="latest-request-failed"]')
+        return isGreen && hasNoStaleChip
       },
       MODEL,
       { timeout: 30_000 },
-    ).catch(() => {})
-    await page.waitForTimeout(500)
+    )
+    expect(await chip.count()).toBe(0)
     await captureRow('probe-stale-status-before.png')
 
     // A real, long request to the same model: refused with the free-tier 429.
