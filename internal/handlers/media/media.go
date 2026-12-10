@@ -14,6 +14,7 @@ import (
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
@@ -331,4 +332,29 @@ func (h *MediaHandler) tryJSONMediaLaneConn(
 	}
 	h.ChatH.LogUsage(r.Context(), logInfo, nil, latencyMs, rawBody, nil)
 	return nil
+}
+
+// clearMediaAccountStateOnSuccess mirrors the chat lane's success bookkeeping
+// for a credentialed media/TTS turn (upstream decolua/9router#688441c9): a
+// served request proves the account usable again, so the per-model lock, the
+// account-scoped cooldown (rateLimitedUntil, lastError, status=error) and the
+// ban-failure streak must not outlive it. Previously only
+// UpdateConnectionLastUsed ran, so a TTS-only connection kept showing
+// unavailable with a stale lastError until an operator cleared it by hand.
+// Probe traffic is excluded: one click of Test must not erase the backoff the
+// operator is relying on.
+func (h *MediaHandler) clearMediaAccountStateOnSuccess(r *http.Request, connID, model string) {
+	if h.Repo == nil || connID == "" || handlerutil.IsProbeContext(r.Context()) {
+		return
+	}
+	ctx := r.Context()
+	if err := h.Repo.UnlockConnectionModel(ctx, connID, model); err != nil {
+		log.Warn("media", "unlock failed", "conn", connID, "model", model, "error", err)
+	}
+	if err := h.Repo.ClearConnectionRateLimit(ctx, connID); err != nil {
+		log.Warn("media", "rate limit clear failed", "conn", connID, "error", err)
+	}
+	if err := h.Repo.ClearConnectionAccountBanLock(connID); err != nil {
+		log.Warn("media", "account ban clear failed", "conn", connID, "error", err)
+	}
 }

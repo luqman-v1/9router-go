@@ -325,6 +325,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			// Best-effort bookkeeping after a served request; a failure here
 			// must not turn a 200 into an error.
 			_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+			h.clearMediaAccountStateOnSuccess(r, conn.ID, subInfo.Model)
 			return
 		}
 		handlerutil.WriteJSONError(w, lastStatus, fmt.Sprintf("all combo models failed: %s", lastErr))
