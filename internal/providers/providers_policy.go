@@ -2,6 +2,7 @@ package providers
 
 import (
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -43,12 +44,18 @@ func PreservesCacheControl(provider string) bool {
 // paramSupport dropMessageFields): groq, mistral, and cerebras answer 400
 // or 422 on reasoning_content/reasoning/reasoning_details replayed by
 // reasoning clients (e.g. Hermes).
+//
+// AMD's Radeon Cloud chat-completions endpoint answers 400 to the same echo
+// class, and its error names the rejected parameter, so a replaying client
+// gets a hard failure rather than a silently ignored field (#2116). Its node
+// is operator-named — openai-compatible-chat-<suffix> — so the family is
+// matched by prefix rather than one exact id.
 func StrictReasoningRemoving(provider string) bool {
 	switch provider {
 	case "groq", "mistral", "cerebras":
 		return true
 	}
-	return false
+	return strings.HasPrefix(provider, "openai-compatible-chat-amd")
 }
 
 // BindsConversations reports whether a provider ties a conversation to the

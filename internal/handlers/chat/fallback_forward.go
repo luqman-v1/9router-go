@@ -253,6 +253,22 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// a "text" key — so the model never saw the output of its own tool call and
 	// re-issued the same command forever.
 	pipedBody = claudeBodyForNonClaudeUpstream(pipedBody, claudeNative, provider, model)
+	// A Claude client that declares an Exa/Tavily/BrowserMCP tool is offered
+	// the same capability twice — the MCP tool plus the built-in WebSearch or
+	// WebFetch it duplicates — which strict Claude-compatible upstreams reject.
+	// The superseded built-ins are stripped before dispatch (decolua/9router
+	// open-sse/utils/toolDeduper.js DEDUP_RULES, master 5ae63d228). The gate is
+	// the calling client's wire format, not the translated body shape: a combo
+	// can leave a /v1/messages caller on an OpenAI-shaped body by the time a
+	// later member is tried. It also runs before the OAuth cloaking block
+	// below, which suffixes client tool names with "_ide": matching the
+	// declared names here keeps the rules from being bypassed by that suffix.
+	if translator.ClientFormatFrom(ctx) == translator.ClientFormatClaude {
+		if deduped := translator.DedupeToolsClaudeMCP(pipedBody); len(deduped) != len(pipedBody) {
+			log.Debug("fallback", "deduped MCP web tools", "provider", provider, "model", model)
+			pipedBody = deduped
+		}
+	}
 	var claudeToolMap map[string]string
 	if upstreamClaude {
 		if !claudeNative || bodySpeaksOpenAIChat(pipedBody) {
@@ -391,6 +407,13 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			// support this tool_choice"); downgrade the pin to auto so the
 			// turn is served instead of failing with 400.
 			pipedBody = executor.NormalizeDeepSeekThinkingToolChoice(pipedBody)
+		}
+		// A model whose capabilities declare forcedToolChoice:false rejects
+		// every pin except "auto"/"required"/"none" with a hard 400; downgrade
+		// the pin before dispatch. The declaration is data (static table,
+		// operator override), never a provider/model name check here.
+		if !providers.GetCapabilitiesForModel(provider, wireModel).CanForceToolChoice() {
+			pipedBody = executor.DowngradeForcedToolChoice(pipedBody)
 		}
 	}
 
@@ -730,6 +753,8 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			ResponseBuf:    &streamNoteWriter{w: &metrics.ResponseBuf, note: metrics.NoteOutput},
 			StartTime:      start,
 			TTFT:           &metrics.TTFT,
+			WebSearch:      h.WebSearch,
+			WebFetch:       h.WebFetch,
 		}
 		if provider == "agy-acp" {
 			acpData := map[string]any{}

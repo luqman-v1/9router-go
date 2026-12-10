@@ -251,8 +251,16 @@ func migrationFiles(dir string) ([]string, error) {
 		}
 		tables = append(tables, strings.TrimSuffix(e.Name(), ".jsonl"))
 	}
+	unknownRank := len(importOrder) + 1
 	sort.SliceStable(tables, func(i, j int) bool {
-		ri, rj := rank[strings.ToLower(tables[i])], rank[strings.ToLower(tables[j])]
+		ri, ok := rank[strings.ToLower(tables[i])]
+		if !ok {
+			ri = unknownRank
+		}
+		rj, ok := rank[strings.ToLower(tables[j])]
+		if !ok {
+			rj = unknownRank
+		}
 		if ri != rj {
 			return ri < rj
 		}

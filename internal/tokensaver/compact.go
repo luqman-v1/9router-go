@@ -312,12 +312,11 @@ func formatCompactedSummary(text string) string {
 		// Short line count but large bytes (e.g., minified JSON or single long line)
 		headChars := 80
 		tailChars := 40
-		if originalBytes > headChars+tailChars {
-			// Slice by rune boundaries, not byte offsets, so multibyte UTF-8
-			// (CJK, emoji) is never split mid-sequence. A byte-offset slice could
-			// produce invalid UTF-8, which json.Marshal with json.Deterministic(true)
-			// rejects on Go 1.27.
-			runes := []rune(text)
+		// Measure rune count rather than originalBytes before slicing head/tail,
+		// otherwise multibyte UTF-8 text >120 bytes and <=80 runes panics on runes[:80]
+		// (and >120 bytes with <=120 runes produces an overlapping preview).
+		runes := []rune(text)
+		if len(runes) > headChars+tailChars {
 			head := string(runes[:headChars])
 			tail := string(runes[len(runes)-tailChars:])
 			return fmt.Sprintf("%s\n[output compacted: %d bytes, %d lines omitted]\n%s", head, originalBytes, lineCount, tail)

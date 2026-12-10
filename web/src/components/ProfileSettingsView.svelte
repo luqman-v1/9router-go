@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { Check, Download, Key, Laptop, Loader2, RefreshCw, Save, Shield, Sliders, Upload, User, Zap } from 'lucide-svelte'
+  import { Check, Download, Laptop, Loader2, RefreshCw, Save, Shield, Sliders, Upload, User, Zap } from 'lucide-svelte'
   import Card from '../lib/ui/Card.svelte'
   import Toggle from '../lib/ui/Toggle.svelte'
   import Modal from '../lib/ui/Modal.svelte'
@@ -28,6 +28,9 @@
     type DisplayCurrency
   } from '../lib/currency'
   import ProfileLayoutEditor from './profile/ProfileLayoutEditor.svelte'
+  import RoutingStrategyCard from './profile/RoutingStrategyCard.svelte'
+  import SsoCard from './profile/SsoCard.svelte'
+  import BrandingCard from './profile/BrandingCard.svelte'
   import { setDisplayCurrency } from '../lib/currency.svelte'
 
   interface Props {
@@ -64,9 +67,6 @@
   let loginLogo = $state('')
   let trayAppName = $state('')
   let trayIcon = $state('')
-  let isUploadingLogo = $state(false)
-  let logoUploadError = $state('')
-  let logoFileInput = $state<HTMLInputElement | null>(null)
 
   const ANTI_POISONING_PRESET =
     '[CRITICAL CODE INTEGRITY & ANTI-POISONING RULE]\n' +
@@ -398,31 +398,6 @@
     }
   }
 
-  /** Uploads the white-label logo and adopts the URL the gateway stored it
-      under. The upload writes appLogoUrl on the server, so the field is
-      refreshed from the response rather than guessed here. */
-  async function uploadLogoFile(file: File) {
-    isUploadingLogo = true
-    logoUploadError = ''
-    try {
-      const res = await api.uploadLogo(file)
-      appLogoUrl = res.appLogoUrl
-      onRefresh?.()
-    } catch (err) {
-      logoUploadError = err instanceof Error ? err.message : String(err)
-    } finally {
-      isUploadingLogo = false
-    }
-  }
-  /** Reads the picked file off the input and clears it afterwards, so choosing
-      the same file twice in a row fires change again. The File is captured
-      before the reset: clearing the input drops its files list. */
-  function handleLogoFileSelected(e: Event) {
-    const input = e.target as HTMLInputElement
-    const file = input.files?.[0]
-    input.value = ''
-    if (file) uploadLogoFile(file)
-  }
   async function handleSaveAll() {
     isSavingSettings = true
     saveSuccess = false
@@ -984,285 +959,29 @@
         </div>
       </div>
     </Card>
-
-    <!-- SECTION 3: Single Sign-On (SSO) -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Key class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Single Sign-On (SSO)</h2>
-        </div>
-      </div>
-
-      <div class="space-y-3 text-xs">
-        <div class="space-y-1">
-          <label for="auth-mode-select" class="block font-semibold text-text-main">Authentication Mode</label>
-          <select
-            id="auth-mode-select"
-            bind:value={authMode}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-          >
-            <option value="password">Password Only</option>
-            <option value="oidc">OpenID Connect (OIDC)</option>
-            <option value="saml">SAML 2.0 SSO</option>
-          </select>
-        </div>
-
-        {#if authMode === 'oidc'}
-          <div class="space-y-2 pt-2 border-t border-border/60">
-            <div class="space-y-1">
-              <label for="oidc-issuer" class="block font-semibold text-text-muted">Issuer URL</label>
-              <input
-                id="oidc-issuer"
-                type="text"
-                bind:value={oidcIssuerUrl}
-                placeholder="https://accounts.google.com or Okta URL"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="oidc-client-id" class="block font-semibold text-text-muted">Client ID</label>
-              <input
-                id="oidc-client-id"
-                type="text"
-                bind:value={oidcClientId}
-                placeholder="client-id"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="oidc-client-secret" class="block font-semibold text-text-muted">Client Secret</label>
-              <input
-                id="oidc-client-secret"
-                type="password"
-                autocomplete="new-password"
-                bind:value={oidcClientSecret}
-                placeholder="Leave blank to keep the saved secret"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-              <p class="text-text-subtle">Required for confidential clients. The saved secret is never shown; leave this blank to keep it, or type a new value to replace it.</p>
-            </div>
-            <div class="space-y-1">
-              <label for="oidc-scopes" class="block font-semibold text-text-muted">Scopes</label>
-              <input
-                id="oidc-scopes"
-                type="text"
-                bind:value={oidcScopes}
-                placeholder="openid profile email"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-          </div>
-        {:else if authMode === 'saml'}
-          <div class="space-y-2 pt-2 border-t border-border/60">
-            <div class="space-y-1">
-              <label for="saml-entrypoint" class="block font-semibold text-text-muted">SAML EntryPoint (SSO URL)</label>
-              <input
-                id="saml-entrypoint"
-                type="text"
-                bind:value={samlEntryPoint}
-                placeholder="https://idp.example.com/sso"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="saml-issuer" class="block font-semibold text-text-muted">SP Entity ID / Issuer</label>
-              <input
-                id="saml-issuer"
-                type="text"
-                bind:value={samlIssuer}
-                placeholder="https://9router.local"
-                class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="saml-cert" class="block font-semibold text-text-muted">X.509 Certificate (PEM)</label>
-              <textarea
-                id="saml-cert"
-                bind:value={samlCert}
-                rows={3}
-                placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
-                class="w-full p-2.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main"
-              ></textarea>
-            </div>
-          </div>
-        {/if}
-      </div>
-    </Card>
-
-    <!-- SECTION 4: Routing Strategy & Limits -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center gap-2 pb-2 border-b border-border">
-        <Sliders class="w-4 h-4 text-brand-500" />
-        <h2 class="text-sm font-bold text-text-main">Default Routing Strategy</h2>
-      </div>
-
-      <div class="space-y-3 text-xs">
-        <div class="space-y-1">
-          <label for="fallback-strat" class="block font-semibold text-text-main">Connection Fallback Strategy</label>
-          <select
-            id="fallback-strat"
-            bind:value={fallbackStrategy}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-          >
-            <option value="failover">Failover (Try next on error/rate-limit)</option>
-            <option value="round-robin">Round Robin (Distribute requests across all connections)</option>
-            <option value="least-busy">
-              Least Busy (Send each request to the least-loaded connection)
-            </option>
-            <option value="sticky-round-robin">Sticky Round-Robin (Keep active connection up to limit)</option>
-          </select>
-        </div>
-
-        {#if fallbackStrategy === 'sticky-round-robin'}
-          <div class="space-y-1">
-            <label for="sticky-limit" class="block font-semibold text-text-main">Sticky Request Limit</label>
-            <input
-              id="sticky-limit"
-              type="number"
-              bind:value={stickyRoundRobinLimit}
-              min="1"
-              max="100"
-              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-            />
-            <p class="text-[11px] text-text-subtle">
-              Number of consecutive requests routed to the same credential before rotating.
-            </p>
-          </div>
-        {/if}
-
-        <div class="space-y-1">
-          <label for="combo-strat" class="block font-semibold text-text-main">Combo Routing Mode</label>
-          <select
-            id="combo-strat"
-            bind:value={comboStrategy}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-          >
-            <option value="first-model">First Model (Always try primary model first)</option>
-            <option value="round-robin">Round Robin (Rotate starting model)</option>
-          </select>
-        </div>
-
-        <div class="space-y-1">
-          <label for="combo-member-cap" class="block font-semibold text-text-main"
-            >Combo Member Attempt Cap</label
-          >
-          <input
-            id="combo-member-cap"
-            type="number"
-            bind:value={comboMemberAttemptCap}
-            min="0"
-            max="10"
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-          />
-          <p class="text-[11px] text-text-subtle">
-            How many failed accounts one combo member may spend before the combo moves to its
-            next model. <strong>0 (default) means off</strong>: the member tries every account it
-            has. <strong>3</strong> is the suggested value when you turn it on. Values are
-            capped at 10, which is the most the member loop will ever try.
-          </p>
-        </div>
-
-        <div class="space-y-1">
-          <label for="total-request-timeout" class="block font-semibold text-text-main"
-            >Total Request Timeout (ms)</label
-          >
-          <input
-            id="total-request-timeout"
-            type="number"
-            bind:value={totalRequestTimeoutMs}
-            min="0"
-            step="1000"
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-          />
-          <p class="text-[11px] text-text-subtle">
-            How long one chat request may run end to end, headers plus body. <strong
-              >0 (default) means off.</strong
-            > This exists to reclaim a hung upstream, not to cut a slow one: reasoning models
-            legitimately stream for many minutes, so keep this well above any real generation.
-            A request cut by it fails with HTTP 504.
-          </p>
-        </div>
-
-        <Toggle
-          checked={forceFallback}
-          size="sm"
-          label="Force Fallback (all accounts cooling down)"
-          onChange={(v: boolean) => (forceFallback = v)}
-        />
-        <p class="text-[11px] text-text-subtle">
-          When every account is in cooldown, send the request through the account that
-          frees up first instead of failing. Requests can still be rejected upstream.
-        </p>
-
-        <Toggle
-          checked={qoderCheckin}
-          size="sm"
-          label="Qoder daily credit check-in"
-          onChange={(v: boolean) => (qoderCheckin = v)}
-        />
-        <p class="text-[11px] text-text-subtle">
-          Claim Qoder and Qoder CN daily credits automatically every 30 minutes.
-          Last result per account is available at <code>GET /api/qoder/checkins</code>.
-        </p>
-
-        <Toggle
-          checked={minimaxCheckin}
-          size="sm"
-          label="MiniMax Code daily check-in"
-          onChange={(v: boolean) => (minimaxCheckin = v)}
-        />
-        <p class="text-[11px] text-text-subtle">
-          Claim MiniMax Code daily check-in credits automatically every 30 minutes.
-          Last result per account is available at <code>GET /api/minimax/checkins</code>.
-        </p>
-
-        <Toggle
-          checked={codexPlanOrderEnabled}
-          size="sm"
-          label="Codex plan order"
-          onChange={(v: boolean) => (codexPlanOrderEnabled = v)}
-        />
-        <p class="text-[11px] text-text-subtle">
-          Rank eligible Codex connections by the tier order below before the manual
-          priority order. <strong>Off (default) changes nothing.</strong> While on, it
-          replaces the rotation strategy for Codex: tier order instead of round-robin
-          spread. Explicit pins and session affinity still win, and stored priorities
-          are never rewritten.
-        </p>
-
-        {#if codexPlanOrderEnabled}
-          <div class="space-y-1">
-            <label for="codex-plan-order-tiers" class="block font-semibold text-text-main"
-              >Codex tier order (most preferred first)</label
-            >
-            <input
-              id="codex-plan-order-tiers"
-              type="text"
-              value={codexPlanOrderTiers.join(', ')}
-              onchange={(e: Event) => {
-                const raw = (e.currentTarget as HTMLInputElement).value
-                codexPlanOrderTiers = raw
-                  .split(',')
-                  .map((t) => t.trim().toLowerCase())
-                  .filter((t) => t.length > 0)
-                markUnsaved()
-              }}
-              placeholder="pro, plus, free"
-              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-            />
-            <p class="text-[11px] text-text-subtle">
-              Comma-separated tiers, most preferred first. Known tiers:
-              <code>free</code>, <code>plus</code>, <code>pro</code>, <code>team</code>,
-              <code>enterprise</code>, <code>edu</code>, and <code>go</code> for accounts
-              whose own stored plan says so. Tiers you leave out stay eligible and rank
-              after the listed ones, in manual order.
-            </p>
-          </div>
-        {/if}
-
-      </div>
-    </Card>
+    <SsoCard
+      bind:authMode
+      bind:oidcIssuerUrl
+      bind:oidcClientId
+      bind:oidcClientSecret
+      bind:oidcScopes
+      bind:samlEntryPoint
+      bind:samlIssuer
+      bind:samlCert
+    />
+    <RoutingStrategyCard
+      bind:fallbackStrategy
+      bind:stickyRoundRobinLimit
+      bind:comboStrategy
+      bind:comboMemberAttemptCap
+      bind:totalRequestTimeoutMs
+      bind:forceFallback
+      bind:qoderCheckin
+      bind:minimaxCheckin
+      bind:codexPlanOrderEnabled
+      bind:codexPlanOrderTiers
+      onDirty={markUnsaved}
+    />
 
     <!-- SECTION 5: Observability & Storage Retention -->
     <Card padding="md" class="space-y-4">
@@ -1503,88 +1222,16 @@
         </div>
       </div>
     </Card>
-    <!-- SECTION: White-label branding. The sidebar renders these two values, so
-         the card is the only place the product name and logo are set. An empty
-         value falls back to the project defaults, which is what an operator who
-         never opens this card keeps. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center gap-2 pb-2 border-b border-border">
-        <Sliders class="w-4 h-4 text-brand-500" />
-        <h2 class="text-sm font-bold text-text-main">White-label branding</h2>
-      </div>
-      <p class="text-xs text-text-muted">
-        Customize the name and logo shown in the dashboard sidebar. Leave blank to use the 9router-go defaults.
-      </p>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Application name</span>
-        <Input bind:value={appName} placeholder="9router-go" />
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Logo URL</span>
-        <Input bind:value={appLogoUrl} placeholder="https://example.com/logo.png" />
-        <span class="text-[11px] text-text-subtle">An HTTPS URL, or a local absolute path such as /logo.png</span>
-      </label>
-      <!-- Upload writes the file into the gateway's own data directory and
-           rewrites the URL above, so an operator with no public host still
-           gets a branded sidebar: the <img> points at this gateway. -->
-      <div class="flex items-center gap-2">
-        <input
-          type="file"
-          accept=".png,.svg,.webp,.jpg,.jpeg,image/png,image/svg+xml,image/webp,image/jpeg"
-          bind:this={logoFileInput}
-          onchange={handleLogoFileSelected}
-          class="hidden"
-        />
-        <button
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2 text-xs font-medium text-text-main transition-colors hover:border-brand-500/40 disabled:opacity-50"
-          disabled={isUploadingLogo}
-          onclick={() => logoFileInput?.click()}
-        >
-          <Upload class="h-3.5 w-3.5" />
-          {isUploadingLogo ? 'Uploading…' : 'Upload image'}
-        </button>
-        <span class="text-[11px] text-text-subtle">PNG, SVG, WebP or JPEG · max 2 MB</span>
-      </div>
-      {#if logoUploadError}
-        <p class="text-[11px] font-medium text-error">{logoUploadError}</p>
-      {/if}
-      {#if appLogoUrl}
-        <div class="flex items-center gap-3 rounded-lg bg-surface-2 p-3">
-          <img src={appLogoUrl} alt="Logo preview" class="h-10 w-10 rounded object-contain" />
-          <span class="text-xs text-text-muted">Preview</span>
-        </div>
-      {/if}
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Application description</span>
-        <textarea
-          bind:value={appDescription}
-          placeholder="A short description shown in the dashboard footer."
-          rows="3"
-          class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-        ></textarea>
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Tagline</span>
-        <Input bind:value={appTagline} placeholder="Your gateway, your rules" />
-        <span class="text-[11px] text-text-subtle">Shown on the login screen beneath the app name.</span>
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Login logo URL</span>
-        <Input bind:value={loginLogo} placeholder="https://example.com/login-logo.png" />
-        <span class="text-[11px] text-text-subtle">An HTTPS URL, or a local absolute path such as /login-logo.png</span>
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Tray app name</span>
-        <Input bind:value={trayAppName} placeholder="9router-go" />
-        <span class="text-[11px] text-text-subtle">Name shown in the system tray companion.</span>
-      </label>
-      <label class="block space-y-1">
-        <span class="text-xs font-medium text-text-main">Tray icon URL</span>
-        <Input bind:value={trayIcon} placeholder="https://example.com/tray-icon.ico" />
-        <span class="text-[11px] text-text-subtle">An HTTPS URL for the tray companion icon (.ico, .png).</span>
-      </label>
-    </Card>
+    <BrandingCard
+      bind:appName
+      bind:appLogoUrl
+      bind:appDescription
+      bind:appTagline
+      bind:loginLogo
+      bind:trayAppName
+      bind:trayIcon
+      {onRefresh}
+    />
     <!-- SECTION: Display. Unit abbreviation, the usage-detail default, an
          advanced-settings disclosure that unfolds the currency rates, the
          per-panel Usage list and the sidebar features, and the display currency

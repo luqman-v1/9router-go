@@ -132,7 +132,7 @@ const oauthEndpoints = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  authcodeExchange: (payload: { provider: string; code: string; redirectUri?: string; state?: string; name?: string }) =>
+  authcodeExchange: (payload: { provider: string; code: string; redirectUri?: string; state?: string; name?: string; reconnectConnectionId?: string }) =>
     request<{ status: string; connectionId: string; error?: string }>('/api/oauth/authcode/exchange', {
       method: 'POST',
       body: JSON.stringify(payload),

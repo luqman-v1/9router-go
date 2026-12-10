@@ -348,6 +348,30 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						lastErr = comboTimeoutError()
 						break
 					}
+					if errors.Is(fwdErr, internalproxy.ErrStreamingPreOutputQuota) {
+						// A 200 stream whose first frame is a structured
+						// billing-quota code is credential-scoped: the
+						// stream was never committed, so the failure is
+						// reversible. Park the sick account for the quota
+						// cooldown and rotate to the next combo member
+						// instead of stopping the chain.
+						log.Warn("combo", "pre-output billing-quota error, rotating to next member",
+							"provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+						code := "insufficient_quota"
+						var quotaErr *internalproxy.PreOutputQuotaError
+						if errors.As(fwdErr, &quotaErr) && quotaErr.Code != "" {
+							code = quotaErr.Code
+						}
+						ue := &upstreamError{
+							StatusCode: http.StatusTooManyRequests,
+							Body:       preOutputQuotaBody(code, fwdErr.Error()),
+						}
+						h.recordModelCooldown(ctx, modelInfo.Provider, modelInfo.Model, connID, ue)
+						h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						retry.note(ue)
+						lastErr = ue
+						break
+					}
 					if errors.Is(fwdErr, internalproxy.ErrStreamingInbandError) {
 						// A provider-injected in-band error is an explicit
 						// failure signal. The peeker already committed the

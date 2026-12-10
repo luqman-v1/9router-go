@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -86,6 +87,10 @@ type LiveModel struct {
 	// then outrank the static substring table, which only knows model families
 	// and would otherwise report a neighbouring model's window.
 	LimitsAuthoritative bool
+	// Formats is the lane contract the feed itself declared for this model
+	// (OpenCode's api + recommended_api). Nil means the feed stated no lane,
+	// so routing keeps the static tables.
+	Formats *providers.ModelFormats
 }
 
 type liveCatalogEntry struct {
@@ -242,7 +247,7 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 	// good catalog immediately and refresh once in the background; only a
 	// cold cache blocks the caller.
 	if stale, ok := liveCatalogStale(cacheKey); ok && liveCatalogStartRefresh(cacheKey) {
-		go h.refreshLiveCatalog(context.WithoutCancel(ctx), cacheKey, fetch, accessToken, conn)
+		go h.refreshLiveCatalog(context.WithoutCancel(ctx), cacheKey, providerID, fetch, accessToken, conn)
 		return stale
 	}
 
@@ -278,6 +283,7 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 			return nil, nil
 		}
 		liveCatalogStoreModels(cacheKey, discovered)
+		publishLiveModelFormats(providerID, discovered)
 		return discovered, nil
 	})
 	if err != nil || result == nil {
@@ -363,7 +369,7 @@ func liveCatalogStartRefresh(key string) bool {
 	return true
 }
 
-func (h *ChatHandler) refreshLiveCatalog(ctx context.Context, key string, fetch func(context.Context, string) []LiveModel, token string, conn *models.ProviderConnection) {
+func (h *ChatHandler) refreshLiveCatalog(ctx context.Context, key, providerID string, fetch func(context.Context, string) []LiveModel, token string, conn *models.ProviderConnection) {
 	defer func() {
 		liveCatalogStore.mu.Lock()
 		delete(liveCatalogStore.refreshing, key)
@@ -377,7 +383,75 @@ func (h *ChatHandler) refreshLiveCatalog(ctx context.Context, key string, fetch 
 	}
 	if len(discovered) > 0 {
 		liveCatalogStoreModels(key, discovered)
+		publishLiveModelFormats(providerID, discovered)
 	}
+}
+
+// publishLiveModelFormats registers every lane contract a feed declared for
+// this provider. Feeds are per-credential, but the lane declaration is a
+// property of the model on that provider, so one successful catalog refresh
+// is enough to route later requests for other connections too.
+func publishLiveModelFormats(providerID string, models []LiveModel) {
+	declared := make(map[string]providers.ModelFormats)
+	for _, model := range models {
+		if model.Formats == nil {
+			continue
+		}
+		declared[model.ID] = *model.Formats
+	}
+	if len(declared) == 0 {
+		return
+	}
+	providers.SetDynamicModelFormats(providerID, declared)
+}
+
+// declaredModelFormats reads a feed entry's lane declaration. OpenCode states
+// `api` (a map keyed by lane name) plus `recommended_api`; the general models
+// feed carries the same two keys. Only the three conversation lanes this
+// gateway routes translate: chat-completions, responses, and messages. A
+// declared single lane wins the target; a multi-lane model keeps the
+// recommended one as target and every translated lane as supported.
+func declaredModelFormats(entry map[string]any) *providers.ModelFormats {
+	lanes := map[string]string{}
+	if api, ok := entry["api"].(map[string]any); ok {
+		for name := range api {
+			if lane, ok := laneFormat(name); ok {
+				lanes[lane] = name
+			}
+		}
+	}
+	if recommended, ok := entry["recommended_api"].(string); ok {
+		if lane, ok1 := laneFormat(recommended); ok1 {
+			lanes[lane] = recommended
+		}
+	}
+	if len(lanes) == 0 {
+		return nil
+	}
+	supported := make([]string, 0, len(lanes))
+	for lane := range lanes {
+		supported = append(supported, lane)
+	}
+	slices.Sort(supported)
+	target := supported[0]
+	if recommended, ok := entry["recommended_api"].(string); ok {
+		if lane, ok1 := laneFormat(recommended); ok1 {
+			target = lane
+		}
+	}
+	return &providers.ModelFormats{TargetFormat: target, SupportedFormats: supported}
+}
+
+func laneFormat(name string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "chat-completions", "chat_completions", "openai":
+		return providers.FormatOpenAI, true
+	case "responses", "openai-responses":
+		return providers.FormatOpenAIResponses, true
+	case "messages":
+		return providers.FormatClaude, true
+	}
+	return "", false
 }
 
 // InvalidateLiveCatalog purges cached live catalog entries for a provider.

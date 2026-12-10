@@ -263,13 +263,10 @@ func downloadAndExtract(ctx context.Context, url string) (string, error) {
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
+	defer func() { _ = tmp.Close() }()
 
 	if err := fetchToFile(ctx, url, tmp); err != nil {
-		_ = tmp.Close()
 		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", fmt.Errorf("tunnel.downloadAndExtract: close temp: %w", err)
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return "", fmt.Errorf("tunnel.downloadAndExtract: rewind: %w", err)

@@ -8,6 +8,7 @@ import (
 
 	"9router/proxy/internal/connlimit"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/middleware"
 )
 
 // HandleReorderConnection handles POST /api/connections/{id}/reorder.
@@ -85,7 +86,20 @@ func mergeMapField(target map[string]any, key string, source map[string]any) {
 // HandleExportProviderKeys handles GET /api/providers/{id}/export-keys.
 // Returns all stored connections for a given provider with unmasked raw credentials.
 // Matches upstream decolua/9router#4889 exportProviderKeys contract.
+//
+// The whole payload is raw provider credentials, so the caller has to be a
+// dashboard credential (#2037): middleware.RequireDashboardAuth admits an
+// engine client key — the credential handed to a client app — and that caller
+// has no business reading the gateway's provider accounts. This is the same
+// check GET /api/keys applies for its secret column, and it runs before the
+// row read so an unprivileged caller never reaches the credentials.
 func (h *DashboardHandler) HandleExportProviderKeys(w http.ResponseWriter, r *http.Request) {
+	if !middleware.CallerIsDashboardPrivileged(h.Repo, r) {
+		handlerutil.WriteJSONError(w, http.StatusForbidden,
+			"Forbidden: dashboard credentials required to export raw provider keys")
+		return
+	}
+
 	providerID := getURLParam(r, "id")
 	if providerID == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Provider ID required")

@@ -46,6 +46,23 @@ func upstreamErrorBody(message string) []byte {
 	return body
 }
 
+// preOutputQuotaBody words the terminal billing-quota refusal with the
+// upstream's structured code, so the account earns the quota cooldown
+// instead of a generic rate-limit lock.
+func preOutputQuotaBody(code, message string) []byte {
+	body, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    code,
+			"code":    code,
+		},
+	})
+	if err != nil {
+		return upstreamErrorBody(message)
+	}
+	return body
+}
+
 // comboLastTried tracks the index of the last entry a pass over models can
 // still send a request for. The loop skips entries that do not resolve, a
 // provider whose model is locked, and a provider whose every connection is

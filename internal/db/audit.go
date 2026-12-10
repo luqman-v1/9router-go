@@ -122,13 +122,30 @@ func escapeLike(s string) string {
 	return replacer.Replace(s)
 }
 
+// likeOperator is the case-insensitive LIKE each engine already has: SQLite's
+// LIKE folds ASCII case for free, PostgreSQL's LIKE does not. The audit
+// search is a substring match over case-mixed values the operator types
+// (action, route, IP), so PostgreSQL gets ILIKE rather than SQLite's
+// behaviour being dropped: without it the same query returns every row on
+// SQLite and none on PostgreSQL. ILIKE only changes which stored rows match;
+// no stored value is rewritten, so rows written before this change are
+// searched exactly as they are stored, now with the case folding the operator
+// expects.
+func (r *AuditRepo) likeOperator() string {
+	if engineOf(r.db) == EnginePostgres {
+		return "ILIKE"
+	}
+	return "LIKE"
+}
+
 // List returns audit entries matching f, newest first, capped at 1000.
 func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, error) {
+	likeOp := r.likeOperator()
 	clauses := []string{"tenant_id = ?"}
 	args := []any{AuditTenant}
 	if f.Action != "" {
 		if prefix, ok := strings.CutSuffix(f.Action, ".*"); ok {
-			clauses = append(clauses, `action LIKE ? ESCAPE '\'`)
+			clauses = append(clauses, `action `+likeOp+` ? ESCAPE '\'`)
 			args = append(args, escapeLike(prefix)+".%")
 		} else {
 			clauses = append(clauses, "action = ?")
@@ -145,8 +162,8 @@ func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, err
 	}
 	if f.Query != "" {
 		like := "%" + escapeLike(f.Query) + "%"
-		clauses = append(clauses, `(action LIKE ? ESCAPE '\' OR target LIKE ? ESCAPE '\' OR actor LIKE ? ESCAPE '\'
-			OR http_route LIKE ? ESCAPE '\' OR client_ip LIKE ? ESCAPE '\')`)
+		clauses = append(clauses, `(action `+likeOp+` ? ESCAPE '\' OR target `+likeOp+` ? ESCAPE '\' OR actor `+likeOp+` ? ESCAPE '\'
+			OR http_route `+likeOp+` ? ESCAPE '\' OR client_ip `+likeOp+` ? ESCAPE '\')`)
 		args = append(args, like, like, like, like, like)
 	}
 	if !f.Since.IsZero() {

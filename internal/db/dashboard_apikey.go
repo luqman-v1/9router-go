@@ -70,8 +70,8 @@ func (r *Repo) CreateApiKeyWithLimits(ctx context.Context, p CreateApiKeyParams)
 	defer func() { _ = tx.Rollback() }()
 
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt) VALUES (?, ?, ?, ?, 1, ?)`,
-		p.ID, p.Key, nameVal, machineVal, now,
+		`INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt) VALUES (?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Key, nameVal, machineVal, true, now,
 	)
 	if err != nil {
 		return fmt.Errorf("insert api key %s: %w", p.ID, err)
@@ -139,11 +139,7 @@ func (r *Repo) SetApiKeyStatus(id string, isActive bool) error {
 	// Land any pending request count before the status flips, so a key the
 	// dashboard disables still reports what it served.
 	r.FlushApiKeyUsage(id)
-	activeInt := 0
-	if isActive {
-		activeInt = 1
-	}
-	_, err := r.db.ExecContext(context.Background(), `UPDATE apiKeys SET isActive = ? WHERE id = ?`, activeInt, id)
+	_, err := r.db.ExecContext(context.Background(), `UPDATE apiKeys SET isActive = ? WHERE id = ?`, isActive, id)
 	if err != nil {
 		return fmt.Errorf("set api key status %s: %w", id, err)
 	}

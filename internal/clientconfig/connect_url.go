@@ -78,7 +78,7 @@ func ValidateConnectURL(raw string, opts ConnectURLOptions) (ConnectEndpoint, er
 		// A scheme was typed. Honour it so step 1 can refuse it by name; adding
 		// "https://" in front of "ftp://x" would turn one URL into a different,
 		// parseable one.
-		switch strings.ToLower(schemeHint(raw[:i])) {
+		switch strings.ToLower(raw[:i]) {
 		case "http", "https":
 		default:
 			return ConnectEndpoint{}, fmt.Errorf("%w: %q", ErrUnsupportedScheme, schemeHint(raw[:i]))
@@ -189,11 +189,11 @@ func ValidateConnectURL(raw string, opts ConnectURLOptions) (ConnectEndpoint, er
 // schemeHint extracts the scheme from the text before "://".
 //
 // The text there is not necessarily a scheme: "admin:secret@host://api" puts a
-// userinfo prefix in front of it. Only the part before the first "/", "?", "#"
-// or "@" can be a scheme, so that is all this keeps — the rest is a password
-// and never reaches an error message (§3.4, §6.1).
+// userinfo prefix in front of it. Only the part before the first "/", "?", "#",
+// "@" or ":" can be a scheme, so that is all this keeps - the rest may be a
+// password and never reaches an error message (§3.4, §6.1).
 func schemeHint(prefix string) string {
-	if j := strings.IndexAny(prefix, "/?#@"); j >= 0 {
+	if j := strings.IndexAny(prefix, "/?#@:"); j >= 0 {
 		return prefix[:j]
 	}
 	return prefix

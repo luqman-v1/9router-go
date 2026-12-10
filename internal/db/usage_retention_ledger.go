@@ -502,6 +502,19 @@ func (r *Repo) readLedgerChunk(ctx context.Context, cursor int64, cutoff string)
 	return chunk, nil
 }
 
+// deleteLedgerChunkStmt is the bounded delete for one chunk, per engine. The
+// rowids travel as a JSON array so the delete never touches a row that was
+// not folded, but the engines disagree on what json_each yields: SQLite
+// returns the element as text, while PostgreSQL's returns it as json, which
+// cannot be CAST to an integer (cannot cast type json to integer, 42846).
+// PostgreSQL reads the array with jsonb_array_elements_text instead.
+func (r *Repo) deleteLedgerChunkStmt() string {
+	if engineOf(r.db) == EnginePostgres {
+		return `DELETE FROM usageHistory WHERE id IN (SELECT CAST(value AS BIGINT) FROM jsonb_array_elements_text(?::jsonb))`
+	}
+	return `DELETE FROM usageHistory WHERE id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`
+}
+
 // deleteLedgerChunk carries the chunk's spend and deletes the chunk, in one
 // transaction. The rowids travel as a JSON array so the delete is bounded by the
 // rows that were folded: only rows whose spend was carried are removed.
@@ -538,7 +551,7 @@ func (r *Repo) deleteLedgerChunk(ctx context.Context, chunk []ledgerRow, watched
 	for _, keyID := range sortedKeyIDs(carried.keys) {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO usageLedgerCarryover (keyId, tokens, updatedAt) VALUES (?, ?, ?)
-			ON CONFLICT(keyId) DO UPDATE SET tokens = tokens + excluded.tokens, updatedAt = excluded.updatedAt`,
+			ON CONFLICT(keyId) DO UPDATE SET tokens = usageLedgerCarryover.tokens + excluded.tokens, updatedAt = excluded.updatedAt`,
 			keyID, carried.keys[keyID], now,
 		); err != nil {
 			return ledgerCarry{}, fmt.Errorf("carry usage tokens for key %s: %w", keyID, err)
@@ -547,16 +560,14 @@ func (r *Repo) deleteLedgerChunk(ctx context.Context, chunk []ledgerRow, watched
 	for _, nodeID := range sortedKeyIDs(carried.providers) {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO providerLedgerCarryover (providerId, tokens, updatedAt) VALUES (?, ?, ?)
-			ON CONFLICT(providerId) DO UPDATE SET tokens = tokens + excluded.tokens, updatedAt = excluded.updatedAt`,
+			ON CONFLICT(providerId) DO UPDATE SET tokens = providerLedgerCarryover.tokens + excluded.tokens, updatedAt = excluded.updatedAt`,
 			nodeID, carried.providers[nodeID], now,
 		); err != nil {
 			return ledgerCarry{}, fmt.Errorf("carry usage tokens for provider %s: %w", nodeID, err)
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM usageHistory WHERE id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`, string(encoded),
-	); err != nil {
+	if _, err := tx.ExecContext(ctx, r.deleteLedgerChunkStmt(), string(encoded)); err != nil {
 		return ledgerCarry{}, fmt.Errorf("delete usageHistory chunk: %w", err)
 	}
 
