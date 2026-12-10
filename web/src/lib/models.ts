@@ -4899,6 +4899,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Muse Spark 1.3 Contributor"
     },
     {
+      "id": "muse-ember-1.1-free",
+      "name": "Muse Ember 1.1 Free"
+    },
+    {
       "id": "claude-haiku-5-5",
       "name": "Claude Haiku 5.5"
     },
@@ -4957,6 +4961,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "muse-spark-1.3-contributor-free",
       "name": "Muse Spark 1.3 Contributor Free",
+      "supportedFormats": ["openai"],
+      "capabilities": ["vision", "reasoning"]
+    },
+    {
+      "id": "muse-ember-1.1-free",
+      "name": "Muse Ember 1.1 Free",
       "supportedFormats": ["openai"],
       "capabilities": ["vision", "reasoning"]
     },
@@ -5249,6 +5259,18 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "supportedFormats": ["openai-responses"]
     },
     {
+      "id": "muse-ember-1.0",
+      "name": "Muse Ember 1.0",
+      "targetFormat": "openai-responses",
+      "supportedFormats": ["openai-responses"]
+    },
+    {
+      "id": "muse-wonder-1.0",
+      "name": "Muse Wonder 1.0",
+      "targetFormat": "openai-responses",
+      "supportedFormats": ["openai-responses"]
+    },
+    {
       "id": "qwen3.6-plus",
       "name": "Qwen 3.6 Plus",
       "supportedFormats": ["claude"]
@@ -5382,6 +5404,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "muse-spark-1.2-contributor-free",
       "name": "Muse Spark 1.2 Contributor Free",
+      "targetFormat": "openai-responses",
+      "supportedFormats": ["openai-responses"]
+    },
+    {
+      "id": "muse-ember-1.1-free",
+      "name": "Muse Ember 1.1 Free",
       "targetFormat": "openai-responses",
       "supportedFormats": ["openai-responses"]
     },

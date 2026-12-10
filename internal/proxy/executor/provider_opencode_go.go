@@ -23,8 +23,15 @@ import (
 // static entry. The static rules below remain the cold-start fallback and
 // port the upstream free-executor lane rule
 // (open-sse/executors/opencode.js isResponsesModel, upstream
-// isMuseSparkModel /^muse[-_]?spark(?:$|[-_:.\s])/i). Paid lanes must not
-// share this predicate — opencode-go routes on the catalog (goTargetFormat).
+// isMuseSparkModel /^muse[-_]?spark(?:$|[-_:.\s])/i), plus the families the
+// live rosters publish with Responses as their only API — SubQ Savant, and
+// Meta's Muse Ember / Muse Wonder (zen and go feeds, api={responses} only,
+// probed live 2026-12-10). Without the static rules a cold gateway (no
+// live-catalog fetch has populated the dynamic declarations yet) sends
+// those ids to the chat adapter, whose tool round-trip the gate rejects,
+// so an agent client finishes exactly one turn and never continues.
+// Paid lanes must not share this predicate — opencode-go routes on the
+// catalog (goTargetFormat).
 func isOpencodeResponsesModel(model string) bool {
 	base := stripOpenCodePrefix(model)
 	if formats, declared := providers.DynamicModelFormatsFor("opencode", base); declared && !formats.SupportsFormat(providers.FormatOpenAI) {
@@ -34,7 +41,7 @@ func isOpencodeResponsesModel(model string) bool {
 		return true
 	}
 	lower := strings.ToLower(base)
-	for _, prefix := range []string{"muse-spark", "musespark", "muse_spark", "subq-savant", "subqsavant", "subq_savant"} {
+	for _, prefix := range []string{"muse-spark", "musespark", "muse_spark", "muse-ember", "museember", "muse_ember", "muse-wonder", "musewonder", "muse_wonder", "subq-savant", "subqsavant", "subq_savant"} {
 		rest, ok := strings.CutPrefix(lower, prefix)
 		if !ok {
 			continue
