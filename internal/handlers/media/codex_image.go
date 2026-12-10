@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,6 +79,11 @@ type codexImageUsage struct {
 	TotalTokens      int  `json:"total_tokens"`
 	CachedTokens     *int `json:"cached_tokens,omitempty"`
 	ReasoningTokens  *int `json:"reasoning_tokens,omitempty"`
+	// Reported is the upstream usage object exactly as it arrived. Clients get
+	// it back in the image response, so a member upstream added that this
+	// struct does not model still reaches them (upstream readImageUsage keeps
+	// `reported` for exactly this).
+	Reported map[string]any `json:"-"`
 }
 
 // handleCodexImage serves a Codex image generation request through the
@@ -237,7 +243,7 @@ func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request,
 
 		h.recordCodexImageUsage(usage, cleanModel, conn, connData)
 		h.finishCodexImageConn(conn, cleanModel)
-		return writeCodexImageJSON(w, image)
+		return writeCodexImageJSON(w, image, usage)
 	}
 }
 
@@ -284,9 +290,10 @@ func (h *MediaHandler) tryCodexNativeEditConn(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return err
 	}
-	h.recordCodexImageUsage(codexNativeUsage(respBody), cleanModel, conn, connData)
+	nativeUsage := codexNativeUsage(respBody)
+	h.recordCodexImageUsage(nativeUsage, cleanModel, conn, connData)
 	h.finishCodexImageConn(conn, cleanModel)
-	return writeCodexImageJSON(w, image)
+	return writeCodexImageJSON(w, image, nativeUsage)
 }
 
 // codexImageUpstreamError classifies a failed upstream response and locks the
@@ -362,11 +369,34 @@ func maskMediaAPIKey(key string) string {
 	return strings.Repeat("*", len(key)-4) + key[len(key)-4:]
 }
 
-// writeCodexImageJSON answers a collecting caller in the OpenAI image shape.
-func writeCodexImageJSON(w http.ResponseWriter, imageB64 string) error {
+// writeCodexImageJSON answers a collecting caller in the OpenAI image shape,
+// carrying the usage the upstream reported: an `usage` member mirroring the
+// upstream object, and the X-Usage-* headers plus Access-Control-Expose-Headers
+// so a browser client can read them (upstream decolua/9router#c430752d). No
+// usage means neither appears, so the response stays byte-identical to the old
+// shape for a turn the upstream never billed.
+func writeCodexImageJSON(w http.ResponseWriter, imageB64 string, usage *codexImageUsage) error {
 	payload := map[string]any{
 		"created": time.Now().Unix(),
 		"data":    []any{map[string]any{"b64_json": imageB64}},
+	}
+	if usage != nil {
+		if len(usage.Reported) > 0 {
+			payload["usage"] = usage.Reported
+		} else {
+			payload["usage"] = usage
+		}
+		headers := map[string]string{
+			"X-Usage-Prompt-Tokens":     strconv.Itoa(usage.PromptTokens),
+			"X-Usage-Completion-Tokens": strconv.Itoa(usage.CompletionTokens),
+			"X-Usage-Total-Tokens":      strconv.Itoa(usage.TotalTokens),
+		}
+		exposed := make([]string, 0, len(headers))
+		for _, name := range []string{"X-Usage-Prompt-Tokens", "X-Usage-Completion-Tokens", "X-Usage-Total-Tokens"} {
+			w.Header().Set(name, headers[name])
+			exposed = append(exposed, name)
+		}
+		w.Header().Set("Access-Control-Expose-Headers", strings.Join(exposed, ", "))
 	}
 	out, err := json.Marshal(payload)
 	if err != nil {
