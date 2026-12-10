@@ -4917,6 +4917,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "beam-free",
       "name": "Beam (Free)"
+    },
+    {
+      "id": "jev-1.14",
+      "name": "Jev 1.14"
     }
   ],
   "oc": [

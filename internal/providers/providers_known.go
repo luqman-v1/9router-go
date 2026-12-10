@@ -349,9 +349,10 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 	},
 	"opencode-go": {
-		BaseURL:    "https://opencode.ai/inference/go/openai/v1/chat/completions",
-		AuthHeader: "Authorization",
-		AuthScheme: "bearer",
+		BaseURL:      "https://opencode.ai/inference/go/openai/v1/chat/completions",
+		AuthHeader:   "Authorization",
+		AuthScheme:   "bearer",
+		SystemoneURL: "https://opencode.ai/inference/go/systemone/v1/systemone",
 	},
 	"venice": {
 		BaseURL:        "https://api.venice.ai/api/v1/chat/completions",
