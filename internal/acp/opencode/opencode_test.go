@@ -98,10 +98,6 @@ type fakeOptions struct {
 	// setModelFails makes session/set_config_option answer with an invalid
 	// params error, the way the CLI answers for a model it does not offer.
 	setModelFails string
-	// catalogue is the model list the session advertises, the way the real
-	// CLI publishes the models the signed-in account may run. Empty means the
-	// session publishes no catalogue at all.
-	catalogue []string
 }
 
 func TestResolveModel(t *testing.T) {

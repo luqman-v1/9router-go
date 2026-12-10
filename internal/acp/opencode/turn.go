@@ -297,7 +297,9 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 			lead.WriteString(text)
 			if !isAgentDiagnosticPrefix(lead.String()) {
 				leadAlive = true
-				flushLead()
+				if err := flushLead(); err != nil {
+					return true, err
+				}
 			}
 		case acp.UpdateThinking:
 			leadAlive = true
@@ -341,7 +343,8 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 		case <-ctx.Done():
 			_ = client.Notification("session/cancel", map[string]any{"sessionId": sid})
 			select {
-			case <-promptErrCh:
+			case cerr := <-promptErrCh: // drain; error irrelevant on cancellation
+				_ = cerr
 			case <-promptResultCh:
 			case <-client.Done():
 			case <-time.After(2 * time.Second):

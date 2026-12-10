@@ -1,8 +1,6 @@
 package agy
 
 import (
-	"encoding/json"
-	"fmt"
 	"strings"
 
 	"9router/proxy/internal/acp"
@@ -32,29 +30,6 @@ end the turn with a short error explanation.
 // fresh instruction or prompt injection.
 func BuildPrompt(req *ChatRequest) []PromptBlock {
 	return acp.BuildPrompt(req, gatewayPreamble)
-}
-
-// toolCallText renders the tool calls of an assistant message so the agent
-// sees what it asked for before the tool results arrive.
-func toolCallText(m ChatMessage) string {
-	text := m.Text()
-	if m.Role != "assistant" || len(m.ToolCalls) == 0 {
-		return text
-	}
-	var calls []struct {
-		ID       string `json:"id"`
-		Function struct {
-			Name      string `json:"name"`
-			Arguments string `json:"arguments"`
-		} `json:"function"`
-	}
-	if json.Unmarshal(m.ToolCalls, &calls) != nil {
-		return text
-	}
-	for _, c := range calls {
-		text += fmt.Sprintf("\n[Tool call %s id=%s]\n%s\n", c.Function.Name, c.ID, c.Function.Arguments)
-	}
-	return text
 }
 
 // isDeferredStatus reports whether the whole turn is one of agy's "I'll check
