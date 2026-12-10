@@ -64,9 +64,11 @@ var formatLevels = map[string][]string{
 	"kimi":            levelMax,
 	"deepseek":        levelHiMax,
 	"commandcode":     levelCMDCode,
-	// Same level set: the Provider API's chat lane carries the identical
-	// reasoning_effort vocabulary, and its Messages lane resolves through the
-	// claude-adaptive capability the way every Anthropic wire does.
+	// Same level set: the Provider API's chat lane carries the same
+	// reasoning_effort vocabulary except the disable: it refuses "none" and
+	// most models refuse its "off", so sanitizeCommandcodeGoatChatBody drops
+	// the field on the wire; its Messages lane
+	// resolves through the claude-adaptive capability like every Anthropic wire.
 	"commandcode-goat": levelCMDCode,
 	"minimax":          levelOnOff,
 	"hunyuan":          levelBase,
