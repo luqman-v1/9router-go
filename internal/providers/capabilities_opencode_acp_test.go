@@ -30,7 +30,6 @@ func TestOpenCodeACPCapabilitiesResolveToPublishedWindows(t *testing.T) {
 		{"seaglass-alpha-free", 1048576, 131072},
 		{"subq-savant-1.4-free", 4194304, 4194304},
 		{"tidepool-alpha-free", 1048576, 131072},
-		{"tinsel-alpha-free", 1048576, 524288},
 	}
 	for _, tc := range cases {
 		d := GetCapabilitiesDetailForModel("opencode-acp", tc.model)

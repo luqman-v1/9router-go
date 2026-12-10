@@ -303,7 +303,6 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"seaglass-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
 		"subq-savant-1.4-free":        {Tools: true, ContextWindow: 4194304, MaxOutput: 4194304},
 		"tidepool-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
-		"tinsel-alpha-free":           {Tools: true, ContextWindow: 1048576, MaxOutput: 524288},
 	},
 	"opencode": {
 		"mimo-v2.6-flash-free": {Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1048576, MaxOutput: 131072},

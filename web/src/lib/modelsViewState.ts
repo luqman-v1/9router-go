@@ -224,13 +224,25 @@ export function pageSlice<T>(items: T[], page: number, pageSize = MODELS_PAGE_SI
 }
 
 /**
- * The publisher to open on a first visit: the one that publishes the most
- * models, so the operator lands on real content rather than an empty pane.
+ * The publisher to open on a first visit.
+ *
+ * A publisher with a live connection comes first: the operator can actually
+ * serve those models, and landing on a publisher with no connection shows a
+ * catalogue they cannot use. Among the usable ones the biggest catalogue wins,
+ * so the operator still lands on real content rather than an empty pane.
+ *
+ * The size alone is not enough of a rule. A provider that publishes many
+ * models but has no connection — a no-auth lane the operator never signed
+ * into, a CLI that is not installed — used to win the page over the provider
+ * that is actually connected, because a catalogue grew and the landing
+ * publisher changed with it.
  */
 export function defaultPublisher(summaries: PublisherSummary[]): string {
   if (summaries.length === 0) return ''
-  let best = summaries[0]
-  for (const summary of summaries) {
+  const usable = summaries.filter((summary) => summary.publisher.connected)
+  const pool = usable.length > 0 ? usable : summaries
+  let best = pool[0]
+  for (const summary of pool) {
     if (summary.total > best.total) best = summary
   }
   return best.publisher.provider
