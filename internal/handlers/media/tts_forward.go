@@ -112,6 +112,14 @@ func (h *MediaHandler) forwardTTSRequest(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
+	// 5b. fish-audio TTS (native adapter: model id in a header, voice as
+	// reference_id, synthesis at the base URL itself — the generic funnel
+	// would append /v1/audio/speech to a URL that already ends in /v1/tts).
+	if modelInfo.Provider == "fish-audio" || modelInfo.Provider == "fish" {
+		h.forwardFishTTS(w, r, body, modelInfo, req.Input, req.Voice, req.ResponseFormat)
+		return
+	}
+
 	// 6. Default OpenAI-compatible TTS
 	h.forwardMediaRequest(w, r, body, "tts-1", "/v1/audio/speech")
 }
