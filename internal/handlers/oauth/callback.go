@@ -27,12 +27,23 @@ type callbackRelayEntry struct {
 // cross-origin dashboard tabs (e.g. http://127.0.0.1:<port>/dashboard) where
 // localStorage, BroadcastChannel, and COOP-severed window.opener cannot reach.
 type callbackRelay struct {
-	mu      sync.Mutex
-	entries map[string]callbackRelayEntry
+	mu        sync.Mutex
+	entries   map[string]callbackRelayEntry
+	// reconnect binds an OAuth state to the connection row a reconnect flow
+	// was initiated for, so the exchange can prove the operator started it.
+	reconnect map[string]reconnectFlowEntry
+}
+
+type reconnectFlowEntry struct {
+	connectionID string
+	at           time.Time
 }
 
 func newCallbackRelay() *callbackRelay {
-	return &callbackRelay{entries: make(map[string]callbackRelayEntry)}
+	return &callbackRelay{
+		entries:   make(map[string]callbackRelayEntry),
+		reconnect: make(map[string]reconnectFlowEntry),
+	}
 }
 
 var defaultCallbackRelay = newCallbackRelay()
@@ -95,6 +106,56 @@ func (r *callbackRelay) take(state string) (callbackRelayEntry, bool) {
 	}
 	delete(r.entries, state)
 	return entry, true
+}
+
+// bindReconnect records that state was issued by an authorized reconnect flow
+// for connectionID. It is consumed by takeReconnect at exchange time.
+func (r *callbackRelay) bindReconnect(state, connectionID string) {
+	if state == "" || connectionID == "" {
+		return
+	}
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k, e := range r.reconnect {
+		if now.Sub(e.at) > callbackRelayTTL {
+			delete(r.reconnect, k)
+		}
+	}
+	if _, exists := r.reconnect[state]; !exists && len(r.reconnect) >= callbackRelayMaxEntries {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, e := range r.reconnect {
+			if oldestKey == "" || e.at.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = e.at
+			}
+		}
+		if oldestKey != "" {
+			delete(r.reconnect, oldestKey)
+		}
+	}
+	r.reconnect[state] = reconnectFlowEntry{connectionID: connectionID, at: now}
+}
+
+// takeReconnect returns the connection id a state was bound to, consuming the
+// binding so a state cannot be replayed.
+func (r *callbackRelay) takeReconnect(state string) (string, bool) {
+	if state == "" {
+		return "", false
+	}
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.reconnect[state]
+	if !ok {
+		return "", false
+	}
+	delete(r.reconnect, state)
+	if now.Sub(entry.at) > callbackRelayTTL {
+		return "", false
+	}
+	return entry.connectionID, true
 }
 
 // extractCallbackRaw mirrors web/src/lib/oauth-handoff.ts:parseCallbackURL

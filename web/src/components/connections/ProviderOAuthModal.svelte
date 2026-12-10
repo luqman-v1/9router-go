@@ -600,7 +600,7 @@
       }
       const res = providerId === 'autoclaw'
         ? await api.autoclawAuthorize(dashboardCallback(), captchaProof)
-        : await api.authcodeAuthorize(providerId, dashboardCallback())
+        : await api.authcodeAuthorize(providerId, dashboardCallback(), reconnectConnectionId || undefined)
       oauthAuthUrl = res.url || res.authUrl
       pkceState = res.state || ''
       pkceRedirectUri = res.redirectUri || ''

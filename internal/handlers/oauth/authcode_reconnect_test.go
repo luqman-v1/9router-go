@@ -39,6 +39,29 @@ func reconnectFixture(t *testing.T, accessToken, account string, tokenCalls, use
 }
 
 // reconnectBody is the exchange payload that asks for a renewal in place.
+
+// beginReconnectFlow drives HandleAuthCodeAuthorize for a reconnect and returns
+// the server-issued state. A client-supplied state is never trusted.
+func beginReconnectFlow(t *testing.T, handler *OAuthHandler, provider, connID string) string {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/api/oauth/authcode/authorize?provider="+provider+
+		"&reconnectConnectionId="+connID, nil)
+	rec := httptest.NewRecorder()
+	handler.HandleAuthCodeAuthorize(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authorize: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("authorize decode: %v", err)
+	}
+	if body.State == "" {
+		t.Fatalf("authorize returned empty state")
+	}
+	return body.State
+}
 func reconnectBody(id string) string {
 	return `{"provider":"gemini-cli","code":"c","reconnectConnectionId":"` + id + `"}`
 }
@@ -107,8 +130,9 @@ func TestAuthCodeReconnect_SameAccountRenewsTheSelectedRowInPlace(t *testing.T) 
 	seedReconnectTarget(t, repo, "gemini-cli", selected, "operator@example.com")
 
 	handler := NewOAuthHandler(repo)
+	state := beginReconnectFlow(t, handler, "gemini-cli", selected)
 	req := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
-		strings.NewReader(reconnectBody(selected)))
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"`+state+`","reconnectConnectionId":"`+selected+`"}`))
 	rec := httptest.NewRecorder()
 	handler.HandleAuthCodeExchange(rec, req)
 	if rec.Code != http.StatusOK {
@@ -189,8 +213,9 @@ func TestAuthCodeReconnect_RejectsForeignAccountWithoutMutation(t *testing.T) {
 	}
 
 	handler := NewOAuthHandler(repo)
+	state := beginReconnectFlow(t, handler, "gemini-cli", selected)
 	req := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
-		strings.NewReader(reconnectBody(selected)))
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"`+state+`","reconnectConnectionId":"`+selected+`"}`))
 	rec := httptest.NewRecorder()
 	handler.HandleAuthCodeExchange(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -365,8 +390,9 @@ func TestAuthCodeReconnect_IflowSameAccountRenewsTheSelectedRowInPlace(t *testin
 	seedReconnectTarget(t, repo, "iflow", selected, "+8613800000000")
 
 	handler := NewOAuthHandler(repo)
+	state := beginReconnectFlow(t, handler, "iflow", selected)
 	req := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
-		strings.NewReader(`{"provider":"iflow","code":"c","reconnectConnectionId":"`+selected+`"}`))
+		strings.NewReader(`{"provider":"iflow","code":"c","state":"`+state+`","reconnectConnectionId":"`+selected+`"}`))
 	rec := httptest.NewRecorder()
 	handler.HandleAuthCodeExchange(rec, req)
 	if rec.Code != http.StatusOK {
@@ -432,8 +458,9 @@ func TestAuthCodeReconnect_IflowForeignAccountRejected(t *testing.T) {
 	}
 
 	handler := NewOAuthHandler(repo)
+	state := beginReconnectFlow(t, handler, "iflow", selected)
 	req := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
-		strings.NewReader(`{"provider":"iflow","code":"c","reconnectConnectionId":"`+selected+`"}`))
+		strings.NewReader(`{"provider":"iflow","code":"c","state":"`+state+`","reconnectConnectionId":"`+selected+`"}`))
 	rec := httptest.NewRecorder()
 	handler.HandleAuthCodeExchange(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -491,8 +518,9 @@ func TestAuthCodeReconnect_OperatorEditDuringFlowSurvives(t *testing.T) {
 	})
 
 	handler := NewOAuthHandler(repo)
+	state := beginReconnectFlow(t, handler, "gemini-cli", selected)
 	req := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
-		strings.NewReader(reconnectBody(selected)))
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"`+state+`","reconnectConnectionId":"`+selected+`"}`))
 	rec := httptest.NewRecorder()
 	handler.HandleAuthCodeExchange(rec, req)
 	if rec.Code != http.StatusOK {
@@ -525,5 +553,177 @@ func TestAuthCodeReconnect_OperatorEditDuringFlowSurvives(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("expected 1 row after reconnect, got %d", count)
+	}
+}
+
+// Regression: a reconnect exchange without a state (or with a blank one) must
+// fail closed before any upstream call or row mutation.
+func TestAuthCodeReconnect_MissingStateFailsClosed(t *testing.T) {
+	var tokenCalls, userInfoCalls int
+	mock := reconnectFixture(t, "fresh-access", "operator@example.com", &tokenCalls, &userInfoCalls)
+	defer mock.Close()
+	defer reconnectProvider(mock.URL)()
+	repo, cleanup := reconnectRepo(t)
+	defer cleanup()
+	const selected = "gc-selected-row"
+	seedReconnectTarget(t, repo, "gemini-cli", selected, "operator@example.com")
+	before, _ := repo.GetProviderConnectionByID(selected)
+	handler := NewOAuthHandler(repo)
+	req := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"","reconnectConnectionId":"`+selected+`"}`))
+	rec := httptest.NewRecorder()
+	handler.HandleAuthCodeExchange(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if tokenCalls != 0 || userInfoCalls != 0 {
+		t.Fatalf("upstream contacted: token=%d userinfo=%d", tokenCalls, userInfoCalls)
+	}
+	after, _ := repo.GetProviderConnectionByID(selected)
+	if !reflect.DeepEqual(decodeData(t, before.Data), decodeData(t, after.Data)) {
+		t.Fatalf("row mutated")
+	}
+}
+
+// Regression: a forged/unbound state must be rejected.
+func TestAuthCodeReconnect_ForgedStateFailsClosed(t *testing.T) {
+	mock := reconnectFixture(t, "fresh-access", "operator@example.com", nil, nil)
+	defer mock.Close()
+	defer reconnectProvider(mock.URL)()
+	repo, cleanup := reconnectRepo(t)
+	defer cleanup()
+	const selected = "gc-selected-row"
+	seedReconnectTarget(t, repo, "gemini-cli", selected, "operator@example.com")
+	handler := NewOAuthHandler(repo)
+	req := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"forged-state","reconnectConnectionId":"`+selected+`"}`))
+	rec := httptest.NewRecorder()
+	handler.HandleAuthCodeExchange(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Regression: state bound to row A must not authorize a reconnect for row B.
+func TestAuthCodeReconnect_StateBoundToOtherRowFailsClosed(t *testing.T) {
+	mock := reconnectFixture(t, "fresh-access", "operator@example.com", nil, nil)
+	defer mock.Close()
+	defer reconnectProvider(mock.URL)()
+	repo, cleanup := reconnectRepo(t)
+	defer cleanup()
+	const rowA = "gc-row-a"
+	const rowB = "gc-row-b"
+	seedReconnectTarget(t, repo, "gemini-cli", rowA, "operator@example.com")
+	seedReconnectTarget(t, repo, "gemini-cli", rowB, "operator@example.com")
+	handler := NewOAuthHandler(repo)
+	stateA := beginReconnectFlow(t, handler, "gemini-cli", rowA)
+	req := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"`+stateA+`","reconnectConnectionId":"`+rowB+`"}`))
+	rec := httptest.NewRecorder()
+	handler.HandleAuthCodeExchange(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Regression: a consumed state cannot be replayed.
+func TestAuthCodeReconnect_ReplayedStateFailsClosed(t *testing.T) {
+	mock := reconnectFixture(t, "fresh-access", "operator@example.com", nil, nil)
+	defer mock.Close()
+	defer reconnectProvider(mock.URL)()
+	repo, cleanup := reconnectRepo(t)
+	defer cleanup()
+	const selected = "gc-selected-row"
+	seedReconnectTarget(t, repo, "gemini-cli", selected, "operator@example.com")
+	handler := NewOAuthHandler(repo)
+	state := beginReconnectFlow(t, handler, "gemini-cli", selected)
+	// First exchange consumes the state.
+	req1 := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"`+state+`","reconnectConnectionId":"`+selected+`"}`))
+	rec1 := httptest.NewRecorder()
+	handler.HandleAuthCodeExchange(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first exchange: %d: %s", rec1.Code, rec1.Body.String())
+	}
+	// Replay with the same state must fail.
+	req2 := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"`+state+`","reconnectConnectionId":"`+selected+`"}`))
+	rec2 := httptest.NewRecorder()
+	handler.HandleAuthCodeExchange(rec2, req2)
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("replay status = %d, want 400: %s", rec2.Code, rec2.Body.String())
+	}
+}
+
+// Regression: client-supplied ?state= on authorize is ignored for reconnect.
+func TestAuthCodeReconnect_ClientSuppliedStateIgnored(t *testing.T) {
+	repo, cleanup := reconnectRepo(t)
+	defer cleanup()
+	const selected = "gc-selected-row"
+	seedReconnectTarget(t, repo, "gemini-cli", selected, "operator@example.com")
+	handler := NewOAuthHandler(repo)
+	req := httptest.NewRequest("GET", "/api/oauth/authcode/authorize?provider=gemini-cli&state=attacker&reconnectConnectionId="+selected, nil)
+	rec := httptest.NewRecorder()
+	handler.HandleAuthCodeAuthorize(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authorize: %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.State == "attacker" || len(body.State) != 32 {
+		t.Fatalf("state not server-issued: %q", body.State)
+	}
+	// Exchange with the attacker state must fail.
+	exReq := httptest.NewRequest("POST", "/api/oauth/authcode/exchange",
+		strings.NewReader(`{"provider":"gemini-cli","code":"c","state":"attacker","reconnectConnectionId":"`+selected+`"}`))
+	exRec := httptest.NewRecorder()
+	handler.HandleAuthCodeExchange(exRec, exReq)
+	if exRec.Code != http.StatusBadRequest {
+		t.Fatalf("attacker state accepted: %d: %s", exRec.Code, exRec.Body.String())
+	}
+}
+
+// Regression: authorize rejects unusable reconnect targets.
+func TestAuthCodeReconnect_AuthorizeRejectsUnusableTarget(t *testing.T) {
+	repo, cleanup := reconnectRepo(t)
+	defer cleanup()
+	if err := repo.CreateProviderConnection(t.Context(), "gc-apikey", "gemini-cli", "apikey", "Key row", "sk-gc-apikey-value"); err != nil {
+		t.Fatalf("seed apikey: %v", err)
+	}
+	payload := `{"apiKey":"x","email":"operator@example.com"}`
+	priority := 1
+	if err := repo.CreateProviderConnectionFull(t.Context(), "cl-other", "claude", "oauth", "Claude row", &priority, payload); err != nil {
+		t.Fatalf("seed claude: %v", err)
+	}
+	cases := []struct {
+		name string
+		id   string
+	}{
+		{"missing", "gc-nope"},
+		{"apikey", "gc-apikey"},
+		{"wrong provider", "cl-other"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := NewOAuthHandler(repo)
+			req := httptest.NewRequest("GET", "/api/oauth/authcode/authorize?provider=gemini-cli&reconnectConnectionId="+tc.id, nil)
+			rec := httptest.NewRecorder()
+			handler.HandleAuthCodeAuthorize(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s: status = %d, want 400: %s", tc.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+	// No repo at all.
+	h := NewOAuthHandler(nil)
+	req := httptest.NewRequest("GET", "/api/oauth/authcode/authorize?provider=gemini-cli&reconnectConnectionId=gc-x", nil)
+	rec := httptest.NewRecorder()
+	h.HandleAuthCodeAuthorize(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("no-repo: status = %d, want 400", rec.Code)
 	}
 }

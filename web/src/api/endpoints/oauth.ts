@@ -108,9 +108,10 @@ const oauthEndpoints = {
       `/api/oauth/callback-result?state=${encodeURIComponent(state)}`
     ),
   codexStopProxy: () => request<{ success: boolean }>('/api/oauth/codex/stop-proxy'),
-  authcodeAuthorize: (provider: string, redirectUri?: string) => {
+  authcodeAuthorize: (provider: string, redirectUri?: string, reconnectConnectionId?: string) => {
     const q = new URLSearchParams({ provider })
     if (redirectUri) q.set('redirect_uri', redirectUri)
+    if (reconnectConnectionId) q.set('reconnectConnectionId', reconnectConnectionId)
     return request<{ url: string; authUrl: string; state: string; redirectUri: string }>(
       `/api/oauth/authcode/authorize?${q.toString()}`
     )

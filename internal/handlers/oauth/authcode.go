@@ -100,9 +100,35 @@ func (h *OAuthHandler) HandleAuthCodeAuthorize(w http.ResponseWriter, r *http.Re
 	}
 	clientID, _ := cfg.creds()
 	redirectURI := callbackRedirectURI(r)
-	state := r.URL.Query().Get("state")
-	if state == "" {
+	// A reconnect is bound to an authorized flow initiated here, so the
+	// dashboard selects the row first and the authorize call carries it.
+	reconnectID := strings.TrimSpace(r.URL.Query().Get("reconnectConnectionId"))
+	if reconnectID != "" {
+		if h.Repo == nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "reconnect is unavailable without a database")
+			return
+		}
+		row, err := h.Repo.GetProviderConnectionByID(reconnectID)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to read connection %s: %v", reconnectID, err))
+			return
+		}
+		if row == nil || row.Provider != provider || row.AuthType != "oauth" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "the selected connection is not an OAuth connection for this provider")
+			return
+		}
+	}
+	// The state is always server-issued for a reconnect flow: a
+	// client-supplied state is never trusted for a reconnect binding.
+	var state string
+	if reconnectID != "" {
 		state = randomString(32)
+		h.callbackStore().bindReconnect(state, reconnectID)
+	} else {
+		state = r.URL.Query().Get("state")
+		if state == "" {
+			state = randomString(32)
+		}
 	}
 	params := url.Values{
 		"client_id":     {clientID},
@@ -184,6 +210,16 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 			return
 		}
 		target = row
+	}
+	// A reconnect is only honoured when this exchange continues the flow the
+	// dashboard initiated for that row. An unbound, expired, or mismatched
+	// state is rejected before any upstream call. Blank state fails closed.
+	if target != nil {
+		boundID, ok := h.callbackStore().takeReconnect(strings.TrimSpace(body.State))
+		if !ok || boundID != target.ID {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "reconnect session is not valid; start again from the connection row")
+			return
+		}
 	}
 	redirectURI := exchangeRedirectURI(r, body.RedirectURI, body.RedirectUri)
 	clientID, clientSecret := cfg.creds()
