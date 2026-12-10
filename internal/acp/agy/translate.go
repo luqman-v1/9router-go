@@ -4,17 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"9router/proxy/internal/acp"
 )
 
-// ChatRequest is the subset of an OpenAI Chat Completions body the ACP
-// adapter needs. Unknown fields are preserved in Raw for passthrough only.
-type ChatRequest struct {
-	Model     string          `json:"model"`
-	Messages  []ChatMessage   `json:"messages"`
-	Stream    bool            `json:"stream"`
-	Tools     json.RawMessage `json:"tools,omitempty"`
-	MaxTokens int             `json:"max_tokens,omitempty"`
-}
+// The prompt folding, the update parsing and the content types are shared
+// with the other CLI-backed ACP provider (internal/acp/opencode); the aliases
+// in transport.go expose them under the agy names.
 
 // gatewayPreamble is prepended to every folded prompt. agy 1.5.x sometimes
 // answers a turn with a single "checking model/config in background" status
@@ -30,174 +26,102 @@ call whose result you will use to produce the answer. If you cannot answer,
 end the turn with a short error explanation.
 `
 
-type ChatMessage struct {
-	Role       string          `json:"role"`
-	Content    json.RawMessage `json:"content"`
-	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	Name       string          `json:"name,omitempty"`
-}
-
-func (m ChatMessage) text() string {
-	var s string
-	if json.Unmarshal(m.Content, &s) == nil {
-		return s
-	}
-	// Content may be an array of {type:text,text:...} blocks.
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(m.Content, &blocks) == nil {
-		var out strings.Builder
-		for _, b := range blocks {
-			if b.Type == "text" {
-				out.WriteString(b.Text)
-			}
-		}
-		return out.String()
-	}
-	return ""
-}
-
-// PromptBlock is one ACP content block.
-type PromptBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
-}
-
 // BuildPrompt folds an OpenAI message history into one ACP prompt using the
 // labelled format proven by upstream devin-cli.js. Tool calls and results are
 // rendered explicitly so agy treats a returned result as data, not as a
 // fresh instruction or prompt injection.
 func BuildPrompt(req *ChatRequest) []PromptBlock {
-	var out strings.Builder
-	out.WriteString(gatewayPreamble)
-	out.WriteString("\n\n")
-	for _, m := range req.Messages {
-		text := m.text()
-		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
-			var calls []struct {
-				ID       string `json:"id"`
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			}
-			if json.Unmarshal(m.ToolCalls, &calls) == nil {
-				for _, c := range calls {
-					text += fmt.Sprintf("\n[Tool call %s id=%s]\n%s\n", c.Function.Name, c.ID, c.Function.Arguments)
-				}
-			}
-		}
-		if m.Role == "tool" {
-			text = fmt.Sprintf("[Tool result id=%s]\n%s", m.ToolCallID, text)
-		}
-		if strings.TrimSpace(text) == "" {
-			continue
-		}
-		label := "User"
-		switch m.Role {
-		case "system", "developer":
-			label = "System"
-		case "assistant":
-			label = "Assistant"
-		case "tool":
-			label = "Tool"
-		}
-		if out.Len() > 0 {
-			out.WriteString("\n\n")
-		}
-		out.WriteString("[" + label + "]\n" + text)
-	}
-	if out.Len() == 0 {
-		out.WriteString("(empty)")
-	}
-	return []PromptBlock{{Type: "text", Text: out.String()}}
+	return acp.BuildPrompt(req, gatewayPreamble)
 }
 
-// SessionUpdate is the ACP notification payload relevant to streaming.
-type SessionUpdate struct {
-	SessionUpdate string `json:"sessionUpdate"`
-	Content       struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	} `json:"content"`
-	StopReason string `json:"stopReason"`
-	ToolCallID string `json:"toolCallId"`
-	Title      string `json:"title"`
-	RawInput   any    `json:"rawInput"`
+// toolCallText renders the tool calls of an assistant message so the agent
+// sees what it asked for before the tool results arrive.
+func toolCallText(m ChatMessage) string {
+	text := m.Text()
+	if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+		return text
+	}
+	var calls []struct {
+		ID       string `json:"id"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(m.ToolCalls, &calls) != nil {
+		return text
+	}
+	for _, c := range calls {
+		text += fmt.Sprintf("\n[Tool call %s id=%s]\n%s\n", c.Function.Name, c.ID, c.Function.Arguments)
+	}
+	return text
 }
 
-// UpdateKind classifies an ACP update for the executor.
-type UpdateKind int
-
-const (
-	UpdateIgnore UpdateKind = iota
-	UpdateText
-	UpdateThinking
-	UpdateToolCall
-	UpdateDone
-	UpdateError
-)
-
-// ParseUpdate interprets a session/update notification. It tolerates both the
-// flat and the nested (params.update.sessionUpdate) shapes seen across ACP
-// versions, and the legacy snake_case method used by some agy builds.
-func ParseUpdate(raw json.RawMessage) (kind UpdateKind, text string, update SessionUpdate, err error) {
-	var outer struct {
-		Update  json.RawMessage `json:"update"`
-		Type    string          `json:"type"`
-		Content json.RawMessage `json:"content"`
-		Message string          `json:"message"`
+// isDeferredStatus reports whether the whole turn is one of agy's "I'll check
+// the model/config in the background" status lines. agy 1.5.x emits these as
+// ordinary agent_message_chunk text and ends the turn with end_turn, with no
+// answer following — the client sees one line and the stream closes. Treat it
+// as a stalled turn so the router can surface an error instead of a fake
+// empty success (and so failover can try another account).
+func isDeferredStatus(text string) bool {
+	t := strings.ToLower(strings.TrimSpace(text))
+	if t == "" || len(t) > 300 || strings.Contains(t, "\n") {
+		return false
 	}
-	if err = json.Unmarshal(raw, &outer); err != nil {
-		return UpdateIgnore, "", update, err
-	}
-	payload := raw
-	if len(outer.Update) > 0 {
-		payload = outer.Update
-	}
-	if err = json.Unmarshal(payload, &update); err != nil {
-		return UpdateIgnore, "", update, err
-	}
-	typ := update.SessionUpdate
-	if typ == "" {
-		typ = outer.Type
-	}
-	switch typ {
-	case "agent_message_chunk", "message_delta", "text_delta", "content_delta":
-		return UpdateText, update.Content.Text, update, nil
-	case "agent_thought_chunk", "thought_delta":
-		return UpdateThinking, update.Content.Text, update, nil
-	case "tool_call", "tool_call_update":
-		return UpdateToolCall, "", update, nil
-	case "message_stop", "stop", "done":
-		return UpdateDone, "", update, nil
-	case "error":
-		return UpdateError, outer.Message, update, nil
-	default:
-		return UpdateIgnore, "", update, nil
-	}
+	// agy's own status (English) or the model's translated status (Indonesian
+	// "di latar belakang") both count. Require a check/model/config word plus
+	// a background phrase so ordinary prose that mentions "model" is safe.
+	hasCheck := strings.Contains(t, "checking") || strings.Contains(t, "check ") ||
+		strings.Contains(t, "model") || strings.Contains(t, "configur") ||
+		strings.Contains(t, "konfigurasi")
+	hasBackground := strings.Contains(t, "background") || strings.Contains(t, "latar belakang")
+	return hasCheck && hasBackground
 }
 
-// FinalResult extracts text and stopReason from a session/prompt response.
-func FinalResult(raw json.RawMessage) (text, stopReason string) {
-	var result struct {
-		StopReason string `json:"stopReason"`
-		Content    []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
+// isAgentDiagnostic reports whether a whole turn's text is one of agy's
+// fatal fault banners rather than model output. agy prefixes these with
+// "⚠" and ends the turn with end_turn; the marker set is taken from the
+// agy binary's own diagnostic strings (1.5.x).
+func isAgentDiagnostic(text string) bool {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "⚠") {
+		return false
 	}
-	if json.Unmarshal(raw, &result) != nil {
-		return "", ""
-	}
-	var out strings.Builder
-	for _, c := range result.Content {
-		if c.Type == "text" {
-			out.WriteString(c.Text)
+	for _, marker := range []string{
+		"failed to construct executor",
+		"plan model not specified",
+		"needs sign-in", "needs sign in", "needs setup",
+		"quota", "rate limit", "rate_limit",
+		"unauthorized", "invalid_grant", "authentication",
+		"permission denied", "403",
+		// Google's permanent account ban. agy reports it as a "⚠" line
+		// followed by end_turn, so without this marker it was billed as
+		// model output and the failover loop never advanced past the
+		// banned account (live capture 2026-12-03, agy 1.5.23).
+		"disabled in this account", "violation of terms of service",
+		"not have a valid license",
+	} {
+		if strings.Contains(strings.ToLower(t), marker) {
+			return true
 		}
 	}
-	return out.String(), result.StopReason
+	return false
+}
+
+// isAgentDiagnosticPrefix reports whether buffered turn-leading text could
+// still become a fatal banner. Anything else means real model output has
+// started and streaming resumes unbuffered.
+func isAgentDiagnosticPrefix(buf string) bool {
+	t := strings.TrimSpace(buf)
+	if t == "" {
+		return true
+	}
+	if !strings.HasPrefix(t, "⚠") {
+		return strings.HasPrefix("⚠", t)
+	}
+	// A banner is a single short line; long or multi-line text is content.
+	if len(t) > 512 || strings.Contains(strings.Trim(buf, " \t\r\n"), "\n") {
+		return false
+	}
+	return true
 }

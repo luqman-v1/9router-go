@@ -1,10 +1,15 @@
-// Package agy implements the Agent Client Protocol (ACP) transport for the
-// official Antigravity CLI (`agy acp`). It is used by the agy-acp provider,
-// which stays strictly independent from the HTTP-based antigravity provider.
+// Package acp implements the Agent Client Protocol (ACP) transport shared by
+// the CLI-backed providers (agy-acp, opencode-acp).
 //
-// The protocol is newline-delimited JSON-RPC 2.0 over the child process's
-// stdin/stdout. See internal/proxy/executor/agy_acp.go for the request adapter.
-package agy
+// ACP is newline-delimited JSON-RPC 2.0 over a child process's stdin/stdout.
+// This package owns the protocol mechanics — the JSON-RPC client, the
+// session/update parsing and the loopback MCP server that carries a client's
+// own tools to the agent — so each provider package only carries what is
+// genuinely specific to its CLI.
+//
+// Nothing here knows about a provider. Provider-specific wire rules stay in
+// their own package (AGENTS.md §3.C).
+package acp
 
 import (
 	"bufio"
@@ -18,40 +23,42 @@ import (
 	"sync/atomic"
 )
 
-// rpcMessage is the envelope exchanged with the ACP subprocess.
-type rpcMessage struct {
+// RPCMessage is the envelope exchanged with an ACP subprocess.
+type RPCMessage struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
+	Error   *RPCError       `json:"error,omitempty"`
 }
 
-type rpcError struct {
+// RPCError is a JSON-RPC error object.
+type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
-func (e *rpcError) Error() string {
+func (e *RPCError) Error() string {
 	return fmt.Sprintf("acp error %d: %s", e.Code, e.Message)
+}
+
+// JSON-RPC error codes ACP agents use for protocol-level refusals.
+const (
+	RPCMethodNotFound = -32601
+	RPCInvalidParams  = -32602
+)
+
+// Notification is an unsolicited method+params from the agent.
+type Notification struct {
+	Method string
+	Params json.RawMessage
 }
 
 // rpcRequest is a pending response correlation entry.
 type rpcRequest struct {
-	resp chan rpcMessage
-}
-
-// JSON-RPC error codes agy uses for the model switch.
-const (
-	jsonRPCMethodNotFound = -32601
-	jsonRPCInvalidParams  = -32602
-)
-
-// notification carries an unsolicited method+params from the agent.
-type notification struct {
-	Method string
-	Params json.RawMessage
+	resp chan RPCMessage
 }
 
 // Client owns one ACP subprocess and multiplexes JSON-RPC requests and
@@ -68,14 +75,43 @@ type Client struct {
 	pending map[string]*rpcRequest
 	nextID  atomic.Int64
 
-	notifyMu sync.Mutex
-	notifyCh chan notification
+	notifyCh chan Notification
 	done     chan struct{}
 	waitDone chan struct{} // closed after cmd.Wait returns
 	errMu    sync.Mutex
 	exitErr  error
 	// stderrTail holds a bounded tail for diagnostics. Guarded by errMu.
 	stderrTail []byte
+}
+
+// NewPipeClient wraps an already-connected transport. It is used by callers
+// that own the pipes themselves (tests, and transports that read the agent's
+// output elsewhere).
+func NewPipeClient(stdin io.WriteCloser, stdout io.ReadCloser, stderr io.ReadCloser) *Client {
+	c := &Client{
+		stdin:    stdin,
+		stdout:   stdout,
+		stderr:   stderr,
+		pending:  make(map[string]*rpcRequest),
+		notifyCh: make(chan Notification, 256),
+		done:     make(chan struct{}),
+		waitDone: make(chan struct{}),
+	}
+	close(c.waitDone)
+	return c
+}
+
+// Dispatch feeds one raw JSON-RPC line into the client. A caller that reads
+// the agent's output itself (rather than through Start) uses this to hand the
+// frames to the client.
+func (c *Client) Dispatch(line []byte) {
+	c.dispatch(line)
+}
+
+// ReadLoop reads the agent's output until it ends. A caller that owns the
+// stdout pipe (rather than using Start) starts it itself.
+func (c *Client) ReadLoop() {
+	c.readLoop()
 }
 
 // Start spawns the given command and begins reading its stdout. The caller
@@ -108,7 +144,7 @@ func Start(ctx context.Context, cmd *exec.Cmd) (*Client, error) {
 		stdout:   stdout,
 		stderr:   stderr,
 		pending:  make(map[string]*rpcRequest),
-		notifyCh: make(chan notification, 256),
+		notifyCh: make(chan Notification, 256),
 		done:     make(chan struct{}),
 		waitDone: make(chan struct{}),
 	}
@@ -197,17 +233,15 @@ func (c *Client) readLoop() {
 const maxLineBytes = 16 << 20
 
 func (c *Client) dispatch(line []byte) {
-	var msg rpcMessage
+	var msg RPCMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
-		return // banner / non-JSON output — ignore, like the upstream executor
+		return // banner / non-JSON output — ignore
 	}
 	if msg.Method != "" && len(msg.ID) == 0 {
-		c.notifyMu.Lock()
 		select {
-		case c.notifyCh <- notification{Method: msg.Method, Params: msg.Params}:
+		case c.notifyCh <- Notification{Method: msg.Method, Params: msg.Params}:
 		default: // bounded queue: drop rather than block the agent
 		}
-		c.notifyMu.Unlock()
 		return
 	}
 	if len(msg.ID) == 0 {
@@ -240,7 +274,7 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 	if err != nil {
 		return nil, fmt.Errorf("acp marshal %s: %w", method, err)
 	}
-	ch := make(chan rpcMessage, 1)
+	ch := make(chan RPCMessage, 1)
 	c.mu.Lock()
 	c.pending[string(idBytes)] = &rpcRequest{resp: ch}
 	c.mu.Unlock()
@@ -264,7 +298,7 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 		}
 		return resp.Result, nil
 	case <-c.done:
-		return nil, c.processError()
+		return nil, c.ProcessError()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -305,9 +339,14 @@ func (c *Client) Notification(method string, params any) error {
 }
 
 // Notifications exposes the bounded notification queue.
-func (c *Client) Notifications() <-chan notification { return c.notifyCh }
+func (c *Client) Notifications() <-chan Notification { return c.notifyCh }
 
-func (c *Client) processError() error {
+// Done is closed when the subprocess has exited.
+func (c *Client) Done() <-chan struct{} { return c.done }
+
+// ProcessError describes why the subprocess is gone. It is exported because a
+// caller that owns the client (not this package) reports it.
+func (c *Client) ProcessError() error {
 	c.errMu.Lock()
 	defer c.errMu.Unlock()
 	if c.exitErr != nil && len(c.stderrTail) > 0 {
@@ -327,8 +366,10 @@ func (c *Client) Close() {
 	_ = c.stdin.Close()
 	_ = c.stdout.Close()
 	_ = c.stderr.Close()
-	if c.cmd.Process != nil {
-		_ = c.cmd.Process.Kill()
-		<-c.waitDone
+	// A pipe client has no process of its own: its owner closes the pipes.
+	if c.cmd == nil || c.cmd.Process == nil {
+		return
 	}
+	_ = c.cmd.Process.Kill()
+	<-c.waitDone
 }

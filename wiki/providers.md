@@ -13,9 +13,9 @@ another.
 
 ## The provider catalog
 
-### OAuth & CLI sessions (29)
+### OAuth & CLI sessions (30)
 
-Antigravity (`antigravity`), Antigravity CLI (ACP) (`agy-acp`), Claude Code (`claude`), Cline (`cline`), ClinePass (`clinepass`), CodeBuddy (`codebuddy-intl`), CodeBuddy CN (`codebuddy-cn`), Cursor IDE (`cursor`), Free Pi (`free-pi`), Freebuff (`freebuff`), GitHub Copilot (`github`), Grok CLI (Grok Build) (`grok-cli`), Kilo Code (`kilocode`), Kimi (`kimi`), kimi-coding (`kimi-coding`), MiniMax Code (`minimax-code`), MiniMax Code (Global) (`minimax-code-global`), Muse (Meta Model API) (`muse`), OpenAI Codex (`codex`), Qoder (`qoder`), Qoder CN (`qoder-cn`), Qoder Teams (`qoder-team`), trae (`trae`), windsurf (`windsurf`), xAI (Grok) (`xai`), Xiaomi MiMo (`xiaomi-mimo`), Zai GLM Coding (`glm`), ZCode (Z.ai) (`zcode`), Zed (`zed`)
+Antigravity (`antigravity`), Antigravity CLI (ACP) (`agy-acp`), Claude Code (`claude`), Cline (`cline`), ClinePass (`clinepass`), CodeBuddy (`codebuddy-intl`), CodeBuddy CN (`codebuddy-cn`), Cursor IDE (`cursor`), Free Pi (`free-pi`), Freebuff (`freebuff`), GitHub Copilot (`github`), Grok CLI (Grok Build) (`grok-cli`), Kilo Code (`kilocode`), Kimi (`kimi`), kimi-coding (`kimi-coding`), MiniMax Code (`minimax-code`), MiniMax Code (Global) (`minimax-code-global`), Muse (Meta Model API) (`muse`), OpenAI Codex (`codex`), OpenCode CLI (ACP) (`opencode-acp`), Qoder (`qoder`), Qoder CN (`qoder-cn`), Qoder Teams (`qoder-team`), trae (`trae`), windsurf (`windsurf`), xAI (Grok) (`xai`), Xiaomi MiMo (`xiaomi-mimo`), Zai GLM Coding (`glm`), ZCode (Z.ai) (`zcode`), Zed (`zed`)
 
 
 ### Free tier (26)

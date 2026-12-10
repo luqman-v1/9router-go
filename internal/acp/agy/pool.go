@@ -305,7 +305,7 @@ func (e *poolEntry) alive() bool {
 		return false
 	}
 	select {
-	case <-e.client.done:
+	case <-e.client.Done():
 		return false
 	default:
 		return true

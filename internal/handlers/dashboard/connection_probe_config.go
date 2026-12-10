@@ -252,6 +252,9 @@ var oauthProbeConfigs = map[string]oauthProbeConfig{
 	"devin":     {tokenExists: true},
 	"devin-cli": {tokenExists: true},
 	"agy-acp":   {tokenExists: true},
+	// opencode-acp drives the local OpenCode CLI: the credential is the
+	// CLI's own signed-in session, not a token on the connection.
+	"opencode-acp": {tokenExists: true},
 	"kimchi": {
 		url: kimchiProbeURL, method: http.MethodGet,
 		authHeader: "Authorization", authPrefix: "Bearer ",

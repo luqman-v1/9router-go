@@ -301,10 +301,11 @@ func (h *ChatHandler) handleAccountFallback(
 			continue
 		}
 		apiKey := extractAPIKey(connData)
-		// agy-acp is credential-resolved by the executor from either a
-		// referenced antigravity connection or copied tokens, so a blank
+		// The ACP providers are credential-resolved by the executor (agy-acp
+		// from a referenced antigravity connection or copied tokens,
+		// opencode-acp from the CLI's own signed-in session), so a blank
 		// apiKey on the connection is valid.
-		acpOptional := provider == "agy-acp" && connData != nil
+		acpOptional := isACPProvider(provider) && connData != nil
 		if apiKey == "" && !customJSONKeyOptional(connData) && !acpOptional {
 			providerCfg, pErr := h.getProviderConfigCtx(ctx, provider, connData)
 			if pErr == nil && providerCfg.DefaultAPIKey != "" {

@@ -280,6 +280,31 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// ignores: thinking.type:disabled still streamed reasoning. Limits repeat
 	// the family pattern deliberately: the synced catalog carries no opencode
 	// limit delta for this id, so 1M/131k is what the lane already published.
+	// opencode-acp serves the OpenCode CLI's own free roster over ACP. The
+	// windows come from models.dev's per-gateway `opencode` entry and the
+	// zen feed's limit.context/limit.output, probed live 2026-12-10; the two
+	// agree. Only ContextWindow/MaxOutput are pinned, so the thinking
+	// resolution stays on the shared family rules (the thinking_levels.json
+	// fixture pins it).
+	//
+	// The free lane's window for the same ids is smaller than the pattern
+	// table's guess for some of them (big-pickle is 200k, not 1M), so the
+	// rows are per id rather than inherited.
+	"opencode-acp": {
+		"big-pickle":                  {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"deepseek-v4.1-flash-free":    {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"flint-v1.1-free":             {Tools: true, ContextWindow: 262144, MaxOutput: 262144},
+		"hy4-flash-free":              {Tools: true, ContextWindow: 1048576, MaxOutput: 65536},
+		"iceman-free":                 {Tools: true, ContextWindow: 262144, MaxOutput: 131072},
+		"mimo-v2.6-flash-free":        {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"muse-ember-1.1-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 270000},
+		"nemotron-3.5-lightning-free": {Tools: true, ContextWindow: 262144, MaxOutput: 262144},
+		"nemotron-3.5-super-vl-free":  {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
+		"seaglass-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
+		"subq-savant-1.4-free":        {Tools: true, ContextWindow: 4194304, MaxOutput: 4194304},
+		"tidepool-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
+		"tinsel-alpha-free":           {Tools: true, ContextWindow: 1048576, MaxOutput: 524288},
+	},
 	"opencode": {
 		"mimo-v2.6-flash-free": {Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1048576, MaxOutput: 131072},
 		// The free lane's deepseek-v4.1-flash rejects prompts above ~330k tokens

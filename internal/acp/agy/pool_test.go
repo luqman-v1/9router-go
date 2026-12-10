@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"9router/proxy/internal/acp"
 )
 
 // cancelResultWriter responds to session/prompt with a complete answer inside
@@ -23,14 +26,14 @@ type cancelResultWriter struct {
 }
 
 func (w *cancelResultWriter) Write(p []byte) (int, error) {
-	var msg rpcMessage
+	var msg acp.RPCMessage
 	if err := json.Unmarshal(p, &msg); err == nil && msg.Method == "session/prompt" {
-		response, _ := json.Marshal(rpcMessage{
+		response, _ := json.Marshal(acp.RPCMessage{
 			JSONRPC: "2.0",
 			ID:      msg.ID,
 			Result:  json.RawMessage(`{"stopReason":"end_turn","content":[{"type":"text","text":"answer"}]}`),
 		})
-		w.client.dispatch(response)
+		w.client.Dispatch(response)
 	}
 	return len(p), nil
 }
@@ -41,12 +44,7 @@ func TestStreamPromptCancelledWhileEmittingResult(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	writer := &cancelResultWriter{}
-	client := &Client{
-		stdin:    writer,
-		pending:  make(map[string]*rpcRequest),
-		notifyCh: make(chan notification, 4),
-		done:     make(chan struct{}),
-	}
+	client := acp.NewPipeClient(writer, io.NopCloser(strings.NewReader("")), io.NopCloser(strings.NewReader("")))
 	writer.client = client
 	err := streamPromptOnce(ctx, client, "s-1", []PromptBlock{{Type: "text", Text: "hi"}}, nil,
 		func(ev TurnEvent) {

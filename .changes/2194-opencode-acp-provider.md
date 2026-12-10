@@ -1,0 +1,28 @@
+### feat(providers): add the OpenCode CLI (ACP) provider
+
+`opencode-acp` serves OpenAI Chat Completions through the official OpenCode CLI
+over the Agent Client Protocol, alongside the existing `opencode`,
+`opencode-go` and `opencode-zen` HTTP lanes. It is a separate provider with
+its own id, alias (`ocacp`), catalogue and credentials — no cross-provider
+aliasing and no shared transport.
+
+- The CLI is spawned per turn in an isolated home (`opencodeHome` on the
+  connection's `providerSpecificData`), so the gateway's state never mixes
+  with the operator's own OpenCode state. `opencodePath` overrides the binary;
+  `OPENCODE_PATH` and `PATH` are the fallbacks.
+- The gateway's configuration is merged into the operator's own
+  `opencode.json`, never over it: their providers, default model, agents and
+  MCP servers survive a turn.
+- The agent runs with every tool denied except the ones the request declared,
+  which are published to it over a loopback MCP server. A coding agent with
+  shell and filesystem access cannot reach the host behind the gateway.
+- The model catalogue is the CLI's own: it publishes the models the signed-in
+  account may run in `session/new`, and a model outside it fails loudly
+  instead of being silently served as the session's default.
+- The ACP transport (the JSON-RPC client, the session/update parsing, the
+  prompt folding and the loopback MCP server) is now shared with the
+  `agy-acp` provider in `internal/acp`, so there is one implementation of the
+  protocol rather than two.
+- Context windows come from models.dev's per-gateway `opencode` entry and the
+  zen feed, which agree; they are pinned per model so the free tier's smaller
+  windows are published rather than the pattern table's guess.

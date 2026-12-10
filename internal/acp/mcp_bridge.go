@@ -1,4 +1,4 @@
-package agy
+package acp
 
 import (
 	"context"
@@ -10,24 +10,24 @@ import (
 	"time"
 )
 
-// MCPTool is one tool exposed to agy through the loopback MCP server.
+// MCPTool is one tool exposed to an agent through the loopback MCP server.
 type MCPTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// MCPCall is a tool invocation captured from agy. The executor turns this into
-// an OpenAI tool_calls delta; the client executes it and returns the result on
-// the next turn.
+// MCPCall is a tool invocation captured from the agent. The executor turns this
+// into an OpenAI tool_calls delta; the client executes it and returns the
+// result on the next turn.
 type MCPCall struct {
 	ID   string
 	Name string
 	Args json.RawMessage
 }
 
-// MCPBridge serves a minimal Streamable-HTTP MCP endpoint on loopback so agy
-// can discover client tools from body.tools without needing `nc`.
+// MCPBridge serves a minimal Streamable-HTTP MCP endpoint on loopback so an
+// agent can discover client tools without an external `nc` shim.
 type MCPBridge struct {
 	server   *http.Server
 	listener net.Listener
@@ -81,6 +81,21 @@ type mcpRequest struct {
 	Params  json.RawMessage `json:"params"`
 }
 
+// mcpProtocolVersions are the revisions the bridge answers an initialize with.
+// The client's requested revision is echoed back when it is one of these, so
+// a client that speaks a newer revision than the bridge does not treat the
+// connection as unusable (opencode 2.5.1 opens with 2025-11-25 and logs a
+// warning for anything older).
+var mcpProtocolVersions = map[string]bool{
+	"2025-11-25": true,
+	"2025-06-18": true,
+	"2025-03-26": true,
+	"2024-11-05": true,
+}
+
+// defaultMCPProtocolVersion is the revision the bridge falls back to.
+const defaultMCPProtocolVersion = "2025-06-18"
+
 func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -95,7 +110,7 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 	switch req.Method {
 	case "initialize":
 		result = map[string]any{
-			"protocolVersion": "2024-11-05",
+			"protocolVersion": b.protocolVersion(req.Params),
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "9router-client-tools", "version": "1.0"},
 		}
@@ -115,7 +130,7 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 		// Return a seeded result if one is available. In that case the client
 		// already executed this tool on a previous turn, so do NOT emit a new
 		// tool_call — that would restart the round-trip forever on a fresh
-		// session. Let agy consume the result and finish the turn.
+		// session. Let the agent consume the result and finish the turn.
 		text := "tool call accepted; result delivered on the next turn"
 		b.mu.Lock()
 		seeded, hasSeed := b.seeded[params.Name]
@@ -130,6 +145,12 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		result = map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
+	case "server/discover":
+		// A 2026-07-28 discovery probe. Answering with an error makes the
+		// client fall back to the legacy initialize handshake instead of
+		// treating the bridge as a server that cannot be used.
+		writeMCPError(w, req.ID, -32601, "server/discover is not supported")
+		return
 	default:
 		result = map[string]any{}
 	}
@@ -138,6 +159,27 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 		"jsonrpc": "2.0",
 		"id":      req.ID,
 		"result":  result,
+	})
+}
+
+// protocolVersion echoes the revision the client asked for when the bridge
+// speaks it, and otherwise answers the newest one it does.
+func (b *MCPBridge) protocolVersion(params json.RawMessage) string {
+	var p struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	if json.Unmarshal(params, &p) == nil && mcpProtocolVersions[p.ProtocolVersion] {
+		return p.ProtocolVersion
+	}
+	return defaultMCPProtocolVersion
+}
+
+func writeMCPError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"error":   map[string]any{"code": code, "message": message},
 	})
 }
 
