@@ -121,7 +121,18 @@ func forwardOpenDesignLane(w http.ResponseWriter, req *Request, cleanModel, lane
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	if _, err := io.Copy(w, resp.Body); err != nil {
+	// The chat lane streams thinking under the vendor aliases (reasoning +
+	// reasoning_details[]); lift them into reasoning_content so OpenAI-shaped
+	// clients see it, exactly as the generic passthrough does for OpenCode.
+	// This lane writes the upstream body itself instead of routing through
+	// the passthrough, so the lift has to happen at this writer.
+	var body io.Reader = resp.Body
+	println("DBG lane=", lanePath, "status=", resp.StatusCode, "ct=", resp.Header.Get("Content-Type"))
+	if lanePath == openDesignChatPath && resp.StatusCode == http.StatusOK &&
+		strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		body = &ssePayloadPatchReader{src: resp.Body, patch: liftReasoningAliasesPayload}
+	}
+	if _, err := io.Copy(w, body); err != nil {
 		return fmt.Errorf("opendesign write response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {

@@ -77,8 +77,9 @@ func sseStream(o sseStreamOpts) error {
 	// client never sets.
 	if translator.NeedsResponsesBridge(ctx) {
 		if o.MistralVibe {
-			o.Upstream = &mistralVibeSSEPatchReader{
-				src: o.Upstream, patcher: &mistralVibeStreamPatcher{},
+			o.Upstream = &ssePayloadPatchReader{
+				src:   o.Upstream,
+				patch: (&mistralVibeStreamPatcher{}).Process,
 			}
 		}
 		return streamChatToResponses(o)
