@@ -27,8 +27,8 @@ type callbackRelayEntry struct {
 // cross-origin dashboard tabs (e.g. http://127.0.0.1:<port>/dashboard) where
 // localStorage, BroadcastChannel, and COOP-severed window.opener cannot reach.
 type callbackRelay struct {
-	mu        sync.Mutex
-	entries   map[string]callbackRelayEntry
+	mu      sync.Mutex
+	entries map[string]callbackRelayEntry
 	// reconnect binds an OAuth state to the connection row a reconnect flow
 	// was initiated for, so the exchange can prove the operator started it.
 	reconnect map[string]reconnectFlowEntry
