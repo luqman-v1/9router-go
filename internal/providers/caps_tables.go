@@ -165,6 +165,13 @@ var modelCapabilities = map[string]Capabilities{
 	"muse-spark-1.2-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	"muse-spark-1.3-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	"muse-spark-1.3":                  {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1048576, MaxOutput: 131072},
+	// Muse Ember / Wonder carry the same 1M context as Muse Spark; limits
+	// are the OpenCode feeds' own (zen/v1/models and zen/go/v1/models
+	// limit.context/output, probed live 2026-12-10). Without a row they
+	// fell to the 128000/4096 floor while being routed to 1M models.
+	"muse-ember-1.1-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 270000},
+	"muse-ember-1.0":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 270000},
+	"muse-wonder-1.0":     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	// OpenCode Free Union Alpha — multimodal, 262K context, 131K output.
 	"union-alpha": {Vision: true, Tools: true, ContextWindow: 262144, MaxOutput: 131072},
 	// OpenCode Free ids newer than the tables above (upstream #2690): without

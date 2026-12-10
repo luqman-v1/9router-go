@@ -26,6 +26,9 @@ func TestGetModelFormats_OpenCodeZenLanes(t *testing.T) {
 		{"unfetched unknown id defaults to the chat lane", "ocz", "brand-new-zen-model", true, FormatOpenAI, FormatOpenAI},
 		{"providers without transports declare nothing", "openai", "gpt-5.4", false, "", ""},
 		{"free tier free-form ids keep the family fallback", "oc", "muse-spark-1.2-contributor-free", true, FormatOpenAIResponses, FormatOpenAIResponses},
+		{"muse ember paid goes to responses", "ocz", "muse-ember-1.0", true, FormatOpenAIResponses, FormatOpenAIResponses},
+		{"muse ember free goes to responses", "oc", "muse-ember-1.1-free", true, FormatOpenAIResponses, FormatOpenAIResponses},
+		{"muse wonder goes to responses", "ocz", "muse-wonder-1.0", true, FormatOpenAIResponses, FormatOpenAIResponses},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -189,6 +192,39 @@ func TestGetModelFormats_SubqSavantIsResponsesOnly(t *testing.T) {
 	// A future id on the same family keeps the lane without a table edit.
 	if got, declared := GetModelFormats("ocg", "subq-savant-1.5-free"); !declared || got.TargetFormat != FormatOpenAIResponses {
 		t.Errorf("family fallback = %+v, declared=%v", got, declared)
+	}
+}
+
+// Muse Ember's roster entry lists Responses as its only API on every
+// OpenCode lane (zen feed, probed live 2026-12-10: api={responses},
+// recommended_api=responses). The chat adapter answers every tool
+// round-trip with a 400 validation_error (input/N/output), so a Chat
+// client stops after the first turn: the tool call comes back, the tool
+// result never does. The id must never route on /chat/completions.
+func TestGetModelFormats_MuseEmberWonderAreResponsesOnly(t *testing.T) {
+	for _, provider := range []string{"oc", "opencode", "ocz", "opencode-zen", "ocg", "opencode-go"} {
+		t.Run(provider, func(t *testing.T) {
+			got, declared := GetModelFormats(provider, "muse-ember-1.1-free")
+			if !declared {
+				t.Fatal("muse-ember-1.1-free must be a declared model")
+			}
+			if got.TargetFormat != FormatOpenAIResponses {
+				t.Errorf("TargetFormat = %q, want %q", got.TargetFormat, FormatOpenAIResponses)
+			}
+			if !got.SupportsFormat(FormatOpenAIResponses) {
+				t.Errorf("expected %q among supported formats %v", FormatOpenAIResponses, got.SupportedFormats)
+			}
+			if got.SupportsFormat(FormatOpenAI) {
+				t.Errorf("the chat lane must not be advertised, got %v", got.SupportedFormats)
+			}
+		})
+	}
+	// A future id on the same families keeps the lane without a table edit.
+	if got, declared := GetModelFormats("oc", "muse-ember-1.2-free"); !declared || got.TargetFormat != FormatOpenAIResponses {
+		t.Errorf("ember family fallback = %+v, declared=%v", got, declared)
+	}
+	if got, declared := GetModelFormats("ocz", "muse-wonder-1.0"); !declared || got.TargetFormat != FormatOpenAIResponses || got.SupportsFormat(FormatOpenAI) {
+		t.Errorf("wonder family fallback = %+v, declared=%v", got, declared)
 	}
 }
 
