@@ -1609,16 +1609,39 @@ func TestHardenAntigravityRequest_HydrogenCapLift(t *testing.T) {
 		t.Errorf("non-Hydrogen cap = %v, want 65536", maxTokens)
 	}
 
-	// Hydrogen model: cap at 256000.
+	// Hydrogen model: below-cap requests pass through, above-cap requests clamp
+	// at 1048576 (GEMINI_LONG_DECODE_MAX_OUTPUT).
 	bodyH := `{"generationConfig":{"maxOutputTokens":300000}}`
 	hardenedH := hardenAntigravityRequestForTest(t, bodyH, "gemini-4-hydrogen")
 	if err := json.Unmarshal(hardenedH, &m); err != nil {
 		t.Fatalf("unmarshal H: %v", err)
 	}
 	gcH := m["generationConfig"].(map[string]any)
-	maxTokensH := gcH["maxOutputTokens"].(float64)
-	if maxTokensH != 256000 {
-		t.Errorf("Hydrogen cap = %v, want 256000", maxTokensH)
+	if got := gcH["maxOutputTokens"].(float64); got != 300000 {
+		t.Errorf("Hydrogen 300k request = %v, want 300000 (no clamp below the cap)", got)
+	}
+
+	// Above the old 256k ceiling the request survives intact rather than being
+	// truncated: that is the truncation this lift removes.
+	bodyH2 := `{"generationConfig":{"maxOutputTokens":900000}}`
+	hardenedH2 := hardenAntigravityRequestForTest(t, bodyH2, "gemini-4-hydrogen")
+	if err := json.Unmarshal(hardenedH2, &m); err != nil {
+		t.Fatalf("unmarshal H2: %v", err)
+	}
+	gcH2 := m["generationConfig"].(map[string]any)
+	if got := gcH2["maxOutputTokens"].(float64); got != 900000 {
+		t.Errorf("Hydrogen 900k request clamped to %v, want 900000", got)
+	}
+
+	// Far above the ceiling the cap still applies.
+	bodyH3 := `{"generationConfig":{"maxOutputTokens":1200000}}`
+	hardenedH3 := hardenAntigravityRequestForTest(t, bodyH3, "gemini-4-hydrogen")
+	if err := json.Unmarshal(hardenedH3, &m); err != nil {
+		t.Fatalf("unmarshal H3: %v", err)
+	}
+	gcH3 := m["generationConfig"].(map[string]any)
+	if got := gcH3["maxOutputTokens"].(float64); got != 1048576 {
+		t.Errorf("Hydrogen 1.2M request clamped to %v, want 1048576", got)
 	}
 }
 
