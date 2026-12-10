@@ -295,15 +295,19 @@ func (p *mistralVibeStreamPatcher) Process(payload []byte) []byte {
 // mistralVibeSSEPatchReader applies the stream patcher to raw SSE before the
 // Responses bridge consumes it. The passthrough lane uses SSECopy's patcher
 // hook instead, so this wrapper exists only for Clients using /v1/responses.
-type mistralVibeSSEPatchReader struct {
+// ssePayloadPatchReader rewrites each `data:` payload of a raw SSE body with
+// the given patcher before the bytes reach the client. A provider whose lane
+// bypasses the generic passthrough uses it to apply a payload rewrite (the
+// reasoning-alias lift) at its own writer.
+type ssePayloadPatchReader struct {
 	src     io.Reader
 	pending []byte
 	out     []byte
-	patcher *mistralVibeStreamPatcher
+	patch   func([]byte) []byte
 	eof     bool
 }
 
-func (r *mistralVibeSSEPatchReader) Read(p []byte) (int, error) {
+func (r *ssePayloadPatchReader) Read(p []byte) (int, error) {
 	for len(r.out) == 0 && !r.eof {
 		buf := make([]byte, 4096)
 		n, err := r.src.Read(buf)
@@ -315,10 +319,6 @@ func (r *mistralVibeSSEPatchReader) Read(p []byte) (int, error) {
 				return 0, err
 			}
 			r.eof = true
-			if len(r.pending) > 0 {
-				r.out = append(r.out, r.patchLine(r.pending)...)
-				r.pending = nil
-			}
 		}
 		// An unterminated line stays pending for the next read. The cap only
 		// guards against a malformed upstream that never sends a newline.
@@ -336,6 +336,13 @@ func (r *mistralVibeSSEPatchReader) Read(p []byte) (int, error) {
 			r.pending = r.pending[idx+1:]
 			r.out = append(r.out, r.patchLine(line)...)
 		}
+		// A last read can carry its EOF with the final bytes. That tail is
+		// still a line (or several): patch it here, never as one blob, or a
+		// multi-line tail passes through unpatched.
+		if r.eof && len(r.pending) > 0 {
+			r.out = append(r.out, r.patchLine(r.pending)...)
+			r.pending = nil
+		}
 	}
 	if len(r.out) == 0 {
 		return 0, io.EOF
@@ -345,12 +352,12 @@ func (r *mistralVibeSSEPatchReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func (r *mistralVibeSSEPatchReader) patchLine(line []byte) []byte {
+func (r *ssePayloadPatchReader) patchLine(line []byte) []byte {
 	trimmed := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 	if !bytes.HasPrefix(trimmed, []byte("data: ")) {
 		return line
 	}
-	payload := r.patcher.Process(trimmed[len("data: "):])
+	payload := r.patch(trimmed[len("data: "):])
 	if bytes.Equal(payload, trimmed[len("data: "):]) {
 		return line
 	}
