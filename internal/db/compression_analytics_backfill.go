@@ -128,7 +128,7 @@ ORDER BY hr ASC`, whereClause)
 	// Backfill Top Savers from usageHistory
 	uhTopQuery := fmt.Sprintf(`
 SELECT
-	COALESCE(id, '') as reqId,
+	COALESCE(CAST(id AS TEXT), '') as reqId,
 	COALESCE(timestamp, '') as ts,
 	COALESCE(provider, 'unknown') as prov,
 	COALESCE(model, 'unknown') as mdl,

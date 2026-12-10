@@ -263,6 +263,41 @@ func TestGeminiStreamGenerateContent_ErrorPathHasNoKeepAlive(t *testing.T) {
 	}
 }
 
+// An inlineData attachment the translator refuses (an unsupported binary
+// media type) must reach the client as this endpoint's own 400 envelope with
+// the media type named, never as a relabeled image_url (#2005).
+func TestGeminiGenerateContentRejectsUnsupportedInlineData(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+
+	handler := NewChatHandler(db.NewRepo(database))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/v1beta/models/m/some-model:generateContent",
+		strings.NewReader(`{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"application/octet-stream","data":"AAEC"}}]}]}`))
+
+	handler.HandleGeminiGenerateContent(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body %q)", rec.Code, rec.Body.String())
+	}
+	var envelope struct {
+		Error struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+			Status  string `json:"status"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("parse envelope: %v", err)
+	}
+	if envelope.Error.Status != "INVALID_ARGUMENT" {
+		t.Errorf("status = %q, want INVALID_ARGUMENT", envelope.Error.Status)
+	}
+	if !strings.Contains(envelope.Error.Message, "application/octet-stream") {
+		t.Errorf("message = %q, want the refused media type named", envelope.Error.Message)
+	}
+}
+
 // Issue #31: a Gemini stream that fails after the 200 committed must carry one
 // native Google RPC error envelope, not an OpenAI `event: error` frame the SDK
 // reads as "invalid stream chunk" (CLIProxyAPI 249ea68d prior art).

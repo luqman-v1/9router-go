@@ -195,7 +195,7 @@ func TestDashboardAuthGate(t *testing.T) {
 		t.Fatalf("set requireLogin: %v", err)
 	}
 
-	session, err := auth.Sign(auth.Secret(), time.Now())
+	session, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}
@@ -241,6 +241,14 @@ func TestDashboardAuthGate(t *testing.T) {
 		res := env.Post(t, "/admin/health/reset?provider=deepseek&model=deepseek-chat", nil)
 		if res.Status != http.StatusUnauthorized {
 			t.Fatalf("POST /admin/health/reset with an api key = %d, want 401 (body: %s)",
+				res.Status, truncate(res.Body))
+		}
+	})
+
+	t.Run("always-protected blocked-ips refuses a client api key", func(t *testing.T) {
+		res := env.Post(t, "/api/blocked-ips", nil)
+		if res.Status != http.StatusUnauthorized {
+			t.Fatalf("POST /api/blocked-ips with an api key = %d, want 401 (body: %s)",
 				res.Status, truncate(res.Body))
 		}
 	})

@@ -209,7 +209,7 @@ func (c *qoderCoalescer) handleInner(inner string) error {
 	if id, ok := chunk["id"].(string); ok && id != "" {
 		c.lastID = id
 	}
-	if created, ok := chunk["created"].(float64); ok {
+	if created, ok := jsonNumber(chunk["created"]); ok {
 		c.lastCreated = int64(created)
 	}
 
@@ -464,7 +464,7 @@ func qoderCanonicalUsage(raw any) *qoderUsage {
 // qoderNumber returns the first key present as a number, else 0.
 func qoderNumber(values ...any) int {
 	for _, v := range values {
-		if n, ok := v.(float64); ok && n > 0 {
+		if n, ok := jsonNumber(v); ok && n > 0 {
 			return int(n)
 		}
 	}

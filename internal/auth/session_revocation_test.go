@@ -19,7 +19,7 @@ func TestSessionEpochRevokesOlderTokens(t *testing.T) {
 
 	// A token minted before the check existed carries no epoch, and must keep
 	// working so deploying the feature logs nobody out.
-	legacy, err := Sign(secret, time.Now())
+	legacy, err := Sign(secret, time.Now(), TokenTTL)
 	if err != nil {
 		t.Fatalf("Sign failed: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestSessionEpochRevokesOlderTokens(t *testing.T) {
 		t.Fatal("an epoch bump must revoke tokens issued before it")
 	}
 
-	current, err := Sign(secret, time.Now())
+	current, err := Sign(secret, time.Now(), TokenTTL)
 	if err != nil {
 		t.Fatalf("Sign failed: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestSessionClaimSetRefusesRevokedToken(t *testing.T) {
 	epochReset(t)
 	const secret = "test-secret"
 
-	token, err := Sign(secret, time.Now())
+	token, err := Sign(secret, time.Now(), TokenTTL)
 	if err != nil {
 		t.Fatalf("Sign failed: %v", err)
 	}

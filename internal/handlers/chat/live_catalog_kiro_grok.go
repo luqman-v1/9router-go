@@ -67,6 +67,7 @@ type kiroRawModel struct {
 
 func (h *ChatHandler) fetchKiroLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, accessToken string) []LiveModel {
 	profileArn, _ := connData.ProviderSpecificData["profileArn"].(string)
+	authMethod, _ := connData.ProviderSpecificData["authMethod"].(string)
 	seed, _ := connData.ProviderSpecificData["clientId"].(string)
 	if seed == "" {
 		seed = liveCatalogRefreshToken(conn)
@@ -82,8 +83,12 @@ func (h *ChatHandler) fetchKiroLiveCatalog(ctx context.Context, conn *models.Pro
 	}
 
 	query := url.Values{"origin": []string{"AI_EDITOR"}}
-	if profileArn != "" {
-		query.Set("profileArn", profileArn)
+	// An account-bound credential (API key, IdP, external IdP) must not send a
+	// stored profileArn: it belongs to another account, CodeWhisperer answers
+	// 400 Invalid profileArn, and the connection silently falls back to the
+	// static catalog (upstream decolua/9router#ba2bbd68).
+	if arn := strings.TrimSpace(profileArn); arn != "" && providers.KiroSendsProfileArn(authMethod) {
+		query.Set("profileArn", arn)
 	}
 	endpoint := fmt.Sprintf(kiroCatalogBaseURL, kiroRegion(profileArn)) + "/ListAvailableModels?" + query.Encode()
 
@@ -96,6 +101,12 @@ func (h *ChatHandler) fetchKiroLiveCatalog(ctx context.Context, conn *models.Pro
 	}
 	for key, value := range kiroFingerprintHeaders(seed, accessToken) {
 		req.Header.Set(key, value)
+	}
+	// The shared helper the chat and usage paths already use: an API-key or
+	// external-IdP credential that announces no TokenType reads as a Builder
+	// ID session and gets 400 Invalid profileArn (upstream decolua/9router#ba2bbd68).
+	if tokenType := providers.KiroTokenType(authMethod); tokenType != "" {
+		req.Header.Set("TokenType", tokenType)
 	}
 
 	resp, err := h.Client.Do(req)

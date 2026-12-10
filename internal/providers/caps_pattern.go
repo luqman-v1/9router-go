@@ -172,12 +172,10 @@ var patternCapabilities = []patternCapability{
 	// line 178 already declares it false and that predates #4656. Upstream
 	// considers that entry probably wrong — z.ai's docs suggest 5.2 can
 	// disable thinking — but left it out of scope; don't "fix" it here.
-	// glm-5.4 follows the same rules as 5.3 — docs.z.ai/guides/llm/glm-5.4 says
-	// "Text parameters are consistent with GLM-5.3" (1M context, 128K output),
-	// and the thinking-mode docs list 5.4 with 5.3 as forced thinking that
-	// cannot be disabled. Without this row it fell through to `*glm-5*`: a 200k
-	// window with ThinkingCanDisable true. Upstream decolua/9router 25ec5b68.
-	{pattern: "*glm-5.4*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000}},
+	// glm-5.4 accepts image, video and document input like glm-5.3-flash
+	// (upstream decolua/9router#1c6051a9); without its own row the 1M window
+	// would also fall to the 200k catch-all below.
+	{pattern: "*glm-5.4*", caps: Capabilities{Vision: true, VideoInput: true, PDF: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072}},
 	{pattern: "*glm-5.3*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000}},
 	{pattern: "*glm-5.2*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 128000}},
 	{pattern: "*glm-5*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "zai", ContextWindow: 200000, MaxOutput: 128000}},
@@ -226,6 +224,8 @@ var patternCapabilities = []patternCapability{
 	{pattern: "*laguna*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 200000, MaxOutput: 32000}},
 
 	{pattern: "*muse*spark*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 131072}},
+	{pattern: "*muse*ember*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 270000}},
+	{pattern: "*muse*wonder*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ContextWindow: 1048576, MaxOutput: 131072}},
 	{pattern: "*hunyuan*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "hunyuan", ContextWindow: 262144, MaxOutput: 262144}},
 	{pattern: "hy3*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "hunyuan", ContextWindow: 262144, MaxOutput: 262144}},
 	{pattern: "*step-*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "step", ContextWindow: 128000}},

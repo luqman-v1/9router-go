@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import {
   formatCheckAllSummary,
   getBlockedModelIds,
+  isProbeStale,
+  latestLiveRequestOutcome,
   parseModelTestVerdict,
+  type RequestDetailListRow,
 } from './modelCheckAll'
 
 describe('parseModelTestVerdict', () => {
@@ -134,5 +137,55 @@ describe('getBlockedModelIds', () => {
       m4: 'blocked',
     })
     expect(ids).toEqual(['m2', 'm4'])
+  })
+})
+
+const MODEL_ID = 'seaglass-alpha-free'
+
+describe('latestLiveRequestOutcome + isProbeStale', () => {
+  const rows: RequestDetailListRow[] = [
+    { provider: 'opencode', model: MODEL_ID, status: 'error', timestamp: '2026-12-08T10:00:05.000Z' },
+    { provider: 'opencode', model: MODEL_ID, status: 'success', timestamp: '2026-12-08T10:00:00.000Z' },
+  ]
+  const probeAt = Date.parse('2026-12-08T10:00:02.000Z')
+
+  test('a newer real failure marks the probe stale', () => {
+    const outcome = latestLiveRequestOutcome(rows, 'opencode', MODEL_ID)
+    expect(outcome?.status).toBe('error')
+    expect(isProbeStale(outcome, probeAt)).toBe(true)
+  })
+
+  test('a failure older than the probe never paints stale', () => {
+    const older: RequestDetailListRow[] = [
+      { provider: 'opencode', model: MODEL_ID, status: 'error', timestamp: '2026-12-08T09:59:00.000Z' },
+    ]
+    expect(isProbeStale(latestLiveRequestOutcome(older, 'opencode', MODEL_ID), probeAt)).toBe(false)
+  })
+
+  test('another provider sharing the model id never matches', () => {
+    expect(latestLiveRequestOutcome(rows, 'deepseek', MODEL_ID)).toBeNull()
+    expect(latestLiveRequestOutcome(rows, 'opencode', 'other-model')).toBeNull()
+  })
+
+  test('canceled rows are skipped, not read as model failures', () => {
+    const withCanceled: RequestDetailListRow[] = [
+      { provider: 'opencode', model: MODEL_ID, status: 'canceled', timestamp: '2026-12-08T10:00:09.000Z' },
+      ...rows,
+    ]
+    expect(latestLiveRequestOutcome(withCanceled, 'opencode', MODEL_ID)?.status).toBe('error')
+  })
+
+  test('newest success wins over an older failure', () => {
+    const reordered: RequestDetailListRow[] = [rows[1], rows[0]]
+    const outcome = latestLiveRequestOutcome(reordered, 'opencode', MODEL_ID)
+    expect(outcome?.status).toBe('success')
+    expect(isProbeStale(outcome, probeAt)).toBe(false)
+  })
+
+  test('no probe time or unparseable stamps never paint stale', () => {
+    const outcome = latestLiveRequestOutcome(rows, 'opencode', MODEL_ID)
+    expect(isProbeStale(outcome, undefined)).toBe(false)
+    expect(isProbeStale({ status: 'error', at: 'not-a-date' }, probeAt)).toBe(false)
+    expect(isProbeStale(null, probeAt)).toBe(false)
   })
 })

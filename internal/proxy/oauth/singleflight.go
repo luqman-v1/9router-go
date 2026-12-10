@@ -20,9 +20,17 @@ import (
 //
 // The slot is per connection, not global: refreshing account A never blocks
 // account B.
+type refreshFlightCall struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
 type RefreshSlot struct {
-	Mu sync.Mutex
-	// Token is the access token a successful refresh produced.
+	Mu       sync.Mutex
+	flightMu sync.Mutex
+	inflight *refreshFlightCall
+	// Token is the access token the most recent refresh produced.
 	Token string
 	// Err is the outcome of the most recent attempt.
 	Err error
@@ -98,25 +106,40 @@ func RunRefresh(connectionID string, needsFn func() (bool, error), refreshFn fun
 	}
 
 	slot := SlotFor(connectionID)
-	slot.Mu.Lock()
-	defer slot.Mu.Unlock()
-	if slot.Token != "" || slot.Err != nil {
-		// Someone completed an attempt while we queued. On success hand back
-		// the fresh token; on failure hand back the error and let the caller
-		// keep its own credential.
-		return RefreshOutcome{Token: slot.Token, Err: slot.Err}
+	slot.flightMu.Lock()
+	if call := slot.inflight; call != nil {
+		slot.flightMu.Unlock()
+		<-call.done
+		return RefreshOutcome{Token: call.token, Err: call.err}
 	}
+	call := &refreshFlightCall{done: make(chan struct{})}
+	slot.inflight = call
+	slot.flightMu.Unlock()
+
+	slot.Mu.Lock()
+	var out RefreshOutcome
+	defer func() {
+		call.token = out.Token
+		call.err = out.Err
+		slot.Token = out.Token
+		slot.Err = out.Err
+		slot.flightMu.Lock()
+		if slot.inflight == call {
+			slot.inflight = nil
+		}
+		slot.flightMu.Unlock()
+		slot.Mu.Unlock()
+		close(call.done)
+	}()
+
 	needs, err := needsFn()
 	if err != nil || !needs {
-		// Token is already fresh (winner refreshed while we queued) or this
-		// caller arrived with a valid credential. Return the slot token if
-		// present; otherwise the caller keeps its own credential.
-		return RefreshOutcome{Token: slot.Token, Err: err, Led: true}
+		out = RefreshOutcome{Err: err, Led: true}
+		return out
 	}
 	token, rerr := refreshFn()
-	slot.Token = token
-	slot.Err = rerr
-	return RefreshOutcome{Token: token, Err: rerr, Led: true}
+	out = RefreshOutcome{Token: token, Err: rerr, Led: true}
+	return out
 }
 
 // ResetRefreshSlots clears the per-connection refresh slots. Test-only.

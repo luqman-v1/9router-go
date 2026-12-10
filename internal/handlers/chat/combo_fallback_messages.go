@@ -96,6 +96,9 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			if len(adapterModels) > 0 && len(comboModels) >= len(adapterModels) {
 				comboOwn = comboModels[len(adapterModels):]
 			}
+			if narrowed, _, _changed := h.applyIntentRouting(ctx, comboName, comboModels, bodyJSON); _changed {
+				comboModels = narrowed
+			}
 			models = h.applyComboStrategyForConversation(strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON), conversationFingerprint(bodyJSON), comboOwn)
 		}
 		if required := DetectRequiredCapabilities(bodyJSON); len(required) > 0 && len(models) > 0 {
@@ -306,6 +309,28 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 						lastErr = comboTimeoutError()
 						break
 					}
+					if errors.Is(fwdErr, internalproxy.ErrStreamingPreOutputQuota) {
+						// Same contract as the chat lane: a first-frame
+						// structured billing-quota code is credential-scoped
+						// and the stream was never committed, so rotate to
+						// the next combo account instead of stopping the chain.
+						log.Warn("combo", "pre-output billing-quota error, rotating to next member",
+							"provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+						code := "insufficient_quota"
+						var quotaErr *internalproxy.PreOutputQuotaError
+						if errors.As(fwdErr, &quotaErr) && quotaErr.Code != "" {
+							code = quotaErr.Code
+						}
+						ue := &upstreamError{
+							StatusCode: http.StatusTooManyRequests,
+							Body:       preOutputQuotaBody(code, fwdErr.Error()),
+						}
+						h.recordModelCooldown(ctx, modelInfo.Provider, modelInfo.Model, connID, ue)
+						h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						retry.note(ue)
+						lastErr = ue
+						break
+					}
 					if errors.Is(fwdErr, internalproxy.ErrStreamingInbandError) {
 						// A provider-injected in-band error is an explicit
 						// failure signal. The peeker already committed the
@@ -435,11 +460,17 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 							break
 						}
 						if providers.RetryableStatusCodes[ue.StatusCode] {
-							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
-						}
-						if ue.StatusCode == http.StatusServiceUnavailable || ue.StatusCode == http.StatusBadGateway || ue.StatusCode == http.StatusGatewayTimeout {
-							// In combo loops, fail over immediately to the next connection/model without blocking the client turn
-							log.Info("combo", "transient failover skip", "status", ue.StatusCode, "provider", modelInfo.Provider, "conn", connID)
+							if isComboGatewayFault(ue) {
+								// recordModelCooldown above already parked this
+								// model on this connection. Keep the account in
+								// rotation so a sibling member on the same
+								// provider can serve the turn; `tried` still
+								// stops this entry from re-dialing it.
+								log.Info("combo", "gateway fault, next member keeps the account",
+									"status", ue.StatusCode, "provider", modelInfo.Provider, "conn", connID)
+							} else {
+								h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+							}
 						}
 						retry.note(ue)
 						lastErr = ue

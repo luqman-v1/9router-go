@@ -113,11 +113,25 @@ var ErrorRules = []ErrorRule{
 	// every other provider's spent balance on the 30s transient default.
 	{Text: "insufficient_quota", CooldownMs: cooldownLong, Quota: true},
 	{Text: "billing_error", CooldownMs: cooldownLong, Quota: true},
+	// The OpenAI-family wording for a plan that is out of room. It is a
+	// quota phrase, not a throttle: waiting does not restore it, so it sits
+	// with the quota family above (upstream decolua/9router#89cc5698). A
+	// provider whose own rule reads the same text differently still wins —
+	// free-pi's insufficient_quota lock is consulted first.
+	{Text: "exceeded your current quota", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 
 	{Text: "no credentials", CooldownMs: cooldownLong},
 	{Text: "request not allowed", CooldownMs: cooldownShort},
 	{Text: "rate limit", Backoff: true},
 	{Text: "too many requests", Backoff: true},
+	// The per-minute cap phrasings arrive on statuses with no rule of their
+	// own (413 is one), so they used to fail through with no cooldown and no
+	// rotation at all (upstream decolua/9router#89cc5698).
+	// `rate_limit_exceeded` is deliberately NOT here: it is free-pi's own
+	// spelling and the vendor-code scope invariant (test above) keeps it in
+	// ProviderErrorRules — a provider that emits it needs the same decision.
+	{Text: "tokens per minute", Backoff: true},
+	{Text: "requests per minute", Backoff: true},
 	// "credit balance is too low" stays here: it is Anthropic's wording for a
 	// spent balance but does not contain "insufficient credit", so the head
 	// quota rules above do not match it.

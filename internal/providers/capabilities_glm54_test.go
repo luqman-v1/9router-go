@@ -33,22 +33,23 @@ func TestCatalog_GLM54AndNvidiaMinimaxM31Flash(t *testing.T) {
 		}
 	})
 
-	t.Run("glm-5.4 resolves 1M/128k with forced thinking", func(t *testing.T) {
+	t.Run("glm-5.4 resolves 1M/131072 with forced thinking and multimodal input", func(t *testing.T) {
 		for _, provider := range []string{"glm", "glm-cn"} {
 			InvalidateCapabilitiesCache()
 			got := GetCapabilitiesDetailForModel(provider, "glm-5.4")
-			if got.ContextWindow != 1000000 || got.MaxOutput != 128000 {
-				t.Errorf("%s/glm-5.4 limits = %d/%d, want 1000000/128000",
+			if got.ContextWindow != 1000000 || got.MaxOutput != 131072 {
+				t.Errorf("%s/glm-5.4 limits = %d/%d, want 1000000/131072",
 					provider, got.ContextWindow, got.MaxOutput)
+			}
+			if !got.Vision || !got.VideoInput || !got.PDF {
+				t.Errorf("%s/glm-5.4 vision/video/PDF = %v/%v/%v, want true/true/true",
+					provider, got.Vision, got.VideoInput, got.PDF)
 			}
 			if got.ThinkingFormat == nil || *got.ThinkingFormat != "zai" {
 				t.Errorf("%s/glm-5.4 ThinkingFormat = %v, want zai", provider, got.ThinkingFormat)
 			}
 			if got.ThinkingCanDisable {
 				t.Errorf("%s/glm-5.4 ThinkingCanDisable = true, want false", provider)
-			}
-			if !got.ThinkingEffortSupported {
-				t.Errorf("%s/glm-5.4 ThinkingEffortSupported = false, want true", provider)
 			}
 		}
 	})

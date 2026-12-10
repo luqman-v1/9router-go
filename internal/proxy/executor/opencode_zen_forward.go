@@ -25,6 +25,7 @@ func forwardZenChat(w http.ResponseWriter, req *Request, cleanModel, sourceForma
 		}
 		body = converted
 	}
+	body, webPlan := prepareHostedWebTools(body)
 	body = InjectReasoningContent(body, "opencode-zen")
 	// Keyed /zen/v1 requests for free-tier ids 403 ("free tier can only be
 	// used from within OpenCode"), so those travel exactly like free-executor
@@ -32,7 +33,9 @@ func forwardZenChat(w http.ResponseWriter, req *Request, cleanModel, sourceForma
 	free := isOpencodeFreeModel(cleanModel)
 	var zenToolNameMap map[string]string
 	if free {
+		preShapeBody := body
 		body, zenToolNameMap = shapeOpenCodeFreeBody(body, false, cleanModel)
+		webPlan = injectedWebPlan(webPlan, openCodeInjectedWebToolNames(preShapeBody, body))
 		body = translator.ApplyFingerprintSystemPrompt(body)
 		if req.IsStream {
 			w = NewOpenCodeExecuteBridgeWriter(w)
@@ -57,16 +60,22 @@ func forwardZenChat(w http.ResponseWriter, req *Request, cleanModel, sourceForma
 	// whichever stack the first attempt used, because the free tier only
 	// answers the stealth client and a plain-HTTP repeat would fail for a
 	// different reason than the refusal it is retrying.
-	resp, err := forwardOpenCodeRotating(reqCtx(req), func() (*http.Response, error) {
-		if free {
-			return forwardOpencodeRequest(reqCtx(req), req.Client, &cfg, req.APIKey, body, true)
-		}
-		return proxy.ForwardOpenAI(reqCtx(req), req.Client, &cfg, req.APIKey, body, true)
-	}, func() (*http.Response, error) {
-		return forwardOpencodeRequestDirect(reqCtx(req), &cfg, req.APIKey, body, true)
-	}, opencodeSessionRotation(req, free, zenHint, func(session string) {
-		cfg.StaticHeaders = zenHeaders(&cfg, session, true, free)
-	}), forgetOpencodeStableSession(req, free, zenHint))
+	send := func(candidate []byte) (*http.Response, error) {
+		return forwardOpenCodeRotating(reqCtx(req), func() (*http.Response, error) {
+			if free {
+				return forwardOpencodeRequest(reqCtx(req), req.Client, &cfg, req.APIKey, candidate, true)
+			}
+			return proxy.ForwardOpenAI(reqCtx(req), req.Client, &cfg, req.APIKey, candidate, true)
+		}, func() (*http.Response, error) {
+			return forwardOpencodeRequestDirect(reqCtx(req), &cfg, req.APIKey, candidate, true)
+		}, opencodeSessionRotation(req, free, zenHint, func(session string) {
+			cfg.StaticHeaders = zenHeaders(&cfg, session, true, free)
+		}), forgetOpencodeStableSession(req, free, zenHint))
+	}
+	if webPlan != nil {
+		return forwardHostedWebTurn(w, req, reqCtx(req), send, body, webPlan)
+	}
+	resp, err := send(body)
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeZen: %w", err)
 	}
@@ -108,6 +117,7 @@ func forwardZenChat(w http.ResponseWriter, req *Request, cleanModel, sourceForma
 // Responses client is forwarded untouched; a Chat Completions caller is
 // converted, because the Responses endpoint has no other entry point.
 func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, sourceFormat string) error {
+	var webPlan *hostedWebPlan
 	body := req.Body
 	if sourceFormat != providers.FormatOpenAIResponses {
 		transformed, _, err := buildResponsesBody(req.Body)
@@ -116,6 +126,7 @@ func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, source
 		}
 		body = transformed
 	}
+	body, webPlan = prepareHostedWebTools(body)
 
 	body, err := normalizeZenResponsesBody(body, cleanModel)
 	if err != nil {
@@ -126,7 +137,9 @@ func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, source
 	free := isOpencodeFreeModel(cleanModel)
 	var toolNameMap map[string]string
 	if free {
+		preShapeBody := body
 		body, toolNameMap = shapeOpenCodeFreeBody(body, true, cleanModel)
+		webPlan = injectedWebPlan(webPlan, openCodeInjectedWebToolNames(preShapeBody, body))
 		body = translator.ApplyFingerprintSystemPrompt(body)
 	} else {
 		body, toolNameMap = translator.ConcealFingerprintTools(body)
@@ -151,16 +164,42 @@ func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, source
 		// bridge's line protocol does not apply.
 		w = NewOpenCodeExecuteBridgeWriter(w)
 	}
-	resp, err := forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-		if free {
-			return forwardOpencodeRequest(ctx, req.Client, &cfg, req.APIKey, body, req.IsStream)
+	send := func(candidate []byte) (*http.Response, error) {
+		return forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
+			if free {
+				return forwardOpencodeRequest(ctx, req.Client, &cfg, req.APIKey, candidate, req.IsStream)
+			}
+			return proxy.ForwardOpenAI(ctx, req.Client, &cfg, req.APIKey, candidate, req.IsStream)
+		}, func() (*http.Response, error) {
+			return forwardOpencodeRequestDirect(ctx, &cfg, req.APIKey, candidate, req.IsStream)
+		}, opencodeSessionRotation(req, free, zenHint, func(session string) {
+			cfg.StaticHeaders = zenHeaders(&cfg, session, req.IsStream, free)
+		}), forgetOpencodeStableSession(req, free, zenHint))
+	}
+	// A Chat client on the free Responses lane gets the buffered web loop:
+	// the v2 fingerprint injects builtin web tools the client never declared,
+	// and streaming such a call straight through hands it a tool it cannot
+	// run. A native Responses client owns every function_call in its reply,
+	// so it keeps the streamed tail below.
+	if webPlan != nil && !translator.IsResponsesClient(ctx) {
+		sendBuffered := func(candidate []byte) ([]byte, error) {
+			resp, serr := send(candidate)
+			if serr != nil {
+				return nil, serr
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if serr := upstreamStatusError(resp); serr != nil {
+				return nil, serr
+			}
+			responsesBody, ferr := awaitOpenCodeFirstEvent(ctx, resp, 0)
+			if ferr != nil {
+				return nil, ferr
+			}
+			return io.ReadAll(io.LimitReader(responsesBody, 10*1024*1024))
 		}
-		return proxy.ForwardOpenAI(ctx, req.Client, &cfg, req.APIKey, body, req.IsStream)
-	}, func() (*http.Response, error) {
-		return forwardOpencodeRequestDirect(ctx, &cfg, req.APIKey, body, req.IsStream)
-	}, opencodeSessionRotation(req, free, zenHint, func(session string) {
-		cfg.StaticHeaders = zenHeaders(&cfg, session, req.IsStream, free)
-	}), forgetOpencodeStableSession(req, free, zenHint))
+		return runResponsesWebLoop(w, req, ctx, webPlan, body, sendBuffered)
+	}
+	resp, err := send(body)
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeZen (responses): %w", err)
 	}
@@ -203,8 +242,13 @@ func forwardZenMessages(w http.ResponseWriter, req *Request, cleanModel string, 
 	default:
 		body = EnsureClaudeMessagesFor(body, "opencode-zen", cleanModel)
 	}
+	body, webPlan := prepareHostedWebTools(body)
 	free := isOpencodeFreeModel(cleanModel)
+	preShapeBody := body
 	body, toolNameMap := zenShapedBody(body, cleanModel, free)
+	if free {
+		webPlan = injectedWebPlan(webPlan, openCodeInjectedWebToolNames(preShapeBody, body))
+	}
 	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
 	w = NewToolNameRestoringWriter(w, toolNameMap)
 
@@ -236,46 +280,63 @@ func forwardZenMessages(w http.ResponseWriter, req *Request, cleanModel string, 
 	messagesURL := zenBaseURL(req.Config, cleanModel, zenMessagesPath) + zenMessagesPath
 
 	ctx := reqCtx(req)
-	var (
-		resp *http.Response
-		err  error
-	)
-	if free {
-		// The free tier answers only the stealth stack on a direct dial: a
-		// plain Go request is refused with 403 FreeTierError while the same
-		// bytes through an edge relay pass, so the free lane must not take
-		// the plain path (forwardOpencodeGoFree had the same hole).
-		msgCfg := *req.Config
-		msgCfg.BaseURL = messagesURL
-		msgCfg.StaticHeaders = headers
-		resp, err = forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-			return forwardOpencodeRequest(ctx, req.Client, &msgCfg, "public", body, req.IsStream)
-		}, func() (*http.Response, error) {
-			return forwardOpencodeRequestDirect(ctx, &msgCfg, "public", body, req.IsStream)
-		}, opencodeSessionRotation(req, free, msgHint, mergeZenSession),
-			forgetOpencodeStableSession(req, free, msgHint))
-	} else {
-		resp, err = proxy.DoRequest(ctx, req.Client, "POST", messagesURL, headers, body)
-	}
-	if err != nil {
-		return fmt.Errorf("ForwardOpencodeZen (messages): %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if err := upstreamStatusError(resp); err != nil {
-		return err
-	}
-
-	messagesBody := resp.Body
-	if free {
-		var ferr error
-		messagesBody, ferr = awaitOpenCodeFirstEvent(ctx, resp, 0)
-		if ferr != nil {
-			return ferr
+	send := func(candidate []byte) (*http.Response, error) {
+		if free {
+			// The free tier answers only the stealth stack on a direct dial: a
+			// plain Go request is refused with 403 FreeTierError while the same
+			// bytes through an edge relay pass, so the free lane must not take
+			// the plain path (forwardOpencodeGoFree had the same hole).
+			msgCfg := *req.Config
+			msgCfg.BaseURL = messagesURL
+			msgCfg.StaticHeaders = headers
+			return forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
+				return forwardOpencodeRequest(ctx, req.Client, &msgCfg, "public", candidate, req.IsStream)
+			}, func() (*http.Response, error) {
+				return forwardOpencodeRequestDirect(ctx, &msgCfg, "public", candidate, req.IsStream)
+			}, opencodeSessionRotation(req, free, msgHint, mergeZenSession),
+				forgetOpencodeStableSession(req, free, msgHint))
 		}
+		return proxy.DoRequest(ctx, req.Client, "POST", messagesURL, headers, candidate)
 	}
-
-	if req.IsStream {
-		return handleClaudeMessagesStream(w, req, messagesBody)
+	serve := func(candidate []byte) error {
+		resp, serr := send(candidate)
+		if serr != nil {
+			return fmt.Errorf("ForwardOpencodeZen (messages): %w", serr)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if serr := upstreamStatusError(resp); serr != nil {
+			return serr
+		}
+		messagesBody := resp.Body
+		if free {
+			var ferr error
+			messagesBody, ferr = awaitOpenCodeFirstEvent(ctx, resp, 0)
+			if ferr != nil {
+				return ferr
+			}
+		}
+		if req.IsStream {
+			return handleClaudeMessagesStream(w, req, messagesBody)
+		}
+		return handleClaudeMessagesNonStream(w, req, messagesBody)
 	}
-	return handleClaudeMessagesNonStream(w, req, messagesBody)
+	// The buffered loop reads each round's raw bytes itself and serves the
+	// final one through the same Messages tail, so no round is sent twice.
+	// Its send still needs the first-event gate the free lane relies on.
+	sendBuffered := func(candidate []byte) (*http.Response, error) {
+		resp, serr := send(candidate)
+		if serr != nil || !free {
+			return resp, serr
+		}
+		messagesBody, ferr := awaitOpenCodeFirstEvent(ctx, resp, 0)
+		if ferr != nil {
+			return nil, ferr
+		}
+		resp.Body = messagesBody
+		return resp, nil
+	}
+	if webPlan != nil {
+		return forwardClaudeWebTurn(w, req, ctx, sendBuffered, body, webPlan)
+	}
+	return serve(body)
 }

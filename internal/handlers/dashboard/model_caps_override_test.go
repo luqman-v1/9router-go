@@ -52,8 +52,8 @@ func TestModelCapsOverrideRoundTrip(t *testing.T) {
 	if len(initial.CapsOverride) != 0 {
 		t.Errorf("fresh install reported overrides: %#v", initial.CapsOverride)
 	}
-	if len(initial.Fields) != 11 {
-		t.Errorf("fields = %d, want the 11 editable capability fields", len(initial.Fields))
+	if len(initial.Fields) != 12 {
+		t.Errorf("fields = %d, want the 12 editable capability fields", len(initial.Fields))
 	}
 
 	putBody := `{"capsOverride":{"vision":true,"contextWindow":200000}}`

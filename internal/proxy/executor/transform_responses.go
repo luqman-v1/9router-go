@@ -38,7 +38,7 @@ func buildResponsesBody(body []byte) ([]byte, string, error) {
 					m["max_output_tokens"] = *quickCheck.MaxTokens
 				}
 			}
-			if mot, ok := m["max_output_tokens"].(float64); ok && mot < 16 && mot > 0 {
+			if mot, ok := jsonNumber(m["max_output_tokens"]); ok && mot < 16 && mot > 0 {
 				m["max_output_tokens"] = 16
 			} else if mot, ok := m["max_output_tokens"].(int); ok && mot < 16 && mot > 0 {
 				m["max_output_tokens"] = 16

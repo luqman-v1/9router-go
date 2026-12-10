@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -53,6 +54,13 @@ type ChatHandler struct {
 	Repo       *db.Repo
 	Client     *http.Client
 	TokenSaver *shared.TokenSaverConfig
+	// WebSearch/WebFetch execute model-issued web tool calls for the
+	// hosted-web loop (`shapeOpenCodeFreeBody` replaces a hosted web_search /
+	// web_fetch declaration with these functions, and the executor feeds the
+	// results back to the model). Nil means the loop reports "unavailable" to
+	// the model instead of failing the turn.
+	WebSearch func(context.Context, string) (string, error)
+	WebFetch  func(context.Context, string) (string, error)
 	// RateLimiter is the process-wide limiter the request path charges against.
 	// The handler holds it so the metering path can reconcile a TPM
 	// reservation once the real usage is known: the estimate is taken

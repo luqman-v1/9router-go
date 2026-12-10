@@ -195,7 +195,10 @@ func modelSatisfiesHard(modelEntry string, hardRequired []string) bool {
 		return false
 	}
 	provider, model, _ := strings.Cut(modelEntry, "/")
-	caps := providers.GetCapabilitiesForModel(provider, model)
+	// Members are stored with operator-facing aliases (kr/… for kiro), but the
+	// capability tables are keyed by provider id. Resolve first or an alias
+	// entry only matches by luck of the generic pattern table.
+	caps := providers.GetCapabilitiesForModel(resolveProviderAlias(provider), model)
 	for _, c := range hardRequired {
 		if !capabilityFlag(caps, c) {
 			return false

@@ -250,17 +250,23 @@ func commandcodeGoatDial(ctx context.Context, req *Request, url string, body []b
 // /provider/v1/chat/completions. The Command Code Provider API strictly validates message
 // content: null, missing, or empty content on user/system roles is rejected with HTTP 400
 // (tool messages accept ""), and foreign block types (like tool_result from mixed-combo
-// translation) must be serialized to plain text.
+// translation) must be serialized to plain text. The lane answers 400 to the
+// OpenAI reasoning_effort "none", and its own "off" is refused by every model
+// that cannot turn thinking off (muse-ember), so "none" is dropped and the
+// model runs at its default.
+// shortcut: the live catalog does not say which models accept "off"; send
+// "off" per model once it does.
 func sanitizeCommandcodeGoatChatBody(body []byte) []byte {
 	var reqMap map[string]any
 	if err := json.Unmarshal(body, &reqMap); err != nil {
 		return body
 	}
-	msgs, ok := reqMap["messages"].([]any)
-	if !ok || len(msgs) == 0 {
-		return body
-	}
 	changed := false
+	if reqMap["reasoning_effort"] == "none" {
+		delete(reqMap, "reasoning_effort")
+		changed = true
+	}
+	msgs, _ := reqMap["messages"].([]any)
 	cleaned := make([]any, 0, len(msgs))
 	for _, m := range msgs {
 		msgMap, ok := m.(map[string]any)
@@ -348,7 +354,9 @@ func sanitizeCommandcodeGoatChatBody(body []byte) []byte {
 	if !changed {
 		return body
 	}
-	reqMap["messages"] = cleaned
+	if msgs != nil {
+		reqMap["messages"] = cleaned
+	}
 	out, err := json.Marshal(reqMap, json.Deterministic(true))
 	if err != nil {
 		return body

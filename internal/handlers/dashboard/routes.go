@@ -260,6 +260,11 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Get("/jailbreak/github", h.HandleGetJailbreakGithub)
 		r.Put("/jailbreak/github/token", h.HandleSaveJailbreakGithubToken)
 
+		// Blocked IPs
+		r.Get("/blocked-ips", h.HandleListBlockedIPs)
+		r.Post("/blocked-ips", h.HandleBlockIP)
+		r.Delete("/blocked-ips", h.HandleUnblockIP)
+
 		// Models
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)
@@ -317,6 +322,9 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// route: chi matches in order, so a route added after it would be
 		// read as a connection id.
 		r.Get("/usage/api-keys", h.HandleGetUsageByAPIKey)
+		// AutoClaw credits. A static segment registered before the
+		// {connectionId} route for the same reason as api-keys above.
+		r.Get("/usage/autoclaw-credits", h.HandleGetAutoClawCredits)
 		r.Get("/usage/{connectionId}", h.HandleGetConnectionUsage)
 		// Codex reset credits. These sit one segment deeper than the
 		// per-connection usage route, so chi matches them without the static
