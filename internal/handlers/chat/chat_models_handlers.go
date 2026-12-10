@@ -95,6 +95,10 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctxLen, maxOut := h.declaredTokenLimitsFor(modelInfo.Provider, modelID)
+	// Same catalog-by-prefix rule the list uses, before the substring table
+	// can claim the gap, so /v1/models/info cannot disagree with GET /v1/models
+	// about a custom gateway's limits.
+	ctxLen, maxOut = fillCatalogLimitsByPrefix(ctxLen, maxOut, modelID)
 	if ctxLen == 0 || maxOut == 0 {
 		// Same chain `capabilities` is built from in /v1/models, so the two
 		// endpoints agree (per-model caps → catalog → substring table).
@@ -105,6 +109,9 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 		if maxOut == 0 {
 			maxOut = caps.MaxOutput
 		}
+		// Same catalog-by-prefix rule the list uses, before the substring table
+		// can claim the gap, so /v1/models/info cannot disagree with GET
+		// /v1/models about a custom gateway's limits.
 		ctxLen, maxOut = fillTokenLimitGaps(ctxLen, maxOut, modelID)
 	}
 

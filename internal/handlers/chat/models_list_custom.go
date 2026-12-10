@@ -184,6 +184,31 @@ func fillTokenLimitGaps(ctxLen, maxOut int, ids ...string) (int, int) {
 	return ctxLen, maxOut
 }
 
+// fillCatalogLimitsByPrefix fills a zero limit from the models.dev catalog
+// addressed by the prefix the client used. A custom gateway's catalog entry is
+// keyed by that public prefix — the node's storage id has no catalog entry of
+// its own — so the caps chain keyed on the storage id misses it and the model
+// publishes the substring table's floor instead of the declared limits
+// (upstream decolua/9router#a0cf3dd6). Only zeros are filled, so a registry
+// provider whose chain already answered is untouched.
+func fillCatalogLimitsByPrefix(ctxLen, maxOut int, requestedModel string) (int, int) {
+	if (ctxLen != 0 && maxOut != 0) || requestedModel == "" {
+		return ctxLen, maxOut
+	}
+	prefix, rest, ok := strings.Cut(requestedModel, "/")
+	if !ok || prefix == "" || rest == "" {
+		return ctxLen, maxOut
+	}
+	catalogCtx, catalogMax := providers.GetCatalogLimits(prefix, rest)
+	if ctxLen == 0 {
+		ctxLen = catalogCtx
+	}
+	if maxOut == 0 {
+		maxOut = catalogMax
+	}
+	return ctxLen, maxOut
+}
+
 // optionalTokenLimit boxes a token limit for ModelInfoObject: a non-positive
 // value is "nothing known", which the entry omits rather than publishes.
 func optionalTokenLimit(limit int) *int {
