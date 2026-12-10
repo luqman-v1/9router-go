@@ -1,5 +1,506 @@
 # Changelog
 
+## [v1.9.19-exp.2] - 2026-12-10
+
+### refactor(handlers): split the dashboard routes out of router_routes.go
+
+`internal/handlers/router_routes.go` was 593 LOC and mounted both route surfaces: the public `/v1` API (`SetupRoutes`) and the dashboard `/api` surface (`SetupDashboardRoutes`). The file's own header already names them as different decisions reviewed by different people.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `router_routes.go` | 237 | `SetupRoutes` — public `/v1` surface |
+| `router_dashboard_routes.go` | 355 | `SetupDashboardRoutes` — dashboard `/api` surface |
+
+The dashboard block moved verbatim (byte-identical to the original lines) within the same `handlers` package, so no caller changed and the handler tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/handlers/
+go vet ./internal/handlers/
+go test ./internal/handlers/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/handlers/   # 0 issues
+go test ./... -count=1                  # full suite
+```
+
+Refs #1516
+
+### refactor(sitegen): split the wiki page helpers out of wiki.go
+
+`tools/sitegen/wiki.go` was 595 LOC and held the generation driver next to the per-page helpers: wiki-page detection, image sizing, table wrapping, output paths, frontmatter splitting, version comparison, and first-heading extraction. The helpers are pure functions of a path or a document string.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `wiki.go` | 368 | generation driver, page rendering, search index |
+| `wiki_page.go` | 227 | per-page helpers: detection, image size, tables, paths, frontmatter, versions, headings |
+
+The block moved verbatim (byte-identical to the original lines) within the same `main` package, so no caller changed and the sitegen tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./tools/sitegen/
+go vet ./tools/sitegen/
+go test ./tools/sitegen/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./tools/sitegen/   # 0 issues
+go test ./... -count=1              # full suite
+```
+
+Refs #1516
+
+### refactor(audit): split the OTLP encoding out of otlp.go
+
+`internal/audit/otlp.go` was 590 LOC and held the exporter next to its OTLP/JSON encoding: the wire structs it emits and the builders that shape entries into them. Encoding is a pure function of an entry and a timestamp; the exporter runtime (queue, retry, post) never feeds back into it.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `otlp.go` | 421 | config resolution, exporter queue/retry/post |
+| `otlp_encode.go` | 168 | OTLP/JSON wire types and entry encoders |
+
+The block moved verbatim (byte-identical to the original lines) within the same `audit` package, so no caller changed and the existing audit tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/audit/
+go vet ./internal/audit/
+go test ./internal/audit/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/audit/   # 0 issues
+go test ./... -count=1               # full suite
+```
+
+Refs #1516
+
+### refactor(dashboard): split the disabled-model and alias handlers out of models.go
+
+`internal/handlers/dashboard/models.go` was 594 LOC and served three resources: custom models, disabled models, and model aliases. The disabled/alias group owns its row helper and its store helpers; only the custom-model delete path calls into it.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `models.go` | 284 | custom models: list, save, delete, provider bulk delete |
+| `models_disabled.go` | 309 | custom-row helper, disabled-model endpoints, alias endpoints |
+
+The block moved verbatim (byte-identical to the original lines) within the same `dashboard` package, so routes and tests kept the same method names with no edit. Two `defer r.Body.Close()` lines that the lint ratchet flags only once their lines move use the repo's explicit `_ =` idiom, as in #1977; behavior is unchanged.
+
+Verification:
+
+```
+go build ./internal/handlers/dashboard/
+go vet ./internal/handlers/dashboard/
+go test ./internal/handlers/dashboard/ -run 'Model' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/handlers/dashboard/   # 0 issues
+go test ./... -count=1                                        # full suite
+```
+
+Refs #1516
+
+### refactor(translator): split the Kiro content helpers out of kiro.go
+
+`internal/translator/kiro.go` was 648 LOC and held the request envelope builder next to the per-message content helpers: flattening user content into text, images and tool results, assistant text and tool uses, tool input parsing, image blocks, model-id stamping, consecutive-user merging, and id generation.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `kiro.go` | 343 | envelope entry points: `OpenAIToKiro`, message conversion, tool pairing repair, synthetic turn |
+| `kiro_content.go` | 305 | content helpers: user/assistant flattening, tool input, images, stamping, merge, ids |
+
+The block moved verbatim (byte-identical to the original lines) within the same `translator` package, so no caller changed and the existing Kiro tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/translator/
+go vet ./internal/translator/
+go test ./internal/translator/ -run 'Kiro' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/translator/   # 0 issues
+go test ./... -count=1                                # full suite
+```
+
+Refs #1516
+
+### refactor(executor): split the Qoder chat normalisation out of qoder_request.go
+
+`internal/proxy/executor/qoder_request.go` was 599 LOC and held the pure normalisation of a chat request next to the request builder: text extraction, last-user text, the stable hash and record id, truncation, content/block normalisation, image and file helpers, model naming, and the message list. The builder consumes them and they never call it.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `qoder_request.go` | 169 | request builder and attachment upload |
+| `qoder_request_normalize.go` | 430 | text, hash, content/block, image/file and model-name normalisation |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so no caller changed and the existing Qoder tests run unedited. One `Write([]byte(fmt.Sprintf(...)))` that the lint ratchet flags only once its line moves is written as `_, _ = fmt.Fprintf(...)`, the same bytes to the same writer, as in #1977.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'Qoder' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                    # full suite
+```
+
+Refs #1516
+
+### Fixed
+
+- A custom model registered under an id the static catalog already owns — the
+  natural way for an operator to declare caps for their own endpoint — silently
+  lost every declared capability. Two separate drops: the caps endpoint skipped
+  colliding custom rows outright, and the capability resolver's layers only fill
+  what is still unset, so a catalog row that positively says
+  `reasoning: false` swallowed the operator's `reasoning: true` anyway. Declared
+  caps are now merged additively — a catalog true stays true, the declaration
+  flips a false it positively claims — while the existing precedence for
+  limits (the catalog's context window and output ceiling win) is unchanged.
+
+Refs #2116 family (upstream parity: "honor the caps a user declares for a custom model")
+
+### refactor(executor): split the Claude message normalisation out of provider_claude_messages.go
+
+`internal/proxy/executor/provider_claude_messages.go` was 603 LOC and held the entry points that adapt a request to the Messages API next to the normalisation helpers they call: thinking/sampling enforcement, tool and tool-choice conversion, parallel-tool suppression, and tool-id sanitising.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `provider_claude_messages.go` | 370 | entry points: `EnsureClaudeMessages*`, message conversion, max-tokens, cleanup |
+| `claude_messages_normalize.go` | 233 | thinking sampling, tool/tool-choice conversion, strict flags, id sanitising |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so no caller changed and the existing Claude tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'Claude' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                      # full suite
+```
+
+Refs #1516
+
+### refactor(executor): split the Qoder queue status path out of qoder_queue.go
+
+`internal/proxy/executor/qoder_queue.go` was 611 LOC and mixed the pure parsing helpers for Qoder's queue envelopes with the network path that peeks a frame, queries the queue status and finishes the turn. The status path is downstream of the parsers and never feeds back into them.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `qoder_queue.go` | 362 | machine-id derivation, JSON walking, envelope/queue-info parsing, delay and wait bounds |
+| `qoder_queue_status.go` | 249 | first-frame peek, status query/fetch, turn finish, ready/says formatting |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so no caller changed and the existing Qoder tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'Qoder' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                    # full suite
+```
+
+Refs #1516
+
+### refactor(tunnel): split the Cloudflare HTTP transport out of cloudflare_api.go
+
+`internal/tunnel/cloudflare_api.go` was 614 LOC and held the Cloudflare REST transport next to the tunnel operations built on it: account/zone resolution, tunnel provisioning, ingress configuration and DNS routing. The transport is a closed set of helpers with no knowledge of tunnels.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `cloudflare_api.go` | 419 | tunnel operations: resolve ids, provision, find, mint token, ingress, DNS |
+| `cloudflare_transport.go` | 195 | REST transport: envelope request, raw request, limited read, page append and listing |
+
+The block moved verbatim (byte-identical to the original lines) within the same `tunnel` package, so no caller changed and the existing tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/tunnel/
+go vet ./internal/tunnel/
+go test ./internal/tunnel/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/tunnel/   # 0 issues
+go test ./... -count=1               # full suite
+```
+
+Refs #1516
+
+### Fixed
+
+- A replaying client (Hermes and friends) echoes a reasoning field on the
+  assistant turn of its history, and that echo reached AMD's Radeon Cloud
+  chat-completions endpoint untouched — which answers 400 and names the
+  rejected parameter, so a multi-turn conversation to an AMD node hard-failed
+  while the same conversation's first turn worked. AMD now joins groq,
+  mistral and cerebras in the strict-reasoning-removal set, and the echo is
+  stripped from assistant history on the way upstream. The node is matched by
+  its `openai-compatible-chat-amd` id family rather than one exact id, because
+  custom-node suffixes are operator-chosen.
+
+Closes #2116
+
+### refactor(executor): split the Responses handoff out of provider_opencode.go
+
+`internal/proxy/executor/provider_opencode.go` was 617 LOC and held the main forward plus the Responses-API handoff: the one-shot and looping forwarders, the web-tool loop, body building, sending, buffered handling, and appending web results.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `provider_opencode.go` | 259 | main forward, inference/chat URL helpers, free-model check |
+| `opencode_responses.go` | 358 | Responses handoff: forward once/loop, web loop, body, send, buffered, web calls and results |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so `opencode_zen_forward.go`, `provider_opencode_go.go` and the tests kept the same symbols with no edit. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'Opencode' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                        # full suite
+```
+
+Refs #1516
+
+### refactor(executor): split the Freebuff session request out of freebuff_session.go
+
+`internal/proxy/executor/freebuff_session.go` was 625 LOC and held the lease and session cache next to the code that actually requests a session from the upstream: the advisory-locked request, the POST, and the refusal-to-error mapping (model locked, country blocked, third-party limit).
+
+| File | LOC | Domain |
+|---|---:|---|
+| `freebuff_session.go` | 345 | lease key/TTL, session cache, proxy refusal, release, model switch |
+| `freebuff_request.go` | 279 | session request (advisory lock, POST) and refusal-to-error mapping |
+
+The block moved verbatim (byte-identical to the original lines) within the same `executor` package, so no caller changed and the existing Freebuff tests run unedited. One `defer resp.Body.Close()` that the lint ratchet flags only once its line moves uses the repo's explicit `_ =` idiom, as in #1977; behavior is unchanged. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/
+go vet ./internal/proxy/executor/
+go test ./internal/proxy/executor/ -run 'Freebuff' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/   # 0 issues
+go test ./... -count=1                                      # full suite
+```
+
+Refs #1516
+
+### Added
+
+- A live-Chromium regression test for the Combo model picker: it boots an
+  isolated gateway, registers a custom model whose display name differs from
+  its id on a provider with a built-in catalog (Kenari `qwen-free` → `Qwen
+  Free`), and asserts the picker offers the model beside the catalog with the
+  routable value `ki/qwen-free`. #2104 fixed the unit-level filter; this pins
+  the same behaviour through the real dashboard — seeds, fetch, modal, search
+  and pill rendering — so a refactor of the picker, the modal or the seed
+  wiring cannot silently re-break the row.
+
+Refs #2104 (regression test for the merged fix)
+
+### refactor(dashboard): split the Tailscale handlers out of tunnel.go
+
+`internal/handlers/dashboard/tunnel.go` was 627 LOC and served two tunnel backends in one file: Cloudflare (status, enable, disable, origin repair) and Tailscale (binary discovery, status probe, login, check, enable, disable). The Tailscale group only shares one symbol with the Cloudflare side: the status endpoint probes both.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `tunnel.go` | 353 | Cloudflare tunnel status/enable/disable, mode and safety gate, origin repair |
+| `tailscale.go` | 280 | Tailscale binary/brew discovery, status probe, login, check, enable, disable |
+
+The handlers moved verbatim (byte-identical to the original lines) within the same `dashboard` package, so routes and tests kept the same method names with no edit.
+
+Verification:
+
+```
+go build ./internal/handlers/dashboard/
+go vet ./internal/handlers/dashboard/
+go test ./internal/handlers/dashboard/ -run 'Tunnel|Tailscale' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/handlers/dashboard/   # 0 issues
+go test ./... -count=1                                    # full suite
+```
+
+Refs #1516
+
+### refactor(db): split the schema declarations out of schema_tables.go
+
+`internal/db/schema_tables.go` was 639 LOC and held the `coreSchema()` builder next to every static declaration it and its siblings use: the go-only columns, the KeiRouter port tables, the usage-ledger tables and superseded indexes.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `schema_tables.go` | 348 | `coreSchema()` builder |
+| `schema_declarations.go` | 293 | static declarations: go-only columns, KeiRouter and usage-ledger tables, superseded indexes |
+
+The declarations moved verbatim (byte-identical to the original lines, including their doc comments) within the same `db` package, so no caller changed and the schema tests run unedited.
+
+Verification:
+
+```
+go build ./internal/db/
+go vet ./internal/db/
+go test ./internal/db/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/db/   # 0 issues
+go test ./... -count=1            # full suite
+```
+
+Refs #1516
+
+### refactor(clientconfig): split the dashboard API calls out of connect.go
+
+`internal/clientconfig/connect.go` was 629 LOC and held the CLI orchestration next to the HTTP calls it makes to the dashboard: login, key creation, server model and tier lookups, and the shared request helper. The API layer depends on the parent's option and report types, never the other way.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `connect.go` | 411 | CLI parse, run/reset/plan, login orchestration |
+| `connect_api.go` | 218 | dashboard API: login, key, models, tool model, Claude tiers, request |
+
+The block moved verbatim (byte-identical to the original lines) within the same `clientconfig` package, so no caller changed and the existing tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/clientconfig/
+go vet ./internal/clientconfig/
+go test ./internal/clientconfig/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/clientconfig/   # 0 issues
+go test ./... -count=1                     # full suite
+```
+
+Refs #1516
+
+### refactor(mcodelease): split the lease wire framing out of mcodelease.go
+
+`internal/proxy/executor/mcodelease/mcodelease.go` was 625 LOC and held the lease API next to the wire codec: the request/response shapes, the length-prefixed frame encode, the exchange over an established connection, the context-aware full read, and the broker error assertion. The codec is exercised against `net.Pipe` and has no platform dependence.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `mcodelease.go` | 481 | endpoint resolution, dial, status/lease API, manager and cache |
+| `wire.go` | 147 | frame types, encode, exchange, full read, broker response assertion |
+
+The blocks moved verbatim (byte-identical to the original lines) within the same `mcodelease` package, so no caller changed and the existing tests run unedited. `sendRequest` (dial + exchange) stays with the API because it selects the platform transport. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/executor/mcodelease/
+go vet ./internal/proxy/executor/mcodelease/
+go test ./internal/proxy/executor/mcodelease/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/executor/mcodelease/   # 0 issues
+go test ./... -count=1                                  # full suite
+```
+
+Refs #1516
+
+### refactor(db): split the vault sealing layer out of vault.go
+
+`internal/db/vault.go` was 657 LOC and held two layers: the vault bookkeeping the repo exposes (counts, rewrap, migration list, sealed-column accessors) and the sealing engine behind it (seal a payload, merge an existing slot, open a payload, hydrate a row, prepare a seal). The engine is one closed set of helpers with its own crypto/JSON concerns.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `vault.go` | 280 | vault handle, counts, rewrap, migration list, sealed-column accessors |
+| `vault_sealing.go` | 377 | sealing engine: seal/merge/open payload, row hydrate, prepare seal |
+
+The block moved verbatim (byte-identical to the original lines) within the same `db` package, so no caller changed and the existing vault tests run unedited. One `QueryRow` that the lint ratchet flags only once its line moves now uses `QueryRowContext(context.Background(), …)`, matching the package idiom for background reads; behavior is unchanged.
+
+Verification:
+
+```
+go build ./internal/db/
+go vet ./internal/db/
+go test ./internal/db/ -run 'Vault|Seal' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/db/   # 0 issues
+go test ./... -count=1                            # full suite
+```
+
+Refs #1516
+
+### refactor(translator): split the fingerprint concealment out of fingerprint.go
+
+`internal/translator/fingerprint.go` was 672 LOC and held two opposite directions of the same feature: concealing tool names on the way out, and restoring them on the way back. Concealment is the outbound half: the gated-tool check, the key/hash, renaming and reference retargeting.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `fingerprint.go` | 354 | tool-name restore: JSON, SSE and payload paths, context map, `jsonSliceAt` |
+| `fingerprint_conceal.go` | 318 | concealment: gated-tool check, key, rename, reference retargeting, `ConcealFingerprintTools` |
+
+The block moved verbatim (byte-identical to the original lines) within the same `translator` package, so no caller changed and the existing fingerprint tests run unedited. `jsonSliceAt` stays with the restore half because both use it. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/translator/
+go vet ./internal/translator/
+go test ./internal/translator/ -run 'Fingerprint|Conceal|Restore' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/translator/   # 0 issues
+go test ./... -count=1                    # full suite
+```
+
+Refs #1516
+
+### refactor(db): split the PostgreSQL table declarations out of schema_postgres.go
+
+`internal/db/schema_postgres.go` was 845 LOC and mixed one large block of DDL declarations with the runtime schema application. The `postgresTables` slice is pure data: every table, column and key of the PostgreSQL mirror of the SQLite schema, in one place.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `schema_postgres.go` | 432 | schema bootstrap, additive columns, superseded indexes, helpers |
+| `schema_postgres_tables.go` | 413 | `postgresTables` DDL declarations |
+
+The block moved verbatim (byte-identical to the original lines) within the same `db` package, so the dual-engine parity checks and schema tests run unedited.
+
+Verification:
+
+```
+go build ./internal/db/
+go vet ./internal/db/
+go test ./internal/db/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/db/   # 0 issues
+go test ./... -count=1            # full suite
+```
+
+Refs #1516
+
+### refactor(db): split the model-binding CRUD out of jailbreak.go
+
+`internal/db/jailbreak.go` was 701 LOC and mixed preset CRUD with the per-model binding CRUD: reading and writing a model's preset and enabled flag, the key-scoped variant, and listing every binding. The binding group is one domain with its own kv keys and its own invalidation path.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `jailbreak.go` | 524 | preset/doc CRUD, usage counters, reorder, model and key deletes |
+| `jailbreak_model_bindings.go` | 177 | per-model and per-key binding read/write/list |
+
+The block moved verbatim (byte-identical to the original lines) within the same `db` package, so no caller changed and the existing jailbreak tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/db/
+go vet ./internal/db/
+go test ./internal/db/ -run 'Jailbreak' -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/db/   # 0 issues
+go test ./... -count=1                            # full suite
+```
+
+Refs #1516
+
+### Fixed — Check All probe status no longer stays green after a real request fails
+
+- **What changed:** `ProviderDetailView` stamps each probe verdict with its time (`modelTestAt`) and polls the newest real-request rows (`/api/usage/request-details`, already persisted per provider/model). When the latest real outcome for that exact provider+model is an error newer than the probe, the row border turns amber and a `Last failed · probe stale` chip appears. Matching is exact on canonical provider + model (`resolveModel` output), so one provider's failure can never paint another's row, and a failed probe (including a probe's own 429) keeps its existing red verdict unchanged.
+- **Why:** a short probe (`hi`, max_tokens=1024) can pass while a subsequent long `/v1/chat/completions` request is refused (verified live: `oc/seaglass-alpha-free` probe 200, then 429 `free_tier_quota_exhausted`). The verdict was correct, then stale — the row kept showing green.
+- **Limitations:** only the newest 100 request rows are consulted, so a failure buried under heavier traffic does not paint; `canceled` rows are ignored; media-kind probes (which log no chat requestDetails) are unaffected. The special 499/504 first-token probe exception does not apply here — it concerns mid-stream timeouts of the probe itself, not later real requests.
+- **Verification:** `modelCheckAll.test.ts` (18 pass), `web/e2e/probeStaleStatus.test.ts` (fails on base binary by timeout, passes after fix), `go test ./internal/handlers/media/ -run TestReadProbeResult` (pass), `make vet-svelte` ratchet clean.
+
+### Fixed
+
+- A custom model registered with a display name different from its id was
+  dropped from the Combo model picker whenever its provider had a built-in
+  catalog: the catalog-provider branch filtered customs with
+  `(name || id) === id`, so Kenari's `qwen-free` → `Qwen Free` vanished beside
+  its provider's built-ins and could not be selected into a combo. Custom
+  models are now always listed for catalog providers; only the alias
+  enumeration stays name-gated, because an operator-defined alias is one row
+  by definition. Deduplication and non-LLM filtering are unchanged, and the
+  picker value stays routable (`ki/qwen-free`).
+
+Closes #2104
+
 ## [v1.9.19-exp.1] - 2026-12-09
 
 ### refactor(executor): split the DeepSeek stream delivery out of deepseek_web.go
