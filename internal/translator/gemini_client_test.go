@@ -406,10 +406,9 @@ func TestChatChunkToGeminiDropsEmptyDeltas(t *testing.T) {
 }
 
 // The final chunk carries finish_reason and usage; a client reads both from the
-// same frame. Presence is tracked at two levels: the outer nil is "no details
-// object (or JSON null)", the inner nil is "details present but no cached_tokens
-// (or null)". Only a non-nil inner pointer is an explicit count, including an
-// explicit zero. Totals are unchanged by the cache read.
+// same frame. Emit cachedContentTokenCount iff prompt_tokens_details is present
+// and non-null; missing or explicit-zero cached_tokens emits 0. Totals are
+// unchanged by the cache read.
 // Upstream new-api c53dcf3356 (#8333).
 func TestChatChunkToGeminiCachedContentTokenPresence(t *testing.T) {
 	const base = `"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]`

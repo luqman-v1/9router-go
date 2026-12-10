@@ -10,10 +10,10 @@ this PR's scope (upstream merged #2020 covers that lane separately).
 |---|---|
 | `ChatChunkToGemini` | read nested `prompt_tokens_details.cached_tokens` on the final chunk that carries `finish_reason` and `usage`, emit `cachedContentTokenCount` |
 
-Presence is tracked at two levels: the outer nil is "no details object (or JSON
-`null`)", the inner nil is "details present but no `cached_tokens` (or `null`)".
-Only a non-nil inner pointer is an explicit count, so an explicit `0` stays
-visible while an absent, `null` or unrelated field stays absent. The flat
+Presence follows the details object: when `prompt_tokens_details` is present
+and non-null, emit `cachedContentTokenCount` from its integer `cached_tokens`
+field. Missing, null, or explicit-zero `cached_tokens` therefore emits `0`; an
+absent or null details object omits the key. The flat
 `usage.cached_tokens` shape is the Responses form and is deliberately not read:
 no Go Chat producer emits it. `promptTokenCount`, `candidatesTokenCount` and
 `totalTokenCount` are unchanged — the cache read is a subset of the prompt, and
