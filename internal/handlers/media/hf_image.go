@@ -262,7 +262,7 @@ func (h *MediaHandler) tryHFImageConn(w http.ResponseWriter, r *http.Request, en
 		return http.StatusBadGateway, perr.Error(), false, false
 	}
 	if h.Repo != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
 		h.clearMediaAccountStateOnSuccess(r, conn.ID, modelInfo.Model)
 	}
 	writeOpenAIImageJSON(w, images)
