@@ -105,6 +105,9 @@ DELETE /headroom/extras
 GET  /headroom/proxy
 ```
 
+The built-in engine also serves an MCP surface on `POST /mcp`, which needs no
+external process: see [the API page](api.html#mcp).
+
 ## Metrics
 
 `GET /api/metrics` serves Prometheus. Provider-scoped rate-limit rejections carry
