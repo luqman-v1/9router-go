@@ -217,6 +217,16 @@ POST /api/usage/{connectionId}/glm-reset-cards
 GET /api/analytics/compression                      Token-saver analytics
 ```
 
+`GET /api/usage/{connectionId}` answers from the header-quota cache first when
+the upstream reported its quota on a forwarded response (issue #2137): the
+response carries `"source": "response-headers"` and a `daily` quota row built
+from `x-quota-*`-style headers. Providers opt in through their registry preset
+(`megaseek` ships one) or a per-connection
+`providerSpecificData.quotaHeaders` override, e.g.
+`{"quotaHeaders": {"limit": "x-quota-limit", "used": "x-quota-used", "reset": "x-quota-reset"}}`.
+When no fresh reading exists, the route falls back to the live per-provider
+usage fetchers exactly as before.
+
 ### Cache
 
 ```text

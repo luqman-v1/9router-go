@@ -8,6 +8,7 @@ import (
 
 	"9router/proxy/internal/fetchgate"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/headerquota"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/providers"
 )
@@ -110,6 +111,15 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 	var data map[string]any
 	if conn.Data != "" {
 		_ = json.Unmarshal([]byte(conn.Data), &data)
+	}
+	// A quota captured from an upstream response's headers (issue #2137) is
+	// preferred over a live usage call: the numbers arrived on traffic the
+	// gateway already served, so serving them costs one cache read instead
+	// of an upstream request and a 250ms gate slot. Only a fresh, complete
+	// reading qualifies; anything else falls through to the fetcher below.
+	if snap, ok := headerquota.SnapshotFor(connID); ok && snap.Fresh(time.Now().UTC()) {
+		handlerutil.WriteJSON(w, http.StatusOK, headerQuotaResponse(conn.Provider, snap))
+		return
 	}
 
 	// Live provider quota fetchers (ports of open-sse/services/usage/*.js).

@@ -550,6 +550,22 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 		// No StaticHeaders: see "cline" above.
 	},
+	// MegaSeek (https://megaseek.dev/docs) is an OpenAI-compatible service
+	// that reports the plan's daily token quota in response headers on the
+	// normal chat call, daily-quota 429s included (issue #2137). The names
+	// are the documented preset; an operator can override them per
+	// connection with providerSpecificData.quotaHeaders.
+	"megaseek": {
+		BaseURL:    "https://api.megaseek.dev/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		QuotaHeaders: HeaderQuotaNames{
+			Limit:     "x-quota-limit",
+			Used:      "x-quota-used",
+			Remaining: "x-quota-remaining",
+			Reset:     "x-quota-reset",
+		},
+	},
 	"perplexity-agent": {
 		BaseURL:    "https://api.perplexity.ai/v1/responses",
 		AuthHeader: "Authorization",
