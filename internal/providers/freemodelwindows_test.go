@@ -31,6 +31,7 @@ func TestFreeModelContextWindows(t *testing.T) {
 		{"opencode", "big-pickle", 200000, 32000},
 		{"opencode", "space-bunny-free", 1048576, 524288},
 		{"opencode", "muse-spark-1.3-contributor-free", 1048576, 131072},
+		{"opencode", "muse-ember-1.1-free", 1048576, 270000},
 		{"opencode", "mimo-v2.6-flash-free", 1048576, 131072},
 		// Cloudflare Workers AI truncates far below the vendor API window;
 		// the family patterns used to publish the vendor number (1M for a
@@ -63,6 +64,36 @@ func TestFreeModelContextWindows(t *testing.T) {
 			if d.ContextWindow != tt.wantCW || d.MaxOutput != tt.wantMax {
 				t.Errorf("limits = (%d, %d), want (%d, %d)",
 					d.ContextWindow, d.MaxOutput, tt.wantCW, tt.wantMax)
+			}
+		})
+	}
+}
+
+// The paid Muse siblings on the zen lane carry the feed's own windows
+// (zen/v1/models limit.context/output, probed live 2026-12-10), not the
+// 128k substring floor: without a row they resolved to 128000/4096 while
+// the gateway routed them to a 1M-context model.
+func TestMuseEmberWonderPaidWindows(t *testing.T) {
+	tests := []struct {
+		provider string
+		model    string
+		wantCW   int
+		wantMax  int
+	}{
+		{"opencode-zen", "muse-ember-1.0", 1048576, 270000},
+		{"opencode-zen", "muse-wonder-1.0", 1048576, 131072},
+		{"opencode", "muse-ember-1.1-free", 1048576, 270000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.provider+"/"+tt.model, func(t *testing.T) {
+			InvalidateCapabilitiesCache()
+			d := GetCapabilitiesDetailForModel(tt.provider, tt.model)
+			if d.ContextWindow != tt.wantCW || d.MaxOutput != tt.wantMax {
+				t.Errorf("limits = (%d, %d), want (%d, %d)",
+					d.ContextWindow, d.MaxOutput, tt.wantCW, tt.wantMax)
+			}
+			if !d.Reasoning || !d.Tools {
+				t.Errorf("reasoning=%v tools=%v, want both true (feed capabilities)", d.Reasoning, d.Tools)
 			}
 		})
 	}

@@ -188,7 +188,11 @@ var openCodeZenModelFormats = map[string]ModelFormats{
 	"gemini-3.5-flash":      openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"gemini-3.1-pro":        openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"gemini-3-flash":        openCodeZenFormats(FormatOpenAI, FormatOpenAI),
-	// GPT / Grok / Muse Spark paid (responses)
+	// GPT / Grok / Muse Spark / Muse Ember / Muse Wonder paid (responses).
+	// Ember's and Wonder's roster entries list Responses as their only API
+	// (zen/v1/models api={responses}, recommended_api=responses, probed
+	// live 2026-12-10), so the chat adapter's tool round-trip break applies
+	// to them exactly as it does to Muse Spark.
 	"gpt-6-astra":         openCodeZenResponsesFormat,
 	"gpt-5.6-sol":         openCodeZenResponsesFormat,
 	"gpt-5.6-terra":       openCodeZenResponsesFormat,
@@ -215,6 +219,8 @@ var openCodeZenModelFormats = map[string]ModelFormats{
 	"grok-4.5":            openCodeZenResponsesFormat,
 	"muse-spark-1.3":      openCodeZenResponsesFormat,
 	"muse-spark-1.2":      openCodeZenResponsesFormat,
+	"muse-ember-1.0":      openCodeZenResponsesFormat,
+	"muse-wonder-1.0":     openCodeZenResponsesFormat,
 	// Qwen paid (messages)
 	"qwen3.6-plus": openCodeZenFormats(FormatClaude, FormatClaude),
 	"qwen3.5-plus": openCodeZenFormats(FormatClaude, FormatClaude),
@@ -246,6 +252,7 @@ var openCodeZenModelFormats = map[string]ModelFormats{
 	// Free tier on the keyed lane (responses)
 	"muse-spark-1.3-contributor-free": openCodeZenResponsesFormat,
 	"muse-spark-1.2-contributor-free": openCodeZenResponsesFormat,
+	"muse-ember-1.1-free":             openCodeZenResponsesFormat,
 	// SubQ Savant's roster entry lists Responses as its only API; the chat
 	// adapter answers every tool round-trip with a 400 validation_error
 	// (input/N/output), so the id must never route on /chat/completions.
@@ -264,6 +271,7 @@ var openCodeGoModelFormats = map[string]ModelFormats{
 	"beam-free":                  openCodeZenFormats(FormatOpenAI, FormatOpenAI),
 	"deepseek-v4.1-flash":        openCodeZenFormats(FormatOpenAI, FormatOpenAI, FormatClaude, FormatOpenAIResponses),
 	"subq-savant-1.4-free":       openCodeZenResponsesFormat,
+	"muse-ember-1.1-free":        openCodeZenResponsesFormat,
 }
 
 var openCodeZenResponsesFormat = openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses)
@@ -280,6 +288,10 @@ var openCodeFamilyFormats = []struct {
 	{"gpt", openCodeZenResponsesFormat},
 	{"muse-spark", openCodeZenResponsesFormat},
 	{"muse_spark", openCodeZenResponsesFormat},
+	{"muse-ember", openCodeZenResponsesFormat},
+	{"muse_ember", openCodeZenResponsesFormat},
+	{"muse-wonder", openCodeZenResponsesFormat},
+	{"muse_wonder", openCodeZenResponsesFormat},
 	{"subq-savant", openCodeZenResponsesFormat},
 	{"subqsavant", openCodeZenResponsesFormat},
 	{"subq_savant", openCodeZenResponsesFormat},
@@ -382,6 +394,7 @@ var openCodeFreeTierModels = map[string]bool{
 	// opencode (free provider)
 	"muse-spark-1.2-contributor-free": true,
 	"muse-spark-1.3-contributor-free": true,
+	"muse-ember-1.1-free":             true,
 	"jev-1.13-free":                   true,
 	// opencode-zen free tier on the keyed lane
 	"deepseek-v4-flash-free":      true,

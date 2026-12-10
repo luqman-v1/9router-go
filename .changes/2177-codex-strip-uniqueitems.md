@@ -1,0 +1,3 @@
+### translator
+
+- Codex dispatch no longer sends `uniqueItems` in tool schemas (upstream decolua/9router#9e44d6cc). The Responses-shaped `tools[].parameters` never passed through the chat-shaped normalizers, so the keyword reached the upstream and 400'd the request; the strip runs in the shared `NormalizeToolSchemasForProvider`, which the fallback pipe and the chat forward both call. Neighbouring keywords (`default`, `enum`, `required`, `items`, `description`) are untouched, and a schema without the keyword leaves the body byte-identical so the prompt cache key holds. The chat shape (`tools[].function.parameters`) is deliberately out of scope.
