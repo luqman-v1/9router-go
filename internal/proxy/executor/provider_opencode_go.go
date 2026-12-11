@@ -205,6 +205,15 @@ func normalizeMuseSparkResponsesBody(body []byte, model string) ([]byte, error) 
 		}
 	}
 	clampMuseSparkOutputBudget(m, cleanModel)
+	// The CLI's Responses lanes are stateless (store:false, set by
+	// buildResponsesBody) and always ask for the encrypted reasoning item
+	// back (statelessResponses in anomalyco/opencode
+	// packages/ai/src/providers/open-responses-options.ts). The free gate
+	// fingerprints that field set; a body without it is not the shape the
+	// shipped CLI sends.
+	if _, ok := m["include"]; !ok {
+		m["include"] = []any{"reasoning.encrypted_content"}
+	}
 	// PR #4061: Strip prior reasoning items & continuity properties
 	if inList, ok := m["input"].([]any); ok {
 		cleanInput := make([]any, 0, len(inList))

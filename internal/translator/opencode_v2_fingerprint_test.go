@@ -222,9 +222,17 @@ func TestConcealOpenCodeV2ShapesClaudeAndResponsesLanes(t *testing.T) {
 				t.Fatalf("flat placeholder must keep strict:false, got %v", tm["strict"])
 			}
 		}
-		instructions, _ := m["instructions"].(string)
+		if _, ok := m["instructions"]; ok {
+			t.Fatalf("harness must not travel in instructions on the flat lane, got %q", m["instructions"])
+		}
+		input, _ := m["input"].([]any)
+		first, _ := input[0].(map[string]any)
+		if first["role"] != "developer" {
+			t.Fatalf("harness must lead input as developer, got role %v", first["role"])
+		}
+		instructions, _ := first["content"].(string)
 		if !strings.HasPrefix(instructions, "You are an AI agent running in OpenCode") {
-			t.Fatalf("instructions not prefixed: %.60s", instructions)
+			t.Fatalf("developer harness not prefixed: %.60s", instructions)
 		}
 		if !strings.Contains(instructions, "Be brief.") || !strings.Contains(instructions, opencodeDirectCallNote) {
 			t.Fatal("caller instructions or direct-call note missing")
@@ -321,7 +329,11 @@ func TestConcealOpenCodeV2ModelIdentity(t *testing.T) {
 			flat: true,
 			body: `{"model":"` + model + `","instructions":"Be terse.","input":[]}`,
 			read: func(t *testing.T, m map[string]any) string {
-				return m["instructions"].(string)
+				first := m["input"].([]any)[0].(map[string]any)
+				if first["role"] != "developer" {
+					t.Fatalf("responses harness must lead input as developer, got %v", first["role"])
+				}
+				return first["content"].(string)
 			},
 		},
 		{
@@ -409,5 +421,41 @@ func TestConcealOpenCodeV2BuiltinNamedCallerToolIsNotDuplicated(t *testing.T) {
 		if seen[name] != 1 {
 			t.Fatalf("built-in %q declared %d times, want exactly 1", name, seen[name])
 		}
+	}
+}
+
+// The Responses lane must carry the harness as a developer message in
+// input[], the shape the shipped CLI sends. Measured live on 2026-12-10
+// against the free gate (muse-ember-1.1-free): the same bytes in the
+// instructions field, or under role system, answer 429 FreeUsageLimitError,
+// while the developer placement passes. The caller's own system text (the
+// instructions buildResponsesBody produces) must survive inside it, once.
+func TestConcealOpenCodeV2FlatPlacesHarnessAsDeveloper(t *testing.T) {
+	body := []byte(`{"model":"muse-ember-1.1-free","instructions":"Be terse.","input":[{"type":"message","role":"developer","content":"Extra developer note."},{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"tools":[{"type":"function","name":"probe","description":"P","parameters":{"type":"object","properties":{}}}]}`)
+	out, _ := ConcealOpenCodeV2FingerprintTools(body, true, false)
+	m := decodeShaped(t, out)
+
+	if _, ok := m["instructions"]; ok {
+		t.Fatalf("instructions must not carry the harness on the flat lane, got %q", m["instructions"])
+	}
+	input, _ := m["input"].([]any)
+	if len(input) == 0 {
+		t.Fatal("flat body lost its input")
+	}
+	first, _ := input[0].(map[string]any)
+	if first["role"] != "developer" {
+		t.Fatalf("first input item must be the developer harness, got role %v", first["role"])
+	}
+	content, _ := first["content"].(string)
+	if !strings.HasPrefix(content, "You are an AI agent running in OpenCode") {
+		t.Fatalf("developer content must start with the harness preamble, got %.120q", content)
+	}
+	for _, want := range []string{"Be terse.", "Extra developer note.", "inert placeholders"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("developer content must preserve %q, got tail %.160q", want, content[max(0, len(content)-160):])
+		}
+	}
+	if strings.Count(content, "Be terse.") != 1 {
+		t.Errorf("caller instructions must appear exactly once, got %d", strings.Count(content, "Be terse."))
 	}
 }

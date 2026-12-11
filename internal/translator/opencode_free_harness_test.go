@@ -22,7 +22,7 @@ type openCodeCLICapture struct {
 
 func loadOpenCodeCLICapture(t *testing.T) openCodeCLICapture {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/opencode-v232/capture.json")
+	raw, err := os.ReadFile("testdata/opencode-v251/capture.json")
 	if err != nil {
 		t.Fatalf("read capture fixture: %v", err)
 	}
@@ -51,17 +51,18 @@ func (c openCodeCLICapture) system() string {
 // by hand, which is exactly what the gate fingerprints.
 func TestOpenCodeHarnessMatchesCLICapture(t *testing.T) {
 	capture := loadOpenCodeCLICapture(t)
-	// The capture ran on this host, so it carries the host's persona and the
-	// date it ran on. Rendering with those values must be byte-identical.
+	// The capture ran in /tmp/opencode/ocprobe2 on 2026-12-10 under CLI
+	// v2.5.1, so it carries that persona, date and model identity. Rendering
+	// with those values must be byte-identical.
 	persona := openCodePersona{
-		Platform: "win32",
-		CWD:      `E:\project\oc-cap\proj`,
-		TmpDir:   `E:\cache\temp\opencode`,
+		Platform: "linux",
+		CWD:      "/tmp/opencode/ocprobe2",
+		TmpDir:   "/tmp/opencode",
 		Git:      "no",
 	}
-	now := time.Date(2026, time.November, 29, 12, 0, 0, 0, time.Local)
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.Local)
 
-	got := renderOpenCodeHarness(now, "Mock M", "mock", "m", persona)
+	got := renderOpenCodeHarness(now, "Muse Ember 1.1 Free", "opencode", "muse-ember-1.1-free", persona)
 	want := capture.system()
 	if got != want {
 		for i := 0; i < len(got) && i < len(want); i++ {
@@ -173,7 +174,7 @@ func TestStripOpencodeCodeModeKeepsHarnessBullets(t *testing.T) {
 	stripped := stripOpencodeCodeMode(harness)
 
 	for _, want := range []string{
-		"- Prefer parallelizing independent tool calls.",
+		"- Run independent tool calls in parallel.",
 		"- Prefer dedicated tools over shell commands",
 		"- Use the write tool",
 		"- Use the edit tool",
