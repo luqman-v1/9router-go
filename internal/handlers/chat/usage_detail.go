@@ -74,6 +74,9 @@ func (h *ChatHandler) LogFailure(
 			message = extractErrorText(upstreamErr.Body)
 		}
 	}
+	if message == "" && isClientCanceled(ctx, err) {
+		message = "client canceled request"
+	}
 	if message == "" {
 		message = "request failed"
 	}
