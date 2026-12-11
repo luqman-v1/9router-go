@@ -412,7 +412,7 @@ func ChatResponseToGemini(body []byte, model string) ([]byte, error) {
 		out["modelVersion"] = model
 	}
 	if in.Usage.TotalTokens > 0 {
-		out["usageMetadata"] = map[string]any{
+		usage := map[string]any{
 			"promptTokenCount":     in.Usage.PromptTokens,
 			"candidatesTokenCount": in.Usage.CompletionTokens,
 			"totalTokenCount":      in.Usage.TotalTokens,
