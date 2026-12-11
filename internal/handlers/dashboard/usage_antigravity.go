@@ -230,17 +230,29 @@ func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID 
 	// (no session rows — upstream shows 19 rows, not 21).
 	if weekly := fetchAntigravityDashboardWeekly(ctx, accessToken, pid); len(weekly) > 0 {
 		for key, wq := range weekly {
-			switch key {
-			case "gemini_weekly":
-				antigravityReconcileFamily(quotas, "gemini-", "image", wq)
-			case "gemini_argon_weekly", "argon_weekly":
-				antigravityReconcileFamily(quotas, "gemini-4-argon", "", wq)
-			case "gemini_neon_weekly", "neon_weekly":
-				antigravityReconcileFamily(quotas, "gemini-4-neon", "", wq)
-			case "claude_gpt_weekly":
-				antigravityReconcileFamily(quotas, "claude-", "", wq)
-			}
 			quotas[key] = wq
+		}
+		// Only force-zero a weekly summary when there is NO separate 5h session
+		// bucket for that family: when both 5h session and weekly buckets exist,
+		// exhausting the 5h window zeroes all models' remainingFraction while
+		// weekly still holds remaining quota.
+		hasBucket := func(k string) bool {
+			_, ok := weekly[k]
+			return ok
+		}
+		if !hasBucket("gemini_session") {
+			antigravityReconcileFamily(quotas, "gemini-", "image", quotas["gemini_weekly"])
+		}
+		if !hasBucket("gemini_argon_session") && !hasBucket("argon_session") {
+			antigravityReconcileFamily(quotas, "gemini-4-argon", "", quotas["gemini_argon_weekly"])
+			antigravityReconcileFamily(quotas, "gemini-4-argon", "", quotas["argon_weekly"])
+		}
+		if !hasBucket("gemini_neon_session") && !hasBucket("neon_session") {
+			antigravityReconcileFamily(quotas, "gemini-4-neon", "", quotas["gemini_neon_weekly"])
+			antigravityReconcileFamily(quotas, "gemini-4-neon", "", quotas["neon_weekly"])
+		}
+		if !hasBucket("claude_gpt_session") {
+			antigravityReconcileFamily(quotas, "claude-", "", quotas["claude_gpt_weekly"])
 		}
 
 		// Reconcile gemini_session if all gemini models are exhausted (upstream google.js parity)
