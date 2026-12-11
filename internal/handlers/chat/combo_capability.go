@@ -410,6 +410,28 @@ func stringOf(m map[string]any, key string) string {
 //
 // Port of upstream reorderByCapabilities (open-sse/services/combo.js).
 func ReorderByCapabilities(comboModels []string, required map[string]bool) []string {
+	return reorderByCapabilities(comboModels, required, nil)
+}
+
+// reorderComboByCapabilities is ReorderByCapabilities with the request's
+// provider-node map, so a custom node's seat resolves to that node's id —
+// the spelling its declared capabilities (caps overrides, custom-model caps)
+// are stored under — instead of its display prefix, which no table knows.
+// prefixToNode maps a display prefix to the node id; nil keeps the alias-only
+// resolution of ReorderByCapabilities.
+func (h *ChatHandler) reorderComboByCapabilities(comboModels []string, required map[string]bool) []string {
+	prefixToNode, err := h.nodePrefixToIDMap()
+	if err != nil {
+		// The node namespace is a nice-to-have for ordering: failing the
+		// reorder over an unreadable node table would break routing, and
+		// the alias-only resolution still answers every registry entry.
+		log.Warn("combo", "provider node prefixes unavailable for capability reorder", "error", err)
+		prefixToNode = nil
+	}
+	return reorderByCapabilities(comboModels, required, prefixToNode)
+}
+
+func reorderByCapabilities(comboModels []string, required map[string]bool, prefixToNode map[string]string) []string {
 	if len(required) == 0 || len(comboModels) <= 1 {
 		return comboModels
 	}
@@ -425,7 +447,7 @@ func ReorderByCapabilities(comboModels []string, required map[string]bool) []str
 	tier := make(map[string]int, len(comboModels))
 	order := make([]string, len(comboModels))
 	for i, m := range comboModels {
-		tier[m] = capabilityTier(m, hard, soft)
+		tier[m] = capabilityTier(m, hard, soft, prefixToNode)
 		order[i] = m
 	}
 
@@ -435,8 +457,25 @@ func ReorderByCapabilities(comboModels []string, required map[string]bool) []str
 
 // capabilityTier scores one model entry: 0 covers hard+soft, 1 covers hard
 // only, 2 covers neither.
-func capabilityTier(modelEntry string, hard, soft []string) int {
-	caps := modelEntryCaps(modelEntry)
+//
+// A seat that dispatches through a custom provider node always scores 0.
+// The capability tables are keyed by registry provider and model name, so
+// for a custom node a missing flag (vision, tools, …) is absence of
+// knowledge, not a declaration of incapability — the node's upstream may
+// serve the capability today and the tables would still read false. Tiering
+// that absence as 2 silently demoted every custom seat behind any registry
+// member that declares the capability, overriding the operator's fallback
+// order on every image/tool request even though the custom upstream answers
+// fine when reached. The seat keeps its operator-arranged position in both
+// directions: a custom seat declaring the capability is not promoted either,
+// it is already where the fallback chain puts it. Registry seats keep the
+// full 0/1/2 scoring, so a known text-only built-in still sinks behind a
+// known-capable one.
+func capabilityTier(modelEntry string, hard, soft []string, prefixToNode map[string]string) int {
+	if isCustomNodeEntry(modelEntry, prefixToNode) {
+		return 0
+	}
+	caps := modelEntryCapsMapped(modelEntry, prefixToNode)
 	for _, c := range hard {
 		if !capabilityFlag(caps, c) {
 			return 2
@@ -450,10 +489,42 @@ func capabilityTier(modelEntry string, hard, soft []string) int {
 	return 0
 }
 
+// isCustomNodeEntry reports whether a "provider/model" entry dispatches
+// through a custom provider node: spelled with the node's display prefix
+// (prefixToNode hit), with the node's id (an openai-/anthropic-compatible
+// or custom-embedding id, or a registered node id), so both combo seat
+// spellings are covered.
+func isCustomNodeEntry(modelEntry string, prefixToNode map[string]string) bool {
+	prefix, _ := splitProviderModel(modelEntry)
+	key := strings.ToLower(strings.TrimSpace(prefix))
+	if _, ok := prefixToNode[key]; ok {
+		return true
+	}
+	id := entryProviderID(modelEntry, prefixToNode)
+	if isCompatibleProviderID(id) || isCompatibleProviderID(prefix) {
+		return true
+	}
+	for _, nodeID := range prefixToNode {
+		if nodeID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // modelEntryCaps resolves the capability block for a "provider/model" entry.
 func modelEntryCaps(modelEntry string) providers.Capabilities {
-	provider, model, _ := strings.Cut(modelEntry, "/")
-	return providers.GetCapabilitiesForModel(provider, model)
+	return modelEntryCapsMapped(modelEntry, nil)
+}
+
+// modelEntryCapsMapped is modelEntryCaps with the provider-node map: the
+// entry's provider is resolved to the id it dispatches through (node id for
+// a custom prefix, canonical id for a registry alias) before the lookup, so
+// declarations stored under that id are visible. A nil map keeps alias-only
+// resolution.
+func modelEntryCapsMapped(modelEntry string, prefixToNode map[string]string) providers.Capabilities {
+	_, model := splitProviderModel(modelEntry)
+	return providers.GetCapabilitiesForModel(entryProviderID(modelEntry, prefixToNode), model)
 }
 
 // comboRespectsStoredOrder reports whether this combo asked to skip the

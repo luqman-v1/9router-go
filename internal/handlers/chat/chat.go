@@ -265,7 +265,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		// is text-only. When no candidate can serve it, strip it rather than
 		// let a text-only upstream reject the whole conversation on a block
 		// this turn does not need.
-		body = maybeStripLegacyMediaBytes(body, augmented)
+		body = h.stripLegacyMediaBytes(body, augmented)
 		if h.comboBudgetExhausted(reqBody.Model) {
 			// The combo spent its call ceiling inside this window, so it is
 			// withheld rather than reordered: a budget exists to stop the spend
@@ -296,7 +296,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	augmented = filtered
-	body = maybeStripLegacyMediaBytes(body, augmented)
+	body = h.stripLegacyMediaBytes(body, augmented)
 	if len(augmented) > 1 {
 		injected := augmented[:len(augmented)-1]
 		log.Info("chat", "capacity adapter auto-switch", "target", reqBody.Model, "switched_to", augmented[0], "caps", keysString(requiredCaps))

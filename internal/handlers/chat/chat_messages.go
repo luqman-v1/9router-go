@@ -241,7 +241,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		// is text-only. When no candidate can serve it, strip it rather than
 		// let a text-only upstream reject the whole conversation on a block
 		// this turn does not need.
-		if cleaned, changed := maybeStripLegacyMedia(workingBody, augmented); changed {
+		if cleaned, changed := h.stripLegacyMedia(workingBody, augmented); changed {
 			workingBody = cleaned
 		}
 		if h.comboBudgetExhausted(reqBody.Model) {
@@ -272,7 +272,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	augmented = filtered
-	if cleaned, changed := maybeStripLegacyMedia(workingBody, augmented); changed {
+	if cleaned, changed := h.stripLegacyMedia(workingBody, augmented); changed {
 		workingBody = cleaned
 	}
 	if len(augmented) > 1 {

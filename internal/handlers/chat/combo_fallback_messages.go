@@ -102,7 +102,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			models = h.applyComboStrategyForConversation(strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON), conversationFingerprint(bodyJSON), comboOwn)
 		}
 		if required := DetectRequiredCapabilities(bodyJSON); len(required) > 0 && len(models) > 0 {
-			reordered := ReorderByCapabilities(models, required)
+			reordered := h.reorderComboByCapabilities(models, required)
 			models = reordered
 		}
 		// A model that recently timed out sits out its grace period.

@@ -27,7 +27,7 @@ func TestStripLegacyMediaNoCandidateServes(t *testing.T) {
 		]
 	}`)
 
-	cleaned := maybeStripLegacyMediaBytes(body, []string{"cust/text-only-model"})
+	cleaned := maybeStripLegacyMediaBytes(body, []string{"cust/text-only-model"}, nil)
 
 	var got map[string]any
 	if err := json.Unmarshal(cleaned, &got); err != nil {
@@ -73,7 +73,7 @@ func TestStripLegacyMediaKeptWhenCandidateServes(t *testing.T) {
 		]
 	}`)
 
-	cleaned := maybeStripLegacyMediaBytes(body, []string{"openai/gpt-4o"})
+	cleaned := maybeStripLegacyMediaBytes(body, []string{"openai/gpt-4o"}, nil)
 	if string(cleaned) != string(body) {
 		t.Fatalf("body was rewritten although a vision-capable candidate exists")
 	}
@@ -90,7 +90,7 @@ func TestStripLegacyMediaKeepsTrailingImage(t *testing.T) {
 		]
 	}`)
 
-	cleaned := maybeStripLegacyMediaBytes(body, []string{"cust/text-only-model"})
+	cleaned := maybeStripLegacyMediaBytes(body, []string{"cust/text-only-model"}, nil)
 	if string(cleaned) != string(body) {
 		t.Fatalf("trailing-run media was stripped: %s", cleaned)
 	}
@@ -106,7 +106,7 @@ func TestStripLegacyMediaOllamaImagesArray(t *testing.T) {
 		]
 	}`)
 
-	cleaned := maybeStripLegacyMediaBytes(body, []string{"cust/text-only-model"})
+	cleaned := maybeStripLegacyMediaBytes(body, []string{"cust/text-only-model"}, nil)
 	s := string(cleaned)
 	if strings.Contains(s, "images") || strings.Contains(s, "base64data") {
 		t.Fatalf("ollama images array survived: %s", s)
@@ -129,7 +129,7 @@ func TestStripLegacyMediaGeminiParts(t *testing.T) {
 		]
 	}`)
 
-	cleaned := maybeStripLegacyMediaBytes(body, []string{"cust/text-only-model"})
+	cleaned := maybeStripLegacyMediaBytes(body, []string{"cust/text-only-model"}, nil)
 	s := string(cleaned)
 	if strings.Contains(s, "inlineData") {
 		t.Fatalf("old-turn inlineData survived: %s", s)

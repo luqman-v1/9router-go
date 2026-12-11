@@ -107,7 +107,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		// 2. Auto-capability-switch: float models that satisfy the request's required capabilities to the front.
 		// This ensures that if the rotated model lacks required capabilities (e.g., vision), a capable model overrides it.
 		if required := DetectRequiredCapabilities(body); len(required) > 0 && len(models) > 0 {
-			reordered := ReorderByCapabilities(models, required)
+			reordered := h.reorderComboByCapabilities(models, required)
 			if len(reordered) > 0 && reordered[0] != models[0] {
 				log.Info("combo", "auto-switch", "caps", keysString(required), "model", reordered[0])
 			}
