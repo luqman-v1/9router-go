@@ -84,6 +84,24 @@ func TestOpencodeStealthClient_TraceHeaders(t *testing.T) {
 	}
 }
 
+// The stealth dialer must refuse IPv6 families: Bun egresses IPv4 on a
+// dual-stack machine while Go's RFC 6724 sorting prefers IPv6, and the gate
+// buckets quota per egress IP — the two families draw from different
+// buckets for the same session (measured live 2026-12-10: identical
+// request 200 over IPv4, 429 over IPv6).
+func TestOpencodeStealthDialer_RefusesIPv6(t *testing.T) {
+	d := opencodeStealthDialer()
+	if d.Control == nil {
+		t.Fatal("stealth dialer must carry a Control hook")
+	}
+	if err := d.Control("tcp6", "2a09:bac1::1:443", nil); err == nil {
+		t.Error("Control must refuse tcp6")
+	}
+	if err := d.Control("tcp4", "104.21.0.1:443", nil); err != nil {
+		t.Errorf("Control must allow tcp4, got %v", err)
+	}
+}
+
 func TestOpencodePlainHTTP_EnvOverride(t *testing.T) {
 	oldEnv := os.Getenv("OPENCODE_PLAIN_HTTP")
 	defer func() { _ = os.Setenv("OPENCODE_PLAIN_HTTP", oldEnv) }()

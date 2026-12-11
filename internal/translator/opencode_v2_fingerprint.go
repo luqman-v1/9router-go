@@ -73,7 +73,6 @@ func ConcealOpenCodeV2FingerprintTools(body []byte, flat bool, forceAutoChoice b
 // declaration order.
 var openCodeGenuineToolNames = []string{
 	"edit",
-	"experimental_image_generate",
 	"glob",
 	"grep",
 	"question",
@@ -310,10 +309,66 @@ func replacePreambleSuffix(request map[string]any, flat, claude bool, preamble, 
 	case claude:
 		request["system"] = preamble + suffix
 	case flat:
-		request["instructions"] = preamble + suffix
+		// The caller's system text already travels inside suffix, so the
+		// instructions field (its usual carrier after buildResponsesBody)
+		// must not be folded in a second time.
+		delete(request, "instructions")
+		injectFlatDeveloperSystem(request, preamble, suffix, false)
 	default:
 		replaceChatSystem(request, preamble, suffix)
 	}
+}
+
+// injectFlatDeveloperSystem installs the harness as the first input item
+// with role developer — the shape the shipped CLI sends on the Responses
+// lane. Measured live on 2026-12-10, the gate fingerprints that developer
+// message: the same bytes in the instructions field, or under role system,
+// answer 429 FreeUsageLimitError. Existing developer/system input items are
+// folded into the text so no caller instruction is lost, and the
+// instructions field is removed (folded here only when foldInstructions is
+// set, i.e. the title path where it is not already inside suffix).
+func injectFlatDeveloperSystem(request map[string]any, preamble, suffix string, foldInstructions bool) {
+	var texts []string
+	if foldInstructions {
+		if inst, ok := request["instructions"].(string); ok && strings.TrimSpace(inst) != "" {
+			texts = append(texts, inst)
+		}
+	}
+	var items []any
+	switch in := request["input"].(type) {
+	case string:
+		if strings.TrimSpace(in) != "" {
+			items = append(items, map[string]any{
+				"type":    "message",
+				"role":    "user",
+				"content": []any{map[string]any{"type": "input_text", "text": in}},
+			})
+		}
+	case []any:
+		for _, raw := range in {
+			m, ok := raw.(map[string]any)
+			if !ok {
+				items = append(items, raw)
+				continue
+			}
+			role, _ := m["role"].(string)
+			if m["type"] == "message" && (role == "developer" || role == "system") {
+				if t := openCodeTurnText(m); strings.TrimSpace(t) != "" {
+					texts = append(texts, t)
+				}
+				continue
+			}
+			items = append(items, raw)
+		}
+	}
+	content := preamble
+	for _, t := range texts {
+		content += "\n\n" + t
+	}
+	content += suffix
+	developer := map[string]any{"type": "message", "role": "developer", "content": content}
+	request["input"] = append([]any{developer}, items...)
+	delete(request, "instructions")
 }
 
 func replaceChatSystem(request map[string]any, preamble, suffix string) {
@@ -332,12 +387,7 @@ func injectPreambleSuffix(request map[string]any, flat, claude bool, preamble, s
 	case claude:
 		injectClaudeSystem(request, preamble, suffix)
 	case flat:
-		instructions, _ := request["instructions"].(string)
-		if strings.TrimSpace(instructions) == "" {
-			request["instructions"] = preamble + suffix
-			return
-		}
-		request["instructions"] = preamble + "\n\n" + instructions + suffix
+		injectFlatDeveloperSystem(request, preamble, suffix, true)
 	default:
 		injectChatSystem(request, preamble, suffix)
 	}
