@@ -136,6 +136,11 @@ var ProviderAliases = map[string]string{
 	// zen/* model missed the catalog and fell through to the substring table
 	// (128000/4096) even though the catalog carries the real window.
 	"openai-compatible-chat-opencode-free-bridge": "opencode",
+	// The opencode-acp lane serves the same weights through the OpenCode CLI,
+	// and models.dev files them under `opencode`. The mapping is only a
+	// catalog lookup key — routing and credentials stay strictly
+	// opencode-acp-owned.
+	"opencode-acp": "opencode",
 }
 
 // GetCatalogState returns the current synchronization state.

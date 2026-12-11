@@ -66,6 +66,10 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 	if connData == nil {
 		return h.Client, nil
 	}
+	// Re-resolved on every attempt (the proxy walk re-runs this per step):
+	// clear the relay mark so a previous attempt's relay URL cannot leak
+	// into this attempt's subprocess-lane decision.
+	connData.ResolvedProxyIsRelay = false
 
 	var proxyURLStr string
 	var proxyType string
@@ -129,6 +133,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 			// — including one added later, and every request an executor builds
 			// itself — leaves through the relay without provider-specific code.
 			// The dial moves; the request keeps the URL it was built for.
+			connData.ResolvedProxyIsRelay = true
 			logProxyOnce(connData.ProxyPoolID, proxyURLStr, proxyType)
 			return h.relayClient(proxyURLStr), nil
 		}
@@ -140,6 +145,8 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 		proxyURL := connData.ConnectionProxyURL
 		if connData.ProviderSpecificData != nil {
 			if u, ok := connData.ProviderSpecificData["vercelRelayUrl"].(string); ok && strings.TrimSpace(u) != "" {
+				connData.ResolvedProxyURL = strings.TrimSpace(u)
+				connData.ResolvedProxyIsRelay = true
 				return h.relayClient(strings.TrimSpace(u)), nil
 			}
 			if en, ok := connData.ProviderSpecificData["connectionProxyEnabled"].(bool); ok {
@@ -163,6 +170,11 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 			// The scheme travels in the URL; the dial gate below reads it off the
 			// parsed URL, so this only labels the log line.
 			proxyType = "http"
+			// Name the egress like the pool branch does: subprocess lanes
+			// receive the resolved URL from here, and a refusal attributed
+			// to a bare pool name alone says nothing about which proxy
+			// served the turn.
+			connData.ResolvedProxyURL = proxyURLStr
 		}
 	}
 

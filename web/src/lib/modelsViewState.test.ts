@@ -172,6 +172,35 @@ describe('defaultPublisher', () => {
     expect(defaultPublisher(summaries)).toBe('b')
   })
 
+  test('a publisher the operator can serve opens before a bigger one it cannot', () => {
+    // A provider whose catalogue grew — or that has no connection because its
+    // CLI is not installed — must not take the page away from the provider
+    // that is actually connected.
+    const summaries = summarizePublishers([
+      publisher({ provider: 'connected', models: [model('1')] }),
+      publisher({
+        provider: 'disconnected',
+        connected: false,
+        active: false,
+        models: [model('1'), model('2'), model('3')],
+      }),
+    ])
+    expect(defaultPublisher(summaries)).toBe('connected')
+  })
+
+  test('with no connected publisher the biggest one still opens', () => {
+    const summaries = summarizePublishers([
+      publisher({ provider: 'a', connected: false, active: false, models: [model('1')] }),
+      publisher({
+        provider: 'b',
+        connected: false,
+        active: false,
+        models: [model('1'), model('2'), model('3')],
+      }),
+    ])
+    expect(defaultPublisher(summaries)).toBe('b')
+  })
+
   test('no publisher opens nothing', () => {
     expect(defaultPublisher([])).toBe('')
   })

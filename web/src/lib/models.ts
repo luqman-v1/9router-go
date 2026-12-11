@@ -31,6 +31,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "anthropic": "anthropic",
   "antigravity": "ag",
   "agy-acp": "agcpy",
+  "opencode-acp": "ocacp",
   "api-airforce": "af",
   "assemblyai": "aai",
   "aws-polly": "aws-polly",
@@ -196,6 +197,23 @@ const FREEBUFF_MODELS: ProviderModel[] = [
 
 export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   "fb": FREEBUFF_MODELS,
+  // opencode-acp: the free roster the OpenCode CLI serves over ACP, kept in
+  // sync with internal/providers/registry_models.go. A signed-in account
+  // serves more; the CLI publishes its own catalogue per session.
+  "opencode-acp": [
+    { "id": "big-pickle", "name": "Big Pickle" },
+    { "id": "deepseek-v4.1-flash-free", "name": "DeepSeek V4.1 Flash Free" },
+    { "id": "flint-v1.1-free", "name": "Flint 1.1 Free" },
+    { "id": "hy4-flash-free", "name": "Hy4 Flash Free" },
+    { "id": "iceman-free", "name": "Iceman Free" },
+    { "id": "mimo-v2.6-flash-free", "name": "MiMo-V2.6-Flash Free" },
+    { "id": "muse-ember-1.1-free", "name": "Muse Ember 1.1 Free" },
+    { "id": "nemotron-3.5-lightning-free", "name": "Nemotron 3.5 Lightning Free" },
+    { "id": "nemotron-3.5-super-vl-free", "name": "Nemotron 3.5 Super VL Free" },
+    { "id": "seaglass-alpha-free", "name": "Seaglass Alpha Free" },
+    { "id": "subq-savant-1.4-free", "name": "SubQ Savant 1.4 Free" },
+    { "id": "tidepool-alpha-free", "name": "Tidepool Alpha Free" },
+  ],
   // agy-acp: full Antigravity roster served by the local agy CLI, kept in
   // sync with internal/providers/registry_models.go. Models an account cannot
   // select still list here and fail clearly at session/new.

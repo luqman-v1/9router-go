@@ -69,6 +69,12 @@ type ConnectionData struct {
 	// is redacted before it reaches a log line or the usage row.
 	ResolvedProxyURL string `json:"-"`
 
+	// ResolvedProxyIsRelay marks ResolvedProxyURL as an edge-relay endpoint
+	// rather than a dialable CONNECT proxy. Subprocess lanes must not be
+	// pointed at it through their environment: a relay forwards on headers
+	// only the gateway's own transport can speak.
+	ResolvedProxyIsRelay bool `json:"-"`
+
 	// ResolvedProxyPool is the egress label for this request's pool — the name an
 	// operator gave it in the dashboard ("Vercel Relay"). Filled in by the client
 	// resolver, which already looked the pool up, so a log line can name the pool

@@ -377,10 +377,10 @@ Point a host at that URL. Most clients configure servers in an `mcpServers` bloc
 }
 ```
 
-This is the inbound direction. Outbound, a turn on the Antigravity (`agy`) lane
-opens its own MCP server on an ephemeral loopback port so the CLI can discover
-the client's tools for that turn; it is internal to the session and closed when
-the turn ends.
+This is the inbound direction. Outbound, a turn on a CLI-backed ACP lane —
+Antigravity (`agy-acp`) or OpenCode (`opencode-acp`) — opens its own MCP
+server on an ephemeral loopback port so the CLI can discover the client's tools
+for that turn; it is internal to the session and closed when the turn ends.
 
 ## Finding an endpoint
 
