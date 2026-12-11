@@ -66,7 +66,7 @@ GOAMD64 ?= v1
 export CGO_ENABLED
 export GOAMD64
 
-.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size
+.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross cross-check mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size
 
 ## web-build — build frontend static assets (Svelte/Vite) into web/dist
 #
@@ -286,12 +286,54 @@ cross-android-arm64:
 
 CROSS_BUILD_TARGETS := cross-linux-amd64 cross-linux-amd64-noavx cross-linux-arm64 cross-darwin-amd64 cross-darwin-arm64 cross-windows-amd64 cross-android-arm64
 
+# How many release targets are built at once.
+#
+# `make -j` with no number means "as many as there are", which on a 4-core box
+# ran seven `go build` invocations, each spawning up to four compiler processes
+# — roughly 28 processes competing for 4 cores and 11 GB of RAM, with swap
+# pressure. Measured on the reference dev box from a cold build cache:
+# unbounded took 18m06s, `-j4` took 14m20s, `-j2` took 16m45s. The bound is
+# what makes the build faster, not slower.
+#
+# It can still be raised on a machine that has the cores: `make -j8 cross`.
+CROSS_JOBS ?= 4
+
 cross: web-build
-	@$(MAKE) -j $(CROSS_BUILD_TARGETS)
+	@$(MAKE) -j$(CROSS_JOBS) $(CROSS_BUILD_TARGETS)
 	@ls -lh $(CROSS_BIN)-*
 	@(sha256sum $(CROSS_BIN)-* || shasum -a 256 $(CROSS_BIN)-*) > SHA256SUMS.txt
 	@cat SHA256SUMS.txt
-.PHONY: cross-one cross-tray-one $(CROSS_BUILD_TARGETS)
+
+## cross-check — compile the WHOLE MODULE for every CROSS_TARGETS pair, cgo off
+#
+# This is the portability gate of §4.F condition 1: the guarantee is per
+# package, not per binary. `make cross` links only ./cmd/9router-go/, so a
+# package the release binary does not import (cmd/9router-tray, internal/tray,
+# internal/dbtest, tools/sitegen, ...) is never compiled for a foreign target
+# by it. `go build -o /dev/null ./...` compiles every package in the module for
+# that target and fails on the first one that does not compile.
+#
+# It needs web/dist to exist (`make web-build`), because web/embed.go is a
+# //go:embed all:dist directive.
+#
+# This is CI's job on every PR (the `cross` job), not a local development step
+# (AGENTS.md §4.I): every distinct GOOS/GOARCH recompiles the 692-package
+# dependency closure from scratch, because Go's build cache is keyed per target.
+# Run it locally only when a go.mod change makes the portability answer change
+# what you write.
+cross-check: web-build
+	@for pair in $(CROSS_TARGETS); do \
+		os=$${pair%-*}; arch=$${pair#*-}; \
+		printf '%-16s' "$$os/$$arch"; \
+		if CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOAMD64=v1 \
+			go build -o /dev/null ./... ; then \
+			echo "OK"; \
+		else \
+			echo "FAIL"; exit 1; \
+		fi; \
+	done
+
+.PHONY: cross-one cross-tray-one cross-check $(CROSS_BUILD_TARGETS)
 cross-one:
 	go build -ldflags="$(LDFLAGS)" -o $(OUT) ./cmd/9router-go/
 

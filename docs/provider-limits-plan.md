@@ -442,9 +442,14 @@ PR2 tidak boleh mendarat sebelum PR1 (butuh kolom + loader). PR5 tidak butuh PR2
 
 **Lampiran — cek cepat sebelum PR:**
 ```bash
-for pair in $(grep -E '^CROSS_TARGETS *:=' Makefile | sed 's/.*:=[[:space:]]*//'); do
-  CGO_ENABLED=0 GOOS=${pair%-*} GOARCH=${pair#*-} go build -o /dev/null ./cmd/9router-go/ || echo "FAIL $pair"
-done
+# Host-only compile + tests. Cross-platform compile is CI's job (§4.I):
+# the `cross` CI job runs `make cross` plus the whole-module portability
+# sweep (`make cross-check`) on every PR.
+make build
 make test-integration && make vet-svelte
 git diff --name-only main...HEAD | grep -qx CHANGELOG.md && echo "VIOLATION §7.6"
+
+# Only when go.mod changed (the one case where the portability answer changes
+# what you write) — otherwise let the CI `cross` job answer it:
+make cross-check
 ```

@@ -146,7 +146,9 @@ Mỗi bất biến có: phát biểu, cơ chế thực thi, và cái gì hỏng 
 
 **Phát biểu:** `9router-go` build được với `CGO_ENABLED=0` cho **mọi** cặp trong `CROSS_TARGETS` sau khi G27 hoàn tất. Không mã GUI, không import GUI, không build tag GUI nào lọt vào `cmd/9router-go/`.
 
-**Cơ chế:** `CROSS_TARGETS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64` (`Makefile:197`). `AGENTS.md:161-164` cho một vòng kiểm copy-runnable; `AGENTS.md:171` cấm "any library requiring cgo" và `:172` cấm build tag phá bất kỳ target nào. Tray nằm ở `cmd/9router-tray/`, **ngoài** vòng `cross-one` (`Makefile:217`, `go build … ./cmd/9router-go/`) và ngoài mọi target của `CROSS_TARGETS`.
+**Cơ chế:** `CROSS_TARGETS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 android-arm64` (`Makefile`). `AGENTS.md §4.F` cho một vòng kiểm copy-runnable (`make cross-check` — compile **toàn bộ module**, không chỉ `./cmd/9router-go/`, cho mọi cặp với cgo tắt); `AGENTS.md §4.F` cấm "any library requiring cgo" và build tag phá bất kỳ target nào. Tray nằm ở `cmd/9router-tray/`, **ngoài** vòng `cross-one` (`Makefile`, `go build … ./cmd/9router-go/`) và ngoài mọi target của `CROSS_TARGETS`.
+
+**Lưu ý (đã đổi):** vòng kiểm bây giờ compile **cả module**, nên `cmd/9router-tray/` cũng được compile cho mọi target với `CGO_ENABLED=0` — `gui.go` (`//go:build windows || tray`) chỉ vào constraint trên Windows, nơi systray gọi thẳng Win32 API và không cần cgo; trên darwin/linux/android không tag thì `gui_stub.go` được build thay thế. Đây là gate **mạnh hơn** trước đây (loop cũ chỉ build `./cmd/9router-go/`, nên không bao giờ chạm tray), và nó chạy trong job `cross` của CI trên mọi PR, không phải bước local.
 
 **Điểm dễ hiểu sai:** "tray được phép dùng cgo" không phải một ngoại lệ của `AGENTS.md §4.F` — nó là kết quả của việc `§4.F` chỉ ràng buộc **binary được ship trong `CROSS_TARGETS`**. Tray là binary thứ hai, không có mặt trong vòng lặp đó. Nếu ai thêm `cmd/9router-tray` vào `CROSS_TARGETS` hoặc vào `cross`, C1 vỡ ngay lập tức và vỡ cho cả năm target cùng lúc.
 
@@ -444,7 +446,7 @@ Không chuỗi nào chứa `CLIToken()`, `api-key`, hay giá trị header.
 | L3 | Linux | unsupervised + port lạ | chạy `python3 -m http.server {port}`, mở tray | `PortConflict`, `Stop` vắng mặt, không request nào rời tray |
 | L4 | Linux | unsupervised + gateway thật | `9router-go start`, mở tray, `Stop Gateway` | L1+L2 qua, drain xong, `GET /health` fail, PID đã chết |
 | L5 | Linux (KDE) | Icon hiện qua StatusNotifierItem | như L1 | icon hiện; nếu không, ghi nhận là giới hạn của DE, không phải bug |
-| X1 | mọi | Không cgo trong core | `for pair in $(…CROSS_TARGETS…); do CGO_ENABLED=0 … go build ./cmd/9router-go/; done` | 5/5 pass |
+| X1 | mọi | Không cgo trong core | `make cross-check` (CI `cross` job chạy trên mọi PR; xem `AGENTS.md §4.I`) | 6/6 pass |
 | X2 | mọi | Không import GUI trong core | `go list -deps ./cmd/9router-go/` rồi grep ba tên `fyne`, `systray`, `gtk` | 0 dòng |
 | X3 | mọi | `TestTray_QuitDecoupling` | `go test ./internal/tray/ -run TestTray_QuitDecoupling` | pass trên Linux CI; W4/M5 phủ hai nền tảng còn lại bằng tay |
 

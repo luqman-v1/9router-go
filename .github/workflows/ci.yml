@@ -624,6 +624,22 @@ jobs:
       - name: Build every release target
         run: make cross
 
+      # `make cross` links ./cmd/9router-go/ only, so a package the release
+      # binary does not import — cmd/9router-tray, internal/tray,
+      # internal/dbtest, tools/sitegen, ... — is never compiled for a foreign
+      # target by it. The portability guarantee (AGENTS.md §4.F condition 1) is
+      # per package, not per binary, so this job compiles the whole module for
+      # every CROSS_TARGETS pair with cgo off.
+      #
+      # This is deliberately here and not in the contributor's workflow: every
+      # distinct GOOS/GOARCH recompiles the 692-package dependency closure from
+      # scratch (Go's build cache is keyed per target), which costs 10-18
+      # minutes on a 4-core box. AGENTS.md §4.I makes it CI's job for exactly
+      # that reason. The sweep runs after `make cross`, so the dependency
+      # artifacts `make cross` already produced are reused.
+      - name: Portability sweep (whole module, every target)
+        run: make cross-check
+
       # `go build` exits 0 for every one of these, so a green build says only
       # that the compiler was willing. `file` is what says the artifact is the
       # architecture the asset name claims: the updater picks a download by
