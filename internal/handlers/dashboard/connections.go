@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	json "encoding/json/v2"
 	"net/http"
 	"regexp"
 	"sort"
@@ -164,9 +165,32 @@ func strSliceContains(list []string, v string) bool {
 func isUsageEligibleConnection(c *models.ProviderConnection) bool {
 	p := providers.ResolveAlias(c.Provider)
 	if !strSliceContains(usageSupportedProviders, c.Provider) && !strSliceContains(usageSupportedProviders, p) {
-		return false
+		// A provider that reports its quota in response headers (issue
+		// #2137) has a reading to show even when no usage fetcher exists for
+		// it, so it belongs in the tracker like any other.
+		return connectionHasQuotaHeaders(c)
 	}
 	return c.AuthType == "oauth" || c.AuthType == "mcode-lease" || strSliceContains(usageApikeyProviders, c.Provider) || strSliceContains(usageApikeyProviders, p)
+}
+
+// connectionHasQuotaHeaders reports whether a connection can feed the
+// header-quota cache: its provider preset declares header names, or the
+// connection's own providerSpecificData overrides them.
+func connectionHasQuotaHeaders(c *models.ProviderConnection) bool {
+	cfg, ok := providers.KnownProviders[providers.ResolveAlias(c.Provider)]
+	if ok && cfg.QuotaHeaders.Enabled() {
+		return true
+	}
+	if c.Data == "" {
+		return false
+	}
+	var data map[string]any
+	if err := json.Unmarshal([]byte(c.Data), &data); err != nil {
+		return false
+	}
+	psd, _ := data["providerSpecificData"].(map[string]any)
+	names, ok := psd["quotaHeaders"].(map[string]any)
+	return ok && len(names) > 0
 }
 
 func uniqueSortedProviders(conns []*models.ProviderConnection) []string {
