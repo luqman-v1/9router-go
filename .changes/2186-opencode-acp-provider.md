@@ -23,7 +23,12 @@ aliasing and no shared transport.
   the shared anonymous key whose free-tier bucket exhausts first. So the
   free tier works with no API key configured, exactly like running the CLI
   directly; an exhausted per-egress bucket is classified and walked to the
-  connection's next proxy-pool egress instead.
+  connection's next proxy-pool egress instead. The operator's own MCP
+  servers likewise do not travel into a turn copy (they stay in the
+  operator's file): the confined agent's deny-by-name list cannot cover
+  MCP tool actions, and live testing showed the model running a shell
+  command through an operator MCP process tool despite the deny. Only the
+  gateway's own tool bridge is published into a turn.
 - The model catalogue is the CLI's own: it publishes the models the signed-in
   account may run in `session/new`, and a model outside it fails loudly
   instead of being silently served as the session's default.

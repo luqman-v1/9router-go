@@ -131,12 +131,15 @@ func gatewayConfig(bridgeURL string) map[string]any {
 // mergeConfig folds the gateway's configuration into the operator's own.
 //
 // The operator's configuration is theirs: the providers they added, the model
-// they default to, their agents and their own MCP servers. The gateway only
+// they default to and their agents carry into the turn copy. The gateway
 // adds what it owns — its confined agent, the default_agent selection for
-// the turn home, and its tool server — and never drops what it did not
-// write. The operator's top-level permission rules keep whatever they do in
-// their own sessions; the gateway's confinement lives on its own agent, so
-// it never has to append to (or fight) the operator's ruleset.
+// the turn home, and its tool server — and drops the operator's MCP servers
+// from the copy (never from the operator's own file): a gateway turn is
+// driven by API clients, and an operator MCP server with host-reaching
+// tools would be callable by any of them through the model. The operator's
+// top-level permission rules keep whatever they do in their own sessions;
+// the gateway's confinement lives on its own agent, so it never has to
+// append to (or fight) the operator's ruleset.
 func mergeConfig(existing, gateway map[string]any) map[string]any {
 	if existing == nil {
 		existing = map[string]any{}
@@ -151,10 +154,9 @@ func mergeConfig(existing, gateway map[string]any) map[string]any {
 			out[k] = mergeAgents(existing["agents"], v)
 			continue
 		}
-		if k == "mcp" {
-			out[k] = mergeMCP(existing["mcp"], v)
-			continue
-		}
+		// "mcp" is set wholesale: stripGatewayOwn already removed the
+		// operator's servers, so what lands here is only the gateway's own
+		// tool bridge (and nothing at all for a text-only turn).
 		out[k] = v
 	}
 	return out
@@ -176,36 +178,13 @@ func mergeAgents(existing, gateway any) any {
 	return agents
 }
 
-// mergeMCP keeps the operator's MCP servers and adds the gateway's own.
-func mergeMCP(existing, gateway any) any {
-	existingServers := map[string]any{}
-	if m, ok := existing.(map[string]any); ok {
-		if servers, ok := m["servers"].(map[string]any); ok {
-			for name, cfg := range servers {
-				existingServers[name] = cfg
-			}
-		}
-	}
-	gatewayServers := map[string]any{}
-	if m, ok := gateway.(map[string]any); ok {
-		if servers, ok := m["servers"].(map[string]any); ok {
-			for name, cfg := range servers {
-				gatewayServers[name] = cfg
-			}
-		}
-	}
-	for name, cfg := range gatewayServers {
-		existingServers[name] = cfg
-	}
-	return map[string]any{"servers": existingServers}
-}
-
 // stripGatewayOwn removes what an earlier gateway write added, so merging
 // again converges instead of accumulating: the confined agent and the
 // default_agent selection from an earlier turn, the blanket-deny rules an
-// older gateway version appended to the top level, and a tool-server entry
-// an older gateway version published into the shared file. The operator's
-// own agents, rules and MCP servers are untouched.
+// older gateway version appended to the top level, and every MCP server
+// entry (the gateway's own from an earlier turn, and the operator's, which
+// never travel into a turn — see mergeConfig). The operator's own agents
+// and top-level rules are untouched.
 func stripGatewayOwn(existing map[string]any) map[string]any {
 	out := make(map[string]any, len(existing))
 	for k, v := range existing {
@@ -234,24 +213,16 @@ func stripGatewayOwn(existing map[string]any) map[string]any {
 		}
 		out["permissions"] = filtered
 	}
-	if mcp, ok := existing["mcp"].(map[string]any); ok {
-		if servers, ok := mcp["servers"].(map[string]any); ok {
-			if _, stale := servers[toolServerName]; stale {
-				cleaned := make(map[string]any, len(servers)-1)
-				for name, cfg := range servers {
-					if name != toolServerName {
-						cleaned[name] = cfg
-					}
-				}
-				mcpCopy := make(map[string]any, len(mcp))
-				for k, v := range mcp {
-					mcpCopy[k] = v
-				}
-				mcpCopy["servers"] = cleaned
-				out["mcp"] = mcpCopy
-			}
-		}
-	}
+	// The operator's MCP servers do not travel into a turn. They stay in the
+	// operator's own configuration file untouched, but a gateway turn runs
+	// in a disposable copy driven by gateway API clients: an operator MCP
+	// server with host-reaching tools (a process runner, a filesystem
+	// server) would let any client prompt the model into calling it,
+	// bypassing the confined agent's deny-by-name ruleset — MCP tool
+	// actions are not in that list, and a blanket deny that would cover
+	// them breaks the CLI's identity resolution. The turn's only tool
+	// server is the gateway's bridge, published by gatewayConfig.
+	delete(out, "mcp")
 	return out
 }
 

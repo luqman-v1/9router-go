@@ -573,7 +573,13 @@ func TestWriteConfigRefusesToOverwriteUnparseableConfig(t *testing.T) {
 }
 
 // A tool-server entry from an earlier gateway version (or an earlier turn)
-// points at a dead bridge. It must not survive into the merged config.
+// points at a dead bridge. It must not survive into the merged config. The
+// operator's own MCP servers must not survive either: a gateway turn is
+// driven by API clients, and an operator MCP server with host-reaching
+// tools would be callable by any of them through the model (verified live:
+// the model ran a shell command through the operator's MCP process tool
+// despite the confined agent's shell deny). They stay untouched in the
+// operator's own file; only the turn copy drops them.
 func TestWriteConfigPurgesStaleToolServer(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".config", "opencode")
@@ -601,8 +607,11 @@ func TestWriteConfigPurgesStaleToolServer(t *testing.T) {
 	if strings.Contains(string(merged), "router_client_tools") && strings.Contains(string(merged), "127.0.0.1:1") {
 		t.Errorf("the stale tool server survived the merge: %s", merged)
 	}
-	if !strings.Contains(string(merged), "operator_server") {
-		t.Errorf("the operator's own MCP server was dropped: %s", merged)
+	if strings.Contains(string(merged), "operator_server") {
+		t.Errorf("the operator's own MCP server travelled into the turn config: %s", merged)
+	}
+	if strings.Contains(string(merged), `"mcp"`) {
+		t.Errorf("a text-only turn config carries an mcp section: %s", merged)
 	}
 }
 
