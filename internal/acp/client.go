@@ -132,6 +132,7 @@ func Start(ctx context.Context, cmd *exec.Cmd) (*Client, error) {
 		_ = stdout.Close()
 		return nil, fmt.Errorf("acp stderr pipe: %w", err)
 	}
+	configureProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
@@ -370,6 +371,6 @@ func (c *Client) Close() {
 	if c.cmd == nil || c.cmd.Process == nil {
 		return
 	}
-	_ = c.cmd.Process.Kill()
+	killProcessTree(c.cmd)
 	<-c.waitDone
 }
