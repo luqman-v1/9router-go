@@ -98,7 +98,9 @@ func main(){
         }
        }
       }
-      text = "TOOLS:" + strings.Join(names, ",") + " PROXY:" + os.Getenv("HTTPS_PROXY")
+      keyset := "no"
+      if os.Getenv("OPENCODE_API_KEY") != "" { keyset = "yes" }
+      text = "TOOLS:" + strings.Join(names, ",") + " PROXY:" + os.Getenv("HTTPS_PROXY") + " KEYSET:" + keyset
      }
     }
    }
@@ -613,6 +615,101 @@ func TestRunTurnPassesProxyEnvToCLI(t *testing.T) {
 	}
 	if !strings.Contains(text, "PROXY:http://127.0.0.1:9") {
 		t.Errorf("turn text = %q, want the CLI to see the connection proxy", text)
+	}
+}
+
+// The managed-service registration (service.json in the state and config
+// dirs) is how a spawned CLI finds the operator's already-authenticated
+// service session. A turn home without it starts anonymous and lands on the
+// free-tier gate even when the operator is signed in.
+func TestSeedTurnHomeCopiesServiceRegistration(t *testing.T) {
+	base := t.TempDir()
+	stateDir := filepath.Join(base, ".local", "state", "opencode")
+	configDir := filepath.Join(base, ".config", "opencode")
+	for _, dir := range []string{stateDir, configDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "service.json"), []byte(`{"port":49374}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "service.json"), []byte(`{"port":49374}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Unrelated state must not be carried into the turn home.
+	if err := os.WriteFile(filepath.Join(stateDir, "prompt-history.jsonl"), []byte("secret history"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	turn, cleanup, err := seedTurnHome(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+
+	for _, rel := range []string{
+		filepath.Join(".local", "state", "opencode", "service.json"),
+		filepath.Join(".config", "opencode", "service.json"),
+	} {
+		raw, err := os.ReadFile(filepath.Join(turn, rel))
+		if err != nil {
+			t.Errorf("turn home missing %s: %v", rel, err)
+			continue
+		}
+		if !strings.Contains(string(raw), "49374") {
+			t.Errorf("turn home %s = %s, want the registration copied", rel, raw)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(turn, ".local", "state", "opencode", "prompt-history.jsonl")); !os.IsNotExist(err) {
+		t.Errorf("unrelated state leaked into the turn home (stat err = %v)", err)
+	}
+}
+
+// The connection's key reaches the CLI as OPENCODE_API_KEY (ambient values
+// are stripped either way): without a credential the CLI serves the
+// opencode provider with the shared "public" key, whose free-tier bucket
+// is the first thing to exhaust.
+func TestBuildCommandAPIKeyEnv(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "ambient-secret")
+	cmd := buildCommand(context.Background(), "opencode", t.TempDir(), TurnOptions{APIKey: "conn-key"})
+	joined := strings.Join(cmd.Env, "\n")
+	if !strings.Contains(joined, "OPENCODE_API_KEY=conn-key") {
+		t.Error("command env does not carry the connection key")
+	}
+	if strings.Contains(joined, "ambient-secret") {
+		t.Error("ambient OPENCODE_API_KEY leaked into the command env")
+	}
+
+	cmd = buildCommand(context.Background(), "opencode", t.TempDir(), TurnOptions{})
+	if joined := strings.Join(cmd.Env, "\n"); strings.Contains(joined, "OPENCODE_API_KEY=") {
+		t.Error("command env carries a key although none was configured")
+	}
+}
+
+func TestRunTurnPassesAPIKeyToCLI(t *testing.T) {
+	fake := fakeACP(t, fakeOptions{})
+	t.Setenv("FAKE_CATALOGUE", catalogueEnv([]string{"opencode/big-pickle"}))
+	t.Setenv("FAKE_PROBE", "1")
+	var text string
+	err := RunTurn(context.Background(), TurnOptions{
+		Binary:   fake,
+		Home:     t.TempDir(),
+		APIKey:   "sk-connection-key",
+		MCPTools: []acp.MCPTool{{Name: "alpha_tool", InputSchema: map[string]any{"type": "object"}}},
+	}, "big-pickle", []acp.PromptBlock{{Type: "text", Text: "hi"}}, func(ev TurnEvent) {
+		if ev.Kind == acp.UpdateText {
+			text += ev.Text
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "KEYSET:yes") {
+		t.Errorf("turn text = %q, want the CLI to see a connection key", text)
+	}
+	if strings.Contains(text, "sk-connection-key") {
+		t.Errorf("turn text leaked the key value: %q", text)
 	}
 }
 

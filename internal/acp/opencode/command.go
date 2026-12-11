@@ -64,6 +64,9 @@ func buildCommand(ctx context.Context, bin, home string, opts TurnOptions) *exec
 		// must not rewrite its own binary underneath a live turn.
 		"OPENCODE_DISABLE_AUTOUPDATE=true",
 	)
+	if opts.APIKey != "" {
+		env = append(env, "OPENCODE_API_KEY="+opts.APIKey)
+	}
 	// A connection-resolved proxy replaces the ambient one: the HTTP lanes
 	// dial through the pool, and this subprocess must leave by the same
 	// egress or a free-tier refusal cannot be walked to the next proxy.

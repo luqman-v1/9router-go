@@ -50,6 +50,12 @@ type TurnOptions struct {
 	// inherits it through its environment (loopback bypassed, so the tool
 	// bridge stays direct). Empty leaves the ambient environment in charge.
 	ProxyURL string
+	// APIKey, when set, is the connection's OpenCode API key, handed to the
+	// CLI as OPENCODE_API_KEY. Without any credential the CLI falls back to
+	// the shared "public" key whose free-tier bucket is the first thing to
+	// exhaust; the ambient environment's key is stripped either way, so the
+	// connection's own key is the only one that can reach the child.
+	APIKey string
 }
 
 // RunTurn runs one prompt on an OpenCode ACP worker and streams updates to

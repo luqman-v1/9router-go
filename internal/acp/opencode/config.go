@@ -256,6 +256,34 @@ func writeConfig(home, bridgeURL string) (string, error) {
 	return path, nil
 }
 
+// copyServiceRegistrations copies the CLI's managed-service registrations
+// (service.json and its per-channel service-<channel>.json siblings) from
+// the base home's state and config dirs into the turn home. That registration
+// is how a spawned CLI finds the operator's already-authenticated managed
+// service; without it the turn starts anonymous and lands on the free-tier
+// gate even when the operator is signed in. Only the registration files
+// travel — the rest of the state dir (history, locks, ptys) stays behind.
+// Best effort: a registration that cannot be read or written simply leaves
+// the turn anonymous, as it was before this seeding existed.
+func copyServiceRegistrations(base, turn string) {
+	for _, rel := range []string{
+		filepath.Join(".local", "state", "opencode"),
+		filepath.Join(".config", "opencode"),
+	} {
+		matches, _ := filepath.Glob(filepath.Join(base, rel, "service*.json"))
+		for _, src := range matches {
+			raw, err := os.ReadFile(src)
+			if err != nil {
+				continue
+			}
+			dst := filepath.Join(turn, rel, filepath.Base(src))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err == nil {
+				_ = os.WriteFile(dst, raw, 0o600)
+			}
+		}
+	}
+}
+
 // seedTurnHome creates a disposable home for one turn under base and seeds it
 // from the operator's state in base: the configuration file (providers,
 // agents, default model — writeConfig merges the gateway's rules into the
@@ -281,6 +309,7 @@ func seedTurnHome(base string) (string, func(), error) {
 		cleanup()
 		return "", nil, fmt.Errorf("read opencode config: %w", err)
 	}
+	copyServiceRegistrations(base, turn)
 
 	// Share the signed-in account state: auth tokens live under the data
 	// dir. A symlink keeps refreshes landing in base; where symlinks are

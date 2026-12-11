@@ -39,6 +39,7 @@ func ForwardOpenCodeACP(w http.ResponseWriter, req *Request) error {
 		MCPTools:  acp.ToolsFromOpenAI(chat.Tools),
 		MCPSeeded: seedToolResults(chat.Messages),
 		ProxyURL:  req.ProxyURL,
+		APIKey:    req.APIKey,
 	}
 	if v, ok := req.ConnData["opencodePath"].(string); ok && v != "" {
 		opts.Binary = v
