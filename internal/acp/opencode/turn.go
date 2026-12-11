@@ -78,10 +78,14 @@ func runTurn(ctx context.Context, opts TurnOptions, bin, bare string, prompt []a
 	}
 
 	// The loopback MCP server carries the client's own tools. It must live for
-	// the whole turn, and its URL goes into the configuration the CLI reads
-	// at startup.
+	// the whole turn, and its URL is written into the configuration of a
+	// disposable per-turn home seeded from the operator's home. The CLI
+	// ignores session/new's mcpServers (verified against opencode 2.5.1), so
+	// the config file is the delivery that reaches it — giving every turn
+	// its own home is what keeps concurrent turns from reading each other's
+	// bridge URL out of a shared file.
 	var bridge *acp.MCPBridge
-	toolServerURL := ""
+	bridgeURL := ""
 	if len(opts.MCPTools) > 0 {
 		started, err := acp.StartMCPBridge(ctx, opts.MCPTools, opts.MCPSeeded)
 		if err != nil {
@@ -89,9 +93,16 @@ func runTurn(ctx context.Context, opts TurnOptions, bin, bare string, prompt []a
 		}
 		bridge = started
 		defer func() { _ = bridge.Close() }()
-		toolServerURL = bridge.URL()
+		bridgeURL = bridge.URL()
 	}
-	if _, err := writeConfig(home, ConfigOptions{ToolServerURL: toolServerURL}); err != nil {
+	turnHome, cleanupHome, err := seedTurnHome(home)
+	if err != nil {
+		return err
+	}
+	defer cleanupHome()
+	home = turnHome
+	opts.Home = turnHome
+	if _, err := writeConfig(home, bridgeURL); err != nil {
 		return err
 	}
 
@@ -129,8 +140,10 @@ func runTurn(ctx context.Context, opts TurnOptions, bin, bare string, prompt []a
 }
 
 // newSession opens an ACP session. The OpenCode CLI takes the session's
-// directory and its MCP servers here; the servers are already in the
-// configuration, so none are passed again.
+// directory here; its MCP servers come from the configuration of the
+// per-turn home (see runTurn), so none are passed again — the CLI ignores
+// session/new's mcpServers (verified against opencode 2.5.1), unlike the
+// agy lane, which requires them here.
 //
 // The CLI answers with the model catalogue the session may run, which is the
 // authoritative roster: it reflects the signed-in account, so a paid account's

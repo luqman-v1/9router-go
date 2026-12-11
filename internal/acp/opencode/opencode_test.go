@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"9router/proxy/internal/acp"
@@ -24,9 +25,10 @@ func fakeACP(t *testing.T, opts fakeOptions) string {
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "helper.go")
 	src := `package main
-import ("bufio";"encoding/json";"fmt";"os")
+import ("bufio";"encoding/json";"fmt";"net/http";"os";"path/filepath";"strings")
 func main(){
  r:=bufio.NewReader(os.Stdin); w:=bufio.NewWriter(os.Stdout); defer w.Flush()
+ mcpURL := ""
  for { line,err:=r.ReadString('\n'); if err!=nil{return}
   var m map[string]any; if json.Unmarshal([]byte(line),&m)!=nil{continue}
   method,_:=m["method"].(string); id:=m["id"]
@@ -34,6 +36,13 @@ func main(){
   case "initialize":
    fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"name\":\"fake\",\"version\":\"1\"}}}\n",id)
   case "session/new":
+   if p, ok := m["params"].(map[string]any); ok {
+    if servers, ok := p["mcpServers"].([]any); ok && len(servers) > 0 {
+     if s0, ok := servers[0].(map[string]any); ok {
+      mcpURL, _ = s0["url"].(string)
+     }
+    }
+   }
    var models []string
    if raw := os.Getenv("FAKE_CATALOGUE"); raw != "" {
     json.Unmarshal([]byte(raw), &models)
@@ -60,9 +69,42 @@ func main(){
     fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{}}\n",id)
    }
   case "session/prompt":
-   fmt.Fprintln(w,"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"PONG\"}}}}")
+   text := "PONG"
+   if os.Getenv("FAKE_PROBE") == "1" {
+    text = "NO_BRIDGE"
+    if mcpURL == "" {
+     if raw, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".config", "opencode", "opencode.json")); err == nil {
+      var cfg map[string]any
+      if json.Unmarshal(raw, &cfg) == nil {
+       if mcp, ok := cfg["mcp"].(map[string]any); ok {
+        if sv, ok := mcp["servers"].(map[string]any); ok {
+         if e, ok := sv["router_client_tools"].(map[string]any); ok { mcpURL, _ = e["url"].(string) }
+        }
+       }
+      }
+     }
+    }
+    if mcpURL != "" {
+     if resp, err := http.Post(mcpURL, "application/json", strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}")); err == nil {
+      var out map[string]any
+      json.NewDecoder(resp.Body).Decode(&out); resp.Body.Close()
+      names := []string{}
+      if res, ok := out["result"].(map[string]any); ok {
+       if tools, ok := res["tools"].([]any); ok {
+        for _, tl := range tools {
+         if tm, ok := tl.(map[string]any); ok {
+          if n, ok := tm["name"].(string); ok { names = append(names, n) }
+         }
+        }
+       }
+      }
+      text = "TOOLS:" + strings.Join(names, ",")
+     }
+    }
+   }
+   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":%q}}}}\n",text)
    w.Flush()
-   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"stopReason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"PONG\"}]}}\n",id)
+   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"stopReason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":%q}]}}\n",id,text)
   }
   w.Flush()
  }
@@ -198,7 +240,7 @@ func TestRunTurnServesModelOutsideTheFreeRoster(t *testing.T) {
 // with shell and filesystem access must not reach the host behind the
 // gateway's back.
 func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
-	raw, err := json.Marshal(gatewayConfig(ConfigOptions{ToolServerURL: "http://127.0.0.1:1234/mcp"}))
+	raw, err := json.Marshal(gatewayConfig("http://127.0.0.1:1234/mcp"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +288,7 @@ func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 // The configuration must be written into the isolated home the CLI reads.
 func TestWriteConfigLandsInIsolatedHome(t *testing.T) {
 	home := t.TempDir()
-	path, err := writeConfig(home, ConfigOptions{})
+	path, err := writeConfig(home, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +330,7 @@ func TestWriteConfigKeepsTheOperatorsProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := writeConfig(home, ConfigOptions{ToolServerURL: "http://127.0.0.1:1234/mcp"}); err != nil {
+	if _, err := writeConfig(home, ""); err != nil {
 		t.Fatal(err)
 	}
 	merged, err := os.ReadFile(filepath.Join(dir, "opencode.json"))
@@ -366,6 +408,143 @@ func TestBuildCommandIsolatesEnv(t *testing.T) {
 	}
 	if len(keys) != 0 {
 		t.Errorf("OPENCODE_API_KEY leaked into the subprocess env: %v", keys)
+	}
+}
+
+// Two turns sharing one home (the production default) must each reach their
+// own tool bridge. The bridge URL is per turn, so delivering it through the
+// shared config file lets a concurrent turn's write land first and the CLI
+// read the wrong turn's URL; the probe fake reports which tools the bridge
+// it was handed actually serves.
+func TestRunTurnConcurrentSessionsKeepTheirOwnBridge(t *testing.T) {
+	fake := fakeACP(t, fakeOptions{})
+	t.Setenv("FAKE_CATALOGUE", catalogueEnv([]string{"opencode/big-pickle"}))
+	t.Setenv("FAKE_PROBE", "1")
+	home := t.TempDir()
+
+	run := func(tool string) (string, error) {
+		var text string
+		err := RunTurn(context.Background(), TurnOptions{
+			Binary:   fake,
+			Home:     home,
+			MCPTools: []acp.MCPTool{{Name: tool, InputSchema: map[string]any{"type": "object"}}},
+		}, "big-pickle", []acp.PromptBlock{{Type: "text", Text: "hi"}}, func(ev TurnEvent) {
+			if ev.Kind == acp.UpdateText {
+				text += ev.Text
+			}
+		})
+		return text, err
+	}
+
+	tools := []string{"alpha_tool", "beta_tool"}
+	texts := make([]string, len(tools))
+	errs := make([]error, len(tools))
+	var wg sync.WaitGroup
+	for i, tool := range tools {
+		wg.Add(1)
+		go func(i int, tool string) {
+			defer wg.Done()
+			texts[i], errs[i] = run(tool)
+		}(i, tool)
+	}
+	wg.Wait()
+
+	for i, tool := range tools {
+		if errs[i] != nil {
+			t.Fatalf("turn %s: %v", tool, errs[i])
+		}
+		if !strings.Contains(texts[i], tool) {
+			t.Errorf("turn %s text = %q, want it to list its own tool", tool, texts[i])
+		}
+		for _, other := range tools {
+			if other != tool && strings.Contains(texts[i], other) {
+				t.Errorf("turn %s text = %q, want no trace of %s", tool, texts[i], other)
+			}
+		}
+	}
+}
+
+// The gateway rewrites the config on every turn. The merge must converge:
+// rules the gateway appended on an earlier turn are stripped before the fresh
+// ones go in, or the permissions list grows without bound in a shared home.
+func TestWriteConfigIsIdempotentAcrossTurns(t *testing.T) {
+	home := t.TempDir()
+	for i := 0; i < 3; i++ {
+		if _, err := writeConfig(home, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(configPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Permissions []map[string]any `json:"permissions"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Permissions) != 2 {
+		t.Errorf("permissions after 3 turns = %d rules, want the gateway's 2: %s", len(cfg.Permissions), raw)
+	}
+}
+
+// A configuration the operator wrote but the gateway cannot parse must not be
+// silently replaced: the turn fails and the file is left exactly as it was.
+func TestWriteConfigRefusesToOverwriteUnparseableConfig(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "opencode")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "opencode.json")
+	malformed := []byte("{not json")
+	if err := os.WriteFile(path, malformed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeConfig(home, ""); err == nil {
+		t.Fatal("writeConfig over an unparseable config succeeded, want refusal")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != string(malformed) {
+		t.Errorf("the operator's file was modified: %s", raw)
+	}
+}
+
+// A tool-server entry from an earlier gateway version (or an earlier turn)
+// points at a dead bridge. It must not survive into the merged config.
+func TestWriteConfigPurgesStaleToolServer(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "opencode")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := map[string]any{
+		"provider": map[string]any{"mock": map[string]any{"name": "Mock"}},
+		"mcp": map[string]any{"servers": map[string]any{
+			"router_client_tools": map[string]any{"type": "remote", "url": "http://127.0.0.1:1/mcp"},
+			"operator_server":     map[string]any{"type": "local", "command": []any{"true"}},
+		}},
+	}
+	raw, _ := json.Marshal(stale)
+	if err := os.WriteFile(filepath.Join(dir, "opencode.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeConfig(home, ""); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := os.ReadFile(filepath.Join(dir, "opencode.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(merged), "router_client_tools") && strings.Contains(string(merged), "127.0.0.1:1") {
+		t.Errorf("the stale tool server survived the merge: %s", merged)
+	}
+	if !strings.Contains(string(merged), "operator_server") {
+		t.Errorf("the operator's own MCP server was dropped: %s", merged)
 	}
 }
 
