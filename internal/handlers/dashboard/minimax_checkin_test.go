@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,15 @@ import (
 func writeCheckinJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// zeroMiniMaxCheckinBackoff makes the check-in 5xx retry immediate, so
+// retry tests do not wait out the production backoff.
+func zeroMiniMaxCheckinBackoff(t *testing.T) {
+	t.Helper()
+	old := miniMaxCheckinRetryBackoff
+	miniMaxCheckinRetryBackoff = func(int) time.Duration { return 0 }
+	t.Cleanup(func() { miniMaxCheckinRetryBackoff = old })
 }
 
 // withMiniMaxTestSite points the China lane's account host at a test server.
@@ -351,6 +361,84 @@ func TestCheckMiniMaxCode_DoesNotRefreshOnBusinessRefusal(t *testing.T) {
 	}
 	if refreshed {
 		t.Error("a business refusal must not spend the refresh token")
+	}
+}
+
+const miniMaxServerErrorBody = `{"base_resp":{"status_code":1406011050,"status_msg":"Something went wrong. Please try again later."}}`
+
+// The international site's signin endpoints answer HTTP 500 intermittently
+// (magpie plugins#2326: most international accounts hit it on 2026-12-11
+// while the same request succeeded moments later). One attempt is not
+// enough: transient 500s on the status read and on the claim must be
+// retried, in the same account and under the same daily-claim contract.
+func TestCheckMiniMaxCode_RetriesTransient500(t *testing.T) {
+	zeroMiniMaxCheckinBackoff(t)
+	var statusHits, claimHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/signin/status"):
+			if statusHits.Add(1) <= 2 {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(miniMaxServerErrorBody))
+				return
+			}
+			writeCheckinJSON(w, checkinPanel([]int{3, 3, 2, 1, 1, 1, 1}, 2, 10))
+		case strings.HasSuffix(r.URL.Path, "/signin/claim"):
+			if claimHits.Add(1) == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(miniMaxServerErrorBody))
+				return
+			}
+			writeCheckinJSON(w, map[string]any{"data": map[string]any{"claim_result": float64(1), "points": float64(20)}})
+		default:
+			http.Error(w, "unexpected path", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	withMiniMaxTestSite(t, srv.URL)
+
+	h := &DashboardHandler{}
+	got := h.CheckMiniMaxCode(context.Background(), minimaxcheckin.Account{
+		Provider: "minimax-code", ID: "c1", Name: "acct", Token: "at", UserID: "42",
+	})
+	if got.Outcome != minimaxcheckin.OutcomeClaimed || got.Credit != 20 || got.Streak != 3 {
+		t.Fatalf("got %+v, want claimed after transient 500s (status hits %d, claim hits %d)", got, statusHits.Load(), claimHits.Load())
+	}
+	if statusHits.Load() != 3 || claimHits.Load() != 2 {
+		t.Errorf("hits status=%d claim=%d, want 3 and 2", statusHits.Load(), claimHits.Load())
+	}
+}
+
+// A persistent 500 must say which call failed and what MiniMax answered —
+// the body, not only the status (magpie plugins#2326's saidIn). The retry
+// bound keeps the failure finite.
+func TestCheckMiniMaxCode_Persistent500SaysReply(t *testing.T) {
+	zeroMiniMaxCheckinBackoff(t)
+	var statusHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/signin/status") {
+			statusHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(miniMaxServerErrorBody))
+			return
+		}
+		http.Error(w, "unexpected", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	withMiniMaxTestSite(t, srv.URL)
+
+	h := &DashboardHandler{}
+	got := h.CheckMiniMaxCode(context.Background(), minimaxcheckin.Account{
+		Provider: "minimax-code", ID: "c1", Name: "acct", Token: "at", UserID: "42",
+	})
+	want := "check-in status: HTTP 500: Something went wrong. Please try again later.; code 1406011050"
+	if got.Outcome != minimaxcheckin.OutcomeFailed || got.Message != want {
+		t.Fatalf("got %+v, want failed with %q", got, want)
+	}
+	if statusHits.Load() < 2 {
+		t.Errorf("status hits = %d, want the 500 to be retried", statusHits.Load())
 	}
 }
 

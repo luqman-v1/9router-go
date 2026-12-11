@@ -326,11 +326,11 @@ func miniMaxCodeAccountCallQuery(ctx context.Context, site miniMaxCodeSite, path
 		return nil, &miniMaxCodeRefusalError{status: status, what: what}
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("%s: HTTP %d", what, status)
+		return nil, &miniMaxCodeHTTPError{status: status, what: what, reply: miniMaxCodeReplyExcerpt(out, access)}
 	}
 	env := usageJSON(out)
 	if env == nil {
-		return nil, fmt.Errorf("%s: not JSON", what)
+		return nil, fmt.Errorf("%s: not JSON: %s", what, miniMaxCodeReplyExcerpt(out, access))
 	}
 	return checkMiniMaxCodeEnvelope(env, what)
 }
