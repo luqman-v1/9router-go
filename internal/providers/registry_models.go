@@ -149,6 +149,8 @@ var ProviderModels = map[string][]string{
 	"freepi":  {"deepseek/deepseek-v4-flash"},
 	// ElevenLabs declares one catalogue for both service kinds, so the STT ids
 	// sit beside the TTS ones (open-sse/providers/registry/elevenlabs.js models[]).
+	"fish-audio": {"s2.1-pro-free", "s2.1-pro", "s2-pro", "s1"},
+	"fish":       {"s2.1-pro-free", "s2.1-pro", "s2-pro", "s1"},
 	"elevenlabs": {"eleven_v4", "eleven_v4_turbo", "eleven_flash_v2_5", "eleven_flash_v2", "eleven_multilingual_v2", "eleven_v3", "scribe_v1", "scribe_v2", "scribe_v3"},
 	"el":         {"eleven_v4", "eleven_v4_turbo", "eleven_flash_v2_5", "eleven_flash_v2", "eleven_multilingual_v2", "eleven_v3", "scribe_v1", "scribe_v2", "scribe_v3"},
 	"gc":         {"gemini-4-hydrogen", "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-pro-preview", "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"},
@@ -296,6 +298,18 @@ var ProviderModels = map[string][]string{
 // filters on it (modelKind() in src/app/api/v1/models/route.js); without it here
 // media models would leak into the LLM list.
 var ProviderModelKinds = map[string]map[string]string{
+	"fish-audio": {
+		"s2.1-pro-free": "tts",
+		"s2.1-pro":      "tts",
+		"s2-pro":        "tts",
+		"s1":            "tts",
+	},
+	"fish": {
+		"s2.1-pro-free": "tts",
+		"s2.1-pro":      "tts",
+		"s2-pro":        "tts",
+		"s1":            "tts",
+	},
 	"grok-web": {
 		"grok-image": "image",
 		"grok-video": "video",
