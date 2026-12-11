@@ -98,7 +98,7 @@ func main(){
         }
        }
       }
-      text = "TOOLS:" + strings.Join(names, ",")
+      text = "TOOLS:" + strings.Join(names, ",") + " PROXY:" + os.Getenv("HTTPS_PROXY")
      }
     }
    }
@@ -545,6 +545,74 @@ func TestWriteConfigPurgesStaleToolServer(t *testing.T) {
 	}
 	if !strings.Contains(string(merged), "operator_server") {
 		t.Errorf("the operator's own MCP server was dropped: %s", merged)
+	}
+}
+
+// The free-tier gate has its own sentinel so the chat handler can tell a
+// per-egress refusal (walk to the next proxy) from an account quota failure.
+// It stays a quota error for every other consumer.
+func TestClassifyErrorFreeLimit(t *testing.T) {
+	err := classifyError(errors.New("acp error -32603: Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."))
+	if !errors.Is(err, ErrFreeLimit) {
+		t.Errorf("error = %v, want ErrFreeLimit", err)
+	}
+	if !errors.Is(err, ErrQuota) {
+		t.Errorf("error = %v, want it to also match ErrQuota", err)
+	}
+}
+
+// A resolved connection proxy reaches the CLI through its environment, and
+// loopback bypasses it: the tool bridge lives on 127.0.0.1 and must never be
+// sent through the proxy. Without a connection proxy, the ambient
+// environment is inherited unchanged, as before.
+func TestBuildCommandProxyEnv(t *testing.T) {
+	cmd := buildCommand(context.Background(), "opencode", t.TempDir(), TurnOptions{ProxyURL: "http://proxy.local:8080"})
+	env := strings.Join(cmd.Env, "\n")
+	for _, want := range []string{
+		"HTTPS_PROXY=http://proxy.local:8080",
+		"https_proxy=http://proxy.local:8080",
+		"HTTP_PROXY=http://proxy.local:8080",
+		"NO_PROXY=",
+		"127.0.0.1",
+		"localhost",
+	} {
+		if !strings.Contains(env, want) {
+			t.Errorf("command env missing %q", want)
+		}
+	}
+
+	t.Setenv("HTTPS_PROXY", "http://ambient.local:3128")
+	cmd = buildCommand(context.Background(), "opencode", t.TempDir(), TurnOptions{})
+	if joined := strings.Join(cmd.Env, "\n"); !strings.Contains(joined, "HTTPS_PROXY=http://ambient.local:3128") {
+		t.Error("ambient HTTPS_PROXY dropped when no connection proxy is set")
+	}
+}
+
+// The proxy reaches the spawned CLI (the probe fake reports its HTTPS_PROXY)
+// while the loopback bridge stays reachable direct.
+func TestRunTurnPassesProxyEnvToCLI(t *testing.T) {
+	fake := fakeACP(t, fakeOptions{})
+	t.Setenv("FAKE_CATALOGUE", catalogueEnv([]string{"opencode/big-pickle"}))
+	t.Setenv("FAKE_PROBE", "1")
+	var text string
+	err := RunTurn(context.Background(), TurnOptions{
+		Binary:   fake,
+		Home:     t.TempDir(),
+		ProxyURL: "http://127.0.0.1:9",
+		MCPTools: []acp.MCPTool{{Name: "alpha_tool", InputSchema: map[string]any{"type": "object"}}},
+	}, "big-pickle", []acp.PromptBlock{{Type: "text", Text: "hi"}}, func(ev TurnEvent) {
+		if ev.Kind == acp.UpdateText {
+			text += ev.Text
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "alpha_tool") {
+		t.Errorf("turn text = %q, want the bridge tool listed (loopback bypass)", text)
+	}
+	if !strings.Contains(text, "PROXY:http://127.0.0.1:9") {
+		t.Errorf("turn text = %q, want the CLI to see the connection proxy", text)
 	}
 }
 

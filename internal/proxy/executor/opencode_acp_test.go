@@ -3,6 +3,8 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 
 	"9router/proxy/internal/acp/opencode"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy"
 )
 
 // buildFakeOpenCode writes a tiny ACP-speaking Go binary used as the
@@ -179,5 +182,23 @@ func TestOpenCodeACPRegistered(t *testing.T) {
 	}
 	if _, ok := opencode.ResolveModel("big-pickle"); !ok {
 		t.Fatal("a published opencode model did not resolve")
+	}
+}
+
+// A free-tier refusal must keep the gate's FreeUsageLimitError token in the
+// body: the chat handler's proxy walk recognizes the refusal by that token,
+// and a 429 without it parks the connection instead of walking egresses.
+func TestOpenCodeACPErrorFreeLimitMarker(t *testing.T) {
+	err := fmt.Errorf("opencode-acp: %w", opencode.ErrFreeLimit)
+	got := opencodeACPError(err)
+	var ue *proxy.UpstreamError
+	if !errors.As(got, &ue) {
+		t.Fatalf("error = %T %v, want *proxy.UpstreamError", got, got)
+	}
+	if ue.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("status = %d, want %d", ue.StatusCode, http.StatusTooManyRequests)
+	}
+	if !strings.Contains(string(ue.Body), "FreeUsageLimitError") {
+		t.Errorf("body = %s, want the FreeUsageLimitError token", ue.Body)
 	}
 }

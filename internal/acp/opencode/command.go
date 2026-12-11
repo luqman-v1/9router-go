@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"9router/proxy/internal/acp"
 )
 
 // resolveBinary finds the opencode executable. An explicit path wins, then
@@ -62,6 +64,21 @@ func buildCommand(ctx context.Context, bin, home string, opts TurnOptions) *exec
 		// must not rewrite its own binary underneath a live turn.
 		"OPENCODE_DISABLE_AUTOUPDATE=true",
 	)
+	// A connection-resolved proxy replaces the ambient one: the HTTP lanes
+	// dial through the pool, and this subprocess must leave by the same
+	// egress or a free-tier refusal cannot be walked to the next proxy.
+	// Loopback bypasses it (see acp.ProxyEnv) so the tool bridge stays
+	// reachable. With no connection proxy the ambient environment is
+	// inherited unchanged, as before.
+	if opts.ProxyURL != "" {
+		for _, k := range []string{
+			"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
+			"ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+		} {
+			env = removeEnv(env, k)
+		}
+		env = append(env, acp.ProxyEnv(opts.ProxyURL)...)
+	}
 	cmd.Env = env
 	return cmd
 }

@@ -17,6 +17,12 @@ func opencodeACPError(err error) error {
 	}
 	status := http.StatusBadGateway
 	switch {
+	case errors.Is(err, opencode.ErrFreeLimit):
+		// The free-tier gate refused this egress. Keep the gate's
+		// FreeUsageLimitError token in the body: the chat handler's proxy
+		// walk recognizes the refusal by it and moves to the next egress
+		// instead of parking the connection.
+		return &proxy.UpstreamError{StatusCode: http.StatusTooManyRequests, Body: jsonError("opencode-acp: free tier refused this egress (FreeUsageLimitError): " + err.Error())}
 	case errors.Is(err, opencode.ErrAuth):
 		status = http.StatusUnauthorized
 	case errors.Is(err, opencode.ErrQuota):

@@ -753,6 +753,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			ResponseBuf:    &streamNoteWriter{w: &metrics.ResponseBuf, note: metrics.NoteOutput},
 			StartTime:      start,
 			TTFT:           &metrics.TTFT,
+			ProxyURL:       subprocessProxyURL(connData),
 			WebSearch:      h.WebSearch,
 			WebFetch:       h.WebFetch,
 		}
@@ -832,6 +833,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 					ResponseBuf:    &streamNoteWriter{w: &metrics.ResponseBuf, note: metrics.NoteOutput},
 					StartTime:      start,
 					TTFT:           &metrics.TTFT,
+					ProxyURL:       subprocessProxyURL(connData),
 				}
 				if provider == "agy-acp" {
 					acpData := map[string]any{}

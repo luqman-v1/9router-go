@@ -46,6 +46,10 @@ type TurnOptions struct {
 	MCPTools []acp.MCPTool
 	// MCPSeeded maps tool names to prior results for multi-turn tool calls.
 	MCPSeeded map[string]string
+	// ProxyURL, when set, is the connection's resolved egress proxy: the CLI
+	// inherits it through its environment (loopback bypassed, so the tool
+	// bridge stays direct). Empty leaves the ambient environment in charge.
+	ProxyURL string
 }
 
 // RunTurn runs one prompt on an OpenCode ACP worker and streams updates to
@@ -504,6 +508,11 @@ func classifyError(err error) error {
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(msg, "free usage limit"):
+		// The gate's own refusal, distinct from an account quota failure:
+		// walking to another egress is the recovery, parking the connection
+		// is not.
+		return fmt.Errorf("%w: %w: %w", ErrFreeLimit, ErrQuota, err)
 	case strings.Contains(msg, "invalid_grant"), strings.Contains(msg, "unauthorized"),
 		strings.Contains(msg, "401"), strings.Contains(msg, "login"),
 		strings.Contains(msg, "sign-in"), strings.Contains(msg, "sign in"), strings.Contains(msg, "authentication"):
