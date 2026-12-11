@@ -66,7 +66,7 @@ GOAMD64 ?= v1
 export CGO_ENABLED
 export GOAMD64
 
-.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross cross-check mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size
+.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross cross-check dep-check mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size
 
 ## web-build — build frontend static assets (Svelte/Vite) into web/dist
 #
@@ -333,7 +333,52 @@ cross-check: web-build
 		fi; \
 	done
 
-.PHONY: cross-one cross-tray-one cross-check $(CROSS_BUILD_TARGETS)
+## dep-check — fast, compile-free portability pre-flight for a dependency change
+#
+# This is what you run locally when you change go.mod. It answers the one
+# question a new dependency can break, in seconds, without compiling a single
+# package:
+#
+#   Does every package of this module still resolve for every target?
+#
+# `go list` evaluates the build constraints per GOOS/GOARCH. A package with no
+# files for that target fails the check with "build constraints exclude all Go
+# files". That is the shape of both breakages a dependency can introduce:
+#
+#   - a package that only ships files for some platforms (x_linux.go only),
+#   - a package that needs cgo and has no `!cgo` stub — with CGO_ENABLED=0 a
+#     cgo-only package has no files for the target at all.
+#
+# A cgo package that DOES have a `!cgo` stub is portable by design and is
+# correctly not reported.
+#
+# The package list is built with CGO_ENABLED=1 on purpose: with cgo disabled,
+# `go list` itself drops a cgo-only package from the list, and the check
+# would never look at it.
+#
+# Because this is compile-free, it costs seconds instead of the 10-18 minutes
+# `make cross-check` spends recompiling the 692-package closure for every
+# target (AGENTS.md §4.I). What it does NOT prove is that the code compiles —
+# a type error or an incompatible API is invisible to it. That is what CI's
+# `cross` job proves, on the PR that introduces the change.
+#
+# It needs web/dist to exist (`make web-build`), because web/embed.go is a
+# //go:embed all:dist directive.
+dep-check: web-build
+	@set -e; \
+	pkgs=$$(CGO_ENABLED=1 go list -f '{{.Dir}}' ./... | sed "s|^$$(pwd)/|./|"); \
+	for pair in $(CROSS_TARGETS); do \
+		os=$${pair%-*}; arch=$${pair#*-}; \
+		printf '%-16s' "$$os/$$arch"; \
+		err=$$(CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOAMD64=v1 \
+			go list $$pkgs 2>&1 >/dev/null | grep -v '^#' | head -2); \
+		if [ -n "$$err" ]; then \
+			echo "FAIL"; echo "$$err"; exit 1; \
+		fi; \
+		echo "OK"; \
+	done
+
+.PHONY: cross-one cross-tray-one cross-check dep-check $(CROSS_BUILD_TARGETS)
 cross-one:
 	go build -ldflags="$(LDFLAGS)" -o $(OUT) ./cmd/9router-go/
 

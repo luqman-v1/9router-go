@@ -450,6 +450,6 @@ make test-integration && make vet-svelte
 git diff --name-only main...HEAD | grep -qx CHANGELOG.md && echo "VIOLATION §7.6"
 
 # Only when go.mod changed (the one case where the portability answer changes
-# what you write) — otherwise let the CI `cross` job answer it:
-make cross-check
+# what you write) — the compile-free local check, seconds instead of minutes:
+make dep-check
 ```

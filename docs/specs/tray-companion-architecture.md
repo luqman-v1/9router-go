@@ -146,7 +146,7 @@ Mỗi bất biến có: phát biểu, cơ chế thực thi, và cái gì hỏng 
 
 **Phát biểu:** `9router-go` build được với `CGO_ENABLED=0` cho **mọi** cặp trong `CROSS_TARGETS` sau khi G27 hoàn tất. Không mã GUI, không import GUI, không build tag GUI nào lọt vào `cmd/9router-go/`.
 
-**Cơ chế:** `CROSS_TARGETS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 android-arm64` (`Makefile`). `AGENTS.md §4.F` cho một vòng kiểm copy-runnable (`make cross-check` — compile **toàn bộ module**, không chỉ `./cmd/9router-go/`, cho mọi cặp với cgo tắt); `AGENTS.md §4.F` cấm "any library requiring cgo" và build tag phá bất kỳ target nào. Tray nằm ở `cmd/9router-tray/`, **ngoài** vòng `cross-one` (`Makefile`, `go build … ./cmd/9router-go/`) và ngoài mọi target của `CROSS_TARGETS`.
+**Cơ chế:** `CROSS_TARGETS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 android-arm64` (`Makefile`). `AGENTS.md §4.F` cho hai mức kiểm: `make dep-check` là bước **local** (compile-free, resolve mọi package của module cho mọi cặp với cgo tắt), và `make cross-check` là bướn của CI job `cross` (compile **toàn bộ module**, không chỉ `./cmd/9router-go/`, cho mọi cặp với cgo tắt); `AGENTS.md §4.F` cấm "any library requiring cgo" và build tag phá bất kỳ target nào. Tray nằm ở `cmd/9router-tray/`, **ngoài** vòng `cross-one` (`Makefile`, `go build … ./cmd/9router-go/`) và ngoài mọi target của `CROSS_TARGETS`.
 
 **Lưu ý (đã đổi):** vòng kiểm bây giờ compile **cả module**, nên `cmd/9router-tray/` cũng được compile cho mọi target với `CGO_ENABLED=0` — `gui.go` (`//go:build windows || tray`) chỉ vào constraint trên Windows, nơi systray gọi thẳng Win32 API và không cần cgo; trên darwin/linux/android không tag thì `gui_stub.go` được build thay thế. Đây là gate **mạnh hơn** trước đây (loop cũ chỉ build `./cmd/9router-go/`, nên không bao giờ chạm tray), và nó chạy trong job `cross` của CI trên mọi PR, không phải bước local.
 
@@ -258,11 +258,12 @@ Mỗi bất biến có: phát biểu, cơ chế thực thi, và cái gì hỏng 
 Hai điều kiện của `AGENTS.md §4.F` áp cho `go.mod` **sau khi** thêm dependency. Chúng chạy trên `CROSS_TARGETS`, tức **core**, và điều kỳ vọng là chúng **không đổi** — nếu đổi, tray đã lọt vào core:
 
 ```bash
-# Điều kiện 1 — portability của CORE vẫn xanh sau khi thêm tray dep
-for pair in $(grep -E '^CROSS_TARGETS *:=' Makefile | sed 's/.*:=[[:space:]]*//'); do
-  CGO_ENABLED=0 GOOS=${pair%-*} GOARCH=${pair#*-} \
-    go build -o /dev/null ./cmd/9router-go/ || echo "FAIL $pair"
-done
+# Điều kiện 1 — portability của CORE vẫn xanh sau khi thêm tray dep.
+# Đây là bước LOCAL: `make dep-check` compile-free, resolve mọi package của
+# module cho mọi cặp CROSS_TARGETS với cgo tắt (xem `AGENTS.md §4.F`/`§4.I`).
+# Bản compile-thật (`make cross-check`) là việc của CI job `cross`, không
+# phải bước local — nó tốn 20+ phút.
+make dep-check
 
 # Điều kiện 2 — module graph vẫn coherent
 go mod tidy && git diff --exit-code go.mod
@@ -446,7 +447,7 @@ Không chuỗi nào chứa `CLIToken()`, `api-key`, hay giá trị header.
 | L3 | Linux | unsupervised + port lạ | chạy `python3 -m http.server {port}`, mở tray | `PortConflict`, `Stop` vắng mặt, không request nào rời tray |
 | L4 | Linux | unsupervised + gateway thật | `9router-go start`, mở tray, `Stop Gateway` | L1+L2 qua, drain xong, `GET /health` fail, PID đã chết |
 | L5 | Linux (KDE) | Icon hiện qua StatusNotifierItem | như L1 | icon hiện; nếu không, ghi nhận là giới hạn của DE, không phải bug |
-| X1 | mọi | Không cgo trong core | `make cross-check` (CI `cross` job chạy trên mọi PR; xem `AGENTS.md §4.I`) | 6/6 pass |
+| X1 | mọi | Không cgo trong core | `make dep-check` (bước local, compile-free) + `make cross-check` (job `cross` của CI trên mọi PR; xem `AGENTS.md §4.I`) | 6/6 pass |
 | X2 | mọi | Không import GUI trong core | `go list -deps ./cmd/9router-go/` rồi grep ba tên `fyne`, `systray`, `gtk` | 0 dòng |
 | X3 | mọi | `TestTray_QuitDecoupling` | `go test ./internal/tray/ -run TestTray_QuitDecoupling` | pass trên Linux CI; W4/M5 phủ hai nền tảng còn lại bằng tay |
 
