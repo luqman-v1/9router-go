@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -84,7 +85,7 @@ func TestOrderModelsByCascadeDoesNotMutateInput(t *testing.T) {
 func TestApplyComboStrategyCascade(t *testing.T) {
 	h := &ChatHandler{}
 	input := []string{"openai/gpt-4o", "deepseek/deepseek-chat"}
-	got := h.applyComboStrategy("cascade", input, "c", 1, true)
+	got := h.applyComboStrategy(context.Background(), "cascade", input, "c", 1, true)
 	want := []string{"deepseek/deepseek-chat", "openai/gpt-4o"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("applyComboStrategy(cascade) = %v, want %v", got, want)

@@ -34,7 +34,7 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 	// or OpenAI-format (messages array), so detect from the body shape.
 	claudeNative := translatedReq["system"] != nil
 	if h.Repo != nil && comboName != "" {
-		if combo, err := h.Repo.GetComboByName(comboName); err == nil && combo != nil && combo.CustomPrompt != "" {
+		if combo, err := h.Repo.GetComboByNameForRequest(ctx, comboName); err == nil && combo != nil && combo.CustomPrompt != "" {
 			body, err := json.Marshal(translatedReq)
 			if err == nil {
 				if next, did := tokensaver.InjectPrefixSystemPrompt(body, combo.CustomPrompt, claudeNative); did {
@@ -64,11 +64,11 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 	// to subsequent models, no retry pass.
 	var inbandError bool
 	var retry passRetry
-	responseTimeout, timeoutGrace := h.comboTimeoutPolicy(comboName)
+	responseTimeout, timeoutGrace := h.comboTimeoutPolicy(ctx, comboName)
 	modelTimedOut := false
 	// Read once per request, like the chat loop: the member attempt cap is
 	// resolved per provider inside the entry loop.
-	settings, _ := h.Repo.GetSettings()
+	settings := h.settingsForRequest(ctx)
 
 	// Auto-capability-switch: convert body to JSON for detection
 	bodyJSON, _ := json.Marshal(translatedReq)
@@ -89,7 +89,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			models = h.applyExpiryFirstRouting(ctx, comboModels)
 		} else if strategy == "cascade" {
 			models = OrderModelsByCascade(comboModels)
-		} else if h.comboRespectsStoredOrder(comboName) {
+		} else if h.comboRespectsStoredOrder(ctx, comboName) {
 			models = slices.Clone(comboModels)
 		} else {
 			var comboOwn []string
@@ -99,7 +99,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			if narrowed, _, _changed := h.applyIntentRouting(ctx, comboName, comboModels, bodyJSON); _changed {
 				comboModels = narrowed
 			}
-			models = h.applyComboStrategyForConversation(strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON), conversationFingerprint(bodyJSON), comboOwn)
+			models = h.applyComboStrategyForConversation(ctx, strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON), conversationFingerprint(bodyJSON), comboOwn)
 		}
 		if required := DetectRequiredCapabilities(bodyJSON); len(required) > 0 && len(models) > 0 {
 			reordered := h.reorderComboByCapabilities(models, required)
@@ -528,7 +528,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 	}
 
 	if lastErr != nil && isRetryableComboError(lastErr) {
-		if fallbackCombos := h.comboFallbackCombos(comboName); len(fallbackCombos) > 0 {
+		if fallbackCombos := h.comboFallbackCombos(ctx, comboName); len(fallbackCombos) > 0 {
 			if visited == nil {
 				visited = make(map[string]bool)
 			}
@@ -540,7 +540,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				if h.Repo == nil {
 					continue
 				}
-				combo, err := h.Repo.GetComboByName(fbComboName)
+				combo, err := h.Repo.GetComboByNameForRequest(ctx, fbComboName)
 				log.Info("combo", "trying fallback combo repo result", "fbComboName", fbComboName, "err", err, "comboNil", combo == nil)
 				if err != nil || combo == nil || combo.Models == "" {
 					continue
@@ -574,7 +574,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 					}
 					flattened = kept
 				}
-				strat, sticky, _ := h.resolveComboRouting(combo.Name, combo.Strategy)
+				strat, sticky, _ := h.resolveComboRouting(ctx, combo.Name, combo.Strategy)
 
 				nextVisited := make(map[string]bool, len(visited)+1)
 				for k, v := range visited {

@@ -78,7 +78,7 @@ func (h *ChatHandler) walkPoolOnFreeTierRefusalWithExcluded(
 	// 1+N statements over a pool that can hold hundreds of entries
 	// (AGENTS.md §4.A). Both reads feed only selection, so one snapshot per
 	// request is also the more consistent view.
-	settings, _ := h.Repo.GetSettings()
+	settings := h.settingsForRequest(f.Ctx)
 	poolCache := make(walkPoolCache, 8)
 
 	err := first

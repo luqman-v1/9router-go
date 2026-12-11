@@ -534,3 +534,32 @@ func TestRequestReadsMediaDispatchSharesTheMemo(t *testing.T) {
 		t.Fatalf("media request read the connection list %d times, want 3 (dispatch must reuse the holder)", got)
 	}
 }
+
+// TestRequestReadsComboSettingsRowOncePerRequest proves one full COMBO request
+// pays for the settings row exactly once: the combo-path helpers (budget gate,
+// budget charge, routing resolution, timeout policy, stored-order check, fallback
+// combos, weights, smart router, capacity adapter) share the request holder's
+// single read instead of each querying SQLite. Before the combo path took the
+// holder, one combo request paid nine row reads.
+func TestRequestReadsComboSettingsRowOncePerRequest(t *testing.T) {
+	database, _, cleanup := setupRequestReadsDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES ('c1', 'my-combo', 'fallback', ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`,
+		`["deepseek/deepseek-chat"]`); err != nil {
+		t.Fatalf("seed combo: %v", err)
+	}
+	handler := NewChatHandler(db.NewRepo(database))
+
+	resetRequestReads()
+	reqBody := `{"model":"my-combo","messages":[{"role":"user","content":"hello"}],"stream":false}`
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(reqBody))
+	req.Header.Set("Authorization", "Bearer test-api-key")
+	rec := httptest.NewRecorder()
+	handler.HandleChatCompletions(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body %s", rec.Code, rec.Body.String())
+	}
+	if got := requestReadCount("settings_row"); got != 1 {
+		t.Fatalf("one combo request read the settings row %d times, want exactly 1", got)
+	}
+}

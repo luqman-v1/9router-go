@@ -330,25 +330,25 @@ func TestComboExecution_RoundRobinRotation(t *testing.T) {
 	models := []string{"deepseek/deepseek-chat", "groq/llama-3-70b", "openai/gpt-4o"}
 
 	// 1st turn: first model is deepseek
-	r1 := h.ApplyComboStrategy("round-robin", models, "my-combo", 1)
+	r1 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "my-combo", 1)
 	if r1[0] != "deepseek/deepseek-chat" {
 		t.Errorf("call 1: expected deepseek, got %s", r1[0])
 	}
 
 	// 2nd turn: rotates to groq
-	r2 := h.ApplyComboStrategy("round-robin", models, "my-combo", 1)
+	r2 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "my-combo", 1)
 	if r2[0] != "groq/llama-3-70b" {
 		t.Errorf("call 2: expected groq, got %s", r2[0])
 	}
 
 	// 3rd turn: rotates to openai
-	r3 := h.ApplyComboStrategy("round-robin", models, "my-combo", 1)
+	r3 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "my-combo", 1)
 	if r3[0] != "openai/gpt-4o" {
 		t.Errorf("call 3: expected openai, got %s", r3[0])
 	}
 
 	// 4th turn: wraps back to deepseek
-	r4 := h.ApplyComboStrategy("round-robin", models, "my-combo", 1)
+	r4 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "my-combo", 1)
 	if r4[0] != "deepseek/deepseek-chat" {
 		t.Errorf("call 4: expected deepseek, got %s", r4[0])
 	}

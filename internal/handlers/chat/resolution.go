@@ -87,7 +87,7 @@ func (h *ChatHandler) resolveModelEntryGuarded(ctx context.Context, entry string
 		if h.Repo == nil || visiting[entry] {
 			return nil
 		}
-		if combo, err := h.Repo.GetComboByName(entry); err == nil && combo != nil && combo.Models != "" {
+		if combo, err := h.Repo.GetComboByNameForRequest(ctx, entry); err == nil && combo != nil && combo.Models != "" {
 			subModels := combo.ModelNames()
 			if len(subModels) == 0 {
 				_ = json.Unmarshal([]byte(combo.Models), &subModels)
@@ -107,7 +107,7 @@ func (h *ChatHandler) resolveModelEntryGuarded(ctx context.Context, entry string
 				delete(visiting, entry)
 				if first != nil {
 					first.ComboModels = subModels
-					strat, sticky, judge := h.resolveComboRouting(combo.Name, combo.Strategy)
+					strat, sticky, judge := h.resolveComboRouting(ctx, combo.Name, combo.Strategy)
 					first.Strategy = strat
 					first.StickyLimit = sticky
 					first.JudgeModel = judge
@@ -244,7 +244,7 @@ func (h *ChatHandler) resolveModel(ctx context.Context, modelStr string) (*Model
 
 	// 3. Check if it's a combo name
 	if h.Repo != nil {
-		combo, err := h.Repo.GetComboByName(modelStr)
+		combo, err := h.Repo.GetComboByNameForRequest(ctx, modelStr)
 		if err == nil && combo != nil && combo.Models != "" {
 			modelStrings := combo.ModelNames()
 			if len(modelStrings) == 0 {
@@ -266,7 +266,7 @@ func (h *ChatHandler) resolveModel(ctx context.Context, modelStr string) (*Model
 					}
 					if firstInfo != nil {
 						firstInfo.ComboModels = flattened
-						strat, sticky, judge := h.resolveComboRouting(combo.Name, combo.Strategy)
+						strat, sticky, judge := h.resolveComboRouting(ctx, combo.Name, combo.Strategy)
 						firstInfo.Strategy = strat
 						firstInfo.StickyLimit = sticky
 						firstInfo.JudgeModel = judge
@@ -404,7 +404,7 @@ func (h *ChatHandler) wireModelForNode(provider, model string) string {
 
 // resolveComboRouting retrieves the routing strategy, sticky limit, and judge model
 // for a combo, prioritizing per-combo settings, then global combo settings, then combo.Strategy.
-func (h *ChatHandler) resolveComboRouting(comboName string, fallbackStrategy string) (strategy string, stickyLimit int, judgeModel string) {
+func (h *ChatHandler) resolveComboRouting(ctx context.Context, comboName string, fallbackStrategy string) (strategy string, stickyLimit int, judgeModel string) {
 	strategy = fallbackStrategy
 	if strategy == "" {
 		strategy = "fallback"
@@ -415,8 +415,8 @@ func (h *ChatHandler) resolveComboRouting(comboName string, fallbackStrategy str
 		return strategy, stickyLimit, ""
 	}
 
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return strategy, stickyLimit, ""
 	}
 

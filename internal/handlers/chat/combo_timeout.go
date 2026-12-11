@@ -114,9 +114,9 @@ func (t *comboResponseTimeout) timedOut() bool {
 
 // comboTimeoutPolicy returns the per-candidate response timeout and the grace
 // period a timed-out model sits out. Both are zero when the timeout is off.
-func (h *ChatHandler) comboTimeoutPolicy(comboName string) (timeout, grace time.Duration) {
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
+func (h *ChatHandler) comboTimeoutPolicy(ctx context.Context, comboName string) (timeout, grace time.Duration) {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return 0, 0
 	}
 	cfg := settings.ComboStrategies[comboName]

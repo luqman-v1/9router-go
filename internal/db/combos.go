@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"strings"
@@ -39,6 +40,15 @@ func resolveComboStrategy(combo *models.Combo, s *SettingsData) {
 
 // GetComboByName retrieves a combo configuration by its name.
 func (r *Repo) GetComboByName(name string) (*models.Combo, error) {
+	return r.GetComboByNameForRequest(context.Background(), name)
+}
+
+// GetComboByNameForRequest is GetComboByName with the request's settings memo:
+// the strategy resolve reads the settings row through the holder when the
+// caller carries one, so a request path that already read the row does not pay
+// for it again inside every combo lookup. Without a holder it reads per call,
+// exactly like GetComboByName.
+func (r *Repo) GetComboByNameForRequest(ctx context.Context, name string) (*models.Combo, error) {
 	var combo models.Combo
 	err := scanCombo(r.db.QueryRow(
 		"SELECT "+comboColumns+" FROM combos WHERE name = ? LIMIT 1",
@@ -51,13 +61,17 @@ func (r *Repo) GetComboByName(name string) (*models.Combo, error) {
 	if err != nil {
 		return nil, err
 	}
-	settings, _ := r.GetSettings()
-	resolveComboStrategy(&combo, settings)
+	resolveComboStrategy(&combo, r.SettingsSharedForRequest(ctx))
 	return &combo, nil
 }
 
 // GetComboById retrieves a combo configuration by its ID.
 func (r *Repo) GetComboById(id string) (*models.Combo, error) {
+	return r.GetComboByIdForRequest(context.Background(), id)
+}
+
+// GetComboByIdForRequest is the id-keyed twin of GetComboByNameForRequest.
+func (r *Repo) GetComboByIdForRequest(ctx context.Context, id string) (*models.Combo, error) {
 	var combo models.Combo
 	err := scanCombo(r.db.QueryRow(
 		"SELECT "+comboColumns+" FROM combos WHERE id = ? LIMIT 1",
@@ -70,8 +84,7 @@ func (r *Repo) GetComboById(id string) (*models.Combo, error) {
 	if err != nil {
 		return nil, err
 	}
-	settings, _ := r.GetSettings()
-	resolveComboStrategy(&combo, settings)
+	resolveComboStrategy(&combo, r.SettingsSharedForRequest(ctx))
 	return &combo, nil
 }
 

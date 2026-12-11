@@ -162,7 +162,7 @@ func (h *ChatHandler) applyIntentRouting(ctx context.Context, comboName string, 
 		// than failing a turn over a missing optional component.
 		return members, "", false
 	}
-	model, vocabulary, labelsByMember := h.intentConfigFor(comboName)
+	model, vocabulary, labelsByMember := h.intentConfigFor(ctx, comboName)
 	if model == "" || len(vocabulary) == 0 || len(labelsByMember) == 0 {
 		return members, "", false
 	}
@@ -191,12 +191,12 @@ func (h *ChatHandler) applyIntentRouting(ctx context.Context, comboName string, 
 // It reads the same settings row every other combo setting does, so an operator
 // configures intent routing beside the strategy they already set. A combo with no
 // intent block is unconfigured rather than misconfigured.
-func (h *ChatHandler) intentConfigFor(comboName string) (model string, vocabulary []string, labelsByMember map[string][]string) {
+func (h *ChatHandler) intentConfigFor(ctx context.Context, comboName string) (model string, vocabulary []string, labelsByMember map[string][]string) {
 	if h.Repo == nil {
 		return "", nil, nil
 	}
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return "", nil, nil
 	}
 	cs, ok := settings.ComboStrategies[comboName]

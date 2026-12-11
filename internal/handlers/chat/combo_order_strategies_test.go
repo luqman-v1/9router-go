@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
@@ -13,7 +14,7 @@ import (
 func heads(h *ChatHandler, strategy string, models []string, comboName string, n int) []string {
 	out := make([]string, 0, n)
 	for i := 0; i < n; i++ {
-		out = append(out, h.ApplyComboStrategy(strategy, models, comboName, 1)[0])
+		out = append(out, h.ApplyComboStrategy(context.Background(), strategy, models, comboName, 1)[0])
 	}
 	return out
 }
@@ -23,7 +24,7 @@ func TestComboOrderStrategies_LkgpKeepsLastHeadFirst(t *testing.T) {
 	models := []string{"p/a", "p/b", "p/c"}
 
 	// First order: no last-known-good yet, stored order stands.
-	first := h.ApplyComboStrategy("lkgp", models, "lkgp-combo", 1)
+	first := h.ApplyComboStrategy(context.Background(), "lkgp", models, "lkgp-combo", 1)
 	if !slices.Equal(first, models) {
 		t.Fatalf("first order: got %v, want %v", first, models)
 	}
@@ -31,20 +32,20 @@ func TestComboOrderStrategies_LkgpKeepsLastHeadFirst(t *testing.T) {
 	// p/a led; reorder the stored chain and it must still lead, with the rest
 	// keeping their new stored order.
 	shuffled := []string{"p/b", "p/c", "p/a"}
-	got := h.ApplyComboStrategy("lkgp", shuffled, "lkgp-combo", 1)
+	got := h.ApplyComboStrategy(context.Background(), "lkgp", shuffled, "lkgp-combo", 1)
 	want := []string{"p/a", "p/b", "p/c"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("lkgp order: got %v, want %v", got, want)
 	}
 
 	// A member the combo no longer holds cannot lead.
-	got = h.ApplyComboStrategy("lkgp", []string{"p/x", "p/y"}, "lkgp-combo", 1)
+	got = h.ApplyComboStrategy(context.Background(), "lkgp", []string{"p/x", "p/y"}, "lkgp-combo", 1)
 	if got[0] != "p/x" {
 		t.Fatalf("lkgp after membership change: got %v, want p/x first", got)
 	}
 
 	// A different combo keeps its own last-known-good.
-	other := h.ApplyComboStrategy("lkgp", []string{"p/c", "p/b", "p/a"}, "lkgp-combo-2", 1)
+	other := h.ApplyComboStrategy(context.Background(), "lkgp", []string{"p/c", "p/b", "p/a"}, "lkgp-combo-2", 1)
 	if other[0] != "p/c" {
 		t.Fatalf("second combo first order: got %v, want p/c first", other)
 	}
@@ -72,7 +73,7 @@ func TestComboOrderStrategies_RandomPermutesTheChain(t *testing.T) {
 	h := NewChatHandler(nil)
 	models := []string{"p/a", "p/b", "p/c", "p/d"}
 
-	one := h.ApplyComboStrategy("random", models, "rand-combo", 1)
+	one := h.ApplyComboStrategy(context.Background(), "random", models, "rand-combo", 1)
 	sorted := slices.Clone(one)
 	slices.Sort(sorted)
 	if !slices.Equal(sorted, []string{"p/a", "p/b", "p/c", "p/d"}) {
@@ -119,7 +120,7 @@ func TestComboOrderStrategies_StrictRandomLeadsEveryMemberOncePerDeck(t *testing
 func TestComboOrderStrategies_SingleMemberCombosUntouched(t *testing.T) {
 	h := NewChatHandler(nil)
 	for _, strategy := range []string{"lkgp", "least-used", "random", "strict-random"} {
-		got := h.ApplyComboStrategy(strategy, []string{"p/only"}, "single-"+strategy, 1)
+		got := h.ApplyComboStrategy(context.Background(), strategy, []string{"p/only"}, "single-"+strategy, 1)
 		if !slices.Equal(got, []string{"p/only"}) {
 			t.Fatalf("%s single member: got %v, want [p/only]", strategy, got)
 		}
@@ -165,7 +166,7 @@ func BenchmarkApplyComboStrategy(b *testing.B) {
 	for _, strategy := range []string{"lkgp", "least-used", "random", "strict-random"} {
 		b.Run(strategy, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				h.ApplyComboStrategy(strategy, models, "bench-combo", 1)
+				h.ApplyComboStrategy(context.Background(), strategy, models, "bench-combo", 1)
 			}
 		})
 	}

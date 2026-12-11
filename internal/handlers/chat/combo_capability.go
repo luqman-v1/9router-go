@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"net/http"
@@ -64,13 +65,13 @@ func noteRequestScoped(slot **upstreamError, ue *upstreamError) {
 	}
 }
 
-func (h *ChatHandler) comboFallbackCombos(comboName string) []string {
+func (h *ChatHandler) comboFallbackCombos(ctx context.Context, comboName string) []string {
 	if h.Repo == nil || comboName == "" {
 		return nil
 	}
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
-		log.Warn("combo", "comboFallbackCombos GetSettings failed", "error", err)
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
+		log.Warn("combo", "comboFallbackCombos settings row unreadable for this request")
 		return nil
 	}
 	cfg, ok := settings.ComboStrategies[comboName]
@@ -535,12 +536,12 @@ func modelEntryCapsMapped(modelEntry string, prefixToNode map[string]string) pro
 // A settings read that fails is treated as "not set" rather than as an error:
 // the caller is mid-request with a combo to route, and the rotation strategy
 // is the behaviour every combo had before the flag existed.
-func (h *ChatHandler) comboRespectsStoredOrder(comboName string) bool {
+func (h *ChatHandler) comboRespectsStoredOrder(ctx context.Context, comboName string) bool {
 	if h.Repo == nil || comboName == "" {
 		return false
 	}
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return false
 	}
 	cfg, ok := settings.ComboStrategies[comboName]

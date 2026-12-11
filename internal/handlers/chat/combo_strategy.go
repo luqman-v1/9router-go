@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -51,7 +52,7 @@ func NormalizeComboWeights(models []string, rawWeights map[string]int) map[strin
 	return weights
 }
 
-func (h *ChatHandler) resolveComboWeights(comboName string, explicitWeights ...map[string]int) map[string]int {
+func (h *ChatHandler) resolveComboWeights(ctx context.Context, comboName string, explicitWeights ...map[string]int) map[string]int {
 	if len(explicitWeights) > 0 && explicitWeights[0] != nil {
 		return explicitWeights[0]
 	}
@@ -60,14 +61,14 @@ func (h *ChatHandler) resolveComboWeights(comboName string, explicitWeights ...m
 	}
 
 	// 1. Settings comboStrategies[comboName].weights
-	if settings, err := h.Repo.GetSettings(); err == nil && settings != nil {
+	if settings := h.settingsForRequest(ctx); settings != nil {
 		if cs, ok := settings.ComboStrategies[comboName]; ok && len(cs.Weights) > 0 {
 			return cs.Weights
 		}
 	}
 
 	// 2. combo.Models in DB
-	if combo, err := h.Repo.GetComboByName(comboName); err == nil && combo != nil {
+	if combo, err := h.Repo.GetComboByNameForRequest(ctx, comboName); err == nil && combo != nil {
 		if weights := combo.ModelWeights(); len(weights) > 0 {
 			return weights
 		}
@@ -208,28 +209,28 @@ func orderSeatsByWeights(models []string, weights map[string]int, currentWeights
 // ApplyComboStrategy rotates the array of models based on the selected strategy.
 // Supports optional explicit weights map for weighted round-robin.
 // It treats every call as a new turn (backward-compatible wrapper).
-func (h *ChatHandler) ApplyComboStrategy(strategy string, models []string, comboName string, stickyLimit int, weights ...map[string]int) []string {
+func (h *ChatHandler) ApplyComboStrategy(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, weights ...map[string]int) []string {
 	var w map[string]int
 	if len(weights) > 0 {
 		w = weights[0]
 	}
-	return h.applyComboStrategy(strategy, models, comboName, stickyLimit, true, w)
+	return h.applyComboStrategy(ctx, strategy, models, comboName, stickyLimit, true, w)
 }
 
 // ApplyComboStrategyWeighted rotates models using weighted round-robin with explicit weights.
-func (h *ChatHandler) ApplyComboStrategyWeighted(strategy string, models []string, comboName string, stickyLimit int, weights map[string]int) []string {
-	return h.applyComboStrategy(strategy, models, comboName, stickyLimit, true, weights)
+func (h *ChatHandler) ApplyComboStrategyWeighted(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, weights map[string]int) []string {
+	return h.applyComboStrategy(ctx, strategy, models, comboName, stickyLimit, true, weights)
 }
 
 // applyComboStrategy is ApplyComboStrategy with turn awareness: the rotation
 // index advances only on a new turn (newTurn=true), so a mid-turn tool-use
 // sequence stays on the same provider/model.
-func (h *ChatHandler) applyComboStrategy(strategy string, models []string, comboName string, stickyLimit int, newTurn bool, explicitWeights ...map[string]int) []string {
-	return h.applyComboStrategyWithSeats(strategy, models, comboName, stickyLimit, newTurn, nil, explicitWeights...)
+func (h *ChatHandler) applyComboStrategy(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, newTurn bool, explicitWeights ...map[string]int) []string {
+	return h.applyComboStrategyWithSeats(ctx, strategy, models, comboName, stickyLimit, newTurn, nil, explicitWeights...)
 }
 
-func (h *ChatHandler) applyComboStrategyWithSeats(strategy string, models []string, comboName string, stickyLimit int, newTurn bool, comboOwnModels []string, explicitWeights ...map[string]int) []string {
-	return h.applyComboStrategyForConversation(strategy, models, comboName, stickyLimit, newTurn, "", comboOwnModels, explicitWeights...)
+func (h *ChatHandler) applyComboStrategyWithSeats(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, newTurn bool, comboOwnModels []string, explicitWeights ...map[string]int) []string {
+	return h.applyComboStrategyForConversation(ctx, strategy, models, comboName, stickyLimit, newTurn, "", comboOwnModels, explicitWeights...)
 }
 
 // conversationFingerprint identifies a conversation across its turns.
@@ -275,7 +276,7 @@ func conversationFingerprint(body []byte) string {
 // across seats. Without that, sticky=1 advances on every request and turn 2 of a
 // conversation lands on a different account — which a provider that binds
 // conversations to accounts rejects outright.
-func (h *ChatHandler) applyComboStrategyForConversation(strategy string, models []string, comboName string, stickyLimit int, newTurn bool, convKey string, comboOwnModels []string, explicitWeights ...map[string]int) []string {
+func (h *ChatHandler) applyComboStrategyForConversation(ctx context.Context, strategy string, models []string, comboName string, stickyLimit int, newTurn bool, convKey string, comboOwnModels []string, explicitWeights ...map[string]int) []string {
 	if len(models) <= 1 {
 		return models
 	}
@@ -321,7 +322,7 @@ func (h *ChatHandler) applyComboStrategyForConversation(strategy string, models 
 			newTurn = false
 		}
 
-		resolvedWeights := h.resolveComboWeights(comboName, explicitWeights...)
+		resolvedWeights := h.resolveComboWeights(ctx, comboName, explicitWeights...)
 		normWeights := NormalizeComboWeights(models, resolvedWeights)
 		if normWeights != nil {
 			return advanceWeightedRotation(state, models, normWeights, stickyLimit, newTurn, comboOwnModels)
