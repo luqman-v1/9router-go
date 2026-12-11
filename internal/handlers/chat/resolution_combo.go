@@ -43,7 +43,7 @@ func (h *ChatHandler) expandComboModels(ctx context.Context, models []string, vi
 			if h.Repo == nil || visiting[m] {
 				continue
 			}
-			if combo, err := h.Repo.GetComboByName(m); err == nil && combo != nil && combo.Models != "" {
+			if combo, err := h.Repo.GetComboByNameForRequest(ctx, m); err == nil && combo != nil && combo.Models != "" {
 				subModels := combo.ModelNames()
 				if len(subModels) == 0 {
 					_ = json.Unmarshal([]byte(combo.Models), &subModels)

@@ -300,7 +300,7 @@ func (h *ChatHandler) applySmartRouting(ctx context.Context, body []byte, comboM
 	}
 
 	cfg := db.ComboStrategy{}
-	if settings, err := h.Repo.GetSettings(); err == nil && settings != nil {
+	if settings := h.settingsForRequest(ctx); settings != nil {
 		if saved, ok := settings.ComboStrategies[comboName]; ok {
 			cfg = saved
 		}

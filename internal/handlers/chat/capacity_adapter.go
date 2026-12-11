@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -95,11 +96,11 @@ func normalizeCapEntry(raw any) adapterEntry {
 // vision and audioInput enabled-and-empty, which resolve to the default pool
 // model below — so an image request is not silently forwarded to a text-only
 // model because the row predates the toggle.
-func (h *ChatHandler) capacityAdapterPools() map[string]any {
+func (h *ChatHandler) capacityAdapterPools(ctx context.Context) map[string]any {
 	if h.Repo == nil {
 		return nil
 	}
-	settings, err := h.Repo.GetSettingsRaw()
+	settings, err := h.Repo.SettingsRawForRequest(ctx)
 	if err != nil || settings == nil {
 		return nil
 	}
@@ -253,11 +254,11 @@ func capabilityFlag(caps providers.Capabilities, cap string) bool {
 // pool is invisible to it — without the filter below an operator restricting a
 // key to one model would still have its traffic silently rerouted to a pool
 // model it never allowed. keyID may be empty, which means "no allowlist".
-func (h *ChatHandler) AugmentModelsWithCapacityAdapter(models []string, required map[string]bool, keyID string) ([]string, string) {
-	return h.augmentModelsWithCapacityAdapter(models, required, keyID)
+func (h *ChatHandler) AugmentModelsWithCapacityAdapter(ctx context.Context, models []string, required map[string]bool, keyID string) ([]string, string) {
+	return h.augmentModelsWithCapacityAdapter(ctx, models, required, keyID)
 }
 
-func (h *ChatHandler) augmentModelsWithCapacityAdapter(models []string, required map[string]bool, keyID string) ([]string, string) {
+func (h *ChatHandler) augmentModelsWithCapacityAdapter(ctx context.Context, models []string, required map[string]bool, keyID string) ([]string, string) {
 	hard := requiredHardCaps(required)
 	if len(hard) == 0 || len(models) == 0 {
 		return models, "fallback"
@@ -280,7 +281,7 @@ func (h *ChatHandler) augmentModelsWithCapacityAdapter(models []string, required
 		}
 	}
 
-	pools := h.capacityAdapterPools()
+	pools := h.capacityAdapterPools(ctx)
 	pool := h.adapterModels(pools)
 	patterns := h.allowedModelPatterns(keyID)
 	injected := make([]string, 0, len(pool))

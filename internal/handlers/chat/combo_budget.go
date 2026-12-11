@@ -47,9 +47,9 @@ func comboBudgetKey(comboName string) string {
 // comboBudgetExhausted reports whether the combo has already spent its call
 // ceiling inside the current window, and prunes expired windows as a side
 // effect of the same lock.
-func (h *ChatHandler) comboBudgetExhausted(comboName string) bool {
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
+func (h *ChatHandler) comboBudgetExhausted(ctx context.Context, comboName string) bool {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return false
 	}
 	cfg, ok := settings.ComboStrategies[comboName]
@@ -82,9 +82,9 @@ func (h *ChatHandler) comboBudgetExhausted(comboName string) bool {
 // requests rather than offered ones. A request that every member refused
 // still consumed the operator's budget intent, so it is charged here too —
 // the caller records on the path that already knows a dispatch happened.
-func (h *ChatHandler) recordComboBudgetCall(comboName string) {
-	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil {
+func (h *ChatHandler) recordComboBudgetCall(ctx context.Context, comboName string) {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return
 	}
 	cfg, ok := settings.ComboStrategies[comboName]
