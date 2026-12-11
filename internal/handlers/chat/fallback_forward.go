@@ -1124,18 +1124,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 }
 
 // shouldSanitizeOpenAITools reports whether Gemini-style tool schema sanitization
-// (which strips JSON Schema keywords like additionalProperties) should run for
-// this upstream provider. OpenAI and Codex upstreams require additionalProperties:false
-// on strict schemas, so they must not have it stripped.
-func shouldSanitizeOpenAITools(provider string, cfg *providers.ProviderConfig) bool {
-	if cfg != nil && cfg.IsGeminiOpenAICompat() {
-		return true
-	}
-	if provider == "codex" || provider == "openai" || strings.HasPrefix(provider, "openai-") {
-		return false
-	}
-	if cfg != nil && cfg.Format == "openai-responses" {
-		return false
-	}
-	return true
+// should run for this upstream. The sanitizer removes JSON Schema keywords such
+// as additionalProperties; only the Gemini OpenAI-compatible wire needs that
+// cleanup. OpenAI Chat Completions and Responses wires require strict schemas to
+// retain additionalProperties: false.
+func shouldSanitizeOpenAITools(_ string, cfg *providers.ProviderConfig) bool {
+	return cfg != nil && cfg.IsGeminiOpenAICompat()
 }
