@@ -16,7 +16,7 @@ type CodexStreamState struct {
 	CurrentEvent      string
 	OutputLength      int
 	ToolCallCount     int
-	Completed         bool   // response.completed seen — finish chunk already emitted
+	Completed         bool   // response.completed or response.incomplete seen — finish chunk already emitted
 	UpstreamErr       []byte // raw upstream {"type":"error",...} event, if any
 	CurrentToolCallID string
 	ToolCallIdx       map[string]int
@@ -450,11 +450,35 @@ func ProcessCodexEvent(data string, state *CodexStreamState, responseID string, 
 			}
 		}
 		return nil
-	case "response.completed":
+	case "response.completed", "response.incomplete", "response.done":
 		state.Completed = true
 		finishReason := "stop"
 		if state.ToolCallCount > 0 {
 			finishReason = "tool_calls"
+		}
+		// response.incomplete is a terminal the upstream truncated on purpose:
+		// the answer stopped at the output limit or behind the content filter.
+		// Reporting it as a plain "stop" told the client a cut turn was whole,
+		// so it never continued. The Chat spelling of both is a finish_reason.
+		resp, _ := event["response"].(map[string]any)
+		status, _ := resp["status"].(string)
+		if eventType == "response.incomplete" || status == "incomplete" {
+			reason := ""
+			if details, ok := resp["incomplete_details"].(map[string]any); ok {
+				reason, _ = details["reason"].(string)
+			}
+			switch reason {
+			case "max_output_tokens":
+				finishReason = "length"
+			case "content_filter":
+				finishReason = "content_filter"
+			default:
+				// No upstream reason, or one with no Chat spelling (a cut
+				// tool call): still never report a truncated turn as "stop".
+				if finishReason == "stop" {
+					finishReason = "length"
+				}
+			}
 		}
 		chunk := map[string]any{
 			"id":      responseID,
