@@ -188,17 +188,26 @@ func (h *ChatHandler) activeAdapterStrategy(required map[string]bool, pools map[
 // modelSatisfiesHard reports whether a "provider/model" entry covers every
 // required hard capability.
 func modelSatisfiesHard(modelEntry string, hardRequired []string) bool {
+	return modelSatisfiesHardMapped(modelEntry, hardRequired, nil)
+}
+
+// modelSatisfiesHardMapped is modelSatisfiesHard with the provider-node map:
+// a custom node's seat resolves to the node id its declared capabilities
+// are stored under, not its display prefix, which the tables do not know.
+// A nil map keeps alias-only resolution.
+func modelSatisfiesHardMapped(modelEntry string, hardRequired []string, prefixToNode map[string]string) bool {
 	if !strings.Contains(modelEntry, "/") {
 		// A combo name carries no capability of its own. Upstream's
 		// modelSatisfies splits on "/" the same way, so a combo entry never
 		// satisfies a hard cap and the pool is consulted instead.
 		return false
 	}
-	provider, model, _ := strings.Cut(modelEntry, "/")
-	// Members are stored with operator-facing aliases (kr/… for kiro), but the
-	// capability tables are keyed by provider id. Resolve first or an alias
-	// entry only matches by luck of the generic pattern table.
-	caps := providers.GetCapabilitiesForModel(resolveProviderAlias(provider), model)
+	// Members are stored with operator-facing spellings (kr/… for kiro, a
+	// custom node's display prefix), but the capability tables and the
+	// per-node declarations are keyed by provider id. Resolve first or the
+	// entry only matches by luck of the generic pattern table — and a
+	// custom seat an operator declared vision-capable reads incapable.
+	caps := modelEntryCapsMapped(modelEntry, prefixToNode)
 	for _, c := range hardRequired {
 		if !capabilityFlag(caps, c) {
 			return false
@@ -254,8 +263,19 @@ func (h *ChatHandler) augmentModelsWithCapacityAdapter(models []string, required
 		return models, "fallback"
 	}
 
+	// Resolve custom-node seats to their node ids once: a seat the operator
+	// declared capable (caps override / custom-model caps under the node id)
+	// must satisfy the hard caps here, or the pool is injected in front of a
+	// combo that already covers the request. A failed prefix read degrades
+	// to alias-only resolution, never to a failed request.
+	prefixToNode, perr := h.nodePrefixToIDMap()
+	if perr != nil {
+		log.Warn("chat", "provider node prefixes unavailable for capacity adapter", "error", perr)
+		prefixToNode = nil
+	}
+
 	for _, m := range models {
-		if modelSatisfiesHard(m, hard) {
+		if modelSatisfiesHardMapped(m, hard, prefixToNode) {
 			return models, "fallback"
 		}
 	}
@@ -265,7 +285,7 @@ func (h *ChatHandler) augmentModelsWithCapacityAdapter(models []string, required
 	patterns := h.allowedModelPatterns(keyID)
 	injected := make([]string, 0, len(pool))
 	for _, m := range pool {
-		if slices.Contains(models, m) || !modelSatisfiesHard(m, hard) {
+		if slices.Contains(models, m) || !modelSatisfiesHardMapped(m, hard, prefixToNode) {
 			continue
 		}
 		if !modelAllowed(patterns, h.accessCandidates(m)...) {

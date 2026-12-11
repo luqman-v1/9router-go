@@ -298,7 +298,7 @@ func (p providerPreferences) filterByRequirements(candidates []string, prefixToN
 		return candidates
 	}
 	return lo.Filter(candidates, func(entry string, _ int) bool {
-		return modelSatisfiesHard(entry, required)
+		return modelSatisfiesHardMapped(entry, required, prefixToNode)
 	})
 }
 
@@ -351,7 +351,7 @@ func (p providerPreferences) allowsSingle(providerID, model string, prefixToNode
 	// The parameter requirement is checked the same way, against the model
 	// that is about to be dispatched a parameter it may not support.
 	if keys := requiredCapabilityKeys(p.Requirements); len(keys) > 0 {
-		if !modelSatisfiesHard(id+"/"+model, keys) {
+		if !modelSatisfiesHardMapped(id+"/"+model, keys, prefixToNode) {
 			return fmt.Errorf("provider %q (model %q) does not support every parameter the request carries (%s)",
 				id, model, strings.Join(keys, ","))
 		}
