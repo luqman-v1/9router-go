@@ -1,5 +1,403 @@
 # Changelog
 
+## [v1.9.19-exp.3] - 2026-12-11
+
+### fix(combo): a custom provider seat is no longer demoted behind registry providers by the capability reorder
+
+- **Symptom:** in a combo with strategy `fallback` whose first seat is a custom provider node (`bn/<model>`), every image/tool request was served by a later registry provider seat and the custom upstream was never dialed — even though the same custom model answers fine when requested directly.
+- **Root cause:** after the strategy ordered the chain, `ReorderByCapabilities` re-tiered every seat by declared capability. The registry tables hold no row for a custom node, so a missing flag (vision, tools) read as a declared incapability (tier 2) and sank the custom seat behind any registry member that declares the capability. The lookup also used the node's display prefix, so capabilities an operator declared for that model (stored under the node id) were invisible to the tiering, the capacity-pool gate, the legacy-media strip, and the `provider.require_parameters` filter.
+- **Fix:** capability resolution for combo seats now resolves the entry's provider to the id it dispatches through (node id for a custom prefix, canonical id for a registry alias) via the existing `entryProviderID` helper, so declared custom-node capabilities count everywhere. A seat that dispatches through a custom provider node is never demoted for a capability flag the tables do not declare — absence of a registry row is not evidence the upstream cannot serve it, and only the custom upstream's own error may advance the chain. Registry seats keep the full tiering (a known text-only built-in still sinks behind a known-capable one), so the pinned vision-float behaviour for built-in combos is unchanged. No model is dropped; fallback advancement on a real upstream failure is untouched.
+- **Verified:** new unit tests (`TestReorderByCapabilities_CustomSeatKeepsItsPosition`, `TestModelSatisfiesHardMapped_CustomCapsUnderNodeID`) and integration tests (`TestComboFallbackCustomSeatFirstServesImageRequest`, `TestComboFallbackCustomSeatFailureAdvancesToRegistrySeat`) driving the real router with a custom node seat first and a registry vision seat second. On the base code the integration test fails with the custom upstream receiving 0 requests (`[combo] auto-switch caps=tools,vision model=openai/gpt-4o`); after the fix the custom seat serves and a failing custom seat still advances to the registry seat. Full `internal/handlers/chat` suite and the combo/vision integration subset pass (the legacy-media node-map load is lazy, so a text-only request still scans `providerNodes` exactly once — `TestRequestReadsResolvesModelOncePerRequest`).
+
+### fix(chat): record readable error message on 499 client cancellations
+
+When a client disconnected mid-stream (`context.Canceled` or
+`http2: response body closed`), `extractErrorText([]byte(err.Error()))` returned
+`""` because Go's error string is not JSON, so `LogFailure` fell back to
+`"request failed"` in `requestDetails.response.error`.
+
+`LogFailure` now sets `"client canceled request"` when `message == ""` and
+`isClientCanceled(ctx, err)` is true, while keeping `requestDetails.status = "error"`
+unchanged so diagnostic queries and existing tests keep matching.
+
+| File | What changed |
+|---|---|
+| `internal/handlers/chat/usage_detail.go` | Set `"client canceled request"` fallback when `isClientCanceled(ctx, err)` is true |
+| `internal/handlers/chat/logfailure_abort_test.go` | Added `TestLogFailureClientCancelUsesReadableMessage` |
+
+Verification:
+
+```
+go vet ./internal/handlers/chat
+go test -count=1 ./internal/handlers/chat -run "TestLogFailure" -v
+```
+
+### fix(dashboard): preserve Antigravity weekly quota when 5h window is exhausted
+
+`fetchAntigravityDashboardUsage` called `antigravityReconcileFamily` unconditionally
+for every `*_weekly` key whenever all models in that family reported
+`remainingFraction: 0`. That reconcile was intended only for tiers without a
+separate 5h session bucket (Free Starter reporting `remainingFraction: 1` on
+weekly when the whole family is exhausted), so on Pro/Ultra accounts that have
+both `5h` and `weekly` buckets, exhausting the 5h window forced the weekly row
+to `0%` even while weekly quota remained.
+
+`quotas[key] = wq` now lands first, and `antigravityReconcileFamily` runs only
+for families that have no corresponding `*_session` bucket in `weekly`.
+
+| File | What changed |
+|---|---|
+| `internal/handlers/dashboard/usage_antigravity.go` | Guard `antigravityReconcileFamily` on `!hasBucket("*_session")` per family |
+| `internal/handlers/dashboard/usage_antigravity_test.go` | Added `TestFetchAntigravityDashboardUsage_Exhausted5hPreservesWeekly` and `TestFetchAntigravityDashboardUsage_WeeklyOnlyStillReconcilesExhaustedFamily` |
+
+Verification:
+
+```
+go vet ./internal/handlers/dashboard
+go test -count=1 ./internal/handlers/dashboard -run "TestFetchAntigravityDashboard" -v
+```
+
+### fix(minimax): retry transient 500s on the daily check-in and say what MiniMax answered
+
+- The international site's minimax-cloud signin endpoints (`signin/status`, `signin/claim`) answer HTTP 500 intermittently: on 2026-12-11 most international accounts hit it while the same request succeeded moments later (magpie-community/plugins#2326, merged `d77ea1b7`; reproduced live against a real `minimax-code-global` login — the status read needed 10 attempts and the claim 3). The check-in made one attempt per call, so a flaky 500 surfaced in the quota tracker as a bare `failed: check-in: HTTP 500` with the reply body dropped.
+- `retryMiniMaxCheckinCall` re-asks the status read and the claim while they answer 5xx (bounded at 10 attempts, 500ms doubling to a 3s cap). A 401 is never retried there — it still falls through to the single sign-in renewal. Re-asking the claim after an ambiguous 500 is safe: an already-claimed day answers `claim_result 2`. The identity lookup is deliberately not retried (different endpoint, observed reliable while signin 500'd, and the 401-renewal path needs its refusal at once).
+- `miniMaxCodeHTTPError` carries a bounded, token-masked excerpt of the reply (magpie #2326's `saidIn`: JSON error/message fields, else stripped text, ~200 runes) instead of the dropped-body `HTTP %d`, and both check-in calls name themselves (`check-in status:` / `check-in claim:`) in every error, panel errors included. Both MiniMax Code sites keep their own hosts and credentials; nothing is shared between them.
+- Regression tests written first and red on the base commit with the exact single-attempt `check-in: HTTP 500`: `TestCheckMiniMaxCode_RetriesTransient500` (status 500×2 then panel, claim 500×1 then claimed) and `TestCheckMiniMaxCode_Persistent500SaysReply` (bounded retries; message `check-in status: HTTP 500: Something went wrong. Please try again later.; code 1406011050`), plus table-driven excerpt tests. The dropped-body message is the contract that changed, per magpie plugins#2326.
+- Verified: `go test ./internal/handlers/dashboard/ ./internal/minimaxcheckin/` (1675 passed), vet/gofmt clean on touched files, `make build` green; full suite 11085 passed with 2 failures proven pre-existing on the base commit in this environment (SPA-assets 404 from a stub `web/dist` in the fresh worktree — green with a full dist; a doctor port test that also fails on base while a real gateway holds the port). Live: a replay of the same signed calls claimed day 5 (+400) after retries and the 2026-12-11 `credit_type:2` batch shows in `credit/details`; the patched button itself was not re-clicked live because today was already claimed.
+
+### chore(agents): a compile-free portability pre-flight for dependency changes
+
+Changing a dependency no longer requires a cross-compile locally. The
+portability gate now has two levels, and the cheap one is the local step.
+
+**`make dep-check` — the local step.** It resolves every package of the module
+against every `CROSS_TARGETS` pair with `CGO_ENABLED=0`, using `go list`, so
+nothing is compiled. A package with no files for that target fails the check
+with "build constraints exclude all Go files". That covers both breakages a
+dependency can introduce:
+
+- a package that ships files for only some platforms (`x_linux.go` only);
+- a package that needs cgo and has no `!cgo` stub — with cgo off, a cgo-only
+  package has no files for the target at all.
+
+A cgo package that *does* have a `!cgo` stub is portable by design and is
+correctly not reported. The package list is built with `CGO_ENABLED=1` on
+purpose: with cgo disabled, `go list` itself drops a cgo-only package from the
+list, and the check would never look at it.
+
+**Measured on the reference dev box (4 vCPU, 11 GB RAM, go1.27.5), cold build
+cache:** `make dep-check` took **8.9s**; `make cross-check` took **20m34s**
+(1234s). The difference is that `cross-check` recompiles the 692-package
+dependency closure once per target, because Go's build cache is keyed per
+target.
+
+**What `dep-check` cannot see:** a type error, or an API that no longer
+matches. Those need a real compile, so `make cross-check` stays where it is —
+CI's `cross` job, on every PR. The two levels together give the same
+guarantee as the old single local loop; only the location of the minutes
+changed.
+
+Verified by injecting each failure shape into the tree: a linux-only package
+and a cgo-only package are both caught by `make dep-check` (exit 1), and a
+cgo package with a `!cgo` stub correctly passes.
+
+AGENTS.md §4.F now names the two levels, §4.I's dependency exception points
+at `dep-check`, §7's verify block and §9.E's dependency checklist use it, and
+the `docs/` playbooks were updated to match.
+
+### chore(agents): cross-platform compilation moves to CI
+
+Local development compiled for the host OS only from now on; the
+cross-platform compile is CI's job, and CI already does it on every PR.
+
+The cost that decided it, measured on the reference dev box (4 vCPU, 11 GB
+RAM, go1.27.4, `CGO_ENABLED=0`, `GOAMD64=v1`):
+
+- `make cross` — 8 binaries over 6 targets — took **18m06s** from a cold
+  build cache and 42s warm.
+- One target (`GOOS=windows GOARCH=amd64 go build ./cmd/9router-go/`) took
+  98s cold, 0.5s warm. `go build ./...` for one foreign target: 186s cold.
+- The cause is the dependency closure, not the binary: `cmd/9router-go` pulls
+  **692 packages** and Go's build cache is keyed per target, so every distinct
+  `GOOS/GOARCH` recompiles all of them. PGO makes it worse — a cold build
+  took 233s with `default.pgo` and 89s with `-pgo=off`, and the
+  PGO-instrumented artifacts are not reusable by a non-PGO build.
+- Unbounded `make -j` was the worst of the three: seven `go build`
+  invocations, each spawning up to four compiler processes, thrashed 4 cores
+  and 11 GB and took 18m06s, while `-j4` took 14m20s.
+
+**What changed:**
+
+- **AGENTS.md §4.I (new)** states the policy: `make build` + `go test ./...` +
+  `make vet-svelte` locally; cross-platform compilation is CI's job. §4.F's
+  portability condition now compiles the **whole module**
+  (`go build -o /dev/null ./...`) rather than only `./cmd/9router-go/`,
+  because the guarantee is per package — `cmd/9router-tray`, `internal/tray`,
+  `internal/dbtest` and `tools/sitegen` are not reachable from the release
+  binary, so the old loop never compiled them for a foreign target.
+- **`make cross-check`** is the copy-runnable form of that loop, and the
+  `cross` CI job now runs it on every PR, right after `make cross`.
+- **`make cross` is bounded to `-j4`** (`CROSS_JOBS`, overridable), which is
+  21% faster than the unbounded form on a 4-core box.
+
+Nothing was lost by moving the work: the `cross` job runs the same
+`make cross` the release runs, asserts each artifact's architecture with
+`file`, verifies `SHA256SUMS.txt`, and now additionally compiles every package
+for every target. That is a strictly larger gate than the old local loop —
+only the location of the minutes changed.
+
+### fix(deps): patch the Go 1.27.5, x/net and etree advisories govulncheck reports
+
+CI's `govulncheck` step failed on every pull request after the December 2026 advisories were published — `main` fails the same scan on the same code, so the gate was red for the whole repository, not for one change. The scan reports 7 reachable vulnerabilities:
+
+- `GO-2026-7052` / `GO-2026-7051` (golang.org/x/net, `net/http` and `net/http/internal/http2`): excessive CPU usage when forwarding many trailers, and the matching `net/http` advisory. Fixed in `golang.org/x/net` v0.64.0 and Go 1.27.5.
+- `GO-2026-7049`, `GO-2026-7037` (`net/http`), `GO-2026-7039` (`mime/multipart`), `GO-2026-7038` (`encoding/json/v2`): fixed in Go 1.27.5.
+- `GO-2026-6817` (github.com/beevik/etree): fixed in v1.7.1.
+
+The Go toolchain moves from 1.27.4 to 1.27.5 (`go.mod` toolchain directive plus every `go-version` pin in `.github/workflows/`), `golang.org/x/net` moves to v0.64.0 (pulling `golang.org/x/crypto` to v0.60.0), and `github.com/beevik/etree` to v1.7.1. `go mod tidy` leaves `go.mod` unchanged afterwards and the patched modules stay direct requirements.
+
+Verified: `govulncheck@v1.9.0 ./...` reports "No vulnerabilities found" on the patched tree (the same scan on `origin/main` reports 7 reachable vulnerabilities); `go build ./...` and the translator, providers, proxy, executor, chat and sso test packages pass; the opencode integration suite passes; every `CROSS_TARGETS` pair still builds with `CGO_ENABLED=0`.
+
+### handlers
+
+- A custom catalog gateway now publishes its declared token limits in /v1/models and /v1/models/info (upstream decolua/9router#a0cf3dd6). The catalog is keyed by the gateway's public prefix, while the capability chain is addressed with the provider node's storage id, which has no catalog entry of its own — so the substring table's floor was published instead. The new fill runs before the floor can claim the gap, on both endpoints, and only ever fills a zero.
+
+### media
+
+- HuggingFace router image models are served by fal-ai behind the Inference Providers router (upstream decolua/9router#3155c4da): the Hub model id resolves to its provider-resolved router path, the request carries fal's own JSON (`prompt`, `sync_mode`, `image_size`, `num_images`, and the source image as `image_url` / `image_urls`), and the reply's `images[].url` is answered as `b64_json` in the OpenAI images shape (a provider URL the gateway downloads itself, a data URI decoded). A self-hosted endpoint (the connection's own base URL) keeps the legacy `{ inputs }` payload and raw-bytes reply. The generic funnel previously POSTed the OpenAI body to the bare router URL with no model segment and relayed fal's JSON verbatim, so every mapped model failed with 422 "body.prompt: Field required".
+
+### media
+
+- Fish Audio TTS now works through its own lane (upstream decolua/9router#ca0a1345): the model id rides the HTTP `model` header, an explicit voice arrives as `reference_id` (the model's `/voice` segment first, then the body voice), and synthesis POSTs the configured base URL itself instead of the generic funnel's `/v1/audio/speech` appended to it. The four ttsConfig models (`s2.1-pro-free`, `s2.1-pro`, `s2-pro`, `s1`) are registered with kind `tts` so they stay off the LLM list.
+
+### media
+
+- A successful TTS/media request now clears the stale unavailable state a connection carries (upstream decolua/9router#688441c9): the per-model lock, the account-scoped cooldown (`rateLimitedUntil`, `lastError`, `status=error`) and the ban-failure streak, mirroring the chat lane's success bookkeeping through the shared `clearMediaAccountStateOnSuccess`. Probe traffic is excluded — one click of Test must not erase the backoff the operator relies on, while `UpdateConnectionLastUsed` still runs.
+
+### media
+
+- Codex image answers now return the usage the upstream reported (upstream decolua/9router#c430752d): the JSON body carries an `usage` member mirroring the upstream object (member names and `*_tokens_details` included), and the response carries `X-Usage-Prompt-Tokens` / `X-Usage-Completion-Tokens` / `X-Usage-Total-Tokens` with `Access-Control-Expose-Headers`. Both call sites — the Responses stream path and the native Images edits path — are covered. A turn the upstream never billed keeps the previous response shape byte-for-byte: no `usage` member and no usage headers.
+
+### providers
+
+- opencode-go now serves the Jev System One lane (upstream decolua/9router#78b84935): `jev-1.14` is registered with kind `systemone` (so it lands on the System One list and off the LLM list in /v1/models), and the provider carries `SystemoneURL` — the chat base URL swap would hit `/inference/go/openai/v1/systemone`, a path upstream does not serve.
+
+### fix(commandcode-goat): stop sending reasoning_effort "none" to the Provider API chat lane
+
+A client that turns thinking off (Claude `thinking: {type: "disabled"}`, or OpenAI `reasoning_effort: "none"`) reached `/provider/v1/chat/completions` with `reasoning_effort: "none"`, and the lane answered `400 Invalid option: expected one of "off"|"low"|"medium"|"high"|"xhigh"|"max"`. On a combo the request failed over; called directly it hard-failed.
+
+Respelling it `"off"` is not enough: a model that cannot turn thinking off refuses that too (`Model "meta/muse-ember-1.1:free" does not support reasoning_effort "off"`), and the live `/provider/v1/models` catalog does not say which models can. `sanitizeCommandcodeGoatChatBody` now drops a `"none"` effort, so the model runs at its default. Every other level passes unchanged, and a body without the field keeps its exact bytes.
+
+### proxy
+
+- Kiro token refresh fails soft on network and parse errors (upstream decolua/9router#df51ed77): a dropped packet or a 200 whose body does not parse no longer surfaces as a hard refresh failure. The current access token rides on and the next request refreshes again. HTTP verdicts on the grant (401/403, a 400 carrying invalid_grant) stay hard errors, so the park/re-auth path is unchanged.
+
+### fix(opencode): recapture the CLI v2.5.1 free-tier fingerprint and derive the project id
+
+`oc/muse-ember-1.1-free` answered 429 `FreeUsageLimitError` through this gateway while the same model from the shipped OpenCode CLI (v2.5.1) worked from the same machine, exit and key (no `OPENCODE_API_KEY`, no stored credential). REA extraction of the installed CLI binary plus live gate probes isolated three drifts, each measured to fail on its own:
+
+- **Stale harness capture.** The free-lane template and built-in tool definitions were captured from CLI v2.3.2. Rebuilt from the v2.5.1 binary (sha256 68a16c6e…, prompt recorded through its `http.request` hook in a clean-HOME empty project): `<system-update>` bullets, new Behavior/Tool Use sections, 12 built-in tools (`experimental_image_generate` dropped, descriptions refreshed). The v2.3.2 bytes still answer 429 with the new prompt, and vice versa.
+- **Wrong carrier on the Responses lane.** The harness now travels as a developer message in `input[]` (the CLI's shape) instead of `instructions`; the same bytes under `instructions` or role `system` answer 429. `include: ["reasoning.encrypted_content"]` is sent like the CLI's stateless Responses options.
+- **`x-opencode-project: global`.** The gate accounts free quota per project; `global` is only the id a CLI session gets with no directory, so every gateway drawing from it shares one exhausted bucket. The gateway now derives its project id the way `Project.resolve` does — sha1 of `git-remote:<host>/<path>` inside a checkout, else sha1 of `directory:<data dir>` — via `proxy.OpenCodeProjectID`.
+- **Egress family and wire serialization.** The gate also buckets by egress IP, and the stacks split families on a dual-stack machine: measured live, Bun fetch egresses IPv4 while Go's RFC 6724 dialer prefers IPv6, so the identical body+session answered 200 over IPv4 and 429 over IPv6. The stealth dialer now refuses tcp6. The same measurement pass aligned the wire with Bun fetch — known headers Title-Case, `x-opencode-*` lower-case, user headers in fetch's sorted order, runtime headers (`Connection`/`Host`/`Accept-Encoding`/`Content-Length`) in Bun's order on the reference HTTP/1.1 layout, and the reference ClientHello signature list completed to Bun's 11 schemes (Ed25519 and ECDSA-P521-SHA512 were missing). Gzip, `prompt_cache_key`, `max_output_tokens` and trace headers were each replayed over Bun and are not gate-checked.
+
+Also registers `muse-ember-1.1-free` (and paid `muse-ember-1.0` on zen) in the static catalogs with the feed's 1M/270k window, Responses-only formats on the oc/ocz/ocg lanes, the free-model catalogue and the dashboard model lists, so routing no longer depends on the live feed having loaded. (The catalogue rows themselves landed on `main` first, in 7d6b5440; this PR carries the free-tier mapping and the sweeper entries on top.)
+
+Verified: `TestOpenCodeHarnessMatchesCLICapture` byte-identical against the v2.5.1 capture; new flat-lane developer-placement, project-derivation, catalog-window and routing tests (the placement and muse-ember format/windows fail on the base); `go test ./internal/translator/ ./internal/providers/ ./internal/proxy/... ./internal/handlers/chat/` and the opencode integration suite pass. Tool-count assertions moved 13 → 12 to the recapture (the contract the old assertions pinned was the v2.3.2 capture), and the reference-layout signature count moved 9 → 11 to the measured Bun hello. Live proof after the transport fix: the fixed gateway binary answered 200 for `muse-ember-1.1-free` through `/v1/chat/completions`, and exact gateway-body replays over Bun answered 200 across the gzip/`max_output_tokens`/`prompt_cache_key`/trace-header variants. Residual, measured the same night: a brand-new session+prompt pair still answers 429 until the gate's daily uncached-token window resets (retry-after ≈ 07:25 WIB) — in that window fresh CLI sessions are refused too while cache-warm established sessions pass, so the first free-lane request after a reset is the one that warms the gateway's stable session.
+
+### translator
+
+- Codex dispatch no longer sends `uniqueItems` in tool schemas (upstream decolua/9router#9e44d6cc). The Responses-shaped `tools[].parameters` never passed through the chat-shaped normalizers, so the keyword reached the upstream and 400'd the request; the strip runs in the shared `NormalizeToolSchemasForProvider`, which the fallback pipe and the chat forward both call. Neighbouring keywords (`default`, `enum`, `required`, `items`, `description`) are untouched, and a schema without the keyword leaves the body byte-identical so the prompt cache key holds. The chat shape (`tools[].function.parameters`) is deliberately out of scope.
+
+### fix(opencode): route Muse Ember and Muse Wonder on the Responses lane
+
+- `oc/muse-ember-1.1-free` completed exactly one agent turn and never continued: the first tool call came back, the tool result never did. The model's OpenCode roster entry lists Responses as its only API (`api={responses}`, `recommended_api=responses`, probed live 2026-12-10), but no static table knew the family, so a cold gateway sent it to the chat adapter — which mints a `function_call_output` with no valid `output` for a tool result and answers 400 `validation_error` (`input/N/output`) on the second turn. The feed-declared lane that would have saved it only populates after a live-catalog fetch for an `opencode` connection, which a keyless free-lane install may never trigger.
+- Declare `muse-ember-*` and `muse-wonder-*` Responses-only in the static fallbacks (`isOpencodeResponsesModel`, the OpenCode family formats, the zen/go format tables), mirroring the subq-savant fix (#2075): a Chat client's tool history now becomes `function_call` + `function_call_output` items with string output on `/responses`.
+- Capability gate (§3.E): the ids resolved to the 128000/4096 floor and `Reasoning=false`. Pin the feeds' own windows (Ember 1048576/270000, Wonder 1048576/131072) with reasoning/tools/vision caps and family patterns, register the ids on the `oc`/`ocz`/`ocg` lanes, badge `muse-ember-1.1-free` as a keyless free model, and price the paid siblings from the feed (Ember 0.1/0.5, Wonder 4/20 per 1M).
+- Regression tests: `TestForwardOpencode_MuseEmberToolHistoryUsesResponses`, `TestForwardOpencodeGoFree_MuseEmberUsesResponses`, `TestGetModelFormats_MuseEmberWonderAreResponsesOnly`, `TestMuseEmberWonderPaidWindows` — all fail on the base commit (chat lane picked, floor caps) and pass with the fix. Not an upstream parity port: upstream `decolua/9router` has no Muse Ember entry yet; the live OpenCode roster is the source.
+
+### providers
+
+- Generic error rules now cover quota wording the table missed (upstream decolua/9router#89cc5698): `tokens per minute` / `requests per minute` earn a backoff and rotation instead of failing through with no verdict, and `exceeded your current quota` earns the quota cooldown instead of the transient default.
+- `rate_limit_exceeded` is deliberately left provider-scoped: it is free-pi's own spelling and the vendor-code scope invariant keeps it in `ProviderErrorRules`.
+
+### refactor(proxy): split the zero-content probe out of empty_success.go
+
+`internal/proxy/empty_success.go` was 588 LOC and held two concerns: classifying an unusable 200 body (HTML error page, `{"error": …}` envelope, empty event stream) and the zero-content probe that turns a 2xx JSON body with no usable content into `ZeroContentError`.
+
+| File | LOC | Domain |
+|---|---:|---|
+| `empty_success.go` | 308 | upstream-failure classification: status/message extraction, body kind |
+| `empty_success_zerocontent.go` | 279 | one-shot zero-content detection (`ZeroContentError`), context arming, probe helpers |
+
+The probe block moved verbatim (byte-identical to the original lines) within the same `proxy` package, so no caller changed and the proxy tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/proxy/
+go vet ./internal/proxy/
+go test ./internal/proxy/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/proxy/   # 0 issues
+go test ./... -count=1               # full suite
+```
+
+Refs #1516
+
+### proxy
+
+- The Kiro live catalog refresh now sends the `TokenType` header for API-key and external-IdP credentials (upstream decolua/9router#ba2bbd68): those connections previously read as Builder ID sessions, drew `400 Invalid profileArn`, and silently fell back to the static catalog. The token-type rule moved to `providers.KiroTokenType`, shared with the request path so the two cannot drift.
+- The catalog refresh also drops a stored `profileArn` for account-bound credentials (API key, IdP, external IdP) — it belongs to another account. OAuth/social connections keep sending it.
+
+### proxy
+
+- Mistral Vibe requests now carry `metadata.call_source="vibe_code"` so Vibe-scoped keys draw their own allowance instead of the generic api_budget (upstream decolua/9router#e1dbbd82). Only a missing or empty label is filled; an explicit client value and a non-object `metadata` member are preserved untouched. Applied ahead of the Responses early return so both wire shapes carry it.
+
+### proxy
+
+- OpenDesign chat lane now lifts vendor reasoning aliases (`reasoning` / `reasoning_details[]`) into `reasoning_content` for OpenAI-shaped clients (upstream decolua/9router#9fe7ccb0). The lane writes the upstream body itself, so the generic passthrough's lift never ran; the lift is applied at the lane's SSE writer, chat lane only.
+- Fixed a latent bug in the shared SSE payload patch reader: when the final read carried its bytes together with io.EOF, the tail was patched as one blob, so every payload in a multi-line tail passed through unpatched.
+
+### translator
+
+- Gemini 4 Hydrogen long-decode output cap raised from 256,000 to 1,048,576 (upstream decolua/9router#109e4816, GEMINI_LONG_DECODE_MAX_OUTPUT). Requests between 256k and 1M are no longer truncated before dispatch; the cap still clamps above 1,048,576, and non-Hydrogen models keep the 65,536 Antigravity ceiling.
+
+### capabilities
+
+- glm-5.4 now declares image, video and document input on every lane that serves
+  it (upstream decolua/9router#1c6051a9 parity). The zcode exact entry gains the
+  flags and a new `*glm-5.4*` pattern row carries them (with the 1M window) to
+  lanes without an exact entry, which previously fell to the 200k `*glm-5*`
+  floor and had their modalities stripped.
+
+### refactor(providers): split the capability detail surface out of capabilities.go
+
+`internal/providers/capabilities.go` was 593 LOC and held two surfaces: the plain `GetCapabilitiesForModel` resolution, and the richer detail surface (`CapabilitiesDetail`, combo aggregation, and the dashboard-facing detail lookup with its custom-model overlay).
+
+| File | LOC | Domain |
+|---|---:|---|
+| `capabilities.go` | 347 | `Capabilities` shape, static resolution, merge |
+| `caps_detail.go` | 246 | detail/combo types, aggregation, detail lookup, custom overlay |
+
+The detail block moved verbatim (byte-identical to the original lines) within the same `providers` package, so no caller changed and the provider tests run unedited. Only the imports each side needs were adjusted.
+
+Verification:
+
+```
+go build ./internal/providers/
+go vet ./internal/providers/
+go test ./internal/providers/ -count=1   # ok
+golangci-lint run --new-from-rev=origin/main ./internal/providers/   # 0 issues
+go test ./... -count=1                   # full suite
+```
+
+Refs #1516
+
+### feat(pricing): sync list prices from models.dev daily catalog
+
+- Extend the daily models.dev catalog sync to parse and persist per-provider
+  list prices (schema v3 `prices`), keyed `<provider>:<model>` like limits.
+- Add `providers.GetCatalogPricing` with provider-alias and model-spelling
+  resolution, distinguishing absent price from explicit zero.
+- Wire synced price into `pricing.GetPricingForModel` between the explicit
+  provider override and the static tables; keep last-known-good data on
+  malformed/network failure.
+- Add offline tests for sync without limits, explicit zero, missing entry,
+  failed-refresh retention, precedence, and fallback.
+
+### feat(web): let the operator order the provider sections on Quota Tracker
+
+The Quota Tracker drew every provider in whatever order the connection list
+arrived in, so the provider an operator watches all day could sit below six
+others they never open. Each section header now carries a drag handle and a
+pair of arrow buttons, and the arrangement survives a reload.
+
+| File | What changed |
+|---|---|
+| `web/src/components/quota/connections.ts` | `orderProviderGroups()` applies a saved order, drops ids this build no longer renders, and appends providers the order does not name |
+| `web/src/components/quota/types.ts` | `PROVIDER_ORDER_STORAGE_KEY` beside the other per-browser quota keys |
+| `web/src/components/quota/connections.test.ts` | 5 cases: arrange, empty order, removed provider, new provider, inner order preserved |
+| `web/src/components/QuotaTrackerView.svelte` | order state, drag handlers, arrow buttons |
+
+The order is a per-browser reading preference, not gateway policy, so it lives
+in `localStorage` beside `quotaAutoRefresh` rather than in `settings` — a second
+machine keeps its own arrangement and nothing has to be validated server-side.
+
+Two properties the render depends on, both covered by the tests above:
+
+- **A saved id that no longer exists is ignored**, not rendered as an empty
+  section. A provider removed from the catalog leaves a stale entry behind.
+- **A provider missing from the saved order lands after the arranged ones.** A
+  provider added after the operator arranged the list must not be frozen out of
+  view or jump to the top.
+
+The header is now the drag target and a separate button is the collapse toggle;
+the old single button could not be both. Arrow buttons carry
+`aria-label="Move <provider> up|down"`, disable at the ends, and are the keyboard
+path, since a drag is mouse-only. They reveal on hover or `:focus-within`.
+
+Verification:
+```
+cd web && bun run ratchet:svelte   # 0 unresolved identifiers, 0 errors
+cd web && bun test src/components/quota   # 45 pass
+cd web && bunx oxlint --deny-warnings     # clean
+cd web && bun run build                   # ok, 1943 KB → 402 KB brotli
+```
+
+Checked in a real browser against a running gateway: a move-down click stores
+`["codex","antigravity",…]` and the sections swap; a drag of the last section
+onto the first stores `["ollama","codex",…]`; a reload keeps both; a saved
+order naming a deleted provider renders the rest and skips the dead id; no
+console errors.
+
+### fix(oauth): server-issue single-use state binding for OAuth reconnect
+
+On top of the merged reconnect-in-place feature (#2027), bind every reconnect
+flow to a server-issued, single-use state so a client-supplied `?state=` can no
+longer select which connection row a reconnect targets.
+
+- `internal/handlers/oauth/callback.go`: add `reconnect map[string]reconnectFlowEntry`
+  to `callbackRelay` with `bindReconnect` (TTL-pruned, bounded) and single-use
+  `takeReconnect`.
+- `internal/handlers/oauth/authcode.go`: `HandleAuthCodeAuthorize` reads
+  `reconnectConnectionId`, validates the target row, always server-issues
+  `state` and binds it; ordinary login unchanged. `HandleAuthCodeExchange`
+  consumes the binding before any upstream call; missing/blank/forged/mismatched
+  or replayed state fails closed with 400.
+- `web/src/api/endpoints/oauth.ts`: `authcodeAuthorize` accepts optional
+  `reconnectConnectionId`.
+- `web/src/components/connections/ProviderOAuthModal.svelte`: pass
+  `reconnectConnectionId` into `authcodeAuthorize`.
+
+Regression tests cover missing/blank state, forged state, cross-row binding,
+replay, client-supplied state ignored, and unusable authorize targets. Existing
+reconnect tests updated to drive the authorize-then-exchange flow via
+`beginReconnectFlow`.
+
+Verified: `go test -count=1 -race ./internal/handlers/oauth ./internal/db`,
+`go vet ./internal/handlers/oauth ./internal/db`, `make vet-svelte`,
+`cd web && bun run build`, reconnect E2E, `git diff --check`.
+
+### NVIDIA NIM: string-typed tool schema numbers and minimax `thinking`
+
+Ports upstream `decolua@4bdec1c8` (merged).
+
+- **A tool schema whose numeric constraint arrives as a string** (`"maxItems": "12"`) made NIM answer HTTP 200 with a completely empty completion — no content, no tool_calls, no error. `sanitizeNIMBody` now restores those constraints in `body.tools`. `exclusiveMinimum`/`exclusiveMaximum` stay untouched: booleans in draft-04, numbers in draft-06+, and coercing the boolean would make it 0/1.
+- **The `thinking` object on a minimax model** is answered with `422 input rejected by content safety screening`; the message blames the content, the cause is the param. It is now dropped for minimax models, scoped to the NVIDIA executor and never used to change routing.
+
+Both properties are pinned by tests that fail on the parent, and a body that needs no coercion is still forwarded byte for byte.
+
+### Claude tool calls with no input, Zed PKCS#1 guard, Firecrawl v2, and new catalogue entries
+
+Ports four merged upstream `decolua/9router` fixes (verified on upstream `master`):
+
+- **Claude→OpenAI stream closes no-input tool calls with `{}`** (upstream `f597cd2d`). A tool that takes no input streams no `input_json_delta`, so the OpenAI stream carried `arguments: ""` and clients that parse the accumulated arguments as JSON rejected it. `content_block_stop` now emits `"{}"` once for such a block. The regression test fails on the pre-fix tree with `arguments = ""`.
+- **Zed PKCS#1 v1.5 fallback rejects random bytes** (upstream `25e67940`). A wrong-key decrypt can return empty or short-ASCII garbage instead of throwing; the guard is now "printable ASCII, 16+ characters" instead of only checking for U+FFFD.
+- **Firecrawl scrape moved to v2** (upstream `e3b0ec5f`): `https://api.firecrawl.dev/v2/scrape`. The per-provider `formats` gate and the `d[fmt]` response pick have no Go counterpart — the Go web-fetch path is a passthrough.
+- **Catalogue**: `glm`/`glm-cn` gain `glm-5.4` (1M context / 128K output, thinking cannot be disabled), `commandcode` gains `zai-org/GLM-5.4` for `/api/models` and the Combo selector, and `nvidia` gains `minimaxai/minimax-m3.1-flash` pinned to the `openai` thinkingFormat (upstream `25ec5b68`, `5cfa866f`, `a7cbf256`). `web/src/lib/models.ts` carries all four.
+
+Verified with `go vet ./...`, `go test ./internal/translator/ ./internal/providers/ ./internal/handlers/oauth/ -count=1`, and `go build ./cmd/9router-go/`.
+
 ## [v1.9.19-exp.2] - 2026-12-10
 
 ### refactor(handlers): split the dashboard routes out of router_routes.go
