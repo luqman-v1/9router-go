@@ -238,19 +238,29 @@ func TestRunTurnServesModelOutsideTheFreeRoster(t *testing.T) {
 }
 
 // The gateway writes the CLI's configuration into the isolated home. It must
-// deny the agent every tool but the ones the request declared: a coding agent
-// with shell and filesystem access must not reach the host behind the
-// gateway's back.
+// confine the agent it runs under: every host-reaching tool denied by name,
+// only the tools the request declared allowed. The ruleset is agent-scoped
+// and deliberately has no blanket "*" deny — against opencode 2.5.1 a
+// blanket deny also blocks the reads the CLI performs while resolving the
+// signed-in connection, and the turn falls back to the shared anonymous key
+// whose free-tier bucket exhausts first.
 func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 	raw, err := json.Marshal(gatewayConfig("http://127.0.0.1:1234/mcp"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	type rule struct {
+		Action   string `json:"action"`
+		Resource string `json:"resource"`
+		Effect   string `json:"effect"`
+	}
 	var cfg struct {
-		Permissions []struct {
-			Action string `json:"action"`
-			Effect string `json:"effect"`
-		} `json:"permissions"`
+		Permissions  []rule `json:"permissions"`
+		DefaultAgent string `json:"default_agent"`
+		Agents       map[string]struct {
+			Mode        string `json:"mode"`
+			Permissions []rule `json:"permissions"`
+		} `json:"agents"`
 		MCP struct {
 			Servers map[string]struct {
 				Type     string `json:"type"`
@@ -262,13 +272,42 @@ func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Permissions) < 2 {
-		t.Fatalf("permissions = %+v, want a deny and an allow", cfg.Permissions)
+	if len(cfg.Permissions) != 0 {
+		t.Errorf("top-level permissions = %+v, want none (confinement is agent-scoped)", cfg.Permissions)
 	}
-	if cfg.Permissions[0].Effect != "deny" || cfg.Permissions[0].Action != "*" {
-		t.Errorf("first rule = %+v, want a blanket deny", cfg.Permissions[0])
+	if cfg.DefaultAgent != gatewayAgentName {
+		t.Errorf("default_agent = %q, want %q", cfg.DefaultAgent, gatewayAgentName)
 	}
-	allow := cfg.Permissions[len(cfg.Permissions)-1]
+	agent, ok := cfg.Agents[gatewayAgentName]
+	if !ok {
+		t.Fatalf("gateway agent missing from the config: %s", raw)
+	}
+	if agent.Mode != "primary" {
+		t.Errorf("gateway agent mode = %q, want primary", agent.Mode)
+	}
+	perms := agent.Permissions
+	if len(perms) < 2 {
+		t.Fatalf("agent permissions = %+v, want denies and an allow", perms)
+	}
+	denied := map[string]bool{}
+	for _, r := range perms {
+		if r.Action == "*" && r.Effect == "deny" {
+			t.Errorf("agent ruleset has a blanket deny %+v, which breaks CLI identity resolution", r)
+		}
+		if r.Effect == "deny" {
+			denied[r.Action+" "+r.Resource] = true
+		}
+	}
+	for _, want := range []string{
+		"shell *", "edit *", "glob *", "grep *", "webfetch *", "websearch *",
+		"subagent *", "browser *", "question *", "skill *", "external_directory *",
+		"read **/service*.json", "read **/.local/state/**",
+	} {
+		if !denied[want] {
+			t.Errorf("agent ruleset missing deny for %q: %+v", want, perms)
+		}
+	}
+	allow := perms[len(perms)-1]
 	if allow.Effect != "allow" || !strings.HasPrefix(allow.Action, "router_client_tools_") {
 		t.Errorf("last rule = %+v, want an allow for the tool server", allow)
 	}
@@ -349,8 +388,14 @@ func TestWriteConfigKeepsTheOperatorsProviders(t *testing.T) {
 	if got["model"] != "mock/mock-model" {
 		t.Errorf("the operator's default model was dropped: %s", merged)
 	}
-	if _, ok := got["permissions"]; !ok {
-		t.Errorf("the gateway's permission ruleset is missing: %s", merged)
+	if _, ok := got["agents"]; !ok {
+		t.Errorf("the gateway's confined agent is missing: %s", merged)
+	}
+	if got["default_agent"] != gatewayAgentName {
+		t.Errorf("default_agent = %v, want the gateway agent: %s", got["default_agent"], merged)
+	}
+	if _, ok := got["permissions"]; ok {
+		t.Errorf("gateway wrote top-level permissions: %s", merged)
 	}
 }
 
@@ -467,8 +512,8 @@ func TestRunTurnConcurrentSessionsKeepTheirOwnBridge(t *testing.T) {
 }
 
 // The gateway rewrites the config on every turn. The merge must converge:
-// rules the gateway appended on an earlier turn are stripped before the fresh
-// ones go in, or the permissions list grows without bound in a shared home.
+// the confined agent an earlier turn wrote is stripped before the fresh one
+// goes in, or agents and rules accumulate without bound in a reused home.
 func TestWriteConfigIsIdempotentAcrossTurns(t *testing.T) {
 	home := t.TempDir()
 	for i := 0; i < 3; i++ {
@@ -481,13 +526,24 @@ func TestWriteConfigIsIdempotentAcrossTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cfg struct {
-		Permissions []map[string]any `json:"permissions"`
+		DefaultAgent string `json:"default_agent"`
+		Agents       map[string]struct {
+			Permissions []map[string]any `json:"permissions"`
+		} `json:"agents"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Permissions) != 2 {
-		t.Errorf("permissions after 3 turns = %d rules, want the gateway's 2: %s", len(cfg.Permissions), raw)
+	if cfg.DefaultAgent != gatewayAgentName {
+		t.Errorf("default_agent after 3 turns = %q, want %q", cfg.DefaultAgent, gatewayAgentName)
+	}
+	if len(cfg.Agents) != 1 {
+		t.Errorf("agents after 3 turns = %d, want only the gateway agent: %s", len(cfg.Agents), raw)
+	}
+	agent := cfg.Agents[gatewayAgentName]
+	if len(agent.Permissions) != len(gatewayAgentPermissions()) {
+		t.Errorf("agent permissions after 3 turns = %d rules, want %d: %s",
+			len(agent.Permissions), len(gatewayAgentPermissions()), raw)
 	}
 }
 

@@ -13,9 +13,17 @@ aliasing and no shared transport.
 - The gateway's configuration is merged into the operator's own
   `opencode.json`, never over it: their providers, default model, agents and
   MCP servers survive a turn.
-- The agent runs with every tool denied except the ones the request declared,
-  which are published to it over a loopback MCP server. A coding agent with
-  shell and filesystem access cannot reach the host behind the gateway.
+- The agent runs confined except for the tools the request declared, which
+  are published to it over a loopback MCP server. A coding agent with shell
+  and filesystem access cannot reach the host behind the gateway. The
+  confinement is agent-scoped (`agents.9router-gateway`, selected via
+  `default_agent` in the turn home) with every host-reaching tool denied by
+  name: a blanket `*` deny also blocks the reads opencode 2.5.1 performs
+  while resolving the signed-in connection, and the turn then falls back to
+  the shared anonymous key whose free-tier bucket exhausts first. So the
+  free tier works with no API key configured, exactly like running the CLI
+  directly; an exhausted per-egress bucket is classified and walked to the
+  connection's next proxy-pool egress instead.
 - The model catalogue is the CLI's own: it publishes the models the signed-in
   account may run in `session/new`, and a model outside it fails loudly
   instead of being silently served as the session's default.

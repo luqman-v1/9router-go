@@ -30,14 +30,21 @@ func configPath(home string) string {
 	return filepath.Join(configDir(home), configFileName)
 }
 
+// gatewayAgentName is the agent the gateway's turns run under. It is
+// deliberately obscure so it never collides with an agent the operator
+// defined, and it is selected through default_agent in the turn home's copy
+// of the configuration only — the operator's own file keeps its default.
+const gatewayAgentName = "9router-gateway"
+
 // gatewayConfig is the part of the configuration the gateway owns.
 //
 // It does three things:
 //
 //   - it publishes the client's own tools as an MCP server, so the agent can
 //     call the tools the caller declared and nothing else;
-//   - it denies every other tool, which keeps a coding agent with shell and
-//     filesystem access from touching the host behind the gateway's back;
+//   - it defines a confined agent that denies every host-reaching tool by
+//     name, which keeps a coding agent with shell and filesystem access from
+//     touching the host behind the gateway's back;
 //   - it turns off the CLI's background features, which only add work and
 //     state to a turn the gateway drives.
 //
@@ -46,9 +53,45 @@ func configPath(home string) string {
 // would race on the shared file and a CLI could read another turn's bridge.
 // The CLI also ignores the mcpServers of session/new — verified against
 // opencode 2.5.1 — so the config file is the only delivery that reaches it.
+
+// gatewayAgentPermissions is the confined agent's ruleset. The rules are
+// appended after the agent defaults and the match is last-wins, so every
+// host-reaching tool is denied by name and the tool server's allow comes
+// last.
 //
-// The permission ruleset is last-match-wins, so the blanket deny comes first
-// and the allow for the tool server's own actions comes after it.
+// There is deliberately no blanket "*" deny. Against opencode 2.5.1 a
+// blanket deny (top-level or agent-scoped) also blocks the reads the CLI
+// itself performs while resolving the signed-in connection, and the turn
+// then falls back to the shared anonymous key whose free-tier bucket is the
+// first thing to exhaust — the same model that answers when the CLI runs
+// directly refuses with the free-usage limit through the gateway. Denying
+// the dangerous tools by name keeps the confinement without trading away
+// the operator's identity: read stays allowed (the turn home holds only
+// copies), except for the CLI's own state and registrations, which carry
+// the managed-service password and must never reach the model.
+func gatewayAgentPermissions() []map[string]any {
+	rules := []map[string]any{
+		{"action": "shell", "resource": "*", "effect": "deny"},
+		{"action": "edit", "resource": "*", "effect": "deny"},
+		{"action": "glob", "resource": "*", "effect": "deny"},
+		{"action": "grep", "resource": "*", "effect": "deny"},
+		{"action": "webfetch", "resource": "*", "effect": "deny"},
+		{"action": "websearch", "resource": "*", "effect": "deny"},
+		{"action": "subagent", "resource": "*", "effect": "deny"},
+		{"action": "browser", "resource": "*", "effect": "deny"},
+		{"action": "question", "resource": "*", "effect": "deny"},
+		{"action": "skill", "resource": "*", "effect": "deny"},
+		{"action": "external_directory", "resource": "*", "effect": "deny"},
+		{"action": "read", "resource": "**/service*.json", "effect": "deny"},
+		{"action": "read", "resource": "**/.local/state/**", "effect": "deny"},
+		{"action": "read", "resource": "*.env", "effect": "deny"},
+		{"action": "read", "resource": "*.env.*", "effect": "deny"},
+		{"action": "read", "resource": "*.env.example", "effect": "allow"},
+		{"action": toolServerName + "_*", "resource": "*", "effect": "allow"},
+	}
+	return rules
+}
+
 func gatewayConfig(bridgeURL string) map[string]any {
 	cfg := map[string]any{
 		// The agent has no business updating the CLI itself.
@@ -56,10 +99,16 @@ func gatewayConfig(bridgeURL string) map[string]any {
 		// The gateway runs a fresh session per turn; the CLI's own background
 		// features (automations, snapshots) only add work and state.
 		"automations": false,
-		"permissions": []map[string]any{
-			{"action": "*", "resource": "*", "effect": "deny"},
-			{"action": toolServerName + "_*", "resource": "*", "effect": "allow"},
+		// The confined agent, selected as the session mode through
+		// default_agent. Agent-scoped (opencode 2.5.1 reads agents.<name>),
+		// so the operator's own agents and defaults are untouched.
+		"agents": map[string]any{
+			gatewayAgentName: map[string]any{
+				"mode":        "primary",
+				"permissions": gatewayAgentPermissions(),
+			},
 		},
+		"default_agent": gatewayAgentName,
 	}
 	if bridgeURL != "" {
 		cfg["mcp"] = map[string]any{
@@ -83,13 +132,11 @@ func gatewayConfig(bridgeURL string) map[string]any {
 //
 // The operator's configuration is theirs: the providers they added, the model
 // they default to, their agents and their own MCP servers. The gateway only
-// adds what it owns — the permission ruleset and its tool server — and never
-// drops what it did not write.
-//
-// The permission rules are the one exception, and they are appended rather
-// than replaced: the ruleset is last-match-wins, so the gateway's blanket
-// deny lands after the operator's rules and the agent's own tools stay
-// denied, while the allow for the client's tools is last of all.
+// adds what it owns — its confined agent, the default_agent selection for
+// the turn home, and its tool server — and never drops what it did not
+// write. The operator's top-level permission rules keep whatever they do in
+// their own sessions; the gateway's confinement lives on its own agent, so
+// it never has to append to (or fight) the operator's ruleset.
 func mergeConfig(existing, gateway map[string]any) map[string]any {
 	if existing == nil {
 		existing = map[string]any{}
@@ -100,8 +147,8 @@ func mergeConfig(existing, gateway map[string]any) map[string]any {
 		out[k] = v
 	}
 	for k, v := range gateway {
-		if k == "permissions" {
-			out[k] = appendPermissions(existing["permissions"], v)
+		if k == "agents" {
+			out[k] = mergeAgents(existing["agents"], v)
 			continue
 		}
 		if k == "mcp" {
@@ -111,6 +158,22 @@ func mergeConfig(existing, gateway map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// mergeAgents keeps the operator's agents and adds the gateway's own.
+func mergeAgents(existing, gateway any) any {
+	agents := map[string]any{}
+	if m, ok := existing.(map[string]any); ok {
+		for name, def := range m {
+			agents[name] = def
+		}
+	}
+	if m, ok := gateway.(map[string]any); ok {
+		for name, def := range m {
+			agents[name] = def
+		}
+	}
+	return agents
 }
 
 // mergeMCP keeps the operator's MCP servers and adds the gateway's own.
@@ -138,14 +201,29 @@ func mergeMCP(existing, gateway any) any {
 }
 
 // stripGatewayOwn removes what an earlier gateway write added, so merging
-// again converges instead of accumulating: the permission rules the gateway
-// appended last turn, and a tool-server entry an older gateway version
-// published into the shared file. The operator's own rules and MCP servers
-// are untouched.
+// again converges instead of accumulating: the confined agent and the
+// default_agent selection from an earlier turn, the blanket-deny rules an
+// older gateway version appended to the top level, and a tool-server entry
+// an older gateway version published into the shared file. The operator's
+// own agents, rules and MCP servers are untouched.
 func stripGatewayOwn(existing map[string]any) map[string]any {
 	out := make(map[string]any, len(existing))
 	for k, v := range existing {
 		out[k] = v
+	}
+	if agents, ok := existing["agents"].(map[string]any); ok {
+		if _, stale := agents[gatewayAgentName]; stale {
+			cleaned := make(map[string]any, len(agents))
+			for name, def := range agents {
+				if name != gatewayAgentName {
+					cleaned[name] = def
+				}
+			}
+			out["agents"] = cleaned
+		}
+	}
+	if def, ok := existing["default_agent"].(string); ok && def == gatewayAgentName {
+		delete(out, "default_agent")
 	}
 	if perms, ok := existing["permissions"].([]any); ok {
 		filtered := make([]any, 0, len(perms))
@@ -177,8 +255,8 @@ func stripGatewayOwn(existing map[string]any) map[string]any {
 	return out
 }
 
-// isGatewayRule reports whether a permission rule is one of the two rules
-// gatewayConfig appends.
+// isGatewayRule reports whether a top-level permission rule is one of the
+// two rules an older gateway version appended.
 func isGatewayRule(rule any) bool {
 	m, ok := rule.(map[string]any)
 	if !ok {
@@ -191,30 +269,6 @@ func isGatewayRule(rule any) bool {
 		return true
 	}
 	return action == toolServerName+"_*" && effect == "allow"
-}
-
-// appendPermissions appends the gateway's rules to the operator's own.
-func appendPermissions(existing, gateway any) []map[string]any {
-	var rules []map[string]any
-	if list, ok := existing.([]any); ok {
-		for _, rule := range list {
-			if m, ok := rule.(map[string]any); ok {
-				rules = append(rules, m)
-			}
-		}
-	}
-	if list, ok := gateway.([]any); ok {
-		for _, rule := range list {
-			if m, ok := rule.(map[string]any); ok {
-				rules = append(rules, m)
-			}
-		}
-		return rules
-	}
-	if list, ok := gateway.([]map[string]any); ok {
-		return append(rules, list...)
-	}
-	return rules
 }
 
 // writeConfig merges the gateway's configuration into the home's
