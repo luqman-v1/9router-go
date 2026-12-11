@@ -2,6 +2,9 @@ package acp
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -33,6 +36,8 @@ type MCPBridge struct {
 	listener net.Listener
 	mu       sync.Mutex
 	tools    []MCPTool
+	declared map[string]bool // tool names the request declared
+	token    string          // per-bridge secret carried in URL()
 	calls    chan MCPCall
 	seeded   map[string]string // tool name -> prior result text
 }
@@ -45,9 +50,24 @@ func StartMCPBridge(ctx context.Context, tools []MCPTool, seeded map[string]stri
 	if err != nil {
 		return nil, fmt.Errorf("mcp loopback listen: %w", err)
 	}
+	// The bridge URL travels through places other local processes can read
+	// (the CLI's session state, earlier the shared config file), so the URL
+	// alone must not be enough to enumerate or call tools: each bridge
+	// carries its own token, verified on every request.
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("mcp bridge token: %w", err)
+	}
+	declared := make(map[string]bool, len(tools))
+	for _, tool := range tools {
+		declared[tool.Name] = true
+	}
 	b := &MCPBridge{
 		listener: ln,
 		tools:    tools,
+		declared: declared,
+		token:    hex.EncodeToString(tokenBytes),
 		calls:    make(chan MCPCall, 32),
 		seeded:   seeded,
 	}
@@ -58,9 +78,31 @@ func StartMCPBridge(ctx context.Context, tools []MCPTool, seeded map[string]stri
 	return b, nil
 }
 
-// URL returns the MCP endpoint URL to pass in session/new's mcpServers array.
+// URL returns the MCP endpoint URL to pass in session/new's mcpServers
+// array. It carries the bridge's token; handleMCP refuses callers without it.
 func (b *MCPBridge) URL() string {
-	return fmt.Sprintf("http://%s/mcp", b.listener.Addr().String())
+	return fmt.Sprintf("http://%s/mcp?token=%s", b.listener.Addr().String(), b.token)
+}
+
+// checkAccess reports whether a request may use the bridge, returning the
+// HTTP status to refuse with: Forbidden when the request did not arrive for
+// this bridge's own loopback address (a browser page reaching the bridge
+// through DNS rebinding sends its own Host), Unauthorized when the bridge
+// token is missing or wrong.
+func (b *MCPBridge) checkAccess(r *http.Request) int {
+	host, port, splitErr := net.SplitHostPort(r.Host)
+	if splitErr != nil {
+		host, port = r.Host, ""
+	}
+	_, bridgePort, _ := net.SplitHostPort(b.listener.Addr().String())
+	loopback := host == "127.0.0.1" || host == "::1" || host == "localhost"
+	if !loopback || port != bridgePort {
+		return http.StatusForbidden
+	}
+	if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(b.token)) != 1 {
+		return http.StatusUnauthorized
+	}
+	return http.StatusOK
 }
 
 // Calls exposes captured tool invocations.
@@ -101,6 +143,10 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if status := b.checkAccess(r); status != http.StatusOK {
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
 	var req mcpRequest
 	if json.NewDecoder(r.Body).Decode(&req) != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -125,6 +171,12 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 			Arguments map[string]any `json:"arguments"`
 		}
 		_ = json.Unmarshal(req.Params, &params)
+		// The agent may only invoke tools the request declared. Anything
+		// else is a protocol error, never a client tool call.
+		if !b.declared[params.Name] {
+			writeMCPError(w, req.ID, -32602, "unknown tool "+params.Name)
+			return
+		}
 		args, _ := json.Marshal(params.Arguments)
 		callID := fmt.Sprintf("call_%d", time.Now().UnixNano())
 		// Return a seeded result if one is available. In that case the client
