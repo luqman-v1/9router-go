@@ -97,6 +97,10 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// GLM Reset Cards (Z.ai international)
 	r.Get("/api/usage/{connectionId}/glm-reset-cards", dashH.HandleGetGLMResetCards)
 	r.Post("/api/usage/{connectionId}/glm-reset-cards", dashH.HandleRedeemGLMResetCard)
+	// ZCode claimable plan campaign (e.g. Weekend Build). The GET lists what the
+	// account may claim; the POST spends it, so it is guarded in the handler.
+	r.Get("/api/usage/{connectionId}/zcode-claim", dashH.HandleGetZcodeClaimable)
+	r.Post("/api/usage/{connectionId}/zcode-claim", dashH.HandleClaimZcodePlan)
 	// Claude reset credits (cedar_ember grants)
 	r.Get("/api/usage/{connectionId}/claude-reset-credits", dashH.HandleListClaudeResetCredits)
 	r.Post("/api/usage/{connectionId}/claude-reset-credits/consume", dashH.HandleConsumeClaudeResetCredit)

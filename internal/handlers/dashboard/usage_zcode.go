@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	json "encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
@@ -24,7 +25,18 @@ import (
 const (
 	zcodeBalancePath = "/api/v1/zcode-plan/billing/balance"
 	zcodeCurrentPath = "/api/v1/zcode-plan/billing/current"
+	// zcodePreviewPath lists the plans this account may claim (the source of
+	// the dashboard's claimable badge and claim chooser).
+	zcodePreviewPath = "/api/v1/zcode-plan/billing/preview"
+	// zcodeClaimPath claims one plan. The release app sends {plan_id} plus the
+	// Aliyun captcha headers when its verification preflight is enabled.
+	zcodeClaimPath = "/api/v1/zcode-plan/billing/claim"
 )
+
+// zcodePlanAppVersion is the app version the plan endpoints are queried with.
+// It is the one the usage read already sends; upstream compares the declared
+// version against its latest release and refuses claims from stale clients.
+const zcodePlanAppVersion = "3.16.3"
 
 // zcodeBillingOrigin is a var, not a const, so a test can point the fetcher at
 // an httptest server. Same shape as antigravityDashboardBaseURL: the paths
@@ -77,7 +89,153 @@ func fetchZcodeUsage(ctx context.Context, jwt, deviceID string) usageResult {
 	if len(quotas) == 0 {
 		return usageResult{plan: "ZCode", message: "ZCode connected. No usage rows reported.", bare: true}
 	}
-	return usageResult{plan: "ZCode", quotas: quotas}
+	res := usageResult{plan: "ZCode", quotas: quotas}
+	// The claimable campaign (e.g. Weekend Build) lives on a separate
+	// endpoint; a failure there must not hide the quota rows above.
+	if claimable, err := zcodeClaimable(ctx, jwt, deviceID); err == nil && len(claimable) > 0 {
+		res.extra = map[string]any{"claimable": claimable}
+	}
+	return res
+}
+
+// zcodeClaimablePlan is one plan the account may claim right now.
+type zcodeClaimablePlan struct {
+	PlanID       string  `json:"planId"`
+	Name         string  `json:"name"`
+	Description  string  `json:"description,omitempty"`
+	Priority     float64 `json:"priority"`
+	TotalTokens  float64 `json:"totalTokens"`
+	AllowanceDay float64 `json:"allowanceDay,omitempty"`
+	Period       string  `json:"period,omitempty"`
+}
+
+// zcodeClaimable reads the claim preview and flattens it to the plans with a
+// plan id. The preview answers {server_time, plans:[{plan_id, name,
+// description, priority, entitlements:[{grant_units, capabilities,
+// allowance_day, period}]}]}; only the first entitlement's figures are shown
+// because the dashboard card needs one headline number per plan.
+func zcodeClaimable(ctx context.Context, jwt, deviceID string) ([]zcodeClaimablePlan, error) {
+	q := "?app_version=" + zcodePlanAppVersion + "&platform=linux-amd64"
+	body, _, err := zcodeBillingGet(ctx, zcodePreviewPath+q, jwt, zcodeDeviceMid(deviceID))
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := body["plans"].([]any)
+	out := make([]zcodeClaimablePlan, 0, len(rows))
+	for _, raw := range rows {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		id := strings.TrimSpace(usageStr(m["plan_id"]))
+		if id == "" {
+			continue
+		}
+		p := zcodeClaimablePlan{
+			PlanID:      id,
+			Name:        zcodePlanLabel(usageStr(m["name"])),
+			Description: strings.TrimSpace(usageStr(m["description"])),
+			Priority:    usageNum(m["priority"], 0),
+		}
+		ents, _ := m["entitlements"].([]any)
+		for _, e := range ents {
+			ent, ok := e.(map[string]any)
+			if !ok {
+				continue
+			}
+			p.TotalTokens += usageNum(ent["grant_units"], 0)
+			if p.AllowanceDay == 0 {
+				p.AllowanceDay = usageNum(ent["allowance_day"], 0)
+			}
+			if p.Period == "" {
+				p.Period = strings.ToLower(usageStr(ent["period"]))
+			}
+		}
+		if p.Name == "" {
+			p.Name = id
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// zcodeClaimResult is the dashboard-facing outcome of one claim.
+type zcodeClaimResult struct {
+	Claimed bool   `json:"claimed"`
+	PlanID  string `json:"planId"`
+	Code    int64  `json:"code"`
+	Message string `json:"message,omitempty"`
+}
+
+// zcodeClaim posts one claim and maps the envelope to a result. The release
+// app's terminal failure codes are 1001-1005 (not found, unavailable, already
+// claimed, ineligible, daily quota exhausted), so they are reported verbatim
+// with the server's own message rather than retried.
+func zcodeClaim(ctx context.Context, jwt, deviceID, planID string) (zcodeClaimResult, int, error) {
+	res := zcodeClaimResult{PlanID: planID}
+	planID = strings.TrimSpace(planID)
+	if planID == "" {
+		return res, http.StatusBadRequest, fmt.Errorf("planId is required")
+	}
+	headers := map[string]string{
+		"Authorization":       "Bearer " + jwt,
+		"Accept":              "application/json",
+		"Content-Type":        "application/json",
+		"X-ZCode-App-Version": zcodePlanAppVersion,
+		"X-Platform":          "linux-amd64",
+	}
+	if mid := zcodeDeviceMid(deviceID); mid != "" {
+		headers["X-Device-Mid"] = mid
+	}
+	payload, _ := json.Marshal(map[string]string{"plan_id": planID})
+	status, _, out, err := usageDo(ctx, http.MethodPost, zcodeBillingOrigin+zcodeClaimPath, headers, payload)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return res, status, fmt.Errorf("ZCode authentication expired. Please re-authorize this connection.")
+	}
+	if err != nil {
+		return res, status, err
+	}
+	env := usageJSON(out)
+	if env == nil {
+		return res, status, fmt.Errorf("HTTP %d", status)
+	}
+	res.Code = int64(usageNum(env["code"], -1))
+	res.Message = strings.TrimSpace(usageStr(env["msg"]))
+	if res.Message == "" {
+		res.Message = strings.TrimSpace(usageStr(env["message"]))
+	}
+	if status < 200 || status >= 300 {
+		if res.Message == "" {
+			res.Message = fmt.Sprintf("HTTP %d", status)
+		}
+		return res, status, fmt.Errorf("%s", res.Message)
+	}
+	if res.Code != 0 {
+		if res.Message == "" {
+			res.Message = fmt.Sprintf("code %d", res.Code)
+		}
+		return res, status, fmt.Errorf("%s", res.Message)
+	}
+	data, _ := env["data"].(map[string]any)
+	if data == nil || data["plan"] == nil {
+		return res, status, fmt.Errorf("claim answer carried no plan")
+	}
+	res.Claimed = true
+	return res, status, nil
+}
+
+// zcodePlanLabel normalizes a plan name for display: drops the ZCODE vendor
+// prefix and title-cases an all-caps label ("ZCODE WEEKEND BUILD" -> "Weekend
+// Build") so the preview card and the quota rows read the same.
+func zcodePlanLabel(name string) string {
+	name = strings.TrimSpace(name)
+	for _, prefix := range []string{"ZCODE ", "ZCode "} {
+		name = strings.TrimPrefix(name, prefix)
+	}
+	if name != "" && name == strings.ToUpper(name) {
+		name = zcodeTitleCase(name)
+	}
+	return name
 }
 
 // zcodeBillingGet performs one billing GET with the auth (and optional
@@ -263,14 +421,7 @@ func zcodeQuotaRows(plans, balances []map[string]any) map[string]any {
 			// "GLM-5.3 (Start Plan)" — short plan label, drop the vendor
 			// prefix noise the upstream plan names carry, and quiet a
 			// plan whose own name is all-caps ("ZCODE WEEKEND BUILD").
-			plan := b.planName
-			for _, prefix := range []string{"ZCODE ", "ZCode "} {
-				plan = strings.TrimPrefix(plan, prefix)
-			}
-			if plan != "" && plan == strings.ToUpper(plan) {
-				plan = zcodeTitleCase(plan)
-			}
-			name = fmt.Sprintf("%s (%s)", b.display, plan)
+			name = fmt.Sprintf("%s (%s)", b.display, zcodePlanLabel(b.planName))
 		}
 		// The dashboard's generic parser names each row after its map key,
 		// so the pretty name is the key. The internal model id rides along
