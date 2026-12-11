@@ -766,12 +766,13 @@ var KnownProviders = map[string]ProviderConfig{
 		FetchMethod: "GET",
 	},
 	"firecrawl": {
-		// Firecrawl serves .dev, not .com; upstream hits
-		// https://api.firecrawl.dev/v1/scrape (registry/firecrawl.js:20).
-		BaseURL:    "https://api.firecrawl.dev/v1",
+		// Firecrawl serves .dev, not .com; upstream migrated the scrape call to
+		// v2 (decolua/9router e3b0ec5f, registry/firecrawl.js:20). v1 is gone —
+		// https://api.firecrawl.dev/v2/scrape.
+		BaseURL:    "https://api.firecrawl.dev/v2",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
-		FetchURL:   "https://api.firecrawl.dev/v1/scrape",
+		FetchURL:   "https://api.firecrawl.dev/v2/scrape",
 	},
 	"freebuff": {
 		BaseURL:    "https://www.codebuff.com/api/v1/chat/completions",
