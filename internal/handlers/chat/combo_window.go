@@ -174,7 +174,17 @@ func (h *ChatHandler) comboWindowsFor(members []string) (map[string]comboWindow,
 		if err != nil {
 			continue
 		}
-		out[entry] = comboWindowFor(limits, now)
+		w := comboWindowFor(limits, now)
+		// The window is what is left, not the configured size: usage since the
+		// node's quota watermark is what the current window has spent. A
+		// failed usage read fails open to the configured quota, the same rule
+		// the dispatch gate's provider verdict follows.
+		if w.HasQuota {
+			if used, uerr := h.Repo.ProviderTokenUsage(context.Background(), provider); uerr == nil {
+				w.Remaining = max(limits.TokenQuota-used, 0)
+			}
+		}
+		out[entry] = w
 	}
 	return out, nil
 }
