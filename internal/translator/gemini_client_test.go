@@ -405,6 +405,79 @@ func TestChatChunkToGeminiDropsEmptyDeltas(t *testing.T) {
 	}
 }
 
+// The final chunk carries finish_reason and usage; a client reads both from the
+// same frame. Emit cachedContentTokenCount iff prompt_tokens_details is present
+// and non-null; missing or explicit-zero cached_tokens emits 0. Totals are
+// unchanged by the cache read.
+// Upstream new-api c53dcf3356 (#8333).
+func TestChatChunkToGeminiCachedContentTokenPresence(t *testing.T) {
+	const base = `"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]`
+	tests := []struct {
+		name       string
+		chunk      string
+		wantCached any // nil = key must be absent
+	}{
+		{
+			name:       "nested positive count",
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cached_tokens":800}}}`,
+			wantCached: float64(800),
+		},
+		{
+			name:       "details present but inner missing",
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cache_creation_tokens":7}}}`,
+			wantCached: float64(0),
+		},
+		{
+			name:       "explicit zero stays visible",
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":{"cached_tokens":0}}}`,
+			wantCached: float64(0),
+		},
+		{
+			name:       "null details object stays absent",
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005,"prompt_tokens_details":null}}`,
+			wantCached: nil,
+		},
+		{
+			name:       "absent details stays absent",
+			chunk:      `{` + base + `,"usage":{"prompt_tokens":1000,"completion_tokens":5,"total_tokens":1005}}`,
+			wantCached: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			frame, ok := ChatChunkToGemini([]byte(tt.chunk), "m")
+			if !ok {
+				t.Fatal("the final chunk was dropped")
+			}
+			var parsed map[string]any
+			if err := json.Unmarshal(frame, &parsed); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			usage, ok := parsed["usageMetadata"].(map[string]any)
+			if !ok {
+				t.Fatalf("usageMetadata missing: %s", frame)
+			}
+			// Totals must not move: the cache read is a subset of the prompt.
+			if usage["promptTokenCount"] != float64(1000) || usage["candidatesTokenCount"] != float64(5) || usage["totalTokenCount"] != float64(1005) {
+				t.Errorf("totals changed: %v", usage)
+			}
+			got, present := usage["cachedContentTokenCount"]
+			if tt.wantCached == nil {
+				if present {
+					t.Errorf("cachedContentTokenCount = %v, want absent", got)
+				}
+				return
+			}
+			if !present {
+				t.Fatalf("cachedContentTokenCount absent, want %v", tt.wantCached)
+			}
+			if got != tt.wantCached {
+				t.Errorf("cachedContentTokenCount = %v, want %v", got, tt.wantCached)
+			}
+		})
+	}
+}
+
 // The final chunk carries the finish reason and the usage block; a client reads
 // both from the same frame.
 func TestChatChunkToGeminiFinalChunkCarriesUsage(t *testing.T) {
