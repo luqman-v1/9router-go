@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
@@ -193,7 +192,7 @@ func (r *Repo) ClearConnectionModelLocks(ctx context.Context, connID string) err
 func (r *Repo) IsConnectionModelLocked(ctx context.Context, connID, model string) (bool, error) {
 	var rawData string
 	err := r.db.QueryRowContext(ctx, "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return false, nil
 	}
 	if err != nil {

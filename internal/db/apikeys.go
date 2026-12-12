@@ -25,7 +25,7 @@ func (r *Repo) ValidateApiKey(key string) (bool, error) {
 func (r *Repo) ValidateApiKeyContext(ctx context.Context, key string) (bool, error) {
 	var active int
 	err := r.db.QueryRowContext(ctx, "SELECT isActive FROM apiKeys WHERE key = ? LIMIT 1", key).Scan(&active)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -305,7 +305,7 @@ func (r *Repo) queryApiKeyContext(ctx context.Context, whereClause string, arg s
 	withAdditive := r.additiveColumnsPresent()
 	dest, apply := apiKeyScan(&apiKey, withAdditive)
 	err := r.db.QueryRowContext(ctx, r.apiKeyColumnsFor()+" "+whereClause, arg).Scan(dest...)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {

@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	json "encoding/json/v2"
 	"strings"
 
@@ -55,7 +54,7 @@ func (r *Repo) GetComboByNameForRequest(ctx context.Context, name string) (*mode
 		name,
 	).Scan, &combo)
 
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -78,7 +77,7 @@ func (r *Repo) GetComboByIdForRequest(ctx context.Context, id string) (*models.C
 		id,
 	).Scan, &combo)
 
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {

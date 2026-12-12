@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -464,7 +463,7 @@ func (r *Repo) GetJailbreakExcludes() ([]JailbreakKeyword, error) {
 		`SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`,
 		jailbreakScope, jailbreakExcludeKey,
 	).Scan(&raw)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {

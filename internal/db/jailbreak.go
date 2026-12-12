@@ -170,7 +170,7 @@ func (r *Repo) lookupJailbreakDocByKey(key string) (*JailbreakDoc, bool, error) 
 		`SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`,
 		jailbreakScope, key,
 	).Scan(&raw)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, false, nil
 	}
 	if err != nil {
