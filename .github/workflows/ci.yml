@@ -631,15 +631,14 @@ jobs:
           fi
           echo "pkgs=${PKGS}" >> "$GITHUB_OUTPUT"
           echo "race scope: changed packages:"
-          # shellcheck disables intentional word-splitting on the two lines
-          # below: PKGS is a space-separated package list built above, and
-          # quoting it would pass one giant argument instead of N packages.
+          # PKGS is a space-separated package list built above; the split
+          # below is intentional — quoting it would pass one giant argument
+          # instead of N packages.
           # shellcheck disable=SC2086
           printf '%s\n' ${PKGS}
 
-      # shellcheck disable=SC2086 applies to the run line as annotation for
-      # the shellcheck job in actionlint; the split is intentional here (see
-      # the resolution step above).
+      # The split on the run line below is intentional, for the same reason
+      # as in the resolution step above.
       - name: Test with race detector
         if: steps.pkgs.outputs.pkgs != ''
         env:
