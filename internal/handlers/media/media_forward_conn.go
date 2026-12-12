@@ -33,6 +33,58 @@ func preferredMediaConnID(r *http.Request, modelInfo *chat.ModelInfo) string {
 	return modelInfo.ConnectionID
 }
 
+// mediaForwardURL is the one URL builder for both the direct connection lane
+// and the combo lane. The gateway endpoint is a route, not a vendor path, and
+// a registry BaseURL ending in /v1 already carries that segment: appending it
+// again produced /v1/v1/audio/speech. A provider that publishes a dedicated
+// lane URL still wins unless the connection overrode its BaseURL.
+func mediaForwardURL(providerCfg *providers.ProviderConfig, connData *chat.ConnectionData, endpoint string) string {
+	baseURL := strings.TrimRight(providerCfg.BaseURL, "/")
+	if connData != nil && connData.BaseURL != "" {
+		baseURL = strings.TrimRight(connData.BaseURL, "/")
+	}
+	baseURL = strings.TrimSuffix(baseURL, "/chat/completions")
+	baseURL = strings.TrimSuffix(baseURL, "/messages")
+
+	hasCustomBaseURL := connData != nil && connData.BaseURL != "" && connData.BaseURL != providerCfg.BaseURL
+
+	switch endpoint {
+	case "/v1/images/generations", "/images/generations", "/v1/images/edits", "/images/edits":
+		if !hasCustomBaseURL && providerCfg.ImageURL != "" {
+			return providerCfg.ImageURL
+		}
+		return strings.TrimSuffix(baseURL, "/v1") + endpoint
+	case "/v1/audio/speech", "/audio/speech":
+		if !hasCustomBaseURL && providerCfg.TTSURL != "" {
+			return providerCfg.TTSURL
+		}
+		return strings.TrimSuffix(baseURL, "/v1") + "/v1/audio/speech"
+	case "/v1/audio/transcriptions", "/audio/transcriptions":
+		if !hasCustomBaseURL && providerCfg.STTURL != "" {
+			return providerCfg.STTURL
+		}
+		return strings.TrimSuffix(baseURL, "/v1") + "/v1/audio/transcriptions"
+	case "/v1/videos/generations", "/videos/generations":
+		if !hasCustomBaseURL && providerCfg.VideoURL != "" {
+			if strings.HasSuffix(providerCfg.VideoURL, "/generations") {
+				return providerCfg.VideoURL
+			}
+			return strings.TrimRight(providerCfg.VideoURL, "/") + "/generations"
+		}
+		return strings.TrimSuffix(baseURL, "/v1") + "/v1/videos/generations"
+	case "/v1/systemone", "/systemone":
+		if !hasCustomBaseURL && providerCfg.SystemoneURL != "" {
+			return providerCfg.SystemoneURL
+		}
+		return strings.TrimSuffix(baseURL, "/v1") + "/v1/systemone"
+	default:
+		if strings.HasSuffix(baseURL, "/v1") && strings.HasPrefix(endpoint, "/v1/") {
+			return strings.TrimSuffix(baseURL, "/v1") + endpoint
+		}
+		return baseURL + endpoint
+	}
+}
+
 type mediaForwardAttemptErr struct {
 	status    int
 	headers   http.Header
@@ -100,58 +152,7 @@ func (h *MediaHandler) tryMediaForwardConn(
 		usagetracker.GetTracker().TrackPending(modelInfo.Model, modelInfo.Provider, connID, false, attemptErr != nil)
 	}()
 
-	baseURL := strings.TrimRight(providerCfg.BaseURL, "/")
-	if connData != nil && connData.BaseURL != "" {
-		baseURL = strings.TrimRight(connData.BaseURL, "/")
-	}
-	baseURL = strings.TrimSuffix(baseURL, "/chat/completions")
-	baseURL = strings.TrimSuffix(baseURL, "/messages")
-
-	hasCustomBaseURL := connData != nil && connData.BaseURL != "" && connData.BaseURL != providerCfg.BaseURL
-
-	var targetURL string
-	switch endpoint {
-	case "/v1/images/generations", "/images/generations", "/v1/images/edits", "/images/edits":
-		if !hasCustomBaseURL && providerCfg.ImageURL != "" {
-			targetURL = providerCfg.ImageURL
-		} else {
-			targetURL = strings.TrimSuffix(baseURL, "/v1") + endpoint
-		}
-	case "/v1/audio/speech", "/audio/speech":
-		if !hasCustomBaseURL && providerCfg.TTSURL != "" {
-			targetURL = providerCfg.TTSURL
-		} else {
-			targetURL = strings.TrimSuffix(baseURL, "/v1") + "/v1/audio/speech"
-		}
-	case "/v1/audio/transcriptions", "/audio/transcriptions":
-		if !hasCustomBaseURL && providerCfg.STTURL != "" {
-			targetURL = providerCfg.STTURL
-		} else {
-			targetURL = strings.TrimSuffix(baseURL, "/v1") + "/v1/audio/transcriptions"
-		}
-	case "/v1/videos/generations", "/videos/generations":
-		if !hasCustomBaseURL && providerCfg.VideoURL != "" {
-			if strings.HasSuffix(providerCfg.VideoURL, "/generations") {
-				targetURL = providerCfg.VideoURL
-			} else {
-				targetURL = strings.TrimRight(providerCfg.VideoURL, "/") + "/generations"
-			}
-		} else {
-			targetURL = strings.TrimSuffix(baseURL, "/v1") + "/v1/videos/generations"
-		}
-	case "/v1/systemone", "/systemone":
-		if !hasCustomBaseURL && providerCfg.SystemoneURL != "" {
-			targetURL = providerCfg.SystemoneURL
-		} else {
-			targetURL = strings.TrimSuffix(baseURL, "/v1") + "/v1/systemone"
-		}
-	default:
-		if strings.HasSuffix(baseURL, "/v1") && strings.HasPrefix(endpoint, "/v1/") {
-			targetURL = strings.TrimSuffix(baseURL, "/v1") + endpoint
-		} else {
-			targetURL = baseURL + endpoint
-		}
-	}
+	targetURL := mediaForwardURL(providerCfg, connData, endpoint)
 	method := r.Method
 	if endpoint == "/v1/search" {
 		searchURL, err := resolveSearchURL(providerCfg, connData.ProviderSpecificData, targetURL)
