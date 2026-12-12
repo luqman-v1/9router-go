@@ -418,6 +418,17 @@ func rewriteMultipartModelPart(body []byte, contentType, oldModel, newModel stri
 	return buf.Bytes(), nil
 }
 
+// isImageEndpoint reports whether the endpoint is one of the gateway's image
+// routes, in both the /v1-prefixed and bare spellings.
+func isImageEndpoint(endpoint string) bool {
+	switch endpoint {
+	case "/v1/images/generations", "/images/generations",
+		"/v1/images/edits", "/images/edits":
+		return true
+	}
+	return false
+}
+
 // isVideoCreateEndpoint reports whether the endpoint creates a billable async
 // video job (upstream videoGeneration CREATE_ROTATION_STATUSES parity:
 // 5xx must not rotate — the job may already exist upstream).
