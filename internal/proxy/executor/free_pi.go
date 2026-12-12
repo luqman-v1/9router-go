@@ -132,12 +132,45 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 		}
 	}
 
-	forwardUpstreamResponseHeaders(w, resp.Header)
-
 	if req.IsStream {
 		stallReader := proxy.NewStallReaderWithContext(ctx, resp.Body, 0, "free-pi")
 		defer func() { _ = stallReader.Close() }()
-		return execSSEStream(w, stallReader, req)
+
+		// A streamed ownership refusal is indistinguishable from a real answer
+		// until its zero-usage trailer, so the stream is peeked while nothing
+		// has been written to the client yet (see free_pi_stream_peek.go). A
+		// refusal verdict discards the prefix and replays once on a fresh
+		// session, the same remedy as the JSON path; anything else is relayed
+		// byte-identical from the buffered prefix onward.
+		peeked, refusal, refused, peekErr := freePiPeekStreamForOwnership(stallReader)
+		if peekErr != nil {
+			return peekErr
+		}
+		if refused {
+			retried, retryErr := freePiOwnershipRotateRetry(ctx, client, req, state)
+			if retryErr != nil {
+				return retryErr
+			}
+			if retried == nil {
+				return proxy.UpstreamFailure(refusal.status, refusal.message)
+			}
+			defer func() { _ = retried.Body.Close() }()
+			retryStall := proxy.NewStallReaderWithContext(ctx, retried.Body, 0, "free-pi")
+			defer func() { _ = retryStall.Close() }()
+			peeked2, retryRefusal, retryRefused, peekErr2 := freePiPeekStreamForOwnership(retryStall)
+			if peekErr2 != nil {
+				return peekErr2
+			}
+			if retryRefused {
+				log.Warn("free-pi", "fresh session was also refused as a streamed ownership refusal",
+					"status", retryRefusal.status, "message", retryRefusal.message)
+				return proxy.UpstreamFailure(retryRefusal.status, retryRefusal.message)
+			}
+			forwardUpstreamResponseHeaders(w, retried.Header)
+			return execSSEStream(w, peeked2, req)
+		}
+		forwardUpstreamResponseHeaders(w, resp.Header)
+		return execSSEStream(w, peeked, req)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -145,7 +178,9 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 	// The 200-body refusal check runs HERE, not in the switch above: that switch
 	// only sees a status, and this refusal carries a 200. Reading the body is the
 	// only way to tell, and it has to happen before jsonResponse relays it —
-	// after that the notice is on the client's screen as an answer.
+	// after that the notice is on the client's screen as an answer. Headers are
+	// forwarded only once this body is known to be a real completion: a refusal
+	// is discarded wholesale and its Retry-After must not describe the retry.
 	//
 	// The body is already bounded by jsonResponse's own LimitReader, so this
 	// adds no unbounded read (AGENTS.md §4.G).
@@ -154,11 +189,32 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 		return fmt.Errorf("read upstream response: %w", err)
 	}
 	if refusal, ok := freePiOwnershipRefusalInBody(body); ok {
+		retried, retryErr := freePiOwnershipRotateRetry(ctx, client, req, state)
+		if retried != nil {
+			resp = retried
+			defer func() { _ = resp.Body.Close() }()
+			body, err = io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+			if err != nil {
+				return fmt.Errorf("read upstream response: %w", err)
+			}
+			if retryRefusal, refused := freePiOwnershipRefusalInBody(body); !refused {
+				forwardUpstreamResponseHeaders(w, resp.Header)
+				return jsonResponse(ctx, w, bytes.NewReader(body), req.TranslateResp, req.ResponseBuf)
+			} else {
+				log.Warn("free-pi", "fresh session was also refused inside a 200 body (conversation ownership)",
+					"status", retryRefusal.status, "message", retryRefusal.message)
+				return proxy.UpstreamFailure(retryRefusal.status, retryRefusal.message)
+			}
+		}
+		if retryErr != nil {
+			return retryErr
+		}
 		log.Warn("free-pi", "upstream refused inside a 200 body (conversation ownership)",
 			"status", refusal.status, "message", refusal.message)
 		return proxy.UpstreamFailure(refusal.status, refusal.message)
 	}
 
+	forwardUpstreamResponseHeaders(w, resp.Header)
 	return jsonResponse(ctx, w, bytes.NewReader(body), req.TranslateResp, req.ResponseBuf)
 }
 
@@ -441,6 +497,28 @@ func freePiSessionRotateRetry(ctx context.Context, client *http.Client, req *Req
 		return nil
 	}
 	return resp
+}
+
+// freePiOwnershipRotateRetry handles the conversation-ownership refusal served
+// inside a 200 body: it advances this account to a fresh session id and replays
+// the request once, the same remedy the non-200 conversation-lock path uses.
+//
+// A non-nil error means the replay itself failed on the transport or status
+// path. In that case the caller reports the replay failure rather than the
+// original in-body refusal: the replay is the newer upstream verdict on this
+// request, and the conversation may now be bound to the fresh session.
+func freePiOwnershipRotateRetry(ctx context.Context, client *http.Client, req *Request, state freePiSessionState) (*http.Response, error) {
+	next := state
+	next.SessionID = freePiRotatedSessionIDFor(req.APIKey, req.ConnData, state.RotationStep+1)
+
+	log.Info("free-pi", "conversation ownership refused inside a 200 body; retrying once on a fresh session",
+		"account", state.AccountKey, "from", state.SessionID, "to", next.SessionID)
+
+	resp, err := freePiDoChat(ctx, client, req, next)
+	if err != nil {
+		return nil, fmt.Errorf("free-pi upstream retry: %w", err)
+	}
+	return resp, nil
 }
 
 // freePiNoteAdGate names the one 403 that has a distinct cause and a distinct
