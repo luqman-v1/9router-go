@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"net/netip"
@@ -90,11 +91,17 @@ func (r *Repo) UnblockIP(ip string) error {
 
 // IsIPBlocked reports whether an IP is on the blacklist.
 func (r *Repo) IsIPBlocked(ip string) (bool, error) {
+	return r.IsIPBlockedContext(context.Background(), ip)
+}
+
+// IsIPBlockedContext is IsIPBlocked with a request-scoped context: the blocked-IP
+// gate runs on every API request, so an abandoned request must free the row lock.
+func (r *Repo) IsIPBlockedContext(ctx context.Context, ip string) (bool, error) {
 	norm, err := normalizeBlockedIP(ip)
 	if err != nil {
 		return false, err
 	}
-	v, err := r.GetKV(ScopeBlockedIPs, norm)
+	v, err := r.GetKVContext(ctx, ScopeBlockedIPs, norm)
 	if err != nil {
 		return false, err
 	}

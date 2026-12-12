@@ -87,6 +87,11 @@ type pgTableDef struct {
 var postgresSupersededIndexes = []string{
 	"DROP INDEX IF EXISTS idx_ca_ts_prov",
 	"DROP INDEX IF EXISTS idx_ca_ts_model",
+	// SQLite ledger index parity: the composites above answer the equality
+	// and carry the summed columns, so the narrow pair is maintenance-only.
+	"DROP INDEX IF EXISTS idx_uh_provider",
+	"DROP INDEX IF EXISTS idx_uh_apikey",
+	"DROP INDEX IF EXISTS idx_uh_clientkey",
 }
 
 // schemaPostgres brings a PostgreSQL database to the shape the gateway

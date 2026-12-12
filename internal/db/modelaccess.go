@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -25,10 +26,17 @@ const SentinelDenyAll = "!*"
 // The returned slice is empty (never nil) when the key has no allowlist, which
 // callers read as "allow all".
 func (r *Repo) GetAllowedModels(apiKeyID string) ([]string, error) {
+	return r.GetAllowedModelsContext(context.Background(), apiKeyID)
+}
+
+// GetAllowedModelsContext runs the allowlist read on the caller's context so a
+// /v1/me request that goes away stops holding its model-access row scan.
+func (r *Repo) GetAllowedModelsContext(ctx context.Context, apiKeyID string) ([]string, error) {
 	if r == nil || r.db == nil || apiKeyID == "" {
 		return []string{}, nil
 	}
-	rows, err := r.db.Query(
+	rows, err := r.db.QueryContext(
+		ctx,
 		`SELECT model FROM `+modelAccessTable+` WHERE api_key_id = ? ORDER BY model`,
 		apiKeyID,
 	)

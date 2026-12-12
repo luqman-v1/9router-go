@@ -10,7 +10,13 @@ import (
 
 // GetKVScope retrieves all key-value pairs for a given scope.
 func (r *Repo) GetKVScope(scope string) (map[string]string, error) {
-	rows, err := r.db.QueryContext(context.Background(), `SELECT key, value FROM kv WHERE scope = ?`, scope)
+	return r.GetKVScopeContext(context.Background(), scope)
+}
+
+// GetKVScopeContext retrieves all key-value pairs for a given scope using the
+// caller's context, so an abandoned request stops its scan.
+func (r *Repo) GetKVScopeContext(ctx context.Context, scope string) (map[string]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM kv WHERE scope = ?`, scope)
 	if err != nil {
 		return nil, fmt.Errorf("get kv scope %s: %w", scope, err)
 	}

@@ -131,7 +131,7 @@ func (h *ChatHandler) HandleMeStatus(w http.ResponseWriter, r *http.Request) {
 		"lifetime":  lifetimeTotals,
 	}
 
-	allowedModels, err := repo.GetAllowedModels(key.ID)
+	allowedModels, err := repo.GetAllowedModelsContext(ctx, key.ID)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to build API key status")
 		return
