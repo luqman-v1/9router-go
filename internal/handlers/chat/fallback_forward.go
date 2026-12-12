@@ -241,6 +241,19 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// anthropic-beta merge below; only Anthropic's own wants the beta query and
 	// the OAuth cloaking, which stay on isAnthropic alone.
 	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg) || providerCfg.ClaudeMessagesURL != ""
+	// A /v1/responses combo converts its body once, for the FIRST member
+	// (newResponsesContext). When that member speaks Responses (codex) the
+	// body stays Responses-shaped, so a later Claude or Chat member would get
+	// `input` and refuse it ("messages: Field required"). Convert per attempt
+	// for a member that is not Responses-native.
+	if translator.IsResponsesClient(ctx) && !translator.NeedsResponsesBridge(ctx) &&
+		(upstreamClaude || executorFor(provider, connData) == nil) &&
+		!executor.UpstreamSpeaksResponses(provider, wireModel, providerCfg) {
+		if conv, cerr := translator.ResponsesToChatRequest(body); cerr == nil && conv.Converted {
+			body = conv.Body
+			ctx = translator.WithCustomToolNames(translator.WithResponsesBridge(ctx), conv.CustomToolNames)
+		}
+	}
 	compressStart := time.Now()
 	pipedBody, origTokens, savedTokens, savedPct := h.applyTokenSavers(ctx, body, claudeNative, provider, model)
 	compressDurMs := int(time.Since(compressStart).Milliseconds())
