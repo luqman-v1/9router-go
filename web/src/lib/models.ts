@@ -3142,6 +3142,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "zcode": [
     {
+      "id": "glm-5.4",
+      "name": "GLM 5.4"
+    },
+    {
       "id": "glm-5.3",
       "name": "GLM 5.3"
     },

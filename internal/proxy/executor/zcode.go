@@ -380,14 +380,23 @@ func ForwardZcode(w http.ResponseWriter, req *Request) error {
 	// ("code":0 and a log id, but no message). Handing either to the Claude
 	// translator turns a rotate-worthy fault into a generic "no completion"
 	// 502, so surface both as upstream errors first.
-	if envBody, code, ok := zcodeEnvelopeError(resp); ok {
-		body := envBody
-		if code == http.StatusBadGateway && zcodeIsBareAck(envBody) {
-			body = zcodeAckErrorBody(envBody)
+	//
+	// But the envelope check reads the whole body, and on an SSE reply that
+	// means buffering the entire turn before the first frame reaches the
+	// client — TTFT collapses into total latency. An event-stream response
+	// cannot carry the JSON envelope, so skip the pre-read there and let the
+	// stream flow; a mislabelled stream still streams frame by frame through
+	// the Claude handler, and a bare ACK stays JSON and keeps the check.
+	if !isEventStreamResponse(resp.Header) {
+		if envBody, code, ok := zcodeEnvelopeError(resp); ok {
+			body := envBody
+			if code == http.StatusBadGateway && zcodeIsBareAck(envBody) {
+				body = zcodeAckErrorBody(envBody)
+			}
+			return &proxy.UpstreamError{StatusCode: code, Body: body, Header: resp.Header}
+		} else if envBody != nil {
+			resp.Body = io.NopCloser(bytes.NewReader(envBody))
 		}
-		return &proxy.UpstreamError{StatusCode: code, Body: body, Header: resp.Header}
-	} else if envBody != nil {
-		resp.Body = io.NopCloser(bytes.NewReader(envBody))
 	}
 
 	forwardUpstreamResponseHeaders(w, resp.Header)
