@@ -15,9 +15,10 @@ const TransportGeminiLive = "gemini-live"
 // modelTransports maps provider → model → transport marker.
 var modelTransports = map[string]map[string]string{
 	"gemini": {
-		// Realtime transcription over :bidiGenerateContent; the REST path can
+		// Realtime transcription over BidiGenerateContent; the REST path can
 		// only transcribe whole files inline.
 		"gemini-2.5-flash-native-audio-preview-09-17": TransportGeminiLive,
+		"gemini-3.5-transcribe-live":                  TransportGeminiLive,
 	},
 }
 
