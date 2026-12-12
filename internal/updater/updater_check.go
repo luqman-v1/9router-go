@@ -159,7 +159,11 @@ func archAliases(archKey string) []string {
 	}
 }
 
-// matchReleaseAsset finds the best matching asset URL for target OS and Architecture.
+// matchReleaseAsset returns the URL for the asset matching the target platform,
+// or "" when the release carries no server binary for it. The tray companion
+// and checksum manifests are never self-update payloads, and no arbitrary
+// asset is substituted for an uncovered platform: a foreign-platform binary
+// cannot run after self-update renames it over this one.
 func matchReleaseAsset(assets []releaseAsset, targetOS, targetArch string) string {
 	osKey := strings.ToLower(targetOS)
 	archNames := archAliases(targetArch)
@@ -184,15 +188,5 @@ func matchReleaseAsset(assets []releaseAsset, targetOS, targetArch string) strin
 		}
 	}
 
-	// Fallback to first non-checksum asset
-	for _, asset := range assets {
-		name := strings.ToLower(asset.Name)
-		if strings.Contains(name, "tray") {
-			continue
-		}
-		if !strings.HasSuffix(name, ".sha256") && !strings.HasSuffix(name, ".md5") && !strings.HasSuffix(name, ".txt") {
-			return asset.BrowserDownloadURL
-		}
-	}
 	return ""
 }
