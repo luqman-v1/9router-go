@@ -403,7 +403,12 @@ func insertChunk(ctx context.Context, tx *sql.Tx, table string, cols []string, r
 					args = append(args, normalizeValue(v, boolCols[strings.ToLower(c)]))
 				}
 			} else {
-				args = append(args, nil)
+				// ReadJSONL promises "later records may omit keys (the
+				// importer fills them from the column default)", so a missing
+				// key must ask PostgreSQL for the default. Binding NULL would
+				// overwrite the default and fail every NOT NULL column that
+				// has no default.
+				sb.WriteString("DEFAULT")
 			}
 		}
 		sb.WriteByte(')')
