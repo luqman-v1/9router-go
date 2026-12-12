@@ -46,8 +46,8 @@ func TestRequireParametersRemovesTheCombosUnsupportedMember(t *testing.T) {
 	// The supporting member leads the combo, so the ordering the gateway
 	// already does cannot be what decides this test.
 	env.AddConnection(t, "conn-deepseek", "deepseek", "DeepSeek Account", supporting, "sk-deepseek")
-	env.AddConnection(t, "conn-groq", "groq", "Groq Account", unsupporting, "sk-groq")
-	env.AddCombo(t, "combo-1", "resilient", []string{"deepseek/deepseek-chat", "groq/big-pickle"})
+	env.AddConnection(t, "conn-openai", "openai", "OpenAI Account", unsupporting, "sk-openai")
+	env.AddCombo(t, "combo-1", "resilient", []string{"deepseek/deepseek-chat", "openai/text-embedding-3-large"})
 
 	// Control: unsteered, the leading member fails and the combo falls back
 	// to the one that declares no tools. It is in the list and reachable.
@@ -79,9 +79,9 @@ func TestRequireParametersRejectsAnUnsupportedSingleModel(t *testing.T) {
 	env := newEnv(t)
 
 	upstream := env.NewUpstream(t, chatCompletionResponder())
-	env.AddConnection(t, "conn-groq", "groq", "Groq Account", upstream, "sk-groq")
+	env.AddConnection(t, "conn-openai", "openai", "OpenAI Account", upstream, "sk-openai")
 
-	res := env.Post(t, "/v1/chat/completions", toolsBody("groq/big-pickle", toolsPrefs()))
+	res := env.Post(t, "/v1/chat/completions", toolsBody("openai/text-embedding-3-large", toolsPrefs()))
 	if res.Status != http.StatusBadRequest {
 		t.Fatalf("POST /v1/chat/completions = %d, want 400 (body: %s)", res.Status, truncate(res.Body))
 	}
@@ -171,9 +171,9 @@ func TestRequireParametersCoversNativeAnthropicTools(t *testing.T) {
 	env := newEnv(t)
 
 	unsupporting := env.NewUpstream(t, chatCompletionResponder())
-	env.AddConnection(t, "conn-groq", "groq", "Groq Account", unsupporting, "sk-groq")
+	env.AddConnection(t, "conn-openai", "openai", "OpenAI Account", unsupporting, "sk-openai")
 
-	res := env.Post(t, "/v1/messages", anthropicToolsBody("groq/big-pickle", toolsPrefs()))
+	res := env.Post(t, "/v1/messages", anthropicToolsBody("openai/text-embedding-3-large", toolsPrefs()))
 	if res.Status != http.StatusBadRequest {
 		t.Fatalf("POST /v1/messages = %d, want 400 (body: %s)", res.Status, truncate(res.Body))
 	}
