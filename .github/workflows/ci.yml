@@ -595,7 +595,15 @@ jobs:
             echo "::error::cannot resolve the PR base for the diff."
             exit 1
           }
-          CHANGED="$(git diff --name-only "${BASE}...HEAD" -- '*.go')"
+          # Three-dot needs a merge base between the fetched base tip and
+          # the PR head; on a fork PR checkout that ancestor is not in the
+          # history and the diff dies with "no merge base" (PR #2280).
+          # Resolve it explicitly, then diff two-dot against it.
+          MERGE_BASE="$(git merge-base "${BASE}" HEAD)" || {
+            echo "::error::cannot resolve the merge base between the PR base and HEAD."
+            exit 1
+          }
+          CHANGED="$(git diff --name-only "${MERGE_BASE}..HEAD" -- '*.go')"
           if [ -z "${CHANGED}" ]; then
             echo "pkgs=" >> "$GITHUB_OUTPUT"
             echo "race scope: no Go files changed, nothing to race"
@@ -710,7 +718,17 @@ jobs:
             echo "::error::cannot resolve the PR base for the diff."
             exit 1
           }
-          CHANGED="$(git diff --name-only "${BASE}...HEAD" -- '*.go')"
+          # Three-dot needs a merge base between the fetched base tip and the
+          # PR head; on a fork PR checkout that ancestor is not in the
+          # shallow history and the diff dies with "no merge base" (first
+          # seen on PR #2280). Resolve the ancestor explicitly and diff
+          # two-dot against it — same file set, no ancestor computation
+          # left to the diff.
+          MERGE_BASE="$(git merge-base "${BASE}" HEAD)" || {
+            echo "::error::cannot resolve the merge base between the PR base and HEAD."
+            exit 1
+          }
+          CHANGED="$(git diff --name-only "${MERGE_BASE}..HEAD" -- '*.go')"
           CRITICAL='^internal/handlers/chat/|^internal/proxy/|^internal/middleware/|^internal/usagetracker/|^internal/modelbreaker/|^internal/resilience/'
           if printf '%s\n' "${CHANGED}" | grep -qE "${CRITICAL}"; then
             echo "race=-race" >> "$GITHUB_OUTPUT"
