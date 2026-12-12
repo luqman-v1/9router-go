@@ -338,6 +338,16 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 			"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
 		return
 	}
+	// A conversation another account opened is refused by the CONVERSATION, not
+	// by the credential: this account still serves every other conversation.
+	// The refusal arrives as a 403, so the generic rule below parked a healthy
+	// account for two minutes, once per refused turn.
+	if isConversationOwnedRefusal(ue) {
+		*excludeIDs = append(*excludeIDs, connID)
+		log.Warn("combo", "conversation owned by another account, not locking the account",
+			"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
+		return
+	}
 	// Our own queue was full: exclude the connection for this pass and try the
 	// next entry, but leave its cooldown and backoff alone.
 	if isLocalQueueRefusal(ue) {

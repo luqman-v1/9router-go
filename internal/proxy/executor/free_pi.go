@@ -508,32 +508,6 @@ func freePiExpiredTokenError() error {
 	return &proxy.UpstreamError{StatusCode: http.StatusUnauthorized, Body: body}
 }
 
-// freePiConversationLocked reports whether upstream refused because the
-// conversation belongs to a different account.
-//
-// free-pi binds a conversation to the session id that opened it, and the
-// refusal text says so. It is a per-conversation property rather than a
-// credential or quota verdict: the account is healthy, the request is fine, and
-// the only thing wrong is that this session id has been seen on a conversation
-// another account now owns. The remedy is therefore a different session id, not
-// a cooldown and not a reset.
-//
-// Matched on the server's stable nouns ("conversation", "another session") and
-// deliberately not on the status code: the refusal has been observed as a 403
-// with prose in the body, and a status-only test would let a differently-coded
-// spelling through.
-func freePiConversationLocked(ue *proxy.UpstreamError) bool {
-	if ue == nil {
-		return false
-	}
-	body := strings.ToLower(string(ue.Body))
-	if !strings.Contains(body, "conversation") {
-		return false
-	}
-	return strings.Contains(body, "another") || strings.Contains(body, "different") ||
-		strings.Contains(body, "belongs to") || strings.Contains(body, "not allowed")
-}
-
 // freePiSessionRotateRetry handles the conversation-locked refusal: it advances
 // this account to a fresh session id and replays the request once.
 //
@@ -547,7 +521,7 @@ func freePiConversationLocked(ue *proxy.UpstreamError) bool {
 // Returns nil when the retry cannot help or also failed, leaving the caller to
 // report the original refusal.
 func freePiSessionRotateRetry(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, first *proxy.UpstreamError) *http.Response {
-	if !freePiConversationLocked(first) {
+	if !providers.FreePiIsConversationLocked(first.Body) {
 		return nil
 	}
 
@@ -557,7 +531,7 @@ func freePiSessionRotateRetry(ctx context.Context, client *http.Client, req *Req
 	resp, err := freePiSessionRecovery(ctx, client, req, state, providers.FreePiCodeConcurrentSession)
 	if err != nil {
 		var ue *proxy.UpstreamError
-		if errors.As(err, &ue) && freePiConversationLocked(ue) {
+		if errors.As(err, &ue) && providers.FreePiIsConversationLocked(ue.Body) {
 			log.Warn("free-pi", "fresh session was also refused as conversation-locked",
 				"account", state.AccountKey, "session", state.SessionID)
 		}

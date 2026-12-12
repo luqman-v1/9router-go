@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/translator"
 )
 
@@ -174,6 +175,15 @@ func isOpencodeFreeTierRefusal(provider string, ue *upstreamError) bool {
 		return bytes.Contains(ue.Body, []byte("FreeUsageLimitError"))
 	}
 	return false
+}
+
+// isConversationOwnedRefusal reports whether a failure says the CONVERSATION was
+// opened by another account. Like the OpenCode free-tier refusal it is not a
+// verdict on the credential: the account still serves any other conversation,
+// so the failover loops exclude it for the rest of the pass and write no lock.
+// The shapes and the status are the provider's own (providers.FreePi…).
+func isConversationOwnedRefusal(ue *upstreamError) bool {
+	return ue != nil && providers.FreePiIsConversationOwnershipRefusal(ue.StatusCode, ue.Body)
 }
 
 func isModelScopedError(statusCode int, errorText string, model string, bodies ...[]byte) bool {
