@@ -1223,6 +1223,15 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Codex Transcription"
     },
     {
+      "id": "gpt-6.3-astra",
+      "name": "GPT 6.3 Astra"
+    },
+    {
+      "id": "gpt-6.3-astra[1m]",
+      "name": "GPT 6.3 Astra (extended context)",
+      "upstreamModelId": "gpt-6.3-astra"
+    },
+    {
       "id": "gpt-6.2-sol",
       "name": "GPT 6.2 Sol",
       "upstreamModelId": "gpt-6.2-sol"
@@ -1314,10 +1323,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "gpt-5.6-luna-review",
       "name": "GPT 5.6 Luna Review",
       "upstreamModelId": "gpt-5.6-luna"
-    },
-    {
-      "id": "gpt-daybreak-blue-latest",
-      "name": "GPT Daybreak Blue"
     },
     {
       "id": "gpt-reserve",
