@@ -217,7 +217,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			// vendor never serves (tavily got api.tavily.com/search/v1/search,
 			// serper got google.serper.dev/v1/search). Each vendor publishes its
 			// own search/fetch URL and verb in the registry.
-			targetURL := strings.TrimRight(providerCfg.BaseURL, "/") + endpoint
+			targetURL := mediaForwardURL(providerCfg, connData, endpoint)
 			method := r.Method
 			switch endpoint {
 			case "/v1/search":
