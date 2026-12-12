@@ -267,7 +267,7 @@ looks. A large pure-Go library is fine; a small one that needs cgo is not.
      make dep-check
      ```
      It resolves every package of the module against every `CROSS_TARGETS` pair with `CGO_ENABLED=0`, using `go list`, so a package with no files for that target fails the check. That covers both a dependency that ships files for only some platforms, and a dependency that needs cgo and has no `!cgo` stub (with cgo off, a cgo-only package has no files for the target at all). A cgo package that *does* have a `!cgo` stub is portable by design and is correctly not reported.
-     **The authoritative check is CI's `cross` job**, which compiles the whole module for every target (`make cross-check`) — it sees type errors and incompatible APIs, which no compile-free check can. Read the target list from the `Makefile` rather than restating it, so a target added there cannot be forgotten:
+     **The authoritative check is CI's `portability` job**, which compiles the whole module for every target (`make cross-check`) — it sees type errors and incompatible APIs, which no compile-free check can. Read the target list from the `Makefile` rather than restating it, so a target added there cannot be forgotten:
      ```bash
      # what CI runs; not a local step (§4.I)
      make cross-check
@@ -329,7 +329,7 @@ Three findings drive the policy:
 **What this means in practice:**
 
 - **Do NOT run `make cross` locally as a development step.** It is a release-path command. Run it only when the task is explicitly about the release artifacts themselves.
-- **Do NOT run `make cross` or `make cross-check` locally as a prerequisite.** CI's `cross` job runs the sweep on every PR (see §4.F condition 1 for the two levels, and §8 for the `make dep-check` shortcut). A red `cross` job in CI is the portability verdict.
+- **Do NOT run `make cross` or `make cross-check` locally as a prerequisite.** CI's `portability` job runs the sweep on every PR (see §4.F condition 1 for the two levels, and §8 for the `make dep-check` shortcut). A red `portability` job in CI is the portability verdict; a red `cross` job is the release-artifact verdict.
 - **What you DO run locally**, and what is expected to be green before a PR is opened:
   ```bash
   make build          # host binary (linux/amd64) — the ordinary compile
@@ -337,19 +337,22 @@ Three findings drive the policy:
   make vet-svelte     # after a web change
   ```
   `make build` compiles for the host OS with the same `CGO_ENABLED=0` / `GOAMD64=v1` settings the release targets use, so a host build is a real portability smoke test of the host target — it is not a weaker check than a cross build of the host target, it is the same build with a different output path.
-- **A change that plausibly breaks another platform is still not a local cross build.** The class of bug the cross job exists for is a build tag, a `syscall`, a cgo dependency, or a `GOOS`-conditional file that compiles on the host and not elsewhere. Those are found by CI, which runs the same command on every PR, and they are found there on the PR that introduces them — which is exactly when you want to learn about them. A local pre-flight of the same loop costs 20+ minutes and finds the same thing earlier on a machine the contributor has to keep free for the rest of the day.
-- **The one exception: a `go.mod` / dependency change.** Then the portability question changes *what you write* — a dependency that needs cgo, or that ships files for only some platforms, breaks the "single portable binary" guarantee at once. Run **`make dep-check`** (§4.F condition 1): it resolves every package of the module against every `CROSS_TARGETS` pair with cgo off, and it is **compile-free**, so it costs seconds instead of the 20+ minutes `make cross-check` spends recompiling the 692-package closure per target. Measured cold, side by side on the reference box: `dep-check` **8.9s**, `cross-check` **20m34s**. What `dep-check` cannot see is a *type* error or an incompatible API — that is what CI's `cross` job proves, on the PR.
+- **A change that plausibly breaks another platform is still not a local cross build.** The class of bug the `portability` job exists for is a build tag, a `syscall`, a cgo dependency, or a `GOOS`-conditional file that compiles on the host and not elsewhere. Those are found by CI, which runs the same command on every PR, and they are found there on the PR that introduces them — which is exactly when you want to learn about them. A local pre-flight of the same loop costs 20+ minutes and finds the same thing earlier on a machine the contributor has to keep free for the rest of the day.
+- **The one exception: a `go.mod` / dependency change.** Then the portability question changes *what you write* — a dependency that needs cgo, or that ships files for only some platforms, breaks the "single portable binary" guarantee at once. Run **`make dep-check`** (§4.F condition 1): it resolves every package of the module against every `CROSS_TARGETS` pair with cgo off, and it is **compile-free**, so it costs seconds instead of the 20+ minutes `make cross-check` spends recompiling the 692-package closure per target. Measured cold, side by side on the reference box: `dep-check` **8.9s**, `cross-check` **20m34s**. What `dep-check` cannot see is a *type* error or an incompatible API — that is what CI's `portability` job proves, on the PR.
 
 **What CI does, so nothing is lost by not doing it locally** (`.github/workflows/ci.yml`):
 
 | Job | What it proves | Runs on |
 |---|---|---|
-| `test` | `go vet ./...`, `go test ./... -v`, host binary builds with PGO asserted | every PR |
-| `cross` | `make cross` — all eight release artifacts — then `file`-asserts each artifact's architecture and verifies `SHA256SUMS.txt`; plus the whole-module portability sweep for every `CROSS_TARGETS` pair (§4.F condition 1) | every PR |
+| `test` | `go test ./... -v` with coverage (`-covermode=atomic -coverpkg=./...`, gate vs `.github/coverage-baseline.txt`), host binary builds with PGO asserted. Static analysis (`go vet` included) is the `lint` job's govet — no separate vet step here | every PR |
+| `e2e` | dashboard E2E in real Chromium against the built binary, sharded 4-way (`bun test --shard=K/4`) | every PR |
+| `cross` | `make cross` — all eight release artifacts — then `file`-asserts each artifact's architecture and verifies `SHA256SUMS.txt` | every PR |
+| `portability` | `make cross-check` — the whole-module portability sweep for every `CROSS_TARGETS` pair (§4.F condition 1) | every PR |
 | `windows-service` | `internal/service` tests and the tray binary, on a real Windows runner | every PR |
-| `race`, `coverage`, `integration`, `docker` | the runtime contracts | every PR |
+| `race` | `-race` on the packages a PR changes; full `./...` on push to `main` and nightly | every PR |
+| `integration`, `docker` | the runtime contracts | every PR |
 
-The `cross` job is not a lighter gate than the old local loop: it runs the same `make cross` the release runs, and it now also compiles the **whole module** for every target, which is strictly more than the old `./cmd/9router-go/` loop. The difference is only *where the minutes are spent*.
+The `cross` + `portability` jobs are not a lighter gate than the old local loop: `cross` runs the same `make cross` the release runs, and `portability` compiles the **whole module** for every target, which is strictly more than the old `./cmd/9router-go/` loop. The difference is only *where the minutes are spent* — and, since 2026-12-12, that they run in parallel instead of serially on one runner.
 
 **Do not "optimize" the local workflow by skipping the host build.** `make build` is the compile that matters for development, and it is the one that stays.
 
@@ -431,7 +434,7 @@ Use `net/http/httptest` (`httptest.NewRecorder()`, `httptest.NewRequest()`, and 
 
 Unit tests call handlers directly or mount a hand-built router, so they cannot see a regression in the wiring production actually uses. The suite in `internal/integration/` closes that gap: it boots `app.ProvideRouter` (the real middleware stack and route table) on a real HTTP listener against a temporary SQLite database, with every provider call intercepted by a fake `httptest` upstream seeded through `providerConnections.data.baseUrl`. `internal/integration/bootfx/` boots the full fx graph — `DatabaseModule` and `ServerModule` included — once, in its own test binary.
 
-1. **Run them with `make test-integration`** (or `go test -tags=integration ./internal/integration/...`). The tag keeps `go test ./...` fast; the CI `integration` job runs the suite on every PR, so a regression in routing, auth, account rotation, or usage accounting fails on the PR that introduces it instead of on a user's next request.
+1. **Run them with `make test-integration`** (or `go test -tags=integration ./internal/integration/...`). The tag keeps `go test ./...` fast; the CI `integration` job runs the suite on every PR, so a regression in routing, auth, account rotation, or usage accounting fails on the PR that introduces it instead of on a user's next request. `-race` on that job is conditional since 2026-12-12: a PR gets it only when the diff touches a concurrency-critical package (`internal/handlers/chat`, `internal/proxy`, `internal/middleware`, `internal/usagetracker`, `internal/modelbreaker`, `internal/resilience`); measured, the flag alone multiplies the suite ~15x (0.08s → 1.18s on the same test), so the unconditional form cost 435s of a PR that often changed no concurrent code. Push to `main` and nightly always race. Locally, `make test-integration` still races.
 2. **Use the harness helpers, never raw setup.** `newProviderEnv(t)` is the common fixture: an `Env` with one DeepSeek connection aimed at a fake upstream. `newEnv(t)` is the bare gateway. Both open the database, apply the real schema bootstrap, and seed a client API key; `newEnv` also pins the token savers off so upstream payloads stay comparable byte for byte. Add connections with `env.AddConnection(t, ...)` and combos with `env.AddCombo(t, ...)`.
 3. **Every helper takes the running test as its first argument.** `Env` holds no `*testing.T`: capturing the parent would make a failing `t.Run` call `FailNow` on the parent from the subtest's goroutine, which the `testing` package reports as "subtest may have called FailNow on a parent test" and attributes to the wrong line.
 4. **Never let a test reach the network.** A provider must be an `env.NewUpstream(t, ...)` fake, and the fake must assert what the gateway sent (`upstream.Last(t).Model(t)`, `.Header`). `AddConnection` reads the stored row back and fails when the fake URL did not persist, because an empty `data.baseUrl` falls through to the real provider URL from `providers.KnownProviders`. No real provider credential may be required for the suite to pass.
@@ -655,7 +658,7 @@ A change to what the dashboard **shows, copies, submits, or names** is not verif
 4. **Keep the display value and the storage key separate.** Upstream holds them in two variables (`providerDisplayAlias` for what the operator sees and copies, `providerStorageAlias` for the key rows are saved under — `providers/[id]/page.js:194-219`). Conflating them is what made the copy button emit an unroutable id. When a PR touches either alias, the e2e test must assert the copied value resolves through the gateway's alias map, not just that it "looks right" on screen.
 5. **A changed unit test is a question, not an answer.** Reviewers must ask why an old expectation was removed before approving; see §5.C.5. Green CI after a test edit is not evidence that the behaviour stayed correct.
 
-Run the suite with `cd web && bun run e2e` (needs a built `9router-go` at the repo root). CI runs it in the `test` job on every PR.
+Run the suite with `cd web && bun run e2e` (needs a built `9router-go` at the repo root). CI runs it in the `e2e` job on every PR, sharded 4-way (`bun test e2e/ --shard=K/4`): each shard is its own runner, which is why the hardcoded per-file ports in `startDashboard(...)` calls cannot collide there (in-runner `--parallel` would collide — two file pairs share ports 20421/20431). Locally, `bun run e2e` still runs the whole suite serially.
 
 ---
 
@@ -690,10 +693,11 @@ When tasked with syncing a feature, bugfix, or provider from upstream:
    rtk go test ./...
    make build
    # Cross-platform compilation is CI's job, not a local step (§4.I). The
-   # `cross` CI job runs `make cross` plus the whole-module portability
-   # sweep on every PR. Do NOT run `make cross` or `make cross-check`
-   # locally as a prerequisite — it costs 20+ minutes and CI already
-   # proves it on the PR that introduces the change.
+   # `cross` and `portability` CI jobs run `make cross` and the
+   # whole-module portability sweep in parallel on every PR. Do NOT run
+   # `make cross` or `make cross-check` locally as a prerequisite — it
+   # costs 20+ minutes and CI already proves it on the PR that
+   # introduces the change.
    #
    # The one exception: a change to go.mod / a new dependency. Then the
    # portability answer changes what you write, so run the compile-free
@@ -703,7 +707,7 @@ When tasked with syncing a feature, bugfix, or provider from upstream:
    #
    # It catches a dependency that needs cgo, or that ships files for only
    # some platforms. A type error or an incompatible API is invisible to
-   # it — CI's `cross` job proves that, on the PR.
+   # it — CI's `portability` job proves that, on the PR.
    make vet-svelte   # svelte-check ratchet — see §6.E
    # A UI change also has to clear the first-paint budget (§6.G): the bundle
    # must come from the gateway's own origin, the icon font must stay
@@ -845,9 +849,10 @@ go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 # Cross-compile check — CI's job, not a local step (§4.I).
 #
 # The `cross` CI job runs `make cross` (identical to the release build, then
-# `file`-asserts each artifact's architecture and verifies SHA256SUMS.txt) AND
-# the whole-module portability sweep for every CROSS_TARGETS pair. It runs on
-# every PR. Do NOT run this locally as a development prerequisite: `make cross`
+# `file`-asserts each artifact's architecture and verifies SHA256SUMS.txt);
+# the parallel `portability` job runs the whole-module sweep for every
+# CROSS_TARGETS pair. Both run on every PR. Do NOT run this locally as a
+# development prerequisite: `make cross`
 # costs 18m06s from a cold build cache (42s warm) because every GOOS/GOARCH
 # recompiles the 692-package dependency closure, and PGO makes that a
 # from-scratch compile per target (233s with PGO vs 89s without).
@@ -972,7 +977,8 @@ registry. Add entries in the shape they already use; never reformat the files.
 ### C. Verification before opening the PR
 
 ```bash
-go vet ./...
+golangci-lint run --new-from-rev="$(git merge-base origin/main HEAD)" ./...   # includes govet; what CI's lint job runs
+go vet ./...                            # quick whole-tree check while iterating (CI does not run it separately)
 go test -count=1 ./...                  # narrow packages while iterating, full suite before push
 make test-integration                   # routing / auth / rotation / usage changes
 go test ./tools/sitegen/...             # provider wiki ratchet
@@ -1006,7 +1012,7 @@ e2e gate (§6.H) and the weight/first-paint numbers (§6.F–G).
   require, and `make dep-check` is green — the compile-free portability
   pre-flight that resolves every package of the module against every
   `CROSS_TARGETS` pair with cgo off (§4.F, §4.I). The compile-everything
-  version (`make cross-check`) is CI's `cross` job, not a local step.
+  version (`make cross-check`) is CI's `portability` job, not a local step.
 
 ### F. Pitfalls seen in review
 

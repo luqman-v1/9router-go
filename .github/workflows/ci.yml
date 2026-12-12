@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Nightly full race sweep. The `race` job below races only the packages a PR
+  # changes, so a race introduced in package A but only exercised by package
+  # B's tests would pass the PR. This schedule is the backstop: the whole
+  # tree under -race once a day, off the PR critical path. A red scheduled
+  # run is the signal to look — it opens no PR by itself.
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -39,6 +46,29 @@ jobs:
         with:
           go-version: "1.27.5"
           cache: true
+
+      # Tool binaries, cached (2026-12-12): govulncheck and actionlint were
+      # invoked via `go run ...@version`, which re-downloads and recompiles
+      # them on every run — measured 28s and 4s on run 48959947236, of which
+      # ~26s is the govulncheck download+build (the scan itself is ~2s).
+      # Version-pinned binaries in GOBIN, restored by actions/cache keyed on
+      # the pinned versions: bump a version below and the key misses, the
+      # tools rebuild once, and the new binaries cache. The pins stay in the
+      # step text (not @latest) for the same reason as before — an upstream
+      # release must not redden this job without a commit here.
+      - name: Cache lint tool binaries
+        id: toolcache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lint-tools
+          key: lint-tools-govulncheck-1.9.0-actionlint-1.7.12-${{ runner.os }}
+
+      - name: Install lint tools
+        if: steps.toolcache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/lint-tools"
+          GOBIN="${RUNNER_TEMP}/lint-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          GOBIN="${RUNNER_TEMP}/lint-tools" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
       # golangci-lint reports an absent web/dist as `pattern dist/*: no matching
       # files found (typecheck)` and fails the job on it, so the embedded asset
@@ -101,8 +131,10 @@ jobs:
       # once: the goldmark advisory this PR pins away was reachable from
       # tools/sitegen, which no other gate looks at. Pinned rather than @latest
       # so an upstream release cannot redden this job without a commit here.
+      # Binary from the cache step above; the scan is the whole step now.
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        run: |
+          "${RUNNER_TEMP}/lint-tools/govulncheck" ./...
 
       # oxlint ran nowhere: `bun run build` answers to tsc and Vite, not to it,
       # so warnings accumulated silently. --deny-warnings turns the three that
@@ -125,9 +157,10 @@ jobs:
       # actionlint reads them statically. shellcheck stays off the runner on
       # purpose: it lints the run: scripts inside release.yml, which carry two
       # pre-existing (harmless) warnings, and gating on those would be a second
-      # ratchet to maintain for no signal.
+      # ratchet to maintain for no signal. Binary from the cache step above.
       - name: actionlint
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+        run: |
+          "${RUNNER_TEMP}/lint-tools/actionlint"
 
   # The fragment rule in §7.6 and .changes/README.md was enforced by review
   # alone, and review missed: of the last forty merged PRs, five carry no
@@ -265,11 +298,55 @@ jobs:
           go-version: "1.27.5"
           cache: true
 
-      - name: Vet
-        run: go vet ./...
+      # No `go vet ./...` step here (2026-12-12): the lint job's golangci-lint
+      # runs govet as part of its standard set, over the same ./... — verified
+      # to report the identical finding class (printf arg mismatch) as
+      # `go vet` on a fixture. Vet was measured at 147s on run 48959947236
+      # re-checking what lint already checked. The integration-tagged suite
+      # keeps its explicit vet in its own job, because neither lint's
+      # ratchet nor this job's untagged test run sees those files.
+      # One suite, one run: coverage rides the test run instead of re-running
+      # ./... in a second job. `-covermode=atomic` even without -race: the
+      # default `set` mode is undefined under concurrent execution, and
+      # several packages run tests in parallel, which would make the total
+      # vary between runs for no reason. `-count=1` is load-bearing here: a
+      # cached test result replays without executing, and its coverage
+      # counters would not be re-instrumented — the profile would silently
+      # shrink on cache hits.
+      #
+      # `-coverpkg=./...` is load-bearing: without it, the packages that
+      # import `internal/daemon` are compiled in two different configurations
+      # during one `go test ./...` (instrumented for cmd/9router-go's own test
+      # binary, plain for every other test binary that imports it), and the
+      # second link fails with
+      #   link: fingerprint mismatch: 9router/proxy/internal/daemon has X,
+      #   import from 9router/proxy/cmd/9router-go expecting Y
+      # listing all packages once makes every build share one configuration.
+      # This is not cache-related: the pristine tree with a cold build cache
+      # and this exact command fails the same way.
+      # Fix: #1767.
+      #
+      # The gate compares the total against .github/coverage-baseline.txt
+      # (scripts/coverage-gate.sh). It runs on this un-raced suite on purpose:
+      # -race instruments every allocation, which is orthogonal to which
+      # statements execute, and pairing the two would double the runtime to
+      # produce the same total.
+      - name: Test (with coverage)
+        run: go test -count=1 -v -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
 
-      - name: Test
-        run: go test ./... -v
+      - name: Coverage gate
+        run: bash scripts/coverage-gate.sh coverage.out
+
+      # Published so a reviewer can see *which* functions moved, not just
+      # that the total did. The gate's message names the file to bump when a
+      # drop is deliberate; this artifact is what makes that decision
+      # reviewable.
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-profile
+          path: coverage.out
+          if-no-files-found: error
 
       # The binary is built with Go's default -pgo=auto, which silently stops
       # applying cmd/9router-go/default.pgo the moment that file is renamed,
@@ -289,13 +366,64 @@ jobs:
           }
           go version -m /tmp/9router-go | grep -- '-pgo='
 
-      # Every gate above is structurally blind to the DOM. `tsc` reads types,
-      # `vite build` bundles, the ratchet counts diagnostics, and `go test`
-      # exercises the HTTP API without rendering a component — so a destructive
-      # action losing its confirmation dialog passes all of them. That is not
-      # hypothetical: collapsing the API-key row controls into a menu (#224)
-      # dropped the confirm() on delete and regenerate, and every gate stayed
-      # green. This job drives the real binary in a real browser.
+  # Every gate above is structurally blind to the DOM. `tsc` reads types,
+  # `vite build` bundles, the ratchet counts diagnostics, and `go test`
+  # exercises the HTTP API without rendering a component — so a destructive
+  # action losing its confirmation dialog passes all of them. That is not
+  # hypothetical: collapsing the API-key row controls into a menu (#224)
+  # dropped the confirm() on delete and regenerate, and every gate stayed
+  # green. This job drives the real binary in a real browser.
+  #
+  # Split out of `test` (2026-12-12) when coverage moved into that job: the
+  # coverage suite's run is the long pole there, and a coverage-gate failure
+  # should report in seconds rather than after a Chromium install plus 267s
+  # of E2E. E2E is parallel with `test`, so wall-clock does not grow — the
+  # two jobs' setup (checkout, Bun, SPA build) is duplicated, which is the
+  # same trade every other split in this workflow already makes.
+  #
+  # Sharding (same day): `bun test --shard=K/4` (Bun 1.4) partitions the 69
+  # files across four parallel matrix jobs — verified locally to cover
+  # 33+33+26+29 = 121 tests with no overlap or loss. Each shard boots its own
+  # gateway binary on its own runner, so the hardcoded per-file ports cannot
+  # collide (two file pairs share a port — 20421 and 20431 — which is safe
+  # across runners and is exactly why in-runner `--parallel` was rejected:
+  # parallel workers on one runner WOULD collide on those ports). The cost
+  # is setup duplicated 4x (checkout, SPA build, Chromium install); the win
+  # is wall-clock: the serial 267s E2E becomes ~70s of tests plus setup.
+  #
+  # `-t` is not involved. `--timings` balancing (Bun sorts shards by measured
+  # per-file duration) is deliberately not wired: it would need a shared
+  # artifact round-trip between shards to converge, which is more machinery
+  # than the skew justifies — test counts per file range 1-10, so the
+  # count-based partition is already close to even. Revisit if one shard
+  # consistently lags.
+  e2e:
+    name: Dashboard E2E (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Build Web SPA
+        run: |
+          cd web
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
       - name: Build binary for E2E
         run: go build -o 9router-go ./cmd/9router-go/
 
@@ -311,9 +439,9 @@ jobs:
           bunx playwright install chromium
           bunx playwright install-deps chromium || true
 
-      - name: Dashboard E2E
+      - name: Dashboard E2E (shard ${{ matrix.shard }}/4)
         working-directory: web
-        run: bun run e2e
+        run: bun test e2e/ --shard=${{ matrix.shard }}/4
 
   # `internal/service` picks which init system owns the gateway on the running
   # machine, so it is the one package full of runtime.GOOS branches — and the
@@ -329,21 +457,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # web/dist must exist before any Go package compiles: go test builds the
-      # module graph, and web/embed.go has no files to embed without it.
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-
-      # `bun install` is not optional: the build script runs `tsc`, which lives
-      # in node_modules, so without it the job failed at "bun: command not
-      # found: tsc" before a single Go test ran.
-      - name: Build Web SPA
-        working-directory: web
+      # Stub, not a build: this job tests internal/service, which does not
+      # import web at all (verified: `go list -test -deps` is clean). The
+      # full SPA build existed only because the old comment claimed dist
+      # must exist before any package compiles — true at module-graph level
+      # in principle, but `go test ./internal/service/` never loads web.
+      # The stub keeps the checkout compilable if that ever changes, for
+      # ~0s instead of the 51s Windows SPA build. No Bun needed.
+      - name: Stub embedded web assets
         run: |
-          bun install --frozen-lockfile
-          bun run build
+          mkdir -p web/dist
+          printf '<!doctype html><title>stub</title>' > web/dist/index.html
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -384,89 +508,125 @@ jobs:
   # bounds a genuine hang. -race is roughly an order of magnitude slower
   # than an un-raced build, and internal/handlers/chat alone takes ~100s
   # without it.
+  #
+  # Package selection (2026-12-12): on a PR this job races only the packages
+  # the PR changes. The full ./... sweep was the pipeline's critical path —
+  # 866s of a 997s run (48959947236), with handlers/chat 649s,
+  # handlers/dashboard 427s and internal/db 331s making 69% of the 2033s
+  # package total. Widening to dependents does not help: measured against
+  # those durations, the providers+executor commit (5a7510318) is 57s
+  # changed-only but 1829s with direct dependents and 1920s transitive,
+  # because the handlers import nearly everything — the dependent closure of
+  # a leaf change is most of the tree, including all three slow packages.
+  # Changed-only is also the set whose code the diff actually altered; a
+  # race report from an untouched package on a PR is noise the author cannot
+  # act on.
+  #
+  # The gap is bounded and backstopped: a race introduced in package A but
+  # only exercised by package B's tests is caught by the push-to-main run
+  # and the nightly schedule below, both of which still run the full sweep.
+  # A PR that changes no Go files (docs, web, workflows) races nothing and
+  # this job skips its test step in seconds.
+  #
+  #   pull_request  changed packages only
+  #   push (main)   ./... (merge backstop)
+  #   schedule      ./... (nightly)
   race:
     name: Race detector
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      # web/dist must exist before any Go package compiles. The SPA is
-      # otherwise untouched by this job.
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          # PR mode diffs against the base branch; a depth-1 checkout has no
+          # merge base. Full runs (push/schedule) need no history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
 
-      - name: Build Web SPA
+      # Stub, not a build (2026-12-12): -race needs web/dist only so the
+      # embed resolves. The stub is web/public copied verbatim plus a
+      # one-line index.html — every file the tests actually request through
+      # the router (manifest, sw.js, icons, provider tiles) is a public/
+      # asset that Vite copies unchanged; the hashed bundle under
+      # dist/assets is only read by web's own compression tests, which this
+      # job never runs (it races the PR's changed packages only, and those
+      # packages' tests pass against the stub — verified locally on
+      # handlers/chat). The `test` job still builds the real SPA and runs
+      # the compression tests against it.
+      #
+      # One caveat by construction: a PR that changes web/*.go and is raced
+      # here gets the stub dist, so compression negotiation against a real
+      # bundle is proven by `test`, not here. That is the right split — the
+      # race detector's job is data races in the changed set, not asset
+      # negotiation.
+      - name: Stub embedded web assets
         run: |
-          cd web
-          bun install --frozen-lockfile
-          bun run build
+          mkdir -p web/dist
+          cp -r web/public/. web/dist/
+          printf '<!doctype html><title>stub</title>' > web/dist/index.html
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: "1.27.5"
           cache: true
+
+      # Resolves the package list for the test step. The base ref is read from
+      # the environment, never interpolated into the script — a branch name
+      # cannot inject anything (same shape as the changeset job).
+      #
+      # PR mode: packages holding the .go files the PR changes, intersected
+      # with packages that carry tests. `go list` on each changed directory
+      # (not ./<dir>/...) so a change in internal/handlers/chat races chat
+      # itself and not its subpackages, which the diff did not touch.
+      # Push/schedule: ./... unchanged.
+      - name: Resolve race package list
+        id: pkgs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
+            echo "pkgs=./..." >> "$GITHUB_OUTPUT"
+            echo "race scope: full ./... (${EVENT_NAME})"
+            exit 0
+          fi
+          git fetch --no-tags origin "${BASE_REF}"
+          BASE="$(git rev-parse --verify 'FETCH_HEAD^{commit}')" || {
+            echo "::error::cannot resolve the PR base for the diff."
+            exit 1
+          }
+          CHANGED="$(git diff --name-only "${BASE}...HEAD" -- '*.go')"
+          if [ -z "${CHANGED}" ]; then
+            echo "pkgs=" >> "$GITHUB_OUTPUT"
+            echo "race scope: no Go files changed, nothing to race"
+            exit 0
+          fi
+          DIRS="$(printf '%s\n' "${CHANGED}" | xargs -n1 dirname | sort -u)"
+          echo "changed Go dirs:"; printf '%s\n' "${DIRS}"
+          SELECTED=""
+          for d in ${DIRS}; do
+            # Exact directory, not ./<dir>/...: a change in
+            # internal/proxy/executor races executor, not its subpackages.
+            # -e tolerates a directory left empty by deletions in the diff;
+            # a package without test files contributes nothing.
+            pkg="$(go list -e -f '{{if and .ImportPath (or .TestGoFiles .XTestGoFiles)}}{{.ImportPath}}{{end}}' "./${d}" 2>/dev/null || true)"
+            [ -n "${pkg}" ] && SELECTED="${SELECTED} ${pkg}"
+          done
+          PKGS="$(printf '%s' "${SELECTED}" | tr -s ' ' | sed 's/^ //; s/ $//' | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+          if [ -z "${PKGS}" ]; then
+            echo "pkgs=" >> "$GITHUB_OUTPUT"
+            echo "race scope: changed packages carry no tests"
+            exit 0
+          fi
+          echo "pkgs=${PKGS}" >> "$GITHUB_OUTPUT"
+          echo "race scope: changed packages:"
+          printf '%s\n' ${PKGS}
 
       - name: Test with race detector
-        run: go test -race -count=1 -timeout 20m ./...
-  # ROADMAP §4 asks for a coverage profile CI publishes *and* a non-regression
-  # rule; until now the suite produced neither. The profile is the artifact; the
-  # rule is scripts/coverage-gate.sh comparing the total against
-  # .github/coverage-baseline.txt.
-  #
-  # The gate runs on the un-raced suite on purpose: `-race` instruments every
-  # allocation, which is orthogonal to which statements execute, and pairing the
-  # two would double the job's runtime to produce the same total. It needs
-  # web/dist for the same reason every other Go job does.
-  coverage:
-    name: Coverage
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - name: Build Web SPA
-        run: |
-          cd web
-          bun install --frozen-lockfile
-          bun run build
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
-      # `-covermode=atomic` even without -race: the default `set` mode is
-      # undefined under concurrent execution, and several packages run tests in
-      # parallel, which would make the total vary between runs for no reason.
-      #
-      # `-coverpkg=./...` is load-bearing: without it, the packages that import
-      # `internal/daemon` are compiled in two different configurations during
-      # one `go test ./...` (instrumented for cmd/9router-go's own test binary,
-      # plain for every other test binary that imports it), and the second
-      # link fails with
-      #   link: fingerprint mismatch: 9router/proxy/internal/daemon has X,
-      #   import from 9router/proxy/cmd/9router-go expecting Y
-      # listing all packages once makes every build share one configuration.
-      # This is not cache-related: the pristine tree with a cold build cache
-      # and this exact command fails the same way.
-      # Fix: #1767.
-      - name: Test with coverage
-        run: go test -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
-      - name: Coverage gate
-        run: bash scripts/coverage-gate.sh coverage.out
-      # Published so a reviewer can see *which* functions moved, not just that
-      # the total did. The gate's message names the file to bump when a drop is
-      # deliberate; this artifact is what makes that decision reviewable.
-      - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-profile
-          path: coverage.out
-          if-no-files-found: error
+        if: steps.pkgs.outputs.pkgs != ''
+        env:
+          PKGS: ${{ steps.pkgs.outputs.pkgs }}
+        run: go test -race -count=1 -timeout 20m ${PKGS}
 
   # Unit tests exercise handlers with a hand-built router, so they cannot see a
   # regression in the wiring that production actually mounts: a route
@@ -485,6 +645,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # PR mode diffs against the base branch for the race decision
+          # below; a depth-1 checkout has no merge base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
 
       # The integration suite serves the dashboard SPA through
       # web/embed.go, so web/dist must exist before the package compiles.
@@ -511,11 +675,54 @@ jobs:
       - name: Vet integration suite
         run: go vet -tags=integration ./internal/integration/...
 
-      # -race catches the concurrency the proxy actually has (SSE pumps,
-      # in-memory usage tracker, per-handler sticky state). -count=1 defeats
-      # the test cache so a PR always re-runs the suite.
+      # Race decision (2026-12-12): measured on run 48959947236 the suite's
+      # 435s is not slow tests — 298 of 362 top-level tests sit in a tight
+      # 0.75-0.95s band, and locally the same test runs 0.08s without -race
+      # vs 1.18s with it (~15x). The floor is race instrumentation on serial
+      # code (one t.Parallel() in the whole suite), not boot cost: newEnv()
+      # itself is ~0.06s un-raced. So the suite's cost IS its -race flag.
+      #
+      # On a PR, -race runs only when the diff touches the packages whose
+      # concurrency this suite actually exercises end to end: the chat
+      # handlers (SSE pumps, sticky account state), the proxy executor and
+      # its lease handling, middleware, and the usage tracker. A PR that
+      # touches none of those runs the suite plain (~44s at the measured
+      # multiplier) and keeps full functional coverage; the race-detector
+      # job already races the changed packages on the same PR, and the
+      # push/nightly full sweep still races everything. Push to main and
+      # the nightly schedule always run with -race.
+      #
+      # -count=1 defeats the test cache so every run re-executes.
+      - name: Resolve integration race flag
+        id: raceflag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
+            echo "race=-race" >> "$GITHUB_OUTPUT"
+            echo "integration race: full (${EVENT_NAME})"
+            exit 0
+          fi
+          git fetch --no-tags origin "${BASE_REF}"
+          BASE="$(git rev-parse --verify 'FETCH_HEAD^{commit}')" || {
+            echo "::error::cannot resolve the PR base for the diff."
+            exit 1
+          }
+          CHANGED="$(git diff --name-only "${BASE}...HEAD" -- '*.go')"
+          CRITICAL='^internal/handlers/chat/|^internal/proxy/|^internal/middleware/|^internal/usagetracker/|^internal/modelbreaker/|^internal/resilience/'
+          if printf '%s\n' "${CHANGED}" | grep -qE "${CRITICAL}"; then
+            echo "race=-race" >> "$GITHUB_OUTPUT"
+            echo "integration race: PR touches concurrency-critical packages"
+            printf '%s\n' "${CHANGED}" | grep -E "${CRITICAL}" || true
+          else
+            echo "race=" >> "$GITHUB_OUTPUT"
+            echo "integration race: none (no concurrency-critical package changed)"
+          fi
+
       - name: Test integration
-        run: go test -tags=integration -race -count=1 -timeout 10m ./internal/integration/... -v
+        run: go test -tags=integration ${{ steps.raceflag.outputs.race }} -count=1 -timeout 10m ./internal/integration/... -v
 
   # The Dockerfile was only ever built by release.yml, on a tag. Every breakage
   # it can suffer — a .dockerignore entry that swallows cmd/9router-go/, a
@@ -570,7 +777,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # web/dist is embedded into every one of the release binaries.
+      # web/dist is embedded into every one of the release binaries, and
+      # `make cross` depends on the Makefile's web-build target. Seeding a
+      # stub first does not help here: web-build.ts keys off the
+      # .dist-stamp fingerprint, which a fresh checkout does not have, so it
+      # rebuilds the SPA regardless. Building it for real (via make cross)
+      # is also the honest check for a job whose purpose is "the release
+      # command works" — stubbing would prove less than release.yml runs.
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -623,22 +836,6 @@ jobs:
       # release path depends on.
       - name: Build every release target
         run: make cross
-
-      # `make cross` links ./cmd/9router-go/ only, so a package the release
-      # binary does not import — cmd/9router-tray, internal/tray,
-      # internal/dbtest, tools/sitegen, ... — is never compiled for a foreign
-      # target by it. The portability guarantee (AGENTS.md §4.F condition 1) is
-      # per package, not per binary, so this job compiles the whole module for
-      # every CROSS_TARGETS pair with cgo off.
-      #
-      # This is deliberately here and not in the contributor's workflow: every
-      # distinct GOOS/GOARCH recompiles the 692-package dependency closure from
-      # scratch (Go's build cache is keyed per target), which costs 10-18
-      # minutes on a 4-core box. AGENTS.md §4.I makes it CI's job for exactly
-      # that reason. The sweep runs after `make cross`, so the dependency
-      # artifacts `make cross` already produced are reused.
-      - name: Portability sweep (whole module, every target)
-        run: make cross-check
 
       # `go build` exits 0 for every one of these, so a green build says only
       # that the compiler was willing. `file` is what says the artifact is the
@@ -704,3 +901,69 @@ jobs:
           # sha256sum -c reads the file it is given and exits non-zero on any
           # mismatch, which is the property the updater relies on.
           sha256sum -c SHA256SUMS.txt
+
+  # `make cross` links ./cmd/9router-go/ only, so a package the release binary
+  # does not import — cmd/9router-tray, internal/tray, internal/dbtest,
+  # tools/sitegen, ... — is never compiled for a foreign target by it. The
+  # portability guarantee (AGENTS.md §4.F condition 1) is per package, not per
+  # binary, so this job compiles the whole module for every CROSS_TARGETS pair
+  # with cgo off.
+  #
+  # Split from `cross` (2026-12-12): the two halves shared a runner only
+  # because the sweep could reuse `make cross`'s build artifacts. Measured on
+  # 48959947236 the sweep took 267s after cross's 380s — 647s serial for two
+  # independent questions. As parallel jobs the sweep costs its own setup
+  # (checkout, Bun, module warm) and recompiles cold, but wall-clock drops to
+  # max(cross, portability) instead of their sum. A per-target matrix was
+  # rejected: SHA256SUMS.txt and the artifact asserts need all eight binaries
+  # in one place, which across six runners means an artifact round-trip to
+  # reassemble what one `make cross` already produced.
+  #
+  # This is deliberately here and not in the contributor's workflow: every
+  # distinct GOOS/GOARCH recompiles the 692-package dependency closure from
+  # scratch (Go's build cache is keyed per target). AGENTS.md §4.I makes it
+  # CI's job for exactly that reason.
+  portability:
+    name: Portability sweep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # `make cross-check` depends on the Makefile's web-build target, which
+      # rebuilds the SPA when the fingerprint is absent (always, on a fresh
+      # checkout) — the same reason the stub does not apply here as it does
+      # not apply in `cross`. Bun is setup for that, not for a build step
+      # this job runs by hand.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      # Same transient-proxy guard as `cross`: the sweep compiles the whole
+      # module per target, and a module-proxy hiccup mid-sweep must not read
+      # as a portability failure.
+      - name: Warm the module cache (retried)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod download all; then
+              echo "module graph cached on attempt ${attempt}"
+              exit 0
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::go mod download failed 3 times; the proxy is unreachable."
+              echo "This is infrastructure, not a defect in the diff — re-run the job."
+              exit 1
+            fi
+            echo "attempt ${attempt} failed (transient proxy error); retrying in 5s"
+            sleep 5
+          done
+
+      - name: Portability sweep (whole module, every target)
+        run: make cross-check

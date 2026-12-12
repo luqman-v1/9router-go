@@ -170,11 +170,14 @@ test:
 test-short:
 	go test ./...
 
-# test-race runs the same command as CI's Race detector job (20m timeout to
-# match the per-package ceiling CI uses there). -race needs cgo, so it stays
-# out of `test` and `test-short`: a toolchain without a C compiler would
-# otherwise fail there with a confusing build error rather than a clear
-# "this target needs cgo". The live upstream tests are opt-in and stay skipped.
+# test-race runs the full ./... sweep — the push/nightly form of CI's Race
+# detector job (20m timeout to match the per-package ceiling CI uses there).
+# On a PR, CI races only the packages the PR changes, so this target is the
+# one to run when a change's blast radius is in doubt. -race needs cgo, so
+# it stays out of `test` and `test-short`: a toolchain without a C compiler
+# would otherwise fail there with a confusing build error rather than a
+# clear "this target needs cgo". The live upstream tests are opt-in and
+# stay skipped.
 ## test-race — run all unit tests under the race detector
 test-race:
 	go test -race -count=1 -timeout 20m ./...
@@ -211,7 +214,7 @@ test-integration: web-build
 vet-integration: web-build
 	go vet -tags=integration ./internal/integration/...
 
-## vet — run go vet static analysis
+## vet — run go vet static analysis (local quick check; CI's lint job runs govet via golangci-lint, and the `test` job has no separate vet step)
 vet:
 	go vet ./...
 
@@ -316,7 +319,7 @@ cross: web-build
 # It needs web/dist to exist (`make web-build`), because web/embed.go is a
 # //go:embed all:dist directive.
 #
-# This is CI's job on every PR (the `cross` job), not a local development step
+# This is CI's job on every PR (the `portability` job, parallel with `cross`), not a local development step
 # (AGENTS.md §4.I): every distinct GOOS/GOARCH recompiles the 692-package
 # dependency closure from scratch, because Go's build cache is keyed per target.
 # Run it locally only when a go.mod change makes the portability answer change
