@@ -334,50 +334,66 @@ func TestCompressText_ShortText(t *testing.T) {
 	}
 }
 
+// The lossy content-shape filters (git-diff, git-log, grep, tree,
+// smart-truncate) are disabled — upstream rtk DISABLED_FILTERS — so
+// CompressText returns them untouched instead of truncating.
 func TestCompressText_GitDiff(t *testing.T) {
 	in := longGitDiff()
 	out := CompressText(in)
-	assertContains(t, out, "... (")
-	assertContains(t, out, "more lines")
+	want, _ := DeduplicateLines(strings.TrimSpace(in))
+	if strings.TrimSpace(out) != strings.TrimSpace(want) {
+		t.Errorf("git-diff must only be deduped/trimmed, not truncated: len %d -> %d", len(want), len(out))
+	}
 }
 
 func TestCompressText_GitLog(t *testing.T) {
 	in := longGitLog()
 	out := CompressText(in)
-	assertContains(t, out, "... (")
-	assertContains(t, out, "more commits")
+	want, _ := DeduplicateLines(strings.TrimSpace(in))
+	if strings.TrimSpace(out) != strings.TrimSpace(want) {
+		t.Errorf("git-log must only be deduped/trimmed, not truncated: len %d -> %d", len(want), len(out))
+	}
 }
 
 func TestCompressText_GrepOutput(t *testing.T) {
 	in := longGrepOutput()
 	out := CompressText(in)
-	assertContains(t, out, "... (")
-	assertContains(t, out, "matches filtered")
+	want, _ := DeduplicateLines(strings.TrimSpace(in))
+	if strings.TrimSpace(out) != strings.TrimSpace(want) {
+		t.Errorf("grep output must only be deduped/trimmed, not truncated: len %d -> %d", len(want), len(out))
+	}
 }
 
 func TestCompressText_TreeOutput(t *testing.T) {
 	in := longTreeOutput()
 	out := CompressText(in)
-	assertContains(t, out, "... (")
-	assertContains(t, out, "more entries")
+	want, _ := DeduplicateLines(strings.TrimSpace(in))
+	if strings.TrimSpace(out) != strings.TrimSpace(want) {
+		t.Errorf("tree output must only be deduped/trimmed, not truncated: len %d -> %d", len(want), len(out))
+	}
 }
 
 func TestCompressText_SmartTruncate(t *testing.T) {
 	in := longGenericText()
 	out := CompressText(in)
-	assertContains(t, out, "... (")
-	assertContains(t, out, "lines truncated")
+	want, _ := DeduplicateLines(strings.TrimSpace(in))
+	if strings.TrimSpace(out) != strings.TrimSpace(want) {
+		t.Errorf("smart-truncate fallthrough must not truncate: len %d -> %d", len(want), len(out))
+	}
 }
 
 func TestCompressText_TrimWhitespace(t *testing.T) {
 	text := longGenericText()
 	in := "  \n  " + text + "  \n  "
 	out := CompressText(in)
-	// trimming happens, then smartTruncate runs on trimmed version
+	// surrounding whitespace is trimmed; content is not truncated
 	if out == in {
 		t.Error("expected output to differ from untrimmed input")
 	}
-	assertContains(t, out, "... (")
+	want, _ := DeduplicateLines(strings.TrimSpace(text))
+	if strings.TrimSpace(out) != strings.TrimSpace(want) {
+		t.Error("expected only dedup+trim, no truncation")
+	}
 }
 
 // ============================================================

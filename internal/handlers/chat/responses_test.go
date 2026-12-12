@@ -329,6 +329,7 @@ func TestHandleResponses_TokenSaverBypass(t *testing.T) {
 		seedConnDB(t, database, "codex", "conn-responses-bypass", "sk-codex", upstream.URL+"/responses")
 		handler := NewChatHandler(db.NewRepo(database))
 		handler.TokenSaver.SetRTK(true)
+		handler.TokenSaver.UpdateFromSettings(&db.SettingsData{RTKEnabled: true, RTKDeduplicate: true, RTKMaxLines: 250, RTKMaxChars: 10 * 1024 * 1024})
 		return handler, upstream, &received
 	}
 

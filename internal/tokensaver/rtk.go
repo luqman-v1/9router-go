@@ -1,6 +1,7 @@
 package tokensaver
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -188,46 +189,144 @@ func DetectCategory(s string) string {
 	return "general"
 }
 
-// CompressGitStatus strips verbose explanatory tips from git status output.
+// CompressGitStatus strips only the "(use ...)" hint lines. If nothing in the
+// input looks like git-status porcelain (no branch line, no status headings,
+// no porcelain entries), the input is returned untouched — padded numbered
+// lines (e.g. "   1	foo.go") are read output, not status (upstream 590f766b).
 func CompressGitStatus(s string) string {
 	lines := strings.Split(s, "\n")
 	result := make([]string, 0, len(lines))
+	parsed := false
 	for _, l := range lines {
 		trimmed := strings.TrimSpace(l)
 		if strings.HasPrefix(trimmed, "(use \"git add") ||
 			strings.HasPrefix(trimmed, "(use \"git restore") ||
 			strings.HasPrefix(trimmed, "(use \"git push") ||
 			strings.HasPrefix(trimmed, "(commit or discard") {
+			parsed = true
 			continue
 		}
+		if reGitStatusMarker.MatchString(l) {
+			parsed = true
+		}
 		result = append(result, l)
+	}
+	if !parsed {
+		return s
 	}
 	return strings.Join(result, "\n")
 }
 
-// CompressBuildOutput filters verbose build compiler outputs down to errors and summaries.
+var reGitStatusMarker = regexp.MustCompile(`^(?:On branch |Your branch |Changes |Untracked files:|nothing to commit|\s*[MADRCU?!]{1,2}\s+\S)`)
+
+// CompressBuildOutput collapses only progress/noise runs and keeps every
+// other line in order, uncapped (upstream buildOutput filter keeps build
+// output all-in-order so failure context is never dropped).
 func CompressBuildOutput(s string, maxLines int) string {
 	lines := strings.Split(s, "\n")
-	if len(lines) <= maxLines {
-		return s
-	}
-	// Keep errors and warnings
-	var errors []string
-	for _, l := range lines {
-		lower := strings.ToLower(l)
-		if strings.Contains(lower, "error") || strings.Contains(lower, "failed") || strings.Contains(lower, "warning") {
-			errors = append(errors, l)
+	out := make([]string, 0, len(lines))
+	progressRun := 0
+	lastProgressLabel := ""
+	var lastProgressLine string
+	deprecatedRun := 0
+	var deprecatedTail []string
+	warnRun := 0
+	var warnTail []string
+	blankRun := 0
+	flush := func() {
+		if progressRun > 1 {
+			out = append(out, fmt.Sprintf("… %d more %s lines", progressRun-1, lastProgressLabel))
+		} else if progressRun == 1 {
+			out = append(out, lastProgressLine)
 		}
-	}
-	if len(errors) > 0 && len(errors) < len(lines) {
-		if len(errors) > maxLines {
-			head := errors[:maxLines/2]
-			tail := errors[len(errors)-maxLines/2:]
-			return strings.Join(head, "\n") + fmt.Sprintf("\n... (%d build diagnostics truncated)\n", len(errors)-maxLines) + strings.Join(tail, "\n")
+		progressRun = 0
+		if deprecatedRun > 3 {
+			out = append(out, fmt.Sprintf("… %d more npm warn deprecated lines", deprecatedRun-3))
 		}
-		return strings.Join(errors, "\n")
+		for _, l := range deprecatedTail {
+			if deprecatedRun <= 3 {
+				out = append(out, l)
+			}
+		}
+		deprecatedRun = 0
+		deprecatedTail = deprecatedTail[:0]
+		if warnRun > 5 {
+			out = append(out, fmt.Sprintf("… %d more npm warn lines", warnRun-5))
+		}
+		for _, l := range warnTail {
+			if warnRun <= 5 {
+				out = append(out, l)
+			}
+		}
+		warnRun = 0
+		warnTail = warnTail[:0]
+		if blankRun > 0 {
+			out = append(out, "")
+		}
+		blankRun = 0
 	}
-	return smartTruncateLines(lines, maxLines, nil)
+	for _, line := range lines {
+		if line == "" {
+			if progressRun > 0 || deprecatedRun > 0 || warnRun > 0 {
+				flush()
+			}
+			blankRun++
+			continue
+		}
+		if reBuildProgress.MatchString(line) {
+			if deprecatedRun > 0 || warnRun > 0 {
+				flush()
+			}
+			label := progressLabel(line)
+			if progressRun > 0 && label != lastProgressLabel {
+				flush()
+			}
+			if progressRun == 0 {
+				lastProgressLine = line
+			}
+			lastProgressLabel = label
+			progressRun++
+			continue
+		}
+		if progressRun > 0 {
+			flush()
+		}
+		if reNpmDeprecated.MatchString(line) {
+			if warnRun > 0 {
+				flush()
+			}
+			deprecatedRun++
+			deprecatedTail = append(deprecatedTail, line)
+			continue
+		}
+		if deprecatedRun > 0 {
+			flush()
+		}
+		if reNpmWarn.MatchString(line) {
+			warnRun++
+			warnTail = append(warnTail, line)
+			continue
+		}
+		if warnRun > 0 {
+			flush()
+		}
+		out = append(out, line)
+	}
+	flush()
+	return strings.Join(out, "\n")
+}
+
+var (
+	reBuildProgress = regexp.MustCompile(`^(?:Compiling|Downloading|Fetching|Collecting|Using cached|Requirement already satisfied)\b`)
+	reNpmDeprecated = regexp.MustCompile(`npm warn deprecated`)
+	reNpmWarn       = regexp.MustCompile(`npm warn`)
+)
+
+func progressLabel(line string) string {
+	if i := strings.Index(line, " "); i > 0 {
+		return line[:i]
+	}
+	return line
 }
 
 // CompressTestOutput filters test output to highlight failures and summarize passes.
@@ -249,20 +348,15 @@ func CompressTestOutput(s string, maxLines int) string {
 	}
 
 	if hasFailures {
-		// Filter out internal node_modules/vendor stack traces and pass lines
+		// Failure output is kept verbatim (only pass lines are dropped) and
+		// never line-truncated — the model needs the full failure context.
 		filtered := make([]string, 0, len(lines))
 		for _, l := range lines {
 			trimmed := strings.TrimSpace(l)
-			if strings.HasPrefix(trimmed, "at ") && strings.Contains(l, "node_modules/") {
-				continue
-			}
 			if strings.HasPrefix(trimmed, "PASS ") || strings.HasPrefix(trimmed, "--- PASS:") {
 				continue
 			}
 			filtered = append(filtered, l)
-		}
-		if len(filtered) > maxLines {
-			return smartTruncateLines(filtered, maxLines, nil)
 		}
 		return strings.Join(filtered, "\n")
 	}
@@ -378,6 +472,159 @@ func CompressTextWithConfig(text string, cfg RTKConfig) string {
 	return CompressTextDetailed(text, cfg).Text
 }
 
+var (
+	reAnsiOSC           = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	rePytestBanner      = regexp.MustCompile(`=+\s+test session starts\s+=+`)
+	rePytestFailuresHdr = regexp.MustCompile(`(?m)^=+\s+(?:FAILURES|ERRORS)\s+=+\s*$`)
+	reGoTestFailLine    = regexp.MustCompile(`(?m)^--- FAIL:|^FAIL\b|^panic:`)
+	reGoTestJSON        = regexp.MustCompile(`"Action"\s*:\s*"(?:output|fail|pass|skip)"`)
+)
+
+// disabledContentFilters are the upstream rtk DISABLED_FILTERS
+// (git-log, git-diff, grep, read-numbered/tree, smart-truncate): when the
+// command is unknown, content matching them is left untouched instead of
+// being truncated.
+var disabledContentFilters = map[string]bool{
+	"git-diff":       true,
+	"git-log":        true,
+	"shell-grep":     true,
+	"shell-ls":       true,
+	"generic-output": true,
+}
+
+// normalizeToolResult strips a leading BOM, OSC/CSI escape sequences and
+// carriage-return redraws, and trims trailing blank lines — the upstream rtk
+// normalization stage (7f621680/fbd1af41). It returns the input unchanged
+// when nothing was removed, so content is never rewritten needlessly.
+func normalizeToolResult(s string) string {
+	s = strings.TrimPrefix(s, "\ufeff")
+	if !strings.Contains(s, "\x1b") && !strings.Contains(s, "\r") {
+		return s
+	}
+	orig := s
+	s = reAnsiOSC.ReplaceAllString(s, "")
+	s = reAnsi.ReplaceAllString(s, "")
+	// Carriage-return redraws: keep what was printed last on each line.
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if strings.Contains(l, "\r") {
+			parts := strings.Split(l, "\r")
+			lines[i] = parts[len(parts)-1]
+		}
+	}
+	s = strings.Join(lines, "\n")
+	// Trim trailing blank lines.
+	s = strings.TrimRight(s, "\n")
+	if s == orig || len(s) >= len(orig) {
+		return orig
+	}
+	return s
+}
+
+// compressTestFailuresVerbatim keeps test-failure payloads verbatim, mirroring
+// the upstream pytest/goTest rtk filters: the whole FAILURES/ERRORS section
+// is preserved and failed-test output is never line-capped. ok is false when
+// the text is not a recognized failure-bearing test output.
+func compressTestFailuresVerbatim(s string) (string, bool) {
+	if rePytestBanner.MatchString(s) || rePytestFailuresHdr.MatchString(s) {
+		return compressPytestVerbatim(s)
+	}
+	if reGoTestJSON.MatchString(s) || reGoTestFailLine.MatchString(s) {
+		return compressGoTestVerbatim(s)
+	}
+	return "", false
+}
+
+// compressPytestVerbatim returns the FAILURES/ERRORS section (plus the short
+// summary that follows it) verbatim; all-pass pytest output is untouched.
+func compressPytestVerbatim(s string) (string, bool) {
+	idx := rePytestFailuresHdr.FindStringIndex(s)
+	if idx == nil {
+		// All-pass pytest run: leave untouched.
+		if rePytestBanner.MatchString(s) {
+			return s, true
+		}
+		return "", false
+	}
+	return s[idx[0]:], true
+}
+
+// compressGoTestVerbatim rebuilds go test output keeping every failed test's
+// output verbatim plus package summaries; passing-test chatter is dropped.
+func compressGoTestVerbatim(s string) (string, bool) {
+	lines := strings.Split(s, "\n")
+	if !reGoTestJSON.MatchString(s) {
+		// Plain go test text: keep FAIL blocks and summaries verbatim.
+		if !reGoTestFailLine.MatchString(strings.Join(lines, "\n")) {
+			return "", false
+		}
+		return CompressTestOutput(s, len(lines)), true
+	}
+	// go test -json stream: accumulate per-test output, emit failed tests'
+	// output verbatim, then the package summary lines.
+	type testOut struct {
+		name string
+		buf  []string
+	}
+	var order []*testOut
+	byName := map[string]*testOut{}
+	pkgSummary := []string{}
+	passed, failed := 0, 0
+	for _, line := range lines {
+		var ev struct {
+			Action  string `json:"Action"`
+			Test    string `json:"Test"`
+			Package string `json:"Package"`
+			Output  string `json:"Output"`
+		}
+		if err := json.Unmarshal([]byte(line), &ev); err != nil || ev.Action == "" {
+			continue
+		}
+		switch ev.Action {
+		case "output":
+			if ev.Test != "" {
+				t := byName[ev.Package+"/"+ev.Test]
+				if t == nil {
+					t = &testOut{name: ev.Test}
+					byName[ev.Package+"/"+ev.Test] = t
+					order = append(order, t)
+				}
+				t.buf = append(t.buf, strings.TrimRight(ev.Output, "\n"))
+			} else {
+				pkgSummary = append(pkgSummary, strings.TrimRight(ev.Output, "\n"))
+			}
+		case "pass":
+			passed++
+		case "fail":
+			failed++
+			if ev.Test != "" {
+				key := ev.Package + "/" + ev.Test
+				if t := byName[key]; t != nil {
+					t.buf = append(t.buf, "--- FAIL: "+ev.Test)
+				}
+			}
+		}
+	}
+	if failed == 0 {
+		return "", false
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Go test: %d passed, %d failed\n", passed, failed)
+	for _, t := range order {
+		for _, l := range t.buf {
+			sb.WriteString(l)
+			sb.WriteByte('\n')
+		}
+	}
+	for _, l := range pkgSummary {
+		if strings.HasPrefix(l, "FAIL") || strings.HasPrefix(l, "ok ") || strings.HasPrefix(l, "---") {
+			sb.WriteString(l)
+			sb.WriteByte('\n')
+		}
+	}
+	return strings.TrimRight(sb.String(), "\n"), true
+}
+
 // CompressTextWithCommand compresses text that is known to be the output of
 // the given command.
 //
@@ -425,110 +672,81 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 		}
 	}
 
-	trimmed := strings.TrimSpace(curr)
+	trimmed := normalizeToolResult(strings.TrimSpace(curr))
 	cat := DetectCategory(trimmed)
 
-	// 2. Filter matching (OmniRoute 55 RTK Filters & category filtering)
-	matchedFilter := MatchFilter(trimmed, command, cfg)
-	if matchedFilter != nil {
-		cat = matchedFilter.Category
-		filtered, filterTechs := ApplyRTKFilter(matchedFilter, trimmed, maxLines)
-		if filtered != trimmed {
-			curr = filtered
-			techniques = append(techniques, filterTechs...)
+	// 2. Test-failure payloads are kept verbatim before any line-capped
+	// filter can drop them (upstream rtk pytest/goTest filters keep the
+	// whole FAILURES section and failed-test output).
+	if c, ok := compressTestFailuresVerbatim(trimmed); ok {
+		curr = c
+		cat = "test"
+		techniques = append(techniques, "test-failures-verbatim")
+	} else {
+		// 3. Filter matching (OmniRoute 55 RTK Filters & category filtering).
+		// Content-only matching (empty command) skips the lossy filters that
+		// upstream disables on autodetect (DISABLED_FILTERS): git-diff,
+		// git-log, grep, tree/ls and the smart-truncate catch-all.
+		matchedFilter := MatchFilter(trimmed, command, cfg)
+		if command == "" && matchedFilter != nil && disabledContentFilters[matchedFilter.ID] {
+			matchedFilter = nil
 		}
-	} else if isCatEnabled(cfg, cat) {
-		switch cat {
-		case "git":
-			if isGitDiff(trimmed) {
-				c := compressGitDiff(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-diff-filter")
-				}
-			} else if isGitLog(trimmed) {
-				c := compressGitLog(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-log-filter")
-				}
-			} else if strings.Contains(trimmed, "On branch ") || strings.Contains(trimmed, "Changes to be committed:") {
-				c := CompressGitStatus(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-status-filter")
-				}
+		if matchedFilter != nil {
+			cat = matchedFilter.Category
+			filtered, filterTechs := ApplyRTKFilter(matchedFilter, trimmed, maxLines)
+			if filtered != trimmed {
+				curr = filtered
+				techniques = append(techniques, filterTechs...)
 			}
-		case "build":
-			c := CompressBuildOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "build-filter")
-			}
-		case "test":
-			c := CompressTestOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "test-filter")
-			}
-		case "package":
-			c := CompressPackageOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "package-filter")
-			}
-		case "docker", "system":
-			if isTreeOutput(trimmed) {
-				c := compressTree(trimmed)
+		} else if isCatEnabled(cfg, cat) {
+			switch cat {
+			case "git":
+				// git-diff and git-log are disabled lossy filters upstream:
+				// only the non-destructive git-status tip stripping applies.
+				if strings.Contains(trimmed, "On branch ") || strings.Contains(trimmed, "Changes to be committed:") {
+					c := CompressGitStatus(trimmed)
+					if c != trimmed {
+						curr = c
+						techniques = append(techniques, "git-status-filter")
+					}
+				}
+			case "build":
+				c := CompressBuildOutput(trimmed, maxLines)
 				if c != trimmed {
 					curr = c
-					techniques = append(techniques, "tree-filter")
+					techniques = append(techniques, "build-filter")
 				}
-			} else if isGrepOutput(trimmed) {
-				c := compressGrep(trimmed)
+			case "test":
+				c := CompressTestOutput(trimmed, maxLines)
 				if c != trimmed {
 					curr = c
-					techniques = append(techniques, "grep-filter")
+					techniques = append(techniques, "test-filter")
 				}
-			} else if reDockerPsHeader.MatchString(trimmed) || reKubectlGetHeader.MatchString(trimmed) || rePsAuxHeader.MatchString(trimmed) || reLsLine.MatchString(trimmed) {
-				c := CompressContainerOutput(trimmed, maxLines)
+			case "package":
+				c := CompressPackageOutput(trimmed, maxLines)
 				if c != trimmed {
 					curr = c
-					techniques = append(techniques, "system-table-filter")
+					techniques = append(techniques, "package-filter")
 				}
-			}
-		default:
-			// General fallback
-			if len(trimmed) >= MinCompressSize {
-				if isGitDiff(trimmed) {
-					curr = compressGitDiff(trimmed)
-					techniques = append(techniques, "git-diff-filter")
-				} else if isGitLog(trimmed) {
-					curr = compressGitLog(trimmed)
-					techniques = append(techniques, "git-log-filter")
-				} else if isGrepOutput(trimmed) {
-					curr = compressGrep(trimmed)
-					techniques = append(techniques, "grep-filter")
-				} else if isTreeOutput(trimmed) {
-					curr = compressTree(trimmed)
-					techniques = append(techniques, "tree-filter")
+			case "docker", "system":
+				// tree and grep are disabled lossy filters upstream; only
+				// the non-destructive table compression applies.
+				if reDockerPsHeader.MatchString(trimmed) || reKubectlGetHeader.MatchString(trimmed) || rePsAuxHeader.MatchString(trimmed) || reLsLine.MatchString(trimmed) {
+					c := CompressContainerOutput(trimmed, maxLines)
+					if c != trimmed {
+						curr = c
+						techniques = append(techniques, "system-table-filter")
+					}
 				}
+			default:
+				// General fallback: smart-truncate is a disabled filter
+				// upstream, so unrecognized content is left untouched.
 			}
 		}
 	}
 
-	// 3. Smart line truncation if still over maxLines (requires at least SmartTruncMin lines for fallback)
-	lines := strings.Split(curr, "\n")
-	minLinesThreshold := SmartTruncMin
-	if matchedFilter != nil && maxLines < minLinesThreshold {
-		minLinesThreshold = maxLines
-	}
-	if len(lines) >= minLinesThreshold && len(lines) > maxLines && len(curr) >= MinCompressSize {
-		curr = smartTruncateLines(lines, maxLines, matchedFilter)
-		techniques = append(techniques, "smart-truncation")
-	}
-
-	// 4. Character truncation if still over maxChars
+	// 4. Character truncation if still over maxChars (raw cap; smart line
+	// truncation is disabled upstream, so no head/tail line truncation here)
 	if len(curr) > maxChars {
 		// Cut at newline boundary near maxChars if possible
 		cutIdx := maxChars
