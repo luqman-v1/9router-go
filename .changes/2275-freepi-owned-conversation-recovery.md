@@ -1,7 +1,0 @@
-### fix(free-pi): recover an owned conversation after account failover
-
-- **Ownership recovery now frees a session slot before replaying.** When free-pi refuses a continued conversation on another account, the executor calls the existing gated `/session/reset` path once, derives a fresh session for the serving account, and replays once. This covers the non-200 conversation-lock refusal, the 200-body ownership refusal, and the streamed refusal. If the fresh session itself returns `concurrent_session`, recovery makes one more reset-and-replay; no path loops.
-- **An exact forwarded `prompt_cache_key` is rebound to the replacement session.** A client or upstream translator can carry the refused session value in the body while the header has already rotated. Recovery replaces only a top-level string field whose value is exactly the old session; prompts, nested fields, and unrelated body bytes remain untouched. Ordinary first attempts still forward `req.Body` unchanged.
-- **Existing safety gates remain authoritative.** Auto-reset opt-out, lease ownership, and the reset cooldown still suppress recovery and surface the original verdict. Double ownership refusals still surface as a real 403 for fallback handling, never as a relayed answer.
-
-Verified: `go test ./internal/proxy/executor/ -run TestFreePi -count=1` (59 passed), targeted recovery/rotation tests pass, `go vet ./internal/proxy/executor/` is clean, and `gofmt -l` is clean on touched files.

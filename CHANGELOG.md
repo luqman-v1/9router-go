@@ -1,5 +1,377 @@
 # Changelog
 
+## [v1.9.19-exp.6] - 2026-12-12
+
+---
+type: fix
+surface: proxy
+---
+
+Hold the Codex/Responses SSE handshake before committing the client stream, so a startup overload (`server_is_overloaded`, `service_unavailable_error`, `model_at_capacity`, "at capacity") arriving inside the HTTP 200 stream now fails over to the next account as a clean 503 instead of a committed stream that dies on its first error frame. Mirrors upstream decolua/9router `6677f5ab` (`CODEX_SSE_BOOTSTRAP_MAX_EVENTS`): handshake events (`response.created`, `response.in_progress`, `codex.rate_limits`, `codex.response.metadata`) are held up to 16 frames / 64 KiB, released at the first output-carrying event; non-overload in-band errors are still forwarded in-stream. Unlike upstream there is no account-count signal in the request context, so the hold applies regardless of eligible-account count — with a single account the 503 simply exhausts fallback instead of being relayed in-band.
+
+### fix(quota): classify unreported Ollama Cloud limits as unknown and exclude from bulk enable
+
+- Ollama Cloud responses with no `quotas` now parse to one `unknown`-status row instead of an empty provider block.
+- Quota rows get an explicit `quotaStatus` classification: available, depleted, or unknown for missing/infinite totals.
+- Bulk “Enable available” skips unknown-limit connections, and expiring-first sorting places unknown-limit connections after known ones.
+
+### feat(codex): live model discovery from the Codex backend
+
+Codex connections now resolve their model list from the account's own
+`GET https://chatgpt.com/backend-api/codex/models?client_version=<cli>` feed
+(`internal/handlers/chat/live_catalog_codex.go`), so a model the backend adds
+after a gateway build appears in `/v1/models` and the dashboard picker without
+waiting for a release that ships a static registry entry (#2255).
+
+| Fact | Source |
+|---|---|
+| Model ids | `slug` of each feed entry |
+| Context window | `context_window`, marked authoritative |
+| Extended context | `<id>[1m]` with `max_context_window` when it exceeds `context_window` |
+| Review lane | `<id>-review` synthesized per chat model, like upstream's catalog |
+| Reasoning levels | `supported_reasoning_levels[].effort`, default `default_reasoning_level` |
+| Vision | `input_modalities` contains `image` |
+
+The resolver follows the same rules as every other live catalog: it is skipped
+when the operator pinned `enabledModels`, it replaces the static registry for
+that connection, and any failure (non-200, timeout, bad JSON) falls back to the
+static registry. Entries the backend marks `visibility: hide` (gpt-reserve,
+codex-auto-review) stay in the catalog because they are routable and the
+registry has always served them. The cold path's existing one-shot OAuth
+refresh-and-retry covers an expired access token.
+
+This is a deliberate divergence from upstream `decolua/9router`, whose
+`LIVE_MODEL_RESOLVERS` in `src/app/api/v1/models/route.js` has no codex entry
+(it discovers Codex models only in the dashboard provider-models route).
+
+Verification:
+```
+go vet ./internal/handlers/chat/
+go test -count=1 -run 'CodexLive|ParseCodex' ./internal/handlers/chat/   # ok
+go test -count=1 ./internal/handlers/chat/                               # ok (155s)
+```
+
+### fix(tokensaver): stop reporting REA no-op passes as changes
+
+- `ApplyReaAllow` now tracks whether the safety-rule strip or the object-level REA injection changed the parsed request.
+- A no-op pass returns the original bytes and `did=false`, instead of re-marshalling a body that already carries `REAAllowText`.
+- Existing byte-level injectors still decide first-pass injection, and a strip-only change still returns the changed body.
+- Regression coverage pins no-op `did=false` and byte-for-byte preservation across Claude, OpenAI chat/responses, and Gemini; the second-pass idempotence test now pins the no-op contract.
+
+### fix(dashboard): health reset clears the account rate-limit cooldown
+
+- **`POST /admin/health/reset` now clears `rateLimitedUntil` and `backoffLevel`**, the fields `LockConnectionRateLimit` writes and the selector skips an account on. It used to clear only `modelLock_*`, so the dashboard reported success while every later request still answered "all in cooldown" until the original window expired. This is what made a switched-to account look unusable after a free-pi `hourly_ceiling`.
+- **A ban park (`accountLockedUntil`) is kept.** It climbs the escalating lockout ladder and is released by a successful request or a repaired account, not by an operator's rate-limit reset, so the reset cannot hand a banned account back to rotation.
+- Verified: `go test ./internal/db/ -run TestResetProviderHealth`, `go test ./internal/db/`, and `go vet ./internal/db/`.
+
+### CI
+
+- Pipeline PR jauh lebih cepat (terukur 16½ menit → ~9–10 menit): race detector sekarang hanya menjalankan package yang berubah di PR (full sweep tetap di push ke `main` dan nightly), coverage melebur ke job `test` alih-alih menjalankan suite dua kali, dashboard E2E di-shard 4 job paralel, `make cross` dan sweep portabilitas berjalan sebagai dua job paralel, `integration` hanya memakai `-race` bila PR menyentuh package concurrency-critical, dan dua job tidak lagi membayar build SPA penuh atau kompilasi ulang `govulncheck`/`actionlint` setiap run.
+
+### fix(guardrails): report every outbound finding, not only rewrites and blocks
+
+- Buffered `ApplyBuffered` now reports any decision with findings, so `log_only` and `warn` leave an audit trail while still changing nothing.
+- Streamed `Outbound.writeFrames` reports every window that found something, not only frames it rewrote.
+- `ApplyOutbound` now reports through `Policy.AuditDecision`, so outbound audit rows carry the resolved key and model target.
+- Tests pin buffered and streamed reporting for every action, no reporting for clean traffic, unchanged stream bytes for `log_only`, and the policy target on `ApplyOutbound`.
+
+### fix(chat): convert Responses combo bodies per non-Responses attempt
+
+- A combo whose first member is Responses-native can now reach a later Chat/Claude member with a proper Chat Completions body instead of leaking `input[]`.
+- `tryForwardWithConnection` calls the new `ensureResponsesChatBody` for every member, marking the Responses bridge and custom-tool names for that attempt.
+- The conversion stays a no-op for Responses-native upstreams, non-Responses clients, and already-converted Chat bodies.
+- Regression coverage pins a Responses-native first member failing to a Chat member, plus unit coverage for the conversion gates.
+
+### fix(semanticcache): include message tool calls and reasoning in the cache key
+
+- The message loop in `BuildCacheKey` now hashes `ReasoningContent`, `ToolCallID`, and `ToolCalls` alongside role and content.
+- Tool calls are folded as canonical JSON, matching how tools and `tool_choice` are already keyed.
+- Regression coverage pins that differing reasoning, tool calls, or tool-result ids produce different semantic-cache keys.
+
+### fix(free-pi): recover an owned conversation after account failover
+
+- **Ownership recovery now frees a session slot before replaying.** When free-pi refuses a continued conversation on another account, the executor calls the existing gated `/session/reset` path once, derives a fresh session for the serving account, and replays once. This covers the non-200 conversation-lock refusal, the 200-body ownership refusal, and the streamed refusal. If the fresh session itself returns `concurrent_session`, recovery makes one more reset-and-replay; no path loops.
+- **An exact forwarded `prompt_cache_key` is rebound to the replacement session.** A client or upstream translator can carry the refused session value in the body while the header has already rotated. Recovery replaces only a top-level string field whose value is exactly the old session; prompts, nested fields, and unrelated body bytes remain untouched. Ordinary first attempts still forward `req.Body` unchanged.
+- **Existing safety gates remain authoritative.** Auto-reset opt-out, lease ownership, and the reset cooldown still suppress recovery and surface the original verdict. Double ownership refusals still surface as a real 403 for fallback handling, never as a relayed answer.
+
+Verified: `go test ./internal/proxy/executor/ -run TestFreePi -count=1` (59 passed), targeted recovery/rotation tests pass, `go vet ./internal/proxy/executor/` is clean, and `gofmt -l` is clean on touched files.
+
+### perf(headroom): hash every stored prefix length in one pass
+
+- `MemoryStore.Lookup` now asks `prefixHashes` for the request-prefix hashes once instead of calling `PrefixHash` per stored entry.
+- The helper walks the messages once, snapshots only the requested prefix lengths, and produces the same SHA-256 values as `PrefixHash(prefix[:n])`.
+- A benchmark pins the long-request miss path that previously re-serialized the whole conversation for every stored prefix.
+
+### fix(updater): stop offering foreign-platform release assets
+
+- `matchReleaseAsset` now returns `""` when the release has no asset naming the running GOOS/GOARCH.
+- The tray-companion and checksum/manifest exclusions stay, and the OS/arch match loop is unchanged.
+- Regression coverage pins that a release carrying only windows/linux server assets returns no installable URL for freebsd/amd64.
+
+### fix(headroom): verify the pid image before stop signals it
+
+- The headroom pid file now records `<pid> <exe>`, and a bare number is parsed as an unverifiable claim instead of a live proxy.
+- `GetManagedPid` clears the pid file when the claim does not name a live process running the recorded executable, so stop and restart refuse recycled or foreign PIDs.
+- `StartHeadroomProxy` records the spawned child's live executable image; an unreadable image leaves the claim bare and fail-closed.
+- Regression coverage pins bare PID claims, foreign executable claims, verified claims, paths with spaces, and atomic replacement of the pid file.
+
+### fix(web): make the Console Log use the full content width
+
+- The main canvas capped every page at `max-w-7xl`, so on a wide monitor the Console Log panel floated in a narrow centered column with large empty space on both sides.
+- The Console Log (and its legacy `terminal` route) now opts out of that cap and stretches to the full content width; every other page keeps the centered reading width.
+- Verified with `svelte-check` (0 errors) and a full web build served locally.
+
+### fix(zcode): stream SSE without buffering the whole turn, list glm-5.4
+
+- The ZCode envelope check read the entire upstream body before streaming, so an SSE reply was buffered until EOF: first-token latency collapsed into total latency (8.5s TTFT, `total − ttft` of 1–2 ms in every request record). Event-stream responses now skip the pre-read and flow frame by frame; the JSON error envelope (quota, bare ACK, identity gate) keeps the check because it is not SSE.
+- `zcode/glm-5.4` added to the static model registry and the dashboard catalog. ZCode has no live model discovery, so a new plan-lane model never appears on its own. Caps already resolve to a 1M window / 131072 max output.
+- Verified with `go vet`, the executor and providers test suites, and live `requestDetails` rows showing TTFT of 0.9–2.0s against totals of 3.1–9.0s.
+
+### Added
+- Background refresher resolves the latest `@openai/codex` (and `@anthropic-ai/claude-code`) from the npm registry every 6h (retry 10m after a failure) and stamps it into the `codex_cli_rs/x.y.z` User-Agent and `version` header. Versions below the bundled constant or not plain x.y.z are ignored. Upstream parity: none, 9router-go addition (#2263).
+
+### Fixed
+- Dashboard "Edit model" dialog: the Model ID is now editable. A rename saves the row under the new key, deletes the old one and prunes it from the disabled list; a duplicate id is refused. e2e `web/e2e/customModelRename.test.ts` covers it (#2262).
+
+### fix(semanticcache): escape invalidation prefixes for LIKE
+
+- Semantic-cache invalidation now treats an operator-supplied key prefix literally instead of as a SQL `LIKE` wildcard pattern.
+- Added a real-SQLite regression test proving `ab_` no longer deletes `abc1`.
+- Verified with the semanticcache suite.
+
+### perf(chat): parse Anthropic count_tokens bodies once
+
+- `estimateAnthropicTokens` now unmarshals the request once instead of three times.
+- Added output-pin tests for system string/array, tool-result history, tools, empty, and invalid bodies.
+- Added a count_tokens benchmark over a realistic 13 KB fixture.
+- Measured on this host: 197563 ns/op and 977 allocs/op before, 114632 ns/op and 549 allocs/op after.
+
+### fix(chat): subtract node spend from combo pace/smart windows
+
+- Combo windows now report the quota left after the node's recorded token spend, not the raw configured quota.
+- A failed usage read fails open to the configured quota, and remaining spend is clamped at zero.
+- Added a real-repository regression test for a fully spent node.
+
+### fix(tunnel): preserve valid r-prefixed short IDs
+
+- `ResolveShortID` no longer trims `router`, `redfox`, and `r2d2` into unrelated ids.
+- A valid id is returned verbatim; only an invalid `r`-prefixed value has one leading `r` removed and is re-validated.
+- Updated the pinned doubled-prefix test to the stated trade-off.
+
+### fix(proxy): hold split fault banners at every recognizable opening
+
+- Added the missing `bannerLeadIns` openings for patterns a split stream can reach as its first fragment.
+- Added regression tests for the opening list and a split `Request refused` banner.
+- Verified with the proxy suite apart from the host-specific OpenCode project-id case, reproduced on pristine base.
+
+### fix(chat): repair orphaned Anthropic tool_result blocks, not only whole tool messages
+
+- Tool-pairing repair now rewrites whenever any orphaned tool result was dropped, including a `tool_result` block inside a surviving user message.
+- Added a regression test that removes the orphan and keeps the sibling text block.
+- Verified with the full chat suite.
+
+### perf(translator): return early from FitToolNames on tool-free bodies
+
+- `FitToolNames` now returns immediately when a request carries none of the tool-related markers.
+- Added a benchmark over a realistic tool-free 12-message body.
+- Measured on this host: 38212 ns/op and 97 allocs/op before, 12515 ns/op and 0 allocs/op after.
+
+### fix(semanticcache): make persistent invalidation case-insensitive
+
+- SQLite invalidation now matches the in-memory cache's case-insensitive model predicate, so an invalidated entry cannot survive on disk and rehydrate later.
+- Added a real-SQLite regression test for a case-mismatched invalidate call.
+- Verified with the semanticcache suite, vet, gofmt, and diff checks.
+
+### fix(semanticcache): include top_p and stop in the cache key
+
+- The semantic cache key now folds `top_p` and `stop`, so requests that differ only in sampling parameters no longer share a cached body.
+- Added a regression test for scalar, zero, string, and stop-list spellings.
+- Verified with the semanticcache suite, vet, gofmt, and diff checks.
+
+### fix(providers): keep default tool support when a capability row omits Tools
+
+- Capability merging now keeps `DefaultCapabilities.Tools` for table rows that omit `Tools` instead of collapsing the value to false, matching the upstream spread `{...DEFAULT, ...caps}`.
+- Added a regression test for omitted tools on exact-model, free-model, vision-only, and provider-scoped rows.
+- Kept fail-closed `require_parameters` coverage honest: the embedding service kind (upstream `SERVICE_KIND_CAPABILITIES.embedding`) and the explicit `gpt-image-1` row declare `Tools:false`, so the gate still has models whose caps deny tools.
+
+### fix(dbmigrate): import omitted JSONL keys as column defaults
+
+- A later JSONL row omitting a key was imported as an explicit NULL.
+- It now emits PostgreSQL's `DEFAULT`, matching the contract documented on ReadJSONL.
+- Verified with the dbmigrate suite; PostgreSQL end-to-end coverage is integration-gated and flagged, not faked locally.
+
+### fix(db): read /v1/me model access on the request context
+
+- Added `GetAllowedModelsContext` for the model-access read.
+- `/v1/me` uses it with `r.Context()`, matching its usage-window read.
+- Verified with a cancellation regression test plus the full db and chat suites.
+
+### fix(dbmigrate): reset imported sequences once, not twice
+
+- `importTable` no longer re-runs sequence realignment after `insertChunks` already did it.
+- The migrate path now issues one `setval` per imported table instead of two, matching the transaction-scoped call that remains.
+- Verified with the non-PG dbmigrate suite; PG behavior is covered by the existing integration sequence test.
+
+### fix(db): run auth and blocked-IP reads on the request context
+
+- API-key lookup and postcard reads accept a request context again, and the auth middleware passes `r.Context()` through.
+- The blocked-IP middleware now reads its blacklist with `r.Context()`, so an abandoned connection stops holding that read.
+- Verified with a cancellation regression test for each context variant plus the middleware suite.
+
+### fix(db): add PostgreSQL plan and audit history indexes
+
+- PostgreSQL gains the `plans(tenant_id)` index and the audit `tenant/action/time` plus `chain_id/chain_seq` indexes SQLite already had.
+- Existing audit timestamp indexes are kept so retention and dashboard reads are unaffected.
+- Verified with a plan/audit index-parity regression test and the full database suite.
+
+### fix(db): add PostgreSQL usageHistory ledger indexes
+
+- PostgreSQL now declares the same covering `usageHistory` composites SQLite uses for per-key, per-provider, and analytics reads.
+- Superseded bare provider/apiKey/clientKey indexes are dropped before creation, mirroring SQLite.
+- Verified with a usageHistory index-parity regression test plus the existing schema and database tests.
+
+### fix(db): bound the audit retention delete into chunks
+
+- The hourly audit sweep used one unbounded DELETE and held the write lock for every expired row.
+- It now deletes in bounded `retentionChunkSize` chunks with context checks, matching the usage and request-details retention passes.
+- Verified with a multi-chunk regression test that removes every expired row and preserves the deleted count.
+
+### fix(db): match sql.ErrNoRows through wrapping
+
+- All repository no-row comparisons now use one helper that calls `errors.Is`, so a wrapped no-row sentinel still reports "not found".
+- Added a regression test for the helper and a request-path combo lookup.
+- Verified with the full db suite plus handler, batches, and OAuth suites.
+
+### fix(oauth): wrap decode and decrypt error causes
+
+- OAuth decode, decrypt, and ECDH failures now wrap the underlying error instead of formatting it with `%v`.
+- Muse mint failures wrap both the transient marker and the transport error.
+- Verified with a regression test that inspects the wrapped `base64.CorruptInputError`.
+
+### fix(batches): use a cancel sentinel and validate input_file_id
+
+- `CancelBatch` now wraps an exported `db.ErrBatchNotFound`, and the handler answers 404 with `errors.Is` instead of comparing error strings.
+- Creating a batch validates that `input_file_id` names an existing file and answers 400 for a missing file.
+- Verified with a sentinel test and a handler test; the full batches suite is green.
+
+### fix(dashboard): key daily usage chart buckets and family range in UTC
+
+- Daily chart buckets are now anchored on the UTC day, matching the UTC-keyed usageDaily rollup.
+- The per-family history range starts at UTC midnight of the first bucket, so the first day's families are no longer dropped.
+- Verified with a non-UTC regression test plus the existing usage chart and dashboard suites.
+
+### fix(db): do not count canceled requests as usage errors
+
+- The usage group reader now excludes `canceled` from its error sum, matching the daily rollup writer and the sub-day window reader.
+- Requests still counts a client abort, so the request total does not move.
+- Verified with a four-status regression test plus the existing fold and query parity tests.
+
+### fix(media): dispatch the combo lane dedicated media providers
+
+- The combo lane now reaches uc-web image/video, veoaifree-web image/video, grok-web image/video, and Codex transcription instead of falling through to the generic forwarder.
+- Codex transcription keeps the model guard, so a combo member is not sent to the fixed Codex endpoint with an unsupported model id.
+- Verified with a combo regression test that reaches the uc-web lane; the full media suite passes except the host's pre-existing DNS case.
+
+### fix(media): build combo media URLs with the direct lane rules
+
+- The combo generic forwarder appended the gateway route onto a registry `BaseURL` that already ends in `/v1`, producing `/v1/v1/audio/speech`.
+- The combo and direct lanes now share one URL builder that also honours a provider's dedicated lane URL unless the connection overrode its base URL.
+- Verified with a combo fake-upstream test for the normalized path and a table test for image/TTS/STT lane URLs.
+
+### fix(acp): report a busy MCP tool bridge instead of silently dropping calls
+
+- A `tools/call` that could not be enqueued used to be discarded while the agent was told it had been accepted.
+- The bridge now answers a JSON-RPC `-32603` error so the caller retries instead of waiting for a result that never arrives.
+- Verified with a full-queue bridge regresion and the existing ACP suite.
+
+### fix(nvidia-tts): stop rotating accounts on non-retryable failures
+
+- `tryNvidiaTTSConn` now reports whether a failure is retryable and whether it already wrote the response.
+- The NVIDIA TTS loop now matches the sibling TTS lanes: it stops when the request is pinned, the failure is non-retryable, the caller cancelled, or the connection was already tried.
+- Verified with a two-connection fake upstream that answers 400: exactly one upstream call, and the caller sees that upstream error.
+
+### fix(media): stop forwarding gateway credentials to media providers
+
+- The direct and combo media paths cloned client headers and left `Authorization`, `Cookie`, and `Proxy-Authorization` on the upstream request.
+- Provider authentication now supplies the only outbound credential, matching the chat lane's header construction.
+- Verified with a fake-upstream test for a provider whose auth header is not `Authorization`.
+
+### fix(tokensaver): preserve the freshest tool result during compaction
+
+- The protected-turn cutoff ignored tool results, so the tool output feeding the protected assistant answer could be compacted away while the answer stayed intact.
+- The cutoff now covers a contiguous tool-result run when the preceding assistant turn requested those tools.
+- Older tool results still compact; plain conversations and the existing multibyte regression are unchanged.
+- Verified with a table-free regression test over a two-turn tool-call conversation plus unit coverage for the cutoff rule.
+
+### fix(guardrails): release the masked response's held tail
+
+- `Masking` wrapped the response in a `RestoreWriter` whose `Close` was never called, so bytes held as a partial placeholder disappeared when the handler returned.
+- The middleware now closes the writer it owns, releasing the tail after normal completion and after a handler error.
+- Verified with a middleware regression test: a response ending in `data: value {{not-a-placeholder` now reaches the client whole.
+
+### Added
+- Registered `gpt-6.3-astra` and `gpt-6.3-astra[1m]` for `codex`/`cx`, and bumped `CodexCLIVersion` to `0.180.0` so the ChatGPT Codex backend accepts the new model (`minimal_client_version: 0.177.0`).
+
+### Fixed
+- The static model list now reports Codex reasoning levels and context windows under the public `cx/` prefix.
+
+### Removed
+- Dropped retired `gpt-daybreak-blue-latest` from the `codex`/`cx` catalog (now rejected with HTTP 400 by the ChatGPT Codex backend).
+
+### fix(guardrails): keep a streamed redaction in one delta
+
+- `remap` treated a frame boundary as a change start and emitted the replacement for both adjacent frames, so the joined stream carried the placeholder twice.
+- A replacement now belongs to the first frame that crosses the change start, with the last frame owning an insertion at the stream end.
+- Verified with a table-driven test covering boundary-aligned frames, an empty first frame, a zero-length middle span, and insertion after the last frame.
+
+### fix(free-pi): continue a conversation on a fresh session after a 200-body ownership refusal
+
+- **The refusal inside a 200 body now gets the same remedy as the non-200 conversation-lock refusal.** When free-pi answers a continued conversation with HTTP 200 and the notice `This conversation belongs to another free-pi account...` as ordinary `message.content` with zero completion tokens, `ForwardFreePi` discards that body, replays the request once on the same account with a fresh derived `x-session-id`, and relays the real answer. Previously the refusal was converted straight to a 403, so a conversation opened on account 1 could not continue after failover/rotation even though a fresh session on the same account could serve it.
+- **Exactly one replay.** If the fresh session is refused the same way, the gateway still surfaces the verbatim notice as a real 403 for the fallback layer; it never loops and never relays the notice as a successful turn. A genuine answer that merely quotes the notice (non-zero completion tokens) is untouched, as before.
+- **Headers from a discarded refusal are not forwarded.** Upstream response headers are now applied only after a non-streaming body is known to be a real completion, so a `Retry-After` carried by the discarded refusal does not describe the successful retry.
+- **The streamed shape is covered too.** A streaming request receives the same notice folded into SSE deltas (one `delta.content`, a stop chunk with zero usage, then `[DONE]`) and it was previously relayed to the client as a `success` turn. The streaming executor now peeks at whole events before writing anything to the client — bounded by buffered bytes, event count, and early release on generation evidence or on long marker-free content — applies the same marker + zero-usage rule to the accumulated delta text, and on a refusal discards the prefix and replays once on a fresh session. A stream released by the peek replays its buffered prefix byte-identically into the relay, so ordinary answers are unchanged apart from the bounded hold.
+
+Verified: `go test ./internal/proxy/executor/ -run TestFreePi -race`, `go vet` on the touched packages, and `gofmt -l` clean on every touched file.
+
+### Preserve strict OpenAI tool schemas
+
+- Run Gemini schema cleanup only for upstreams whose resolved wire format is Gemini OpenAI-compatible; preserve `additionalProperties: false` for OpenAI Chat Completions and Responses schemas regardless of provider ID.
+- Cover wire classification and the fallback request sent upstream with regression tests.
+- Verified with `go test ./internal/handlers/chat -run 'Test(ShouldSanitizeOpenAITools|FallbackForwardPreservesStrictAdditionalProperties)$' -count=1`.
+
+### fix(translator): report cached prompt reads to Gemini SDK clients
+`ChatChunkToGemini` dropped `usage.prompt_tokens_details.cached_tokens` from the
+Chat upstream payload's final chunk, so the Gemini-compatible `usageMetadata`
+carried no `cachedContentTokenCount` and a Gemini SDK client could not observe a
+cache read the gateway had already been told about. The non-stream
+`ChatResponseToGemini` path is intentionally left unchanged — it is not part of
+this PR's scope (upstream merged #2020 covers that lane separately).
+
+| Function | Change |
+|---|---|
+| `ChatChunkToGemini` | read nested `prompt_tokens_details.cached_tokens` on the final chunk that carries `finish_reason` and `usage`, emit `cachedContentTokenCount` |
+
+Presence follows the details object: when `prompt_tokens_details` is present
+and non-null, emit `cachedContentTokenCount` from its integer `cached_tokens`
+field. Missing, null, or explicit-zero `cached_tokens` therefore emits `0`; an
+absent or null details object omits the key. The flat
+`usage.cached_tokens` shape is the Responses form and is deliberately not read:
+no Go Chat producer emits it. `promptTokenCount`, `candidatesTokenCount` and
+`totalTokenCount` are unchanged — the cache read is a subset of the prompt, and
+pricing/accounting is untouched. The chunk path reuses the shared
+`PromptTokensDetails` type from `internal/translator/types.go`.
+
+Verification:
+```
+go vet ./internal/translator/...
+go test -race -count=1 ./internal/translator/...              # ok
+go test -count=1 -run TestChatChunkToGeminiCachedContentTokenPresence ./internal/translator/
+# base (gemini_client.go @ upstream/main): FAIL — cachedContentTokenCount absent, want 800 / want 0
+# head: PASS — 5 subtests (nested positive, inner missing, explicit zero, null details, absent details)
+```
+Upstream reference: new-api `main@c53dcf3356` (#8333).
+Refs #2007
+
 ## [v1.9.19-exp.4] - 2026-12-12
 
 ### feat(usage): read quota from upstream response headers
