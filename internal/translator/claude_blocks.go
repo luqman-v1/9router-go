@@ -37,7 +37,11 @@ func knownEmptyBlock(block map[string]any) bool {
 		return strings.TrimSpace(text) == ""
 	case claudeBlockThinking:
 		sig, _ := block["signature"].(string)
-		return !IsValidClaudeSignature(sig)
+		// A thinking block survives when its signature passes the format
+		// check or this gateway saw Anthropic issue it (a new signature
+		// format must not drop genuine signed thinking) — upstream
+		// decolua/9router f62c8c04.
+		return !IsValidClaudeSignature(sig) && !isKnownClaudeSignatureAny(sig)
 	}
 	return false
 }
