@@ -643,8 +643,12 @@ jobs:
         if: steps.pkgs.outputs.pkgs != ''
         env:
           PKGS: ${{ steps.pkgs.outputs.pkgs }}
-        # shellcheck disable=SC2086
-        run: go test -race -count=1 -timeout 20m ${PKGS}
+        # Directive must live inside the script: actionlint extracts the
+        # run value and lints it standalone, so a comment above `run:` is
+        # not part of the script it checks (run 48970715836 proved this).
+        run: |
+          # shellcheck disable=SC2086
+          go test -race -count=1 -timeout 20m ${PKGS}
 
   # Unit tests exercise handlers with a hand-built router, so they cannot see a
   # regression in the wiring that production actually mounts: a route
