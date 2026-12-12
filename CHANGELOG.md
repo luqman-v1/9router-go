@@ -1,5 +1,149 @@
 # Changelog
 
+## [v1.9.19-exp.4] - 2026-12-12
+
+### feat(usage): read quota from upstream response headers
+
+The quota tracker can now learn a provider's quota from the response headers of
+the normal chat call instead of a bespoke usage endpoint. A provider opts in by
+declaring `QuotaHeaders` on its registry entry (`megaseek` ships the
+`x-quota-*` preset), or an operator overrides the names per connection with
+`providerSpecificData.quotaHeaders`.
+
+- Capture rides `proxy.ForwardOpenAI`, so it covers success, error and retry
+  responses on every OpenAI-compatible lane, including the daily-quota `429`.
+- A partial header set never synthesizes a zero: fields merge into the last
+  known reading, and a window rollover drops the old counters instead of
+  pairing them with the new reset.
+- Malformed values are ignored and capture can never fail or delay a request.
+- `GET /api/usage/{connectionId}` serves a fresh reading from the cache with
+  `"source": "response-headers"` and falls back to the existing fetchers when
+  none is available. Connections of providers with a header preset appear in
+  the tracker even without a usage fetcher.
+
+### feat(providers): add the OpenCode CLI (ACP) provider
+
+`opencode-acp` serves OpenAI Chat Completions through the official OpenCode CLI
+over the Agent Client Protocol, alongside the existing `opencode`,
+`opencode-go` and `opencode-zen` HTTP lanes. It is a separate provider with
+its own id, alias (`ocacp`), catalogue and credentials — no cross-provider
+aliasing and no shared transport.
+
+- The CLI is spawned per turn in an isolated home (`opencodeHome` on the
+  connection's `providerSpecificData`), so the gateway's state never mixes
+  with the operator's own OpenCode state. `opencodePath` overrides the binary;
+  `OPENCODE_PATH` and `PATH` are the fallbacks.
+- The gateway's configuration is merged into the operator's own
+  `opencode.json`, never over it: their providers, default model, agents and
+  MCP servers survive a turn.
+- The agent runs confined except for the tools the request declared, which
+  are published to it over a loopback MCP server. A coding agent with shell
+  and filesystem access cannot reach the host behind the gateway. The
+  confinement is agent-scoped (`agents.9router-gateway`, selected via
+  `default_agent` in the turn home) with every host-reaching tool denied by
+  name: a blanket `*` deny also blocks the reads opencode 2.5.1 performs
+  while resolving the signed-in connection, and the turn then falls back to
+  the shared anonymous key whose free-tier bucket exhausts first. So the
+  free tier works with no API key configured, exactly like running the CLI
+  directly; an exhausted per-egress bucket is classified and walked to the
+  connection's next proxy-pool egress instead. The operator's own MCP
+  servers likewise do not travel into a turn copy (they stay in the
+  operator's file): the confined agent's deny-by-name list cannot cover
+  MCP tool actions, and live testing showed the model running a shell
+  command through an operator MCP process tool despite the deny. Only the
+  gateway's own tool bridge is published into a turn.
+- The model catalogue is the CLI's own: it publishes the models the signed-in
+  account may run in `session/new`, and a model outside it fails loudly
+  instead of being silently served as the session's default.
+- The ACP transport (the JSON-RPC client, the session/update parsing, the
+  prompt folding and the loopback MCP server) is now shared with the
+  `agy-acp` provider in `internal/acp`, so there is one implementation of the
+  protocol rather than two.
+- Context windows come from models.dev's per-gateway `opencode` entry and the
+  zen feed, which agree; they are pinned per model so the free tier's smaller
+  windows are published rather than the pattern table's guess.
+
+### perf(combo): read the settings row once per request on the combo path
+
+- One combo request now pays a single `settings` row read instead of nine: combo budget, routing, timeout, fallback, weights, smart router, capacity adapter and combo lookups (`GetComboByNameForRequest`/`GetComboByIdForRequest`) all share the per-request settings holder.
+- Regression: `TestRequestReadsComboSettingsRowOncePerRequest` fails on base (9 reads), passes after (1 read).
+
+### 🐛 A truncated Responses turn now reaches Chat clients with its real finish reason
+
+- The Responses→Chat converter (`ProcessCodexEvent`) only understood `response.completed`, so a `response.incomplete` terminal was dropped and `writeSSEFinish` closed the turn with a fabricated `finish_reason: "stop"`. A client read an answer cut at the output limit as whole and stopped mid-task.
+- `response.incomplete` (and the `response.done` alias) are now terminal: `max_output_tokens` maps to `finish_reason: "length"`, `content_filter` to `"content_filter"`, and a cut tool call keeps `"tool_calls"` so the client still runs the arguments that arrived.
+- An incomplete terminal with no reason (or one with no Chat spelling) is reported as `"length"`, never `"stop"`: a truncated turn can no longer be mistaken for a complete one, across consecutive turns of an agent session.
+- This closes the Responses→Chat direction of the same truncation contract the Chat→Responses translator already honours (`response.incomplete` for `length`/`content_filter`/truncated tool arguments, #747).
+
+### fix(opencode): re-capture the free-tier harness from CLI v2.3.2
+
+The free-lane prompt was a v2.1.4 capture, and it had drifted from what the
+shipped CLI sends. Measured against the installed `opencode.exe` (v2.3.2,
+`sha256 5d52d86e…b2a3a3`): the harness preamble is 9,157 characters and
+declares 13 built-in tools, not the 8,247 characters and 12 tools captured on
+v2.1.4.
+
+The capture is now the CLI's own request, recorded against a local mock endpoint
+rather than transcribed, and committed as a fixture
+(`internal/translator/testdata/opencode-v232/capture.json`). What changed:
+
+- **`read`, `shell`, `subagent`, `execute`** definitions drifted; the gate
+  validates tool declarations byte-exact. `read` no longer says "Images and PDFs
+  are presented directly to the model", and `shell` gained the timeout/background
+  and `OPENCODE_SESSION_ID` sentences.
+- **`experimental_image_generate`** is a new built-in and is now declared.
+- **The date and the model block are rendered per request.** The old prompt
+  carried `Today's date: Sun Oct 25 2026` and `# Your Model: GLM-5.3-Flash Free`
+  for every free-tier id, on every lane, forever. A real CLI sends its own local
+  date (the capture says `Sun Nov 29 2026` while UTC was still 2026-11-28), so
+  the renderer uses the gateway host's local date and the requested model.
+- **The harness bullets are no longer stripped.** `stripOpencodeCodeMode` deleted
+  four bullets that are part of every genuine CLI prompt while leaving a fifth
+  shell bullet behind, so the prefix diverged from a real request at the third
+  bullet. Only the Code Mode section and the trailing worktree sentence are
+  removed now; the prefix stays byte-exact up to `# Code Mode`.
+- The `# Your Model (this session)` correction note is gone with the frozen block
+  it corrected.
+
+Verification: `TestOpenCodeHarnessMatchesCLICapture` renders the template with the
+capture's own values and asserts byte equality with the recorded system prompt;
+`TestOpenCodeGenuineToolsMatchCLICapture` compares all 13 definitions and
+parameters, allowing only the documented Linux-persona swap in `shell`.
+`TestOpenCodeHarnessRendersCurrentDateAndModel` and
+`TestStripOpencodeCodeModeKeepsHarnessBullets` pin the two regressions.
+
+Live, through the real gateway with `omp` as the client: two-turn tool calling on
+the shaped lane (`read` emitted by the model, executed by the client, result sent
+back and answered) and the dashboard's connection test both completed. The
+upstream gate still answers `429 FreeUsageLimitError` for every free model on this
+egress with a `Retry-After` that counts down to midnight UTC — that is the daily
+free budget, not the prompt, and it is why the prompt change cannot be confirmed
+against the gate until the window resets.
+
+### feat(zcode): claim campaign plans from the quota tracker
+
+ZCode hands out campaign grants (e.g. "Weekend Build", 100M GLM-5.4 tokens)
+through a banner in its own app. The gateway already reads this account's
+quota, but there was no way to see or claim those plans from the dashboard.
+
+- The ZCode usage read now also queries the claim preview
+  (`/api/v1/zcode-plan/billing/preview`) and attaches the claimable plans to
+  the connection's usage response. A preview failure never hides the quota
+  rows.
+- Two new connection routes, `GET`/`POST /api/usage/{connectionId}/zcode-claim`,
+  list the claimable plans and post one claim
+  (`/api/v1/zcode-plan/billing/claim`). Claims are serialized per connection
+  so a double submit cannot spend the same grant twice, and the upstream
+  failure codes (1001-1005: not found, unavailable, already claimed,
+  ineligible, daily quota exhausted) are surfaced with the server's own
+  message.
+- The quota tracker rows get a ZCode claim button that opens a chooser with a
+  confirmation step; a successful claim refreshes the connection's quota.
+
+Known limit: when the account's request verification is enabled, upstream
+requires an Aliyun captcha header that only the ZCode app can mint, so the
+claim is answered with the server's refusal message instead.
+
 ## [v1.9.19-exp.3] - 2026-12-11
 
 ### fix(combo): a custom provider seat is no longer demoted behind registry providers by the capability reorder
