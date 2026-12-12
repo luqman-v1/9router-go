@@ -194,6 +194,11 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case b.calls <- MCPCall{ID: callID, Name: params.Name, Args: args}:
 			default:
+				// The bound is deliberate; dropping the call silently is
+				// not. Report bridge-busy so the agent retries instead of
+				// waiting for a result this bridge will never deliver.
+				writeMCPError(w, req.ID, -32603, "tool bridge busy; retry the call")
+				return
 			}
 		}
 		result = map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
