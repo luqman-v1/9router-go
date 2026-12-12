@@ -133,11 +133,11 @@ func decryptZedToken(encrypted, verifier string) (string, error) {
 	}
 	priv, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err != nil {
-		return "", fmt.Errorf("parse Zed private key failed: %v", err)
+		return "", fmt.Errorf("parse Zed private key failed: %w", err)
 	}
 	cipher, err := decodeZedBase64(encrypted)
 	if err != nil {
-		return "", fmt.Errorf("decode Zed token failed: %v", err)
+		return "", fmt.Errorf("decode Zed token failed: %w", err)
 	}
 	oaepErr := error(nil)
 	if plain, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, priv, cipher, nil); err == nil {
@@ -153,11 +153,11 @@ func decryptZedToken(encrypted, verifier string) (string, error) {
 		// printable ASCII, 16+ characters. Mirrors upstream decolua/9router
 		// 25e67940.
 		if !plausibleZedToken(string(plain)) {
-			return "", fmt.Errorf("failed to decrypt Zed access token: %v", oaepErr)
+			return "", fmt.Errorf("failed to decrypt Zed access token: %w", oaepErr)
 		}
 		return string(plain), nil
 	}
-	return "", fmt.Errorf("failed to decrypt Zed access token: %v", oaepErr)
+	return "", fmt.Errorf("failed to decrypt Zed access token: %w", oaepErr)
 }
 
 // plausibleZedToken reports whether decrypted bytes look like a real Zed access
