@@ -537,9 +537,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # PR mode diffs against the base branch; a depth-1 checkout has no
-          # merge base. Full runs (push/schedule) need no history.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          # Full history on PRs: the resolution step below merges against
+          # the base branch. A conditional depth expression evaluated to
+          # the string "1" on PRs (verified on run 48969212724: checkout
+          # logged fetch-depth: 1), so this is a literal 0 — the two
+          # extra seconds of history are not worth a stringly-typed branch.
+          fetch-depth: 0
 
       # Stub, not a build (2026-12-12): -race needs web/dist only so the
       # embed resolves. The stub is web/public copied verbatim plus a
@@ -654,9 +657,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # PR mode diffs against the base branch for the race decision
-          # below; a depth-1 checkout has no merge base.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          # Full history: the race-flag step below merges against the base
+          # branch. A conditional expression evaluated to "1" on PRs
+          # (run 48969212724), so this is a literal 0.
+          fetch-depth: 0
 
       # The integration suite serves the dashboard SPA through
       # web/embed.go, so web/dist must exist before the package compiles.
