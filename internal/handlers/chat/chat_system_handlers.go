@@ -175,41 +175,32 @@ func EstimateAnthropicTokens(body []byte) int {
 // estimateAnthropicTokens estimates input token count from Claude-format body.
 // Matches JS estimateAnthropicInputTokens in count_tokens/route.js.
 func estimateAnthropicTokens(body []byte) int {
-	var msg struct {
-		System any   `json:"system"`
-		Tools  []any `json:"tools"`
+	var req struct {
+		System   any   `json:"system"`
+		Tools    []any `json:"tools"`
+		Messages []struct {
+			Content any `json:"content"`
+		} `json:"messages"`
 	}
-	if err := json.Unmarshal(body, &msg); err != nil {
+	if err := json.Unmarshal(body, &req); err != nil {
 		return 0
 	}
 
 	var totalChars int
-	if sysStr, ok := msg.System.(string); ok {
+	if sysStr, ok := req.System.(string); ok {
 		totalChars += len(sysStr)
-	} else if sysArr, ok := msg.System.([]any); ok {
+	} else if sysArr, ok := req.System.([]any); ok {
 		for _, item := range sysArr {
 			totalChars += countValueChars(item)
 		}
 	}
 
-	var req struct {
-		Messages []struct {
-			Content any `json:"content"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &req); err == nil {
-		for _, m := range req.Messages {
-			totalChars += messageContentChars(m.Content)
-		}
+	for _, m := range req.Messages {
+		totalChars += messageContentChars(m.Content)
 	}
 
-	var toolsReq struct {
-		Tools []any `json:"tools"`
-	}
-	if err := json.Unmarshal(body, &toolsReq); err == nil {
-		for _, t := range toolsReq.Tools {
-			totalChars += countValueChars(t)
-		}
+	for _, t := range req.Tools {
+		totalChars += countValueChars(t)
 	}
 
 	if totalChars == 0 {
