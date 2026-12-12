@@ -132,14 +132,17 @@ func transcribeGeminiLive(ctx context.Context, baseURL, model, token string, aud
 
 func (s *liveSTTSession) run(ctx context.Context) (*liveSTTResult, error) {
 	result := &liveSTTResult{}
-	socket, _, err := s.dialer.DialContext(ctx, s.wsURL, nil)
+	socket, resp, err := s.dialer.DialContext(ctx, s.wsURL, nil)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, liveErrf(http.StatusGatewayTimeout, "Transcription cancelled")
 		}
 		return nil, liveErrf(http.StatusBadGateway, "Gemini Live websocket connection failed")
 	}
-	defer socket.Close()
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	defer func() { _ = socket.Close() }()
 	return result, s.converse(ctx, socket, result)
 }
 

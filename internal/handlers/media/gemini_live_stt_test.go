@@ -198,13 +198,14 @@ func TestTranscribeGeminiLive_StreamsAudioAndSettlesOnTurnComplete(t *testing.T)
 func TestTranscribeGeminiLive_TranscriptionOnlyModel(t *testing.T) {
 	srv := newLiveSTTServer(t, func(conn *websocket.Conn) {
 		sendFrame(t, conn, map[string]any{"setupComplete": map[string]any{}})
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+		sendFrame(t, conn, map[string]any{"serverContent": map[string]any{"turnComplete": true}})
 		for {
-			_, _, err := conn.ReadMessage()
-			if err != nil {
+			if _, _, err := conn.ReadMessage(); err != nil {
 				return
 			}
-			sendFrame(t, conn, map[string]any{"serverContent": map[string]any{"turnComplete": true}})
-			return
 		}
 	})
 	_, err := transcribeGeminiLive(context.Background(),
