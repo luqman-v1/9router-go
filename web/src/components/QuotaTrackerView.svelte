@@ -32,6 +32,7 @@
   import {
     ACCOUNT_PAGE_SIZE_MAX,
     ACCOUNT_PAGE_SIZE_OPTIONS,
+    isConnectionEligibleForBulkEnable,
     ANTIGRAVITY_AMBIGUOUS_PLAN_TIP,
     AUTO_REFRESH_STORAGE_KEY,
     CLAUDE_REFRESH_INTERVAL_MS,
@@ -600,7 +601,7 @@
 
   function handleEnableAvailable(): void {
     const ids = connections
-      .filter((c) => !isActiveConn(c) && !isConnectionDepleted(c))
+      .filter((c) => !isActiveConn(c) && isConnectionEligibleForBulkEnable(c, quotaData))
       .map((c) => c.id)
     void bulkSetActive(ids, true)
   }

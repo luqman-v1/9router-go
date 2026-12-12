@@ -440,6 +440,18 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               unlimited: Boolean(quota.unlimited),
             })
           })
+        } else {
+          // Ollama Cloud connected but reported no usage limits: show one
+          // unknown-status row instead of an empty provider block, so bulk
+          // enable and sorting treat it as unknown rather than available.
+          normalizedQuotas.push({
+            name: 'Usage limits',
+            quotaStatus: 'unknown',
+            used: 0,
+            total: 0,
+            emptyMessage: (d.message as string) || 'Ollama Cloud connected. No usage limits reported.',
+            message: (d.message as string) || undefined,
+          })
         }
         break
 

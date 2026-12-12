@@ -32,6 +32,7 @@ export interface NormalizedQuota {
   name: string
   modelKey?: string
   quotaType?: string
+  quotaStatus?: 'available' | 'depleted' | 'unknown'
   used: number
   total: number
   remaining?: number
