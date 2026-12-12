@@ -4,6 +4,7 @@
     type CodexResetCredit,
     type GLMResetCard,
     type ProviderConnection,
+    type ZcodeClaimablePlan,
   } from '../api/client'
   import {
     getCodexResetCreditExpiryLabel,
@@ -13,10 +14,11 @@
   } from '../lib/codexResetCredit'
 
   interface Props {
-    request: { kind: 'codex' | 'glm'; conn: ProviderConnection | null; n: number }
+    request: { kind: 'codex' | 'glm' | 'zcode'; conn: ProviderConnection | null; n: number }
     onQuotaRefresh: (connectionId: string, provider: string) => Promise<void>
     resetCreditConsuming?: boolean
     glmResetCardConsuming?: boolean
+    zcodeClaimConsuming?: boolean
   }
 
   let {
@@ -24,6 +26,7 @@
     onQuotaRefresh,
     resetCreditConsuming = $bindable(false),
     glmResetCardConsuming = $bindable(false),
+    zcodeClaimConsuming = $bindable(false),
   }: Props = $props()
 
   let lastRequest = 0
@@ -32,7 +35,8 @@
     if (!req.conn || req.n === lastRequest) return
     lastRequest = req.n
     if (req.kind === 'codex') void openResetCredits(req.conn)
-    else void openGlmResetCards(req.conn)
+    else if (req.kind === 'glm') void openGlmResetCards(req.conn)
+    else void openZcodeClaims(req.conn)
   })
 
   // Codex reset credits. The counter on the row only says how many are left;
@@ -240,6 +244,86 @@
       glmResetCardError = err instanceof Error ? err.message : 'Failed to redeem the GLM reset card.'
     } finally {
       glmResetCardConsuming = false
+    }
+  }
+
+  // ZCode claimable plans (e.g. the Weekend Build campaign). The list comes
+  // from the server preview; claiming spends a one-time grant, so it always
+  // goes through a confirmation step.
+  let zcodeClaimConn = $state<ProviderConnection | null>(null)
+  let zcodeClaimList = $state<ZcodeClaimablePlan[]>([])
+  let zcodeClaimLoading = $state(false)
+  let zcodeClaimError = $state('')
+  let zcodeClaimConfirming = $state(false)
+  let zcodeClaimPending = $state<ZcodeClaimablePlan | null>(null)
+
+  function closeZcodeClaims() {
+    if (zcodeClaimConsuming) return
+    zcodeClaimConn = null
+    zcodeClaimList = []
+    zcodeClaimError = ''
+    zcodeClaimConfirming = false
+    zcodeClaimPending = null
+  }
+
+  async function openZcodeClaims(conn: ProviderConnection) {
+    zcodeClaimConn = conn
+    zcodeClaimList = []
+    zcodeClaimError = ''
+    zcodeClaimConfirming = false
+    zcodeClaimPending = null
+    zcodeClaimLoading = true
+    try {
+      const res = await api.getZcodeClaimable(conn.id)
+      // Highest priority first: the server lists the campaign plans in its
+      // own order, and priority is what marks the headline offer.
+      zcodeClaimList = [...(res?.plans ?? [])].sort((a, b) => b.priority - a.priority)
+    } catch (err) {
+      zcodeClaimError = err instanceof Error ? err.message : 'Failed to load claimable ZCode plans.'
+    } finally {
+      zcodeClaimLoading = false
+    }
+  }
+
+  function requestZcodeClaim(plan: ZcodeClaimablePlan) {
+    if (zcodeClaimConsuming) return
+    zcodeClaimPending = plan
+    zcodeClaimConfirming = true
+    zcodeClaimError = ''
+  }
+
+  function backToZcodeClaimList() {
+    if (zcodeClaimConsuming) return
+    zcodeClaimConfirming = false
+    zcodeClaimPending = null
+    zcodeClaimError = ''
+  }
+
+  function formatZcodeTokens(n: number): string {
+    if (!Number.isFinite(n) || n <= 0) return '0'
+    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, notation: 'compact' }).format(n)
+  }
+
+  async function confirmZcodeClaim() {
+    const conn = zcodeClaimConn
+    const plan = zcodeClaimPending
+    if (!conn || !plan || zcodeClaimConsuming) return
+    zcodeClaimConsuming = true
+    zcodeClaimError = ''
+    try {
+      const res = await api.claimZcodePlan(conn.id, plan.planId)
+      if (!res?.claimed) {
+        zcodeClaimError = res?.message || 'Failed to claim the ZCode plan.'
+        return
+      }
+      zcodeClaimConn = null
+      zcodeClaimList = []
+      // The claimed grant shows up as a new quota row, so re-read usage.
+      await onQuotaRefresh(conn.id, conn.provider)
+    } catch (err) {
+      zcodeClaimError = err instanceof Error ? err.message : 'Failed to claim the ZCode plan.'
+    } finally {
+      zcodeClaimConsuming = false
     }
   }
 </script>
@@ -501,6 +585,134 @@
             type="button"
             onclick={closeGlmResetCards}
             disabled={glmResetCardConsuming}
+            class="px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            Close
+          </button>
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if zcodeClaimConn}
+  <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div
+      class="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
+      onclick={closeZcodeClaims}
+      role="presentation"
+    ></div>
+    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6">
+      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
+        <h2 class="text-lg font-semibold text-text-main">Claim a ZCode plan</h2>
+        <button
+          type="button"
+          onclick={closeZcodeClaims}
+          disabled={zcodeClaimConsuming}
+          class="text-text-muted hover:text-text-main transition-colors disabled:opacity-50 cursor-pointer"
+          aria-label="Close"
+        >
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+
+      {#if zcodeClaimConfirming && zcodeClaimPending}
+        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+          <div class="flex items-start gap-3">
+            <span class="material-symbols-outlined text-amber-500">warning</span>
+            <div class="min-w-0">
+              <p class="font-semibold text-text-main">Claim this plan?</p>
+              <p class="mt-1 text-sm text-text-muted">
+                The grant is added to this account once. This cannot be undone.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="mt-3 rounded-lg border border-border-subtle px-3 py-2.5">
+          <p class="text-sm font-medium text-text-main">{zcodeClaimPending.name}</p>
+          <p class="mt-0.5 text-[11px] text-text-muted">
+            {formatZcodeTokens(zcodeClaimPending.totalTokens)} tokens
+            {zcodeClaimPending.allowanceDay ? 'per day' : 'one-time'}
+          </p>
+          {#if zcodeClaimPending.description}
+            <p class="mt-0.5 text-[11px] text-text-subtle">{zcodeClaimPending.description}</p>
+          {/if}
+        </div>
+        {#if zcodeClaimError}
+          <p class="mt-3 text-xs text-red-500">{zcodeClaimError}</p>
+        {/if}
+      {:else}
+        <p class="text-xs text-text-muted mb-4">
+          These plans are offered to this account right now. Claiming adds the grant to your ZCode
+          quota immediately.
+        </p>
+
+        {#if zcodeClaimLoading}
+          <p class="text-sm text-text-muted py-4 text-center">Loading claimable plans…</p>
+        {:else if zcodeClaimError && zcodeClaimList.length === 0}
+          <p class="text-sm text-red-500 py-4 text-center">{zcodeClaimError}</p>
+        {:else if zcodeClaimList.length === 0}
+          <p class="text-sm text-text-muted py-4 text-center">No claimable plans are available on this account.</p>
+        {:else}
+          <div class="space-y-2 max-h-64 overflow-y-auto">
+            {#each zcodeClaimList as plan, index (plan.planId)}
+              <div class="flex flex-col gap-3 rounded-lg border border-border-subtle px-3 py-2.5 sm:flex-row sm:items-center">
+                <span class="min-w-0 flex-1">
+                  <span class="block text-sm font-medium text-text-main">
+                    {plan.name}
+                    {#if index === 0}
+                      <span class="ml-1 text-[10px] font-semibold text-primary">recommended</span>
+                    {/if}
+                  </span>
+                  <span class="block text-[11px] text-text-muted">
+                    {formatZcodeTokens(plan.totalTokens)} tokens
+                    {plan.allowanceDay ? `· ${formatZcodeTokens(plan.allowanceDay)}/day` : '· one-time'}
+                  </span>
+                  {#if plan.description}
+                    <span class="block text-[11px] text-text-subtle mt-0.5">{plan.description}</span>
+                  {/if}
+                </span>
+                <button
+                  type="button"
+                  onclick={() => requestZcodeClaim(plan)}
+                  disabled={zcodeClaimConsuming}
+                  class="shrink-0 px-2.5 py-1.5 rounded-lg bg-primary text-[11px] font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Claim
+                </button>
+              </div>
+            {/each}
+          </div>
+
+          {#if zcodeClaimError}
+            <p class="mt-3 text-xs text-red-500">{zcodeClaimError}</p>
+          {/if}
+        {/if}
+      {/if}
+
+      <div class="flex justify-end gap-2 mt-5">
+        {#if zcodeClaimConfirming && zcodeClaimPending}
+          <button
+            type="button"
+            onclick={backToZcodeClaimList}
+            disabled={zcodeClaimConsuming}
+            class="px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onclick={confirmZcodeClaim}
+            disabled={zcodeClaimConsuming}
+            class="px-3 py-2 rounded-lg bg-primary text-xs font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {zcodeClaimConsuming ? 'Claiming…' : 'Claim plan'}
+          </button>
+        {:else}
+          <button
+            type="button"
+            onclick={closeZcodeClaims}
+            disabled={zcodeClaimConsuming}
             class="px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
           >
             Close

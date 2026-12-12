@@ -235,6 +235,8 @@ export interface ConnectionUsageResponse {
   message?: string
   quotas?: Record<string, ConnectionQuotaInfo> | ConnectionQuotaInfo[]
   error?: string
+  /** ZCode-only: plans the account may claim right now (e.g. Weekend Build). */
+  claimable?: ZcodeClaimablePlan[]
 }
 
 // Usage dashboard (Details section): heatmap cells, lifetime cards, node health.
@@ -384,6 +386,30 @@ export interface GLMResetCardRedeemResponse {
   type: string
   requestId: string
   error?: string
+}
+
+// ZCode claimable plan campaign (e.g. Weekend Build). Mirrors the Go
+// zcodeClaimablePlan and zcodeClaimResult types.
+export interface ZcodeClaimablePlan {
+  planId: string
+  name: string
+  description?: string
+  priority: number
+  totalTokens: number
+  allowanceDay?: number
+  period?: string
+}
+
+export interface ZcodeClaimableResponse {
+  connectionId: string
+  plans: ZcodeClaimablePlan[]
+}
+
+export interface ZcodeClaimResponse {
+  claimed: boolean
+  planId: string
+  code: number
+  message?: string
 }
 
 export interface FreebuffSessionSwitchResponse {
