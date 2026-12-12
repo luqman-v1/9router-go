@@ -350,6 +350,11 @@ var postgresTables = []pgTableDef{
 			{"created_at", "TEXT NOT NULL"},
 			{"updated_at", "TEXT NOT NULL"},
 		},
+		indexes: []string{
+			// ListPlans and the plan defaults read by tenant, not by the
+			// primary key, so the SQLite tenant index is required here too.
+			"CREATE INDEX IF NOT EXISTS idx_plans_tenant ON plans(tenant_id)",
+		},
 	},
 	{
 		name: "audit_log",
@@ -381,6 +386,11 @@ var postgresTables = []pgTableDef{
 		indexes: []string{
 			"CREATE INDEX IF NOT EXISTS idx_audit_log_ts ON audit_log(created_at DESC)",
 			"CREATE INDEX IF NOT EXISTS idx_audit_log_tenant ON audit_log(tenant_id)",
+			// Tenant+action history slice and chain verification order. SQLite
+			// already carries both; without them these audit reads scan the
+			// never-pruned tamper-evident ledger.
+			"CREATE INDEX IF NOT EXISTS idx_audit_tenant_action_time ON audit_log(tenant_id, action, created_at)",
+			"CREATE INDEX IF NOT EXISTS idx_audit_chain_seq ON audit_log(chain_id, chain_seq)",
 		},
 	},
 	{
