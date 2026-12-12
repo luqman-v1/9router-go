@@ -159,7 +159,7 @@ func (r *Repo) GetProviderConnectionByName(provider, authType, name string) (*mo
 	).Scan(&conn.ID, &conn.Provider, &conn.AuthType, &conn.Name, &conn.Email,
 		&conn.Priority, &conn.IsActive, &conn.Data, &conn.LastUsedAt, &conn.ConsecutiveUseCount,
 		&conn.CreatedAt, &conn.UpdatedAt)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -177,7 +177,7 @@ func (r *Repo) GetProviderConnectionByID(id string) (*models.ProviderConnection,
 		`SELECT `+providerConnectionColumns+` FROM providerConnections WHERE id = ? LIMIT 1`,
 		id,
 	).Scan, &conn)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {

@@ -19,7 +19,7 @@ var errNoSuchApiKey = errors.New("no such api key")
 func (r *Repo) ValidateApiKey(key string) (bool, error) {
 	var active int
 	err := r.db.QueryRow("SELECT isActive FROM apiKeys WHERE key = ? LIMIT 1", key).Scan(&active)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -284,7 +284,7 @@ func (r *Repo) queryApiKey(whereClause string, arg string) (*models.APIKey, erro
 	withAdditive := r.additiveColumnsPresent()
 	dest, apply := apiKeyScan(&apiKey, withAdditive)
 	err := r.db.QueryRowContext(context.Background(), r.apiKeyColumnsFor()+" "+whereClause, arg).Scan(dest...)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {

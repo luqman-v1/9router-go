@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -24,7 +23,7 @@ func (r *Repo) GetJailbreakModelConfig(modelID string) (JailbreakModelConfig, er
 		`SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1`,
 		jailbreakScope, jailbreakModelPrefix+modelID,
 	).Scan(&raw)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return JailbreakModelConfig{Enabled: false}, nil
 	}
 	if err != nil {

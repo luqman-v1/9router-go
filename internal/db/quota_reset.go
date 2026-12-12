@@ -96,7 +96,7 @@ func (r *Repo) QuotaResetID(ctx context.Context, keyID string) (int, error) {
 	err := r.db.QueryRowContext(ctx,
 		`SELECT `+quotaResetColumn+` FROM apiKeys WHERE id = ? LIMIT 1`, keyID,
 	).Scan(&mark)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return 0, nil
 	}
 	if err != nil {
@@ -119,7 +119,7 @@ func (r *Repo) quotaResetIDForKey(ctx context.Context, rawKey string) (int, erro
 	err := r.db.QueryRowContext(ctx,
 		`SELECT `+quotaResetColumn+` FROM apiKeys WHERE key = ? LIMIT 1`, rawKey,
 	).Scan(&mark)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return 0, nil
 	}
 	if err != nil {

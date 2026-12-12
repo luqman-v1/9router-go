@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"encoding/json/jsontext"
 	"fmt"
 	"strings"
@@ -42,7 +41,7 @@ func (r *Repo) GetModelCapOverride(provider, model string) (*ModelCapOverrideRow
 			" WHERE "+modelCapOverrideProviderCol+" = ? AND "+modelCapOverrideModelCol+" = ? LIMIT 1",
 		provider, model,
 	).Scan(&raw)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {

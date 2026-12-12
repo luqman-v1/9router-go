@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -37,7 +36,7 @@ func (r *Repo) GetFile(ctx context.Context, id string) (*File, error) {
 	row := r.db.QueryRowContext(ctx, q, id)
 	var f File
 	err := row.Scan(&f.ID, &f.Filename, &f.Bytes, &f.Purpose, &f.CreatedAt)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, ErrFileNotFound
 	}
 	return &f, err
@@ -47,7 +46,7 @@ func (r *Repo) GetFileContent(ctx context.Context, id string) ([]byte, error) {
 	const q = `SELECT content FROM files WHERE id = ?`
 	var content []byte
 	err := r.db.QueryRowContext(ctx, q, id).Scan(&content)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, ErrFileNotFound
 	}
 	return content, err
