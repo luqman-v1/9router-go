@@ -49,7 +49,7 @@ func EnforceBlockedIP(repo *db.Repo) func(http.Handler) http.Handler {
 			}
 
 			if repo != nil {
-				blocked, err := repo.IsIPBlocked(ip)
+				blocked, err := repo.IsIPBlockedContext(r.Context(), ip)
 				if err != nil {
 					log.Warn("blocked_ip", "blacklist lookup failed; failing open", "ip", ip, "error", err)
 				} else if blocked {
