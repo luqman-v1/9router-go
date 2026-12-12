@@ -546,14 +546,16 @@ jobs:
 
       # Stub, not a build (2026-12-12): -race needs web/dist only so the
       # embed resolves. The stub is web/public copied verbatim plus a
-      # one-line index.html — every file the tests actually request through
-      # the router (manifest, sw.js, icons, provider tiles) is a public/
-      # asset that Vite copies unchanged; the hashed bundle under
-      # dist/assets is only read by web's own compression tests, which this
-      # job never runs (it races the PR's changed packages only, and those
-      # packages' tests pass against the stub — verified locally on
-      # handlers/chat). The `test` job still builds the real SPA and runs
-      # the compression tests against it.
+      # synthetic entry document and JS bundle with .br/.gz siblings.
+      #
+      # The siblings are load-bearing on push and schedule runs, which race
+      # ./... and so DO run web's compression tests: without a bundle under
+      # dist/assets those tests fail (assetPath aborts, then every negotiated
+      # response is compared against an empty Content-Encoding), and without
+      # the pre-compressed siblings the variant tests fail. The stub content
+      # is chosen so brotli stays smaller than the original and gzip still
+      # decodes to it, which is everything the tests assert. The `test` job
+      # still builds the real SPA and runs them against the real bundle.
       #
       # One caveat by construction: a PR that changes web/*.go and is raced
       # here gets the stub dist, so compression negotiation against a real
@@ -562,9 +564,21 @@ jobs:
       # negotiation.
       - name: Stub embedded web assets
         run: |
-          mkdir -p web/dist
+          mkdir -p web/dist/assets
           cp -r web/public/. web/dist/
-          printf '<!doctype html><title>stub</title>' > web/dist/index.html
+          node -e '
+            const { brotliCompressSync, gzipSync, constants } = require("node:zlib");
+            const fs = require("node:fs");
+            const lines = [];
+            for (let i = 0; i < 400; i++) lines.push("export const value" + i + " = " + i + ";");
+            const html = "<!doctype html><title>stub</title>\n<!--" + "x".repeat(4000) + "-->\n";
+            for (const [p, text] of [["web/dist/index.html", html], ["web/dist/assets/stub.js", lines.join("\n") + "\n"]]) {
+              const raw = Buffer.from(text);
+              fs.writeFileSync(p, raw);
+              fs.writeFileSync(p + ".br", brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
+              fs.writeFileSync(p + ".gz", gzipSync(raw));
+            }
+          '
 
       - name: Set up Go
         uses: actions/setup-go@v5
