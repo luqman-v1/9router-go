@@ -71,11 +71,12 @@ func toolResultRef(msg map[string]any) (string, bool) {
 // The conversation is walked in order, so a result is only kept when its call
 // has already been seen. A result naming a call made earlier in the same
 // conversation survives; one whose call was trimmed away does not.
-func dropOrphanedToolResults(messages []any) []any {
+func dropOrphanedToolResults(messages []any) ([]any, bool) {
 	if len(messages) == 0 {
-		return messages
+		return messages, false
 	}
 	known := map[string]bool{}
+	changed := false
 	out := make([]any, 0, len(messages))
 	for _, m := range messages {
 		msg, ok := m.(map[string]any)
@@ -84,6 +85,7 @@ func dropOrphanedToolResults(messages []any) []any {
 			continue
 		}
 		if id, isResult := toolResultRef(msg); isResult && !known[id] {
+			changed = true
 			continue
 		}
 		if blocks, ok := msg["content"].([]any); ok {
@@ -103,6 +105,7 @@ func dropOrphanedToolResults(messages []any) []any {
 			}
 			if dropped {
 				if len(kept) == 0 {
+					changed = true
 					continue
 				}
 				cloned := make(map[string]any, len(msg))
@@ -112,13 +115,14 @@ func dropOrphanedToolResults(messages []any) []any {
 				cloned["content"] = kept
 				out = append(out, cloned)
 				toolCallIDs(cloned, known)
+				changed = true
 				continue
 			}
 		}
 		out = append(out, msg)
 		toolCallIDs(msg, known)
 	}
-	return out
+	return out, changed
 }
 
 // repairToolPairing removes the tool results whose call was trimmed away.
@@ -134,8 +138,8 @@ func repairToolPairing(body []byte) []byte {
 	if !ok || len(arr) == 0 {
 		return body
 	}
-	repaired := dropOrphanedToolResults(arr)
-	if len(repaired) == len(arr) {
+	repaired, changed := dropOrphanedToolResults(arr)
+	if !changed {
 		return body
 	}
 	req[key] = repaired
