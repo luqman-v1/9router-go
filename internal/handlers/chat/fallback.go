@@ -439,6 +439,15 @@ func (h *ChatHandler) handleAccountFallback(
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
 			}
+			// A conversation another account opened is refused by the
+			// CONVERSATION, not by the credential: this account still serves
+			// every other conversation, so the 403 must not park it.
+			if isConversationOwnedRefusal(ue) {
+				log.Warn("fallback", "conversation owned by another account, not locking the account",
+					"conn", connObj.ID, "provider", provider, "model", model)
+				excludeIDs = append(excludeIDs, connObj.ID)
+				continue
+			}
 			// A local queue refusal is not an upstream verdict: the account never
 			// saw the request, so cooling it would park a healthy connection
 			// because our own admission queue was busy.
