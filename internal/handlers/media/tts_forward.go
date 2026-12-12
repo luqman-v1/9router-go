@@ -163,35 +163,53 @@ func (h *MediaHandler) forwardNvidiaTTS(w http.ResponseWriter, r *http.Request, 
 	// Upstream parity (tts.js credential loop): rotate accounts, lock failures.
 	usePinned := preferredConnID != ""
 	excludeIDs := []string{}
+	tried := make(map[string]struct{})
 	var lastStatus int
 	var lastMsg string
 	for {
+		if r.Context().Err() != nil {
+			if lastStatus != 0 {
+				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
+				return
+			}
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, r.Context().Err().Error())
+			return
+		}
 		conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), "nvidia", preferredConnID, excludeIDs, modelInfo.Model)
 		if err != nil || connData == nil {
-			if lastMsg != "" {
+			if lastStatus != 0 {
 				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
 				return
 			}
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "no active connections for provider: nvidia")
 			return
 		}
-		status, msg, done := h.tryNvidiaTTSConn(w, r, body, modelInfo, input, voice, respFmt, conn, connData)
-		if done {
+		if _, seen := tried[conn.ID]; seen {
+			if lastStatus != 0 {
+				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
+				return
+			}
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "no active connections for provider: nvidia")
+			return
+		}
+		tried[conn.ID] = struct{}{}
+		status, msg, retryable, written := h.tryNvidiaTTSConn(w, r, body, modelInfo, input, voice, respFmt, conn, connData)
+		if written {
 			return
 		}
 		lastStatus, lastMsg = status, msg
-		if usePinned {
-			handlerutil.WriteJSONError(w, status, msg)
+		if usePinned || !retryable || r.Context().Err() != nil {
+			handlerutil.WriteJSONError(w, lastStatus, lastMsg)
 			return
 		}
 		excludeIDs = append(excludeIDs, conn.ID)
 	}
 }
 
-func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo, input, voice, respFmt string, conn *models.ProviderConnection, connData *chat.ConnectionData) (int, string, bool) {
+func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo, input, voice, respFmt string, conn *models.ProviderConnection, connData *chat.ConnectionData) (int, string, bool, bool) {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
-		return http.StatusUnauthorized, "no API key found for nvidia", false
+		return http.StatusUnauthorized, "no API key found for nvidia", true, false
 	}
 
 	modelID := strings.Split(modelInfo.Model, "/")[0]
@@ -220,18 +238,18 @@ func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, 
 	targetURL := nvidiaTTSURL(h.ChatH, connData)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(payloadBytes))
 	if err != nil {
-		return http.StatusInternalServerError, "failed to create nvidia tts request", false
+		return http.StatusInternalServerError, "failed to create nvidia tts request", false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	client, clientErr := h.ChatH.GetClientForConnection(connData)
 	if clientErr != nil {
-		return http.StatusBadGateway, clientErr.Error(), false
+		return http.StatusBadGateway, clientErr.Error(), false, false
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return http.StatusBadGateway, "nvidia tts request failed: " + err.Error(), true
+		return http.StatusBadGateway, "nvidia tts request failed: " + err.Error(), true, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -249,15 +267,15 @@ func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, 
 				if !handlerutil.IsProbeContext(r.Context()) {
 					_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, modelInfo.Model, cooldownSec, classification.NewBackoffLevel)
 				}
-				return resp.StatusCode, errText, true
+				return resp.StatusCode, errText, true, false
 			}
 		}
-		return resp.StatusCode, errText, false
+		return resp.StatusCode, errText, false, false
 	}
 
 	audioBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return http.StatusBadGateway, "failed to read nvidia audio response", true
+		return http.StatusBadGateway, "failed to read nvidia audio response", true, false
 	}
 
 	if h.Repo != nil {
@@ -266,7 +284,7 @@ func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, 
 	}
 	h.trackTTSUsage("nvidia", modelInfo.Model)
 	h.writeTTSResponse(w, r, respFmt, audioBytes, "audio/wav", "wav")
-	return 0, "", true
+	return 0, "", false, true
 }
 
 // nvidiaTTSURL honors provider/connection base URL overrides (upstream
