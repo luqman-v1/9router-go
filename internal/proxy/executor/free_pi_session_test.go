@@ -701,6 +701,9 @@ func TestFreePiOwnershipRefusalIsDetected(t *testing.T) {
 
 // TestFreePiOwnershipRefusalIsNotForwardedAsAnAnswer is the end-to-end half: the
 // executor must return an error rather than relaying the notice as a completion.
+// The stub refuses both the first attempt and the rotated retry, so the visible
+// outcome is still the 403; the retry itself is pinned by
+// TestFreePiOwnershipRefusalTwiceStillFails.
 func TestFreePiOwnershipRefusalIsNotForwardedAsAnAnswer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -724,6 +727,293 @@ func TestFreePiOwnershipRefusalIsNotForwardedAsAnAnswer(t *testing.T) {
 	}
 	if !strings.Contains(string(ue.Body), "one account per person") {
 		t.Errorf("body = %s, want the upstream notice preserved", ue.Body)
+	}
+}
+
+// TestFreePiOwnershipRefusalRotatesSessionAndSucceeds is the continuation case:
+// the conversation was opened under another account, so upstream serves the
+// ownership refusal inside a 200 body. The executor must discard it, replay the
+// same request once on this account's fresh session, and relay the real answer
+// instead of handing the refusal to the client (or failing over unnecessarily).
+func TestFreePiOwnershipRefusalRotatesSessionAndSucceeds(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		sessionIDs []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sessionIDs = append(sessionIDs, r.Header.Get("x-session-id"))
+		n := len(sessionIDs)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			w.Header().Set("Retry-After", "9")
+			_, _ = io.WriteString(w, freePiOwnershipRefusalBody)
+			return
+		}
+		w.Header().Set("Retry-After", "3")
+		_, _ = io.WriteString(w, freePiJSONCompletion)
+	}))
+	defer srv.Close()
+
+	token := freePiTestToken("user_ownership_rotate")
+	req := freePiTestRequest(t, srv, token, nil, false)
+	rec := httptest.NewRecorder()
+
+	if err := ForwardFreePi(rec, req); err != nil {
+		t.Fatalf("ForwardFreePi: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want the rotated retry to succeed: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "belongs to another free-pi account") {
+		t.Fatalf("the discarded refusal reached the client: %s", rec.Body.String())
+	}
+	if got := rec.Header().Get("Retry-After"); got != "3" {
+		t.Errorf("Retry-After = %q, want 3 from the successful retry, not 9 from the discarded refusal", got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sessionIDs) != 2 {
+		t.Fatalf("upstream saw %d requests, want 2 (200-body refusal + rotated retry)", len(sessionIDs))
+	}
+	if sessionIDs[0] == sessionIDs[1] {
+		t.Errorf("the retry reused the locked session id %q", sessionIDs[0])
+	}
+	base := freePiAccountSessionID(token)
+	if sessionIDs[1] == base {
+		t.Errorf("rotated session %q is the account's base session, not a rotation", sessionIDs[1])
+	}
+	variant := false
+	for step := uint64(1); step <= 64; step++ {
+		if sessionIDs[1] == freePiSessionVariant(token, step) {
+			variant = true
+			break
+		}
+	}
+	if !variant {
+		t.Errorf("rotated session %q is not a derivation of this account", sessionIDs[1])
+	}
+}
+
+// TestFreePiOwnershipRefusalTwiceStillFails proves the retry is exactly once:
+// when the fresh session is refused the same way, the refusal surfaces as a 403
+// for the fallback layer instead of looping or relaying the notice as an answer.
+func TestFreePiOwnershipRefusalTwiceStillFails(t *testing.T) {
+	var calls int
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, freePiOwnershipRefusalBody)
+	}))
+	defer srv.Close()
+
+	req := freePiTestRequest(t, srv, freePiTestToken("user_ownership_twice"), nil, false)
+	rec := httptest.NewRecorder()
+
+	err := ForwardFreePi(rec, req)
+	if err == nil {
+		t.Fatal("ForwardFreePi relayed or swallowed a double ownership refusal")
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("error type = %T, want *proxy.UpstreamError", err)
+	}
+	if ue.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", ue.StatusCode)
+	}
+	if !strings.Contains(string(ue.Body), "one account per person") {
+		t.Errorf("body = %s, want the upstream notice preserved", ue.Body)
+	}
+	if rec.Code != http.StatusOK {
+		t.Errorf("recorder status = %d, want no success status written for the refused turn", rec.Code)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Errorf("upstream calls = %d, want exactly 2 (one refusal, one rotated retry)", calls)
+	}
+}
+
+// freePiOwnershipRefusalSSE is the streamed shape of the refusal, as observed
+// in production usage history: the notice as one delta, a stop chunk with zero
+// usage, then [DONE]. The client receives it as a normal-looking completion.
+const freePiOwnershipRefusalSSE = "data: {\"id\":\"chatcmpl-freepi-stream\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"This conversation belongs to another Freepi account. Sharing or rotating accounts isn't allowed; use one account per person.\"},\"finish_reason\":null}]}\n" +
+	"\n" +
+	"data: {\"id\":\"chatcmpl-freepi-stream\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0}}\n" +
+	"\n" +
+	"data: [DONE]\n\n"
+
+// TestFreePiStreamOwnershipRefusalRotatesSessionAndSucceeds is the streamed
+// continuation case: failover to account 2 mid-conversation gets this refusal
+// as SSE deltas. Nothing may reach the client; the request replays once on a
+// fresh session for account 2 and the real answer streams through.
+func TestFreePiStreamOwnershipRefusalRotatesSessionAndSucceeds(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		sessionIDs []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sessionIDs = append(sessionIDs, r.Header.Get("x-session-id"))
+		n := len(sessionIDs)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			w.Header().Set("Retry-After", "9")
+			_, _ = io.WriteString(w, freePiOwnershipRefusalSSE)
+			return
+		}
+		w.Header().Set("Retry-After", "3")
+		_, _ = io.WriteString(w, freePiSSEStream)
+	}))
+	defer srv.Close()
+
+	token := freePiTestToken("user_stream_rotate")
+	req := freePiTestRequest(t, srv, token, nil, true)
+	rec := httptest.NewRecorder()
+
+	if err := ForwardFreePi(rec, req); err != nil {
+		t.Fatalf("ForwardFreePi: %v", err)
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/event-stream") {
+		t.Errorf("Content-Type = %q, want an event stream", got)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "3" {
+		t.Errorf("Retry-After = %q, want 3 from the successful retry, not 9 from the discarded refusal", got)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "belongs to another Freepi account") {
+		t.Fatalf("the discarded refusal reached the client:\n%s", body)
+	}
+	if !strings.Contains(body, "chat.completion.chunk") || !strings.Contains(body, "[DONE]") {
+		t.Errorf("successful stream was damaged by the peek:\n%s", body)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sessionIDs) != 2 {
+		t.Fatalf("upstream saw %d requests, want 2 (refusal stream + rotated retry)", len(sessionIDs))
+	}
+	if sessionIDs[0] == sessionIDs[1] {
+		t.Errorf("the retry reused the locked session id %q", sessionIDs[0])
+	}
+	if sessionIDs[1] == freePiAccountSessionID(token) {
+		t.Error("rotated session is the account's base session, not a rotation")
+	}
+}
+
+// TestFreePiStreamOwnershipRefusalTwiceStillFails proves the streamed retry is
+// exactly once: a second refusal surfaces as a 403 with nothing written to the
+// client, never as a relayed notice.
+func TestFreePiStreamOwnershipRefusalTwiceStillFails(t *testing.T) {
+	var calls int
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, freePiOwnershipRefusalSSE)
+	}))
+	defer srv.Close()
+
+	req := freePiTestRequest(t, srv, freePiTestToken("user_stream_twice"), nil, true)
+	rec := httptest.NewRecorder()
+
+	err := ForwardFreePi(rec, req)
+	if err == nil {
+		t.Fatal("ForwardFreePi relayed or swallowed a double streamed refusal")
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("error type = %T, want *proxy.UpstreamError", err)
+	}
+	if ue.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", ue.StatusCode)
+	}
+	if !strings.Contains(string(ue.Body), "one account per person") {
+		t.Errorf("body = %s, want the upstream notice preserved", ue.Body)
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("refusal bytes reached the client:\n%s", rec.Body.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Errorf("upstream calls = %d, want exactly 2 (one refusal, one rotated retry)", calls)
+	}
+}
+
+// TestFreePiStreamGenuineMarkerAnswerSurvives is the streamed false-positive
+// guard: a real answer that quotes the notice spends completion tokens, so it
+// must stream through untouched even though the peek holds it until the usage
+// chunk proves the spend.
+func TestFreePiStreamGenuineMarkerAnswerSurvives(t *testing.T) {
+	stream := "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"free-pi says: This conversation belongs to another free-pi account. Sharing or rotating accounts isn't allowed; use one account per person. That is why it failed.\"},\"finish_reason\":null}]}\n\n" +
+		"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":47,\"total_tokens\":167}}\n\n" +
+		"data: [DONE]\n\n"
+	var calls int
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, stream)
+	}))
+	defer srv.Close()
+
+	req := freePiTestRequest(t, srv, freePiTestToken("user_stream_genuine"), nil, true)
+	rec := httptest.NewRecorder()
+
+	if err := ForwardFreePi(rec, req); err != nil {
+		t.Fatalf("ForwardFreePi rejected a genuine streamed answer: %v", err)
+	}
+	if !strings.Contains(rec.Body.String(), "That is why it failed.") {
+		t.Errorf("genuine answer did not reach the client:\n%s", rec.Body.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Errorf("upstream calls = %d, want exactly 1 (no retry for a genuine answer)", calls)
+	}
+}
+
+// TestFreePiStreamLongAnswerIsRelayedIntact proves the peek releases an
+// ordinary long answer early and the relay that follows is byte-identical:
+// the buffered prefix plus the unread remainder must reassemble the stream.
+func TestFreePiStreamLongAnswerIsRelayedIntact(t *testing.T) {
+	var b strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&b, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"word%d \"},\"finish_reason\":null}]}\n\n", i)
+	}
+	b.WriteString("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":40,\"total_tokens\":50}}\n\ndata: [DONE]\n\n")
+	stream := b.String()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, stream)
+	}))
+	defer srv.Close()
+
+	req := freePiTestRequest(t, srv, freePiTestToken("user_stream_long"), nil, true)
+	rec := httptest.NewRecorder()
+
+	if err := ForwardFreePi(rec, req); err != nil {
+		t.Fatalf("ForwardFreePi: %v", err)
+	}
+	if rec.Body.String() != stream {
+		t.Errorf("long stream was not relayed intact:\n got %q\nwant %q", rec.Body.String(), stream)
 	}
 }
 

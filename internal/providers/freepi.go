@@ -126,10 +126,11 @@ const FreePiAdGateMessage = "Ads aren't showing for this account"
 // conversation belongs to another free-pi account. Sharing or rotating accounts
 // isn't allowed; use one account per person."
 //
-// It is an account-identity rule, not a session-identity one. Rotating the
-// session id cannot change which account is asking, so the gateway surfaces it
-// as a real 403 the fallback layer can act on rather than relaying the notice
-// as though it were an answer. The verbatim upstream text follows the prefix.
+// The executor retries once on a fresh session for the same account — the
+// remedy the non-200 conversation-lock path already uses. If that retry is
+// refused the same way, the gateway surfaces it as a real 403 the fallback
+// layer can act on rather than relaying the notice as though it were an answer.
+// The verbatim upstream text follows the prefix.
 const FreePiConversationOwnershipPrefix = "free-pi refused the request: this conversation belongs to another account"
 
 // FreePiIsConcurrentSessionCode reports whether an upstream body is a
