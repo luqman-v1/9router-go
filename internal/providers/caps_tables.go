@@ -104,7 +104,11 @@ var modelCapabilities = map[string]Capabilities{
 	"claude-sonnet-5-thinking":         {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-sonnet-5-agentic":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-sonnet-5-thinking-agentic": {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"gpt-image-1":                      {ImageOutput: true},
+	// Upstream MODEL_CAPABILITIES declares tools:false for this image model
+	// (open-sse/providers/capabilities.js): an image endpoint takes no
+	// function declarations, and the plain-bool merge cannot publish an
+	// omitted false once the default flows through.
+	"gpt-image-1": {ImageOutput: true, Tools: false},
 	// Agnes AI (apihub.agnes-ai.com). Both ids take text AND image URLs, so
 	// without these rows every Agnes request resolved through
 	// DefaultCapabilities (vision:false) and the image blocks were stripped

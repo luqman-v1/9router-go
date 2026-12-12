@@ -3,6 +3,8 @@ package chat
 import (
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/providers"
 )
 
 // alias: the repo's own alias table maps "oa" → "openai"; tests lean on it
@@ -409,6 +411,20 @@ func TestStripProviderPreferencesField(t *testing.T) {
 }
 
 func TestProviderPreferencesFilterCandidates(t *testing.T) {
+	// The static capability table defaults Tools to true, so this fixture's
+	// "without tools" model is expressed the only way the model editor can
+	// still say it: a sparse override that pins tools false for that row.
+	providers.InstallModelCapsOverrideLoader(func() (map[string]string, error) {
+		return map[string]string{"groq|big-pickle": `{"tools":false}`}, nil
+	})
+	t.Cleanup(func() {
+		providers.InstallModelCapsOverrideLoader(func() (map[string]string, error) {
+			return map[string]string{}, nil
+		})
+		providers.InvalidateModelCapsOverrideCache()
+	})
+	providers.ReloadModelCapsOverrides()
+
 	// "oa" is both a registry alias (→ openai) and, here, a custom node
 	// prefix — the shadowing rule the filter must respect.
 	nodes := map[string]string{"myprefix": "my-custom-node", "oa": "oa-node"}
@@ -561,9 +577,9 @@ func TestProviderPreferencesFilterCandidates(t *testing.T) {
 			want:       []string{"groq/big-pickle"},
 		},
 		{
-			// deepseek-chat declares tools and big-pickle does not, so a
-			// request that sent tools drops the member that cannot answer it
-			// rather than letting upstream 400 on it.
+			// deepseek-chat keeps tools and big-pickle's override turns tools
+			// off, so a request that sent tools drops the member that
+			// cannot answer it rather than letting upstream 400 on it.
 			name: "require_parameters drops the member without tools",
 			prefs: providerPreferences{
 				RequireParameters: true,
@@ -728,10 +744,10 @@ func TestProviderPreferencesAllowsSingle(t *testing.T) {
 			wantErr:  true,
 		},
 		{
-			// big-pickle declares no tools, so a request that sent them must
-			// not have its single model dispatched a parameter it ignores.
+			// big-pickle declares no vision, so a request that requires it
+			// must not dispatch a model that cannot read it.
 			name:     "a single model missing the required parameter is rejected",
-			prefs:    providerPreferences{RequireParameters: true, Requirements: map[string]bool{"tools": true}},
+			prefs:    providerPreferences{RequireParameters: true, Requirements: map[string]bool{"vision": true}},
 			provider: "groq",
 			model:    "big-pickle",
 			wantErr:  true,
@@ -744,7 +760,7 @@ func TestProviderPreferencesAllowsSingle(t *testing.T) {
 		},
 		{
 			// Armed with nothing detected is vacuous, not fatal: big-pickle
-			// would fail a tools requirement, and this request has none.
+			// would fail a vision requirement, and this request has none.
 			name:     "an armed requirement with nothing detected permits",
 			prefs:    providerPreferences{RequireParameters: true, Requirements: map[string]bool{}},
 			provider: "groq",
@@ -765,6 +781,30 @@ func TestProviderPreferencesAllowsSingle(t *testing.T) {
 				t.Fatalf("allowsSingle(%q) error = %v, wantErr %v", tt.provider, err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The static capability table defaults Tools to true and the model editor's
+// sparse override is the one place an operator can still switch it off, so the
+// tools requirement keeps its fail-closed rejection after the default merge.
+func TestProviderPreferencesToolsRequirementRejectsOperatorDisabledTools(t *testing.T) {
+	providers.InstallModelCapsOverrideLoader(func() (map[string]string, error) {
+		return map[string]string{"groq|big-pickle": `{"tools":false}`}, nil
+	})
+	t.Cleanup(func() {
+		providers.InstallModelCapsOverrideLoader(func() (map[string]string, error) {
+			return map[string]string{}, nil
+		})
+		providers.InvalidateModelCapsOverrideCache()
+	})
+	providers.ReloadModelCapsOverrides()
+
+	prefs := providerPreferences{
+		RequireParameters: true,
+		Requirements:      map[string]bool{"tools": true},
+	}
+	if err := prefs.allowsSingle("groq", "big-pickle", nil); err == nil {
+		t.Fatal("allowsSingle accepted a model whose operator override disabled tools")
 	}
 }
 

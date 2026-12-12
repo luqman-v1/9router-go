@@ -223,6 +223,15 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 		res.AudioOutput = true
 	}
 
+	// An embedding footprint takes no function declarations: upstream maps the
+	// embedding service kind to tools:false (SERVICE_KIND_CAPABILITIES) and
+	// serves it on /v1/embeddings alone. Once an omitted Tools flag inherits
+	// the default through the merge, the kind is the only honest "no tools"
+	// verdict left for these ids, and require_parameters fails closed on it.
+	if res.Tools && GetProviderModelKind(provider, model) == "embedding" {
+		res.Tools = false
+	}
+
 	// The operator's pinned fields win over every detection level above. This
 	// is the last word because the sparse override means "I know this endpoint
 	// better than the tables do", so it has to outrank even the name heuristic
@@ -284,16 +293,6 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 	if overlay.Search {
 		base.Search = true
 	}
-	if !overlay.Tools {
-		// if specifically disabled (Tools is true by default usually, but we check if we need to turn it off)
-		// Wait, the merge logic in JS is { ...DEFAULT, ...caps }.
-		// So if overlay sets tools: false, it should be false.
-		// In Go, bool zero value is false. So we can't tell if overlay didn't set it, or set it to false.
-		// However, in our hardcoded maps above, I explicitly included Tools: true for all that have it,
-		// and we can assume any overlay boolean that is `false` is meant to be false if it differs from default.
-		// Actually, to make it simple, let's just use the overlay if it has truthy values, except Tools which we default to true.
-		// Let's just do a naive merge.
-	}
 	// For Go, since we define complete Capabilities structs in the maps with Tools: true where needed:
 	res := Capabilities{
 		Vision:      base.Vision || overlay.Vision,
@@ -303,8 +302,15 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 		ImageOutput: base.ImageOutput || overlay.ImageOutput,
 		AudioOutput: base.AudioOutput || overlay.AudioOutput,
 		Search:      base.Search || overlay.Search,
-		Tools:       overlay.Tools, // We made sure to set Tools:true in all overlays where it applies. If it's omitted, it becomes false. Wait, DefaultCapabilities has Tools=true. Let's make sure our maps above have Tools:true for everything except gpt-image-1.
-		Reasoning:   base.Reasoning || overlay.Reasoning,
+		// A capability table's plain bool cannot distinguish an omitted
+		// `Tools:false` from a declaration that says nothing about tools,
+		// and no current table declares it false. Merge the default
+		// through, matching the JS spread `{...DEFAULT, ...caps}`: an
+		// omitted flag keeps the default's tool support instead of
+		// silently publishing a chat model as text-only. Turning tool
+		// support OFF needs a tri-state field, not a zero value.
+		Tools:     base.Tools || overlay.Tools,
+		Reasoning: base.Reasoning || overlay.Reasoning,
 		// Thinking is a declaration, not a flag: an overlay that names no
 		// thinking format says nothing about thinking and must not clear the
 		// base ThinkingCanDisable=true. The whole block is taken from the
