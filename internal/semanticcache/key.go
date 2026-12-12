@@ -40,6 +40,27 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 	for _, m := range req.Messages {
 		h.Write([]byte(m.Role))
 		h.Write([]byte(":"))
+		// Message-level metadata is part of the conversation: an assistant
+		// turn with different reasoning, tool calls, or tool-result id is a
+		// different request, and must not be answered with the cached body of
+		// its twin.
+		if m.ReasoningContent != "" {
+			h.Write([]byte("reasoning:"))
+			h.Write([]byte(m.ReasoningContent))
+			h.Write([]byte("\n"))
+		}
+		if m.ToolCallID != "" {
+			h.Write([]byte("tool_call_id:"))
+			h.Write([]byte(m.ToolCallID))
+			h.Write([]byte("\n"))
+		}
+		if len(m.ToolCalls) > 0 {
+			if tcb, err := fastjson.Marshal(m.ToolCalls); err == nil {
+				h.Write([]byte("tool_calls:"))
+				h.Write(tcb)
+				h.Write([]byte("\n"))
+			}
+		}
 		switch v := m.Content.(type) {
 		case string:
 			h.Write([]byte(v))
