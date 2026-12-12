@@ -189,6 +189,84 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				}
 			}
 
+			// UC web image: the persona image API needs a minted Clerk session,
+			// not a bearer key, so the generic forward cannot reach it.
+			if isImageEndpoint(endpoint) && (subInfo.Provider == "uc-web" || subInfo.Provider == "uc") {
+				laneErr := h.handleUcWebImage(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				continue
+			}
+
+			// UC web video: generation posts to the persona video API and polls
+			// the result URL, so it shares the image lane's session plumbing.
+			if isVideoCreateEndpoint(endpoint) && (subInfo.Provider == "uc-web" || subInfo.Provider == "uc") {
+				laneErr := h.handleUcWebVideo(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				continue
+			}
+
+			// veoaifree.com free tier: WordPress AJAX with a scraped CSRF
+			// nonce, not an OpenAI-compatible endpoint.
+			if isImageEndpoint(endpoint) && (subInfo.Provider == "veoaifree-web" || subInfo.Provider == "veo-free") {
+				laneErr := h.handleVeoFreeWebImage(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				continue
+			}
+			if isVideoCreateEndpoint(endpoint) && (subInfo.Provider == "veoaifree-web" || subInfo.Provider == "veo-free") {
+				laneErr := h.handleVeoFreeWebVideo(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				continue
+			}
+
+			// grok.com Imagine: the Cloudflare-gated conversations/new endpoint
+			// and the assets.grok.com download live in the chat executor's
+			// transport, so the lane delegates there.
+			if isImageEndpoint(endpoint) && (subInfo.Provider == "grok-web" || subInfo.Provider == "gw") {
+				laneErr := h.handleGrokWebImage(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				continue
+			}
+			if isVideoCreateEndpoint(endpoint) && (subInfo.Provider == "grok-web" || subInfo.Provider == "gw") {
+				laneErr := h.handleGrokWebVideo(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				continue
+			}
+
+			// Codex OAuth transcription: a fixed ChatGPT endpoint addressed with
+			// the Codex account's own identity, and only the model "transcribe"
+			// is valid on it.
+			if isTranscriptionEndpoint(endpoint) && (subInfo.Provider == "codex" || subInfo.Provider == "cx") {
+				if subInfo.Model != codexSTTModel {
+					lastErr = codexSTTModelHintMsg
+					lastStatus = http.StatusBadRequest
+					continue
+				}
+				laneErr := h.handleCodexSTT(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				continue
+			}
+
 			conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), subInfo.Provider, subInfo.ConnectionID, nil, subInfo.Model)
 			if err != nil || conn == nil {
 				lastErr = fmt.Sprintf("no connection for %s", subInfo.Provider)
