@@ -17,6 +17,16 @@ import (
 // ---- Codex Responses API SSE → Chat SSE ----
 
 func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
+	// Hold the Responses handshake before any header is written, so a startup
+	// overload inside the HTTP 200 stream can fail over to another account
+	// instead of committing a stream that dies on its first error frame.
+	if req.IsStream {
+		replay, refusal := peekCodexBootstrap(upstream)
+		if refusal != nil {
+			return refusal
+		}
+		upstream = replay
+	}
 	responseID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
 	created := time.Now().Unix()
 	state := &CodexStreamState{}
