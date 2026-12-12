@@ -142,6 +142,13 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if claudeMessagesRequest(endpoint) {
 		providerCfg = withClaudeMessagesLane(providerCfg, connData)
 	}
+	// The client's Responses body may still be unconverted: a combo resolved a
+	// Responses-native first member, so newResponsesContext left it untouched.
+	// Convert it here for every member that cannot answer in Responses.
+	ctx, body, err = ensureResponsesChatBody(ctx, provider, wireModel, providerCfg, body)
+	if err != nil {
+		return err
+	}
 	// anthropic-compatible nodes fronting a Claude model need Anthropic-Beta flags (parity #3797).
 	// WithStaticHeader copies the config and the map, so the shared registry entry is never mutated.
 	if (provider == "claude" || strings.HasPrefix(provider, "anthropic-compatible-") || strings.HasPrefix(provider, "anthropic")) && strings.HasPrefix(model, "claude-") {

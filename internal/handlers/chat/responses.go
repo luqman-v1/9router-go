@@ -15,6 +15,7 @@ import (
 	"9router/proxy/internal/jsonfence"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/providers"
 	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/thinking"
@@ -276,6 +277,37 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 	*body = converted.Body
 	ctx = translator.WithCustomToolNames(ctx, converted.CustomToolNames)
 	return translator.WithResponsesBridge(ctx), nil
+}
+
+// ensureResponsesChatBody converts a Responses body for one combo attempt.
+//
+// newResponsesContext converts once, based on the model resolved first. A combo
+// whose first member is Responses-native can therefore reach a later Chat or
+// Claude member still carrying `input[]` and no `messages[]`, and that member
+// answers `400 messages: Field required`. The conversion decision belongs to
+// the member being tried, not to the combo's first entry: this runs before
+// every non-Responses attempt and is a no-op once the body is already Chat.
+func ensureResponsesChatBody(ctx context.Context, provider, wireModel string, providerCfg *providers.ProviderConfig, body []byte) (context.Context, []byte, error) {
+	if !translator.IsResponsesClient(ctx) || executor.UpstreamSpeaksResponses(provider, wireModel, providerCfg) {
+		return ctx, body, nil
+	}
+
+	converted, err := translator.ResponsesToChatRequest(body)
+	if err != nil {
+		// A fail-closed allowed_tools filter or an input item with no role is
+		// a client error, not a gateway fault: surface 4xx for this attempt.
+		if errors.Is(err, translator.ErrInvalidToolChoice) || errors.Is(err, translator.ErrMissingMessageRole) {
+			return ctx, nil, &upstreamError{StatusCode: http.StatusBadRequest, Body: []byte(err.Error()), Local: true}
+		}
+		return ctx, nil, err
+	}
+	if !converted.Converted {
+		return ctx, body, nil
+	}
+
+	ctx = translator.WithResponsesBridge(ctx)
+	ctx = translator.WithCustomToolNames(ctx, converted.CustomToolNames)
+	return ctx, converted.Body, nil
 }
 
 // handleResponsesSingleModel forwards a prepared Responses request for a single
