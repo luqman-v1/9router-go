@@ -567,29 +567,29 @@ func TestFreePiForward_RotatesSessionOnConversationLock(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sessionIDs) != 2 {
-		t.Fatalf("upstream saw %d requests, want 2 (refusal + rotated retry)", len(sessionIDs))
+	if len(sessionIDs) != 3 {
+		t.Fatalf("upstream saw %d requests, want 3 (reset, refusal, rotated retry; paths excluded)", len(sessionIDs))
 	}
-	if sessionIDs[0] == sessionIDs[1] {
-		t.Errorf("the retry reused the locked session id %q", sessionIDs[0])
+	if sessionIDs[1] == sessionIDs[2] {
+		t.Errorf("the retry reused the locked session id %q", sessionIDs[1])
 	}
 	// The rotated id must be a real rotation of THIS account rather than the
 	// base session or an arbitrary value. The step comes from a process-wide
 	// counter, so the assertion is that the id is one of the account's rotation
 	// variants — reproducible, and distinct from the base.
 	base := freePiAccountSessionID(token)
-	if sessionIDs[1] == base {
-		t.Errorf("rotated session %q is the account's base session, not a rotation", sessionIDs[1])
+	if sessionIDs[2] == base {
+		t.Errorf("rotated session %q is the account's base session, not a rotation", sessionIDs[2])
 	}
 	variant := false
 	for step := uint64(1); step <= 64; step++ {
-		if sessionIDs[1] == freePiSessionVariant(token, step) {
+		if sessionIDs[2] == freePiSessionVariant(token, step) {
 			variant = true
 			break
 		}
 	}
 	if !variant {
-		t.Errorf("rotated session %q is not a derivation of this account", sessionIDs[1])
+		t.Errorf("rotated session %q is not a derivation of this account", sessionIDs[2])
 	}
 }
 
@@ -658,12 +658,169 @@ func TestFreePiForward_RotatesEvenWithAStoredSessionID(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if calls != 2 {
-		t.Errorf("upstream calls = %d, want 2 (one refusal, one rotated replay)", calls)
+	if calls != 3 {
+		t.Errorf("upstream calls = %d, want 3 handlers (reset, one refusal, one rotated replay)", calls)
 	}
 }
 
 // --- 200-body ownership refusal -------------------------------------------
+func TestFreePiRebindPromptCacheKeyOnlyChangesTopLevelMatch(t *testing.T) {
+	body := []byte(`{"model":"m","prompt_cache_key":"old-session","messages":[{"role":"user","content":"{\"prompt_cache_key\":\"old-session\"} prompt_cache_key"}]}`)
+	got := string(freePiRebindPromptCacheKey(body, "old-session", "new-session"))
+	var decoded struct {
+		PromptCacheKey string `json:"prompt_cache_key"`
+		Messages       []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(got), &decoded); err != nil {
+		t.Fatalf("rebound body is invalid JSON: %v\n%s", err, got)
+	}
+	if decoded.PromptCacheKey != "new-session" {
+		t.Errorf("top-level key = %q, want new-session", decoded.PromptCacheKey)
+	}
+	if decoded.Messages[0].Content != `{"prompt_cache_key":"old-session"} prompt_cache_key` {
+		t.Errorf("prompt content changed: %q", decoded.Messages[0].Content)
+	}
+	if got := string(freePiRebindPromptCacheKey(body, "another-session", "new-session")); got != string(body) {
+		t.Errorf("a nonmatching top-level key was rewritten: %s", got)
+	}
+}
+
+// TestFreePiOwnershipRecoveryResetsAndRebindsPromptCacheKey pins the reported
+// multi-account continuation shape: account 2 first refuses the conversation
+// opened elsewhere, then the same account frees stale sessions, presents a
+// fresh derived session, and rebinds a forwarded prompt_cache_key that was
+// exactly the refused session.
+func TestFreePiOwnershipRecoveryResetsAndRebindsPromptCacheKey(t *testing.T) {
+	resetFreePiCooldownsForTest()
+	token := freePiTestToken("user_owned_recovery")
+	baseSession := freePiAccountSessionID(token)
+
+	var (
+		mu         sync.Mutex
+		sessionIDs []string
+		cacheKeys  []string
+		chatCalls  int
+		resetCalls int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/session/reset") {
+			mu.Lock()
+			resetCalls++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"released":true}`)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var envelope struct {
+			PromptCacheKey string `json:"prompt_cache_key"`
+		}
+		_ = json.Unmarshal(body, &envelope)
+		mu.Lock()
+		chatCalls++
+		n := chatCalls
+		sessionIDs = append(sessionIDs, r.Header.Get("x-session-id"))
+		cacheKeys = append(cacheKeys, envelope.PromptCacheKey)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			_, _ = io.WriteString(w, freePiOwnershipRefusalBody)
+			return
+		}
+		_, _ = io.WriteString(w, freePiJSONCompletion)
+	}))
+	defer srv.Close()
+
+	req := freePiTestRequest(t, srv, token, nil, false)
+	req.Body = []byte(`{"model":"deepseek/deepseek-v4-flash","messages":[{"role":"user","content":"hi"}],"prompt_cache_key":"` + baseSession + `"}`)
+	req.Leases = &fakeLeaseStore{}
+	rec := httptest.NewRecorder()
+
+	if err := ForwardFreePi(rec, req); err != nil {
+		t.Fatalf("ForwardFreePi: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want recovery to succeed: %s", rec.Code, rec.Body.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if chatCalls != 2 || resetCalls != 1 {
+		t.Fatalf("chat=%d reset=%d, want 2 and 1", chatCalls, resetCalls)
+	}
+	if sessionIDs[0] != baseSession || cacheKeys[0] != baseSession {
+		t.Fatalf("first attempt session/cache = %q/%q, want the base session in both", sessionIDs[0], cacheKeys[0])
+	}
+	if sessionIDs[1] == baseSession {
+		t.Fatal("recovery reused the refused base session")
+	}
+	if cacheKeys[1] != sessionIDs[1] {
+		t.Errorf("recovery prompt_cache_key = %q, header session = %q", cacheKeys[1], sessionIDs[1])
+	}
+	if strings.Contains(rec.Body.String(), "belongs to another free-pi account") {
+		t.Fatalf("discarded refusal reached client: %s", rec.Body.String())
+	}
+}
+
+// TestFreePiOwnershipRecoveryFreesSlotOnFreshSession409 pins the second
+// recovery leg: after an ownership refusal, the fresh derived session itself
+// receives concurrent_session. The recovery reset must have freed a slot so
+// the one replay can proceed instead of surfacing the 409.
+func TestFreePiOwnershipRecoveryFreesSlotOnFreshSession409(t *testing.T) {
+	resetFreePiCooldownsForTest()
+	token := freePiTestToken("user_owned_409")
+	var (
+		mu         sync.Mutex
+		chatCalls  int
+		resetCalls int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/session/reset") {
+			mu.Lock()
+			resetCalls++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"released":true}`)
+			return
+		}
+		mu.Lock()
+		chatCalls++
+		n := chatCalls
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch n {
+		case 1:
+			_, _ = io.WriteString(w, freePiOwnershipRefusalBody)
+		case 2:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"code":"concurrent_session","message":"You've already got 4 free-pi CLI sessions running."}`)
+		default:
+			_, _ = io.WriteString(w, freePiJSONCompletion)
+		}
+	}))
+	defer srv.Close()
+
+	req := freePiTestRequest(t, srv, token, nil, false)
+	req.Leases = &fakeLeaseStore{}
+	rec := httptest.NewRecorder()
+	if err := ForwardFreePi(rec, req); err != nil {
+		t.Fatalf("ForwardFreePi: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 after reset recovery: %s", rec.Code, rec.Body.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if chatCalls != 3 {
+		t.Errorf("chat calls = %d, want 3 (refusal, fresh-session 409, recovered replay)", chatCalls)
+	}
+	if resetCalls != 2 {
+		t.Errorf("reset calls = %d, want 2 (ownership recovery reset plus fresh-session 409 reset)", resetCalls)
+	}
+}
 
 // freePiOwnershipRefusalBody is the refusal as free-pi actually serves it: an
 // ordinary chat.completion whose message content is the notice, with
@@ -776,25 +933,25 @@ func TestFreePiOwnershipRefusalRotatesSessionAndSucceeds(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sessionIDs) != 2 {
-		t.Fatalf("upstream saw %d requests, want 2 (200-body refusal + rotated retry)", len(sessionIDs))
+	if len(sessionIDs) != 3 {
+		t.Fatalf("upstream saw %d requests, want 3 (reset, 200-body refusal, rotated retry)", len(sessionIDs))
 	}
-	if sessionIDs[0] == sessionIDs[1] {
-		t.Errorf("the retry reused the locked session id %q", sessionIDs[0])
+	if sessionIDs[1] == sessionIDs[2] {
+		t.Errorf("the retry reused the locked session id %q", sessionIDs[1])
 	}
 	base := freePiAccountSessionID(token)
-	if sessionIDs[1] == base {
-		t.Errorf("rotated session %q is the account's base session, not a rotation", sessionIDs[1])
+	if sessionIDs[2] == base {
+		t.Errorf("rotated session %q is the account's base session, not a rotation", sessionIDs[2])
 	}
 	variant := false
 	for step := uint64(1); step <= 64; step++ {
-		if sessionIDs[1] == freePiSessionVariant(token, step) {
+		if sessionIDs[2] == freePiSessionVariant(token, step) {
 			variant = true
 			break
 		}
 	}
 	if !variant {
-		t.Errorf("rotated session %q is not a derivation of this account", sessionIDs[1])
+		t.Errorf("rotated session %q is not a derivation of this account", sessionIDs[2])
 	}
 }
 
@@ -836,8 +993,8 @@ func TestFreePiOwnershipRefusalTwiceStillFails(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if calls != 2 {
-		t.Errorf("upstream calls = %d, want exactly 2 (one refusal, one rotated retry)", calls)
+	if calls != 3 {
+		t.Errorf("upstream calls = %d, want exactly 3 handlers (reset, one refusal, one rotated retry)", calls)
 	}
 }
 
@@ -899,13 +1056,13 @@ func TestFreePiStreamOwnershipRefusalRotatesSessionAndSucceeds(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sessionIDs) != 2 {
-		t.Fatalf("upstream saw %d requests, want 2 (refusal stream + rotated retry)", len(sessionIDs))
+	if len(sessionIDs) != 3 {
+		t.Fatalf("upstream saw %d requests, want 3 (reset, refusal stream, rotated retry)", len(sessionIDs))
 	}
-	if sessionIDs[0] == sessionIDs[1] {
-		t.Errorf("the retry reused the locked session id %q", sessionIDs[0])
+	if sessionIDs[1] == sessionIDs[2] {
+		t.Errorf("the retry reused the locked session id %q", sessionIDs[1])
 	}
-	if sessionIDs[1] == freePiAccountSessionID(token) {
+	if sessionIDs[2] == freePiAccountSessionID(token) {
 		t.Error("rotated session is the account's base session, not a rotation")
 	}
 }
@@ -948,8 +1105,8 @@ func TestFreePiStreamOwnershipRefusalTwiceStillFails(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if calls != 2 {
-		t.Errorf("upstream calls = %d, want exactly 2 (one refusal, one rotated retry)", calls)
+	if calls != 3 {
+		t.Errorf("upstream calls = %d, want exactly 3 handlers (reset, one refusal, one rotated retry)", calls)
 	}
 }
 
