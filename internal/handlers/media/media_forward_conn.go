@@ -286,6 +286,13 @@ func (h *MediaHandler) tryMediaForwardConn(
 	req.Header = r.Header.Clone()
 	req.Header.Del("Host")
 	req.Header.Del("Content-Length")
+	// The gateway caller's credentials are for the gateway, not the upstream
+	// provider. Provider authentication is set below, so dropping these first
+	// keeps a provider that does not authenticate on Authorization from
+	// receiving the gateway key or the caller's cookies.
+	req.Header.Del("Authorization")
+	req.Header.Del("Cookie")
+	req.Header.Del("Proxy-Authorization")
 	for k, v := range providerCfg.StaticHeaders {
 		req.Header.Set(k, v)
 	}
