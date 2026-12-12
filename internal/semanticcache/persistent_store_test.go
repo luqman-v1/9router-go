@@ -214,6 +214,48 @@ func TestPersistentLRUStore_InvalidateByModelAndPrefix_PrefixOnlyRealDB(t *testi
 	}
 }
 
+// The in-memory filter compares model names case-insensitively, so the
+// SQLite delete has to as well: an operator asking the dashboard's spelling
+// would otherwise see one removed while the disk row survives Hydrate and
+// resurrects the invalidated entry on the next boot.
+func TestPersistentLRUStore_InvalidateByModelAndPrefix_CaseInsensitiveRealDB(t *testing.T) {
+	db, cleanup := setupTestSQLite(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	store := NewPersistentStore(db, 10, 1*time.Hour)
+	defer store.Close()
+
+	entries := []Entry{
+		{Key: "caseA", Model: "GPT-4o", ResponseBody: []byte(`{}`), ContentType: "application/json", StoredAt: time.Now()},
+		{Key: "caseB", Model: "gpt-4o-mini", ResponseBody: []byte(`{}`), ContentType: "application/json", StoredAt: time.Now()},
+	}
+	for _, e := range entries {
+		if err := store.Put(ctx, e.Key, e); err != nil {
+			t.Fatalf("put %q: %v", e.Key, err)
+		}
+	}
+
+	if got := store.InvalidateByModelAndPrefix(ctx, "gpt-4o", ""); got != 1 {
+		t.Fatalf("invalidated = %d, want 1", got)
+	}
+	if got := store.Len(); got != 1 {
+		t.Errorf("memory Len() = %d, want 1", got)
+	}
+	if got := store.DBLen(); got != 1 {
+		t.Errorf("DBLen() = %d, want 1", got)
+	}
+
+	store2 := NewPersistentStore(db, 10, 1*time.Hour)
+	defer store2.Close()
+	if _, ok := store2.Get(ctx, "caseA"); ok {
+		t.Error("the invalidated case-mismatched row reappeared after hydration")
+	}
+	if _, ok := store2.Get(ctx, "caseB"); !ok {
+		t.Error("the unrelated row disappeared")
+	}
+}
+
 // TestPersistentLRUStore_HydrateSurfacesScanError pins that a row which cannot
 // be read is reported rather than skipped. Hydrate used to ignore the Scan
 // error and never read rows.Err(), so one corrupt row ended the loop early and
