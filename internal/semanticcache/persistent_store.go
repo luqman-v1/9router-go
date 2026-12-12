@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -265,28 +266,38 @@ func (p *PersistentLRUStore) InvalidateByModel(ctx context.Context, model string
 // The in-memory LRU filter matches the model case-insensitively and the SQLite
 // delete now does too, so the endpoint cannot report a removal while the disk
 // row survives Hydrate and resurrects the invalidated entry on the next boot.
-// The prefix matches any key whose stored key starts with keyPrefix (keys are
-// hex digests, so no LIKE escaping is needed). An empty model with a non-empty
-// prefix matches all models with that key prefix; an empty prefix drops the
-// key predicate.
+// The prefix is treated as a literal string, not a SQL pattern: `%` and `_`
+// in an operator-supplied prefix must not widen the delete.
+// An empty model with a non-empty prefix matches all models with that key
+// prefix; an empty prefix drops the key predicate.
 func (p *PersistentLRUStore) InvalidateByModelAndPrefix(ctx context.Context, model, keyPrefix string) int {
 	count := p.lru.InvalidateByModelAndPrefix(ctx, model, keyPrefix)
 	if p.db != nil {
 		query := `DELETE FROM semanticCacheEntries`
 		args := []any{}
 		if model != "" && keyPrefix != "" {
-			query = `DELETE FROM semanticCacheEntries WHERE lower(model) = lower(?) AND key LIKE ?`
-			args = []any{model, keyPrefix + "%"}
+			query = `DELETE FROM semanticCacheEntries WHERE lower(model) = lower(?) AND key LIKE ? ESCAPE '\'`
+			args = []any{model, likePrefixPattern(keyPrefix)}
 		} else if model != "" {
 			query = `DELETE FROM semanticCacheEntries WHERE lower(model) = lower(?)`
 			args = []any{model}
 		} else if keyPrefix != "" {
-			query = `DELETE FROM semanticCacheEntries WHERE key LIKE ?`
-			args = []any{keyPrefix + "%"}
+			query = `DELETE FROM semanticCacheEntries WHERE key LIKE ? ESCAPE '\'`
+			args = []any{likePrefixPattern(keyPrefix)}
 		}
 		_, _ = p.db.ExecContext(ctx, query, args...)
 	}
 	return count
+}
+
+// likePrefixPattern turns an operator-supplied prefix into a LIKE pattern that
+// matches exactly that literal prefix. The escape character is escaped first,
+// then SQL's wildcards, so `ab_` deletes `ab_1` and never `abc1`.
+func likePrefixPattern(prefix string) string {
+	escaped := strings.ReplaceAll(prefix, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `%`, `\%`)
+	escaped = strings.ReplaceAll(escaped, `_`, `\_`)
+	return escaped + `%`
 }
 
 // InvalidateOlderThan deletes expired entries in both memory and SQLite.
