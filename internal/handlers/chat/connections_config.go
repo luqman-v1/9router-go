@@ -189,7 +189,7 @@ func (h *ChatHandler) getProviderConfigCtx(ctx context.Context, provider string,
 			baseCfg = &cloned
 		}
 	}
-	return h.applyProviderOverrides(ctx, provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg))), nil
+	return h.applyProviderOverrides(ctx, provider, h.withCodexIdentity(provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg)))), nil
 }
 
 // resolveEdgeRelay returns the edge relay an assigned pool puts in front of a

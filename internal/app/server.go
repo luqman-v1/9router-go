@@ -145,6 +145,7 @@ func ProvideServer(p ServerParams) *http.Server {
 			// after; a cold live feed on a slow upstream used to put 3-24s on
 			// that first request.
 			startLiveCatalogPrewarm(shutdown.Context(), p.Repo, p.ChatHandler)
+			startCLIVersionRefresh(shutdown.Context())
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
 			startHeadroomOnBoot(p.Repo, config.ResolveDataDir())
 			// The expose tunnels are supervised for the life of the process:
