@@ -825,15 +825,25 @@
     try {
       if (editingModel) {
         const stored = editingModel
+        const renamed = modelId !== stored.id
+        if (renamed && customModels.some((c) => c.id === modelId && (c.type || 'llm') === (stored.type || 'llm'))) {
+          alert(`A custom model "${modelId}" already exists`)
+          return
+        }
+        // A rename is save-new then delete-old: the key embeds the id.
         await api.saveCustomModel(
-          customModelKeyFor(storageAlias, stored.id, stored.type),
-          buildEditedRow(stored, {
+          customModelKeyFor(storageAlias, modelId, stored.type),
+          buildEditedRow({ ...stored, id: modelId }, {
             caps: { vision: false, reasoning: false, jailbreak: false, ...caps },
             contextWindow: limits?.contextWindow ?? 0,
             maxOutput: limits?.maxOutput ?? 0,
             extraBody,
           }),
         )
+        if (renamed) {
+          await api.deleteCustomModel(customModelKeyFor(storageAlias, stored.id, stored.type))
+          await pruneDeletedFromDisabled([stored.id])
+        }
       } else await api.saveCustomModel(customModelKeyFor(storageAlias, modelId, kind), {
         id: modelId,
         providerAlias: storageAlias,
