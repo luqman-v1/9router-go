@@ -23,7 +23,7 @@ type UsageGroupRow struct {
 
 const usageGroupStats = `
 	COUNT(*) AS requests,
-	SUM(CASE WHEN status NOT IN ('ok', 'success') THEN 1 ELSE 0 END) AS errors,
+	SUM(CASE WHEN status NOT IN ('ok', 'success') AND status <> 'canceled' THEN 1 ELSE 0 END) AS errors,
 	COALESCE(SUM(promptTokens), 0) AS promptTokens,
 	COALESCE(SUM(completionTokens), 0) AS completionTokens,
 	COALESCE(SUM(cost), 0) AS cost,
