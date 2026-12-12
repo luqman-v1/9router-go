@@ -40,15 +40,22 @@ func Masking(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 				return
 			}
 			masker := NewMasker(engine)
+			// Close releases the final held tail. The middleware owns the
+			// writer, so no caller has to remember to do it.
+			serveMasked := func(next http.Handler, req *http.Request) {
+				writer := restoreWriter(w, masker)
+				defer writer.Close()
+				next.ServeHTTP(writer, req)
+			}
 			if r.Body == nil || r.ContentLength == 0 {
-				next.ServeHTTP(restoreWriter(w, masker), r)
+				serveMasked(next, r)
 				return
 			}
 			if r.ContentLength > maskingBodyCap {
 				// Over the cap, exactly as the inbound tap decides: the body is
 				// forwarded rather than truncated, and truncated would be a
 				// corrupt request claiming to have been inspected.
-				next.ServeHTTP(restoreWriter(w, masker), r)
+				serveMasked(next, r)
 				return
 			}
 			body, err := io.ReadAll(io.LimitReader(r.Body, maskingBodyCap+1))
@@ -58,7 +65,7 @@ func Masking(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 			}
 			if int64(len(body)) > maskingBodyCap {
 				r.Body = joinReadCloser{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
-				next.ServeHTTP(restoreWriter(w, masker), r)
+				serveMasked(next, r)
 				return
 			}
 
@@ -77,7 +84,7 @@ func Masking(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			r.ContentLength = int64(len(body))
-			next.ServeHTTP(restoreWriter(w, masker), r)
+			serveMasked(next, r)
 		})
 	}
 }
