@@ -286,11 +286,9 @@ func importTable(ctx context.Context, db *sql.DB, table, path string) (int, erro
 	if err := insertChunks(ctx, db, table, cols, rows, isLegacy); err != nil {
 		return 0, err
 	}
-	if !isLegacy {
-		if err := resetSequences(ctx, db, table, cols); err != nil {
-			return 0, err
-		}
-	}
+	// insertChunks already realigns IDENTITY/serial sequences once, after the
+	// whole table commit. Repeating it here issued setval twice per table and
+	// spent one more round trip per imported JSONL for no extra work.
 	return len(rows), nil
 }
 
