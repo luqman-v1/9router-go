@@ -141,6 +141,41 @@ func TestBuildCacheKey_SeparatesResponseShapingParameters(t *testing.T) {
 	}
 }
 
+// top_p and stop change the sampled answer exactly like temperature and
+// max_tokens do, so a cache key that omits them serves one caller a body
+// produced under another caller's sampling policy.
+func TestBuildCacheKey_SeparatesTopPAndStop(t *testing.T) {
+	base := func() *translator.OpenAIRequest {
+		return &translator.OpenAIRequest{
+			Model:    "gpt-4o",
+			Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+		}
+	}
+	withTopP := func(v float64) *translator.OpenAIRequest {
+		r := base()
+		r.TopP = &v
+		return r
+	}
+	withStop := func(v any) *translator.OpenAIRequest {
+		r := base()
+		r.Stop = v
+		return r
+	}
+
+	if BuildCacheKey("", withTopP(0.9), nil) == BuildCacheKey("", withTopP(1.0), nil) {
+		t.Error("top_p does not reach the cache key")
+	}
+	if BuildCacheKey("", base(), nil) == BuildCacheKey("", withTopP(0), nil) {
+		t.Error("an absent top_p shares the cache key with an explicit zero")
+	}
+	if BuildCacheKey("", withStop("END"), nil) == BuildCacheKey("", withStop("STOP"), nil) {
+		t.Error("stop does not reach the cache key")
+	}
+	if BuildCacheKey("", withStop([]any{"END"}), nil) == BuildCacheKey("", withStop([]any{"STOP"}), nil) {
+		t.Error("a stop sequence list does not reach the cache key")
+	}
+}
+
 // TTL expiry is evaluated in SQL as a string comparison on storedAt. Plain
 // RFC3339 truncates to whole seconds, so a row written in the same second as the
 // cutoff compares equal, never sorts before it, and is never deleted — the
