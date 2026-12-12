@@ -1233,6 +1233,15 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "upstreamModelId": "gpt-6.2-sol"
     },
     {
+      "id": "gpt-6.3-astra",
+      "name": "GPT 6.3 Astra"
+    },
+    {
+      "id": "gpt-6.3-astra[1m]",
+      "name": "GPT 6.3 Astra (extended context)",
+      "upstreamModelId": "gpt-6.3-astra"
+    },
+    {
       "id": "gpt-6.2-astra",
       "name": "GPT 6.2 Astra"
     },
