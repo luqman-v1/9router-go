@@ -202,7 +202,7 @@ func (r *Repo) CancelBatch(ctx context.Context, id string) error {
 		return fmt.Errorf("CancelBatch rows: %w", err)
 	}
 	if affected == 0 {
-		return fmt.Errorf("CancelBatch: batch not found or not cancellable")
+		return fmt.Errorf("CancelBatch: %w", ErrBatchNotFound)
 	}
 	return nil
 }
