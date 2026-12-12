@@ -218,13 +218,34 @@ func (r *AuditRepo) ChainIDs(ctx context.Context) ([]string, error) {
 }
 
 // DeleteOlderThan removes entries created before cutoff and reports how many.
+//
+// Each statement deletes at most retentionChunkSize rows, so the hourly sweep
+// never holds the write lock for the length of a full-table delete. This is the
+// same bound PruneUsageHistory and PruneRequestDetails use, for the same reason.
 func (r *AuditRepo) DeleteOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM audit_log WHERE created_at < ?`, cutoff.UnixMicro())
-	if err != nil {
-		return 0, fmt.Errorf("audit: delete old: %w", err)
+	if ctx == nil {
+		return 0, fmt.Errorf("audit: delete old: nil context")
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	removed := int64(0)
+	for {
+		if err := ctx.Err(); err != nil {
+			return removed, fmt.Errorf("audit: delete old: %w", err)
+		}
+		res, err := r.db.ExecContext(ctx, `DELETE FROM audit_log WHERE id IN (
+			SELECT id FROM audit_log WHERE created_at < ? LIMIT ?
+		)`, cutoff.UnixMicro(), retentionChunkSize)
+		if err != nil {
+			return removed, fmt.Errorf("audit: delete old: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return removed, fmt.Errorf("audit: read deleted count: %w", err)
+		}
+		removed += affected
+		if affected < int64(retentionChunkSize) {
+			return removed, nil
+		}
+	}
 }
 
 func (r *AuditRepo) query(ctx context.Context, q string, args ...any) ([]audit.Entry, error) {
