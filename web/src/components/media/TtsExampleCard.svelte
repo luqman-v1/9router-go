@@ -2,7 +2,8 @@
   import { onMount } from 'svelte'
   import { api, getStoredAPIKey, type APIKey, type ProviderConnection } from '../../api/client'
   import { copyToClipboard } from '../../lib/clipboard'
-  import { getModelKind, getModelsByProviderId } from '../../lib/models'
+  import { getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
+  import { parseCustomModelsResponse, subscribeCustomModelsChanged } from '../../lib/customModels'
   import { TTS_PROVIDER_CONFIG } from '../../lib/ttsProviders'
   import Card from '../../lib/ui/Card.svelte'
 
@@ -28,6 +29,13 @@
   let countryVoices = $state<Array<{ id: string; name: string }>>([])
   let selectedLang = $state('')
   let selectedModel = $state('')
+  let customTtsModels = $state<any[]>([])
+  // Upstream parity: builtin tts models + custom tts registrations for this
+  // provider (kind filter first, so a same-ID chat row can't hide the tts one).
+  let ttsModels = $derived([
+    ...getModelsByProviderId(config.modelKey || providerId).filter((m) => getModelKind(m) === 'tts'),
+    ...customTtsModels.filter((m: any) => m.id && !getModelsByProviderId(config.modelKey || providerId).some((b: any) => b.id === m.id)),
+  ])
 
   let input = $state('Hello, this is a text to speech test.')
   let style = $state('')
@@ -79,6 +87,19 @@
         selectedModel = models[0].id
       }
     }
+
+    // Upstream parity: (d.models || []) filtered by kind + providerAlias,
+    // reload on customModelChanged (upstream TtsExampleCard loadCustom).
+    const storageAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId
+    const loadCustom = () => {
+      api.getCustomModels?.().then((d: any) => {
+        customTtsModels = parseCustomModelsResponse(d).filter(
+          (m: any) => getModelKind(m) === 'tts' && (m.providerAlias === storageAlias || m.providerAlias === providerId)
+        )
+      }).catch(() => {})
+    }
+    loadCustom()
+    return subscribeCustomModelsChanged(loadCustom)
   })
 
   async function openModal() {
@@ -284,7 +305,7 @@
             bind:value={selectedModel}
             class="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary text-text-main"
           >
-            {#each getModelsByProviderId(config.modelKey || providerId).filter((m) => getModelKind(m) === 'tts') as m (m.id)}
+            {#each ttsModels as m (m.id)}
               <option value={m.id}>{m.name || m.id}</option>
             {/each}
           </select>
