@@ -262,11 +262,11 @@ func (p *PersistentLRUStore) InvalidateByModel(ctx context.Context, model string
 }
 
 // InvalidateByModelAndPrefix deletes matching entries in both memory and SQLite.
-// The in-memory LRU filter matches the model case-insensitively; the SQLite
-// delete matches it exactly (case-sensitive), so on a case-mismatched request
-// the in-memory entry and its disk row are removed by different predicates. The
-// prefix matches any key whose stored key starts with keyPrefix (keys are hex
-// digests, so no LIKE escaping is needed). An empty model with a non-empty
+// The in-memory LRU filter matches the model case-insensitively and the SQLite
+// delete now does too, so the endpoint cannot report a removal while the disk
+// row survives Hydrate and resurrects the invalidated entry on the next boot.
+// The prefix matches any key whose stored key starts with keyPrefix (keys are
+// hex digests, so no LIKE escaping is needed). An empty model with a non-empty
 // prefix matches all models with that key prefix; an empty prefix drops the
 // key predicate.
 func (p *PersistentLRUStore) InvalidateByModelAndPrefix(ctx context.Context, model, keyPrefix string) int {
@@ -275,10 +275,10 @@ func (p *PersistentLRUStore) InvalidateByModelAndPrefix(ctx context.Context, mod
 		query := `DELETE FROM semanticCacheEntries`
 		args := []any{}
 		if model != "" && keyPrefix != "" {
-			query = `DELETE FROM semanticCacheEntries WHERE model = ? AND key LIKE ?`
+			query = `DELETE FROM semanticCacheEntries WHERE lower(model) = lower(?) AND key LIKE ?`
 			args = []any{model, keyPrefix + "%"}
 		} else if model != "" {
-			query = `DELETE FROM semanticCacheEntries WHERE model = ?`
+			query = `DELETE FROM semanticCacheEntries WHERE lower(model) = lower(?)`
 			args = []any{model}
 		} else if keyPrefix != "" {
 			query = `DELETE FROM semanticCacheEntries WHERE key LIKE ?`
