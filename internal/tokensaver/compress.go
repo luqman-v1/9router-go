@@ -36,15 +36,19 @@ const (
 // exact-case map protected only the clients that happened to use the
 // capitalised spelling, which is the opposite of what the list is for.
 var protectedTools = map[string]bool{
-	"read":     true,
-	"grep":     true,
-	"edit":     true,
-	"write":    true,
-	"patch":    true,
-	"anchor":   true,
-	"glob":     true,
-	"view":     true,
-	"list_dir": true,
+	"read":         true,
+	"read_file":    true,
+	"readfile":     true,
+	"read_file_v2": true,
+	"view_file":    true,
+	"grep":         true,
+	"edit":         true,
+	"write":        true,
+	"patch":        true,
+	"anchor":       true,
+	"glob":         true,
+	"view":         true,
+	"list_dir":     true,
 }
 
 func isProtectedTool(name string) bool {
@@ -436,26 +440,16 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 	return out, true
 }
 
-// CompressText applies content-aware compression.
+// CompressText is the content-scoped legacy entry point. The lossy
+// content-shape filters (git-diff, git-log, grep, tree, smart-truncate) are
+// disabled — upstream rtk DISABLED_FILTERS — so text that matches them is
+// returned untouched instead of being truncated; compression only happens
+// through the command-scoped filters in CompressTextDetailedWithCommand.
 func CompressText(text string) string {
 	if len(text) < MinCompressSize {
 		return text
 	}
-	trimmed := strings.TrimSpace(text)
-
-	if isGitDiff(trimmed) {
-		return compressGitDiff(trimmed)
-	}
-	if isGitLog(trimmed) {
-		return compressGitLog(trimmed)
-	}
-	if isGrepOutput(trimmed) {
-		return compressGrep(trimmed)
-	}
-	if isTreeOutput(trimmed) {
-		return compressTree(trimmed)
-	}
-	return smartTruncate(trimmed)
+	return CompressTextWithCommand(text, "", DefaultRTKConfig())
 }
 
 func isGitDiff(s string) bool {

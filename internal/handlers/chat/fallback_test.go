@@ -47,14 +47,13 @@ func TestApplyTokenSavers_RTKOnly(t *testing.T) {
 	h, cleanup := setupHandlerForForward(t)
 	defer cleanup()
 	h.TokenSaver.SetRTK(true)
+	h.TokenSaver.UpdateFromSettings(&db.SettingsData{RTKEnabled: true, RTKDeduplicate: true, RTKMaxLines: 250, RTKMaxChars: 10 * 1024 * 1024})
 
 	// RTK compresses tool messages with large content. Build via json.Marshal
 	// so newlines are properly escaped (raw newlines are invalid JSON).
 	var sb strings.Builder
 	for i := 0; i < 300; i++ {
-		sb.WriteString("unique log line number ")
-		sb.WriteString(strconv.Itoa(i))
-		sb.WriteString("\n")
+		sb.WriteString("repetitive log line\n")
 	}
 	body, err := json.Marshal(map[string]any{
 		"messages": []any{
@@ -579,6 +578,7 @@ func TestApplyTokenSavers_BypassHeader(t *testing.T) {
 			h, cleanup := setupHandlerForForward(t)
 			defer cleanup()
 			h.TokenSaver.SetRTK(true)
+			h.TokenSaver.UpdateFromSettings(&db.SettingsData{RTKEnabled: true, RTKDeduplicate: true, RTKMaxLines: 250, RTKMaxChars: 10 * 1024 * 1024})
 			h.TokenSaver.SetCaveman(true)
 
 			// Long repetitive tool output that RTK would otherwise compress.
@@ -617,9 +617,7 @@ func TestApplyTokenSavers_NonBypassValueStillProcessed(t *testing.T) {
 
 	var sb strings.Builder
 	for i := 0; i < 300; i++ {
-		sb.WriteString("unique log line number ")
-		sb.WriteString(strconv.Itoa(i))
-		sb.WriteString("\n")
+		sb.WriteString("repetitive log line\n")
 	}
 	body, err := json.Marshal(map[string]any{
 		"messages": []any{
