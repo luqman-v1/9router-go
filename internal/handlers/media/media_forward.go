@@ -278,9 +278,16 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				lastErr = err.Error()
 				continue
 			}
-			for k, v := range r.Header {
-				req.Header[k] = v
-			}
+			// Start from the caller's headers, but drop the credentials that belong to
+			// the gateway rather than the upstream provider. Provider auth is set
+			// on the next line, so a provider authenticating on another header
+			// cannot receive the gateway key or the caller's cookies.
+			req.Header = r.Header.Clone()
+			req.Header.Del("Host")
+			req.Header.Del("Content-Length")
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			req.Header.Del("Proxy-Authorization")
 			handlerutil.SetAuthHeader(req, apiKey, providerCfg.AuthHeader, providerCfg.AuthScheme)
 			client, clientErr := h.ChatH.GetClientForConnection(connData)
 			if clientErr != nil {
