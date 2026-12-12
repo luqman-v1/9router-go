@@ -1,0 +1,2 @@
+### Fixed
+- `/v1/responses` combo: a Claude/Chat member after a Responses-native member (codex, or one skipped as disabled) received the Responses body (`input`, no `messages`) and Anthropic answered `400 messages: Field required`. The Responses-to-Chat conversion now runs per attempt for any non-Responses-native member (#2264) (`internal/handlers/chat/fallback_forward.go`). Pinned by `TestComboDisabledMemberFallbackKeepsClaudeMessages` (failed on base for `/v1/responses`; `/v1/chat/completions` and `/v1/messages` already passed).
