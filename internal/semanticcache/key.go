@@ -84,6 +84,19 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 	if req.Temperature != nil {
 		h.Write([]byte(fmt.Sprintf("temp:%.4f\n", *req.Temperature)))
 	}
+	if req.TopP != nil {
+		_, _ = fmt.Fprintf(h, "top_p:%.4f\n", *req.TopP)
+	}
+	// Stop is the string-or-list OpenAI stop field. Fold its canonical JSON
+	// so `stop:"END"` and `stop:["END","STOP"]` are different keys, the same
+	// way tools and tool_choice already are.
+	if req.Stop != nil {
+		if sb, err := fastjson.Marshal(req.Stop); err == nil {
+			h.Write([]byte("stop:"))
+			h.Write(sb)
+			h.Write([]byte("\n"))
+		}
+	}
 
 	// Parameters that shape the completion. Any of these can change the answer
 	// while leaving the prompt byte-identical, so a key that omits them serves
