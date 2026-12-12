@@ -190,7 +190,7 @@ func zcodeClaim(ctx context.Context, jwt, deviceID, planID string) (zcodeClaimRe
 	payload, _ := json.Marshal(map[string]string{"plan_id": planID})
 	status, _, out, err := usageDo(ctx, http.MethodPost, zcodeBillingOrigin+zcodeClaimPath, headers, payload)
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return res, status, fmt.Errorf("ZCode authentication expired. Please re-authorize this connection.")
+		return res, status, fmt.Errorf("ZCode authentication expired. Please re-authorize this connection.") //nolint:staticcheck // user-facing message; the dashboard renders it verbatim
 	}
 	if err != nil {
 		return res, status, err
