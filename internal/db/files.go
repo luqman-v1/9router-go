@@ -19,8 +19,9 @@ type File struct {
 }
 
 var (
-	ErrFileNotFound = errors.New("file not found")
-	fileIDSeq       int64
+	ErrFileNotFound  = errors.New("file not found")
+	ErrBatchNotFound = errors.New("batch not found or not cancellable")
+	fileIDSeq        int64
 )
 
 func (r *Repo) SaveFile(ctx context.Context, f *File) error {
