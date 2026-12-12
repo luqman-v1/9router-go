@@ -101,6 +101,30 @@ func TestClaudeThinkingStoreRoundTrip(t *testing.T) {
 	ClearClaudeThinkingStore()
 }
 
+// A request with no thinking field (or a non-object one) must pass through
+// unchanged — the restore path reads body["thinking"]["type"] and a naive
+// type assertion panics on the nil map.
+func TestRestoreClaudeStoredThinkingBodyNoThinkingObject(t *testing.T) {
+	ClearClaudeThinkingStore()
+	if !StoreClaudeThinking([]any{
+		map[string]any{"type": "thinking", "thinking": "t", "signature": "sig"},
+		map[string]any{"type": "tool_use", "id": "toolu_1", "name": "f", "input": map[string]any{}},
+	}, "claude", "claude-sonnet-4-5", "conn1") {
+		t.Fatal("store failed")
+	}
+	for _, b := range []string{
+		`{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"f","input":{}}]}]}`,
+		`{"thinking":null,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"f","input":{}}]}]}`,
+		`{"thinking":"enabled","messages":[]}`,
+	} {
+		out := RestoreClaudeStoredThinkingBody([]byte(b), "claude", "claude-sonnet-4-5", "conn1")
+		if string(out) != b {
+			t.Fatalf("body must be unchanged without a thinking object: %s", out)
+		}
+	}
+	ClearClaudeThinkingStore()
+}
+
 func unmarshalJSON(b []byte, v any) error { return json.Unmarshal(b, v) }
 
 func mustMarshal(v any) string {

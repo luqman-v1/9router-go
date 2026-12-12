@@ -443,7 +443,8 @@ func RestoreClaudeStoredThinkingBody(body []byte, provider, model, connectionID 
 	if err := json.Unmarshal(body, &req); err != nil {
 		return body
 	}
-	tType, _ := req["thinking"].(map[string]any)["type"].(string)
+	thinking, _ := req["thinking"].(map[string]any)
+	tType, _ := thinking["type"].(string)
 	if tType != "enabled" && tType != "adaptive" {
 		return body
 	}
@@ -469,11 +470,12 @@ func RestoreClaudeStoredThinkingBody(body []byte, provider, model, connectionID 
 				continue
 			}
 			bType, _ := block["type"].(string)
-			if bType == "tool_use" {
+			switch bType {
+			case "tool_use":
 				if id, _ := block["id"].(string); id != "" {
 					toolUseIDs = append(toolUseIDs, id)
 				}
-			} else if bType == "thinking" || bType == "redacted_thinking" {
+			case "thinking", "redacted_thinking":
 				hasThinking = true
 			}
 		}
