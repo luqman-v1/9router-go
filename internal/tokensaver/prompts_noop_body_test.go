@@ -65,9 +65,18 @@ func TestApplyReaAllow_IdempotentPreservesBody(t *testing.T) {
 			if !ok || len(first) == 0 {
 				t.Fatalf("first ApplyReaAllow failed: ok=%v len=%d", ok, len(first))
 			}
-			second, ok := ApplyReaAllow(first, "openai")
-			if !ok || len(second) == 0 {
-				t.Fatalf("second ApplyReaAllow wiped body: ok=%v out=%v", ok, second)
+			// The second pass is a no-op: the prompt is already present, so
+			// ApplyReaAllow must report did=false and hand back the same
+			// bytes rather than re-encoding a body it did not change.
+			second, did := ApplyReaAllow(first, "openai")
+			if did {
+				t.Fatalf("second ApplyReaAllow reported a change for a body that already carried the prompt")
+			}
+			if len(second) == 0 {
+				t.Fatalf("second ApplyReaAllow wiped body: %s", second)
+			}
+			if string(second) != string(first) {
+				t.Fatalf("second ApplyReaAllow rewrote the body:\n got %s\nwant %s", second, first)
 			}
 			var decoded map[string]any
 			if err := json.Unmarshal(second, &decoded); err != nil {
