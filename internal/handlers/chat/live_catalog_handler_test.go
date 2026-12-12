@@ -17,12 +17,12 @@ import (
 // so each case starts from a cold, production-shaped state.
 func resetLiveCatalog(t *testing.T) {
 	t.Helper()
-	prevKiro, prevGrok, prevAnthro := kiroCatalogBaseURL, grokCLICatalogURL, anthropicCatalogURL
+	prevKiro, prevGrok, prevAnthro, prevCodex := kiroCatalogBaseURL, grokCLICatalogURL, anthropicCatalogURL, codexCatalogURL
 	liveCatalogStore.mu.Lock()
 	liveCatalogStore.entries = make(map[string]liveCatalogEntry)
 	liveCatalogStore.mu.Unlock()
 	t.Cleanup(func() {
-		kiroCatalogBaseURL, grokCLICatalogURL, anthropicCatalogURL = prevKiro, prevGrok, prevAnthro
+		kiroCatalogBaseURL, grokCLICatalogURL, anthropicCatalogURL, codexCatalogURL = prevKiro, prevGrok, prevAnthro, prevCodex
 		liveCatalogStore.mu.Lock()
 		liveCatalogStore.entries = make(map[string]liveCatalogEntry)
 		liveCatalogStore.mu.Unlock()
