@@ -1,6 +1,13 @@
 services:
   9router-go:
-    build: .
+    # GO_VERSION has no default here: it comes from the `toolchain` directive
+    # in go.mod (scripts/go-version.sh). `make docker` exports it; a bare
+    # `docker compose up` fails loudly instead of floating to an unpinned
+    # golang tag.
+    build:
+      context: .
+      args:
+        GO_VERSION: ${GO_VERSION:?GO_VERSION is not set - run via make docker, or export GO_VERSION from scripts/go-version.sh}
     container_name: 9router-go
     ports:
       - "20130:20130"

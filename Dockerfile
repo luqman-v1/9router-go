@@ -1,3 +1,12 @@
+# GO_VERSION has no default on purpose: the only source of truth is the
+# `toolchain` directive in go.mod, and every supported build path (CI,
+# release.yml, `make docker-build`) passes it in via scripts/go-version.sh.
+# A bare `docker build` without the arg fails loudly instead of silently
+# floating to whatever golang tag happens to be current.
+# It must stay ABOVE the first FROM: BuildKit only expands global args
+# (declared before any FROM) in image references.
+ARG GO_VERSION
+
 # Stage 1: Build Frontend SPA
 # Build on BUILDPLATFORM (native host architecture) to avoid emulating Bun under QEMU.
 # Output in web/dist is static HTML/JS/CSS, architecture-agnostic, and shared across targets.
@@ -11,7 +20,7 @@ RUN bun run build
 # Stage 2: Build Go Binary with Embedded Assets
 # Build on BUILDPLATFORM using Go's native cross-compiler (CGO_ENABLED=0 GOOS/GOARCH)
 # instead of running the Go toolchain inside slow QEMU software emulation.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download

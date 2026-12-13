@@ -19,6 +19,12 @@ endif
 ifeq ($(VERSION),)
 VERSION := 1.0.0
 endif
+# GO_VERSION is the pinned Go toolchain, single source: the `toolchain`
+# directive in go.mod, read by scripts/go-version.sh. Only the Docker targets
+# consume it; the native build resolves the same pin through GOTOOLCHAIN.
+# `docker compose up` without this env var set would build with an empty
+# GO_VERSION, so the `docker` target exports it itself.
+GO_VERSION ?= $(strip $(shell bash scripts/go-version.sh 2>/dev/null))
 # STABLE_VERSION is the release the documentation describes, which is not the
 # same thing as the build being developed. VERSION carries the experimental line
 # (1.9.15-exp.16); version.json carries the release `9router-go update`
@@ -406,11 +412,12 @@ mitm-status: build
 
 ## docker — docker compose up
 docker:
-	docker compose up -d
+	GO_VERSION=$(GO_VERSION) docker compose up -d
 
 ## docker-build — build Docker image only
 docker-build:
-	docker build -t $(BINARY_NAME) .
+	docker build --build-arg GO_VERSION=$(GO_VERSION) -t $(BINARY_NAME) .
+
 
 ## wiki-build — generate the project page + wiki into _site/
 ## Two versions are passed on purpose. -version is the build being developed

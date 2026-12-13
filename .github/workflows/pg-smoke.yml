@@ -39,11 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
