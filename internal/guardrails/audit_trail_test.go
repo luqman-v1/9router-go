@@ -91,7 +91,7 @@ func TestOutboundReportsALogOnlyFinding(t *testing.T) {
 	rec := httptest.NewRecorder()
 	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionLogOnly),
 		func(d Decision, tgt Target) { seen = append(seen, audited{decision: d, target: tgt}) },
-		FormatOpenAI)
+		FormatOpenAI, nil)
 
 	frame := chunk("mail billing@acme-corp.com now")
 	if _, err := out.Write([]byte(frame)); err != nil {

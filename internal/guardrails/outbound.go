@@ -95,6 +95,9 @@ type Outbound struct {
 	audit  Audit
 	// format names the wire format a blocked stream has to be terminated in.
 	format StreamFormat
+	// maskAllow is the restore set (#2189): values the inbound tap masked
+	// for this request pass through the response tap unmasked.
+	maskAllow map[string]struct{}
 
 	// heldFrames are the events withheld from the client because their text
 	// might still turn out to be the start of a match. They are masked and
@@ -114,12 +117,13 @@ type Outbound struct {
 }
 
 // NewOutboundFor wraps w. It returns nil when the engine does nothing, so a
-// disabled policy costs the caller nothing.
-func NewOutboundFor(w http.ResponseWriter, e *Engine, audit Audit, format StreamFormat) *Outbound {
+// disabled policy costs the caller nothing. allow is the restore set (#2189):
+// values the inbound tap masked for this request pass through unmasked.
+func NewOutboundFor(w http.ResponseWriter, e *Engine, audit Audit, format StreamFormat, allow map[string]struct{}) *Outbound {
 	if !e.Enabled() {
 		return nil
 	}
-	return &Outbound{ResponseWriter: w, engine: e, audit: audit, format: format}
+	return &Outbound{ResponseWriter: w, engine: e, audit: audit, format: format, maskAllow: allow}
 }
 
 // Blocked reports whether the response was cut short.
@@ -206,7 +210,7 @@ func (o *Outbound) handleEvent(event []byte) error {
 
 	// The block is judged over the whole window, not just the new frame: the
 	// value that matched may have started several frames ago.
-	if decision := o.engine.Scan(windowText(o.heldFrames) + frame.text); decision.Blocked() {
+	if decision := o.scanText(windowText(o.heldFrames) + frame.text); decision.Blocked() {
 		return o.block(decision)
 	}
 
@@ -250,7 +254,7 @@ func (o *Outbound) writeFrames(from, to int) error {
 		return nil
 	}
 	window := o.heldFrames[from:to]
-	decision := o.engine.Scan(windowText(window))
+	decision := o.scanText(windowText(window))
 	// Every window that found something is reported, not only one that
 	// rewrote a frame: log_only and warn record findings and change nothing,
 	// so an unconditional-write gate would leave those actions with no trail
@@ -393,23 +397,29 @@ func (o *Outbound) writeFrame(event []byte) error {
 	return nil
 }
 
+// scanText is the engine scan with the request's restore set applied, so a
+// masked value the provider echoes back reaches the agent unmasked (#2189).
+func (o *Outbound) scanText(text string) *Decision {
+	return o.engine.scanWith(text, o.maskAllow)
+}
+
 // ScanResponseBody applies the engine to a non-streamed response body. It is
 // the JSON half of the outbound tap: a streamed response goes through Outbound,
 // a buffered one can be rewritten in full before a single byte is written.
-func ScanResponseBody(engine *Engine, body []byte) ([]byte, *Decision) {
+func ScanResponseBody(engine *Engine, body []byte, allow map[string]struct{}) ([]byte, *Decision) {
 	if !engine.Enabled() || len(body) == 0 {
 		return body, &Decision{Action: ActionAllow}
 	}
 	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		// Not JSON — scan it as plain text so a bare-text body is still covered.
-		decision := engine.Scan(string(body))
+		decision := engine.scanWith(string(body), allow)
 		if decision.Blocked() || !decision.WasMutated() {
 			return body, decision
 		}
 		return []byte(decision.Mutated), decision
 	}
-	scanned, decision := engine.ScanJSON(payload)
+	scanned, decision := engine.ScanJSONAllow(payload, allow)
 	if !decision.WasMutated() {
 		return body, decision
 	}
