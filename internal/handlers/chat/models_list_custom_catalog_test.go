@@ -129,3 +129,37 @@ func TestHandleModelInfo_CustomGatewayPublishesCatalogLimits(t *testing.T) {
 		t.Errorf("max_completion_tokens = %d, want the catalog's 131072: %s", info.MaxCompletionTokens, rec.Body.String())
 	}
 }
+
+// A Codex image model must advertise the image lane, not chat completions,
+// or discovery clients route it wrong (#2291). An LLM sibling on the same
+// provider must keep the chat endpoint.
+func TestHandleModelInfo_CodexImageModelAdvertisesImageEndpoint(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections`); err != nil {
+		t.Fatalf("delete connections: %v", err)
+	}
+
+	h := NewChatHandler(db.NewRepo(database))
+	get := func(id string) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/v1/models/info?id="+id, nil)
+		rec := httptest.NewRecorder()
+		h.HandleModelsInfo(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("info %q: expected 200, got %d: %s", id, rec.Code, rec.Body.String())
+		}
+		var info map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+			t.Fatalf("info %q: parse: %v", id, err)
+		}
+		return info
+	}
+
+	if got := get("cx/gpt-image-2.6-flare")["endpoint"]; got != "/v1/images/generations" {
+		t.Errorf("cx/gpt-image-2.6-flare endpoint = %v, want /v1/images/generations", got)
+	}
+	if got := get("cx/gpt-5.6-sol")["endpoint"]; got != "/v1/chat/completions" {
+		t.Errorf("cx/gpt-5.6-sol endpoint = %v, want /v1/chat/completions", got)
+	}
+}

@@ -1335,43 +1335,53 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     },
     {
       "id": "gpt-image-2.6-flare",
-      "name": "GPT Image 2.6 Flare"
+      "name": "GPT Image 2.6 Flare",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.6-sunburst",
-      "name": "GPT Image 2.6 Sunburst"
+      "name": "GPT Image 2.6 Sunburst",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5",
-      "name": "GPT Image 2.5"
+      "name": "GPT Image 2.5",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5-flare",
-      "name": "GPT Image 2.5 Flare"
+      "name": "GPT Image 2.5 Flare",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5-sunburst",
-      "name": "GPT Image 2.5 Sunburst"
+      "name": "GPT Image 2.5 Sunburst",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2",
-      "name": "GPT Image 2"
+      "name": "GPT Image 2",
+      "kind": "image"
     },
     {
       "id": "gpt-image-1.5",
-      "name": "GPT Image 1.5"
+      "name": "GPT Image 1.5",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-sol-image",
-      "name": "GPT 5.6 Sol Image"
+      "name": "GPT 5.6 Sol Image",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-terra-image",
-      "name": "GPT 5.6 Terra Image"
+      "name": "GPT 5.6 Terra Image",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-luna-image",
-      "name": "GPT 5.6 Luna Image"
+      "name": "GPT 5.6 Luna Image",
+      "kind": "image"
     }
   ],
   "cohere": [
