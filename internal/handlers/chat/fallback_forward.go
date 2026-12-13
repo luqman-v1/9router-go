@@ -293,6 +293,11 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			// provider name says nothing about the shape on the wire; the body
 			// does.
 			pipedBody = executor.EnsureClaudeMessagesFor(pipedBody, provider, model)
+			// Non-Claude clients only received reasoning text, so their replayed
+			// history lacks the signed thinking Anthropic requires on the next
+			// tool turn: splice the stored blocks back in (upstream
+			// restoreSignedThinking, decolua/9router f62c8c04).
+			pipedBody = translator.RestoreClaudeStoredThinkingBody(pipedBody, provider, model, connectionID)
 		}
 		// The OpenAI→Claude conversion merges turns, so a client body whose
 		// last message was a tool result can still land on an assistant turn.

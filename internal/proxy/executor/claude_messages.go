@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,14 @@ import (
 // handleClaudeMessagesStream pipes a Claude Messages SSE stream from upstream,
 // translating chunks to OpenAI SSE format when the downstream client is an OpenAI client.
 func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
+	// Tee the upstream stream so signed thinking can be remembered/stored once
+	// the stream ends, without touching the client-facing branch (upstream
+	// captureSignedThinking, decolua/9router f62c8c04).
+	var captureBuf bytes.Buffer
+	upstream = io.TeeReader(upstream, &captureBuf)
+	defer func() {
+		captureClaudeThinking(captureBuf.Bytes(), true, req, !req.ClaudeClient)
+	}()
 	// Built before either branch returns: a /v1/messages client on a Claude
 	// upstream still needs fitted tool names restored, and the TranslateResp
 	// passthrough below used to skip the decloaker entirely, forwarding the
@@ -276,6 +285,7 @@ func handleClaudeMessagesNonStream(w http.ResponseWriter, req *Request, upstream
 	if err != nil {
 		return fmt.Errorf("read claude response body: %w", err)
 	}
+	captureClaudeThinking(body, false, req, !req.ClaudeClient)
 
 	// A 200 body can still be a refusal: MiniMax's mavis gateway answers a
 	// rejected tool call with a Claude-shaped error envelope under HTTP 200.
@@ -311,4 +321,36 @@ func handleClaudeMessagesNonStream(w http.ResponseWriter, req *Request, upstream
 		return fmt.Errorf("translate claude response to openai: %w", err)
 	}
 	return jsonResponse(req.Ctx, w, bytes.NewReader(converted), false, req.ResponseBuf)
+}
+
+// captureClaudeThinking remembers every thinking signature Anthropic issued
+// through this gateway and, for clients that cannot replay signed blocks
+// (OpenAI / Responses / Gemini), stores them bound to provider + model +
+// connection. Best-effort: the client response is never affected (upstream
+// captureSignedThinking, decolua/9router f62c8c04).
+func captureClaudeThinking(raw []byte, isStream bool, req *Request, storeBlocks bool) {
+	if len(raw) == 0 || req == nil {
+		return
+	}
+	model := req.ModelName
+	var content []any
+	if isStream {
+		model, content = translator.AssembleClaudeStreamContent(raw)
+	} else {
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return
+		}
+		if m, _ := body["model"].(string); m != "" {
+			model = m
+		}
+		content, _ = body["content"].([]any)
+	}
+	if len(content) == 0 {
+		return
+	}
+	translator.RememberClaudeSignatures(content, req.Provider, model)
+	if storeBlocks {
+		translator.StoreClaudeThinking(content, req.Provider, model, req.ConnectionID)
+	}
 }

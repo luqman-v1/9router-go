@@ -2,10 +2,12 @@ package executor
 
 import (
 	json "encoding/json/v2"
+	"net/http"
 	"slices"
 	"strings"
 
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/translator"
 )
 
 // Claude decides whether the thinking *text* comes back at all, not just
@@ -280,4 +282,27 @@ func applyClaudeThinkingType(reqMap map[string]any, provider, model string) {
 	}
 	thinking["type"] = "enabled"
 	thinking["budget_tokens"] = budget
+}
+
+// claudeThinkingRecovery implements the upstream safety net (decolua/9router
+// f62c8c04): when Anthropic 400s because a restored thinking block was
+// rejected, drop the restored blocks and return a body without them so the
+// caller resends once.
+func claudeThinkingRecovery(body []byte, status int, detail []byte) ([]byte, bool) {
+	if status != http.StatusBadRequest {
+		return nil, false
+	}
+	var reqMap map[string]any
+	if err := json.Unmarshal(body, &reqMap); err != nil {
+		return nil, false
+	}
+	recovered := translator.BuildThinkingRecoveryBody(string(detail), reqMap)
+	if recovered == nil {
+		return nil, false
+	}
+	out, err := json.Marshal(recovered)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
 }

@@ -138,6 +138,9 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 	}
 	if req.OnUpstreamError == nil {
 		req.OnUpstreamError = func(status int, detail []byte) ([]byte, bool) {
+			if rewritten, ok := claudeThinkingRecovery(body, status, detail); ok {
+				return rewritten, true
+			}
 			return DowngradeRejectedToolChoice(body, status, detail)
 		}
 	} else {
@@ -146,6 +149,9 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 		providerHook := req.OnUpstreamError
 		req.OnUpstreamError = func(status int, detail []byte) ([]byte, bool) {
 			if rewritten, ok := providerHook(status, detail); ok {
+				return rewritten, true
+			}
+			if rewritten, ok := claudeThinkingRecovery(body, status, detail); ok {
 				return rewritten, true
 			}
 			return DowngradeRejectedToolChoice(body, status, detail)
