@@ -1,4 +1,4 @@
-//go:build darwin || freebsd || netbsd || openbsd || dragonfly
+//go:build freebsd || netbsd || openbsd || dragonfly
 
 package proc
 
@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-// Darwin and the BSDs expose the image path as a per-pid sysctl. There is no
+// The BSDs expose the image path as a per-pid sysctl. There is no
 // /proc/<pid>/exe here, and QueryFullProcessImageName is Windows-only, so this
 // is the platform's own answer to the same question.
 func executablePath(pid int) (string, error) {
