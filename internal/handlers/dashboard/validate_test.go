@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -24,9 +25,14 @@ type capturedProbe struct {
 
 // withProbeStub replaces validateProbeDo for the duration of a test and records
 // every probe. respond maps (call index, probe) to a status / body / error.
+// The probe may run concurrently (live catalogues fan out to several feeds),
+// so recording is mutex-guarded and the call index handed to respond is the
+// index under that lock; readers observe the slice only after the handler
+// returned, by which point every probe has joined.
 func withProbeStub(t *testing.T, respond func(call int, p capturedProbe) (int, []byte, error)) *[]capturedProbe {
 	t.Helper()
 	orig := validateProbeDo
+	var mu sync.Mutex
 	var calls []capturedProbe
 	validateProbeDo = func(_ context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 		h := http.Header{}
@@ -34,8 +40,11 @@ func withProbeStub(t *testing.T, respond func(call int, p capturedProbe) (int, [
 			h.Set(k, v)
 		}
 		p := capturedProbe{method: method, url: rawURL, headers: h, body: string(body)}
+		mu.Lock()
 		calls = append(calls, p)
-		return respond(len(calls)-1, p)
+		idx := len(calls) - 1
+		mu.Unlock()
+		return respond(idx, p)
 	}
 	t.Cleanup(func() { validateProbeDo = orig })
 	return &calls

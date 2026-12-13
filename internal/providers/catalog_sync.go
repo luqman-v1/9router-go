@@ -267,6 +267,22 @@ func GetCatalogLimits(provider, model string) (contextWindow, maxOutput int) {
 	if globalCatalog == nil || globalCatalog.Providers == nil {
 		return 0, 0
 	}
+	// MiniMax can advertise models before the registry lists them. Their
+	// limits must come from MiniMax itself: another provider publishing the
+	// same id must not lend its numbers (upstream modelCatalog/sync.js,
+	// bf0ad380a). Registered ids keep the alias-expanded lookup below.
+	if strings.EqualFold(provider, "minimax") && !minimaxRegistryHas(base) {
+		byModel, ok := globalCatalog.Providers["minimax"]
+		if !ok {
+			return 0, 0
+		}
+		for _, candidate := range candidates {
+			if limits, found := byModel[candidate]; found {
+				return limits.ContextWindow, limits.MaxOutput
+			}
+		}
+		return 0, 0
+	}
 	keys := catalogProviderKeys(provider)
 	for _, key := range keys {
 		byModel, ok := globalCatalog.Providers[key]
@@ -280,6 +296,18 @@ func GetCatalogLimits(provider, model string) (contextWindow, maxOutput int) {
 		}
 	}
 	return 0, 0
+}
+
+// minimaxRegistryHas reports whether the static minimax catalogue declares
+// this (base-normalized) model id. Case-insensitive because the catalog keys
+// are lowercased while the registry keeps upstream's casing.
+func minimaxRegistryHas(base string) bool {
+	for _, id := range GetProviderModels("minimax") {
+		if strings.EqualFold(id, base) {
+			return true
+		}
+	}
+	return false
 }
 
 // LoadCatalogFromFile loads cached catalog from disk if it exists.

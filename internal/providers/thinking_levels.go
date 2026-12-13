@@ -171,6 +171,12 @@ var patternThinking = []thinkingPattern{
 	{Provider: "codebuddy-cn", Pattern: "hy4-preview", Levels: []string{"high"}},
 	// codebuddy-intl rides the same gateway catalog, so its deepseek levels match.
 	{Provider: "codebuddy-intl", Pattern: "deepseek-v4*", Levels: []string{"low", "high", "xhigh"}},
+	// MiniMax direct API-key lane: M4 takes the five adaptive efforts and
+	// cannot switch thinking off; older models keep their wire defaults.
+	// Provider-qualified so a same-named model on another lane (minimax-code
+	// M3) keeps its own set. Upstream 7bf4dac6.
+	{Provider: "minimax", Pattern: "MiniMax-M4", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
+	{Provider: "minimax-cn", Pattern: "MiniMax-M4", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	// MiniMax Code (mcode) — adaptive effort via output_config.effort. M3.1
 	// always thinks (no none) and offers the five efforts; M3 is switchable
 	// with none/high only. The M2.7 pair takes no pattern and falls through to

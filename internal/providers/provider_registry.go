@@ -1499,9 +1499,13 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Color:        "#7C3AED",
 		Icon:         "memory",
 		Priority:     90,
-		ServiceKinds: []string{"llm", "image", "tts", "webSearch"},
-		Website:      "https://www.minimaxi.com",
-		Notice:       &Notice{APIKeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key"},
+		// MiniMax lists new models before the table knows them; the live
+		// catalogue resolves them, and any other id the account has is still
+		// accepted (upstream registry passthroughModels).
+		PassthroughModels: true,
+		ServiceKinds:      []string{"llm", "image", "tts", "webSearch"},
+		Website:           "https://www.minimaxi.com",
+		Notice:            &Notice{APIKeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key"},
 	},
 	"mmf": {
 		ID:           "mmf",

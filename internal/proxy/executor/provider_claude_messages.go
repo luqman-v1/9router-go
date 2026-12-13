@@ -126,7 +126,8 @@ func ensureMessagesFor(body []byte, provider, model string) []byte {
 
 	// MiniMax exposes a Claude-compatible endpoint but rejects Anthropic's extended
 	// output_config parameter with a generic 400 "invalid params" (upstream #820).
-	if provider == "minimax" || provider == "minimax-cn" {
+	// M4 accepts output_config.effort, so it keeps the knob (upstream 7bf4dac6).
+	if (provider == "minimax" || provider == "minimax-cn") && model != "MiniMax-M4" {
 		delete(reqMap, "output_config")
 	}
 	// 6. Carry an OpenAI response_format onto the Claude request. It is an
