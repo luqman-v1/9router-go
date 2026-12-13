@@ -80,6 +80,13 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	"desearch": {
+		BaseURL:      "https://api.desearch.ai/web",
+		AuthHeader:   "authorization",
+		AuthScheme:   "raw",
+		SearchURL:    "https://api.desearch.ai/web",
+		SearchMethod: "GET",
+	},
 	// DeepSeek Web: the consumer chat site reached with the credential a browser
 	// login leaves behind, mirrored from OmniRoute
 	// open-sse/config/providers/registry/deepseek/web/index.ts. It is a distinct

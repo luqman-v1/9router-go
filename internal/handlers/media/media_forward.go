@@ -351,6 +351,18 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				targetURL = specstreamURL
 				finalBody = nil
 			}
+			// Desearch is also a GET-on-query-string vendor: ?query=...&start=...
+			// (offset 0-100), no body accepted.
+			if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && subInfo.Provider == "desearch" {
+				desearchURL, derr := desearchSearchParams(targetURL, body)
+				if derr != nil {
+					lastErr = derr.Error()
+					lastStatus = http.StatusBadRequest
+					continue
+				}
+				targetURL = desearchURL
+				finalBody = nil
+			}
 			req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(finalBody))
 			if err != nil {
 				lastErr = err.Error()
