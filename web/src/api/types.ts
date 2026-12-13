@@ -401,6 +401,8 @@ export interface Settings {
   qoderCheckin?: boolean
   /** MiniMax Code daily check-in (每日签到). */
   minimaxCheckin?: boolean
+  /** AutoClaw daily sign-in credits (每日签到). */
+  autoclawCheckin?: boolean
   semanticCacheEnabled?: boolean
   /**
    * Exact-match response cache: a byte-identical request is answered from the

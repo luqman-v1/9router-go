@@ -316,6 +316,8 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Get("/qoder/checkins", h.HandleGetQoderCheckins)
 		r.Get("/minimax/checkins", h.HandleGetMiniMaxCheckins)
 		r.Post("/minimax/checkins/{connectionId}", h.HandleMiniMaxCheckinNow)
+		r.Get("/autoclaw/checkins", h.HandleGetAutoClawCheckins)
+		r.Post("/autoclaw/checkins/{connectionId}", h.HandleAutoClawCheckinNow)
 		// Usage & Quotas
 		r.Get("/usage/providers", h.HandleGetUsageProviders)
 		// Usage per client API key. Registered before the {connectionId}
