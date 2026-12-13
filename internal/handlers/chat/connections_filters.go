@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/translator"
@@ -44,6 +45,55 @@ func filterConnectionsByEnabledModels(provider string, conns []*models.ProviderC
 	kept := make([]*models.ProviderConnection, 0, len(conns))
 	for _, c := range conns {
 		if codexAccountServesModel(c, model) {
+			kept = append(kept, c)
+		}
+	}
+	return kept
+}
+
+// filterAzureDeploymentPools routes a request for a pooled Azure deployment to
+// the connection that owns it (upstream auth.js getProviderCredentials,
+// commit 0641ab75): a pool-mode connection is skipped unless its pool contains
+// the model, and a legacy fixed-deployment connection is skipped when some
+// pool owns the model and its fixed deployment is not the model itself. A
+// request for a model no pool declares keeps every connection, so an
+// unlisted model still falls through to the legacy deployment.
+func filterAzureDeploymentPools(provider string, conns []*models.ProviderConnection, model string) []*models.ProviderConnection {
+	if provider != "azure" || model == "" {
+		return conns
+	}
+	psdOf := func(c *models.ProviderConnection) map[string]any {
+		if c == nil {
+			return nil
+		}
+		var data shared.ConnectionData
+		if c.Data != "" {
+			_ = json.Unmarshal([]byte(c.Data), &data)
+		}
+		return data.ProviderSpecificData
+	}
+	poolOwnsModel := false
+	for _, c := range conns {
+		if slices.Contains(providers.GetAzureDeploymentPool(psdOf(c)), model) {
+			poolOwnsModel = true
+			break
+		}
+	}
+	if !poolOwnsModel {
+		return conns
+	}
+	kept := make([]*models.ProviderConnection, 0, len(conns))
+	for _, c := range conns {
+		data := psdOf(c)
+		mode, _ := data["deploymentMode"].(string)
+		if mode == "pool" {
+			if slices.Contains(providers.GetAzureDeploymentPool(data), model) {
+				kept = append(kept, c)
+			}
+			continue
+		}
+		deployment, _ := data["deployment"].(string)
+		if deployment == model {
 			kept = append(kept, c)
 		}
 	}

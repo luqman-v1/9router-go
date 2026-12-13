@@ -126,6 +126,8 @@
     azureEndpoint: '',
     apiVersion: '2024-10-01-preview',
     deployment: '',
+    deploymentMode: 'fixed',
+    deploymentNames: '',
     organization: '',
   })
   let cloudflareAccountId = $state('')
@@ -192,7 +194,7 @@
     formProxyPoolId = NONE_PROXY_POOL_VALUE
     formIgnoreRateLimit = false
     formOllamaHostUrl = ''
-    azureData = { azureEndpoint: '', apiVersion: '2024-10-01-preview', deployment: '', organization: '' }
+    azureData = { azureEndpoint: '', apiVersion: '2024-10-01-preview', deployment: '', deploymentMode: 'fixed', deploymentNames: '', organization: '' }
     cloudflareAccountId = ''
     region = catalogItem?.defaultRegion || catalogItem?.regions?.[0]?.id || ''
     awsData = { accessKeyId: '', sessionToken: '', profile: '', region: region }
@@ -212,6 +214,18 @@
       return { baseUrl: formOllamaHostUrl.trim() }
     }
     if (isAzure) {
+      if (azureData.deploymentMode === 'pool') {
+        // Pool mode: the deployment names become the connection's published
+        // models; each request routes to this resource with the model as the
+        // deployment (upstream 0641ab75).
+        return {
+          azureEndpoint: azureData.azureEndpoint,
+          apiVersion: azureData.apiVersion,
+          deploymentMode: 'pool',
+          enabledModels: azureData.deploymentNames.split(',').map((s: string) => s.trim()).filter(Boolean),
+          organization: azureData.organization,
+        }
+      }
       return {
         azureEndpoint: azureData.azureEndpoint,
         apiVersion: azureData.apiVersion,
@@ -433,7 +447,7 @@
       (!isOllamaLocal && !formName.trim()) ||
       (!credentialIsOptional && !formApiKey.trim()) ||
       (isCompatible && !formDefaultModel.trim()) ||
-      (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization)) ||
+      (isAzure && (!azureData.azureEndpoint || !azureData.organization || (azureData.deploymentMode === 'pool' ? !azureData.deploymentNames.trim() : !azureData.deployment))) ||
       (isCloudflareAi && !cloudflareAccountId.trim()) ||
       // Static mode needs both halves of the key pair; profile mode needs a name to
       // resolve, and the API key becomes optional there.
@@ -1055,15 +1069,40 @@
                     />
                   </div>
                   <div>
-                    <label for="azureDeployment" class={labelCls}>Deployment Name</label>
-                    <input
-                      id="azureDeployment"
-                      type="text"
-                      bind:value={azureData.deployment}
-                      placeholder="gpt-4"
-                      class="{inputCls} font-mono"
-                    />
+                    <label for="azureDeploymentMode" class={labelCls}>Deployment Routing</label>
+                    <select
+                      id="azureDeploymentMode"
+                      bind:value={azureData.deploymentMode}
+                      class="{inputCls}"
+                    >
+                      <option value="fixed">Single deployment</option>
+                      <option value="pool">Deployment pool</option>
+                    </select>
                   </div>
+                  {#if azureData.deploymentMode === 'pool'}
+                    <div>
+                      <label for="azureDeploymentNames" class={labelCls}>Deployment Names</label>
+                      <input
+                        id="azureDeploymentNames"
+                        type="text"
+                        bind:value={azureData.deploymentNames}
+                        placeholder="assistant-a, assistant-b"
+                        class="{inputCls} font-mono"
+                      />
+                      <p class="mt-1 text-xs text-text-muted">Enter the Azure deployment names separated by commas.</p>
+                    </div>
+                  {:else}
+                    <div>
+                      <label for="azureDeployment" class={labelCls}>Deployment Name</label>
+                      <input
+                        id="azureDeployment"
+                        type="text"
+                        bind:value={azureData.deployment}
+                        placeholder="gpt-4"
+                        class="{inputCls} font-mono"
+                      />
+                    </div>
+                  {/if}
                   <div>
                     <label for="azureApiVersion" class={labelCls}>API Version</label>
                     <input

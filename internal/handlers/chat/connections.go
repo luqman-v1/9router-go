@@ -161,6 +161,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			return nil, nil, fmt.Errorf("no connection for provider %s has model %s enabled", provider, model)
 		}
 
+		// A pooled Azure deployment routes to the connection that owns it;
+		// unlisted models keep every connection (upstream auth.js, 0641ab75).
+		connections = filterAzureDeploymentPools(provider, connections, model)
+		if len(connections) == 0 {
+			return nil, nil, fmt.Errorf("no azure connection owns deployment %s", model)
+		}
+
 		// Qoder has no refresh grant: an expired device token is terminal, so a
 		// credential past its persisted expiresAt must be skipped here rather
 		// than handed to the executor to fail upstream. Only qoder/qoder-cn are
