@@ -49,6 +49,7 @@ func buildCommand(ctx context.Context, bin, home string, opts TurnOptions) *exec
 		"HOME", "USERPROFILE",
 		"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
 		"OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR",
+		"OPENCODE_CONFIG_PROJECT_DISABLE",
 		"OPENCODE_API_KEY", "OPENCODE_BIN_PATH", "OPENCODE_PRINT_LOGS",
 	} {
 		env = removeEnv(env, k)
@@ -63,7 +64,19 @@ func buildCommand(ctx context.Context, bin, home string, opts TurnOptions) *exec
 		// The CLI updates itself in the background; a gateway-spawned worker
 		// must not rewrite its own binary underneath a live turn.
 		"OPENCODE_DISABLE_AUTOUPDATE=true",
+		// A project-level opencode.json could re-add MCP servers or relax the
+		// agent's rules, and the CLI merges MCP servers across documents
+		// instead of letting a higher document remove one. Disable project
+		// config discovery for the turn: the gateway's own config file and
+		// OPENCODE_CONFIG_CONTENT carry everything the turn needs.
+		"OPENCODE_CONFIG_PROJECT_DISABLE=true",
 	)
+	// The merged configuration travels as the highest-priority source the
+	// gateway controls. A project-level config loads below it, so it cannot
+	// re-enable a tool the gateway denied.
+	if len(opts.ConfigContent) > 0 {
+		env = append(env, "OPENCODE_CONFIG_CONTENT="+string(opts.ConfigContent))
+	}
 	if opts.APIKey != "" {
 		env = append(env, "OPENCODE_API_KEY="+opts.APIKey)
 	}
