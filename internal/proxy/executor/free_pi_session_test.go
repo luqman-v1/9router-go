@@ -682,8 +682,20 @@ func TestFreePiRebindPromptCacheKeyOnlyChangesTopLevelMatch(t *testing.T) {
 	if decoded.Messages[0].Content != `{"prompt_cache_key":"old-session"} prompt_cache_key` {
 		t.Errorf("prompt content changed: %q", decoded.Messages[0].Content)
 	}
-	if got := string(freePiRebindPromptCacheKey(body, "another-session", "new-session")); got != string(body) {
-		t.Errorf("a nonmatching top-level key was rewritten: %s", got)
+	// A client-owned key (Claude Code's own conversation id) never equals the
+	// gateway session, yet must still be rebound: upstream binds the
+	// conversation to that value, so leaving it replays the refused identity.
+	if got := string(freePiRebindPromptCacheKey(body, "another-session", "new-session")); !strings.Contains(got, `"prompt_cache_key":"new-session"`) {
+		t.Errorf("client-owned top-level key was not rebound: %s", got)
+	}
+	// Absent or non-string values stay untouched.
+	plain := []byte(`{"model":"m","messages":[]}`)
+	if got := string(freePiRebindPromptCacheKey(plain, "x", "new-session")); got != string(plain) {
+		t.Errorf("absent key gained a value: %s", got)
+	}
+	numeric := []byte(`{"model":"m","prompt_cache_key":42}`)
+	if got := string(freePiRebindPromptCacheKey(numeric, "x", "new-session")); got != string(numeric) {
+		t.Errorf("non-string key was rewritten: %s", got)
 	}
 }
 
@@ -1064,6 +1076,94 @@ func TestFreePiStreamOwnershipRefusalRotatesSessionAndSucceeds(t *testing.T) {
 	}
 	if sessionIDs[2] == freePiAccountSessionID(token) {
 		t.Error("rotated session is the account's base session, not a rotation")
+	}
+}
+
+// TestFreePiStreamOwnershipRecoveryRebindsClientCacheKey is the screenshot
+// shape: a streamed refusal, a body carrying Claude Code's OWN conversation
+// id in prompt_cache_key, and a stale x-session-id override in StaticHeaders.
+// The old exact-match rebind left the client id in place and the static
+// override resurrected the locked session, so the fresh-session replay was
+// refused again as a streamed ownership 403.
+func TestFreePiStreamOwnershipRecoveryRebindsClientCacheKey(t *testing.T) {
+	resetFreePiCooldownsForTest()
+	token := freePiTestToken("user_stream_clientkey")
+	baseSession := freePiAccountSessionID(token)
+	const clientKey = "claude-code-conversation-123"
+
+	var (
+		mu         sync.Mutex
+		sessionIDs []string
+		cacheKeys  []string
+		chatCalls  int
+		resetCalls int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/session/reset") {
+			mu.Lock()
+			resetCalls++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"released":true}`)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var envelope struct {
+			PromptCacheKey string `json:"prompt_cache_key"`
+		}
+		_ = json.Unmarshal(body, &envelope)
+		mu.Lock()
+		chatCalls++
+		n := chatCalls
+		sessionIDs = append(sessionIDs, r.Header.Get("x-session-id"))
+		cacheKeys = append(cacheKeys, envelope.PromptCacheKey)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			_, _ = io.WriteString(w, freePiOwnershipRefusalSSE)
+			return
+		}
+		_, _ = io.WriteString(w, freePiSSEStream)
+	}))
+	defer srv.Close()
+
+	req := freePiTestRequest(t, srv, token, nil, true)
+	req.Body = []byte(`{"model":"deepseek/deepseek-v4-flash","messages":[{"role":"user","content":"hi"}],"stream":true,"prompt_cache_key":"` + clientKey + `"}`)
+	req.Leases = &fakeLeaseStore{}
+	// Simulate a stale per-provider override pinning the refused session.
+	if req.Config.StaticHeaders == nil {
+		req.Config.StaticHeaders = map[string]string{}
+	}
+	req.Config.StaticHeaders["x-session-id"] = baseSession
+	rec := httptest.NewRecorder()
+
+	if err := ForwardFreePi(rec, req); err != nil {
+		t.Fatalf("ForwardFreePi: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want recovery to succeed: %s", rec.Code, rec.Body.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if chatCalls != 2 || resetCalls != 1 {
+		t.Fatalf("chat=%d reset=%d, want 2 and 1", chatCalls, resetCalls)
+	}
+	if sessionIDs[0] != baseSession {
+		t.Fatalf("first attempt session = %q, want base %q", sessionIDs[0], baseSession)
+	}
+	if cacheKeys[0] != clientKey {
+		t.Fatalf("first attempt cache key = %q, want client key %q", cacheKeys[0], clientKey)
+	}
+	if sessionIDs[1] == baseSession {
+		t.Fatal("recovery replay reused the locked session (static override won)")
+	}
+	if cacheKeys[1] != sessionIDs[1] {
+		t.Errorf("recovery cache key = %q, header session = %q; client identity leaked into the replay", cacheKeys[1], sessionIDs[1])
+	}
+	if strings.Contains(rec.Body.String(), "belongs to another Freepi account") {
+		t.Fatalf("discarded refusal reached client:\n%s", rec.Body.String())
 	}
 }
 

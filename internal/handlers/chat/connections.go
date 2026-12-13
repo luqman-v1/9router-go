@@ -208,10 +208,18 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		var strat db.ProviderStrategy
 		hasStrat := false
 		affinityEligible := false
+		// A provider that binds conversations to accounts (free-pi) must pin
+		// the conversation to its opening account regardless of the rotation
+		// strategy: with affinity gated on round-robin/sticky only, an unset
+		// or "none" strategy let turn 2 land on another account, which
+		// upstream refuses as an ownership 403 no session rotation can repair.
+		bindsConversations := providers.BindsConversations(provider)
 		if settings != nil {
 			strat = connRotationStrategy(settings, provider)
 			hasStrat = strat.RotateStrategy != "" && strat.RotateStrategy != "none"
-			affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
+			affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy) || bindsConversations
+		} else {
+			affinityEligible = bindsConversations
 		}
 
 		// Check session affinity if rotation is configured and a session is identified
