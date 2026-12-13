@@ -224,7 +224,7 @@ func (h *MediaHandler) tryGeminiTTSConn(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if h.Repo != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
 		h.clearMediaAccountStateOnSuccess(r, conn.ID, modelInfo.Model)
 	}
 	h.trackTTSUsage("gemini", modelInfo.Model)

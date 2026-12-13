@@ -202,7 +202,7 @@ func (h *MediaHandler) tryGeminiSTTConn(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if h.Repo != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
 		if !handlerutil.IsProbeContext(r.Context()) {
 			_ = h.Repo.UnlockConnectionModel(r.Context(), conn.ID, model)
 		}
