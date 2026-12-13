@@ -24,7 +24,7 @@ endif
 # consume it; the native build resolves the same pin through GOTOOLCHAIN.
 # `docker compose up` without this env var set would build with an empty
 # GO_VERSION, so the `docker` target exports it itself.
-GO_VERSION ?= $(strip $(shell ./scripts/go-version.sh 2>/dev/null))
+GO_VERSION ?= $(strip $(shell bash scripts/go-version.sh 2>/dev/null))
 # STABLE_VERSION is the release the documentation describes, which is not the
 # same thing as the build being developed. VERSION carries the experimental line
 # (1.9.15-exp.16); version.json carries the release `9router-go update`

@@ -328,7 +328,7 @@ jobs:
 
       - name: Resolve pinned Go version from go.mod
         id: goversion
-        run: echo "go-version=$(./scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
+        run: echo "go-version=$(bash scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v7

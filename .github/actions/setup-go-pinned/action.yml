@@ -21,7 +21,7 @@ runs:
     - name: Resolve pinned Go version from go.mod
       id: resolve
       shell: bash
-      run: echo "go-version=$(./scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
+      run: echo "go-version=$(bash scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
 
     - name: Set up Go
       uses: actions/setup-go@v5
