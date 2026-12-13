@@ -232,6 +232,10 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Same session-slot lift as the Messages lane: a conversation-bound
+	// target pins its opening account even when the client sent no session
+	// identity at all. See withConversationSession.
+	ctx = withConversationSession(ctx, modelInfo, body)
 
 	// The caller's key may carry a context ceiling below the model's own
 	// window. It is applied here, once, so every attempt — single model, combo

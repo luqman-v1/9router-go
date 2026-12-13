@@ -352,7 +352,11 @@ func (h *ChatHandler) handleAccountFallback(
 		if err == nil {
 			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 200, nil, time.Since(attemptStart).Milliseconds())
 			if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" && affinityEligible {
-				h.getSessionAffinity().Bind(provider, model, sessionID, connObj.ID)
+				if providers.BindsConversations(provider) {
+					h.getSessionAffinity().BindPinned(provider, model, sessionID, connObj.ID)
+				} else {
+					h.getSessionAffinity().Bind(provider, model, sessionID, connObj.ID)
+				}
 			}
 			return nil
 		} else {

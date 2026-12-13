@@ -53,6 +53,48 @@ func TestSessionAffinityStore_EvictConnection(t *testing.T) {
 	}
 }
 
+// TestSessionAffinityStore_PinnedBindingSurvivesPark is the long
+// conversation failure: a deep-research run lives long enough for its
+// opening account to be parked (hourly ceiling) mid-run. Account parks call
+// EvictConnection, which used to delete every binding to that account —
+// including the conversation it owns. The next turn then landed on another
+// account, upstream refused it as an ownership 403 no session rotation can
+// repair, and the run died. A binding for a conversation-bound provider is
+// a fact about the conversation, not about the account's current health:
+// parks must not erase it, and the TTL must not either (a pause over lunch
+// is not a new conversation).
+func TestSessionAffinityStore_PinnedBindingSurvivesPark(t *testing.T) {
+	store := NewSessionAffinityStore(100, 50*time.Millisecond)
+
+	store.BindPinned("free-pi", "deepseek/deepseek-v4-flash", "sess-long", "fp-a")
+	if conn, ok := store.Get("free-pi", "deepseek/deepseek-v4-flash", "sess-long"); !ok || conn != "fp-a" {
+		t.Fatalf("pinned bind/get = %q, %v; want fp-a, true", conn, ok)
+	}
+
+	// The account is parked mid-run: the blanket eviction must leave the
+	// conversation's ownership fact intact.
+	store.EvictConnection("fp-a")
+	if conn, ok := store.Get("free-pi", "deepseek/deepseek-v4-flash", "sess-long"); !ok || conn != "fp-a" {
+		t.Fatalf("pinned binding erased by account park: %q, %v; want fp-a, true", conn, ok)
+	}
+
+	// Idle past the ordinary TTL: still the owner. Only capacity pressure
+	// (oldest-first, the same rule the seat pin uses) may drop it.
+	time.Sleep(60 * time.Millisecond)
+	if conn, ok := store.Get("free-pi", "deepseek/deepseek-v4-flash", "sess-long"); !ok || conn != "fp-a" {
+		t.Fatalf("pinned binding expired on TTL: %q, %v; want fp-a, true", conn, ok)
+	}
+
+	// An ordinary binding to the same account is still evicted by the park:
+	// the pin is scoped to conversation-bound providers, not a store-wide
+	// amnesty.
+	store.Bind("deepseek", "deepseek-chat", "sess-other", "fp-a")
+	store.EvictConnection("fp-a")
+	if conn, ok := store.Get("deepseek", "deepseek-chat", "sess-other"); ok || conn != "" {
+		t.Fatalf("ordinary binding survived park: %q, %v; want miss", conn, ok)
+	}
+}
+
 func TestSessionAffinityStore_TTLExpirationAndCapacity(t *testing.T) {
 	store := NewSessionAffinityStore(2, 50*time.Millisecond)
 	store.Bind("codex", "m1", "s1", "c1")
