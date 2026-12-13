@@ -240,10 +240,12 @@ func TestRunTurnServesModelOutsideTheFreeRoster(t *testing.T) {
 // The gateway writes the CLI's configuration into the isolated home. It must
 // confine the agent it runs under: every host-reaching tool denied by name,
 // only the tools the request declared allowed. The ruleset is agent-scoped
-// and deliberately has no blanket "*" deny — against opencode 2.5.1 a
-// blanket deny also blocks the reads the CLI performs while resolving the
-// signed-in connection, and the turn falls back to the shared anonymous key
-// whose free-tier bucket exhausts first.
+// and has no blanket "*" action deny — against opencode 2.5.1 that also
+// blocks the reads the CLI performs while resolving the signed-in connection,
+// and the turn falls back to the shared anonymous key whose free-tier bucket
+// exhausts first. `read` is the exception: it is denied universally, because
+// a path rule is a weaker guarantee than removing the tool from dispatch
+// entirely (verified against opencode 2.5.1).
 func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 	raw, err := json.Marshal(gatewayConfig("http://127.0.0.1:1234/mcp"))
 	if err != nil {
@@ -301,10 +303,17 @@ func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 	for _, want := range []string{
 		"shell *", "edit *", "glob *", "grep *", "webfetch *", "websearch *",
 		"subagent *", "browser *", "question *", "skill *", "external_directory *",
-		"read **/service*.json", "read **/.local/state/**",
+		"read *",
 	} {
 		if !denied[want] {
 			t.Errorf("agent ruleset missing deny for %q: %+v", want, perms)
+		}
+	}
+	// A later allow for read would restore dispatch and reopen the alias
+	// bypass, so read must never be allowed anywhere in the ruleset.
+	for _, r := range perms {
+		if r.Action == "read" && r.Effect != "deny" {
+			t.Errorf("agent ruleset allows read (%+v); the universal deny must be the only read rule", r)
 		}
 	}
 	allow := perms[len(perms)-1]
@@ -326,10 +335,97 @@ func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 	}
 }
 
+// The gateway disables a few experimental flags; the operator's other
+// experimental settings must survive the merge unchanged.
+func TestMergeConfigKeepsOperatorExperimental(t *testing.T) {
+	existing := map[string]any{"experimental": map[string]any{"some_flag": true, "sqlite_fts": true}}
+	merged := mergeConfig(existing, gatewayConfig(""))
+	exp, ok := merged["experimental"].(map[string]any)
+	if !ok {
+		t.Fatalf("experimental missing: %v", merged["experimental"])
+	}
+	if exp["some_flag"] != true {
+		t.Errorf("operator flag dropped: %v", exp)
+	}
+	if exp["sqlite_fts"] != false {
+		t.Errorf("gateway did not disable sqlite_fts: %v", exp)
+	}
+}
+
+// The content handed to the CLI through OPENCODE_CONFIG_CONTENT must be the
+// gateway's own keys only, not the whole merged configuration: the operator's
+// file already carries their settings, and a large value can exceed the
+// process environment's per-variable limit.
+func TestGatewayConfigJSONIsGatewayOwnedOnly(t *testing.T) {
+	raw, err := gatewayConfigJSON("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg["provider"]; ok {
+		t.Error("gateway config content carries the operator's providers")
+	}
+	agents, ok := cfg["agents"].(map[string]any)
+	if !ok {
+		t.Fatalf("agents missing from the content: %s", raw)
+	}
+	if len(agents) != 1 {
+		t.Errorf("agents in the content = %v, want only the gateway agent", agents)
+	}
+	if _, ok := agents[gatewayAgentName]; !ok {
+		t.Errorf("gateway agent missing from the content: %s", raw)
+	}
+}
+
+// Project configuration must be disabled for the turn: the CLI merges MCP
+// servers across documents instead of letting a higher document remove one,
+// so a project-level opencode.json could otherwise add its own servers.
+func TestBuildCommandDisablesProjectConfig(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG_PROJECT_DISABLE", "")
+	cmd := buildCommand(context.Background(), "opencode", t.TempDir(), TurnOptions{})
+	var values []string
+	for _, entry := range cmd.Env {
+		if k, v, ok := strings.Cut(entry, "="); ok && k == "OPENCODE_CONFIG_PROJECT_DISABLE" {
+			values = append(values, v)
+		}
+	}
+	if len(values) != 1 || values[0] != "true" {
+		t.Errorf("OPENCODE_CONFIG_PROJECT_DISABLE = %v, want [true]", values)
+	}
+}
+
+// The turn must also turn off the CLI features that reach state outside it,
+// so a gateway turn stays confined to its requested tools. They are disabled
+// through the highest priority document instead.
+func TestConfigDisablesSharedStateFeatures(t *testing.T) {
+	raw, err := json.Marshal(gatewayConfig(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Automations  any            `json:"automations"`
+		Experimental map[string]any `json:"experimental"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Automations != false {
+		t.Errorf("automations = %v, want false", cfg.Automations)
+	}
+	for _, key := range []string{"sqlite_fts", "machines", "home_memory", "project_overlay"} {
+		if got, ok := cfg.Experimental[key]; !ok || got != false {
+			t.Errorf("experimental.%s = %v, want false", key, got)
+		}
+	}
+}
+
 // The configuration must be written into the isolated home the CLI reads.
 func TestWriteConfigLandsInIsolatedHome(t *testing.T) {
 	home := t.TempDir()
-	path, err := writeConfig(home, "")
+	path, _, err := writeConfig(home, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +467,7 @@ func TestWriteConfigKeepsTheOperatorsProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := writeConfig(home, ""); err != nil {
+	if _, _, err := writeConfig(home, ""); err != nil {
 		t.Fatal(err)
 	}
 	merged, err := os.ReadFile(filepath.Join(dir, "opencode.json"))
@@ -458,6 +554,28 @@ func TestBuildCommandIsolatesEnv(t *testing.T) {
 	}
 }
 
+// The merged configuration must reach the CLI through the highest-priority
+// source the gateway controls, replacing any inherited value, so a project
+// configuration cannot re-enable a denied tool.
+func TestBuildCommandCarriesGatewayConfig(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG_CONTENT", `{"agents":{"9router-gateway":{"permissions":[{"action":"read","resource":"*","effect":"allow"}]}}}`)
+	home := t.TempDir()
+	content := []byte(`{"agents":{"9router-gateway":{"permissions":[{"action":"read","resource":"*","effect":"deny"}]}}}`)
+	cmd := buildCommand(context.Background(), "opencode", home, TurnOptions{ConfigContent: content})
+	var configs []string
+	for _, entry := range cmd.Env {
+		if k, v, ok := strings.Cut(entry, "="); ok && k == "OPENCODE_CONFIG_CONTENT" {
+			configs = append(configs, v)
+		}
+	}
+	if len(configs) != 1 {
+		t.Fatalf("OPENCODE_CONFIG_CONTENT entries = %v, want exactly one", configs)
+	}
+	if configs[0] != string(content) {
+		t.Errorf("OPENCODE_CONFIG_CONTENT = %q, want the gateway's merged config", configs[0])
+	}
+}
+
 // Two turns sharing one home (the production default) must each reach their
 // own tool bridge. The bridge URL is per turn, so delivering it through the
 // shared config file lets a concurrent turn's write land first and the CLI
@@ -517,7 +635,7 @@ func TestRunTurnConcurrentSessionsKeepTheirOwnBridge(t *testing.T) {
 func TestWriteConfigIsIdempotentAcrossTurns(t *testing.T) {
 	home := t.TempDir()
 	for i := 0; i < 3; i++ {
-		if _, err := writeConfig(home, ""); err != nil {
+		if _, _, err := writeConfig(home, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -560,7 +678,7 @@ func TestWriteConfigRefusesToOverwriteUnparseableConfig(t *testing.T) {
 	if err := os.WriteFile(path, malformed, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeConfig(home, ""); err == nil {
+	if _, _, err := writeConfig(home, ""); err == nil {
 		t.Fatal("writeConfig over an unparseable config succeeded, want refusal")
 	}
 	raw, err := os.ReadFile(path)
@@ -597,7 +715,7 @@ func TestWriteConfigPurgesStaleToolServer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "opencode.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeConfig(home, ""); err != nil {
+	if _, _, err := writeConfig(home, ""); err != nil {
 		t.Fatal(err)
 	}
 	merged, err := os.ReadFile(filepath.Join(dir, "opencode.json"))

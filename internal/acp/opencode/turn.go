@@ -50,6 +50,11 @@ type TurnOptions struct {
 	// inherits it through its environment (loopback bypassed, so the tool
 	// bridge stays direct). Empty leaves the ambient environment in charge.
 	ProxyURL string
+	// ConfigContent is the merged gateway configuration, handed to the CLI
+	// through OPENCODE_CONFIG_CONTENT. That source loads after the global
+	// file and any project configuration, so a project-level opencode.json
+	// cannot restore a denied tool. Set by runTurn; callers leave it empty.
+	ConfigContent []byte
 	// APIKey, when set, is the connection's OpenCode API key, handed to the
 	// CLI as OPENCODE_API_KEY. Without any credential the CLI falls back to
 	// the shared "public" key whose free-tier bucket is the first thing to
@@ -112,9 +117,14 @@ func runTurn(ctx context.Context, opts TurnOptions, bin, bare string, prompt []a
 	defer cleanupHome()
 	home = turnHome
 	opts.Home = turnHome
-	if _, err := writeConfig(home, bridgeURL); err != nil {
+	if _, _, err := writeConfig(home, bridgeURL); err != nil {
 		return err
 	}
+	configContent, err := gatewayConfigJSON(bridgeURL)
+	if err != nil {
+		return err
+	}
+	opts.ConfigContent = configContent
 
 	cmd := buildCommand(ctx, bin, home, opts)
 	client, err := acp.Start(ctx, cmd)
