@@ -802,6 +802,19 @@ export interface MiniMaxCheckinResult {
   checkedAt: string
 }
 
+// One AutoClaw account's last daily sign-in outcome. Mirrors
+// internal/autoclawcheckin.Result. AutoClaw has no background loop: this is
+// recorded only when the operator presses Claim in the Quota Tracker.
+export interface AutoClawCheckinResult {
+  outcome: 'claimed' | 'done' | 'inactive' | 'ineligible' | 'failed'
+  credit: number
+  message?: string
+  provider: string
+  account: string
+  accountId: string
+  checkedAt: string
+}
+
 // One live agent-skills search hit. Mirrors dashboard.SkillSearchResult; only
 // the fields the dashboard renders are passed through from GitHub.
 export interface SkillSearchHit {

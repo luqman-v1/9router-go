@@ -133,6 +133,10 @@ func ProvideServer(p ServerParams) *http.Server {
 			startQoderCheckin(shutdown.Context(), p.Repo, config.ResolveDataDir())
 			// Claim MiniMax Code daily check-in credits on the same cadence.
 			startMiniMaxCheckin(shutdown.Context(), p.Repo, config.ResolveDataDir())
+			// AutoClaw has no background loop by design: its daily claim is
+			// operator-triggered from the Quota Tracker (POST
+			// /api/autoclaw/checkins/{connectionId}), so no client polling
+			// pattern a WAF could flag as bot traffic accumulates here.
 			db.StartRetentionLoop(shutdown.Context(), p.Repo, db.DefaultRequestDetailRetention)
 			// The Gemini Web session cookie is renewed by the site every few
 			// minutes, and the renewed value is what keeps a signed-in

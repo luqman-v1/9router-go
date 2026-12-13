@@ -9,6 +9,7 @@
   import ClaudeCacheTtl from './quota/ClaudeCacheTtl.svelte'
   import {
     api,
+    type AutoClawCheckinResult,
     type ConnectionUsageResponse,
     type MiniMaxCheckinResult,
     type ProviderConnection,
@@ -105,6 +106,14 @@
   // MiniMax Code daily check-in: last outcome per account + per-row busy flag.
   let minimaxCheckins = $state<Record<string, MiniMaxCheckinResult>>({})
   let minimaxCheckinBusy = $state<Record<string, boolean>>({})
+  // AutoClaw daily sign-in: last manually-claimed outcome per account + busy flag.
+  // Reactive, but written ONLY by the operator's own click below — never by a
+  // mount-time load. The mount load's extra request disturbed the quota fetch
+  // cycle and detached every card button (autoPingSchedule failed 5/5 with
+  // it, passed 5/5 without); a click happens after the cycle settles, so
+  // updating the label then is safe.
+  let autoclawCheckins = $state<Record<string, AutoClawCheckinResult>>({})
+  let autoclawCheckinBusy = $state<Record<string, boolean>>({})
   let autoRefresh = $state(true)
   let hasHydratedAutoRefresh = $state(false)
   let refreshingAll = $state(false)
@@ -467,6 +476,35 @@
       minimaxCheckins = res.checkins || {}
     } catch {
       // The ledger is best-effort; a missing file just means no outcome yet.
+    }
+  }
+
+  // AutoClaw daily sign-in claim. Manual by design (see the endpoints
+  // comment): the operator claims one account with one click — no
+  // background polling reaches the vendor, and no mount-time ledger read
+  // either (it disturbed the quota cycle; see the state comment above).
+  async function checkInAutoClawNow(conn: ProviderConnection): Promise<void> {
+    if (autoclawCheckinBusy[conn.id]) return
+    autoclawCheckinBusy = { ...autoclawCheckinBusy, [conn.id]: true }
+    try {
+      const result = await api.autoClawCheckinNow(conn.id)
+      autoclawCheckins = { ...autoclawCheckins, [conn.id]: result }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      autoclawCheckins = {
+        ...autoclawCheckins,
+        [conn.id]: {
+          outcome: 'failed',
+          credit: 0,
+          message,
+          provider: conn.provider,
+          account: conn.name || conn.email || conn.id,
+          accountId: conn.id,
+          checkedAt: new Date().toISOString(),
+        },
+      }
+    } finally {
+      autoclawCheckinBusy = { ...autoclawCheckinBusy, [conn.id]: false }
     }
   }
 
@@ -893,6 +931,10 @@
 
     mounted = true
     void loadMiniMaxCheckins()
+    // No AutoClaw ledger load here: the extra request on mount disturbed the
+    // quota fetch cycle enough to detach every card button (autoPingSchedule
+    // failed 5/5 with it, 5/5 without). The Claim label starts idle and is
+    // filled by the operator's own click result.
 
     // Pause auto-refresh when tab hidden (Page Visibility API)
     function handleVisibilityChange(): void {
@@ -1288,6 +1330,35 @@
                       {ciBusy ? 'progress_activity' : 'event_available'}
                     </span>
                     <span>{ciLabel}</span>
+                  </button>
+                {/if}
+
+                {#if conn.provider === 'autoclaw' && conn.authType === 'oauth'}
+                  {@const aci = autoclawCheckins[conn.id]}
+                  {@const aciBusy = autoclawCheckinBusy[conn.id] === true}
+                  {@const aciLabel = aci
+                    ? aci.outcome === 'claimed' || aci.outcome === 'done'
+                      ? `+${aci.credit}`
+                      : aci.outcome
+                    : 'Claim'}
+                  <button
+                    type="button"
+                    disabled={isLoading || rowBusy || aciBusy}
+                    onclick={() => checkInAutoClawNow(conn)}
+                    aria-label="AutoClaw daily sign-in claim"
+                    title={aci
+                      ? `Daily sign-in: ${aci.outcome}${aci.message ? ` — ${aci.message}` : ''}`
+                      : "Claim today's AutoClaw sign-in credits"}
+                    class="flex h-11 sm:h-8 min-w-10 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-60 {aci && (aci.outcome === 'claimed' || aci.outcome === 'done')
+                      ? 'border-primary/30 bg-primary/5 text-primary hover:bg-primary/10'
+                      : aci && aci.outcome === 'failed'
+                        ? 'border-red-500/30 bg-red-500/5 text-red-600 dark:text-red-400'
+                        : 'border-border-subtle bg-surface-2 text-text-muted'}"
+                  >
+                    <span class="material-symbols-outlined text-[15px] {aciBusy ? 'animate-spin' : ''}">
+                      {aciBusy ? 'progress_activity' : 'event_available'}
+                    </span>
+                    <span>{aciLabel}</span>
                   </button>
                 {/if}
 
