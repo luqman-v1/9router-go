@@ -69,7 +69,9 @@ func (h *DashboardHandler) CheckAutoClaw(ctx context.Context, a autoclawcheckin.
 	if err != nil && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
 		newToken, refreshErr := h.refreshAutoClawCheckinToken(ctx, a)
 		if newToken != "" {
-			out, status, err = attempt(newToken)
+			// The retry's status decided nothing further: only its error
+			// (or parsed outcome) reaches the caller.
+			out, _, err = attempt(newToken)
 		} else if refreshErr != nil {
 			err = refreshErr
 		}
