@@ -131,17 +131,17 @@ func TestHandleGeminiImage_ConnectionRotation(t *testing.T) {
 		var conn1Hits, conn2Hits atomic.Int32
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			switch r.Header.Get("Authorization") {
-			case "Bearer key-1":
+			switch r.Header.Get("x-goog-api-key") {
+			case "key-1":
 				conn1Hits.Add(1)
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = w.Write([]byte(quota429Body))
-			case "Bearer key-2":
+			case "key-2":
 				conn2Hits.Add(1)
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(successBody))
 			default:
-				t.Errorf("unexpected auth header: %q", r.Header.Get("Authorization"))
+				t.Errorf("unexpected auth header: %q", r.Header.Get("x-goog-api-key"))
 				w.WriteHeader(http.StatusUnauthorized)
 			}
 		}))
@@ -179,12 +179,12 @@ func TestHandleGeminiImage_ConnectionRotation(t *testing.T) {
 				var conn1Hits, conn2Hits atomic.Int32
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					switch r.Header.Get("Authorization") {
-					case "Bearer key-1":
+					switch r.Header.Get("x-goog-api-key") {
+					case "key-1":
 						conn1Hits.Add(1)
 						w.WriteHeader(tc.status)
 						_, _ = w.Write([]byte(tc.body))
-					case "Bearer key-2":
+					case "key-2":
 						conn2Hits.Add(1)
 						w.WriteHeader(http.StatusOK)
 						_, _ = w.Write([]byte(successBody))
@@ -216,12 +216,12 @@ func TestHandleGeminiImage_ConnectionRotation(t *testing.T) {
 		var conn1Hits, conn2Hits atomic.Int32
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			switch r.Header.Get("Authorization") {
-			case "Bearer key-1":
+			switch r.Header.Get("x-goog-api-key") {
+			case "key-1":
 				conn1Hits.Add(1)
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = w.Write([]byte(`{"error":{"code":400,"message":"Invalid argument: prompt too long","status":"INVALID_ARGUMENT"}}`))
-			case "Bearer key-2":
+			case "key-2":
 				conn2Hits.Add(1)
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(successBody))
@@ -258,12 +258,12 @@ func TestHandleGeminiImage_ConnectionRotation(t *testing.T) {
 		var conn1Hits, conn2Hits atomic.Int32
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			switch r.Header.Get("Authorization") {
-			case "Bearer key-1":
+			switch r.Header.Get("x-goog-api-key") {
+			case "key-1":
 				conn1Hits.Add(1)
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = w.Write([]byte(quota429Body))
-			case "Bearer key-2":
+			case "key-2":
 				conn2Hits.Add(1)
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(successBody))
@@ -290,10 +290,10 @@ func TestHandleGeminiImage_ConnectionRotation(t *testing.T) {
 	t.Run("returns_error_when_all_connections_exhausted", func(t *testing.T) {
 		var conn1Hits, conn2Hits atomic.Int32
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.Header.Get("Authorization") {
-			case "Bearer key-1":
+			switch r.Header.Get("x-goog-api-key") {
+			case "key-1":
 				conn1Hits.Add(1)
-			case "Bearer key-2":
+			case "key-2":
 				conn2Hits.Add(1)
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -322,12 +322,12 @@ func TestHandleGeminiImage_ConnectionRotation(t *testing.T) {
 		var conn1Hits, conn2Hits atomic.Int32
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			switch r.Header.Get("Authorization") {
-			case "Bearer key-1":
+			switch r.Header.Get("x-goog-api-key") {
+			case "key-1":
 				conn1Hits.Add(1)
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = w.Write([]byte(quota429Body))
-			case "Bearer key-2":
+			case "key-2":
 				conn2Hits.Add(1)
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(successBody))

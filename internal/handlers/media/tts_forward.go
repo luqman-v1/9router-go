@@ -120,6 +120,14 @@ func (h *MediaHandler) forwardTTSRequest(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
+	// 5c. Gemini TTS (native generateContent model: AUDIO parts +
+	// speech_config voice; the generic funnel dialled
+	// …/openai/v1/audio/speech, which Google answers 404).
+	if providers.ResolveAlias(modelInfo.Provider) == "gemini" {
+		h.forwardGeminiTTS(w, r, modelInfo, req.Input, req.Voice, req.ResponseFormat)
+		return
+	}
+
 	// 6. Default OpenAI-compatible TTS
 	h.forwardMediaRequest(w, r, body, "tts-1", "/v1/audio/speech")
 }
