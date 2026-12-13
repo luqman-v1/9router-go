@@ -23,7 +23,7 @@ score.
       <p class="contrib-name"><a href="https://github.com/luqman-v1">Luqmannul Hakim</a></p>
       <p class="contrib-login">@luqman-v1</p>
       <p class="contrib-count">Backend Engineer with Positive Mental Attitude</p>
-      <p class="contrib-count">961 commits · repository owner</p>
+      <p class="contrib-count">974 commits · repository owner</p>
     </div>
   </div>
 
@@ -38,7 +38,7 @@ score.
     <img src="https://avatars.githubusercontent.com/u/131765086?v=4&s=200" alt="Alexander Davin Kristanto" loading="lazy" decoding="async" width="64" height="64" />
     <p class="contrib-name"><a href="https://github.com/lw-xiong">Alexander Davin Kristanto</a></p>
     <p class="contrib-login">@lw-xiong</p>
-    <p class="contrib-count">193 commits</p>
+    <p class="contrib-count">198 commits</p>
   </div>
 
   <div class="contrib-card">
@@ -147,6 +147,13 @@ score.
   </div>
 
   <div class="contrib-card">
+    <img src="https://avatars.githubusercontent.com/u/31427850?v=4&s=200" alt="Imgbot" loading="lazy" decoding="async" width="64" height="64" />
+    <p class="contrib-name"><a href="https://github.com/ImgBotApp">Imgbot</a></p>
+    <p class="contrib-login">@ImgBotApp</p>
+    <p class="contrib-count">2 commits</p>
+  </div>
+
+  <div class="contrib-card">
     <img src="https://avatars.githubusercontent.com/u/39433121?v=4&s=200" alt="Ven" loading="lazy" decoding="async" width="64" height="64" />
     <p class="contrib-name"><a href="https://github.com/VenRoot">Ven</a></p>
     <p class="contrib-login">@VenRoot</p>
@@ -199,13 +206,6 @@ score.
     <img src="https://avatars.githubusercontent.com/u/216460312?v=4&s=200" alt="Guardian" loading="lazy" decoding="async" width="64" height="64" />
     <p class="contrib-name"><a href="https://github.com/FmcStore">Guardian</a></p>
     <p class="contrib-login">@FmcStore</p>
-    <p class="contrib-count">1 commit</p>
-  </div>
-
-  <div class="contrib-card">
-    <img src="https://avatars.githubusercontent.com/u/31427850?v=4&s=200" alt="Imgbot" loading="lazy" decoding="async" width="64" height="64" />
-    <p class="contrib-name"><a href="https://github.com/ImgBotApp">Imgbot</a></p>
-    <p class="contrib-login">@ImgBotApp</p>
     <p class="contrib-count">1 commit</p>
   </div>
 
