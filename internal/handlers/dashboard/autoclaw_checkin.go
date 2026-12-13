@@ -48,7 +48,10 @@ const (
 	autoclawCodeAlreadyClaim = 650304
 )
 
-// CheckAutoClaw implements autoclawcheckin.Checker.
+// CheckAutoClaw claims one AutoClaw account's daily sign-in credits for the
+// operator-triggered manual claim (Quota Tracker button). The signed account
+// call and credential refresh live here; the outcome types and ledger live in
+// internal/autoclawcheckin.
 func (h *DashboardHandler) CheckAutoClaw(ctx context.Context, a autoclawcheckin.Account) autoclawcheckin.Result {
 	now := time.Now()
 	failed := func(msg string) autoclawcheckin.Result {

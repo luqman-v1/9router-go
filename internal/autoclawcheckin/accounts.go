@@ -1,41 +1,11 @@
 package autoclawcheckin
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
-	"9router/proxy/internal/db"
 	"9router/proxy/internal/models"
 )
-
-// RepoAccounts builds an account source from the stored provider connections.
-// Only OAuth connections qualify: the gateway's AutoClaw login is OAuth-only,
-// and the check-in needs its stored access token. Credentials stay in the
-// database; only the bearer token and device id are copied into the request.
-func RepoAccounts(repo *db.Repo) AccountSource {
-	return func(ctx context.Context) ([]Account, error) {
-		if repo == nil {
-			return nil, nil
-		}
-		conns, err := repo.GetProviderConnections("autoclaw", true)
-		if err != nil {
-			return nil, fmt.Errorf("autoclawcheckin: list autoclaw: %w", err)
-		}
-		var out []Account
-		for _, conn := range conns {
-			if conn.AuthType != "oauth" {
-				continue
-			}
-			a := AccountFromConnection("autoclaw", conn)
-			if a.Token != "" && a.ID != "" {
-				out = append(out, a)
-			}
-		}
-		return out, nil
-	}
-}
 
 // AccountFromConnection builds a check-in account from one stored connection.
 // The device id prefers providerSpecificData (what the OAuth refresh reads)
@@ -76,20 +46,4 @@ func connectionName(conn *models.ProviderConnection) string {
 		return strings.TrimSpace(*conn.Email)
 	}
 	return conn.ID
-}
-
-// ConfigFromRepo reads the autoclawCheckin setting without caching it, so a
-// dashboard toggle takes effect on the next tick.
-func ConfigFromRepo(repo *db.Repo) func() Config {
-	return func() Config {
-		if repo == nil {
-			return Config{}
-		}
-		raw, err := repo.GetSettingsRaw()
-		if err != nil {
-			return Config{}
-		}
-		enabled, _ := raw["autoclawCheckin"].(bool)
-		return Config{Enabled: enabled}
-	}
 }

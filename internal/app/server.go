@@ -14,7 +14,6 @@ import (
 	"go.uber.org/fx"
 
 	"9router/proxy/internal/acp/agy"
-	"9router/proxy/internal/autoclawcheckin"
 	"9router/proxy/internal/config"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/chat"
@@ -134,8 +133,10 @@ func ProvideServer(p ServerParams) *http.Server {
 			startQoderCheckin(shutdown.Context(), p.Repo, config.ResolveDataDir())
 			// Claim MiniMax Code daily check-in credits on the same cadence.
 			startMiniMaxCheckin(shutdown.Context(), p.Repo, config.ResolveDataDir())
-			// Claim AutoClaw daily sign-in credits on the same cadence.
-			startAutoClawCheckin(shutdown.Context(), p.Repo, config.ResolveDataDir())
+			// AutoClaw has no background loop by design: its daily claim is
+			// operator-triggered from the Quota Tracker (POST
+			// /api/autoclaw/checkins/{connectionId}), so no client polling
+			// pattern a WAF could flag as bot traffic accumulates here.
 			db.StartRetentionLoop(shutdown.Context(), p.Repo, db.DefaultRequestDetailRetention)
 			// The Gemini Web session cookie is renewed by the site every few
 			// minutes, and the renewed value is what keeps a signed-in
@@ -337,27 +338,6 @@ func startMiniMaxCheckin(ctx context.Context, repo *db.Repo, dataDir string) {
 	}
 	checker := &dashboard.DashboardHandler{Repo: repo}
 	loop := minimaxcheckin.NewLoop(checker, minimaxcheckin.ConfigFromRepo(repo), minimaxcheckin.RepoAccounts(repo), ledger)
-	go loop.Run(ctx)
-}
-
-// startAutoClawCheckin claims AutoClaw's daily sign-in credits on a
-// 30-minute loop. The setting is read on every tick, so toggling
-// autoclawCheckin in the dashboard takes effect without a restart. The signed
-// account call and credential refresh live in the dashboard handler; this
-// wires its checker into the background loop. Credentials come from the
-// stored AutoClaw OAuth connections and never leave this process except to
-// the identity gateway host.
-func startAutoClawCheckin(ctx context.Context, repo *db.Repo, dataDir string) {
-	if repo == nil {
-		return
-	}
-	ledger, err := autoclawcheckin.NewLedger(filepath.Join(dataDir, "autoclaw-checkin.json"))
-	if err != nil {
-		log.Printf("[autoclaw-checkin] init failed: %v", err)
-		return
-	}
-	checker := &dashboard.DashboardHandler{Repo: repo}
-	loop := autoclawcheckin.NewLoop(checker, autoclawcheckin.ConfigFromRepo(repo), autoclawcheckin.RepoAccounts(repo), ledger)
 	go loop.Run(ctx)
 }
 

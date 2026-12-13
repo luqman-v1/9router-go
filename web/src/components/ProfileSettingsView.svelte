@@ -113,7 +113,6 @@
   let forceFallback = $state(false)
   let qoderCheckin = $state(false)
   let minimaxCheckin = $state(false)
-  let autoclawCheckin = $state(false)
   // Codex plan order: off by default, and the tier list is empty until the
   // operator fills it, so an untouched install keeps today's routing.
   let codexPlanOrderEnabled = $state(false)
@@ -199,7 +198,6 @@
       if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
       if (typeof settings.qoderCheckin === 'boolean') qoderCheckin = settings.qoderCheckin
       if (typeof settings.minimaxCheckin === 'boolean') minimaxCheckin = settings.minimaxCheckin
-      if (typeof settings.autoclawCheckin === 'boolean') autoclawCheckin = settings.autoclawCheckin
       if (typeof settings.codexPlanOrderEnabled === 'boolean') {
         codexPlanOrderEnabled = settings.codexPlanOrderEnabled
       }
@@ -420,7 +418,6 @@
         forceFallback,
         qoderCheckin,
         minimaxCheckin,
-        autoclawCheckin,
         codexPlanOrderEnabled,
         codexPlanOrderTiers,
         systemPromptEnabled: enableSystemPrompt,
@@ -981,7 +978,6 @@
       bind:forceFallback
       bind:qoderCheckin
       bind:minimaxCheckin
-      bind:autoclawCheckin
       bind:codexPlanOrderEnabled
       bind:codexPlanOrderTiers
       onDirty={markUnsaved}

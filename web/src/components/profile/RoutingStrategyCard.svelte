@@ -12,7 +12,6 @@
     forceFallback: boolean
     qoderCheckin: boolean
     minimaxCheckin: boolean
-    autoclawCheckin: boolean
     codexPlanOrderEnabled: boolean
     codexPlanOrderTiers: string[]
     onDirty?: () => void
@@ -27,7 +26,6 @@
     forceFallback = $bindable(),
     qoderCheckin = $bindable(),
     minimaxCheckin = $bindable(),
-    autoclawCheckin = $bindable(),
     codexPlanOrderEnabled = $bindable(),
     codexPlanOrderTiers = $bindable(),
     onDirty,
@@ -163,17 +161,6 @@
         <p class="text-[11px] text-text-subtle">
           Claim MiniMax Code daily check-in credits automatically every 30 minutes.
           Last result per account is available at <code>GET /api/minimax/checkins</code>.
-        </p>
-
-        <Toggle
-          checked={autoclawCheckin}
-          size="sm"
-          label="AutoClaw daily check-in"
-          onChange={(v: boolean) => (autoclawCheckin = v)}
-        />
-        <p class="text-[11px] text-text-subtle">
-          Claim AutoClaw daily sign-in credits automatically every 30 minutes.
-          Last result per account is available at <code>GET /api/autoclaw/checkins</code>.
         </p>
 
         <Toggle

@@ -1,23 +1,25 @@
-// Package autoclawcheckin claims AutoClaw's daily sign-in credits (每日签到)
-// without the desktop app. It ports the contract of the installed AutoClaw
-// desktop client (v2.7.1, dist/main.cjs class jEt + Dlo): read the check-in
-// card (GET /asset-operation/api/v1/checkin/card), and when the card says
-// today is claimable, POST /asset-operation/api/v1/checkin/claim with a fresh
-// client_request_id, then re-read the card for the settled state. The client
-// also fires POST /userapi/v1/user-info on every login transition (subject
-// authenticated), which is the daily-credits trigger behind the older claim;
-// this package asks for that too, best-effort, so both server-side grants are
-// covered and neither depends on opening the app.
+// Package autoclawcheckin is the manual AutoClaw daily sign-in claim
+// (每日签到): one operator-triggered claim per account from the Quota
+// Tracker, with no background loop making periodic calls to the vendor.
+// It ports the contract of the installed AutoClaw desktop client
+// (v2.7.1, dist/main.cjs class jEt + Dlo): read the check-in card
+// (GET /asset-operation/api/v1/checkin/card), and when the card says today
+// is claimable, POST /asset-operation/api/v1/checkin/claim with a fresh
+// client_request_id, then re-read the card for the settled state. The
+// client also fires POST /userapi/v1/user-info on every login transition
+// (subject authenticated), which is the daily-credits trigger behind the
+// older claim; the claim asks for that too, best-effort, so both
+// server-side grants are covered.
 //
 // The signed identity_gateway call itself lives in the dashboard handler,
 // which already owns AutoClaw's signed client, token refresh and credential
-// persistence; this package owns the background loop, the per-account ledger
-// and the settings/accounts wiring. AutoClaw is a single overseas site
-// (autoglm-api.autoglm.ai); accounts never share one another's credentials.
+// persistence; this package owns the outcome types, the per-account
+// ledger and the connection-to-account mapping. AutoClaw is a single
+// overseas site (autoglm-api.autoglm.ai); accounts never share one
+// another's credentials.
 package autoclawcheckin
 
 import (
-	"context"
 	"time"
 )
 
@@ -56,11 +58,4 @@ type Account struct {
 	Token    string // stored access token
 	DeviceID string // providerSpecificData.deviceId, else the credential's part
 	AppKey   string // credential's third part; empty means the client constant
-}
-
-// Checker performs one account's check-in. The dashboard handler implements
-// it with the signed AutoClaw account client and the shared credential
-// refresh.
-type Checker interface {
-	CheckAutoClaw(ctx context.Context, a Account) Result
 }

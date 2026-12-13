@@ -1,4 +1,4 @@
-import type { DatabaseStats, MiniMaxCheckinResult, ModelCapsOverrideResponse, ProviderOverridesResponse, PruneUsageResult, Settings } from '../types'
+import type { AutoClawCheckinResult, DatabaseStats, MiniMaxCheckinResult, ModelCapsOverrideResponse, ProviderOverridesResponse, PruneUsageResult, Settings } from '../types'
 import { request } from '../runtime'
 
 const settingsEndpoints = {
@@ -20,6 +20,15 @@ const settingsEndpoints = {
     request<{ checkins: Record<string, MiniMaxCheckinResult> }>('/api/minimax/checkins'),
   miniMaxCheckinNow: (connectionId: string) =>
     request<MiniMaxCheckinResult>(`/api/minimax/checkins/${encodeURIComponent(connectionId)}`, {
+      method: 'POST',
+    }),
+  // AutoClaw daily sign-in: the last outcome per account, and an immediate
+  // claim for one connection. Manual only — there is no background loop, so
+  // the operator's click is the only traffic this makes.
+  getAutoClawCheckins: () =>
+    request<{ checkins: Record<string, AutoClawCheckinResult> }>('/api/autoclaw/checkins'),
+  autoClawCheckinNow: (connectionId: string) =>
+    request<AutoClawCheckinResult>(`/api/autoclaw/checkins/${encodeURIComponent(connectionId)}`, {
       method: 'POST',
     }),
   /**
