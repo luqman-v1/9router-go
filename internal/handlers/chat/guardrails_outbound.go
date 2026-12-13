@@ -99,9 +99,10 @@ func (h *ChatHandler) withOutboundPolicy(ctx context.Context) context.Context {
 		return ctx
 	}
 	return guardrails.WithPolicy(ctx, &guardrails.Policy{
-		Engine: engine,
-		Audit:  h.guardrailAudit(),
-		Target: target,
+		Engine:    engine,
+		Audit:     h.guardrailAudit(),
+		Target:    target,
+		MaskAllow: guardrails.MaskAllowFrom(ctx),
 	})
 }
 

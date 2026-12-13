@@ -109,6 +109,18 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 				)
 				return
 			}
+			// The masked originals travel on the request context: the response
+			// tap restores exactly these values when the provider echoes one
+			// back, instead of masking the agent's own input a second time
+			// (#2189). A value the provider produced on its own is not in the
+			// set and stays masked.
+			if len(decision.Masked) > 0 {
+				allow := make(map[string]struct{}, len(decision.Masked))
+				for _, v := range decision.Masked {
+					allow[v] = struct{}{}
+				}
+				r = r.WithContext(WithMaskAllow(r.Context(), allow))
+			}
 			if !decision.WasMutated() {
 				// A log_only or warn policy fires without changing any value, and
 				// re-marshalling an unchanged payload is not free: the JSON is

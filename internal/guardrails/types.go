@@ -99,7 +99,11 @@ type Decision struct {
 	// Mutated is the rewritten content, set only when the winning action is
 	// mask and something was actually redacted.
 	Mutated string `json:"-"`
-	Reason  string `json:"reason,omitempty"`
+	// Masked lists the original values that were replaced, in order, when the
+	// winning action is mask. They are the restore set for the response tap:
+	// a reply that echoes one back is given to the agent unmasked (#2189).
+	Masked []string `json:"-"`
+	Reason string   `json:"reason,omitempty"`
 }
 
 // Blocked reports whether the decision must stop the request.
