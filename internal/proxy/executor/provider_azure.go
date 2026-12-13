@@ -31,12 +31,29 @@ func ForwardAzure(w http.ResponseWriter, req *Request) error {
 		modelName = "gpt-4"
 	}
 
-	endpoint := os.Getenv("AZURE_ENDPOINT")
+	// Endpoint override: the connection's azureEndpoint wins over the env var
+	// so a pool deployment reaches its own resource.
+	endpoint := strings.TrimSpace(req.Endpoint)
+	if endpoint == "" {
+		endpoint = os.Getenv("AZURE_ENDPOINT")
+	}
 	apiVersion := os.Getenv("AZURE_API_VERSION")
 	if apiVersion == "" {
 		apiVersion = "2024-10-01-preview"
 	}
-	deployment := os.Getenv("AZURE_DEPLOYMENT")
+	// Deployment pools (upstream 0641ab75): a pool-mode connection routes the
+	// request to the deployment the model names; a legacy fixed connection
+	// keeps its configured deployment. A model that reaches here for a pooled
+	// connection IS the deployment name.
+	deployment := ""
+	if mode, _ := req.ConnData["deploymentMode"].(string); mode == "pool" && modelName != "" {
+		deployment = modelName
+	} else if d, ok := req.ConnData["deployment"].(string); ok && d != "" {
+		deployment = d
+	}
+	if deployment == "" {
+		deployment = os.Getenv("AZURE_DEPLOYMENT")
+	}
 	if deployment == "" {
 		deployment = modelName
 	}

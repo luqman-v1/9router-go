@@ -65,6 +65,18 @@ func (h *ChatHandler) appendConnectionModels(
 	}
 
 	ids := connData.EnabledModels()
+	// Azure deployment pools publish the pooled deployment names as the
+	// connection's model ids (upstream buildModelsList, 0641ab75): the
+	// deployment IS the model on this provider.
+	if providerID == "azure" {
+		var sharedPSD shared.ConnectionData
+		if conn != nil && conn.Data != "" {
+			_ = json.Unmarshal([]byte(conn.Data), &sharedPSD)
+		}
+		if pool := providers.GetAzureDeploymentPool(sharedPSD.ProviderSpecificData); len(pool) > 0 {
+			ids = pool
+		}
+	}
 	hasExplicitEnabledModels := len(ids) > 0
 	var pinnedSet map[string]bool
 	if hasExplicitEnabledModels {
