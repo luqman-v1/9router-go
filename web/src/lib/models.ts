@@ -2770,18 +2770,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Gemini 4 Hydrogen"
     },
     {
-      "id": "gemini-4-hydrogen-high",
-      "name": "Gemini 4 Hydrogen (High)"
-    },
-    {
-      "id": "gemini-4-hydrogen-medium",
-      "name": "Gemini 4 Hydrogen (Medium)"
-    },
-    {
-      "id": "gemini-4-hydrogen-low",
-      "name": "Gemini 4 Hydrogen (Low)"
-    },
-    {
       "id": "gemini-3.8-flash",
       "name": "Gemini 3.8 Flash"
     },

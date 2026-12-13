@@ -92,6 +92,32 @@ func TestGemini4HydrogenWiring(t *testing.T) {
 		}
 	})
 
+	// The tier ids are Antigravity backend ids (one per effort); the native
+	// Gemini API that the `gemini` provider speaks serves only the bare id —
+	// a tier id there answers 404 "not found for API version v1main" (verified
+	// live against ListModels and the OpenAI-compat endpoint). Offering them
+	// on `gemini` publishes ids no request can ever satisfy, so the catalog
+	// keeps the bare id only. Antigravity/gemini-cli/vertex keep the tiers.
+	t.Run("tier ids are not offered on the native gemini provider", func(t *testing.T) {
+		models := GetProviderModels("gemini")
+		if !slices.Contains(models, "gemini-4-hydrogen") {
+			t.Fatal("gemini catalog must contain the bare gemini-4-hydrogen")
+		}
+		for _, tier := range []string{
+			"gemini-4-hydrogen-high", "gemini-4-hydrogen-medium",
+			"gemini-4-hydrogen-low", "gemini-4-hydrogen-xhigh",
+		} {
+			if slices.Contains(models, tier) {
+				t.Errorf("gemini catalog offers tier id %q the native API answers 404", tier)
+			}
+		}
+		for _, p := range []string{"antigravity", "gemini-cli", "gc"} {
+			if !slices.Contains(GetProviderModels(p), "gemini-4-hydrogen-high") {
+				t.Errorf("provider %s should keep the hydrogen tiers (backend ids)", p)
+			}
+		}
+	})
+
 	t.Run("registered on gemini, vertex, antigravity and ag", func(t *testing.T) {
 		for _, p := range []string{"gemini", "vertex", "antigravity", "ag", "gc", "gemini-cli", "gh", "github"} {
 			models := ProviderModels[p]
