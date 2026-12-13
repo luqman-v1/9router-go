@@ -254,7 +254,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 				}
 				// If bound connection is no longer eligible (in cooldown, blocked, or not in candidate list),
 				// evict the dead binding so rotation can advance to an eligible account.
-				if conn == nil {
+				// A conversation-bound provider's binding is exempt: the bound
+				// account still owns the conversation while it cools down, and
+				// evicting here handed the next turn to an account upstream
+				// refuses. The binding survives; this turn rotates without it
+				// and the pinned owner takes the conversation back when its
+				// park expires.
+				if conn == nil && !bindsConversations {
 					h.getSessionAffinity().Evict(provider, model, sessionID)
 				}
 			}
@@ -365,9 +371,16 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			}
 		}
 
-		// Optimistically bind session to the selected connection
+		// Optimistically bind session to the selected connection. A
+		// conversation-bound provider records the opener as a pinned
+		// ownership fact (see BindPinned); every other provider keeps the
+		// ordinary, evictable cache hint.
 		if conn != nil && !isProbe && sessionID != "" && affinityEligible {
-			h.getSessionAffinity().Bind(provider, model, sessionID, conn.ID)
+			if bindsConversations {
+				h.getSessionAffinity().BindPinned(provider, model, sessionID, conn.ID)
+			} else {
+				h.getSessionAffinity().Bind(provider, model, sessionID, conn.ID)
+			}
 		}
 		if conn == nil {
 			// Every candidate was in cooldown, so say when the first one comes

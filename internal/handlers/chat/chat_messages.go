@@ -170,6 +170,10 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		sessionID = claudeSessionIDFromBody(body)
 	}
 	ctx := handlerutil.WithSessionID(r.Context(), sessionID)
+	// No header or metadata session: a conversation-bound target (free-pi)
+	// still needs its opening account pinned, so the body's own stable
+	// conversation identity takes the session slot. See withConversationSession.
+	ctx = withConversationSession(ctx, modelInfo, body)
 	// Same one-settings-holder install as the Chat Completions path.
 	ctx = withRequestSettingsHolder(ctx)
 	// Same end-to-end bound as the Chat Completions path.

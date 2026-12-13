@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/providers"
 )
 
 // NormalizeComboWeights validates and normalizes weights for the given model list.
@@ -282,6 +285,35 @@ func conversationFingerprint(body []byte) string {
 		return hex.EncodeToString(sum[:16])
 	}
 	return ""
+}
+
+// withConversationSession lifts a stable conversation identity into the
+// request's session slot when the client carried none (no session header and
+// no Claude metadata session) and the resolved target binds conversations to
+// accounts.
+//
+// Session affinity — the picker and both fallback loops — keys on this slot
+// alone, so a client like Kilo Code, which sends neither header identity on
+// the Messages lane, rotated accounts between turns and every later turn was
+// refused by the account that did not open it. The combo seat pin already
+// used conversationFingerprint; the account pin now reads the same identity.
+// Gated on the registry's BindsConversations declaration so no other
+// provider's session semantics change.
+func withConversationSession(ctx context.Context, modelInfo *ModelInfo, body []byte) context.Context {
+	if ctx == nil || modelInfo == nil || handlerutil.GetSessionID(ctx) != "" {
+		return ctx
+	}
+	binds := providers.BindsConversations(modelInfo.Provider)
+	if !binds && len(modelInfo.ComboModels) > 0 {
+		binds = comboBindsConversations(modelInfo.ComboModels)
+	}
+	if !binds {
+		return ctx
+	}
+	if fp := conversationFingerprint(body); fp != "" {
+		return handlerutil.WithSessionID(ctx, fp)
+	}
+	return ctx
 }
 
 // plainUserText returns the client's own words in a user message: a plain
