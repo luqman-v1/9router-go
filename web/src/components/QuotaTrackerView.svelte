@@ -480,17 +480,9 @@
   }
 
   // AutoClaw daily sign-in claim. Manual by design (see the endpoints
-  // comment): read the last outcome, and let the operator claim one
-  // account with one click — no background polling reaches the vendor.
-  async function loadAutoClawCheckins(): Promise<void> {
-    try {
-      const res = await api.getAutoClawCheckins()
-      autoclawCheckins = res.checkins || {}
-    } catch {
-      // The ledger is best-effort; a missing file just means no outcome yet.
-    }
-  }
-
+  // comment): the operator claims one account with one click — no
+  // background polling reaches the vendor, and no mount-time ledger read
+  // either (it disturbed the quota cycle; see the state comment above).
   async function checkInAutoClawNow(conn: ProviderConnection): Promise<void> {
     if (autoclawCheckinBusy[conn.id]) return
     autoclawCheckinBusy = { ...autoclawCheckinBusy, [conn.id]: true }
