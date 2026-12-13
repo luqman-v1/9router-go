@@ -197,8 +197,9 @@ func TestLineNumberedDumpBelowTheHitRatioIsUntouched(t *testing.T) {
 	}
 }
 
-// The generic path is not touched by this shape rule: a tool that is not on
-// the protected list keeps whatever the generic path did with the content.
+// Commandless autodetection does not apply the lossy smart-truncate catch-all:
+// a shell result whose originating command is unknown stays byte-for-byte
+// intact rather than being silently shortened based on content shape.
 func TestGenericPathIsUnchangedForALineNumberedDump(t *testing.T) {
 	content := numberedDump(300)
 	cfg := DefaultRTKConfig()
@@ -210,14 +211,13 @@ func TestGenericPathIsUnchangedForALineNumberedDump(t *testing.T) {
 	}
 
 	out, changed := CompressMessagesWithConfig(toolBody(t, "shell", content), cfg)
-	if !changed {
-		t.Fatal("the generic path no longer compresses the dump")
+	if changed {
+		t.Fatal("commandless line-numbered output must not be smart-truncated")
 	}
 	got := toolContent(t, out)
-	if strings.Contains(got, "... +120 lines truncated (file continues)") {
-		t.Error("the read-numbered marker leaked into the generic path")
+	if got != content {
+		t.Error("commandless line-numbered output was rewritten")
 	}
-	t.Logf("generic path bytes before=%d after=%d", len(content), len(got))
 }
 
 // The shape test is upstream's: at least 250 lines, and at least 70% of the
