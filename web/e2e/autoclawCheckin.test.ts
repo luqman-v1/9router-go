@@ -53,10 +53,26 @@ beforeAll(async () => {
   connectionId = created.id
 
   // The quota card fetches usage for the row; answer it locally so the card
-  // renders without a real AutoClaw account behind it.
+  // renders without a real AutoClaw account behind it. The claim endpoint is
+  // intercepted too, so the click asserts the UI wiring against a known
+  // answer instead of depending on the vendor reachable from the runner —
+  // the signed claim flow itself is covered by the Go handler tests against
+  // a fake upstream.
   await page.route(`**/api/usage/${connectionId}`, (route) =>
     route.fulfill({
       json: { plan: 'AutoClaw', quotas: {} },
+    }),
+  )
+  await page.route(`**/api/autoclaw/checkins/${connectionId}`, (route) =>
+    route.fulfill({
+      json: {
+        outcome: 'claimed',
+        credit: 200,
+        provider: 'autoclaw',
+        account: 'e2e-autoclaw',
+        accountId: connectionId,
+        checkedAt: new Date().toISOString(),
+      },
     }),
   )
   await page.addInitScript(() => localStorage.setItem('quotaAutoRefresh', 'false'))
@@ -75,14 +91,23 @@ describe('autoclaw daily sign-in claim button', () => {
   test(
     'the Claim button renders and posts to the check-in endpoint',
     async () => {
+      const settled = page.waitForResponse(
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().endsWith(`/api/usage/${connectionId}`),
+        { timeout: 15_000 },
+      )
       await page.goto(`${app.baseURL}/dashboard/quota?provider=autoclaw`)
       await page.getByText('e2e-autoclaw', { exact: true }).waitFor({ timeout: 15_000 })
+      // The deep-link filter is applied after mount, so a second quota cycle
+      // re-renders the card and detaches any button reference; the usage
+      // response above is the signal that cycle has settled. Waiting on a
+      // timer would just guess at it.
+      await settled
       await claimButton(page).waitFor({ state: 'visible', timeout: 15_000 })
-      expect(await claimButton(page).getAttribute('aria-label')).toBe(
-        'AutoClaw daily sign-in claim',
-      )
-      // The quota card re-renders as its usage fetch settles; wait for the
-      // button to be enabled before arming the watch + clicking.
+      // The button stays disabled while the card loads (`isLoading || rowBusy`);
+      // a press in that window does nothing. Wait for the enabled state on
+      // the live node, then confirm the same node is still the enabled one.
       await page.waitForFunction(
         () => {
           const btn = document.querySelector<HTMLButtonElement>(
@@ -93,30 +118,21 @@ describe('autoclaw daily sign-in claim button', () => {
         undefined,
         { timeout: 15_000 },
       )
+      expect(await claimButton(page).getAttribute('aria-label')).toBe(
+        'AutoClaw daily sign-in claim',
+      )
       const seen = page.waitForRequest(
         (req) =>
           req.method() === 'POST' &&
           req.url().endsWith(`/api/autoclaw/checkins/${connectionId}`),
         { timeout: 15_000 },
       )
-      // The card keeps re-rendering while its usage fetch settles, which
-      // detaches the button mid-click; dispatch the click on the live node
-      // instead. The handler still runs (and POSTs) exactly as a real press.
-      await page.evaluate(() => {
-        document
-          .querySelector<HTMLButtonElement>(
-            'button[aria-label="AutoClaw daily sign-in claim"]',
-          )
-          ?.click()
-      })
+      await claimButton(page).click()
       const req = await seen
       expect(req.method()).toBe('POST')
-      // The click reaching the endpoint is the contract this e2e proves:
-      // the button is wired, the busy state engages, and the claim handler
-      // answers. The seeded credential is a dummy, so the upstream answer
-      // (and the rendered outcome label) is a failed outcome — asserting
-      // its text would couple this UI test to the vendor's latency, which
-      // the Go handler tests already cover against a fake upstream.
+      // The intercepted answer records a claimed outcome, and the button
+      // shows it — the full round trip from click to rendered result.
+      await page.getByTitle(/Daily sign-in: claimed/).waitFor({ state: 'visible', timeout: 15_000 })
     },
     TIMEOUT,
   )
