@@ -94,6 +94,59 @@ func TestHandleModelsByKind_ImageEmitsResolvableIDs(t *testing.T) {
 	}
 }
 
+// Codex declares no ImageURL — its image lane is the Responses API — so the
+// image listing must admit it from its catalog alone, and every emitted
+// codex id must resolve through ResolveModel (#2291). Regression test: before
+// this, the listing gated on ImageURL and codex models never appeared.
+func TestHandleModelsByKind_ImageListsCodexModels(t *testing.T) {
+	handler := chat.NewChatHandler(nil)
+	req := httptest.NewRequest("GET", "/v1/models/image", nil)
+	req.SetPathValue("kind", "image")
+	rec := httptest.NewRecorder()
+
+	handler.HandleModelsByKind(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Data []struct {
+			ID       string `json:"id"`
+			Kind     string `json:"kind"`
+			Endpoint string `json:"endpoint"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, entry := range resp.Data {
+		seen[entry.ID] = true
+	}
+	for _, want := range []string{
+		"codex/gpt-image-2.6-flare",
+		"codex/gpt-image-2.6-sunburst",
+		"codex/gpt-image-2.5",
+		"codex/gpt-image-2",
+	} {
+		if !seen[want] {
+			t.Errorf("image listing is missing %q; codex image models must be discoverable (#2291)", want)
+		}
+	}
+	for _, entry := range resp.Data {
+		if !strings.HasPrefix(entry.ID, "codex/") {
+			continue
+		}
+		if entry.Kind != "image" || entry.Endpoint != "/v1/images/generations" {
+			t.Errorf("%q: kind=%q endpoint=%q, want image + /v1/images/generations",
+				entry.ID, entry.Kind, entry.Endpoint)
+		}
+		if _, err := handler.ResolveModel(context.Background(), entry.ID); err != nil {
+			t.Errorf("%q is listed but does not resolve: %v", entry.ID, err)
+		}
+	}
+}
+
 // Non-image kinds keep their provider-level shape: a tts entry is addressed by
 // provider, since /v1/audio/speech takes the model in the body and the provider
 // from the connection. Only image generation needs "{provider}/{model}".

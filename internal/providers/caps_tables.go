@@ -398,6 +398,8 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"gpt-image-2.5":          {ImageOutput: true, Tools: true},
 		"gpt-image-2.5-flare":    {ImageOutput: true, Tools: true},
 		"gpt-image-2.5-sunburst": {ImageOutput: true, Tools: true},
+		"gpt-image-2.6-flare":    {ImageOutput: true, Tools: true},
+		"gpt-image-2.6-sunburst": {ImageOutput: true, Tools: true},
 		"gpt-image-2":            {ImageOutput: true, Tools: true},
 		"gpt-image-1.5":          {ImageOutput: true, Tools: true},
 	},

@@ -382,6 +382,8 @@ var ProviderModelKinds = map[string]map[string]string{
 		"gpt-image-2.5":          "image",
 		"gpt-image-2.5-flare":    "image",
 		"gpt-image-2.5-sunburst": "image",
+		"gpt-image-2.6-flare":    "image",
+		"gpt-image-2.6-sunburst": "image",
 	},
 	"veoaifree-web": {
 		"nano-banana": "image",
@@ -459,6 +461,8 @@ var ProviderModelKinds = map[string]map[string]string{
 		"gpt-image-2.5":          "image",
 		"gpt-image-2.5-flare":    "image",
 		"gpt-image-2.5-sunburst": "image",
+		"gpt-image-2.6-flare":    "image",
+		"gpt-image-2.6-sunburst": "image",
 	},
 	"deepgram": {
 		"nova":          "stt",
