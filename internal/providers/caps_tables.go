@@ -1,5 +1,7 @@
 package providers
 
+import "sync"
+
 var DefaultCapabilities = Capabilities{
 	Vision:             false,
 	PDF:                false,
@@ -544,6 +546,11 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"claude-sonnet":            {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
 		"claude-opus":              {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
 	},
+	// MiniMax direct API-key lane: M4 accepts output_config.effort like the
+	// mcode lane while older MiniMax models still drop it upstream (7bf4dac6).
+	"minimax": {
+		"MiniMax-M4": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 262144},
+	},
 	// MiniMax Code (mcode) credits lane — Anthropic messages on the mavis
 	// gateway, thinking as adaptive effort via output_config.effort
 	// (claude-adaptive). Limits are the static catalog magpie's minimax plugin
@@ -757,6 +764,9 @@ func init() {
 	// table rather than restating it (upstream
 	// PROVIDER_CAPABILITIES["minimax-code-global"] = PROVIDER_CAPABILITIES["minimax-code"]).
 	providerCapabilities["minimax-code-global"] = providerCapabilities["minimax-code"]
+	// The CN direct lane serves the same catalog as the global one (upstream
+	// PROVIDER_CAPABILITIES["minimax-cn"] = PROVIDER_CAPABILITIES.minimax).
+	providerCapabilities["minimax-cn"] = providerCapabilities["minimax"]
 
 	// zcode: ZCode start-plan lane. The gateway accepts the Anthropic Messages
 	// wire with the same GLM models as the apikey lane; thinking follows the
@@ -969,18 +979,24 @@ func init() {
 // capability flags and thinking shape still resolve through the normal chain,
 // which is why this is not expressed as a providerCapabilities row (those win
 // over patterns and would drag their thinking format along).
-var providerTokenLimits = map[string]map[string][2]int{
-	// CodeBuddy's product-config catalog, the same figures codebuddy-cn
-	// declares in providerCapabilities. codebuddy-intl serves the same ids
-	// but resolves its own thinking levels, so only the limits are shared.
-	"codebuddy-intl": {
-		"glm-5.2":             {1000000, 131072},
-		"glm-5.1":             {200000, 48000},
-		"glm-5.3":             {1000000, 131072},
-		"glm-5.3-flash":       {1000000, 131072},
-		"minimax-m3":          {512000, 524288},
-		"kimi-k2.5":           {164000, 32000},
-		"deepseek-v4-pro":     {1000000, 393216},
-		"deepseek-v4.1-flash": {1000000, 393216},
-	},
-}
+//
+// The table is read on the caps path and written by live-catalogue
+// registration (RegisterProviderTokenLimits), so both sides take this lock.
+var (
+	providerTokenLimitsMu sync.RWMutex
+	providerTokenLimits   = map[string]map[string][2]int{
+		// CodeBuddy's product-config catalog, the same figures codebuddy-cn
+		// declares in providerCapabilities. codebuddy-intl serves the same ids
+		// but resolves its own thinking levels, so only the limits are shared.
+		"codebuddy-intl": {
+			"glm-5.2":             {1000000, 131072},
+			"glm-5.1":             {200000, 48000},
+			"glm-5.3":             {1000000, 131072},
+			"glm-5.3-flash":       {1000000, 131072},
+			"minimax-m3":          {512000, 524288},
+			"kimi-k2.5":           {164000, 32000},
+			"deepseek-v4-pro":     {1000000, 393216},
+			"deepseek-v4.1-flash": {1000000, 393216},
+		},
+	}
+)

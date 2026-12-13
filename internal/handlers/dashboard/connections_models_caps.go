@@ -25,9 +25,15 @@ func withModelCapabilities(provider string, models any) []map[string]any {
 		if id == "" {
 			continue
 		}
-		caps := providers.GetCapabilitiesForModel(provider, id)
+		caps := providers.GetCapabilitiesDetailForModel(provider, id)
 		levels := providers.GetThinkingLevels(provider, id)
 		setMissing(item, "contextLength", caps.ContextWindow)
+		// MiniMax advertises its own output limit per model; without it the
+		// generic rule hides the value the catalogue reports (upstream
+		// bf0ad380a). Scoped to minimax so other pickers keep their shape.
+		if provider == "minimax" && caps.MaxOutput > 0 {
+			setMissing(item, "maxOutputTokens", caps.MaxOutput)
+		}
 		setMissing(item, "isVL", caps.Vision)
 		setMissing(item, "isReasoning", caps.Reasoning)
 		if len(levels) > 0 {

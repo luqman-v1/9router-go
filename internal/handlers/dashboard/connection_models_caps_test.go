@@ -19,12 +19,14 @@ import (
 // into typed fields rather than a map: a wrong type (a string where a number
 // belongs) has to fail the decode instead of being stringified.
 type liveCatalogModel struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	ContextLength  *int     `json:"contextLength"`
-	IsVL           *bool    `json:"isVL"`
-	IsReasoning    *bool    `json:"isReasoning"`
-	ThinkingLevels []string `json:"thinking_levels"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	ContextLength   *int     `json:"contextLength"`
+	MaxOutputTokens *int     `json:"maxOutputTokens"`
+	IsVL            *bool    `json:"isVL"`
+	IsReasoning     *bool    `json:"isReasoning"`
+	ThinkingLevels  []string `json:"thinking_levels"`
+	Warning         string   `json:"warning"`
 }
 
 // fetchLiveCatalog calls GET /api/providers/{id}/models and decodes the models
@@ -40,10 +42,14 @@ func fetchLiveCatalog(t *testing.T, repo *db.Repo, connID string) []liveCatalogM
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var out struct {
-		Models []liveCatalogModel `json:"models"`
+		Models  []liveCatalogModel `json:"models"`
+		Warning string             `json:"warning"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode models: %v", err)
+	}
+	for i := range out.Models {
+		out.Models[i].Warning = out.Warning
 	}
 	return out.Models
 }
@@ -171,6 +177,98 @@ func TestHandleGetConnectionModels_CommandCodeCarriesCapabilities(t *testing.T) 
 	}
 	if len(kimi.ThinkingLevels) == 0 {
 		t.Errorf("thinking_levels missing for a reasoning model: %v", kimi)
+	}
+}
+
+// MiniMax's catalogue resolves live from both authenticated feeds and merges
+// over the static registry (upstream bf0ad380a): live ids appear, the static
+// TTS entries survive, and MiniMax's own output limit rides along as
+// maxOutputTokens — the field the generic enrichment used to hide.
+func TestHandleGetConnectionModels_MiniMaxLiveCatalog(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	connID := "conn-minimax-caps"
+	if err := repo.CreateProviderConnectionFull(context.Background(), connID, "minimax", "apikey", "MM", nil,
+		`{"apiKey":"sk-minimax-caps"}`); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+
+	withProbeStub(t, func(_ int, p capturedProbe) (int, []byte, error) {
+		switch p.url {
+		case minimaxDashboardOpenAIURL:
+			if got := p.headers.Get("Authorization"); got != "Bearer sk-minimax-caps" {
+				t.Errorf("openai feed Authorization = %q, want the connection bearer", got)
+			}
+			return http.StatusOK, []byte(`{"data":[
+				{"id":"MiniMax-LiveOnly","context_length":1000000,"max_output_tokens":524288},
+				{"id":"MiniMax-M4"}
+			]}`), nil
+		case minimaxDashboardAnthropicURL:
+			if got := p.headers.Get("x-api-key"); got != "sk-minimax-caps" {
+				t.Errorf("anthropic feed x-api-key = %q, want the connection key", got)
+			}
+			if got := p.headers.Get("anthropic-version"); got != "2023-06-01" {
+				t.Errorf("anthropic feed version = %q, want 2023-06-01", got)
+			}
+			return http.StatusOK, []byte(`{"data":[
+				{"id":"MiniMax-M3.1-Flash","display_name":"M3.1 Flash"}
+			]}`), nil
+		default:
+			t.Errorf("unexpected url %q", p.url)
+			return http.StatusNotFound, nil, nil
+		}
+	})
+
+	models := fetchLiveCatalog(t, repo, connID)
+	live := liveCatalogByID(t, models, "MiniMax-LiveOnly")
+	if live.MaxOutputTokens == nil || *live.MaxOutputTokens != 524288 {
+		t.Errorf("MiniMax-LiveOnly maxOutputTokens = %v, want MiniMax's own 524288", live.MaxOutputTokens)
+	}
+	if live.ContextLength == nil || *live.ContextLength != 1000000 {
+		t.Errorf("MiniMax-LiveOnly contextLength = %v, want 1000000", live.ContextLength)
+	}
+	flash := liveCatalogByID(t, models, "MiniMax-M3.1-Flash")
+	if flash.Name != "M3.1 Flash" {
+		t.Errorf("MiniMax-M3.1-Flash name = %q, want the feed display_name", flash.Name)
+	}
+	// Static non-chat entries survive the merge.
+	liveCatalogByID(t, models, "speech-2.8-hd")
+	m4 := liveCatalogByID(t, models, "MiniMax-M4")
+	if m4.ContextLength == nil || *m4.ContextLength != 1000000 {
+		t.Errorf("MiniMax-M4 contextLength = %v, want the static 1000000", m4.ContextLength)
+	}
+	if len(models) > 0 && models[0].Warning != "" {
+		t.Errorf("warning = %q, want none when a feed answered", models[0].Warning)
+	}
+}
+
+// Both MiniMax feeds down: the dashboard serves the static catalogue with the
+// upstream warning instead of an empty picker.
+func TestHandleGetConnectionModels_MiniMaxStaticFallback(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	connID := "conn-minimax-down"
+	if err := repo.CreateProviderConnectionFull(context.Background(), connID, "minimax", "apikey", "MM", nil,
+		`{"apiKey":"sk-minimax-down"}`); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+
+	withProbeStub(t, func(_ int, _ capturedProbe) (int, []byte, error) {
+		return http.StatusServiceUnavailable, nil, nil
+	})
+
+	models := fetchLiveCatalog(t, repo, connID)
+	liveCatalogByID(t, models, "MiniMax-M3.1-Flash")
+	liveCatalogByID(t, models, "MiniMax-M4")
+	if len(models) == 0 || models[0].Warning == "" {
+		t.Errorf("fallback must carry a warning, got %q", func() string {
+			if len(models) == 0 {
+				return ""
+			}
+			return models[0].Warning
+		}())
 	}
 }
 

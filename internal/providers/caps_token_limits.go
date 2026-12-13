@@ -48,6 +48,30 @@ func providerCapabilityKeys(provider string) []string {
 	return keys
 }
 
+// RegisterProviderTokenLimits publishes per-provider token limits resolved at
+// runtime (a live catalogue), into the same table the static gateway
+// declarations use, so GetCapabilitiesDetailForModel step 2 — ahead of the
+// models.dev catalog and the substring floor — answers MiniMax's own numbers
+// for a model the registry snapshot predates. Entries are process-wide:
+// a limit MiniMax states for an id is a property of the model on that lane,
+// not of the credential that happened to resolve it first.
+func RegisterProviderTokenLimits(provider string, limits map[string][2]int) {
+	if len(limits) == 0 {
+		return
+	}
+	providerTokenLimitsMu.Lock()
+	defer providerTokenLimitsMu.Unlock()
+	key := strings.ToLower(provider)
+	byModel, ok := providerTokenLimits[key]
+	if !ok {
+		byModel = make(map[string][2]int, len(limits))
+		providerTokenLimits[key] = byModel
+	}
+	for model, lim := range limits {
+		byModel[model] = lim
+	}
+}
+
 // lookupProviderTokenLimits returns the limits a provider declares for a model,
 // or (0, 0) when it declares none. It tries the published id and its canonical
 // id so an alias sees the same provider-qualified declaration.
@@ -56,6 +80,8 @@ func lookupProviderTokenLimits(provider, model string) (contextWindow, maxOutput
 	if _, after, found := strings.CutLast(model, "/"); found {
 		base = after
 	}
+	providerTokenLimitsMu.RLock()
+	defer providerTokenLimitsMu.RUnlock()
 	for _, key := range providerCapabilityKeys(provider) {
 		byModel, ok := providerTokenLimits[strings.ToLower(key)]
 		if !ok {

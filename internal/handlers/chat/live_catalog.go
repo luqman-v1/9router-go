@@ -212,6 +212,13 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 		fetch = func(ctx context.Context, _ string) []LiveModel {
 			return h.fetchOpenCodeLiveCatalog(ctx, conn, connData)
 		}
+	case providerID == "minimax":
+		// The direct API-key lane resolves its catalogue live from both
+		// authenticated MiniMax feeds (upstream bf0ad380a). minimax-cn keeps
+		// the static catalogue, mirroring upstream's resolver table.
+		fetch = func(ctx context.Context, token string) []LiveModel {
+			return h.fetchMiniMaxLiveCatalog(ctx, conn, connData, token)
+		}
 	case providerID == "anthropic":
 		fetch = func(ctx context.Context, token string) []LiveModel {
 			return h.fetchAnthropicLiveCatalog(ctx, conn, connData, token)
