@@ -189,6 +189,18 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				}
 			}
 
+			// Gemini STT (whole-file REST): the native generateContent lane.
+			// The generic forward dialled the OpenAI multipart route Google
+			// answers 404.
+			if isTranscriptionEndpoint(endpoint) && (subInfo.Provider == "gemini" || subInfo.Provider == "gm") {
+				if err := h.handleGeminiSTT(w, r, body, subInfo); err == nil {
+					return
+				} else {
+					lastErr = err.Error()
+					continue
+				}
+			}
+
 			// UC web image: the persona image API needs a minted Clerk session,
 			// not a bearer key, so the generic forward cannot reach it.
 			if isImageEndpoint(endpoint) && (subInfo.Provider == "uc-web" || subInfo.Provider == "uc") {
@@ -578,6 +590,15 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 		providers.ResolveModelTransport(modelInfo.Provider, modelInfo.Model) == providers.TransportGeminiLive {
 		if err := h.handleGeminiLiveSTT(w, r, body, modelInfo); err != nil {
 			writeLiveSTTError(w, err)
+		}
+		return
+	}
+
+	// Gemini STT (whole-file REST): the native generateContent lane. The
+	// generic forward dialled the OpenAI multipart route Google answers 404.
+	if isTranscriptionEndpoint(endpoint) && (modelInfo.Provider == "gemini" || modelInfo.Provider == "gm") {
+		if err := h.handleGeminiSTT(w, r, body, modelInfo); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
 		}
 		return
 	}

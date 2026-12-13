@@ -66,6 +66,16 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 		h.forwardJSONMediaLane(w, r, body, finalBody, modelInfo, "/embeddings", true, buildOllamaEmbeddingsURL)
 		return
 	}
+	// Gemini serves embeddings only on its OpenAI-compatible surface
+	// (…/v1beta/openai/embeddings). The generic builder appends "/embeddings"
+	// to whatever spelling the connection stored — a bare host, /v1, or an
+	// already-suffixed /embeddings base dials a route Google answers 404 (the
+	// same invalid key on the correct spelling answers 400). Resolve from the
+	// normalised native root instead.
+	if providers.ResolveAlias(modelInfo.Provider) == "gemini" {
+		h.forwardJSONMediaLane(w, r, body, finalBody, modelInfo, "/embeddings", true, geminiOpenAIEmbeddingsURL)
+		return
+	}
 
 	h.forwardJSONMediaLane(w, r, body, finalBody, modelInfo, "/embeddings", true, buildEmbeddingsURL)
 }
