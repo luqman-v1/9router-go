@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -22,6 +21,7 @@ func TestRTKCompressionMetricsCalculationAndLog(t *testing.T) {
 	h, cleanup := setupHandlerForForward(t)
 	defer cleanup()
 	h.TokenSaver.SetRTK(true)
+	h.TokenSaver.UpdateFromSettings(&db.SettingsData{RTKEnabled: true, RTKDeduplicate: true, RTKMaxLines: 250, RTKMaxChars: 10 * 1024 * 1024})
 
 	var logBuf bytes.Buffer
 	stdlog.SetOutput(&logBuf)
@@ -29,9 +29,7 @@ func TestRTKCompressionMetricsCalculationAndLog(t *testing.T) {
 
 	var sb strings.Builder
 	for i := 0; i < 300; i++ {
-		sb.WriteString("unique log line number ")
-		sb.WriteString(strconv.Itoa(i))
-		sb.WriteString("\n")
+		sb.WriteString("repetitive log line\n")
 	}
 	body, err := json.Marshal(map[string]any{
 		"messages": []any{
@@ -203,6 +201,7 @@ func TestTryForwardWithConnection_RTKEndToEnd(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 	h.TokenSaver.SetRTK(true)
+	h.TokenSaver.UpdateFromSettings(&db.SettingsData{RTKEnabled: true, RTKDeduplicate: true, RTKMaxLines: 250, RTKMaxChars: 10 * 1024 * 1024})
 
 	var logBuf bytes.Buffer
 	stdlog.SetOutput(&logBuf)
@@ -210,9 +209,7 @@ func TestTryForwardWithConnection_RTKEndToEnd(t *testing.T) {
 
 	var sb strings.Builder
 	for i := 0; i < 300; i++ {
-		sb.WriteString("unique tool log line ")
-		sb.WriteString(strconv.Itoa(i))
-		sb.WriteString("\n")
+		sb.WriteString("repetitive tool log line\n")
 	}
 	body, err := json.Marshal(map[string]any{
 		"model": "deepseek-chat",

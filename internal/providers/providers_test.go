@@ -512,6 +512,35 @@ func TestWithAnthropicBeta_KeepsOneCanonicalKey(t *testing.T) {
 	}
 }
 
+func TestKnownProviders_Helbi(t *testing.T) {
+	cfg, ok := KnownProviders["helbi"]
+	if !ok {
+		t.Fatal("expected KnownProviders to contain helbi")
+	}
+	if cfg.BaseURL != "https://api.helbi.id/v1/chat/completions" {
+		t.Errorf("helbi BaseURL = %q", cfg.BaseURL)
+	}
+	if cfg.AuthScheme != "bearer" || cfg.AuthHeader != "Authorization" {
+		t.Errorf("helbi auth = %s/%s, want bearer/Authorization", cfg.AuthScheme, cfg.AuthHeader)
+	}
+	meta, ok := ProviderRegistry["helbi"]
+	if !ok {
+		t.Fatal("expected ProviderRegistry to contain helbi")
+	}
+	if meta.Category != CategoryAPIKey {
+		t.Errorf("helbi category = %q, want %q (API Key Providers)", meta.Category, CategoryAPIKey)
+	}
+	if meta.ModelsFetcher == nil || meta.ModelsFetcher.URL != "https://api.helbi.id/v1/models" {
+		t.Errorf("helbi modelsFetcher = %+v, want the live /v1/models catalogue", meta.ModelsFetcher)
+	}
+	if got := ModelsListURL("helbi"); got != "https://api.helbi.id/v1/models" {
+		t.Errorf("ModelsListURL(helbi) = %q", got)
+	}
+	if got := GetProviderAlias("helbi"); got != "helbi" {
+		t.Errorf("GetProviderAlias(helbi) = %q, want helbi", got)
+	}
+}
+
 func TestKnownProviders_DeepRelay(t *testing.T) {
 	cfg, ok := KnownProviders["deeprelay"]
 	if !ok {

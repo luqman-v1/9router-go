@@ -22,7 +22,7 @@ type wireWindow struct {
 }
 
 type wireRateLimit struct {
-	LimitReached    bool           `json:"limit_reached"`
+	LimitReached    *bool          `json:"limit_reached"`
 	RateLimit       *wireRateLimit `json:"rate_limit"`
 	PrimaryWindow   *wireWindow    `json:"primary_window"`
 	Primary         *wireWindow    `json:"primary"`

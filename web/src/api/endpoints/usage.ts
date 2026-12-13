@@ -1,4 +1,4 @@
-import type { CodexResetCreditConsumeResponse, CodexResetCreditListResponse, ConnectionUsageResponse, GLMResetCardRedeemResponse, GLMResetCardsResponse, ProviderConnection, UsageByAPIKeyResponse, UsageDashboardResponse } from '../types'
+import type { CodexResetCreditConsumeResponse, CodexResetCreditListResponse, ConnectionUsageResponse, GLMResetCardRedeemResponse, GLMResetCardsResponse, ProviderConnection, UsageByAPIKeyResponse, UsageDashboardResponse, ZcodeClaimableResponse, ZcodeClaimResponse } from '../types'
 import { normalizeConnection, request } from '../runtime'
 import connectionsEndpoints from './connections.ts'
 
@@ -130,6 +130,22 @@ const usageEndpoints = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+      }
+    ),
+  // ZCode claimable campaign plans (e.g. Weekend Build). Only for
+  // provider == "zcode". Claiming spends a one-time grant, so the POST is
+  // only sent from an explicit confirmation.
+  getZcodeClaimable: (connectionId: string) =>
+    request<ZcodeClaimableResponse>(
+      `/api/usage/${encodeURIComponent(connectionId)}/zcode-claim`
+    ),
+  claimZcodePlan: (connectionId: string, planId: string) =>
+    request<ZcodeClaimResponse>(
+      `/api/usage/${encodeURIComponent(connectionId)}/zcode-claim`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ planId }),
       }
     ),
 }

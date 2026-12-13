@@ -77,7 +77,7 @@ func (r *Repo) GetProviderNodeByID(id string) (*models.ProviderNode, *ProviderNo
 		id,
 	).Scan, &node)
 
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil, nil
 	}
 	if err != nil {

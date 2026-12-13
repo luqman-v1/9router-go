@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -32,7 +31,7 @@ func (r *Repo) GetModelAlias(alias string) (string, error) {
 		"SELECT value FROM kv WHERE scope = 'modelAliases' AND key = ? LIMIT 1",
 		alias,
 	).Scan(&rawVal)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return "", nil
 	}
 	if err != nil {

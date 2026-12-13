@@ -49,7 +49,7 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 			customJudgeModel = ""
 		}
 	}
-	panel := h.ApplyComboStrategy(strategy, comboModels, comboName, stickyLimit)
+	panel := h.ApplyComboStrategy(ctx, strategy, comboModels, comboName, stickyLimit)
 	if len(panel) == 0 {
 		handlerutil.WriteJSONError(cw, http.StatusBadRequest, "fusion combo has no models")
 		return

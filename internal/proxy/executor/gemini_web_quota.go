@@ -161,7 +161,7 @@ func geminiWebQuotaBucketsFrom(payload any) []GeminiWebQuotaBucket {
 		}
 		idParts := make([]string, 0, len(idList))
 		for _, part := range idList {
-			if number, ok := part.(float64); ok {
+			if number, ok := jsonNumber(part); ok {
 				idParts = append(idParts, fmt.Sprintf("%d", int(number)))
 			}
 		}
@@ -175,14 +175,14 @@ func geminiWebQuotaBucketsFrom(payload any) []GeminiWebQuotaBucket {
 			Used:      total - remaining,
 			Unlimited: total == 0 && remaining == 0,
 		}
-		if usage, ok := item[2].(float64); ok {
+		if usage, ok := jsonNumber(item[2]); ok {
 			// The site's percentage is authoritative when it is there: it
 			// counts what the window has spent, which is not the same as
 			// total minus remaining once the window has rolled over.
 			bucket.Used = int(math.Round(usage * float64(total) / 100))
 		}
 		if reset, ok := item[3].([]any); ok && len(reset) > 0 {
-			if seconds, ok := reset[0].(float64); ok && seconds > 0 {
+			if seconds, ok := jsonNumber(reset[0]); ok && seconds > 0 {
 				bucket.ResetAt = time.Unix(int64(seconds), 0).UTC().Format(time.RFC3339)
 			}
 		}

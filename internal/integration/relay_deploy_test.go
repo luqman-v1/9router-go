@@ -31,7 +31,7 @@ func TestRelayDeployRoutesAcceptDashboardSession(t *testing.T) {
 	if err := env.Repo.UpdateSettingsRaw(map[string]any{"requireLogin": true}); err != nil {
 		t.Fatalf("set requireLogin: %v", err)
 	}
-	session, err := auth.Sign(auth.Secret(), time.Now())
+	session, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}

@@ -78,6 +78,16 @@ func TestEmptyUpstreamError(t *testing.T) {
 			wantFail: false,
 		},
 		{
+			name:     "reasoning_details is an answer",
+			body:     `{"choices":[{"message":{"content":"","reasoning_details":[{"type":"reasoning.text","text":"step"}]}}]}`,
+			wantFail: false,
+		},
+		{
+			name:     "empty reasoning_details is not an answer",
+			body:     `{"choices":[{"message":{"content":"","reasoning_details":[]}}]}`,
+			wantFail: true,
+		},
+		{
 			name:     "refusal is an answer",
 			body:     `{"choices":[{"message":{"content":"","refusal":"cannot help"}}]}`,
 			wantFail: false,

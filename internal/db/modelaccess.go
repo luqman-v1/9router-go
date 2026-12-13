@@ -1,7 +1,7 @@
 package db
 
 import (
-	"database/sql"
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -26,10 +26,17 @@ const SentinelDenyAll = "!*"
 // The returned slice is empty (never nil) when the key has no allowlist, which
 // callers read as "allow all".
 func (r *Repo) GetAllowedModels(apiKeyID string) ([]string, error) {
+	return r.GetAllowedModelsContext(context.Background(), apiKeyID)
+}
+
+// GetAllowedModelsContext runs the allowlist read on the caller's context so a
+// /v1/me request that goes away stops holding its model-access row scan.
+func (r *Repo) GetAllowedModelsContext(ctx context.Context, apiKeyID string) ([]string, error) {
 	if r == nil || r.db == nil || apiKeyID == "" {
 		return []string{}, nil
 	}
-	rows, err := r.db.Query(
+	rows, err := r.db.QueryContext(
+		ctx,
 		`SELECT model FROM `+modelAccessTable+` WHERE api_key_id = ? ORDER BY model`,
 		apiKeyID,
 	)
@@ -149,18 +156,12 @@ func (r *Repo) SetAllowedModels(apiKeyID string, models []string) error {
 
 // HasAllowedModelsTable reports whether the per-key access table exists. A
 // database created before F-7 answers false, which keeps a missing table a
-// "no allowlist" case instead of a startup failure.
+// "no allowlist" case instead of a startup failure. The probe reads the
+// catalog of this engine, so PostgreSQL answers it too.
 func (r *Repo) HasAllowedModelsTable() bool {
 	if r == nil || r.db == nil {
 		return false
 	}
-	var name string
-	err := r.db.QueryRow(
-		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`,
-		modelAccessTable,
-	).Scan(&name)
-	if err == sql.ErrNoRows {
-		return false
-	}
-	return err == nil && name == modelAccessTable
+	present, err := tableExistsOnDB(r.db, modelAccessTable)
+	return err == nil && present
 }

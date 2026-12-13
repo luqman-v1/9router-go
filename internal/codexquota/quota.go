@@ -32,8 +32,11 @@ func (w *Window) Remaining() float64 {
 // 5h and 7d windows; the Review/Spark pairs are separate metered features that
 // upstream also surfaces.
 type Usage struct {
-	Plan          string
-	LimitReached  bool
+	Plan string
+	// LimitReached is upstream's verdict, nil when the response omitted the
+	// field: the pointer keeps "explicitly not reached" apart from "not said",
+	// and only the former proves a usage-limit block was lifted out of band.
+	LimitReached  *bool
 	Session       *Window
 	Weekly        *Window
 	ReviewSession *Window

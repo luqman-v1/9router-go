@@ -251,8 +251,16 @@ func migrationFiles(dir string) ([]string, error) {
 		}
 		tables = append(tables, strings.TrimSuffix(e.Name(), ".jsonl"))
 	}
+	unknownRank := len(importOrder) + 1
 	sort.SliceStable(tables, func(i, j int) bool {
-		ri, rj := rank[strings.ToLower(tables[i])], rank[strings.ToLower(tables[j])]
+		ri, ok := rank[strings.ToLower(tables[i])]
+		if !ok {
+			ri = unknownRank
+		}
+		rj, ok := rank[strings.ToLower(tables[j])]
+		if !ok {
+			rj = unknownRank
+		}
 		if ri != rj {
 			return ri < rj
 		}
@@ -278,11 +286,9 @@ func importTable(ctx context.Context, db *sql.DB, table, path string) (int, erro
 	if err := insertChunks(ctx, db, table, cols, rows, isLegacy); err != nil {
 		return 0, err
 	}
-	if !isLegacy {
-		if err := resetSequences(ctx, db, table, cols); err != nil {
-			return 0, err
-		}
-	}
+	// insertChunks already realigns IDENTITY/serial sequences once, after the
+	// whole table commit. Repeating it here issued setval twice per table and
+	// spent one more round trip per imported JSONL for no extra work.
 	return len(rows), nil
 }
 
@@ -397,7 +403,12 @@ func insertChunk(ctx context.Context, tx *sql.Tx, table string, cols []string, r
 					args = append(args, normalizeValue(v, boolCols[strings.ToLower(c)]))
 				}
 			} else {
-				args = append(args, nil)
+				// ReadJSONL promises "later records may omit keys (the
+				// importer fills them from the column default)", so a missing
+				// key must ask PostgreSQL for the default. Binding NULL would
+				// overwrite the default and fail every NOT NULL column that
+				// has no default.
+				sb.WriteString("DEFAULT")
 			}
 		}
 		sb.WriteByte(')')

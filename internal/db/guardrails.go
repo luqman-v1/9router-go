@@ -67,12 +67,17 @@ func scanGuardrailPolicy(s interface{ Scan(...any) error }) (*GuardrailPolicy, e
 // ListGuardrailPolicies returns every enabled policy for a scope, ordered by
 // id so the resolver's layering is deterministic. An empty scopeID lists the
 // scope-wide (not single-subject) policies.
+//
+// enabled is compared against the bound Go bool, not the literal 1: SQLite
+// stores the flag as a 0/1 INTEGER while PostgreSQL declares the column
+// BOOLEAN, and `enabled = 1` has no operator there (SQLSTATE 42883) — the
+// read that decides every request's guardrail chain would fail closed.
 func (r *Repo) ListGuardrailPolicies(scope, scopeID string) ([]*GuardrailPolicy, error) {
 	rows, err := r.db.Query(
 		`SELECT `+guardrailPolicyColumns+` FROM guardrail_policies
-		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND enabled = 1
+		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND enabled = ?
 		 ORDER BY id`,
-		DefaultGuardrailTenant, scope, scopeID,
+		DefaultGuardrailTenant, scope, scopeID, true,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list guardrail policies %s/%s: %w", scope, scopeID, err)
@@ -100,9 +105,9 @@ func (r *Repo) ListGuardrailPolicies(scope, scopeID string) ([]*GuardrailPolicy,
 func (r *Repo) ListGuardrailPoliciesForScope(ctx context.Context, scope string) ([]*GuardrailPolicy, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+guardrailPolicyColumns+` FROM guardrail_policies
-		 WHERE tenant_id = ? AND scope = ? AND enabled = 1
+		 WHERE tenant_id = ? AND scope = ? AND enabled = ?
 		 ORDER BY scope_id, id`,
-		DefaultGuardrailTenant, scope,
+		DefaultGuardrailTenant, scope, true,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list guardrail policies for scope %s: %w", scope, err)

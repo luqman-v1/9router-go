@@ -316,6 +316,7 @@ func normalizeCodexImageUsage(raw any) *codexImageUsage {
 		PromptTokens:     input,
 		CompletionTokens: output,
 		TotalTokens:      input + output,
+		Reported:         obj,
 	}
 	if total, ok := codexTokenCount(obj, "total_tokens"); ok {
 		usage.TotalTokens = total

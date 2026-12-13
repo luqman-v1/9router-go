@@ -26,6 +26,9 @@ func TestGetModelFormats_OpenCodeZenLanes(t *testing.T) {
 		{"unfetched unknown id defaults to the chat lane", "ocz", "brand-new-zen-model", true, FormatOpenAI, FormatOpenAI},
 		{"providers without transports declare nothing", "openai", "gpt-5.4", false, "", ""},
 		{"free tier free-form ids keep the family fallback", "oc", "muse-spark-1.2-contributor-free", true, FormatOpenAIResponses, FormatOpenAIResponses},
+		{"muse ember paid goes to responses", "ocz", "muse-ember-1.0", true, FormatOpenAIResponses, FormatOpenAIResponses},
+		{"muse ember free goes to responses", "oc", "muse-ember-1.1-free", true, FormatOpenAIResponses, FormatOpenAIResponses},
+		{"muse wonder goes to responses", "ocz", "muse-wonder-1.0", true, FormatOpenAIResponses, FormatOpenAIResponses},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -162,4 +165,112 @@ func TestGetModelFormats_OpenCodeGoLanes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// subq-savant's live roster lists Responses as its only API: its
+// /chat/completions adapter rejects every tool round-trip
+// (input/N/output validation_error). A Chat client must therefore be
+// translated, never forwarded on the chat lane.
+func TestGetModelFormats_SubqSavantIsResponsesOnly(t *testing.T) {
+	for _, provider := range []string{"oc", "opencode", "ocz", "opencode-zen", "ocg", "opencode-go"} {
+		t.Run(provider, func(t *testing.T) {
+			got, declared := GetModelFormats(provider, "subq-savant-1.4-free")
+			if !declared {
+				t.Fatal("subq-savant must be a declared model")
+			}
+			if got.TargetFormat != FormatOpenAIResponses {
+				t.Errorf("TargetFormat = %q, want %q", got.TargetFormat, FormatOpenAIResponses)
+			}
+			if !got.SupportsFormat(FormatOpenAIResponses) {
+				t.Errorf("expected %q among supported formats %v", FormatOpenAIResponses, got.SupportedFormats)
+			}
+			if got.SupportsFormat(FormatOpenAI) {
+				t.Errorf("the chat lane must not be advertised, got %v", got.SupportedFormats)
+			}
+		})
+	}
+	// A future id on the same family keeps the lane without a table edit.
+	if got, declared := GetModelFormats("ocg", "subq-savant-1.5-free"); !declared || got.TargetFormat != FormatOpenAIResponses {
+		t.Errorf("family fallback = %+v, declared=%v", got, declared)
+	}
+}
+
+// Muse Ember's roster entry lists Responses as its only API on every
+// OpenCode lane (zen feed, probed live 2026-12-10: api={responses},
+// recommended_api=responses). The chat adapter answers every tool
+// round-trip with a 400 validation_error (input/N/output), so a Chat
+// client stops after the first turn: the tool call comes back, the tool
+// result never does. The id must never route on /chat/completions.
+func TestGetModelFormats_MuseEmberWonderAreResponsesOnly(t *testing.T) {
+	for _, provider := range []string{"oc", "opencode", "ocz", "opencode-zen", "ocg", "opencode-go"} {
+		t.Run(provider, func(t *testing.T) {
+			got, declared := GetModelFormats(provider, "muse-ember-1.1-free")
+			if !declared {
+				t.Fatal("muse-ember-1.1-free must be a declared model")
+			}
+			if got.TargetFormat != FormatOpenAIResponses {
+				t.Errorf("TargetFormat = %q, want %q", got.TargetFormat, FormatOpenAIResponses)
+			}
+			if !got.SupportsFormat(FormatOpenAIResponses) {
+				t.Errorf("expected %q among supported formats %v", FormatOpenAIResponses, got.SupportedFormats)
+			}
+			if got.SupportsFormat(FormatOpenAI) {
+				t.Errorf("the chat lane must not be advertised, got %v", got.SupportedFormats)
+			}
+		})
+	}
+	// A future id on the same families keeps the lane without a table edit.
+	if got, declared := GetModelFormats("oc", "muse-ember-1.2-free"); !declared || got.TargetFormat != FormatOpenAIResponses {
+		t.Errorf("ember family fallback = %+v, declared=%v", got, declared)
+	}
+	if got, declared := GetModelFormats("ocz", "muse-wonder-1.0"); !declared || got.TargetFormat != FormatOpenAIResponses || got.SupportsFormat(FormatOpenAI) {
+		t.Errorf("wonder family fallback = %+v, declared=%v", got, declared)
+	}
+}
+
+// A feed-declared contract outranks the static table: the roster is the
+// provider's own statement of each model's lanes.
+func TestGetModelFormats_DynamicDeclarationWins(t *testing.T) {
+	providers_test_dynamic_reset(t)
+	SetDynamicModelFormats("opencode", map[string]ModelFormats{
+		"brand-new-responses-id": openCodeZenResponsesFormat,
+		// Even an id the static table pins to chat follows the feed.
+		"big-pickle": openCodeZenResponsesFormat,
+	})
+	if mf, ok := GetModelFormats("opencode", "brand-new-responses-id"); !ok || mf.TargetFormat != FormatOpenAIResponses || mf.SupportsFormat(FormatOpenAI) {
+		t.Fatalf("dynamic responses-only contract = %+v, %v", mf, ok)
+	}
+	if mf, ok := GetModelFormats("oc", "big-pickle"); !ok || mf.TargetFormat != FormatOpenAIResponses {
+		t.Fatalf("dynamic declaration must outrank the static chat entry: %+v, %v", mf, ok)
+	}
+	// Clearing restores the static table.
+	ClearDynamicModelFormats("opencode")
+	if mf, ok := GetModelFormats("opencode", "big-pickle"); !ok || mf.TargetFormat != FormatOpenAI {
+		t.Fatalf("after clear, static chat entry must return: %+v, %v", mf, ok)
+	}
+}
+
+// helpers for dynamic-format tests: cache state is process-wide, so each test
+// isolates it and restores the previous snapshot on cleanup.
+func providers_test_dynamic_reset(t *testing.T) {
+	dynamicFormatsMu.RLock()
+	prev := make(map[string]map[string]ModelFormats, len(dynamicFormats))
+	for provider, models := range dynamicFormats {
+		cp := make(map[string]ModelFormats, len(models))
+		for id, mf := range models {
+			cp[id] = mf
+		}
+		prev[provider] = cp
+	}
+	dynamicFormatsMu.RUnlock()
+	t.Cleanup(func() {
+		dynamicFormatsMu.Lock()
+		for k := range dynamicFormats {
+			delete(dynamicFormats, k)
+		}
+		for k, v := range prev {
+			dynamicFormats[k] = v
+		}
+		dynamicFormatsMu.Unlock()
+	})
 }

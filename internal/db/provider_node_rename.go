@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"errors"
@@ -33,12 +34,25 @@ var ErrProviderNodeNotFound = errors.New("provider node not found")
 // suffix.
 var ErrProviderNodeIDTaken = errors.New("provider node id already in use")
 
-// tableExists reports whether a table is present in this database. The rename
-// probes the schema instead of inspecting a driver error, so "nothing to move"
-// does not depend on a message string the driver is free to reword.
-func tableExists(tx *sql.Tx, name string) bool {
+// tableExistsInTx reports whether a table is present in this database. The
+// rename probes the catalog of its own engine instead of inspecting a driver
+// error, so "nothing to move" does not depend on a message string the driver
+// is free to reword — and so the probe answers at all on PostgreSQL, where
+// sqlite_master does not exist.
+func (r *Repo) tableExistsInTx(tx *sql.Tx, name string) bool {
+	ctx := context.Background()
+	if engineOf(r.db) == EnginePostgres {
+		var count int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(1) FROM information_schema.tables WHERE lower(table_name) = lower($1)`,
+			name,
+		).Scan(&count); err != nil {
+			return false
+		}
+		return count > 0
+	}
 	var count int
-	if err := tx.QueryRow(
+	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = ?`, name,
 	).Scan(&count); err != nil {
 		return false
@@ -118,7 +132,7 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 	// never fully bootstrapped, and losing analytics is a far better outcome
 	// than refusing the edit.
 	for _, table := range []string{"usageHistory", "requestDetails"} {
-		if !tableExists(tx, table) {
+		if !r.tableExistsInTx(tx, table) {
 			continue
 		}
 		if _, err := tx.Exec(`UPDATE `+table+` SET provider = ? WHERE provider = ?`, newID, oldID); err != nil {

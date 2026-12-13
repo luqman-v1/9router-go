@@ -166,8 +166,19 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		// every other OpenAI-lane executor uses, so a bare [DONE] or an
 		// in-band provider error is repaired the house way.
 		flusher := proxy.WriteSSEHeaders(w)
+		// An upstream that sends headers and then goes silent must not hold
+		// the client open forever. The same idle watchdog every other
+		// streaming lane installs turns the silence into a readable stream
+		// error, which (unlike a bare hang) also lets the turn be logged.
+		stream := proxy.NewStallReaderWithContext(req.Ctx, resp.Body,
+			req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "autoclaw")
+		// SSECopy returns as soon as it sees the terminal [DONE] frame, without
+		// reading to EOF, so the read loop never stops the watchdog timer. Close
+		// the reader on every exit path or the armed timer fires after the budget
+		// and logs a false "stall detected" for a stream that already finished.
+		defer func() { _ = stream.Close() }()
 		var streamUsage *translator.OpenAIUsage
-		return proxy.SSECopy(w, resp.Body, flusher, func(chunk []byte) {
+		return proxy.SSECopy(w, stream, flusher, func(chunk []byte) {
 			markTTFT(req, req.StartTime)
 			if req.Ctx != nil {
 				streamUsage = captureUsageFromSSEChunk(req.Ctx, streamUsage, chunk)
@@ -175,7 +186,12 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		})
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+	bodyReader := autoclawBodyReader(req, resp.Body)
+	// io.ReadAll stops at MaxUpstreamBodyBytes or at EOF; either way the
+	// watchdog must be stopped explicitly so a body that hit the cap cannot
+	// leave the timer armed to log a stall after the response was relayed.
+	defer func() { _ = bodyReader.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(bodyReader, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return fmt.Errorf("autoclaw: read non-stream response: %w", err)
 	}
@@ -192,10 +208,37 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		}
 		raw = folded
 	}
+	// The folded body carries the upstream's real usage, including the
+	// cached-prompt count. The streaming path captures it per chunk; this
+	// path used to write the body and return, so the handler fell back to a
+	// body-size estimate that recorded cache=0 and billed a 75k-token turn as
+	// a few dozen tokens.
+	if usage := translator.ParseResponseUsage(raw); usage != nil {
+		translator.SetUsage(req.Ctx, usage)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	_, writeErr := w.Write(raw)
 	return writeErr
+}
+
+// autoclawBodyReader bounds the non-stream response read. AutoClaw always
+// streams upstream and the gateway folds that SSE into one JSON body, so the
+// upstream can send 200 headers and then go silent while it prefills a large
+// prompt. Without a watchdog io.ReadAll blocks until the client gives up,
+// unlike the streaming lane, which installs one. The idle budget is the same
+// provider/config stall timeout the streaming lane uses.
+//
+// It returns an io.ReadCloser, not an io.Reader: the caller must close it so
+// the watchdog timer is stopped and the upstream socket is released even when
+// the read ends at the byte cap rather than at EOF.
+func autoclawBodyReader(req *Request, body io.Reader) io.ReadCloser {
+	rc, ok := body.(io.ReadCloser)
+	if !ok {
+		return io.NopCloser(body)
+	}
+	timeout := req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout())
+	return proxy.NewStallReaderWithContext(req.Ctx, rc, timeout, "autoclaw-nonstream")
 }
 
 // autoclawRequestedModel resolves the model id this turn is addressed to.

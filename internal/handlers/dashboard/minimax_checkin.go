@@ -67,7 +67,9 @@ func (h *DashboardHandler) CheckMiniMaxCode(ctx context.Context, a minimaxchecki
 			}
 			userID = id.realUserID
 		}
-		env, err := miniMaxCodeAccountCallQuery(ctx, site, miniMaxCheckinStatusPath, access, userID, nil, miniMaxCheckinQuery, "check-in")
+		env, err := retryMiniMaxCheckinCall(ctx, func() (map[string]any, error) {
+			return miniMaxCodeAccountCallQuery(ctx, site, miniMaxCheckinStatusPath, access, userID, nil, miniMaxCheckinQuery, "check-in status")
+		})
 		if err != nil {
 			return minimaxcheckin.Result{}, err
 		}
@@ -78,7 +80,9 @@ func (h *DashboardHandler) CheckMiniMaxCode(ctx context.Context, a minimaxchecki
 		if !needClaim {
 			return minimaxcheckin.Result{Outcome: outcome, Credit: credit, Streak: streak}, nil
 		}
-		claimEnv, err := miniMaxCodeAccountCallQuery(ctx, site, miniMaxCheckinClaimPath, access, userID, map[string]any{}, miniMaxCheckinQuery, "check-in")
+		claimEnv, err := retryMiniMaxCheckinCall(ctx, func() (map[string]any, error) {
+			return miniMaxCodeAccountCallQuery(ctx, site, miniMaxCheckinClaimPath, access, userID, map[string]any{}, miniMaxCheckinQuery, "check-in claim")
+		})
 		if err != nil {
 			return minimaxcheckin.Result{}, err
 		}
@@ -144,13 +148,13 @@ func evaluateMiniMaxCheckinPanel(env map[string]any) (outcome minimaxcheckin.Out
 	data := nestedMap(env, "data")
 	rawDays, _ := data["days"].([]any)
 	if len(rawDays) == 0 {
-		return "", 0, 0, false, fmt.Errorf("check-in: no panel in the reply")
+		return "", 0, 0, false, fmt.Errorf("check-in status: no panel in the reply")
 	}
 	days := make([]map[string]any, 0, len(rawDays))
 	for _, raw := range rawDays {
 		d, ok := raw.(map[string]any)
 		if !ok {
-			return "", 0, 0, false, fmt.Errorf("check-in: malformed panel")
+			return "", 0, 0, false, fmt.Errorf("check-in status: malformed panel")
 		}
 		days = append(days, d)
 	}
@@ -163,13 +167,13 @@ func evaluateMiniMaxCheckinPanel(env map[string]any) (outcome minimaxcheckin.Out
 		}
 	}
 	if len(days) != 7 {
-		return "", 0, 0, false, fmt.Errorf("check-in: malformed panel")
+		return "", 0, 0, false, fmt.Errorf("check-in status: malformed panel")
 	}
 	todayIdx := -1
 	todayCount, claimableCount := 0, 0
 	for i, d := range days {
 		if usageNum(d["day_no"], 0) != float64(i+1) {
-			return "", 0, 0, false, fmt.Errorf("check-in: malformed panel")
+			return "", 0, 0, false, fmt.Errorf("check-in status: malformed panel")
 		}
 		if isToday, _ := d["is_today"].(bool); isToday {
 			todayCount++
@@ -180,7 +184,7 @@ func evaluateMiniMaxCheckinPanel(env map[string]any) (outcome minimaxcheckin.Out
 		}
 	}
 	if todayCount > 1 || claimableCount > 1 {
-		return "", 0, 0, false, fmt.Errorf("check-in: malformed panel")
+		return "", 0, 0, false, fmt.Errorf("check-in status: malformed panel")
 	}
 	if todayIdx < 0 {
 		return minimaxcheckin.OutcomeInactive, 0, 0, false, nil
@@ -220,7 +224,7 @@ func evaluateMiniMaxCheckinClaim(env map[string]any, streakBefore int) (minimaxc
 	case 2:
 		return minimaxcheckin.OutcomeDone, credit, streak, nil
 	default:
-		return "", 0, 0, fmt.Errorf("check-in: unknown claim_result %v", data["claim_result"])
+		return "", 0, 0, fmt.Errorf("check-in claim: unknown claim_result %v", data["claim_result"])
 	}
 }
 

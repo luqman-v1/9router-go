@@ -180,17 +180,18 @@ func (h *Handler) HandleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ttl := auth.SessionTTL(h.Repo)
 	session, err := auth.SignWith(auth.Secret(), time.Now(), auth.SessionClaims{
 		Authenticated: true,
 		Saml:          true,
 		SamlEmail:     profile.Email,
 		SamlName:      profile.Name,
-	})
+	}, ttl)
 	if err != nil {
 		redirectToLoginError(w, r, "saml_session_failed")
 		return
 	}
-	auth.SetCookie(w, r, session)
+	auth.SetCookie(w, r, session, ttl)
 	http.Redirect(w, r, "/dashboard", http.StatusFound)
 }
 

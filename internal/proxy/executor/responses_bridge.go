@@ -252,7 +252,7 @@ func StreamChatToResponses(ctx context.Context, w http.ResponseWriter, upstream 
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
+	hw := proxy.NewHeartbeatWriterResponses(ctx, w, 0)
 	defer hw.Close()
 	flusher := proxy.WriteSSEHeaders(hw)
 
@@ -324,6 +324,10 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 	// the fitted name would leave the client holding a tool_call it never
 	// declared, which is the same class of break the fitting exists to avoid.
 	if req.IsStream {
+		// sseStream installs the Responses keep-alive itself via
+		// IsResponsesClient; wrapping w in a second HeartbeatWriter here put
+		// two tickers on one client, and the outer one emitted its own
+		// synthetic id before the inner's first frame.
 		return sseStream(sseStreamOpts{
 			W: w, Upstream: upstream, Translate: false,
 			StartTime: req.StartTime, TTFT: req.TTFT, Buf: req.ResponseBuf, Ctx: req.Ctx,

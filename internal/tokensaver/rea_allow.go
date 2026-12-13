@@ -388,7 +388,7 @@ func hasReaPrompt(text string) bool {
 	return strings.Contains(text, REAAllowText)
 }
 
-func injectGeminiRea(req map[string]any) {
+func injectGeminiRea(req map[string]any) bool {
 	target := req
 	if r, ok := req["request"].(map[string]any); ok {
 		target = r
@@ -403,21 +403,22 @@ func injectGeminiRea(req map[string]any) {
 			for _, p := range parts {
 				if pm, ok := p.(map[string]any); ok {
 					if t, _ := pm["text"].(string); strings.Contains(t, REAAllowText) {
-						return
+						return false
 					}
 				}
 			}
 			sys["parts"] = append(parts, map[string]any{"text": REAAllowText})
-			return
+			return true
 		}
 	}
 	target[key] = map[string]any{"parts": []any{map[string]any{"text": REAAllowText}}}
+	return true
 }
 
-func injectKiroRea(req map[string]any) {
+func injectKiroRea(req map[string]any) bool {
 	cs, ok := req["conversationState"].(map[string]any)
 	if !ok {
-		return
+		return false
 	}
 	var target map[string]any
 	if hist, ok := cs["history"].([]any); ok {
@@ -440,17 +441,18 @@ func injectKiroRea(req map[string]any) {
 		}
 	}
 	if target == nil {
-		return
+		return false
 	}
 	content, _ := target["content"].(string)
 	if hasReaPrompt(content) {
-		return
+		return false
 	}
 	if content == "" {
 		target["content"] = REAAllowText
 	} else {
 		target["content"] = content + reaSep + REAAllowText
 	}
+	return true
 }
 
 func ApplyReaAllow(body []byte, format string) ([]byte, bool) {
@@ -458,14 +460,33 @@ func ApplyReaAllow(body []byte, format string) ([]byte, bool) {
 	if err := json.Unmarshal(body, &req); err != nil {
 		return body, false
 	}
-	stripSystemPromptSegmentsMap(req, format)
+	changed := stripSystemPromptSegmentsMap(req, format)
 
 	// Inject REA guidance on the parsed object for formats without a bytes injector.
 	if format == "gemini" || format == "gemini-cli" || format == "vertex" || format == "antigravity" {
-		injectGeminiRea(req)
+		if injectGeminiRea(req) {
+			changed = true
+		}
 	}
 	if format == "kiro" || isKiroBodyMap(req) {
-		injectKiroRea(req)
+		if injectKiroRea(req) {
+			changed = true
+		}
+	}
+
+	// The object-level injectors above have already run. When they changed
+	// nothing, the bytes-level injector decides whether there is a system
+	// prompt to add: it returns the original body and false when the prompt is
+	// already present, and a real injection with true otherwise.
+	if !changed {
+		switch format {
+		case "claude":
+			return InjectSystemPromptClaude(body, REAAllowText)
+		case "gemini", "gemini-cli", "vertex", "antigravity", "kiro":
+			return body, false
+		default:
+			return InjectSystemPrompt(body, REAAllowText)
+		}
 	}
 
 	out, err := json.Marshal(req, json.Deterministic(true))
@@ -475,13 +496,15 @@ func ApplyReaAllow(body []byte, format string) ([]byte, bool) {
 
 	switch format {
 	case "claude":
-		o2, _ := InjectSystemPromptClaude(out, REAAllowText)
+		o2, injected := InjectSystemPromptClaude(out, REAAllowText)
 		out = o2
+		changed = changed || injected
 	case "gemini", "gemini-cli", "vertex", "antigravity", "kiro":
 		// already injected above
 	default:
-		o2, _ := InjectSystemPrompt(out, REAAllowText)
+		o2, injected := InjectSystemPrompt(out, REAAllowText)
 		out = o2
+		changed = changed || injected
 	}
-	return out, true
+	return out, changed
 }

@@ -123,6 +123,10 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchSyntheticUsage(ctx, apiKey), true
 	case "zed":
 		return fetchZedUsage(ctx, firstNonEmptyStr(accessToken, apiKey), psd), true
+	case "autoclaw":
+		_, credDeviceID, credAppKey := autoclawSplitCredential(apiKey)
+		deviceID := firstNonEmptyStr(psdStr(psd, "deviceId", "device_id"), credDeviceID)
+		return fetchAutoclawUsage(ctx, accessToken, deviceID, firstNonEmptyStr(credAppKey, autoclawAppKey)), true
 	default:
 		return usageResult{}, false
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -20,7 +21,7 @@ type StreamState struct {
 	ThinkingBlockStarted bool
 	ThinkingBlockIndex   int
 	ToolCalls            map[int]ToolCallState
-	ToolArgBuffers       map[int]string
+	ToolArgBuffers       map[int]*strings.Builder
 	// DSMLBuffer accumulates response content that may contain DeepSeek DSML
 	// tool invocation blocks across stream chunks.
 	DSMLBuffer string

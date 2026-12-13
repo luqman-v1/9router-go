@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/acp"
 )
 
 // fakeBannerACP builds a fake agy that answers session/prompt with a single
@@ -188,17 +190,7 @@ func newPipeClient(t *testing.T, reply func(id json.RawMessage, prompt string) s
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	c := &Client{
-		cmd:      &exec.Cmd{},
-		stdin:    inW,
-		stdout:   outR,
-		stderr:   io.NopCloser(strings.NewReader("")),
-		pending:  make(map[string]*rpcRequest),
-		notifyCh: make(chan notification, 256),
-		done:     make(chan struct{}),
-		waitDone: make(chan struct{}),
-	}
-	close(c.waitDone)
+	c := acp.NewPipeClient(inW, outR, io.NopCloser(strings.NewReader("")))
 
 	serverDone := make(chan struct{})
 	go func() {
@@ -235,7 +227,7 @@ func newPipeClient(t *testing.T, reply func(id json.RawMessage, prompt string) s
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
-		c.readLoop()
+		c.ReadLoop()
 	}()
 
 	t.Cleanup(func() {
@@ -243,7 +235,7 @@ func newPipeClient(t *testing.T, reply func(id json.RawMessage, prompt string) s
 		_ = inR.Close()
 		<-serverDone
 		<-readDone
-		<-c.done
+		<-c.Done()
 	})
 	return c
 }

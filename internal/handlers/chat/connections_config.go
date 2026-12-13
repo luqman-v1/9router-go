@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"9router/proxy/internal/constants"
+	"9router/proxy/internal/headerquota"
 	"9router/proxy/internal/providers"
 	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/updater"
@@ -176,7 +177,19 @@ func (h *ChatHandler) getProviderConfigCtx(ctx context.Context, provider string,
 		cloned.ProxyPoolID = connData.ProxyPoolID
 		baseCfg = &cloned
 	}
-	return h.applyProviderOverrides(ctx, provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg))), nil
+
+	// A per-connection quotaHeaders override (issue #2137) wins over the
+	// provider preset: the same provider id can front upstreams that spell
+	// the quota headers differently. The config is cloned, so the shared
+	// registry entry is never mutated.
+	if connData != nil {
+		if names := headerquota.ResolveNames(baseCfg, connData.ProviderSpecificData); names.Enabled() && names != baseCfg.QuotaHeaders {
+			cloned := *baseCfg
+			cloned.QuotaHeaders = names
+			baseCfg = &cloned
+		}
+	}
+	return h.applyProviderOverrides(ctx, provider, h.withCodexIdentity(provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg)))), nil
 }
 
 // resolveEdgeRelay returns the edge relay an assigned pool puts in front of a

@@ -68,25 +68,25 @@ func TestParseDailyDataPure(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
-		want func(map[string]any) bool
+		want func(*dailyUsageRow) bool
 	}{
 		{
 			"empty string", "",
-			func(m map[string]any) bool { return len(m) == 0 },
+			func(row *dailyUsageRow) bool { return row.Requests == 0 },
 		},
 		{
 			"valid JSON", `{"requests":5,"cost":1.5}`,
-			func(m map[string]any) bool {
-				return m["requests"].(float64) == 5 && m["cost"].(float64) == 1.5
+			func(row *dailyUsageRow) bool {
+				return row.Requests == 5 && row.Cost == 1.5
 			},
 		},
 		{
 			"malformed JSON", "not json",
-			func(m map[string]any) bool { return len(m) == 0 },
+			func(row *dailyUsageRow) bool { return row.Requests == 0 },
 		},
 		{
 			"JSON null", "null",
-			func(m map[string]any) bool { return len(m) == 0 },
+			func(row *dailyUsageRow) bool { return row.Requests == 0 },
 		},
 	}
 	for _, tt := range tests {
@@ -97,88 +97,6 @@ func TestParseDailyDataPure(t *testing.T) {
 			}
 			if !tt.want(got) {
 				t.Errorf("parseDailyData(%q) = %v, want condition satisfied", tt.raw, got)
-			}
-		})
-	}
-}
-
-func TestGetJSONIntComprehensive(t *testing.T) {
-	m := map[string]any{
-		"count":   float64(42),
-		"invalid": "not a number",
-	}
-	tests := []struct {
-		name string
-		m    map[string]any
-		key  string
-		want int
-	}{
-		{"float64 stored", m, "count", 42},
-		{"missing key", m, "missing", 0},
-		{"non-numeric value", m, "invalid", 0},
-		{"nil map", nil, "key", 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := getJSONInt(tt.m, tt.key)
-			if got != tt.want {
-				t.Errorf("getJSONInt() = %d, want %d", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestGetJSONFloatComprehensive(t *testing.T) {
-	m := map[string]any{
-		"price":   float64(3.14),
-		"invalid": "not a float",
-	}
-	tests := []struct {
-		name string
-		m    map[string]any
-		key  string
-		want float64
-	}{
-		{"float64 stored", m, "price", 3.14},
-		{"missing key", m, "missing", 0},
-		{"non-numeric value", m, "invalid", 0},
-		{"nil map", nil, "key", 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := getJSONFloat(tt.m, tt.key)
-			if got != tt.want {
-				t.Errorf("getJSONFloat() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestGetJSONMapComprehensive(t *testing.T) {
-	nested := map[string]any{"foo": "bar"}
-	m := map[string]any{
-		"existing": nested,
-		"notamap":  "stringval",
-	}
-	tests := []struct {
-		name string
-		m    map[string]any
-		key  string
-	}{
-		{"existing map", m, "existing"},
-		{"missing key creates new map", m, "newKey"},
-		{"non-map value returns new map", m, "notamap"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := getJSONMap(tt.m, tt.key)
-			if got == nil {
-				t.Fatal("getJSONMap() returned nil")
-			}
-			if tt.key == "existing" {
-				if got["foo"] != "bar" {
-					t.Errorf("getJSONMap() = %v, want nested map with foo=bar", got)
-				}
 			}
 		})
 	}

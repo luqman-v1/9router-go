@@ -85,3 +85,30 @@ func TestSanitizeCommandcodeGoatChatBody_DropsEmptyStringUserAndSystem(t *testin
 		t.Fatalf("messages = %+v, want only non-empty user message", req.Messages)
 	}
 }
+
+// The chat lane rejects reasoning_effort "none" with 400 (`expected one of
+// "off"|"low"|...`) and muse-ember refuses "off" too, so "none" is dropped;
+// other levels pass unchanged.
+func TestSanitizeCommandcodeGoatChatBody_EffortNoneDropped(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`{"reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`, ""},
+		{`{"reasoning_effort":"none"}`, ""},
+		{`{"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`, "high"},
+	} {
+		var req map[string]any
+		if err := json.Unmarshal(sanitizeCommandcodeGoatChatBody([]byte(tc.in)), &req); err != nil {
+			t.Fatalf("%s: unmarshal: %v", tc.in, err)
+		}
+		got, has := req["reasoning_effort"]
+		if tc.want == "" && has {
+			t.Errorf("%s: reasoning_effort = %v, want absent", tc.in, got)
+		}
+		if tc.want != "" && got != tc.want {
+			t.Errorf("%s: reasoning_effort = %v, want %q", tc.in, got, tc.want)
+		}
+	}
+	untouched := []byte(`{"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`)
+	if got := sanitizeCommandcodeGoatChatBody(untouched); string(got) != string(untouched) {
+		t.Errorf("body without a fix was re-marshalled: %s", got)
+	}
+}

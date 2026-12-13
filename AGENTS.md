@@ -190,6 +190,7 @@ Whenever you **add a provider, add/update a model, or touch routing limits**, yo
 4. **Full sweep, not spot checks.** For any data-correctness change to limits/capabilities, sweep the whole published catalog (`ProviderModels` × `GetCapabilitiesDetailForModel`), not just the provider you were asked about. Classify every floor hit: non-LLM (window N/A), router/web mode, floor-is-the-true-window, real bug with a source, or genuinely unpublished. Fix the ones with a source; never invent a number for the unpublished ones.
 5. **Pin it with a regression test.** Add the model to `internal/providers/catalog_sweep_test.go` (`TestCatalogSweepNoFloorWhereSourceExists`) or a focused table-driven test asserting the exact window. A capability/limit fix without a test that fails on the floor value is not done.
 6. **Catalog reader sanity.** If the model id carries a vendor namespace or `:suffix` (`hf:openai/gpt-oss-120b`, `meta-llama/...:free`), confirm `GetCatalogLimits` resolves it via `catalogBaseID` and that the provider has its models.dev alias in `ProviderAliases` (`together→togetherai`, `github→github-copilot`, `kilo-gateway→kilo`, `codex→openai`). A missing alias silently drops the whole provider's catalog to the floor.
+7. **Verify both client lanes, not just the wire.** Every provider is reachable from two client lanes — OpenAI (`POST /v1/chat/completions`, `HandleChatCompletions`) and Claude (`POST /v1/messages`, `HandleMessages`) — and they converge only after `TranslateClaudeToOpenAI`. That translation drops whatever `ClaudeRequest`/`OpenAIRequest` (`internal/translator/types.go`) do not model: today `metadata` (Claude Code's `metadata.user_id` session) and `prompt_cache_key` never reach an OpenAI-lane upstream, and Claude content blocks (`tool_result`, `<system-reminder>`) reshape the first user message every turn. So a fix verified on the OpenAI lane alone is **not** verified: before declaring done, confirm the Claude lane too — session/affinity identity (`handlerutil.ExtractSessionID` reads headers only; a body-carried id must be lifted into ctx, as `claudeSessionIDFromBody` now does in both handlers), conversation pinning for `BindsConversations` providers, and any per-request body field the executor rebinds on recovery. Add a regression test whose body is shaped like the failing lane (Claude content blocks + `metadata`), not only the lane your client happened to use. The free-pi ownership 403s on Claude Code deep-research shipped twice (§3.E) because both fixes were proven on the OpenAI lane only.
 
 ---
 
@@ -261,14 +262,19 @@ looks. A large pure-Go library is fine; a small one that needs cgo is not.
 
 - **A new dependency is allowed. Do not refuse one on the grounds that it looks heavy.** Judge it by the two conditions below, not by its import graph or download size. Opaque or heavyweight is a reason to measure the cost and say so; it is not a reason to declare the approach impossible.
 - **The two conditions are mandatory and both are cheap to check. Run them before proposing the dependency, not after:**
-  1. **Portability.** Every pair in `CROSS_TARGETS` still builds with cgo disabled. Read the list from the `Makefile` rather than restating it, so a target added there cannot be forgotten here:
+  1. **Portability — the whole module, every target, cgo off.** The guarantee is per *package*, not per *binary*: `CROSS_TARGETS` publishes `./cmd/9router-go/`, but a `go.mod` change can break a package that only the release binary does not import (`cmd/9router-tray`, `internal/tray`, `internal/dbtest`, `tools/sitegen`, …). The check must cover the **module**, not the release binary.
+     **The local check is `make dep-check`** — compile-free, seconds, and it catches the two breakages a dependency actually introduces:
      ```bash
-     for pair in $(grep -E '^CROSS_TARGETS *:=' Makefile | sed 's/.*:=[[:space:]]*//'); do
-       CGO_ENABLED=0 GOOS=${pair%-*} GOARCH=${pair#*-} \
-         go build -o /dev/null ./cmd/9router-go/ || echo "FAIL $pair"
-     done
+     make dep-check
      ```
-     This needs `web/dist` to exist first (`make web-build`), because `web/embed.go` is a `//go:embed all:dist` directive — a fresh clone fails here for that reason and not for portability. `make cross` runs the same loop but also invokes `web-build`, so it needs Bun; the raw loop is the cheap check for a Go-only change.
+     It resolves every package of the module against every `CROSS_TARGETS` pair with `CGO_ENABLED=0`, using `go list`, so a package with no files for that target fails the check. That covers both a dependency that ships files for only some platforms, and a dependency that needs cgo and has no `!cgo` stub (with cgo off, a cgo-only package has no files for the target at all). A cgo package that *does* have a `!cgo` stub is portable by design and is correctly not reported.
+     **The authoritative check is CI's `portability` job**, which compiles the whole module for every target (`make cross-check`) — it sees type errors and incompatible APIs, which no compile-free check can. Read the target list from the `Makefile` rather than restating it, so a target added there cannot be forgotten:
+     ```bash
+     # what CI runs; not a local step (§4.I)
+     make cross-check
+     ```
+     `go build -o /dev/null ./...` compiles every package in the module and fails on the first one that does not compile for that target — the multi-package `-o /dev/null` form still reports compile errors and still exits non-zero. The module has 88 packages; `./cmd/9router-go/` alone pulls 692 (its own transitive closure), which is why this costs 20+ minutes and why the local check is the compile-free one.
+     Both need `web/dist` to exist first (`make web-build`), because `web/embed.go` is a `//go:embed all:dist` directive — a fresh clone fails here for that reason and not for portability.
   2. **A coherent module graph.** `go mod tidy` leaves `go.mod` unchanged, and a module the repository actually imports is listed as a **direct** require rather than `// indirect`.
 - **Never claim a library cannot be used without building it.** A statement about *build* behaviour costs one command to verify, so verify it. An unverified "this is impossible here" is the expensive mistake: it discards a working approach, and the redesign that follows is paid for by everyone who later has to work around its absence.
 - **State the cost you measured rather than the cost you assumed.** When an approach has a heavier and a lighter variant, name both and their measured difference — binary size, module count, or both — so the choice is made on a number. Prefer the lighter variant when it meets the requirement; take the heavier one when the requirement genuinely needs what it adds, and say which requirement that is.
@@ -298,6 +304,58 @@ change must hold on both engines.
 - **A shim is done only when it is proven equal.** Add differential tests that run the exact production expressions on SQLite and PG16 and compare values, including JSON array paths (`$.a[0].b`), JSON `null` vs SQL `NULL`, type coercion, and reserved keywords. Quote reserved identifiers in `CREATE FUNCTION` (`"json_array"`); unquoted calls still resolve after that. Green SQLite-only CI is not evidence for the PG path.
 - **CI must exercise PG, not just build it.** Any PR touching `internal/db` or `internal/dbmigrate` must pass a PG16 smoke job: boot with `DATABASE_URL`, run schema bootstrap, execute the shim expressions used in production, and complete an export/import round-trip. The SQLite suite staying green does not satisfy this.
 - **Reviewers:** before approving, verify both schema lists, the parity test, and the PG smoke result. A missing side, a missing differential test, or a missing PG smoke job is a blocker.
+
+### I. Where Compilation Happens: Local vs. CI (MANDATORY)
+
+**The rule: local development compiles for the host OS only. Cross-platform compilation is CI's job, and CI already does it on every PR.**
+
+This is not a preference about taste; it is a measured cost. On the reference dev box (4 vCPU, 11 GB RAM, go1.27.4, `CGO_ENABLED=0`, `GOAMD64=v1`):
+
+| Command | Cold build cache | Warm build cache |
+|---|---|---|
+| `make cross` (8 binaries, 6 targets + tray + noavx) | **18m06s** | 42s |
+| `make -j4 cross` | 14m20s | — |
+| one target (`GOOS=windows GOARCH=amd64 go build ./cmd/9router-go/`) | 98s | 0.5s |
+| one target, full rebuild (`-a`) | 158s | — |
+| `go build ./...` for one foreign target | 186s | 59s |
+| `go vet ./...` (host) | 276s | 127s |
+| `go test -run XXX_NONE ./...` (compile only) | 306s | — |
+
+Three findings drive the policy:
+
+1. **The dependency closure, not the binary, is the cost.** `cmd/9router-go` pulls **692 packages**; the module has 88. Every distinct `GOOS/GOARCH` compiles all of them from scratch, because Go's build cache is keyed per target. `make cross` therefore pays the closure eight times.
+2. **PGO invalidates the whole closure per target.** `cmd/9router-go/default.pgo` is applied by default. A cold build with PGO took **233s**; the same build with `-pgo=off` took **89s**. The PGO-instrumented dependency artifacts are not reusable by a non-PGO build (the second build did not drop to ~3s), so PGO does not just slow the main package down — it makes every target's dependency tree a from-scratch compile.
+3. **Unbounded parallelism makes it worse, not better.** `make cross` runs `make -j` with no job limit, so seven `go build` invocations each spawn up to four compiler processes: ~28 processes on 4 cores and 11 GB, with swap pressure. `-j4` was 21% faster than unbounded.
+
+**What this means in practice:**
+
+- **Do NOT run `make cross` locally as a development step.** It is a release-path command. Run it only when the task is explicitly about the release artifacts themselves.
+- **Do NOT run `make cross` or `make cross-check` locally as a prerequisite.** CI's `portability` job runs the sweep on every PR (see §4.F condition 1 for the two levels, and §8 for the `make dep-check` shortcut). A red `portability` job in CI is the portability verdict; a red `cross` job is the release-artifact verdict.
+- **What you DO run locally**, and what is expected to be green before a PR is opened:
+  ```bash
+  make build          # host binary (linux/amd64) — the ordinary compile
+  rtk go test ./...   # unit tests on the host
+  make vet-svelte     # after a web change
+  ```
+  `make build` compiles for the host OS with the same `CGO_ENABLED=0` / `GOAMD64=v1` settings the release targets use, so a host build is a real portability smoke test of the host target — it is not a weaker check than a cross build of the host target, it is the same build with a different output path.
+- **A change that plausibly breaks another platform is still not a local cross build.** The class of bug the `portability` job exists for is a build tag, a `syscall`, a cgo dependency, or a `GOOS`-conditional file that compiles on the host and not elsewhere. Those are found by CI, which runs the same command on every PR, and they are found there on the PR that introduces them — which is exactly when you want to learn about them. A local pre-flight of the same loop costs 20+ minutes and finds the same thing earlier on a machine the contributor has to keep free for the rest of the day.
+- **The one exception: a `go.mod` / dependency change.** Then the portability question changes *what you write* — a dependency that needs cgo, or that ships files for only some platforms, breaks the "single portable binary" guarantee at once. Run **`make dep-check`** (§4.F condition 1): it resolves every package of the module against every `CROSS_TARGETS` pair with cgo off, and it is **compile-free**, so it costs seconds instead of the 20+ minutes `make cross-check` spends recompiling the 692-package closure per target. Measured cold, side by side on the reference box: `dep-check` **8.9s**, `cross-check` **20m34s**. What `dep-check` cannot see is a *type* error or an incompatible API — that is what CI's `portability` job proves, on the PR.
+
+**What CI does, so nothing is lost by not doing it locally** (`.github/workflows/ci.yml`):
+
+| Job | What it proves | Runs on |
+|---|---|---|
+| `test` | `go test ./... -v` with coverage (`-covermode=atomic -coverpkg=./...`, gate vs `.github/coverage-baseline.txt`), host binary builds with PGO asserted. Static analysis (`go vet` included) is the `lint` job's govet — no separate vet step here | every PR |
+| `e2e` | dashboard E2E in real Chromium against the built binary, sharded 4-way (`bun test --shard=K/4`) | every PR |
+| `cross` | `make cross` — all eight release artifacts — then `file`-asserts each artifact's architecture and verifies `SHA256SUMS.txt` | every PR |
+| `portability` | `make cross-check` — the whole-module portability sweep for every `CROSS_TARGETS` pair (§4.F condition 1) | every PR |
+| `windows-service` | `internal/service` tests and the tray binary, on a real Windows runner | every PR |
+| `race` | `-race` on the packages a PR changes; full `./...` on push to `main` and nightly | every PR |
+| `integration`, `docker` | the runtime contracts | every PR |
+
+The `cross` + `portability` jobs are not a lighter gate than the old local loop: `cross` runs the same `make cross` the release runs, and `portability` compiles the **whole module** for every target, which is strictly more than the old `./cmd/9router-go/` loop. The difference is only *where the minutes are spent* — and, since 2026-12-12, that they run in parallel instead of serially on one runner.
+
+**Do not "optimize" the local workflow by skipping the host build.** `make build` is the compile that matters for development, and it is the one that stays.
 
 ---
 
@@ -377,7 +435,7 @@ Use `net/http/httptest` (`httptest.NewRecorder()`, `httptest.NewRequest()`, and 
 
 Unit tests call handlers directly or mount a hand-built router, so they cannot see a regression in the wiring production actually uses. The suite in `internal/integration/` closes that gap: it boots `app.ProvideRouter` (the real middleware stack and route table) on a real HTTP listener against a temporary SQLite database, with every provider call intercepted by a fake `httptest` upstream seeded through `providerConnections.data.baseUrl`. `internal/integration/bootfx/` boots the full fx graph — `DatabaseModule` and `ServerModule` included — once, in its own test binary.
 
-1. **Run them with `make test-integration`** (or `go test -tags=integration ./internal/integration/...`). The tag keeps `go test ./...` fast; the CI `integration` job runs the suite on every PR, so a regression in routing, auth, account rotation, or usage accounting fails on the PR that introduces it instead of on a user's next request.
+1. **Run them with `make test-integration`** (or `go test -tags=integration ./internal/integration/...`). The tag keeps `go test ./...` fast; the CI `integration` job runs the suite on every PR, so a regression in routing, auth, account rotation, or usage accounting fails on the PR that introduces it instead of on a user's next request. `-race` on that job is conditional since 2026-12-12: a PR gets it only when the diff touches a concurrency-critical package (`internal/handlers/chat`, `internal/proxy`, `internal/middleware`, `internal/usagetracker`, `internal/modelbreaker`, `internal/resilience`); measured, the flag alone multiplies the suite ~15x (0.08s → 1.18s on the same test), so the unconditional form cost 435s of a PR that often changed no concurrent code. Push to `main` and nightly always race. Locally, `make test-integration` still races.
 2. **Use the harness helpers, never raw setup.** `newProviderEnv(t)` is the common fixture: an `Env` with one DeepSeek connection aimed at a fake upstream. `newEnv(t)` is the bare gateway. Both open the database, apply the real schema bootstrap, and seed a client API key; `newEnv` also pins the token savers off so upstream payloads stay comparable byte for byte. Add connections with `env.AddConnection(t, ...)` and combos with `env.AddCombo(t, ...)`.
 3. **Every helper takes the running test as its first argument.** `Env` holds no `*testing.T`: capturing the parent would make a failing `t.Run` call `FailNow` on the parent from the subtest's goroutine, which the `testing` package reports as "subtest may have called FailNow on a parent test" and attributes to the wrong line.
 4. **Never let a test reach the network.** A provider must be an `env.NewUpstream(t, ...)` fake, and the fake must assert what the gateway sent (`upstream.Last(t).Model(t)`, `.Header`). `AddConnection` reads the stored row back and fails when the fake URL did not persist, because an empty `data.baseUrl` falls through to the real provider URL from `providers.KnownProviders`. No real provider credential may be required for the suite to pass.
@@ -601,7 +659,7 @@ A change to what the dashboard **shows, copies, submits, or names** is not verif
 4. **Keep the display value and the storage key separate.** Upstream holds them in two variables (`providerDisplayAlias` for what the operator sees and copies, `providerStorageAlias` for the key rows are saved under — `providers/[id]/page.js:194-219`). Conflating them is what made the copy button emit an unroutable id. When a PR touches either alias, the e2e test must assert the copied value resolves through the gateway's alias map, not just that it "looks right" on screen.
 5. **A changed unit test is a question, not an answer.** Reviewers must ask why an old expectation was removed before approving; see §5.C.5. Green CI after a test edit is not evidence that the behaviour stayed correct.
 
-Run the suite with `cd web && bun run e2e` (needs a built `9router-go` at the repo root). CI runs it in the `test` job on every PR.
+Run the suite with `cd web && bun run e2e` (needs a built `9router-go` at the repo root). CI runs it in the `e2e` job on every PR, sharded 4-way (`bun test e2e/ --shard=K/4`): each shard is its own runner, which is why the hardcoded per-file ports in `startDashboard(...)` calls cannot collide there (in-runner `--parallel` would collide — two file pairs share ports 20421/20431). Locally, `bun run e2e` still runs the whole suite serially.
 
 ---
 
@@ -635,13 +693,22 @@ When tasked with syncing a feature, bugfix, or provider from upstream:
    ```bash
    rtk go test ./...
    make build
-   # Any change to go.mod needs the portability gate (§4.F): the five release
-   # targets must still build with CGO disabled, or the "single portable binary"
-   # guarantee has quietly become a per-platform build.
-   for pair in $(grep -E '^CROSS_TARGETS *:=' Makefile | sed 's/.*:=[[:space:]]*//'); do
-     CGO_ENABLED=0 GOOS=${pair%-*} GOARCH=${pair#*-} \
-       go build -o /dev/null ./cmd/9router-go/ || echo "FAIL $pair"
-   done
+   # Cross-platform compilation is CI's job, not a local step (§4.I). The
+   # `cross` and `portability` CI jobs run `make cross` and the
+   # whole-module portability sweep in parallel on every PR. Do NOT run
+   # `make cross` or `make cross-check` locally as a prerequisite — it
+   # costs 20+ minutes and CI already proves it on the PR that
+   # introduces the change.
+   #
+   # The one exception: a change to go.mod / a new dependency. Then the
+   # portability answer changes what you write, so run the compile-free
+   # local check (§4.F condition 1) — seconds, not minutes:
+   #
+   #   make dep-check
+   #
+   # It catches a dependency that needs cgo, or that ships files for only
+   # some platforms. A type error or an incompatible API is invisible to
+   # it — CI's `portability` job proves that, on the PR.
    make vet-svelte   # svelte-check ratchet — see §6.E
    # A UI change also has to clear the first-paint budget (§6.G): the bundle
    # must come from the gateway's own origin, the icon font must stay
@@ -780,25 +847,28 @@ go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 # The full 141-finding baseline (not the diff) is printed by the same command
 # with no --new-from-rev; the lint step is a ratchet, not a clean tree.
 
-# Cross-compile check (CI `cross` job: identical to the release build, then
-# `file`-asserts each artifact's architecture and verifies SHA256SUMS.txt)
-make cross
-
-# Build binary (automatically builds web SPA into web/dist first)
-make build
-
-# Portability gate — required after any go.mod change (§4.F). Every release
-# target must still build with CGO disabled; `make cross` does the same but
-# also runs web-build, so it needs Bun. Requires web/dist to exist first
-# (`make web-build`): web/embed.go is a `//go:embed all:dist` directive, so a
-# fresh clone fails here for that reason rather than for portability.
-for pair in $(grep -E '^CROSS_TARGETS *:=' Makefile | sed 's/.*:=[[:space:]]*//'); do
-  CGO_ENABLED=0 GOOS=${pair%-*} GOARCH=${pair#*-} \
-    go build -o /dev/null ./cmd/9router-go/ || echo "FAIL $pair"
-done
-
+# Cross-compile check — CI's job, not a local step (§4.I).
+#
+# The `cross` CI job runs `make cross` (identical to the release build, then
+# `file`-asserts each artifact's architecture and verifies SHA256SUMS.txt);
+# the parallel `portability` job runs the whole-module sweep for every
+# CROSS_TARGETS pair. Both run on every PR. Do NOT run this locally as a
+# development prerequisite: `make cross`
+# costs 18m06s from a cold build cache (42s warm) because every GOOS/GOARCH
+# recompiles the 692-package dependency closure, and PGO makes that a
+# from-scratch compile per target (233s with PGO vs 89s without).
+#
+# Local development compiles for the host OS only:
+make build          # host binary, same CGO_ENABLED=0 / GOAMD64=v1 as release
+rtk go test ./...   # unit tests on the host
 # Run dev server with live go run (PORT=20130 default)
 make dev
+
+# Portability pre-flight — THE local step for a go.mod / dependency change
+# (§4.F condition 1). Compile-free, so it costs seconds instead of the
+# 20+ minutes `make cross-check` spends. Catches a dependency that needs
+# cgo, or that ships files for only some platforms.
+make dep-check
 
 # Changelog. Per PR: write .changes/<pr-number>-<slug>.md, never CHANGELOG.md.
 # Preview what the next release will contain (writes nothing):
@@ -817,3 +887,146 @@ make release VER=1.9.16-exp.3          # same thing via make
 rtk git status
 rtk git diff
 ```
+
+---
+
+## 9. Provider Addition & Bugfix Playbooks (MANDATORY)
+
+§3 (provider isolation), §4 (Go), §5 (tests) and §7 (sync/PR/fragments) still
+bind. This section fixes the order of operations and the file map for the two
+most common changes, because a provider registered in one table and missing from
+another is half-wired and passes every narrow test.
+
+### A. Adding a provider
+
+Classify the lane first. A provider is registered by data; it does not get a new
+branch in the router.
+
+| Lane | Required edits beyond the core tables |
+| :--- | :--- |
+| LLM, OpenAI-wire API key | none: `ForwardOpenAI` is the default |
+| LLM with a non-OpenAI wire | `internal/proxy/executor/<id>.go` + `Register` in `init.go` + executor tests |
+| OAuth / CLI session | `KnownOAuthConfigs`, `internal/handlers/oauth/`, `internal/proxy/oauth/`, dashboard probe/validate |
+| Media (image/TTS/STT/video) | the lane URL in `ProviderConfig` + handler under `internal/handlers/media/` |
+| Web search / fetch | `SearchURL`/`SearchMethod` or `FetchURL`/`FetchMethod` + builder wired in **both** `media_forward.go` (combo) and `media_forward_conn.go` (connection) |
+| Live catalog (`modelsFetcher`) | parser in `internal/handlers/chat/live_catalog*.go` + a fake-feed test |
+| Custom compatible node | no registry entry; `openai-compatible-*` / `anthropic-compatible-*` fetches its own baseUrl feed |
+
+The core tables every provider needs:
+
+| Concern | File / symbol |
+| :--- | :--- |
+| Display metadata | `internal/providers/provider_registry.go` → `ProviderRegistry` |
+| Wire config | `internal/providers/providers.go` → `KnownProviders` |
+| Incoming alias | `internal/providers/aliases.go` → `ProviderAliasMap` |
+| Published prefix | `internal/providers/registry_aliases.go` → `RegistryAliases` (only when it differs from the id) |
+| Static catalog | `internal/providers/registry_models.go` → `ProviderModels` (key by published alias, and by id when different) |
+| Capabilities / window | `internal/providers/capabilities.go` → `providerCapabilities` |
+
+`provider_registry.go` and `registry_models.go` are generated from the upstream
+registry. Add entries in the shape they already use; never reformat the files.
+
+1. **Both registry halves or neither.** `ProviderRegistry` without
+   `KnownProviders` is shown in the dashboard and cannot be dialled; the reverse
+   is invisible. Add the incoming alias to `ProviderAliasMap` and the published
+   prefix to `RegistryAliases` when they differ.
+2. **Capability gate (§3.E).** Verify the *resolved* value with
+   `providers.GetCapabilitiesDetailForModel`, not the table row: an earlier
+   window-less entry wins over your later one. The provider's own feed is
+   authoritative; models.dev and the upstream tables are the fallback. If the id
+   carries a vendor namespace or `:suffix` (`hf:openai/...`,
+   `meta-llama/...:free`), confirm `catalogBaseID` and `ProviderAliases` resolve
+   it — a missing alias silently drops the provider to the floor. Sweep the
+   catalog and pin the exact window in `catalog_sweep_test.go` or a focused test.
+3. **Every lane resolves the same window.** Free/paid/zen/go/reseller rows pin
+   `ContextWindow`/`MaxOutput`; leave `Reasoning`/`ThinkingFormat` to the shared
+   resolution so the `thinking_levels.json` fixture stays green.
+4. **Executor only when the wire differs.** A standard OpenAI body needs no
+   executor file; a custom envelope must not leak into the shared path (§3.C).
+5. **Dashboard surfaces are registry-driven.** Add the icon at
+   `web/public/providers/<id>.png`; add `web/src/lib/models.ts`
+   (`PROVIDER_ID_TO_ALIAS`, `BUILTIN_MODELS_BY_PROVIDER`) when the builtin
+   catalog must list it. No `else if (providerId === ...)` branches.
+6. **Wiki is a ratchet.** `wiki/providers.md` must mention the provider;
+   `go test ./tools/sitegen/...` fails when a visible registry provider is
+   unmentioned, and `tools/sitegen/wiki-baseline.json` may only shrink.
+7. **No cross-provider aliasing or substring routing** (§3.A–B). A new provider
+   keeps its own id, hosts, credentials and catalog.
+8. **Tests:** registry discoverability (a dropped provider fails a test instead
+   of silently disappearing), capabilities, executor/forwarder, and a
+   `web/e2e/` case only when a Svelte component changed (§6.H).
+
+### B. Fixing a bug
+
+1. **Reproduce first.** A failing test, or a command whose output is the bug.
+   `Closes #<n>` belongs in the PR title (GitHub auto-closes from the title only
+   on squash merge).
+2. **Fix the root cause where it lives.** No input special-casing, no swallowed
+   error, no retry for a deterministic failure.
+3. **Write the regression test first.** Show it fail on the base commit and pass
+   after the fix; both results go in the PR body. If the fix changes an existing
+   assertion, name the contract that changed and its source of truth — "tests
+   updated" is not a justification (§5.C.5).
+4. **Run the callers' tests, not only the new package's.** Green feature tests do
+   not prove the call site uses the feature; the intent-routing PR passed its own
+   tests while the combo path discarded the result.
+5. **Errors:** wrap with `%w`, inspect with `errors.Is`/`errors.As`; never
+   `strings.Contains(err.Error(), ...)`; no panic (§4.E).
+6. **State the residual gap.** A limitation recorded in code and pinned by a test
+   is acceptable; a silent gap is not.
+
+### C. Verification before opening the PR
+
+```bash
+golangci-lint run --new-from-rev="$(git merge-base origin/main HEAD)" ./...   # includes govet; what CI's lint job runs
+go vet ./...                            # quick whole-tree check while iterating (CI does not run it separately)
+go test -count=1 ./...                  # narrow packages while iterating, full suite before push
+make test-integration                   # routing / auth / rotation / usage changes
+go test ./tools/sitegen/...             # provider wiki ratchet
+make vet-svelte                         # any web/src change
+make build
+```
+
+A change to `go.mod` also runs the portability gate (§4.F). A UI change needs the
+e2e gate (§6.H) and the weight/first-paint numbers (§6.F–G).
+
+### D. PR shape
+
+- Branch from clean `origin/main`, never `dev`; keep the diff ≤ ~300 lines.
+- Title: `type(scope): sentence (Closes #<n>)`; types from the PR template.
+- One `.changes/<pr-number>-<slug>.md` fragment; **never** edit `CHANGELOG.md`
+  (the `changeset` CI job rejects it).
+- The PR body states the user-visible effect, the failing case before and the
+  passing case after, and pastes the verification output.
+
+### E. Other change types
+
+- **Refactor:** behavior-preserving, one responsibility per PR, existing tests
+  stay green unmodified; migrate every caller and remove the obsolete code
+  instead of leaving an alias or shim.
+- **UI:** Svelte 5 runes and the design tokens only; a user-visible change needs
+  the `web/e2e/` gate and before/after screenshots (§6.H), plus the bundle and
+  first-paint numbers (§6.F–G).
+- **DB:** the schema or query change lands on SQLite and PostgreSQL in the same
+  PR, with parity and differential tests plus the PG smoke job (§4.H).
+- **Dependency:** `go mod tidy` leaves `go.mod` unchanged, the module is a direct
+  require, and `make dep-check` is green — the compile-free portability
+  pre-flight that resolves every package of the module against every
+  `CROSS_TARGETS` pair with cgo off (§4.F, §4.I). The compile-everything
+  version (`make cross-check`) is CI's `portability` job, not a local step.
+
+### F. Pitfalls seen in review
+
+- A capability row that exists but loses to an earlier window-less entry; always
+  assert the resolved value.
+- Provider id ≠ published prefix (`opencode` vs `oc`): display and storage
+  aliases stay separate, and a copied model id must resolve through the gateway.
+- A media/search provider wired in the connection lane but not the combo lane,
+  or the reverse (`media_forward.go` vs `media_forward_conn.go`).
+- Green feature tests while the call site is broken; run the callers' tests.
+- Editing an existing assertion to match the new behavior without naming the
+  contract; that is a recording, not verification.
+- A PR cut from `dev` drags unrelated commits; a file absent from `main` blocks
+  the PR instead of widening the base.
+- A registry entry added without its wiki mention fails `tools/sitegen`; the
+  baseline may only shrink.

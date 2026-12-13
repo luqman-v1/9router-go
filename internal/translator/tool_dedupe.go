@@ -169,3 +169,117 @@ func declaredToolName(tool any) string {
 	name, _ := fn["name"].(string)
 	return name
 }
+
+// mcpDedupRule mirrors one entry of decolua open-sse/utils/toolDeduper.js
+// DEDUP_RULES: when any trigger is declared, every strip name is removed. An
+// empty prefix means the rule has no patterns of that kind.
+type mcpDedupRule struct {
+	triggers []string
+	strip    []string
+	// triggerPrefix and stripPrefix are the BrowserMCP / Claude_in_Chrome
+	// prefix forms (upstream /^mcp__browsermcp__/ and /^mcp__Claude_in_Chrome__/).
+	triggerPrefix string
+	stripPrefix   string
+}
+
+// claudeMCPDedupRules is the upstream DEDUP_RULES table: a declared MCP web
+// tool supersedes the built-in web tools it duplicates.
+var claudeMCPDedupRules = []mcpDedupRule{
+	{
+		triggers: []string{"mcp__exa__web_search_exa", "mcp__exa__web_fetch_exa"},
+		strip:    []string{"WebSearch", "WebFetch", "mcp__workspace__web_fetch"},
+	},
+	{
+		triggers: []string{"mcp__tavily__tavily_search", "mcp__tavily__tavily_extract"},
+		strip:    []string{"WebSearch", "WebFetch", "mcp__workspace__web_fetch"},
+	},
+	{
+		// BrowserMCP replaces Cowork's Claude_in_Chrome connector, so the
+		// whole prefix family is superseded, not one tool name.
+		triggerPrefix: "mcp__browsermcp__",
+		stripPrefix:   "mcp__Claude_in_Chrome__",
+	},
+}
+
+// DedupeToolsClaudeMCP strips the built-in web tools an MCP equivalent
+// supersedes (Exa, Tavily, BrowserMCP) from a request about to be dispatched
+// upstream (decolua/9router open-sse/utils/toolDeduper.js DEDUP_RULES, master
+// 5ae63d228). The caller gates it on the calling client's wire format — the
+// same `opts.clientTool === "claude"` condition upstream applies — so a body
+// left OpenAI-shaped by a combo member is still deduped for a /v1/messages
+// caller, and tool names are read in either wire shape. A body without a
+// trigger is returned untouched, so the hot path does not re-marshal. A tool an
+// explicit tool_choice forces is never stripped: dropping it would leave the
+// choice naming a tool no longer declared, which strict upstreams reject.
+func DedupeToolsClaudeMCP(body []byte) []byte {
+	if !strings.Contains(string(body), `"tools"`) {
+		return body
+	}
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return body
+	}
+	tools, ok := req["tools"].([]any)
+	if !ok || len(tools) == 0 {
+		return body
+	}
+	names := make([]string, len(tools))
+	for i, t := range tools {
+		names[i] = declaredToolName(t)
+	}
+	forced := ""
+	if choice, ok := req["tool_choice"].(map[string]any); ok {
+		forced = fingerprintToolChoiceRef(choice)
+	}
+	toStrip := make(map[string]bool)
+	for _, rule := range claudeMCPDedupRules {
+		if !mcpDedupMatchAny(names, rule.triggers, rule.triggerPrefix) {
+			continue
+		}
+		for _, n := range names {
+			if n == "" || n == forced || !mcpDedupMatch(n, rule.strip, rule.stripPrefix) {
+				continue
+			}
+			toStrip[n] = true
+		}
+	}
+	if len(toStrip) == 0 {
+		return body
+	}
+	CleanStrippedToolReferences(req["messages"], toStrip)
+	kept := make([]any, 0, len(tools))
+	for _, t := range tools {
+		if !toStrip[declaredToolName(t)] {
+			kept = append(kept, t)
+		}
+	}
+	req["tools"] = kept
+	out, err := json.Marshal(req, json.Deterministic(true))
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// mcpDedupMatch reports whether a declared tool name matches one of a rule's
+// patterns: an exact name, or — for a prefix rule — a declared name that
+// starts with it.
+func mcpDedupMatch(name string, exact []string, prefix string) bool {
+	for _, e := range exact {
+		if name == e {
+			return true
+		}
+	}
+	return prefix != "" && strings.HasPrefix(name, prefix)
+}
+
+// mcpDedupMatchAny reports whether any declared name matches one of the rule's
+// patterns.
+func mcpDedupMatchAny(names []string, exact []string, prefix string) bool {
+	for _, n := range names {
+		if mcpDedupMatch(n, exact, prefix) {
+			return true
+		}
+	}
+	return false
+}

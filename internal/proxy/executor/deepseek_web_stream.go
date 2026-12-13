@@ -299,14 +299,14 @@ func (a *deepSeekStreamAccumulator) applyFragments(value jsontext.Value) {
 // appendFragment folds one fragment in. A fragment's own type selects the
 // channel, and that choice persists for every fragment after it.
 func (a *deepSeekStreamAccumulator) appendFragment(fragment deepSeekFragment) {
-	if fragment.Content == "" {
-		return
-	}
 	switch strings.ToUpper(fragment.Type) {
 	case deepSeekFragmentThink:
 		a.channel = deepSeekChannelThinking
 	case deepSeekFragmentAnswer, deepSeekFragmentResponse:
 		a.channel = deepSeekChannelContent
+	}
+	if fragment.Content == "" {
+		return
 	}
 	a.append(fragment.Content)
 }

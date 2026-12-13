@@ -103,6 +103,57 @@ func PrefixHash(messages []any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// prefixHashes returns the SHA-256 of prefix[:n] for each requested length n.
+//
+// Lookup walks the stored prefixes longest-first and hashes the request head at
+// every length. Calling PrefixHash per length reserializes the same messages
+// over and over, so a miss on a long request pays for the whole conversation
+// once per stored prefix. This helper walks the messages once and snapshots
+// only the requested lengths.
+func prefixHashes(prefix []any, lengths []int) map[int]string {
+	if len(lengths) == 0 {
+		return nil
+	}
+
+	wanted := make(map[int]struct{}, len(lengths))
+	maxLen := 0
+	for _, n := range lengths {
+		if n < 0 || n > len(prefix) {
+			continue
+		}
+		wanted[n] = struct{}{}
+		if n > maxLen {
+			maxLen = n
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+
+	hashes := make(map[int]string, len(wanted))
+	if _, ok := wanted[0]; ok {
+		empty := sha256.Sum256([]byte("[]"))
+		hashes[0] = hex.EncodeToString(empty[:])
+	}
+	if maxLen == 0 {
+		return hashes
+	}
+
+	buf := make([]byte, 0, 64)
+	buf = append(buf, '[')
+	for i := 0; i < maxLen; i++ {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, canonicalJSON(prefix[i])...)
+		if _, ok := wanted[i+1]; ok {
+			sum := sha256.Sum256(append(buf, ']'))
+			hashes[i+1] = hex.EncodeToString(sum[:])
+		}
+	}
+	return hashes
+}
+
 // canonicalJSON returns a deterministic byte encoding of v. Object keys are
 // emitted in sorted order and values are recursed, so equal values always
 // encode identically regardless of map iteration order.
@@ -238,12 +289,23 @@ func (m *MemoryStore) Lookup(sessionID string, prefix []any) (*MemoryEntry, bool
 	}
 	m.touchLocked(sm)
 
+	lengths := make([]int, 0, len(sm.entries))
+	for i := range sm.entries {
+		if sm.entries[i].Length <= len(prefix) {
+			lengths = append(lengths, sm.entries[i].Length)
+		}
+	}
+	if len(lengths) == 0 {
+		return nil, false
+	}
+
+	hashes := prefixHashes(prefix, lengths)
 	for i := len(sm.entries) - 1; i >= 0; i-- {
 		e := sm.entries[i]
 		if e.Length > len(prefix) {
 			continue
 		}
-		if PrefixHash(prefix[:e.Length]) == e.PrefixHash {
+		if hashes[e.Length] == e.PrefixHash {
 			cp := e
 			return &cp, true
 		}

@@ -141,6 +141,22 @@ func (r *Repo) ClearModelDeprecation(provider, model string) error {
 	if err != nil {
 		return nil
 	}
+	return r.ClearModelDeprecationFiling(provider, model, dep)
+}
+
+// ClearModelDeprecationFiling drops the badge for a deprecation record the
+// caller has already read. The request path reads the row itself — to decide
+// whether there is a badge to retract and to log what it was — and the read is
+// the expensive half, so a caller holding the record must not pay for a second
+// one for the same (provider, model). ClearModelDeprecation keeps reading for
+// callers that have not.
+//
+// A nil record means there was nothing recorded, which is the same verdict the
+// read-returning-nothing path reached.
+func (r *Repo) ClearModelDeprecationFiling(provider, model string, dep *providers.ModelDeprecation) error {
+	if dep == nil {
+		return nil
+	}
 	if dep.Status == providers.DeprecationCooldown && dep.IsCooldown() {
 		return nil
 	}

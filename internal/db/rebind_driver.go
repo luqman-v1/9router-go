@@ -185,12 +185,19 @@ func (s rebindStmt) QueryContext(ctx context.Context, args []driver.NamedValue) 
 // characters and skips `?` inside string literals ('…'), dollar-quoted
 // strings ($$…$$, $tag$…$tag$), and comments — the only places a literal `?`
 // can appear in the queries this gateway issues. SQLite's json_set is also
-// rewritten to a PG-compatible shim call before placeholders are numbered.
+// rewritten to a PG-compatible shim call before placeholders are numbered,
+// as are SQLite's lenient CAST and case-insensitive LIKE, which PostgreSQL
+// either rejects or answers differently.
 func rebindQuery(query string) string {
 	// PG has a json_set shim that takes TEXT arguments only; SQLite callers
 	// pass ints, jsonb and NULL. Rewrite those calls to pg_json_set and cast
 	// every value argument to TEXT so the shim resolves.
 	query = rewriteJSONSetQuery(query)
+	// CAST(json_extract(...) AS INTEGER|REAL) is strict on PG and lenient on
+	// SQLite; LIKE is case-insensitive on SQLite and case-sensitive on PG.
+	// Both rewrite to their shim/ILIKE form before placeholder numbering.
+	query = rewriteSQLiteCastQuery(query)
+	query = rewriteLikeQuery(query)
 	if !strings.Contains(query, "?") {
 		return query
 	}

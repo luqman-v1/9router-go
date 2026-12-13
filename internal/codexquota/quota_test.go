@@ -20,6 +20,9 @@ func TestParseUsage_WindowEnvelopes(t *testing.T) {
 		wantPlan     string
 		wantNoWeekly bool
 		limitReached bool
+		// limitAbsent marks the bodies that omit limit_reached: the pointer
+		// must stay nil there, because "not said" is not "not reached".
+		limitAbsent  bool
 		resetCredits int
 	}{
 		{
@@ -37,6 +40,7 @@ func TestParseUsage_WindowEnvelopes(t *testing.T) {
 			wantSession:  42,
 			wantPlan:     "unknown",
 			wantNoWeekly: true,
+			limitAbsent:  true,
 		},
 		{
 			name:         "rate_limits_by_limit_id codex envelope",
@@ -44,6 +48,7 @@ func TestParseUsage_WindowEnvelopes(t *testing.T) {
 			wantSession:  7,
 			wantPlan:     "unknown",
 			wantNoWeekly: true,
+			limitAbsent:  true,
 		},
 		{
 			name:         "nested rate_limit level is unwrapped",
@@ -51,6 +56,7 @@ func TestParseUsage_WindowEnvelopes(t *testing.T) {
 			wantSession:  88,
 			wantPlan:     "unknown",
 			wantNoWeekly: true,
+			limitAbsent:  true,
 		},
 		{
 			name:         "plan falls back to summary.plan",
@@ -58,6 +64,7 @@ func TestParseUsage_WindowEnvelopes(t *testing.T) {
 			wantSession:  0,
 			wantPlan:     "pro",
 			wantNoWeekly: true,
+			limitAbsent:  true,
 		},
 		{
 			name: "limit_reached and reset credits",
@@ -77,6 +84,7 @@ func TestParseUsage_WindowEnvelopes(t *testing.T) {
 			wantSession:  0,
 			wantPlan:     "unknown",
 			wantNoWeekly: true,
+			limitAbsent:  true,
 		},
 		{
 			name:         "used percent is clamped to 0..100",
@@ -84,6 +92,7 @@ func TestParseUsage_WindowEnvelopes(t *testing.T) {
 			wantSession:  100,
 			wantPlan:     "unknown",
 			wantNoWeekly: true,
+			limitAbsent:  true,
 		},
 	}
 
@@ -102,8 +111,10 @@ func TestParseUsage_WindowEnvelopes(t *testing.T) {
 			if usage.Plan != tt.wantPlan {
 				t.Errorf("plan = %q, want %q", usage.Plan, tt.wantPlan)
 			}
-			if usage.LimitReached != tt.limitReached {
-				t.Errorf("limitReached = %v, want %v", usage.LimitReached, tt.limitReached)
+			if got := usage.LimitReached; (got == nil) != tt.limitAbsent {
+				t.Errorf("limitReached = %v, want absent=%v", got, tt.limitAbsent)
+			} else if got != nil && *got != tt.limitReached {
+				t.Errorf("limitReached = %v, want %v", *got, tt.limitReached)
 			}
 			if usage.ResetCredits != tt.resetCredits {
 				t.Errorf("resetCredits = %d, want %d", usage.ResetCredits, tt.resetCredits)

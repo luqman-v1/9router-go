@@ -16,10 +16,10 @@ func TestDailyUsageMemoAnswersFromItsCache(t *testing.T) {
 
 	seedRow(t, h, key, 3)
 	first := h.readDailyUsageForUpdate(key)
-	first["memoMarker"] = true
+	first.memoMarker = true
 	second := h.readDailyUsageForUpdate(key)
-	if _, ok := second["memoMarker"]; !ok {
-		t.Fatalf("the row was re-read on the second update: the marker set into the cached map is gone")
+	if !second.memoMarker {
+		t.Fatalf("the row was re-read on the second update: the marker set into the cached row is gone")
 	}
 	// The cache window is the documented trade: a row written behind the memo's
 	// back is not visible until the TTL, exactly as the re-read test below pins.
@@ -32,8 +32,8 @@ func TestDailyUsageMemoAnswersFromItsCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	cached := h.readDailyUsageForUpdate(key)
-	if got := cached["requests"]; got != 3.0 {
-		t.Fatalf("the memo re-read and served %v; inside the TTL it must answer from its own cached copy (3)", got)
+	if got := cached.Requests; got != 3 {
+		t.Fatalf("the memo re-read and served %d; inside the TTL it must answer from its own cached copy (3)", got)
 	}
 }
 
@@ -59,12 +59,12 @@ func TestDailyUsageMemoReReadsAfterTheTTL(t *testing.T) {
 	}
 
 	writeRow(7)
-	if got := h.readDailyUsageForUpdate(key)["requests"]; got != 7.0 {
+	if got := h.readDailyUsageForUpdate(key).Requests; got != 7 {
 		t.Fatalf("the first read did not see the stored row: %v", got)
 	}
 	writeRow(9)
 	time.Sleep(2 * dailyUsageMemoTTL)
-	if got := h.readDailyUsageForUpdate(key)["requests"]; got != 9.0 {
+	if got := h.readDailyUsageForUpdate(key).Requests; got != 9 {
 		t.Fatalf("the memo answered a stale row after the TTL: %v", got)
 	}
 }
@@ -135,14 +135,14 @@ func TestDailyUsageMemoDropForcesARead(t *testing.T) {
 
 	seedRow(t, h, key, 1)
 	first := h.readDailyUsageForUpdate(key)
-	first["memoMarker"] = true
-	if _, ok := h.readDailyUsageForUpdate(key)["memoMarker"]; !ok {
+	first.memoMarker = true
+	if !h.readDailyUsageForUpdate(key).memoMarker {
 		t.Fatalf("the memo was not seated by the first read")
 	}
 
 	dropDailyUsageMemo()
 	second := h.readDailyUsageForUpdate(key)
-	if _, ok := second["memoMarker"]; ok {
+	if second.memoMarker {
 		t.Fatalf("the memo answered after it was dropped")
 	}
 }
@@ -151,26 +151,6 @@ func TestDailyUsageMemoDropForcesARead(t *testing.T) {
 // increment writes an int into the map, and the next update inside the memo's
 // window reads that int back. A reader that only accepted float64 — what a
 // fresh parse always produces — froze every counter at its first increment.
-func TestGetJSONIntReadsWhatTheMemoWroteBack(t *testing.T) {
-	fromParse := map[string]any{"requests": 3.0, "cost": 1.5}
-	if got := getJSONInt(fromParse, "requests"); got != 3 {
-		t.Fatalf("getJSONInt(3.0) = %d, want 3", got)
-	}
-	if got := getJSONFloat(fromParse, "cost"); got != 1.5 {
-		t.Fatalf("getJSONFloat(1.5) = %v, want 1.5", got)
-	}
-	afterIncrement := map[string]any{"requests": 3, "cost": 2}
-	if got := getJSONInt(afterIncrement, "requests"); got != 3 {
-		t.Fatalf("getJSONInt(int 3) = %d, want 3", got)
-	}
-	if got := getJSONFloat(afterIncrement, "cost"); got != 2 {
-		t.Fatalf("getJSONFloat(int 2) = %v, want 2", got)
-	}
-	if got := getJSONInt(map[string]any{"requests": "3"}, "requests"); got != 0 {
-		t.Fatalf("getJSONInt(string) = %d, want 0", got)
-	}
-}
-
 func probeDailyKey(t *testing.T) string {
 	t.Helper()
 	return "2099-01-01"

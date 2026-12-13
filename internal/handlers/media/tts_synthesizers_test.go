@@ -139,9 +139,9 @@ func TestTTS_Nvidia_Transform(t *testing.T) {
 	if err := json.Unmarshal([]byte(conn.Data), &cd); err != nil {
 		t.Fatalf("parse conn data: %v", err)
 	}
-	status, msg, done := handler.tryNvidiaTTSConn(rec, req, []byte(`{}`), modelInfo, "Testing nvidia tts", "alloy", "json", conn, &cd)
-	if !done || status != 0 {
-		t.Fatalf("expected success, got status=%d msg=%s done=%v body=%s", status, msg, done, rec.Body.String())
+	status, msg, _, written := handler.tryNvidiaTTSConn(rec, req, []byte(`{}`), modelInfo, "Testing nvidia tts", "alloy", "json", conn, &cd)
+	if !written || status != 0 {
+		t.Fatalf("expected success, got status=%d msg=%s written=%v body=%s", status, msg, written, rec.Body.String())
 	}
 	var out map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {

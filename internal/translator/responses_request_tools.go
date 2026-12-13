@@ -117,3 +117,30 @@ func normalizeToolParameters(raw any) map[string]any {
 	}
 	return params
 }
+
+// hostedToolChoiceTypes are the hosted (server-side) tool kinds a Responses
+// tool_choice may pin. Chat Completions has no hosted tools, so a choice
+// pinning one cannot be expressed there and must relax to "auto" — the same
+// drop convertResponsesTool applies to the nameless hosted declarations.
+var hostedToolChoiceTypes = map[string]bool{
+	"web_search": true, "web_search_preview": true,
+	"web_search_2025_08_26": true, "web_search_preview_2025_03_11": true,
+	"file_search": true, "code_interpreter": true, "image_generation": true,
+	"computer_use_preview": true, "mcp": true,
+}
+
+// relaxHostedToolChoice rewrites a tool_choice that pins a hosted tool to
+// "auto". A hosted declaration was already dropped by applyTools, so the pin
+// references no declared tool; forwarding it verbatim reaches upstreams that
+// validate the choice against their own tool set and answer with a hard
+// failure (a Responses-lane model on the Chat wire rejects {"type":"web_search"}
+// on sight). "auto" keeps the turn's declared function tools usable.
+func relaxHostedToolChoice(envelope map[string]any) {
+	choice, ok := envelope["tool_choice"].(map[string]any)
+	if !ok {
+		return
+	}
+	if typ, _ := choice["type"].(string); hostedToolChoiceTypes[strings.TrimSpace(typ)] {
+		envelope["tool_choice"] = "auto"
+	}
+}

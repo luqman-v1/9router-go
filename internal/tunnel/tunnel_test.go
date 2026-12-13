@@ -79,25 +79,20 @@ func TestResolveShortIDFallsBack(t *testing.T) {
 	}
 }
 
-// TestResolveShortIDStripsDoubledPrefix pins the one case the `r` prefix in the
-// dashboard creates: an operator who types the prefix the field already shows
-// gets `rajaja` stored, which serves `https://rrajaja.abc-tunnel.us` — an
-// address the worker does not route.
-//
-// The trade-off is stated here rather than hidden: an id that legitimately
-// begins with `r` is trimmed too, so `router` becomes `outer`. That is the cost
-// of guessing what the operator meant, and it is why the length guard exists —
-// it removes the prefix only when what follows is long enough to be the id they
-// actually chose. A shorter value like `r-x` is left alone and validated as-is.
+// TestResolveShortIDStripsDoubledPrefix pins the `r`-prefix behaviour: a valid
+// id is never renamed, even when it begins with `r`. The trade-off is stated
+// here rather than hidden: a pasted doubled typed prefix (`rrajaja`) keeps its
+// leading `r`, so the public URL is one character longer but still serves,
+// where the old trim renamed live ids such as `router`.
 func TestResolveShortIDStripsDoubledPrefix(t *testing.T) {
-	if got := ResolveShortID("rajaja"); got != "ajaja" {
-		t.Errorf("ResolveShortID(%q) = %q, want the typed prefix stripped", "rajaja", got)
+	if got := ResolveShortID("rajaja"); got != "rajaja" {
+		t.Errorf("ResolveShortID(%q) = %q, want the id preserved", "rajaja", got)
 	}
-	if got := ResolveShortID("rrajaja"); got != "ajaja" {
-		t.Errorf("ResolveShortID(%q) = %q, want the doubled prefix stripped", "rrajaja", got)
+	if got := ResolveShortID("rrajaja"); got != "rrajaja" {
+		t.Errorf("ResolveShortID(%q) = %q, want the valid id preserved", "rrajaja", got)
 	}
-	if got := ResolveShortID("router"); got != "outer" {
-		t.Errorf("ResolveShortID(%q) = %q, want the leading r trimmed", "router", got)
+	if got := ResolveShortID("router"); got != "router" {
+		t.Errorf("ResolveShortID(%q) = %q, want the id preserved", "router", got)
 	}
 	// A bare `r` is not an id. Stripping it leaves nothing, so the resolver
 	// falls back to a generated one rather than storing an empty shortId.
@@ -105,6 +100,18 @@ func TestResolveShortIDStripsDoubledPrefix(t *testing.T) {
 		t.Errorf("ResolveShortID(\"r\") = %q, want a generated 6-char id", got)
 	}
 }
+
+// TestResolveShortIDPreservesRPrefixedIDs pins that a valid id beginning with
+// `r` is a real shortId, not a typed prefix: renaming it silently changes the
+// public URL and breaks the reuse guard in Enable.
+func TestResolveShortIDPreservesRPrefixedIDs(t *testing.T) {
+	for _, id := range []string{"router", "redfox", "r2d2"} {
+		if got := ResolveShortID(id); got != id {
+			t.Errorf("ResolveShortID(%q) = %q, want the id preserved", id, got)
+		}
+	}
+}
+
 func TestGenerateShortIDUsesSafeAlphabet(t *testing.T) {
 	// The alphabet deliberately omits 0/O/1/l/I, which are misread when a URL
 	// is retyped by hand. A regression that reintroduces them is silent, so it

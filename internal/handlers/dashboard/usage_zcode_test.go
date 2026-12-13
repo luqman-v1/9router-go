@@ -234,6 +234,12 @@ func TestFetchZcodeUsage(t *testing.T) {
 						_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
 						return
 					}
+					if r.URL.Path != zcodeCurrentPath {
+						// The claimable preview rides along with a healthy
+						// read; this fixture answers it with an empty list.
+						_, _ = w.Write([]byte(`{"code":0,"data":{"plans":[]}}`))
+						return
+					}
 					if r.Header.Get("X-Device-Mid") != "" {
 						t.Errorf("current fallback sent the control header face; it empties the payload")
 					}

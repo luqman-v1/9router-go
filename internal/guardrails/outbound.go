@@ -251,11 +251,15 @@ func (o *Outbound) writeFrames(from, to int) error {
 	}
 	window := o.heldFrames[from:to]
 	decision := o.engine.Scan(windowText(window))
+	// Every window that found something is reported, not only one that
+	// rewrote a frame: log_only and warn record findings and change nothing,
+	// so an unconditional-write gate would leave those actions with no trail
+	// at all.
+	if len(decision.Findings) > 0 && o.audit != nil {
+		o.audit(*decision, Target{})
+	}
 	if !decision.WasMutated() {
 		return o.writeRawFrames(window)
-	}
-	if o.audit != nil {
-		o.audit(*decision, Target{})
 	}
 	original := windowText(window)
 	spans := make([]int, len(window))

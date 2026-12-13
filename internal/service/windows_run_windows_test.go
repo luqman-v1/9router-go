@@ -46,3 +46,44 @@ func TestDefaultWindowsRunRegistryRoundTrip(t *testing.T) {
 
 	_ = defaultWindowsIsElevated()
 }
+
+func TestDefaultWindowsRunStartupApprovedRoundTrip(t *testing.T) {
+	prevKeyPath := windowsStartupApprovedRunKeyPath
+	tempKey := fmt.Sprintf(`Software\9router-go-approved-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	windowsStartupApprovedRunKeyPath = tempKey
+	t.Cleanup(func() {
+		_ = registry.DeleteKey(registry.CURRENT_USER, tempKey)
+		windowsStartupApprovedRunKeyPath = prevKeyPath
+	})
+
+	if ok, err := defaultWindowsRunApproved(windowsTaskName); err != nil || !ok {
+		t.Fatalf("absent StartupApproved = (%v, %v), want (true, nil)", ok, err)
+	}
+
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, tempKey, registry.SET_VALUE)
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	defer k.Close()
+
+	if err := k.SetBinaryValue(windowsTaskName, []byte{0x02, 0x00, 0x00, 0x00}); err != nil {
+		t.Fatalf("SetBinaryValue(enabled): %v", err)
+	}
+	if ok, err := defaultWindowsRunApproved(windowsTaskName); err != nil || !ok {
+		t.Fatalf("enabled StartupApproved (0x02) = (%v, %v), want (true, nil)", ok, err)
+	}
+
+	if err := k.SetBinaryValue(windowsTaskName, []byte{0x03, 0x00, 0x00, 0x00}); err != nil {
+		t.Fatalf("SetBinaryValue(disabled): %v", err)
+	}
+	if ok, err := defaultWindowsRunApproved(windowsTaskName); err != nil || ok {
+		t.Fatalf("disabled StartupApproved (0x03) = (%v, %v), want (false, nil)", ok, err)
+	}
+
+	if err := defaultWindowsRunClearApproved(windowsTaskName); err != nil {
+		t.Fatalf("defaultWindowsRunClearApproved: %v", err)
+	}
+	if ok, err := defaultWindowsRunApproved(windowsTaskName); err != nil || !ok {
+		t.Fatalf("after clear StartupApproved = (%v, %v), want (true, nil)", ok, err)
+	}
+}

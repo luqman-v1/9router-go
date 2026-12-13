@@ -36,11 +36,17 @@ func TestHandleFreebuffSessionSwitch_ReleasesHeldSeatAndAdmitsNewModel(t *testin
 			_, _ = w.Write([]byte(`{"keyId":"k-test"}`))
 			return
 		}
-		// The 0.2.36 CLI admits through /session/admission; GET and DELETE keep
-		// the bare session path.
+		// The CLI admits through /session/admission, reads the bare session
+		// path, and releases a held session through /session/attempt.
 		if r.Method == http.MethodPost {
 			if r.URL.Path != "/api/v1/freebuff/session/admission" {
 				t.Errorf("admission must POST to the admission path, got %s", r.URL.Path)
+				http.NotFound(w, r)
+				return
+			}
+		} else if r.Method == http.MethodDelete {
+			if r.URL.Path != "/api/v1/freebuff/session/attempt" {
+				t.Errorf("release must DELETE the attempt path, got %s", r.URL.Path)
 				http.NotFound(w, r)
 				return
 			}

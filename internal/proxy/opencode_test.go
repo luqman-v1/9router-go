@@ -15,8 +15,11 @@ func TestBuildOpenCodeHeaders(t *testing.T) {
 	if headers["x-opencode-client"] != "cli" {
 		t.Errorf("expected x-opencode-client cli, got %s", headers["x-opencode-client"])
 	}
-	if headers["x-opencode-project"] != "global" {
-		t.Errorf("expected default x-opencode-project global like upstream, got %s", headers["x-opencode-project"])
+	if headers["x-opencode-project"] != proxy.OpenCodeProjectID() {
+		t.Errorf("expected derived x-opencode-project %s, got %s", proxy.OpenCodeProjectID(), headers["x-opencode-project"])
+	}
+	if headers["x-opencode-project"] == "global" || headers["x-opencode-project"] == "" {
+		t.Errorf("x-opencode-project must be a derived per-installation id, got %q", headers["x-opencode-project"])
 	}
 	if !proxy.OpenCodeSessionRegex.MatchString(headers["x-opencode-session"]) {
 		t.Errorf("expected canonical x-opencode-session matching regex, got %s", headers["x-opencode-session"])

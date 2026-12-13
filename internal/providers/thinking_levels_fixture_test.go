@@ -140,6 +140,7 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"gemini-3.6-flash":                {"low", "medium", "high"},
 		"muse-spark-1.2-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
+		"muse-spark-1.3":                  {"minimal", "low", "medium", "high", "xhigh"},
 	},
 	"ocg": {
 		"muse-spark-1.2-contributor": {"minimal", "low", "medium", "high", "xhigh"},
@@ -148,6 +149,7 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 	"muse": {
 		"muse-spark-1.2-contributor": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor": {"minimal", "low", "medium", "high", "xhigh"},
+		"muse-spark-1.3":             {"minimal", "low", "medium", "high", "xhigh"},
 	},
 	// gemini-web: the Go override (providerCapabilities["gemini-web"]) narrows
 	// the site surface deliberately — the composer has no thinking toggle the
@@ -180,6 +182,7 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"gemini-3.6-flash":                {"low", "medium", "high"},
 		"muse-spark-1.2-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
+		"muse-spark-1.3":                  {"minimal", "low", "medium", "high", "xhigh"},
 	},
 	"oc": {
 		"muse-spark-1.2-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},

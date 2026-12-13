@@ -87,9 +87,15 @@ func (h *DashboardHandler) HandleGetModelCaps(w http.ResponseWriter, r *http.Req
 
 	if custom := h.customModelCaps(provider, resolved, models); len(custom) > 0 {
 		for id, cEntry := range custom {
-			if _, exists := caps[id]; !exists {
+			existing, exists := caps[id]
+			if !exists {
 				caps[id] = cEntry
+				continue
 			}
+			// A declared cap for an id the catalog owns refines the entry:
+			// additive per capability, so a catalog true stays true and the
+			// operator's declaration only flips a false it positively claims.
+			caps[id] = mergeDeclaredCaps(existing, cEntry)
 		}
 	}
 
@@ -142,19 +148,22 @@ func (h *DashboardHandler) customModelCaps(provider, resolved string, staticMode
 		if cm == nil || !isLLMCustomModelType(cm.Type) || !slices.Contains(aliases, cm.ProviderAlias) {
 			continue
 		}
-		// Skip custom models whose ID is already owned by the static catalog
-		if slices.Contains(staticModels, cm.ID) {
-			continue
-		}
+		// A custom row for an id the static catalog owns is kept, not skipped:
+		// registering it is how an operator declares caps for their own
+		// endpoint, and the caller merges it additively into the catalog entry.
 		// The same publication /v1/models does. Without it the row's saved
 		// flags and limits never reach a capability lookup on this path.
 		publishCustomModelCaps(cm)
 		detail := providers.GetCapabilitiesDetailForModel(cm.ProviderAlias, cm.ID)
+		// The declared caps are OR-ed in here rather than left to the
+		// resolver: its layers only fill what is still unset, so a catalog
+		// row that positively says reasoning=false would swallow the
+		// operator's own declaration for this exact endpoint.
 		entry := modelCaps{
-			Vision:        detail.Vision,
-			Search:        detail.Search,
-			Reasoning:     detail.Reasoning,
-			Jailbreak:     detail.Jailbreak,
+			Vision:        detail.Vision || cm.Caps["vision"],
+			Search:        detail.Search || cm.Caps["search"],
+			Reasoning:     detail.Reasoning || cm.Caps["reasoning"],
+			Jailbreak:     detail.Jailbreak || cm.Caps["jailbreak"] || cm.Caps["uncensored"] || cm.Caps["unrestricted"],
 			ContextWindow: detail.ContextWindow,
 			MaxOutput:     detail.MaxOutput,
 			// A provider-owned free flag is the only way a free Qoder model
@@ -168,6 +177,25 @@ func (h *DashboardHandler) customModelCaps(provider, resolved string, staticMode
 		caps[cm.ID] = entry
 	}
 	return caps
+}
+
+// mergeDeclaredCaps overlays a custom model's declared caps on the entry the
+// static catalog already produced. Strictly additive per capability: a catalog
+// true stays true, and the declaration only flips a false it positively claims.
+// The declared thinking levels win when they carry a value — they are the
+// operator's declaration for this exact endpoint — while the limits stay the
+// catalog's, which is the precedence the colliding-id path has always had.
+func mergeDeclaredCaps(catalog, declared modelCaps) modelCaps {
+	out := catalog
+	out.Vision = catalog.Vision || declared.Vision
+	out.Search = catalog.Search || declared.Search
+	out.Reasoning = catalog.Reasoning || declared.Reasoning
+	out.Jailbreak = catalog.Jailbreak || declared.Jailbreak
+	out.Free = catalog.Free || declared.Free
+	if len(declared.ThinkingLevels) > 0 {
+		out.ThinkingLevels = declared.ThinkingLevels
+	}
+	return out
 }
 
 // publishCustomModelCaps registers one custom model's saved block in the

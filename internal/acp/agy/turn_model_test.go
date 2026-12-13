@@ -109,9 +109,21 @@ func TestSelectModelAsksForTheRequestedModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read model switch log: %v", err)
 	}
-	asked := strings.TrimSpace(string(raw))
-	if asked != "gemini-4-hydrogen-medium" {
-		t.Errorf("session/set_model asked for %q, want %q", asked, "gemini-4-hydrogen-medium")
+	// The pool may record this switch more than once: the turn sets the model
+	// on the session it created, and release() refills a prepared session off
+	// the request path, which switches the same model again on the worker it
+	// hands back. Both writes are correct and both land in this file, so the
+	// assertion is that every recorded switch asked for the requested model —
+	// not that exactly one was recorded, which depended on whether the refill
+	// goroutine finished before the read.
+	asked := strings.Fields(strings.TrimSpace(string(raw)))
+	if len(asked) == 0 {
+		t.Fatal("session/set_model was never called")
+	}
+	for _, got := range asked {
+		if got != "gemini-4-hydrogen-medium" {
+			t.Errorf("session/set_model asked for %q, want %q", got, "gemini-4-hydrogen-medium")
+		}
 	}
 }
 

@@ -243,7 +243,7 @@ func SeedStreamState(sessionKey, model string) {
 		MessageId:      "",
 		Model:          model,
 		ToolCalls:      make(map[int]ToolCallState),
-		ToolArgBuffers: make(map[int]string),
+		ToolArgBuffers: make(map[int]*strings.Builder),
 	}
 }
 

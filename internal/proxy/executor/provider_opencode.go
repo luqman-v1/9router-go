@@ -31,73 +31,20 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	}
 
 	if isOpencodeResponsesModel(cleanModel) {
-		// Route through Responses API format: https://opencode.ai/zen/v1/responses
-		transformedBody, _, err := buildResponsesBody(req.Body)
-		if err != nil {
-			return fmt.Errorf("transform body for muse-spark: %w", err)
-		}
-
-		// reqObj.Model, not cleanModel: the "(level)" override and the
-		// reasoning effort it encodes live in the untouched id (see
-		// normalizeMuseSparkResponsesBody).
-		transformedBody, err = normalizeMuseSparkResponsesBody(transformedBody, reqObj.Model)
-		if err != nil {
-			return fmt.Errorf("normalize muse-spark body: %w", err)
-		}
-
-		// The free-tier gate fingerprints the lowercase tool quartet; capitalised
-		// variants from Claude Code CLI are renamed here and restored on the
-		// response (translator.ConcealFingerprintTools).
-		transformedBody, toolNameMap := shapeOpenCodeFreeBody(transformedBody, true, cleanModel)
-		transformedBody = translator.ApplyFingerprintSystemPrompt(transformedBody)
-		req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
-		w = NewToolNameRestoringWriter(w, toolNameMap)
-
-		// The lane URL is what the relay forwards to, so it is built the same way
-		// for a relayed connection as for a direct one.
-		cfg := *req.Config
-		baseURL := strings.TrimRight(cfg.BaseURL, "/")
-		baseURL = strings.TrimSuffix(baseURL, "/chat/completions")
-		cfg.BaseURL = opencodeInferenceBase(baseURL) + "/responses"
-		baseHeaders := cfg.StaticHeaders
-		hint := opencodeSessionHint(req, true)
-		cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(cfg.StaticHeaders, hint, req.IsStream)
-		ctx := req.Ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		resp, err := forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-			return forwardOpencodeRequest(ctx, req.Client, &cfg, apiKey, transformedBody, req.IsStream)
-		}, func() (*http.Response, error) {
-			return forwardOpencodeRequestDirect(ctx, &cfg, apiKey, transformedBody, req.IsStream)
-		}, opencodeSessionRotation(req, true, hint, func(session string) {
-			cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, req.IsStream)
-		}), forgetOpencodeStableSession(req, true, hint))
-		if err != nil {
-			return fmt.Errorf("ForwardOpencode (muse-spark responses): %w", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		if resp.StatusCode != http.StatusOK {
-			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
-			return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header}
-		}
-
-		// First SSE frame before the 200 head, same as the chat lane: a
-		// refusal or a stall must still be able to fail over.
-		responsesBody, ferr := awaitOpenCodeFirstEvent(ctx, resp, 0)
-		if ferr != nil {
-			return ferr
-		}
-		if req.IsStream {
-			stallReader := proxy.NewStallReaderWithContext(ctx, responsesBody, cfg.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "opencode-responses")
-			defer func() { _ = stallReader.Close() }()
-			return handleCodexStream(w, req, stallReader)
-		}
-		return handleCodexStream(w, req, responsesBody)
+		// Models whose only live API is the Responses lane (muse-spark,
+		// subq-savant). A Chat client is translated, because the gate's chat
+		// adapter mints a function_call_output with no valid output for a tool
+		// result and answers 400 validation_error.
+		return forwardOpencodeResponses(w, req, apiKey, reqObj.Model, cleanModel,
+			opencodeInferenceBase(req.Config.BaseURL)+"/responses")
 	}
 
-	body := InjectReasoningContent(req.Body, "opencode")
+	// A hosted web declaration cannot travel this lane: the provider runs the
+	// tool itself and its Chat adapter cannot carry the result. Replace it with
+	// gateway-executed functions before shaping, and remember the plan so the
+	// calls are executed after the model asks for them.
+	body, webPlan := prepareHostedWebTools(req.Body)
+	body = InjectReasoningContent(body, "opencode")
 	// The free lane's MiMo route streams thinking as reasoning +
 	// reasoning_details[] instead of reasoning_content; the passthrough lifts
 	// the alias so OpenAI-shaped clients see the thinking. Every other model
@@ -105,7 +52,13 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	// there (upstream quirks.reasoningAliasFields).
 	req.LiftReasoningAliases = true
 	// opencode Chat Completions path: same conceal + restore of tool names.
+	// The v2 shaper also injects the CLI's builtin websearch/webfetch even
+	// when the client declared none; a call to one of those is the gateway's
+	// to execute (the client has no handler for a tool it never declared),
+	// while a builtin the caller declared itself stays the caller's.
+	preShapeBody := body
 	body, toolNameMap := shapeOpenCodeFreeBody(body, false, cleanModel)
+	webPlan = injectedWebPlan(webPlan, openCodeInjectedWebToolNames(preShapeBody, body))
 	body = translator.ApplyFingerprintSystemPrompt(body)
 	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
 	w = NewToolNameRestoringWriter(w, toolNameMap)
@@ -157,13 +110,21 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	resp, err := forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
-		return forwardOpencodeRequest(ctx, req.Client, &cfg, apiKey, body, true)
-	}, func() (*http.Response, error) {
-		return forwardOpencodeRequestDirect(ctx, &cfg, apiKey, body, true)
-	}, opencodeSessionRotation(req, true, hint, func(session string) {
-		cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, true)
-	}), forgetOpencodeStableSession(req, true, hint))
+	send := func(candidate []byte) (*http.Response, error) {
+		return forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
+			return forwardOpencodeRequest(ctx, req.Client, &cfg, apiKey, candidate, true)
+		}, func() (*http.Response, error) {
+			return forwardOpencodeRequestDirect(ctx, &cfg, apiKey, candidate, true)
+		}, opencodeSessionRotation(req, true, hint, func(session string) {
+			cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, true)
+		}), forgetOpencodeStableSession(req, true, hint))
+	}
+	// The hosted-web loop buffers the turn until the model either answers or
+	// calls a web tool; ordinary turns take the single-shot path below.
+	if webPlan != nil {
+		return forwardHostedWebTurn(w, req, ctx, send, body, webPlan)
+	}
+	resp, err := send(body)
 	if err != nil {
 		return fmt.Errorf("ForwardOpencode: %w", err)
 	}
@@ -197,11 +158,16 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	return jsonResponse(req.Ctx, w, bytes.NewReader(data), req.TranslateResp, req.ResponseBuf)
 }
 
-// opencodeInferenceBase rewrites a zen-layout base URL to the v2 inference
-// gate's /inference/openai/v1 prefix. Any host mirroring the zen layout follows the
-// same migration, so the rewrite keys off the prefix rather than the host. A
-// base with no zen prefix — a custom endpoint, or the registry default that
-// already points at /inference/openai/v1 — is returned untouched.
+// forwardOpencodeResponses serves a model whose only live API is the
+// inference gate's /responses endpoint. A Chat Completions body is converted
+// here rather than forwarded: the gate's chat adapter turns a `tool` message
+// into a function_call_output it cannot fill, so every tool round-trip fails
+// `input/N/output: must be string; must be array` while the Responses body
+// carries the result in output[] and validates.
+//
+// responsesURL is the lane URL derived from the provider's own base
+// (opencodeInferenceBase for the free lane, opencodeGoInferenceBase for free
+// ids reached through the go provider).
 func opencodeInferenceBase(base string) string {
 	base = strings.TrimRight(base, "/")
 	base = strings.TrimSuffix(base, "/chat/completions")
@@ -254,14 +220,6 @@ func opencodeChatURL(base string) string {
 		return strings.TrimSuffix(trimmed, "/inference/v1") + "/inference/openai/v1/chat/completions"
 	}
 	return base
-}
-
-// isOpenCodeAutoToolChoiceModel ports the upstream forceAutoToolChoiceModels
-// quirk (open-sse/executors/opencode.js): only models confirmed auto-only get
-// their explicit tool_choice rewritten, so the allowlist stays closed until a
-// model is probed.
-func isOpenCodeAutoToolChoiceModel(cleanModel string) bool {
-	return cleanModel == "muse-spark-1.3-contributor-free"
 }
 
 // isOpencodeFreeModel reports whether a bare model id belongs to the OpenCode

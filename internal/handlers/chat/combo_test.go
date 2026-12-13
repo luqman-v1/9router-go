@@ -19,7 +19,7 @@ import (
 func TestApplyComboStrategy_capacity(t *testing.T) {
 	h := NewChatHandler(nil)
 	models := []string{"gpt-4", "claude-3", "gemini-pro"}
-	got := h.ApplyComboStrategy("capacity", models, "", 1)
+	got := h.ApplyComboStrategy(context.Background(), "capacity", models, "", 1)
 	if !reflect.DeepEqual(got, models) {
 		t.Errorf("capacity: got %v, want %v", got, models)
 	}
@@ -31,11 +31,11 @@ func TestApplyComboStrategy_capacity(t *testing.T) {
 func TestApplyComboStrategy_roundRobin(t *testing.T) {
 	h := NewChatHandler(nil)
 	models := []string{"a", "b", "c"}
-	first := h.ApplyComboStrategy("round-robin", models, "combo1", 1)
+	first := h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
 	if !reflect.DeepEqual(first, models) {
 		t.Errorf("first call: got %v, want %v", first, models)
 	}
-	second := h.ApplyComboStrategy("round-robin", models, "combo1", 1)
+	second := h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
 	want := []string{"b", "c", "a"}
 	if !reflect.DeepEqual(second, want) {
 		t.Errorf("second call: got %v, want %v", second, want)
@@ -47,21 +47,21 @@ func TestApplyComboStrategy_roundRobinPerCombo(t *testing.T) {
 	models := []string{"a", "b", "c"}
 
 	// combo1: first call → [a, b, c]
-	h.ApplyComboStrategy("round-robin", models, "combo1", 1)
+	h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
 	// combo1: second call → [b, c, a]
-	c1second := h.ApplyComboStrategy("round-robin", models, "combo1", 1)
+	c1second := h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
 	if !reflect.DeepEqual(c1second, []string{"b", "c", "a"}) {
 		t.Errorf("combo1 second: got %v, want [b c a]", c1second)
 	}
 
 	// combo2: first call should start fresh → [a, b, c] (independent of combo1)
-	c2first := h.ApplyComboStrategy("round-robin", models, "combo2", 1)
+	c2first := h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo2", 1)
 	if !reflect.DeepEqual(c2first, models) {
 		t.Errorf("combo2 first: got %v, want %v (should be independent)", c2first, models)
 	}
 
 	// combo1: third call → [c, a, b] (continues its own state)
-	c1third := h.ApplyComboStrategy("round-robin", models, "combo1", 1)
+	c1third := h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
 	if !reflect.DeepEqual(c1third, []string{"c", "a", "b"}) {
 		t.Errorf("combo1 third: got %v, want [c a b]", c1third)
 	}
@@ -73,13 +73,13 @@ func TestApplyComboStrategy_stickyBackwardCompat(t *testing.T) {
 
 	// sticky with stickyLimit=3: model should stay for 3 requests
 	for i := 0; i < 3; i++ {
-		got := h.ApplyComboStrategy("sticky", models, "combo1", 3)
+		got := h.ApplyComboStrategy(context.Background(), "sticky", models, "combo1", 3)
 		if got[0] != "a" {
 			t.Errorf("call %d: first model should be 'a' (sticky), got %q", i+1, got[0])
 		}
 	}
 	// 4th call: should rotate to "b"
-	got := h.ApplyComboStrategy("sticky", models, "combo1", 3)
+	got := h.ApplyComboStrategy(context.Background(), "sticky", models, "combo1", 3)
 	if got[0] != "b" {
 		t.Errorf("4th call: first model should be 'b' after rotation, got %q", got[0])
 	}
@@ -88,7 +88,7 @@ func TestApplyComboStrategy_stickyBackwardCompat(t *testing.T) {
 func TestApplyComboStrategy_fallback(t *testing.T) {
 	h := NewChatHandler(nil)
 	models := []string{"gpt-4", "claude-3", "gemini-pro"}
-	got := h.ApplyComboStrategy("fallback", models, "", 1)
+	got := h.ApplyComboStrategy(context.Background(), "fallback", models, "", 1)
 	if !reflect.DeepEqual(got, models) {
 		t.Errorf("fallback: got %v, want %v", got, models)
 	}
@@ -101,19 +101,19 @@ func TestApplyComboStrategy_singleModel(t *testing.T) {
 	h := NewChatHandler(nil)
 	models := []string{"gpt-4"}
 	t.Run("capacity", func(t *testing.T) {
-		got := h.ApplyComboStrategy("capacity", models, "", 1)
+		got := h.ApplyComboStrategy(context.Background(), "capacity", models, "", 1)
 		if !reflect.DeepEqual(got, models) {
 			t.Errorf("got %v, want %v", got, models)
 		}
 	})
 	t.Run("round-robin", func(t *testing.T) {
-		got := h.ApplyComboStrategy("round-robin", models, "", 1)
+		got := h.ApplyComboStrategy(context.Background(), "round-robin", models, "", 1)
 		if !reflect.DeepEqual(got, models) {
 			t.Errorf("got %v, want %v", got, models)
 		}
 	})
 	t.Run("fallback", func(t *testing.T) {
-		got := h.ApplyComboStrategy("fallback", models, "", 1)
+		got := h.ApplyComboStrategy(context.Background(), "fallback", models, "", 1)
 		if !reflect.DeepEqual(got, models) {
 			t.Errorf("got %v, want %v", got, models)
 		}
@@ -123,13 +123,13 @@ func TestApplyComboStrategy_singleModel(t *testing.T) {
 func TestApplyComboStrategy_empty(t *testing.T) {
 	h := NewChatHandler(nil)
 	t.Run("capacity", func(t *testing.T) {
-		got := h.ApplyComboStrategy("capacity", nil, "", 1)
+		got := h.ApplyComboStrategy(context.Background(), "capacity", nil, "", 1)
 		if got != nil {
 			t.Errorf("got %v, want nil", got)
 		}
 	})
 	t.Run("round-robin", func(t *testing.T) {
-		got := h.ApplyComboStrategy("round-robin", nil, "", 1)
+		got := h.ApplyComboStrategy(context.Background(), "round-robin", nil, "", 1)
 		if got != nil {
 			t.Errorf("got %v, want nil", got)
 		}
@@ -141,14 +141,14 @@ func TestResetComboState(t *testing.T) {
 	models := []string{"a", "b", "c"}
 
 	// Advance combo1 state
-	h.ApplyComboStrategy("round-robin", models, "combo1", 1)
-	h.ApplyComboStrategy("round-robin", models, "combo1", 1)
+	h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
+	h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
 
 	// Reset combo1
 	h.ResetComboState("combo1")
 
 	// Should start fresh (index 0)
-	got := h.ApplyComboStrategy("round-robin", models, "combo1", 1)
+	got := h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
 	if !reflect.DeepEqual(got, models) {
 		t.Errorf("after reset: got %v, want %v", got, models)
 	}
@@ -158,15 +158,15 @@ func TestResetComboState_all(t *testing.T) {
 	h := NewChatHandler(nil)
 	models := []string{"a", "b"}
 
-	h.ApplyComboStrategy("round-robin", models, "combo1", 1)
-	h.ApplyComboStrategy("round-robin", models, "combo2", 1)
+	h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
+	h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo2", 1)
 
 	// Reset all
 	h.ResetComboState("")
 
 	// Both should start fresh
-	got1 := h.ApplyComboStrategy("round-robin", models, "combo1", 1)
-	got2 := h.ApplyComboStrategy("round-robin", models, "combo2", 1)
+	got1 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo1", 1)
+	got2 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "combo2", 1)
 	if !reflect.DeepEqual(got1, models) {
 		t.Errorf("combo1 after reset all: got %v, want %v", got1, models)
 	}
@@ -180,7 +180,7 @@ func TestExportedWrappers(t *testing.T) {
 	models := []string{"a", "b"}
 
 	// ApplyComboStrategy should behave the same as internal version
-	got := h.ApplyComboStrategy("round-robin", models, "test", 1)
+	got := h.ApplyComboStrategy(context.Background(), "round-robin", models, "test", 1)
 	if len(got) != 2 {
 		t.Errorf("ApplyComboStrategy: expected 2 models, got %d", len(got))
 	}
@@ -578,7 +578,7 @@ func TestComboStrategy_OrderAndRotation(t *testing.T) {
 	// 1. First request: round-robin returns [openai/gpt-4, anthropic/claude-3-opus, gemini/gemini-3-pro]
 	// But it requires audioInput, so ReorderByCapabilities MUST push gemini-3-pro to the front.
 	req1 := map[string]bool{"audioInput": true}
-	rotated1 := h.ApplyComboStrategy("round-robin", models, "mycombo", 1)
+	rotated1 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "mycombo", 1)
 	reordered1 := ReorderByCapabilities(rotated1, req1)
 
 	if reordered1[0] != "gemini/gemini-3-pro" {
@@ -589,7 +589,7 @@ func TestComboStrategy_OrderAndRotation(t *testing.T) {
 	// Round robin should advance index to 1.
 	// Original models rotated by 1 -> [anthropic/claude-3-opus, gemini/gemini-3-pro, openai/gpt-4]
 	req2 := map[string]bool{}
-	rotated2 := h.ApplyComboStrategy("round-robin", models, "mycombo", 1)
+	rotated2 := h.ApplyComboStrategy(context.Background(), "round-robin", models, "mycombo", 1)
 	reordered2 := ReorderByCapabilities(rotated2, req2)
 
 	if reordered2[0] != "anthropic/claude-3-opus" {
@@ -619,21 +619,21 @@ func TestApplyComboStrategy_roundRobinTurnAware(t *testing.T) {
 	h := NewChatHandler(nil)
 	models := []string{"a/x", "b/y", "c/z"}
 
-	first := h.applyComboStrategy("round-robin", models, "comboT", 1, true)
+	first := h.applyComboStrategy(context.Background(), "round-robin", models, "comboT", 1, true)
 	if first[0] != "a/x" {
 		t.Errorf("first lead = %s, want a/x", first[0])
 	}
 
-	mid1 := h.applyComboStrategy("round-robin", models, "comboT", 1, false)
+	mid1 := h.applyComboStrategy(context.Background(), "round-robin", models, "comboT", 1, false)
 	if mid1[0] != "a/x" {
 		t.Errorf("mid1 lead = %s, want a/x", mid1[0])
 	}
-	mid2 := h.applyComboStrategy("round-robin", models, "comboT", 1, false)
+	mid2 := h.applyComboStrategy(context.Background(), "round-robin", models, "comboT", 1, false)
 	if mid2[0] != "a/x" {
 		t.Errorf("mid2 lead = %s, want a/x", mid2[0])
 	}
 
-	second := h.applyComboStrategy("round-robin", models, "comboT", 1, true)
+	second := h.applyComboStrategy(context.Background(), "round-robin", models, "comboT", 1, true)
 	if second[0] != "b/y" {
 		t.Errorf("second lead = %s, want b/y", second[0])
 	}
@@ -677,7 +677,7 @@ func TestAugmentModelsWithCapacityAdapter(t *testing.T) {
 
 	t.Run("no repo means no pool", func(t *testing.T) {
 		models := []string{"deepseek/deepseek-chat"}
-		augmented, strat := h.AugmentModelsWithCapacityAdapter(models, map[string]bool{"vision": true}, "")
+		augmented, strat := h.AugmentModelsWithCapacityAdapter(context.Background(), models, map[string]bool{"vision": true}, "")
 		if len(augmented) != 1 || augmented[0] != "deepseek/deepseek-chat" {
 			t.Errorf("expected original models, got %v", augmented)
 		}
@@ -688,7 +688,7 @@ func TestAugmentModelsWithCapacityAdapter(t *testing.T) {
 
 	t.Run("soft-only requirement never triggers the pool", func(t *testing.T) {
 		models := []string{"deepseek/deepseek-chat"}
-		augmented, _ := h.AugmentModelsWithCapacityAdapter(models, map[string]bool{"tools": true}, "")
+		augmented, _ := h.AugmentModelsWithCapacityAdapter(context.Background(), models, map[string]bool{"tools": true}, "")
 		if len(augmented) != 1 {
 			t.Errorf("tools must not pull in an adapter pool, got %v", augmented)
 		}
@@ -802,7 +802,7 @@ func TestAugmentModelsWithCapacityAdapter_Pool(t *testing.T) {
 			}
 			h := NewChatHandler(db.NewRepo(database))
 
-			got, strat := h.AugmentModelsWithCapacityAdapter(tt.models, tt.required, "")
+			got, strat := h.AugmentModelsWithCapacityAdapter(context.Background(), tt.models, tt.required, "")
 			if !slices.Equal(got, tt.wantModels) {
 				t.Errorf("AugmentModelsWithCapacityAdapter() = %v, want %v", got, tt.wantModels)
 			}
@@ -829,7 +829,7 @@ func TestApplyCapacityAdapter_DoesNotFoldAdapterIntoComboRotation(t *testing.T) 
 	comboModels := []string{"oc/jev-1.13-free"}
 
 	t.Run("vision turn is governed by the adapter strategy, not the combo's", func(t *testing.T) {
-		augmented, strategy, injected := h.applyCapacityAdapter(comboModels, map[string]bool{"vision": true}, "round-robin", "combo-wombo", "")
+		augmented, strategy, injected := h.applyCapacityAdapter(context.Background(), comboModels, map[string]bool{"vision": true}, "round-robin", "combo-wombo", "")
 
 		if !slices.Equal(augmented, []string{"ag/gemini-3.8-flash-high", "oc/jev-1.13-free"}) {
 			t.Fatalf("expected the vision adapter model prepended, got %v", augmented)
@@ -844,7 +844,7 @@ func TestApplyCapacityAdapter_DoesNotFoldAdapterIntoComboRotation(t *testing.T) 
 		// Every turn must lead with the only model that can actually serve the
 		// request, and the combo's own model stays as the fallback.
 		for turn := range 4 {
-			rotated := h.applyComboStrategy(strategy, augmented, "combo-wombo", 1, true)
+			rotated := h.applyComboStrategy(context.Background(), strategy, augmented, "combo-wombo", 1, true)
 			if rotated[0] != "ag/gemini-3.8-flash-high" {
 				t.Fatalf("turn %d served by %s, want ag/gemini-3.8-flash-high", turn, rotated[0])
 			}
@@ -855,7 +855,7 @@ func TestApplyCapacityAdapter_DoesNotFoldAdapterIntoComboRotation(t *testing.T) 
 	})
 
 	t.Run("text-only turn keeps the combo's own strategy and list", func(t *testing.T) {
-		augmented, strategy, injected := h.applyCapacityAdapter(comboModels, map[string]bool{"tools": true}, "round-robin", "combo-wombo", "")
+		augmented, strategy, injected := h.applyCapacityAdapter(context.Background(), comboModels, map[string]bool{"tools": true}, "round-robin", "combo-wombo", "")
 
 		if len(augmented) != 1 || augmented[0] != "oc/jev-1.13-free" {
 			t.Fatalf("expected an untouched list, got %v", augmented)
@@ -910,7 +910,7 @@ func TestComboRespectsStoredOrder(t *testing.T) {
 	defer cleanup()
 
 	h := NewChatHandler(repo)
-	if h.comboRespectsStoredOrder("no-such-combo") {
+	if h.comboRespectsStoredOrder(context.Background(), "no-such-combo") {
 		t.Error("a combo with no strategy row must not respect the stored order")
 	}
 	if err := repo.UpdateSettingsRaw(map[string]any{
@@ -922,20 +922,20 @@ func TestComboRespectsStoredOrder(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSettingsRaw: %v", err)
 	}
-	if h.comboRespectsStoredOrder("off") {
+	if h.comboRespectsStoredOrder(context.Background(), "off") {
 		t.Error("respectStoredOrder absent must read as false")
 	}
-	if !h.comboRespectsStoredOrder("on") {
+	if !h.comboRespectsStoredOrder(context.Background(), "on") {
 		t.Error("respectStoredOrder true must read as true")
 	}
-	if !h.comboRespectsStoredOrder("also") {
+	if !h.comboRespectsStoredOrder(context.Background(), "also") {
 		t.Error("the flag alone, with no strategy, must still read as true")
 	}
 	// A handler with no repo cannot read settings, and must fail closed.
-	if NewChatHandler(nil).comboRespectsStoredOrder("on") {
+	if NewChatHandler(nil).comboRespectsStoredOrder(context.Background(), "on") {
 		t.Error("a nil repo must fail closed to false")
 	}
-	if h.comboRespectsStoredOrder("") {
+	if h.comboRespectsStoredOrder(context.Background(), "") {
 		t.Error("an empty combo name must read as false")
 	}
 }

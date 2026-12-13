@@ -64,6 +64,20 @@ type Request struct {
 	// (Mistral Vibe's reasoning_effort snap). The executor replays at most
 	// once; leaving it nil keeps the ordinary single-attempt path.
 	OnUpstreamError func(status int, detail []byte) ([]byte, bool)
+	// WebSearch/WebFetch execute a model-issued web tool call for the
+	// hosted-web loop (opencode_hosted_web.go). The chat handler wires them to
+	// the gateway's own /v1/search and /v1/web/fetch lanes; nil reports the
+	// capability as unavailable to the model instead of failing the turn.
+	WebSearch func(ctx context.Context, query string) (string, error)
+	WebFetch  func(ctx context.Context, url string) (string, error)
+	// ProxyURL is the connection's resolved dialable egress proxy for this
+	// attempt, set by the chat handler from the same resolution that picks
+	// the HTTP client's transport. Subprocess lanes (the ACP executors)
+	// cannot dial through req.Client, so they receive the URL here and
+	// point the child's environment at it. Empty means direct/ambient.
+	// Edge-relay URLs are never carried here: a relay speaks a header
+	// protocol, not CONNECT, and a subprocess cannot be pointed at it.
+	ProxyURL string
 }
 
 // markTTFT stamps the time-to-first-token on the first emitted chunk, once.

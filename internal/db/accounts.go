@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
@@ -193,7 +192,7 @@ func (r *Repo) ClearConnectionModelLocks(ctx context.Context, connID string) err
 func (r *Repo) IsConnectionModelLocked(ctx context.Context, connID, model string) (bool, error) {
 	var rawData string
 	err := r.db.QueryRowContext(ctx, "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -371,14 +370,54 @@ func (r *Repo) IsProviderAvailable(ctx context.Context, provider, model string) 
 //   - provider="" and model="" → all connections
 //   - model="" → all connections for provider
 //   - both set → specific provider + model on all its connections
+//
+// The rate-limit cooldown (rateLimitedUntil, backoffLevel) is cleared by the
+// same call. It is the field the selector skips an account on, so a reset that
+// left it behind reported success while every later request still answered
+// "all in cooldown" until the original window expired. A ban park
+// (accountLockedUntil) is deliberately kept: it is an escalating-ladder
+// verdict on the account, and an operator reset must not hand a banned
+// account back to rotation.
 func (r *Repo) ResetProviderHealth(ctx context.Context, provider, model string) error {
 	if provider == "" && model == "" {
-		return r.clearAllModelLocks(ctx)
+		if err := r.clearAllModelLocks(ctx); err != nil {
+			return err
+		}
+		return r.clearAccountCooldowns(ctx, "SELECT id, data FROM providerConnections")
 	}
 	if model == "" {
-		return r.clearProviderModelLocks(ctx, provider)
+		if err := r.clearProviderModelLocks(ctx, provider); err != nil {
+			return err
+		}
+		return r.clearAccountCooldowns(ctx, "SELECT id, data FROM providerConnections WHERE provider = ?", provider)
 	}
-	return r.clearSpecificModelLock(ctx, provider, model)
+	if err := r.clearSpecificModelLock(ctx, provider, model); err != nil {
+		return err
+	}
+	return r.clearAccountCooldowns(ctx, "SELECT id, data FROM providerConnections WHERE provider = ?", provider)
+}
+
+// clearAccountCooldowns drops the rate-limit cooldown fields on the rows the
+// query names, the same fields LockConnectionRateLimit writes. Rows are
+// collected first for the reason listConnectionData documents: an open SELECT
+// holding a pool connection while the UPDATE asks for another deadlocks a
+// small pool.
+func (r *Repo) clearAccountCooldowns(ctx context.Context, query string, args ...any) error {
+	pairs, err := r.listConnectionData(query, args...)
+	if err != nil {
+		return err
+	}
+	for _, p := range pairs {
+		if _, err := r.db.ExecContext(ctx,
+			`UPDATE providerConnections SET data = json_set(data,
+			   '$.rateLimitedUntil', json('null'),
+			   '$.backoffLevel', 0), updatedAt = ? WHERE id = ?`,
+			nowUTC(), p.id,
+		); err != nil {
+			return fmt.Errorf("clear account cooldown on %s: %w", p.id, err)
+		}
+	}
+	return nil
 }
 
 // listConnectionData drains a providerConnections id/data query and closes
@@ -466,7 +505,7 @@ func (r *Repo) clearConnectionModelLocks(ctx context.Context, id, data string) e
 		args = append(args, "$.\""+f+"\"")
 	}
 	q += ", '$.backoffLevel', 0), updatedAt = ? WHERE id = ?"
-	args = append(args, id, nowUTC())
+	args = append(args, nowUTC(), id)
 	_, err := r.db.ExecContext(ctx, q, args...)
 	return err
 }

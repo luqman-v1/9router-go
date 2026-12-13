@@ -52,6 +52,37 @@ func TestLogFailureRecordsClientAbortAs499(t *testing.T) {
 	}
 }
 
+func TestLogFailureClientCancelUsesReadableMessage(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	handler := NewChatHandler(repo)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	handler.LogFailure(
+		ctx,
+		&UsageLogInfo{Provider: "antigravity", Model: "gemini-4-hydrogen-medium", ConnectionID: "conn-1", Endpoint: "/v1/messages"},
+		&translator.OpenAIUsage{PromptTokens: 7},
+		context.Canceled,
+		42,
+		[]byte(`{"model":"gemini-4-hydrogen-medium","messages":[{"role":"user","content":"hello"}]}`),
+		nil,
+	)
+
+	var data string
+	if err := database.QueryRow(`SELECT data FROM requestDetails WHERE status = 'error'`).Scan(&data); err != nil {
+		t.Fatalf("read detail: %v", err)
+	}
+	if !strings.Contains(data, `"status":499`) {
+		t.Fatalf("client abort recorded as %s, want 499", data)
+	}
+	if !strings.Contains(data, `"error":"client canceled request"`) {
+		t.Fatalf("client abort error message = %s, want client canceled request", data)
+	}
+}
+
 // The flip side: an upstream failure on a live request is still an upstream
 // failure. The abort verdict comes from the request context, so a request
 // that was never canceled must keep its upstream status.

@@ -171,7 +171,7 @@ func TestPasswordChangeKeepsSSOClaims(t *testing.T) {
 		Oidc:      true,
 		OidcName:  "Alice",
 		OidcEmail: "alice@example.com",
-	})
+	}, auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign sso token: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestSetupRevokesOlderSessionsInProcess(t *testing.T) {
 	// so a token minted here carries PH = sha256("").
 	auth.LoadSessionEpoch(repo)
 
-	stale, err := auth.Sign(auth.Secret(), time.Now())
+	stale, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}

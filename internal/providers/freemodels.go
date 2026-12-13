@@ -121,6 +121,7 @@ var freeModelCatalog = []freeBudget{
 	// fine with a sane value. See minOutputTokensForProvider.
 	{"opencode", "muse-spark-1.3-contributor-free", regimeKeyless, ""},
 	{"opencode", "muse-spark-1.2-contributor-free", regimeKeyless, ""},
+	{"opencode", "muse-ember-1.1-free", regimeKeyless, ""},
 
 	// Google AI Studio (api-key free tier).
 	{"gemini", "gemini-2.5-flash", regimeRecurringDaily, ""},

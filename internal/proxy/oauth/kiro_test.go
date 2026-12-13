@@ -50,7 +50,7 @@ func assertKiroIdentityHeaders(t *testing.T, tr *captureTransport) {
 func TestRefreshKiroAWSIdentityHeaders(t *testing.T) {
 	tr := &captureTransport{}
 	client := &http.Client{Transport: tr}
-	got, err := refreshKiroAWS(context.Background(), client, "rt-secret", "cid-secret", "cs-secret", "us-east-1")
+	got, err := refreshKiroAWS(context.Background(), client, "rt-secret", "current-access-token", "cid-secret", "cs-secret", "us-east-1")
 	if err != nil {
 		t.Fatalf("refreshKiroAWS failed: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestRefreshKiroAWSIdentityHeaders(t *testing.T) {
 func TestRefreshKiroSocialIdentityHeaders(t *testing.T) {
 	tr := &captureTransport{}
 	client := &http.Client{Transport: tr}
-	got, err := refreshKiroSocial(context.Background(), client, "rt-secret")
+	got, err := refreshKiroSocial(context.Background(), client, "rt-secret", "current-access-token")
 	if err != nil {
 		t.Fatalf("refreshKiroSocial failed: %v", err)
 	}

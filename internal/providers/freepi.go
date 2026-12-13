@@ -1,6 +1,10 @@
 package providers
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
 
 // Free-pi wire contract constants.
 //
@@ -126,11 +130,48 @@ const FreePiAdGateMessage = "Ads aren't showing for this account"
 // conversation belongs to another free-pi account. Sharing or rotating accounts
 // isn't allowed; use one account per person."
 //
-// It is an account-identity rule, not a session-identity one. Rotating the
-// session id cannot change which account is asking, so the gateway surfaces it
-// as a real 403 the fallback layer can act on rather than relaying the notice
-// as though it were an answer. The verbatim upstream text follows the prefix.
+// The executor retries once on a fresh session for the same account — the
+// remedy the non-200 conversation-lock path already uses. If that retry is
+// refused the same way, the gateway surfaces it as a real 403 the fallback
+// layer can act on rather than relaying the notice as though it were an answer.
+// The verbatim upstream text follows the prefix.
 const FreePiConversationOwnershipPrefix = "free-pi refused the request: this conversation belongs to another account"
+
+// FreePiIsConversationLocked reports whether an upstream error body is the
+// refusal free-pi gives a conversation that another account or session opened.
+//
+// Matched on the server's stable nouns ("conversation", "another session") and
+// deliberately not on the status code: the refusal has been observed as a 403
+// with prose in the body, and a status-only test would let a differently-coded
+// spelling through.
+func FreePiIsConversationLocked(body []byte) bool {
+	text := strings.ToLower(string(body))
+	if !strings.Contains(text, "conversation") {
+		return false
+	}
+	return strings.Contains(text, "another") || strings.Contains(text, "different") ||
+		strings.Contains(text, "belongs to") || strings.Contains(text, "not allowed")
+}
+
+// FreePiIsConversationOwnershipRefusal reports whether a refused request is the
+// free-pi conversation-ownership refusal: another account opened this
+// conversation, and a fresh session on this one did not change that.
+//
+// It answers one question for the fallback layers — may this account still
+// serve something else? — and the answer is yes: the refusal is a property of
+// the CONVERSATION, never of the credential or the quota, so it must not park
+// the account.
+//
+// Both shapes that reach the fallback layers carry upstream's notice and so
+// match FreePiIsConversationLocked: upstream's own non-200 envelope, and the
+// envelope the executor builds for a refusal that arrived inside a 200 body or
+// an SSE stream (FreePiConversationOwnershipPrefix, then the verbatim notice).
+//
+// Keyed on the 403 the refusal has been observed with; a differently-coded
+// spelling keeps the ordinary lock until one is observed.
+func FreePiIsConversationOwnershipRefusal(statusCode int, body []byte) bool {
+	return statusCode == http.StatusForbidden && FreePiIsConversationLocked(body)
+}
 
 // FreePiIsConcurrentSessionCode reports whether an upstream body is a
 // `concurrent_session` refusal.

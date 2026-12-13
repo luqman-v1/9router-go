@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"9router/proxy/internal/acp"
 	"9router/proxy/internal/acp/agy"
 	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/translator"
@@ -61,6 +62,11 @@ func ForwardAGYACP(w http.ResponseWriter, req *Request) error {
 		PermissionMode: permMode,
 		MCPTools:       agy.ToolsFromOpenAI(chat.Tools),
 		MCPSeeded:      seedToolResults(chat.Messages),
+	}
+	// The connection's resolved egress reaches the CLI through its
+	// environment, the same resolution the HTTP lanes dial through.
+	if req.ProxyURL != "" {
+		opts.ExtraEnv = append(opts.ExtraEnv, acp.ProxyEnv(req.ProxyURL)...)
 	}
 	if v, ok := req.ConnData["agyPath"].(string); ok && v != "" {
 		opts.Binary = v

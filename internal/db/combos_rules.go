@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
@@ -57,7 +56,7 @@ func (r *Repo) GetComboRules(ctx context.Context, id string) (string, error) {
 	err := r.db.QueryRowContext(ctx,
 		`SELECT `+rulesColumn+` FROM combos WHERE id = ? LIMIT 1`, id,
 	).Scan(&raw)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return "", nil
 	}
 	if err != nil {
@@ -129,7 +128,7 @@ func (r *Repo) ReconcileCombo(
 	if err := tx.QueryRowContext(ctx,
 		`SELECT models, `+rulesColumn+` FROM combos WHERE id = ?`, id,
 	).Scan(&modelsJSON, &rulesJSON); err != nil {
-		if err == sql.ErrNoRows {
+		if isNoRows(err) {
 			return false, nil
 		}
 		return false, fmt.Errorf("reconcile combo %s: read: %w", id, err)

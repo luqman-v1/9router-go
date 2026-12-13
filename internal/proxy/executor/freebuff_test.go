@@ -48,13 +48,13 @@ func TestFreebuff_EnsureMarker(t *testing.T) {
 	// 3. Already marked system prompt - should be idempotent
 	b3 := map[string]any{
 		"messages": []any{
-			map[string]any{"role": "system", "content": "You are Buffy, the strategic coding assistant.\n\nCustom prompt"},
+			map[string]any{"role": "system", "content": freebuffSystemMarker + "\n\nCustom prompt"},
 		},
 	}
 	ensureFreebuffMarker(b3)
 	msgs3 := b3["messages"].([]any)
 	m3 := msgs3[0].(map[string]any)
-	if m3["content"] != "You are Buffy, the strategic coding assistant.\n\nCustom prompt" {
+	if m3["content"] != freebuffSystemMarker+"\n\nCustom prompt" {
 		t.Errorf("unexpected re-marker: %v", m3["content"])
 	}
 
@@ -126,7 +126,7 @@ func TestFreebuff_RootAgentIdForModel(t *testing.T) {
 	cases := map[string]string{
 		"deepseek/deepseek-v4-flash":      "base3-free-deepseek-flash",
 		"deepseek/deepseek-v4-pro":        "base3-free-deepseek",
-		"deepseek/deepseek-v4-flash-fast": "base3-fast",
+		"deepseek/deepseek-v4-flash-fast": "base3-fast-free-deepseek-flash",
 		"z-ai/glm-5.2":                    "base3-free-glm",
 		"z-ai/glm-5.3-flash":              "base3-free-glm-5-3-flash",
 		"mimo/mimo-v2.5":                  "base3-free-mimo",
@@ -199,32 +199,52 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 			var body map[string]any
 			_ = json.Unmarshal(bodyBytes, &body)
 
-			// Assert codebuff_metadata
-			meta, ok := body["codebuff_metadata"].(map[string]any)
+			// The CLI nests the metadata under a "codebuff" key, with
+			// "codebuff_metadata" inside it.
+			codebuff, ok := body["codebuff"].(map[string]any)
 			if !ok {
-				t.Errorf("missing codebuff_metadata")
+				t.Errorf("missing codebuff block")
 			} else {
-				if meta["run_id"] != "run-xyz-123" {
-					t.Errorf("expected run_id run-xyz-123, got %v", meta["run_id"])
+				meta, ok := codebuff["codebuff_metadata"].(map[string]any)
+				if !ok {
+					t.Errorf("missing codebuff.codebuff_metadata")
+				} else {
+					if meta["run_id"] != "run-xyz-123" {
+						t.Errorf("expected run_id run-xyz-123, got %v", meta["run_id"])
+					}
+					if meta["freebuff_instance_id"] != "fb-inst-999" {
+						t.Errorf("expected freebuff_instance_id fb-inst-999, got %v", meta["freebuff_instance_id"])
+					}
+					if meta["surface"] != "cli" {
+						t.Errorf("expected surface cli, got %v", meta["surface"])
+					}
+					if meta["freebuff_multi_session"] != "1" {
+						t.Errorf("expected freebuff_multi_session 1, got %v", meta["freebuff_multi_session"])
+					}
+					// client_id cloaking: bare "9router-" branding must never leak
+					// upstream; default requests carry an unbranded random id.
+					clientID, _ := meta["client_id"].(string)
+					if clientID == "" {
+						t.Errorf("expected non-empty client_id")
+					}
+					if strings.HasPrefix(clientID, "9router-") {
+						t.Errorf("client_id must not carry router branding, got %v", clientID)
+					}
 				}
-				if meta["freebuff_instance_id"] != "fb-inst-999" {
-					t.Errorf("expected freebuff_instance_id fb-inst-999, got %v", meta["freebuff_instance_id"])
-				}
-				if meta["surface"] != "cli" {
-					t.Errorf("expected surface cli, got %v", meta["surface"])
-				}
-				if meta["freebuff_multi_session"] != "1" {
-					t.Errorf("expected freebuff_multi_session 1, got %v", meta["freebuff_multi_session"])
-				}
-				// client_id cloaking: bare "9router-" branding must never leak
-				// upstream; default requests carry an unbranded random id.
-				clientID, _ := meta["client_id"].(string)
-				if clientID == "" {
-					t.Errorf("expected non-empty client_id")
-				}
-				if strings.HasPrefix(clientID, "9router-") {
-					t.Errorf("client_id must not carry router branding, got %v", clientID)
-				}
+			}
+
+			// The CLI tags itself and declares its version on every request.
+			if got := r.Header.Get(freebuffClientHeader); got != freebuffClientHeaderValue {
+				t.Errorf("expected %s=%s, got %q", freebuffClientHeader, freebuffClientHeaderValue, got)
+			}
+			if got := r.Header.Get(freebuffClientVersionHeader); got != freebuffCLIVersion {
+				t.Errorf("expected %s=%s, got %q", freebuffClientVersionHeader, freebuffCLIVersion, got)
+			}
+			if got := r.Header.Get(freebuffEnvHeader); !strings.HasPrefix(got, "v1;") {
+				t.Errorf("expected %s to start with v1;, got %q", freebuffEnvHeader, got)
+			}
+			if got := r.Header.Get("User-Agent"); got != freebuffChatUserAgent {
+				t.Errorf("expected User-Agent %q, got %q", freebuffChatUserAgent, got)
 			}
 
 			// Assert system prompt
@@ -306,8 +326,10 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 		t.Errorf("expected 2 startRun calls total, got %d", startRunCalls)
 	}
 
-	// Third call: a stored per-account fingerprintId must be reused verbatim
-	// as client_id (CLI-shaped), not replaced by a random id.
+	// Third call: the stored per-account fingerprintId must NOT be reused as
+	// the client_id. The CLI mints a fresh per-run id there, and reusing the
+	// account's device fingerprint would collapse every request from one
+	// account into a single long-lived client.
 	var cloakedClientID string
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -326,7 +348,8 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 			bodyBytes, _ := io.ReadAll(r.Body)
 			var body map[string]any
 			_ = json.Unmarshal(bodyBytes, &body)
-			meta, _ := body["codebuff_metadata"].(map[string]any)
+			codebuff, _ := body["codebuff"].(map[string]any)
+			meta, _ := codebuff["codebuff_metadata"].(map[string]any)
 			cloakedClientID, _ = meta["client_id"].(string)
 			_, _ = w.Write([]byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
 		default:
@@ -339,8 +362,11 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 	if err := ForwardFreebuff(recorder3, req); err != nil {
 		t.Fatalf("third ForwardFreebuff failed: %v", err)
 	}
-	if cloakedClientID != "fp-account-123" {
-		t.Errorf("expected client_id 'fp-account-123', got %q", cloakedClientID)
+	if cloakedClientID == "" {
+		t.Errorf("expected a non-empty client_id")
+	}
+	if cloakedClientID == "fp-account-123" {
+		t.Errorf("client_id must not reuse the account fingerprint, got %q", cloakedClientID)
 	}
 }
 

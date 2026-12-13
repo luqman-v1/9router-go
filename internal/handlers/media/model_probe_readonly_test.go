@@ -67,8 +67,8 @@ func dialNvidiaTTS(t *testing.T, h *MediaHandler, repo *db.Repo, mi *chat.ModelI
 		t.Fatalf("fetch conn: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	status, msg, done := h.tryNvidiaTTSConn(rec, req, []byte(`{}`), mi, "probe", "alloy", "json", conn, cd)
-	if !done || status != 0 {
+	status, msg, _, written := h.tryNvidiaTTSConn(rec, req, []byte(`{}`), mi, "probe", "alloy", "json", conn, cd)
+	if !written || status != 0 {
 		t.Fatalf("expected success, got status=%d msg=%s body=%s", status, msg, rec.Body.String())
 	}
 }

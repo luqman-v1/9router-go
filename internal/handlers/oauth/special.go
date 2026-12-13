@@ -262,8 +262,15 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 	base := strings.TrimSuffix(strings.TrimSpace(body.BaseURL), "/")
 	if base == "" {
 		base = "https://gitlab.com"
+	} else if !validRedirectURI(base) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GitLab baseUrl")
+		return
 	}
-	ureq, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v4/user", nil)
+	ureq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v4/user", nil)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GitLab baseUrl")
+		return
+	}
 	ureq.Header.Set("Accept", "application/json")
 	ureq.Header.Set("Private-Token", token)
 	uresp, err := (&http.Client{Timeout: 15 * time.Second}).Do(ureq)

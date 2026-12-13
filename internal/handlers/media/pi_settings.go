@@ -476,7 +476,6 @@ func (h *PiHandler) resolveAPIKey(caller, stored any) string {
 	return resolveCLIKey(h.repo, caller, stored)
 }
 
-
 // writePiConfig marshals with the two-space indent pi's own tooling writes and
 // hands the file back atomically, keeping whatever mode the file already had.
 func writePiConfig(path string, config map[string]any) error {

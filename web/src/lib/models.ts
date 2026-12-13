@@ -31,6 +31,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "anthropic": "anthropic",
   "antigravity": "ag",
   "agy-acp": "agcpy",
+  "opencode-acp": "ocacp",
   "api-airforce": "af",
   "assemblyai": "aai",
   "aws-polly": "aws-polly",
@@ -196,6 +197,23 @@ const FREEBUFF_MODELS: ProviderModel[] = [
 
 export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   "fb": FREEBUFF_MODELS,
+  // opencode-acp: the free roster the OpenCode CLI serves over ACP, kept in
+  // sync with internal/providers/registry_models.go. A signed-in account
+  // serves more; the CLI publishes its own catalogue per session.
+  "opencode-acp": [
+    { "id": "big-pickle", "name": "Big Pickle" },
+    { "id": "deepseek-v4.1-flash-free", "name": "DeepSeek V4.1 Flash Free" },
+    { "id": "flint-v1.1-free", "name": "Flint 1.1 Free" },
+    { "id": "hy4-flash-free", "name": "Hy4 Flash Free" },
+    { "id": "iceman-free", "name": "Iceman Free" },
+    { "id": "mimo-v2.6-flash-free", "name": "MiMo-V2.6-Flash Free" },
+    { "id": "muse-ember-1.1-free", "name": "Muse Ember 1.1 Free" },
+    { "id": "nemotron-3.5-lightning-free", "name": "Nemotron 3.5 Lightning Free" },
+    { "id": "nemotron-3.5-super-vl-free", "name": "Nemotron 3.5 Super VL Free" },
+    { "id": "seaglass-alpha-free", "name": "Seaglass Alpha Free" },
+    { "id": "subq-savant-1.4-free", "name": "SubQ Savant 1.4 Free" },
+    { "id": "tidepool-alpha-free", "name": "Tidepool Alpha Free" },
+  ],
   // agy-acp: full Antigravity roster served by the local agy CLI, kept in
   // sync with internal/providers/registry_models.go. Models an account cannot
   // select still list here and fail clearly at session/new.
@@ -1205,6 +1223,15 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Codex Transcription"
     },
     {
+      "id": "gpt-6.3-astra",
+      "name": "GPT 6.3 Astra"
+    },
+    {
+      "id": "gpt-6.3-astra[1m]",
+      "name": "GPT 6.3 Astra (extended context)",
+      "upstreamModelId": "gpt-6.3-astra"
+    },
+    {
       "id": "gpt-6.2-sol",
       "name": "GPT 6.2 Sol",
       "upstreamModelId": "gpt-6.2-sol"
@@ -1298,10 +1325,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "upstreamModelId": "gpt-5.6-luna"
     },
     {
-      "id": "gpt-daybreak-blue-latest",
-      "name": "GPT Daybreak Blue"
-    },
-    {
       "id": "gpt-reserve",
       "name": "GPT Reserve"
     },
@@ -1312,43 +1335,53 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     },
     {
       "id": "gpt-image-2.6-flare",
-      "name": "GPT Image 2.6 Flare"
+      "name": "GPT Image 2.6 Flare",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.6-sunburst",
-      "name": "GPT Image 2.6 Sunburst"
+      "name": "GPT Image 2.6 Sunburst",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5",
-      "name": "GPT Image 2.5"
+      "name": "GPT Image 2.5",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5-flare",
-      "name": "GPT Image 2.5 Flare"
+      "name": "GPT Image 2.5 Flare",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5-sunburst",
-      "name": "GPT Image 2.5 Sunburst"
+      "name": "GPT Image 2.5 Sunburst",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2",
-      "name": "GPT Image 2"
+      "name": "GPT Image 2",
+      "kind": "image"
     },
     {
       "id": "gpt-image-1.5",
-      "name": "GPT Image 1.5"
+      "name": "GPT Image 1.5",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-sol-image",
-      "name": "GPT 5.6 Sol Image"
+      "name": "GPT 5.6 Sol Image",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-terra-image",
-      "name": "GPT 5.6 Terra Image"
+      "name": "GPT 5.6 Terra Image",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-luna-image",
-      "name": "GPT 5.6 Luna Image"
+      "name": "GPT 5.6 Luna Image",
+      "kind": "image"
     }
   ],
   "cohere": [
@@ -1750,6 +1783,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "moonshotai/Kimi-K2.5",
       "name": "Kimi K2.5"
+    },
+    {
+      "id": "zai-org/GLM-5.4",
+      "name": "GLM 5.4"
     },
     {
       "id": "zai-org/GLM-5.2",
@@ -3074,6 +3111,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "glm-cn": [
     {
+      "id": "glm-5.4",
+      "name": "GLM 5.4"
+    },
+    {
       "id": "glm-5.3",
       "name": "GLM 5.3"
     },
@@ -3116,6 +3157,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "zcode": [
     {
+      "id": "glm-5.4",
+      "name": "GLM 5.4"
+    },
+    {
       "id": "glm-5.3",
       "name": "GLM 5.3"
     },
@@ -3125,6 +3170,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     }
   ],
   "glm": [
+    {
+      "id": "glm-5.4",
+      "name": "GLM 5.4"
+    },
     {
       "id": "glm-5.3",
       "name": "GLM 5.3"
@@ -4341,6 +4390,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "MiniMax M3"
     },
     {
+      "id": "minimaxai/minimax-m3.1-flash",
+      "name": "MiniMax M3.1 Flash"
+    },
+    {
       "id": "z-ai/glm-5.2",
       "name": "GLM 5.2"
     },
@@ -4899,6 +4952,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Muse Spark 1.3 Contributor"
     },
     {
+      "id": "muse-ember-1.1-free",
+      "name": "Muse Ember 1.1 Free"
+    },
+    {
       "id": "claude-haiku-5-5",
       "name": "Claude Haiku 5.5"
     },
@@ -4917,6 +4974,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "beam-free",
       "name": "Beam (Free)"
+    },
+    {
+      "id": "jev-1.14",
+      "name": "Jev 1.14"
     }
   ],
   "oc": [
@@ -4957,6 +5018,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "muse-spark-1.3-contributor-free",
       "name": "Muse Spark 1.3 Contributor Free",
+      "supportedFormats": ["openai"],
+      "capabilities": ["vision", "reasoning"]
+    },
+    {
+      "id": "muse-ember-1.1-free",
+      "name": "Muse Ember 1.1 Free",
       "supportedFormats": ["openai"],
       "capabilities": ["vision", "reasoning"]
     },
@@ -5249,6 +5316,18 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "supportedFormats": ["openai-responses"]
     },
     {
+      "id": "muse-ember-1.0",
+      "name": "Muse Ember 1.0",
+      "targetFormat": "openai-responses",
+      "supportedFormats": ["openai-responses"]
+    },
+    {
+      "id": "muse-wonder-1.0",
+      "name": "Muse Wonder 1.0",
+      "targetFormat": "openai-responses",
+      "supportedFormats": ["openai-responses"]
+    },
+    {
       "id": "qwen3.6-plus",
       "name": "Qwen 3.6 Plus",
       "supportedFormats": ["claude"]
@@ -5382,6 +5461,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "muse-spark-1.2-contributor-free",
       "name": "Muse Spark 1.2 Contributor Free",
+      "targetFormat": "openai-responses",
+      "supportedFormats": ["openai-responses"]
+    },
+    {
+      "id": "muse-ember-1.1-free",
+      "name": "Muse Ember 1.1 Free",
       "targetFormat": "openai-responses",
       "supportedFormats": ["openai-responses"]
     },

@@ -14,6 +14,17 @@ type ComboStrategy struct {
 	Strategy    string `json:"strategy,omitempty"`
 	StickyLimit int    `json:"stickyLimit,omitempty"`
 	JudgeModel  string `json:"judgeModel,omitempty"`
+	// IntentModel is the small model that reads each new turn and returns which
+	// intent label it is, so a combo can serve a strong model and a cheap one
+	// from one name. Empty means intent routing is off for this combo.
+	IntentModel string `json:"intentModel,omitempty"`
+	// IntentVocabulary is the comma-separated label set the classifier answers
+	// from. Empty means the same.
+	IntentVocabulary string `json:"intentVocabulary,omitempty"`
+	// IntentMembers maps a combo entry ("provider/model") to the labels it
+	// serves, as JSON: {"openai/gpt-4o":["strong"]}. An entry absent from it
+	// serves every label.
+	IntentMembers string `json:"intentMembers,omitempty"`
 	// Weights holds optional per-model weights for round-robin rotation.
 	Weights map[string]int `json:"weights,omitempty"`
 	// FirstTokenTimeoutMs bounds every combo candidate except the last until

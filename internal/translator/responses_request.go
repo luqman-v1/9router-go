@@ -88,6 +88,12 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 		return &ResponsesRequestResult{Body: body}, nil
 	}
 
+	// An input item with no role is malformed for every upstream, so it is
+	// refused here rather than bridged as an empty role the provider rejects.
+	if err := rejectResponsesMissingRole(rawInput); err != nil {
+		return nil, err
+	}
+
 	conv := newResponsesRequestConv()
 	if instructions, ok := envelope[responsesEnvelopeKeyInstructions]; ok && instructions != "" {
 		conv.messages = append(conv.messages, map[string]any{
@@ -101,6 +107,16 @@ func ResponsesToChatRequest(body []byte) (*ResponsesRequestResult, error) {
 	conv.flushToolResults()
 
 	conv.applyTools(envelope)
+	// Narrow the declared tools to the allowed_tools subset before the body is
+	// rewritten, so the choice and the tools list agree. Fails closed (4xx) when
+	// the filter admits nothing.
+	if err := applyAllowedToolsFilter(envelope); err != nil {
+		return nil, err
+	}
+	// A pin on a hosted tool ({"type":"web_search"}) has no Chat equivalent:
+	// the declaration was dropped above, so relax the pin to "auto" instead
+	// of forwarding a choice the Chat wire cannot express.
+	relaxHostedToolChoice(envelope)
 	stripResponsesOnlyFields(envelope)
 
 	envelope["messages"] = conv.messages

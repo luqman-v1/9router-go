@@ -280,10 +280,17 @@ func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 		}
 	}
 
+	// The ledger keys days in UTC, so the chart's calendar is UTC too. Deriving
+	// days from the local now shifts the newest label and starts the family
+	// range at now's time-of-day, which drops rows recorded earlier that day.
+	utcNow := now.UTC()
+	firstDay := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC).
+		AddDate(0, 0, -(count - 1))
+
 	index := make(map[string]int, count)
 	buckets := make([]chartBucket, count)
 	for i := 0; i < count; i++ {
-		d := now.AddDate(0, 0, -(count - 1 - i))
+		d := firstDay.AddDate(0, 0, i)
 		key := dayKeyFor(d)
 		index[key] = i
 		buckets[i] = chartBucket{Label: d.Format("Jan 2"), ByModel: map[string]int64{}}
@@ -306,7 +313,7 @@ func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 		buckets[i].Cost = dayData.Cost
 	}
 
-	rangeStart := now.AddDate(0, 0, -(count - 1))
+	rangeStart := firstDay
 	rows, err := repo.GetUsageHistoryChartSince(rangeStart.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return buckets

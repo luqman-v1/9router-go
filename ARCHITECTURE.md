@@ -297,7 +297,7 @@ make test-short          # go test ./...
 make test                # go test ./... -v
 ```
 
-CI uses Bun 1.4.2 to run `bun install --frozen-lockfile` and `bun run build`, then Go 1.27 to run `go vet ./...`, `go test ./... -v`, and a Go binary build. Tagged release workflow builds the five platform binaries with `make cross`, uploads checksums, and publishes multi-architecture Linux images. Docker builds the SPA in a Bun stage, embeds it into a CGO-disabled Go build, and runs the resulting binary in Alpine.
+CI uses Bun 1.4.2 to run `bun install --frozen-lockfile` and `bun run build`, then Go 1.27 to run `go vet ./...`, `go test ./... -v`, and a Go binary build. The `cross` job runs `make cross` (identical to the release build) plus `make cross-check`, which compiles the whole module for every `CROSS_TARGETS` pair with cgo disabled; it then asserts each artifact's architecture and verifies the checksums. Cross-platform compilation is therefore CI's job on every PR, not a local development step — see `AGENTS.md §4.I` for the measured cost that decides this. Tagged release workflow builds the five platform binaries with `make cross`, uploads checksums, and publishes multi-architecture Linux images. Docker builds the SPA in a Bun stage, embeds it into a CGO-disabled Go build, and runs the resulting binary in Alpine.
 
 The web package has no frontend unit/component test script. Dashboard verification is therefore a running-server/browser exercise, while CI verifies TypeScript compilation during the Vite build plus the Go suites. The benchmark runner is a separate performance experiment, not an acceptance test.
 

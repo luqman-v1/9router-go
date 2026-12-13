@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -106,7 +107,7 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 			resp = retried
 		case http.StatusConflict:
 			code, _ := freePiErrorCode(ue.Body)
-			retried, retryErr := freePiResetAndRetry(ctx, client, req, state, code)
+			retried, retryErr := freePiSessionRecovery(ctx, client, req, state, code)
 			if retryErr != nil {
 				return retryErr
 			}
@@ -120,7 +121,8 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 		default:
 			// A conversation-locked rejection means the session id that opened
 			// this conversation is now owned by another account, so replaying it
-			// earns the same answer. Open a fresh session on this account and
+			// earns the same answer. Free stale sessions, open a fresh session
+			// on this account, rebind an exact forwarded prompt_cache_key, and
 			// retry once; only if that is also refused does the caller see the
 			// error, and its failover moves to the next account.
 			retried := freePiSessionRotateRetry(ctx, client, req, state, ue)
@@ -132,12 +134,45 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 		}
 	}
 
-	forwardUpstreamResponseHeaders(w, resp.Header)
-
 	if req.IsStream {
 		stallReader := proxy.NewStallReaderWithContext(ctx, resp.Body, 0, "free-pi")
 		defer func() { _ = stallReader.Close() }()
-		return execSSEStream(w, stallReader, req)
+
+		// A streamed ownership refusal is indistinguishable from a real answer
+		// until its zero-usage trailer, so the stream is peeked while nothing
+		// has been written to the client yet (see free_pi_stream_peek.go). A
+		// refusal verdict discards the prefix and replays once on a fresh
+		// session, the same remedy as the JSON path; anything else is relayed
+		// byte-identical from the buffered prefix onward.
+		peeked, refusal, refused, peekErr := freePiPeekStreamForOwnership(stallReader)
+		if peekErr != nil {
+			return peekErr
+		}
+		if refused {
+			retried, retryErr := freePiOwnershipRecovery(ctx, client, req, state, refusal)
+			if retryErr != nil {
+				return retryErr
+			}
+			if retried == nil {
+				return proxy.UpstreamFailure(refusal.status, refusal.message)
+			}
+			defer func() { _ = retried.Body.Close() }()
+			retryStall := proxy.NewStallReaderWithContext(ctx, retried.Body, 0, "free-pi")
+			defer func() { _ = retryStall.Close() }()
+			peeked2, retryRefusal, retryRefused, peekErr2 := freePiPeekStreamForOwnership(retryStall)
+			if peekErr2 != nil {
+				return peekErr2
+			}
+			if retryRefused {
+				log.Warn("free-pi", "fresh session was also refused as a streamed ownership refusal",
+					"status", retryRefusal.status, "message", retryRefusal.message)
+				return proxy.UpstreamFailure(retryRefusal.status, retryRefusal.message)
+			}
+			forwardUpstreamResponseHeaders(w, retried.Header)
+			return execSSEStream(w, peeked2, req)
+		}
+		forwardUpstreamResponseHeaders(w, resp.Header)
+		return execSSEStream(w, peeked, req)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -145,7 +180,9 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 	// The 200-body refusal check runs HERE, not in the switch above: that switch
 	// only sees a status, and this refusal carries a 200. Reading the body is the
 	// only way to tell, and it has to happen before jsonResponse relays it —
-	// after that the notice is on the client's screen as an answer.
+	// after that the notice is on the client's screen as an answer. Headers are
+	// forwarded only once this body is known to be a real completion: a refusal
+	// is discarded wholesale and its Retry-After must not describe the retry.
 	//
 	// The body is already bounded by jsonResponse's own LimitReader, so this
 	// adds no unbounded read (AGENTS.md §4.G).
@@ -154,32 +191,161 @@ func ForwardFreePi(w http.ResponseWriter, req *Request) error {
 		return fmt.Errorf("read upstream response: %w", err)
 	}
 	if refusal, ok := freePiOwnershipRefusalInBody(body); ok {
+		retried, retryErr := freePiOwnershipRecovery(ctx, client, req, state, refusal)
+		if retried != nil {
+			resp = retried
+			defer func() { _ = resp.Body.Close() }()
+			body, err = io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+			if err != nil {
+				return fmt.Errorf("read upstream response: %w", err)
+			}
+			if retryRefusal, refused := freePiOwnershipRefusalInBody(body); !refused {
+				forwardUpstreamResponseHeaders(w, resp.Header)
+				return jsonResponse(ctx, w, bytes.NewReader(body), req.TranslateResp, req.ResponseBuf)
+			} else {
+				log.Warn("free-pi", "fresh session was also refused inside a 200 body (conversation ownership)",
+					"status", retryRefusal.status, "message", retryRefusal.message)
+				return proxy.UpstreamFailure(retryRefusal.status, retryRefusal.message)
+			}
+		}
+		if retryErr != nil {
+			return retryErr
+		}
 		log.Warn("free-pi", "upstream refused inside a 200 body (conversation ownership)",
 			"status", refusal.status, "message", refusal.message)
 		return proxy.UpstreamFailure(refusal.status, refusal.message)
 	}
 
+	forwardUpstreamResponseHeaders(w, resp.Header)
 	return jsonResponse(ctx, w, bytes.NewReader(body), req.TranslateResp, req.ResponseBuf)
 }
 
 // freePiDoChat performs one upstream attempt with the free-pi header set.
 func freePiDoChat(ctx context.Context, client *http.Client, req *Request, state freePiSessionState) (*http.Response, error) {
+	return freePiDoChatBody(ctx, client, req, state, req.Body)
+}
+
+// freePiDoChatBody is freePiDoChat with an explicit attempt body. Ordinary
+// attempts pass req.Body unchanged; owned-session recovery passes a copy
+// whose forwarded prompt_cache_key has been rebound to the replacement
+// session. Deriving the session variant alone is insufficient when a client
+// has already placed the original session id in that body field.
+func freePiDoChatBody(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, body []byte) (*http.Response, error) {
 	// A fresh map per attempt: the registry's StaticHeaders are shared across
 	// every request in the process, so the two per-account headers must never
 	// be written into that map.
 	headers := map[string]string{
-		"Authorization":    "Bearer " + req.APIKey,
-		"Content-Type":     "application/json",
-		"x-session-id":     state.SessionID,
-		"x-client-version": state.ClientVersion,
-	}
-	if req.IsStream {
-		headers["Accept"] = "text/event-stream"
+		"Authorization": "Bearer " + req.APIKey,
+		"Content-Type":  "application/json",
 	}
 	for k, v := range req.Config.StaticHeaders {
 		headers[k] = v
 	}
-	return proxy.DoRequest(ctx, client, http.MethodPost, req.Config.BaseURL, headers, req.Body)
+	// Per-account identity is applied LAST: a stale operator override or a
+	// registry default in StaticHeaders must never resurrect the session a
+	// rotation just replaced, or every recovery replay sends the locked id
+	// again and upstream refuses it a second time.
+	headers["x-session-id"] = state.SessionID
+	headers["x-client-version"] = state.ClientVersion
+	if req.IsStream {
+		headers["Accept"] = "text/event-stream"
+	}
+	return proxy.DoRequest(ctx, client, http.MethodPost, req.Config.BaseURL, headers, body)
+}
+
+// freePiRebindPromptCacheKey rebinds a forwarded top-level prompt_cache_key
+// to the replacement session. The value need not equal the refused session:
+// Claude Code sends its OWN conversation id there, which never equals the
+// gateway-derived session id, so exact-match-only rebinding left the client
+// identity in place and the replay was refused again with the same notice.
+// Any non-empty string value is replaced; a non-string value, or an absent
+// field, leaves the body untouched, as does every other byte.
+func freePiRebindPromptCacheKey(body []byte, from, to string) []byte {
+	return freePiSetPromptCacheKey(body, to)
+}
+
+// freePiSetPromptCacheKey replaces a top-level string prompt_cache_key with
+// to, locating the value structurally at depth one so identical text inside
+// a prompt string is never rewritten.
+func freePiSetPromptCacheKey(body []byte, to string) []byte {
+	if to == "" {
+		return body
+	}
+	var envelope struct {
+		PromptCacheKey string `json:"prompt_cache_key"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil || envelope.PromptCacheKey == "" {
+		return body
+	}
+	encoded, err := json.Marshal(to)
+	if err != nil {
+		return body
+	}
+
+	dec := jsontext.NewDecoder(bytes.NewReader(body))
+	if _, err := dec.ReadToken(); err != nil { // opening brace
+		return body
+	}
+	for {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return body
+		}
+		if keyTok.Kind() == '}' {
+			return body
+		}
+		if keyTok.Kind() != '"' || keyTok.String() != "prompt_cache_key" {
+			if err := dec.SkipValue(); err != nil {
+				return body
+			}
+			continue
+		}
+		beforeValue := dec.InputOffset()
+		valTok, err := dec.ReadToken()
+		if err != nil || valTok.Kind() != '"' {
+			return body
+		}
+		end := dec.InputOffset()
+		start := int64(bytes.Index(body[beforeValue:], []byte{'"'})) + beforeValue
+		if start < 0 || end > int64(len(body)) {
+			return body
+		}
+		out := make([]byte, 0, len(body)-int(end-start)+len(encoded))
+		out = append(out, body[:start]...)
+		out = append(out, encoded...)
+		out = append(out, body[end:]...)
+		return out
+	}
+}
+
+// freePiSessionRecovery frees stale sessions once under the existing lease
+// and cooldown gates, derives a fresh session, rebinds an exact forwarded
+// prompt_cache_key, and makes one replay. Reset failure or a suppressed gate
+// leaves the caller to report the original verdict.
+func freePiSessionRecovery(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, code string) (*http.Response, error) {
+	if !state.AutoReset {
+		log.Debug("free-pi", "auto-reset disabled for this connection; returning 409", "account", state.AccountKey)
+		return nil, nil
+	}
+	if !freePiResetPermitted(req.Leases, state.AccountKey, code) {
+		return nil, nil
+	}
+	if err := freePiResetSession(ctx, client, req.Config, req.APIKey); err != nil {
+		log.Warn("free-pi", "session reset failed", "account", state.AccountKey, "error", err)
+		return nil, nil
+	}
+
+	next := state
+	next.SessionID = freePiRotatedSessionIDFor(req.APIKey, req.ConnData, state.RotationStep+1)
+	body := freePiRebindPromptCacheKey(req.Body, state.SessionID, next.SessionID)
+	log.Info("free-pi", "retrying once on a fresh session after freeing stale sessions",
+		"account", state.AccountKey, "from", state.SessionID, "to", next.SessionID)
+
+	resp, err := freePiDoChatBody(ctx, client, req, next, body)
+	if err != nil {
+		return nil, fmt.Errorf("free-pi upstream retry: %w", err)
+	}
+	return resp, nil
 }
 
 // freePiManualClientVersion returns the operator's x-client-version override,
@@ -194,33 +360,6 @@ func freePiManualClientVersion(static map[string]string) string {
 		}
 	}
 	return ""
-}
-
-// freePiResetAndRetry handles a 409: it decides whether an automatic reset is
-// permitted, performs it at most once, and retries once.
-//
-// Returns (nil, nil) when the reset was suppressed or failed, leaving the caller
-// to report the original 409; a non-nil error means the retry itself blew up.
-func freePiResetAndRetry(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, code string) (*http.Response, error) {
-	if !state.AutoReset {
-		log.Debug("free-pi", "auto-reset disabled for this connection; returning 409", "account", state.AccountKey)
-		return nil, nil
-	}
-
-	if !freePiResetPermitted(req.Leases, state.AccountKey, code) {
-		return nil, nil
-	}
-
-	if err := freePiResetSession(ctx, client, req.Config, req.APIKey); err != nil {
-		log.Warn("free-pi", "session reset failed", "account", state.AccountKey, "error", err)
-		return nil, nil
-	}
-
-	resp, err := freePiDoChat(ctx, client, req, state)
-	if err != nil {
-		return nil, fmt.Errorf("free-pi upstream retry: %w", err)
-	}
-	return resp, nil
 }
 
 // freePiVersionRetry handles a 426 from either free-pi client-version gate.
@@ -382,32 +521,6 @@ func freePiExpiredTokenError() error {
 	return &proxy.UpstreamError{StatusCode: http.StatusUnauthorized, Body: body}
 }
 
-// freePiConversationLocked reports whether upstream refused because the
-// conversation belongs to a different account.
-//
-// free-pi binds a conversation to the session id that opened it, and the
-// refusal text says so. It is a per-conversation property rather than a
-// credential or quota verdict: the account is healthy, the request is fine, and
-// the only thing wrong is that this session id has been seen on a conversation
-// another account now owns. The remedy is therefore a different session id, not
-// a cooldown and not a reset.
-//
-// Matched on the server's stable nouns ("conversation", "another session") and
-// deliberately not on the status code: the refusal has been observed as a 403
-// with prose in the body, and a status-only test would let a differently-coded
-// spelling through.
-func freePiConversationLocked(ue *proxy.UpstreamError) bool {
-	if ue == nil {
-		return false
-	}
-	body := strings.ToLower(string(ue.Body))
-	if !strings.Contains(body, "conversation") {
-		return false
-	}
-	return strings.Contains(body, "another") || strings.Contains(body, "different") ||
-		strings.Contains(body, "belongs to") || strings.Contains(body, "not allowed")
-}
-
 // freePiSessionRotateRetry handles the conversation-locked refusal: it advances
 // this account to a fresh session id and replays the request once.
 //
@@ -421,26 +534,69 @@ func freePiConversationLocked(ue *proxy.UpstreamError) bool {
 // Returns nil when the retry cannot help or also failed, leaving the caller to
 // report the original refusal.
 func freePiSessionRotateRetry(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, first *proxy.UpstreamError) *http.Response {
-	if !freePiConversationLocked(first) {
+	if !providers.FreePiIsConversationLocked(first.Body) {
 		return nil
 	}
 
-	next := state
-	next.SessionID = freePiRotatedSessionIDFor(req.APIKey, req.ConnData, state.RotationStep+1)
+	log.Info("free-pi", "conversation locked by another account; recovering once on a fresh session",
+		"account", state.AccountKey, "session", state.SessionID)
 
-	log.Info("free-pi", "conversation locked by another account; retrying once on a fresh session",
-		"account", state.AccountKey, "from", state.SessionID, "to", next.SessionID)
-
-	resp, err := freePiDoChat(ctx, client, req, next)
+	resp, err := freePiSessionRecovery(ctx, client, req, state, providers.FreePiCodeConcurrentSession)
 	if err != nil {
 		var ue *proxy.UpstreamError
-		if errors.As(err, &ue) && freePiConversationLocked(ue) {
+		if errors.As(err, &ue) && providers.FreePiIsConversationLocked(ue.Body) {
 			log.Warn("free-pi", "fresh session was also refused as conversation-locked",
-				"account", state.AccountKey, "session", next.SessionID)
+				"account", state.AccountKey, "session", state.SessionID)
 		}
 		return nil
 	}
 	return resp
+}
+
+// freePiOwnershipRecovery handles the conversation-ownership refusal served
+// inside a 200 body or stream. It frees stale sessions, replaces this
+// account's session, rebinds an exact forwarded prompt_cache_key, and replays
+// once. A non-nil error means the replay itself failed on the transport or
+// status path; the caller then reports that newer upstream verdict.
+func freePiOwnershipRecovery(ctx context.Context, client *http.Client, req *Request, state freePiSessionState, refusal freePiConversationOwnershipRefusal) (*http.Response, error) {
+	log.Info("free-pi", "conversation ownership refused inside a 200 body; recovering once on a fresh session",
+		"account", state.AccountKey, "session", state.SessionID, "status", refusal.status)
+	resp, err := freePiSessionRecovery(ctx, client, req, state, providers.FreePiCodeConcurrentSession)
+	if err == nil {
+		return resp, nil
+	}
+	var ue *proxy.UpstreamError
+	if errors.As(err, &ue) && ue.StatusCode == http.StatusConflict && providers.FreePiIsConcurrentSessionCode(ue.Body) {
+		if resetResp, resetErr := freePiResetAndRetryChat(ctx, client, req, state); resetErr == nil && resetResp != nil {
+			return resetResp, nil
+		} else if resetErr != nil {
+			return nil, resetErr
+		}
+	}
+	return resp, err
+}
+
+// freePiResetAndRetryChat is the one-slot recovery used when a fresh derived
+// session itself hits the concurrent-session cap. The preceding recovery has
+// already passed the lease and cooldown gates for this request, so this leg
+// must not consume a second cooldown decision; it makes the single reset
+// that frees a slot and replays once.
+func freePiResetAndRetryChat(ctx context.Context, client *http.Client, req *Request, state freePiSessionState) (*http.Response, error) {
+	if !state.AutoReset {
+		return nil, nil
+	}
+	if err := freePiResetSession(ctx, client, req.Config, req.APIKey); err != nil {
+		log.Warn("free-pi", "session reset failed", "account", state.AccountKey, "error", err)
+		return nil, nil
+	}
+	next := state
+	next.SessionID = freePiRotatedSessionIDFor(req.APIKey, req.ConnData, state.RotationStep+1)
+	body := freePiRebindPromptCacheKey(req.Body, state.SessionID, next.SessionID)
+	resp, err := freePiDoChatBody(ctx, client, req, next, body)
+	if err != nil {
+		return nil, fmt.Errorf("free-pi upstream retry: %w", err)
+	}
+	return resp, nil
 }
 
 // freePiNoteAdGate names the one 403 that has a distinct cause and a distinct

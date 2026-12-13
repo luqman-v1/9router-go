@@ -16,6 +16,10 @@ const (
 	// ([DONE] received) but never closed with finish_reason. DONE is an
 	// intentional end, so the turn completed: "stop".
 	sseStopTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	// sseToolCallsTerminal is sseStopTerminal for a turn that streamed
+	// tool-call deltas: a client that dispatches tools off finish_reason
+	// must see "tool_calls", not "stop".
+	sseToolCallsTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
 	// sseTruncatedTerminal marks a stream that died mid-turn (EOF or read
 	// error before [DONE]): the turn did not complete.
 	sseTruncatedTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"network_error\"}]}\n\n"
@@ -115,6 +119,9 @@ type sseCopier struct {
 	hasTerminal bool
 	hasDone     bool
 	seenSSE     bool
+	// sawToolCall records a relayed delta carrying a non-empty tool_calls
+	// array, so the injected terminal can report "tool_calls".
+	sawToolCall bool
 	// toolFill mints ids for tool-call fragments that open a new index
 	// without one; nil when the relay carries no chat chunks worth patching.
 	toolFill *StreamToolCallIDFill
@@ -127,6 +134,19 @@ type sseCopier struct {
 	seenInbandError bool
 	inbandCode      int
 	inbandMsg       string
+	// relayedOutput marks that client-visible content was already relayed,
+	// which makes a later billing-quota frame post-output: the turn is
+	// committed and final (issue #1774).
+	relayedOutput bool
+	// preOutputQuota records a first-frame structured billing-quota error:
+	// the frame is swallowed with no gateway error frame standing in for it,
+	// and the reported failure is the reversible one the combo rotates on.
+	preOutputQuota     bool
+	preOutputQuotaCode string
+	// committedQuota records a billing-quota frame that arrived after output
+	// was relayed: the committed stream keeps the error frame and the chain
+	// stops, because a committed turn is never retried on another account.
+	committedQuota bool
 	// format is the client wire format for a terminal frame this copier
 	// synthesizes; the Gemini lane needs the bare Google RPC envelope.
 	format SSEClientFormat
@@ -201,6 +221,11 @@ func (c *sseCopier) writeEvents(complete []byte) error {
 			start = eol + 1
 			continue
 		}
+		// The same predicate the peeker commits on: a line carrying
+		// client-visible content means the turn is no longer reversible.
+		if HasSSEContent(line) {
+			c.relayedOutput = true
+		}
 		if patched, ok := c.patchLine(line); ok {
 			if err := c.writeRaw(complete[segStart:start]); err != nil {
 				return err
@@ -264,6 +289,13 @@ func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 // 9ae6e147, #5592).
 func (c *sseCopier) writeDoneLine() error {
 	if c.seenInbandError && !c.hasTerminal {
+		if c.preOutputQuota {
+			// The swallowed billing-quota frame closes the stream with
+			// nothing: no gateway error frame may stand in for it, or the
+			// client would see the very frame that must never arrive.
+			c.hasDone = true
+			return &PreOutputQuotaError{Code: c.preOutputQuotaCode, Msg: c.inbandMsg}
+		}
 		return c.writeErrorClose()
 	}
 	// The sentinel must be its own SSE event. Some providers emit the terminal
@@ -276,7 +308,11 @@ func (c *sseCopier) writeDoneLine() error {
 		return err
 	}
 	if !c.hasTerminal {
-		if err := c.writeRaw([]byte(sseStopTerminal)); err != nil {
+		terminal := sseStopTerminal
+		if c.sawToolCall {
+			terminal = sseToolCallsTerminal
+		}
+		if err := c.writeRaw([]byte(terminal)); err != nil {
 			return err
 		}
 		c.hasTerminal = true
@@ -303,6 +339,18 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 	code, msg, ok := DetectInbandSSEError(line)
 	if !ok {
 		return false
+	}
+	// A structured billing-quota frame splits on reversibility: before any
+	// output it is credential-scoped and the stream was never committed, so
+	// the account can be swapped; after output the turn is final and the
+	// chain must stop instead of retrying a committed stream (issue #1774).
+	if quota := InbandBillingQuotaCode(line); quota != "" {
+		if c.relayedOutput {
+			c.committedQuota = true
+		} else {
+			c.preOutputQuota = true
+			c.preOutputQuotaCode = quota
+		}
 	}
 	if !c.seenInbandError {
 		c.seenInbandError = true
@@ -337,6 +385,12 @@ func (c *sseCopier) writeErrorClose() error {
 	// fires while no completion was recorded, and the flags below would
 	// disarm it.
 	failure := UpstreamFailure(c.inbandCode, c.inbandMsg)
+	if c.committedQuota {
+		// Committed output plus a billing-quota frame is a final turn:
+		// the frame above was relayed, so report the in-band stop and the
+		// chain does not retry the committed stream on the next account.
+		failure = &inbandFinishError{msg: c.inbandMsg}
+	}
 	c.hasTerminal = true
 	c.hasDone = true
 	return failure
@@ -369,6 +423,13 @@ func (c *sseCopier) finish() error {
 	}
 	if c.seenSSE {
 		if c.seenInbandError && !c.hasTerminal {
+			if c.preOutputQuota {
+				// Nothing was relayed and the swallowed frame must not be
+				// replaced by the gateway's own: close empty and report the
+				// reversible failure the combo rotates on (issue #1774).
+				c.hasDone = true
+				return &PreOutputQuotaError{Code: c.preOutputQuotaCode, Msg: c.inbandMsg}
+			}
 			return c.writeErrorClose()
 		}
 		_ = c.ensureBlank()
@@ -410,6 +471,9 @@ func (c *sseCopier) abort(cause error) {
 // observe records terminal tokens from raw bytes, including tokens split
 // across two reads via the rolling tail window.
 func (c *sseCopier) observe(chunk []byte) {
+	if !c.sawToolCall && sseCarriesToolCall(chunk) {
+		c.sawToolCall = true
+	}
 	if !c.hasTerminal {
 		if sseHasTerminalToken(chunk) {
 			c.hasTerminal = true
@@ -499,69 +563,3 @@ func (c *sseCopier) noteWritten(p []byte) {
 // ssePayloadIsDone reports whether a single SSE line is the [DONE] sentinel:
 // either a bare "[DONE]" line or a `data:` line whose payload is "[DONE]".
 // A "[DONE]" substring inside JSON content is not a sentinel.
-func ssePayloadIsDone(line []byte) bool {
-	trimmed := bytes.TrimSpace(line)
-	if bytes.Equal(trimmed, []byte("[DONE]")) {
-		return true
-	}
-	if !bytes.HasPrefix(trimmed, []byte("data:")) {
-		return false
-	}
-	payload := bytes.TrimSpace(trimmed[len("data:"):])
-	return bytes.Equal(payload, []byte("[DONE]"))
-}
-
-// sseHasTerminalToken reports whether bytes carry a non-null terminal token:
-// a real finish_reason, a Claude stop_reason, or message_stop. Explicit null
-// values do not count.
-func sseHasTerminalToken(p []byte) bool {
-	if bytes.Contains(p, []byte(`"message_stop"`)) {
-		return true
-	}
-	if sseHasResponsesTerminal(p) {
-		return true
-	}
-	return sseHasNonNullValue(p, `"stop_reason"`) || sseHasNonNullValue(p, `"finish_reason"`)
-}
-
-// sseHasResponsesTerminal reports a Responses API turn-end event (#1073).
-func sseHasResponsesTerminal(p []byte) bool {
-	return bytes.Contains(p, []byte(`"type":"response.completed"`)) ||
-		bytes.Contains(p, []byte(`"type":"response.done"`)) ||
-		bytes.Contains(p, []byte(`"type":"response.incomplete"`))
-}
-
-// sseHasNonNullValue reports whether key (with quotes, e.g. `"finish_reason"`)
-// appears with a value other than null. The needle is key + ":", not
-// key + `":` — key already ends in the closing quote, so the latter searched
-// for `"finish_reason":` (two quotes before the colon), which no JSON
-// contains. hasTerminal was therefore always false, and every stream the
-// upstream had already terminated correctly gained a second injected
-// terminal before its [DONE].
-//
-// Content that quotes the field back needs no extra guard: inside a JSON
-// string every quote is escaped, so it arrives as \"finish_reason\": and the
-// unescaped needle cannot match it.
-func sseHasNonNullValue(p []byte, key string) bool {
-	needle := []byte(key + ":")
-	for len(p) > 0 {
-		idx := bytes.Index(p, needle)
-		if idx < 0 {
-			return false
-		}
-		rest := p[idx+len(needle):]
-		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
-			rest = rest[1:]
-		}
-		if len(rest) == 0 {
-			// Value split across a read boundary; the joined tail window
-			// check in observe resolves it.
-			return false
-		}
-		if rest[0] != 'n' {
-			return true
-		}
-		p = rest
-	}
-	return false
-}

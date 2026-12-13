@@ -203,17 +203,18 @@ func (h *Handler) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ttl := auth.SessionTTL(h.Repo)
 	session, err := auth.SignWith(auth.Secret(), time.Now(), auth.SessionClaims{
 		Authenticated: true,
 		Oidc:          true,
 		OidcEmail:     pickClaim(claims, "email", "preferred_username", "upn"),
 		OidcName:      pickClaim(claims, "name", "display_name", "given_name"),
-	})
+	}, ttl)
 	if err != nil {
 		redirectToLoginError(w, r, "oidc_session_failed")
 		return
 	}
-	auth.SetCookie(w, r, session)
+	auth.SetCookie(w, r, session, ttl)
 	http.Redirect(w, r, "/dashboard", http.StatusFound)
 }
 

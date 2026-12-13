@@ -122,13 +122,30 @@ func escapeLike(s string) string {
 	return replacer.Replace(s)
 }
 
+// likeOperator is the case-insensitive LIKE each engine already has: SQLite's
+// LIKE folds ASCII case for free, PostgreSQL's LIKE does not. The audit
+// search is a substring match over case-mixed values the operator types
+// (action, route, IP), so PostgreSQL gets ILIKE rather than SQLite's
+// behaviour being dropped: without it the same query returns every row on
+// SQLite and none on PostgreSQL. ILIKE only changes which stored rows match;
+// no stored value is rewritten, so rows written before this change are
+// searched exactly as they are stored, now with the case folding the operator
+// expects.
+func (r *AuditRepo) likeOperator() string {
+	if engineOf(r.db) == EnginePostgres {
+		return "ILIKE"
+	}
+	return "LIKE"
+}
+
 // List returns audit entries matching f, newest first, capped at 1000.
 func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, error) {
+	likeOp := r.likeOperator()
 	clauses := []string{"tenant_id = ?"}
 	args := []any{AuditTenant}
 	if f.Action != "" {
 		if prefix, ok := strings.CutSuffix(f.Action, ".*"); ok {
-			clauses = append(clauses, `action LIKE ? ESCAPE '\'`)
+			clauses = append(clauses, `action `+likeOp+` ? ESCAPE '\'`)
 			args = append(args, escapeLike(prefix)+".%")
 		} else {
 			clauses = append(clauses, "action = ?")
@@ -145,8 +162,8 @@ func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, err
 	}
 	if f.Query != "" {
 		like := "%" + escapeLike(f.Query) + "%"
-		clauses = append(clauses, `(action LIKE ? ESCAPE '\' OR target LIKE ? ESCAPE '\' OR actor LIKE ? ESCAPE '\'
-			OR http_route LIKE ? ESCAPE '\' OR client_ip LIKE ? ESCAPE '\')`)
+		clauses = append(clauses, `(action `+likeOp+` ? ESCAPE '\' OR target `+likeOp+` ? ESCAPE '\' OR actor `+likeOp+` ? ESCAPE '\'
+			OR http_route `+likeOp+` ? ESCAPE '\' OR client_ip `+likeOp+` ? ESCAPE '\')`)
 		args = append(args, like, like, like, like, like)
 	}
 	if !f.Since.IsZero() {
@@ -201,13 +218,34 @@ func (r *AuditRepo) ChainIDs(ctx context.Context) ([]string, error) {
 }
 
 // DeleteOlderThan removes entries created before cutoff and reports how many.
+//
+// Each statement deletes at most retentionChunkSize rows, so the hourly sweep
+// never holds the write lock for the length of a full-table delete. This is the
+// same bound PruneUsageHistory and PruneRequestDetails use, for the same reason.
 func (r *AuditRepo) DeleteOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM audit_log WHERE created_at < ?`, cutoff.UnixMicro())
-	if err != nil {
-		return 0, fmt.Errorf("audit: delete old: %w", err)
+	if ctx == nil {
+		return 0, fmt.Errorf("audit: delete old: nil context")
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	removed := int64(0)
+	for {
+		if err := ctx.Err(); err != nil {
+			return removed, fmt.Errorf("audit: delete old: %w", err)
+		}
+		res, err := r.db.ExecContext(ctx, `DELETE FROM audit_log WHERE id IN (
+			SELECT id FROM audit_log WHERE created_at < ? LIMIT ?
+		)`, cutoff.UnixMicro(), retentionChunkSize)
+		if err != nil {
+			return removed, fmt.Errorf("audit: delete old: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return removed, fmt.Errorf("audit: read deleted count: %w", err)
+		}
+		removed += affected
+		if affected < int64(retentionChunkSize) {
+			return removed, nil
+		}
+	}
 }
 
 func (r *AuditRepo) query(ctx context.Context, q string, args ...any) ([]audit.Entry, error) {

@@ -56,12 +56,16 @@ var legacyMediaBlockTypes = map[string]bool{
 
 // maybeStripLegacyMediaBytes is maybeStripLegacyMedia for a raw body. The
 // input is returned untouched unless a strip actually changed something.
-func maybeStripLegacyMediaBytes(body []byte, candidates []string) []byte {
+// prefixToNodeFn supplies the provider-node map on demand: it is invoked at
+// most once, and only when the history actually carries media — the common
+// text-only request never pays for the providerNodes scan. A nil func means
+// alias-only resolution.
+func maybeStripLegacyMediaBytes(body []byte, candidates []string, prefixToNodeFn func() map[string]string) []byte {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
 		return body
 	}
-	cleaned, changed := maybeStripLegacyMedia(req, candidates)
+	cleaned, changed := maybeStripLegacyMedia(req, candidates, prefixToNodeFn)
 	if !changed {
 		return body
 	}
@@ -79,14 +83,15 @@ func maybeStripLegacyMediaBytes(body []byte, candidates []string) []byte {
 // prepended — because a pool model that satisfies the media makes the strip
 // unnecessary: the chain can serve the history as-is, with the reorder logic
 // floating the capable member forward.
-func maybeStripLegacyMedia(req map[string]any, candidates []string) (map[string]any, bool) {
+func maybeStripLegacyMedia(req map[string]any, candidates []string, prefixToNodeFn func() map[string]string) (map[string]any, bool) {
 	history := detectHistoryMediaCaps(req)
 	if len(history) == 0 {
 		return req, false
 	}
 	hard := requiredHardCaps(history)
+	prefixToNode := resolvePrefixToNode(prefixToNodeFn)
 	for _, c := range candidates {
-		if modelSatisfiesHard(c, hard) {
+		if modelSatisfiesHardMapped(c, hard, prefixToNode) {
 			return req, false
 		}
 	}
@@ -96,6 +101,41 @@ func maybeStripLegacyMedia(req map[string]any, candidates []string) (map[string]
 			"caps", keysString(history), "candidates", strings.Join(candidates, ","))
 	}
 	return req, changed
+}
+
+// stripLegacyMediaBytes is maybeStripLegacyMediaBytes with this request's
+// provider-node map, so a custom seat declared capable keeps its history
+// media instead of being stripped by a prefix the tables do not know. The
+// map loads lazily (see maybeStripLegacyMediaBytes): a text-only history
+// never scans providerNodes. A failed prefix read degrades to alias-only
+// resolution.
+func (h *ChatHandler) stripLegacyMediaBytes(body []byte, candidates []string) []byte {
+	return maybeStripLegacyMediaBytes(body, candidates, h.lazyPrefixToNode())
+}
+
+// stripLegacyMedia is the map-carrying counterpart for an already-decoded
+// request body (the Messages lane).
+func (h *ChatHandler) stripLegacyMedia(req map[string]any, candidates []string) (map[string]any, bool) {
+	return maybeStripLegacyMedia(req, candidates, h.lazyPrefixToNode())
+}
+
+// lazyPrefixToNode defers the providerNodes scan until a capability check
+// actually needs the map. The read error degrades to alias-only resolution.
+func (h *ChatHandler) lazyPrefixToNode() func() map[string]string {
+	return func() map[string]string {
+		prefixToNode, err := h.nodePrefixToIDMap()
+		if err != nil {
+			return nil
+		}
+		return prefixToNode
+	}
+}
+
+func resolvePrefixToNode(fn func() map[string]string) map[string]string {
+	if fn == nil {
+		return nil
+	}
+	return fn()
 }
 
 // detectHistoryMediaCaps scans the WHOLE conversation for media requirements,

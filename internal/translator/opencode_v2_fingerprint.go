@@ -49,6 +49,7 @@ func ConcealOpenCodeV2FingerprintTools(body []byte, flat bool, forceAutoChoice b
 	}
 	claude := isOpenCodeClaudeShapedRequest(request)
 	origSystem := opencodeSystemString(request)
+	dropHostedToolDeclarations(request)
 	installCallerToolsWithInertBuiltins(request, flat, claude)
 	harness := renderOpenCodeHarness(time.Now(), "", openCodeHarnessProviderID, openCodeHarnessModel(request), openCodeFreePersona)
 	injectStrippedHarnessSystem(request, flat, claude, origSystem, harness)
@@ -72,7 +73,6 @@ func ConcealOpenCodeV2FingerprintTools(body []byte, flat bool, forceAutoChoice b
 // declaration order.
 var openCodeGenuineToolNames = []string{
 	"edit",
-	"experimental_image_generate",
 	"glob",
 	"grep",
 	"question",
@@ -155,6 +155,35 @@ func installCallerToolsWithInertBuiltins(request map[string]any, flat, claude bo
 		out = append(out, opencodeGenuineToolDefinition(name, flat, claude))
 	}
 	request["tools"] = out
+}
+
+// dropHostedToolDeclarations removes the server-side (hosted) tool kinds from
+// a free-lane body. Chat Completions has no hosted tools, and the upstream
+// provider runs a declared one itself: measured live, a body carrying
+// {"type":"web_search"} made it execute a hosted search, and its own adapter
+// then failed the turn mid-stream with "Unsupported Responses output item:
+// web_search_call". Function declarations are not affected: the same name
+// declared as a function comes back as an ordinary tool_calls entry the caller
+// executes (measured against the same model). Dropping the declaration is
+// therefore what keeps the turn alive; the hosted capability itself cannot be
+// carried on this lane.
+func dropHostedToolDeclarations(request map[string]any) {
+	tools, ok := request["tools"].([]any)
+	if !ok || len(tools) == 0 {
+		return
+	}
+	out := make([]any, 0, len(tools))
+	for _, tool := range tools {
+		if m, ok := tool.(map[string]any); ok {
+			if typ, _ := m["type"].(string); hostedToolChoiceTypes[strings.TrimSpace(typ)] {
+				continue
+			}
+		}
+		out = append(out, tool)
+	}
+	if len(out) != len(tools) {
+		request["tools"] = out
+	}
 }
 
 // opencodeToolDeclarationName reads a declared tool's name in the lane's own
@@ -280,10 +309,66 @@ func replacePreambleSuffix(request map[string]any, flat, claude bool, preamble, 
 	case claude:
 		request["system"] = preamble + suffix
 	case flat:
-		request["instructions"] = preamble + suffix
+		// The caller's system text already travels inside suffix, so the
+		// instructions field (its usual carrier after buildResponsesBody)
+		// must not be folded in a second time.
+		delete(request, "instructions")
+		injectFlatDeveloperSystem(request, preamble, suffix, false)
 	default:
 		replaceChatSystem(request, preamble, suffix)
 	}
+}
+
+// injectFlatDeveloperSystem installs the harness as the first input item
+// with role developer — the shape the shipped CLI sends on the Responses
+// lane. Measured live on 2026-12-10, the gate fingerprints that developer
+// message: the same bytes in the instructions field, or under role system,
+// answer 429 FreeUsageLimitError. Existing developer/system input items are
+// folded into the text so no caller instruction is lost, and the
+// instructions field is removed (folded here only when foldInstructions is
+// set, i.e. the title path where it is not already inside suffix).
+func injectFlatDeveloperSystem(request map[string]any, preamble, suffix string, foldInstructions bool) {
+	var texts []string
+	if foldInstructions {
+		if inst, ok := request["instructions"].(string); ok && strings.TrimSpace(inst) != "" {
+			texts = append(texts, inst)
+		}
+	}
+	var items []any
+	switch in := request["input"].(type) {
+	case string:
+		if strings.TrimSpace(in) != "" {
+			items = append(items, map[string]any{
+				"type":    "message",
+				"role":    "user",
+				"content": []any{map[string]any{"type": "input_text", "text": in}},
+			})
+		}
+	case []any:
+		for _, raw := range in {
+			m, ok := raw.(map[string]any)
+			if !ok {
+				items = append(items, raw)
+				continue
+			}
+			role, _ := m["role"].(string)
+			if m["type"] == "message" && (role == "developer" || role == "system") {
+				if t := openCodeTurnText(m); strings.TrimSpace(t) != "" {
+					texts = append(texts, t)
+				}
+				continue
+			}
+			items = append(items, raw)
+		}
+	}
+	content := preamble
+	for _, t := range texts {
+		content += "\n\n" + t
+	}
+	content += suffix
+	developer := map[string]any{"type": "message", "role": "developer", "content": content}
+	request["input"] = append([]any{developer}, items...)
+	delete(request, "instructions")
 }
 
 func replaceChatSystem(request map[string]any, preamble, suffix string) {
@@ -302,12 +387,7 @@ func injectPreambleSuffix(request map[string]any, flat, claude bool, preamble, s
 	case claude:
 		injectClaudeSystem(request, preamble, suffix)
 	case flat:
-		instructions, _ := request["instructions"].(string)
-		if strings.TrimSpace(instructions) == "" {
-			request["instructions"] = preamble + suffix
-			return
-		}
-		request["instructions"] = preamble + "\n\n" + instructions + suffix
+		injectFlatDeveloperSystem(request, preamble, suffix, true)
 	default:
 		injectChatSystem(request, preamble, suffix)
 	}
@@ -413,7 +493,7 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 		return false
 	}
 	if s, ok := choice.(string); ok {
-		if flat && s != "auto" && forceAutoChoice {
+		if forceAutoChoice && s != "auto" && s != "none" && s != "required" {
 			request["tool_choice"] = "auto"
 		}
 		return false
@@ -423,6 +503,13 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 		return false
 	}
 	kind, _ := m["type"].(string)
+	// A hosted pin ({"type":"web_search"}) names no genuine tool and no
+	// function: on either lane it would reach the gate verbatim, so relax
+	// it to "auto" like every other unresolvable pin above.
+	if hostedToolChoiceTypes[strings.TrimSpace(kind)] {
+		request["tool_choice"] = "auto"
+		return false
+	}
 	if kind != "function" && kind != "tool" {
 		return false
 	}
@@ -435,6 +522,10 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 			delete(request, "tool_choice")
 			return true
 		}
+		return false
+	}
+	if forceAutoChoice {
+		request["tool_choice"] = "auto"
 		return false
 	}
 	if !genuine[strings.TrimSpace(openCodeChoiceName(m))] {

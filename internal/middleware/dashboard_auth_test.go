@@ -61,7 +61,7 @@ func TestRequireDashboardAuth(t *testing.T) {
 	}
 
 	// A real signed cookie passes.
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestRequireConsoleLogAuth(t *testing.T) {
 		t.Fatalf("client API key console status = %d", rec.Code)
 	}
 
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestRequireAdminAuth(t *testing.T) {
 	}
 
 	// Valid signed session cookie → 200 OK
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestPasswordHeaderScopeKeepsOtherCredentialsWorking(t *testing.T) {
 
 	adminGate := RequireAdminAuth()(okHandler())
 	dashGate := RequireDashboardAuth(repo)(okHandler())
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -464,7 +464,7 @@ func TestCommandcodeAutoImportAlwaysProtected(t *testing.T) {
 		t.Errorf("client API key request got %d, want 401", keyRec.Code)
 	}
 
-	token, err := auth.Sign(auth.Secret(), time.Now())
+	token, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}

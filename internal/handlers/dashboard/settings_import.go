@@ -266,12 +266,59 @@ func normalizeBool(row map[string]any, key string) {
 	}
 }
 
-// boolToInt converts a JSON boolean backup value back to SQLite 0/1.
+// boolToInt converts a backup value back to 0/1 for columns every engine
+// declares INTEGER (apiKeys.hardCutoff). A JSON bool reads as itself; the
+// pre-normalizeBool 0/1 integer spelling reads as itself too — boolToInt(0) used
+// to answer 1, which silently enabled a disabled row on restore. A missing or
+// non-numeric field keeps the historical default of 1.
 func boolToInt(v any) int {
-	if b, ok := v.(bool); ok && !b {
+	switch x := v.(type) {
+	case bool:
+		if x {
+			return 1
+		}
+		return 0
+	case int64:
+		if x != 0 {
+			return 1
+		}
+		return 0
+	case int:
+		if x != 0 {
+			return 1
+		}
+		return 0
+	case float64:
+		if x != 0 {
+			return 1
+		}
 		return 0
 	}
 	return 1
+}
+
+// boolValue reads a backup value as a Go bool for the columns PostgreSQL
+// declares BOOLEAN (providerConnections.isActive, proxyPools.isActive,
+// apiKeys.isActive): binding an int there fails with SQLSTATE 42804, while the
+// Go bool stores as 1 on SQLite and TRUE on PostgreSQL.
+//
+// A JSON boolean reads as itself. A SQLite 0/1 integer reads as 0 != true —
+// the spelling backups written before normalizeBool (and the Node-era exporter)
+// used — so a disabled row restores disabled instead of silently enabling
+// itself. A missing or non-numeric field keeps boolToInt's default of true,
+// unchanged from the pre-#2091 behaviour.
+func boolValue(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case int64:
+		return x != 0
+	case int:
+		return x != 0
+	case float64:
+		return x != 0
+	}
+	return true
 }
 
 // stringDefault returns v when it is a non-empty string, otherwise fallback

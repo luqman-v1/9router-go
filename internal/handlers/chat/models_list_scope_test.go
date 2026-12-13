@@ -4,6 +4,7 @@ import (
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,8 +19,10 @@ type modelsListResponse struct {
 	Mode        string `json:"mode"`
 	Connections int    `json:"connections"`
 	Data        []struct {
-		ID      string `json:"id"`
-		OwnedBy string `json:"owned_by"`
+		ID             string   `json:"id"`
+		OwnedBy        string   `json:"owned_by"`
+		ThinkingLevels []string `json:"thinking_levels"`
+		ContextLength  int      `json:"context_length"`
 	} `json:"data"`
 	Models []struct {
 		ID string `json:"id"`
@@ -430,4 +433,25 @@ func firstLines(s string, n int) string {
 		return s
 	}
 	return strings.Join(lines[:n], "\n") + "\n... (truncated)"
+}
+
+func TestCodexAstraCatalog(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	catalog := fetchModels(t, NewChatHandler(db.NewRepo(database)), "?all=1")
+	ids := catalog.idSet()
+	if !ids["cx/gpt-6.3-astra"] || !ids["cx/gpt-6.3-astra[1m]"] || ids["cx/gpt-daybreak-blue-latest"] {
+		t.Fatal("expected both Codex Astra 6.3 variants and no Daybreak")
+	}
+	windows := map[string]int{"cx/gpt-6.3-astra": 272000, "cx/gpt-6.3-astra[1m]": 872000}
+	for _, m := range catalog.Data {
+		if want, ok := windows[m.ID]; ok {
+			if m.ContextLength != want {
+				t.Errorf("%s: context length %d, want %d", m.ID, m.ContextLength, want)
+			}
+			if !slices.Equal(m.ThinkingLevels, []string{"low", "medium", "high", "xhigh", "max"}) {
+				t.Errorf("%s: unexpected thinking levels %v", m.ID, m.ThinkingLevels)
+			}
+		}
+	}
 }

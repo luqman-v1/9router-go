@@ -160,6 +160,66 @@ describe('pickerData', () => {
     assert.strictEqual(customGroup.models[0].caps.vision, true)
   })
 
+  it('keeps a named custom model beside built-in catalog models for any catalog provider', () => {
+    // Kenari's repro (issue #2104): id `qwen-free`, name `Qwen Free` — the
+    // catalog-provider branch filtered custom models with (name || id) === id
+    // whenever the provider had built-ins, so a named custom was invisible
+    // while an unnamed one (name equal to id) survived. The picker must show
+    // both the catalog models and the registered custom, value routable as
+    // ki/qwen-free, and the display name must be the registered one.
+    const connections: ProviderConnection[] = [
+      {
+        id: 'conn-ki-1',
+        provider: 'ki',
+        authType: 'apikey',
+        name: 'Kenari',
+        email: null,
+        priority: 1,
+        isActive: 1,
+        data: '{}',
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'conn-openai-1',
+        provider: 'openai',
+        authType: 'apikey',
+        name: 'OpenAI',
+        email: null,
+        priority: 1,
+        isActive: 1,
+        data: '{}',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ]
+    const groups = resolveModelPickerGroups(connections, [], {
+      customModels: [
+        { providerAlias: 'ki', id: 'qwen-free', name: 'Qwen Free', type: 'llm' },
+        { providerAlias: 'ki', id: 'same-name', type: 'llm' },
+        { providerAlias: 'ki', id: 'img-only', name: 'Image Endpoint', type: 'image' },
+        { providerAlias: 'openai', id: 'finetune-x', name: 'Finetune X', type: 'llm' },
+      ],
+    })
+    // The Kenari entry's catalog id is 'kenari' and its routing alias is 'ki',
+    // so locate the group by what it lists rather than by either spelling.
+    const ki = groups.find((g) => g.models.some((m) => m.id === 'qwen-free'))
+    assert.ok(ki, 'kenari group must exist')
+    const named = ki.models.find((m) => m.id === 'qwen-free')
+    assert.ok(named, 'named custom model must be selectable beside built-in catalog models')
+    assert.strictEqual(named.name, 'Qwen Free')
+    assert.strictEqual(named.value, 'ki/qwen-free')
+    const sameName = ki.models.find((m) => m.id === 'same-name')
+    assert.ok(sameName, 'a custom whose name equals its id stays listed')
+    assert.ok(!ki.models.some((m) => m.id === 'img-only'), 'a non-LLM custom stays excluded')
+    const openai = groups.find((g) => g.id === 'openai')
+    assert.ok(openai, 'openai group must exist')
+    assert.ok(
+      openai.models.some((m) => m.id === 'finetune-x' && m.name === 'Finetune X'),
+      'a named custom on a built-in catalog provider is not hidden'
+    )
+  })
+
   it('hides unconnected compatible nodes and filters webSearch combos', () => {
     const nodes = [
       {

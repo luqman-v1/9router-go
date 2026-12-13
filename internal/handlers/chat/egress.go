@@ -91,6 +91,19 @@ func assignedPool(connData *ConnectionData) (poolID, poolName string) {
 	return connData.ProxyPoolID, connData.ResolvedProxyPool
 }
 
+// subprocessProxyURL is the resolved egress a subprocess lane (the ACP
+// executors) should point its child's environment at. It is the same URL
+// the HTTP transport dials for this attempt — rotation, cooldowns and
+// refusals already applied — except an edge relay, which speaks a header
+// protocol no child process can be pointed at; those lanes go direct
+// through the ambient environment instead.
+func subprocessProxyURL(connData *ConnectionData) string {
+	if connData == nil || connData.ResolvedProxyIsRelay {
+		return ""
+	}
+	return connData.ResolvedProxyURL
+}
+
 // legacyProxyFields reads the pre-pool per-connection proxy, which predates
 // proxyPools and is still written by the dashboard. A pool assignment outranks
 // it, and the caller only reaches this when no pool is set.

@@ -122,4 +122,5 @@ to override a stored setting for one run.
 - `internal/tokensaver/rtk.go` — the compressor
 - `internal/tokensaver/caveman.go` — the style savers
 - `internal/tokensaver/prompts_custom.go` — your own prompt presets
-- `internal/headroom/` — the token-compression proxy lifecycle
+- `internal/headroom/` — the token-compression proxy lifecycle, plus the
+  [MCP surface](api.html#mcp) its built-in engine serves on `POST /mcp`

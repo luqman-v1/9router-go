@@ -207,7 +207,12 @@ func (h *ChatHandler) handleAccountFallback(
 	settings := h.settingsForRequest(ctx)
 	if settings != nil {
 		strat = connRotationStrategy(settings, provider)
-		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
+		// Conversation-bound providers (free-pi) pin regardless of rotation
+		// strategy: a conversation opened on one account is refused by every
+		// other, and session rotation cannot fix an account binding.
+		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy) || providers.BindsConversations(provider)
+	} else {
+		affinityEligible = providers.BindsConversations(provider)
 	}
 	// The rotation below stamps whichever row it reaches (selectByRecency) and
 	// persists that stamp, so an account parked until its Codex quota resets
@@ -215,7 +220,7 @@ func (h *ChatHandler) handleAccountFallback(
 	// resolver then burned a second pass falling through its pin. Filter the
 	// live set first; an all-parked list is kept as-is so the existing
 	// "all excluded / all in cooldown" answer still applies.
-	allConns = filterCodexQuotaExhausted(provider, allConns)
+	allConns = filterCodexQuotaExhausted(ctx, provider, allConns)
 
 	// Codex plan order ranks the candidates by tier and replaces the strategy
 	// sweep for Codex, the same trade the direct selection path makes: the
@@ -301,10 +306,11 @@ func (h *ChatHandler) handleAccountFallback(
 			continue
 		}
 		apiKey := extractAPIKey(connData)
-		// agy-acp is credential-resolved by the executor from either a
-		// referenced antigravity connection or copied tokens, so a blank
+		// The ACP providers are credential-resolved by the executor (agy-acp
+		// from a referenced antigravity connection or copied tokens,
+		// opencode-acp from the CLI's own signed-in session), so a blank
 		// apiKey on the connection is valid.
-		acpOptional := provider == "agy-acp" && connData != nil
+		acpOptional := isACPProvider(provider) && connData != nil
 		if apiKey == "" && !customJSONKeyOptional(connData) && !acpOptional {
 			providerCfg, pErr := h.getProviderConfigCtx(ctx, provider, connData)
 			if pErr == nil && providerCfg.DefaultAPIKey != "" {
@@ -434,6 +440,15 @@ func (h *ChatHandler) handleAccountFallback(
 					continue
 				}
 				log.Warn("fallback", "opencode free-tier refusal, not locking the account",
+					"conn", connObj.ID, "provider", provider, "model", model)
+				excludeIDs = append(excludeIDs, connObj.ID)
+				continue
+			}
+			// A conversation another account opened is refused by the
+			// CONVERSATION, not by the credential: this account still serves
+			// every other conversation, so the 403 must not park it.
+			if isConversationOwnedRefusal(ue) {
+				log.Warn("fallback", "conversation owned by another account, not locking the account",
 					"conn", connObj.ID, "provider", provider, "model", model)
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue

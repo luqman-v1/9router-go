@@ -18,6 +18,7 @@ var ProviderAliasMap = map[string]string{
 	"au":             "autoclaw",
 	"ag":             "antigravity",
 	"agcpy":          "agy-acp",
+	"ocacp":          "opencode-acp",
 	"ali":            "alicode",
 	"ali-tp":         "alitp-intl",
 	"alii":           "alicode-intl",

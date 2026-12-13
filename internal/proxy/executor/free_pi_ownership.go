@@ -5,7 +5,10 @@ package executor
 // free-pi can refuse a request with HTTP 200 and the refusal INSIDE the body as
 // ordinary `message.content`, with `finish_reason: "stop"` and zero usage. A
 // status-only check is blind to that: the client receives a plausible-looking
-// answer carrying an error message instead of an actionable failure.
+// answer carrying an error message instead of an actionable failure. The same
+// refusal can arrive folded into SSE deltas instead; that shape is judged by
+// the bounded peek in free_pi_stream_peek.go, which applies the same
+// two-signal rule to the accumulated delta text.
 //
 // The shared `proxy.EmptyUpstreamError` guard cannot catch it either — its
 // `carriesAnswer()` accepts any non-empty carrier, and a refusal is non-empty
@@ -39,11 +42,11 @@ import (
 // freePiConversationOwnershipRefusal is the family of 200-body refusals this
 // detector answers.
 //
-// It is deliberately NOT the session-rotation fix: rotating the session id
-// cannot change which ACCOUNT is asking. "Use one account per person" is an
-// account-identity rule, and free-pi enforcing it is upstream's decision — so
-// the honest outcome here is a real, actionable error the fallback layer can
-// act on, never a disguised request.
+// The executor first tries the same fresh-session replay as the non-200
+// conversation-lock path: a conversation opened under another account can
+// continue when this account presents a new session id. If that replay is
+// refused the same way, the honest outcome is a real, actionable error the
+// fallback layer can act on, never the notice relayed as an answer.
 type freePiConversationOwnershipRefusal struct {
 	status  int
 	message string
@@ -69,7 +72,7 @@ var freePiConversationOwnershipMarkers = []string{
 // Both signals must hold: a marker phrase AND zero completion tokens.
 func freePiOwnershipRefusalInBody(body []byte) (freePiConversationOwnershipRefusal, bool) {
 	trimmed := bytes.TrimSpace(body)
-	// An event stream is not this shape; the streaming path folds first.
+	// An event stream is not this shape; the streaming peek judges that one.
 	if len(trimmed) == 0 || trimmed[0] != '{' || proxy.LooksLikeSSE(trimmed) {
 		return freePiConversationOwnershipRefusal{}, false
 	}

@@ -12,6 +12,7 @@ func RegisterAll() {
 	Register("agnes", func() Executor { return ForwardOpenAI })
 	Register("deepseek", func() Executor { return ForwardOpenAI })
 	Register("sumopod", func() Executor { return ForwardOpenAI })
+	Register("helbi", func() Executor { return ForwardOpenAI })
 	Register("deeprelay", func() Executor { return ForwardOpenAI })
 	Register("groq", func() Executor { return ForwardOpenAI })
 	Register("nvidia", func() Executor { return ForwardNvidia })
@@ -101,6 +102,10 @@ func RegisterAll() {
 	// agy-acp drives the official agy CLI over Agent Client Protocol (stdio
 	// JSON-RPC). It is distinct from the HTTP antigravity provider.
 	Register("agy-acp", func() Executor { return ForwardAGYACP })
+	// opencode-acp drives the official OpenCode CLI over Agent Client
+	// Protocol (stdio JSON-RPC). It is distinct from the HTTP opencode,
+	// opencode-go and opencode-zen providers.
+	Register("opencode-acp", func() Executor { return ForwardOpenCodeACP })
 	Register("autoclaw", func() Executor { return ForwardAutoclaw })
 	// Vertex AI: the registry entries carried no executor, so every request
 	// POSTed an OpenAI body at aiplatform.googleapis.com, which serves neither

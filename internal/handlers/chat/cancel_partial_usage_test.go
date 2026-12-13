@@ -104,8 +104,7 @@ func TestClientCancelAfterPartialOutputRecordsOneCanceledRow(t *testing.T) {
 	// the daily error classification is unchanged by this path.
 	blob, _ := h.Repo.GetUsageDaily(time.Now().UTC().Format("2006-01-02"))
 	if blob != "" {
-		data := parseDailyData(blob)
-		if got := getJSONInt(data, "errors"); got != 0 {
+		if got := parseDailyData(blob).Errors; got != 0 {
 			t.Errorf("daily errors = %d, want 0: a canceled request must not be classified as a daily error", got)
 		}
 	}

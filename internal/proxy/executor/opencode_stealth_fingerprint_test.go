@@ -79,7 +79,10 @@ func TestBunSpec_ReferenceDiffersFromBaseline(t *testing.T) {
 	}
 
 	// Reference leads with the hybrid curve, drops P521, sends both shares, and
-	// appends PKCS1WithSHA1 last.
+	// ends its signature list ..., Ed25519, ECDSA-P521-SHA512, PKCS1WithSHA1.
+	// The count is 11, measured on Bun 1.4.5 fetch (the shipped CLI embeds
+	// Bun 1.4.4): the previous 9-scheme list was missing Ed25519 and
+	// ECDSAWithP521AndSHA512, which the live ClientHello capture shows.
 	if reference.curves[0] != tls.X25519MLKEM768 {
 		t.Errorf("reference must lead with X25519MLKEM768, got %v", reference.curves[0])
 	}
@@ -91,8 +94,11 @@ func TestBunSpec_ReferenceDiffersFromBaseline(t *testing.T) {
 		reference.keyShares[1] != tls.X25519 {
 		t.Errorf("reference key shares = %v, want [X25519MLKEM768 X25519]", reference.keyShares)
 	}
-	if len(reference.sigalgs) != 9 {
-		t.Fatalf("reference sigalgs = %d, want 9", len(reference.sigalgs))
+	if len(reference.sigalgs) != 11 {
+		t.Fatalf("reference sigalgs = %d, want 11", len(reference.sigalgs))
+	}
+	if reference.sigalgs[8] != tls.Ed25519 || reference.sigalgs[9] != tls.ECDSAWithP521AndSHA512 {
+		t.Errorf("reference sigalgs[8:10] = %v, want [Ed25519 ECDSAWithP521AndSHA512]", reference.sigalgs[8:10])
 	}
 	if reference.sigalgs[len(reference.sigalgs)-1] != tls.PKCS1WithSHA1 {
 		t.Errorf("reference must append PKCS1WithSHA1 last, got %v", reference.sigalgs[len(reference.sigalgs)-1])

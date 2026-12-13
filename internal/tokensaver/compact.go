@@ -205,7 +205,72 @@ func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 		}
 	}
 
+	// The protected window is a rule about what the model needs, not about JSON
+	// roles: the tool results that fed the protected answer belong inside the
+	// window even though they are not themselves turn boundaries. A run of tool
+	// results is included only when the assistant tool-requesting turn precedes
+	// it, so a result from an earlier exchange is still compacted. A window that
+	// opens on a tool-requesting assistant turn is an exchange still in flight:
+	// its leading turn will be answered from the result already inside the
+	// window, so the earlier results stay aged history and fold.
+	runStart := cutoff
+	for runStart > 0 && isToolResultItem(items[runStart-1]) {
+		runStart--
+	}
+	if runStart > 0 && runStart < cutoff && cutoff < n &&
+		assistantRequestsTools(items[runStart-1]) && !assistantRequestsTools(items[cutoff]) {
+		cutoff = runStart
+	}
+
 	return cutoff
+}
+
+// isToolResultItem reports whether the item is a tool result in any wire shape
+// the compactor understands: the OpenAI Chat `tool` role, the Responses
+// `function_call_output` item, or the Claude `tool_result` block role.
+func isToolResultItem(msg map[string]any) bool {
+	if msgType, _ := msg["type"].(string); msgType == "function_call_output" {
+		return true
+	}
+	if content, ok := msg["content"].([]any); ok {
+		for _, part := range content {
+			partMap, ok := part.(map[string]any)
+			if !ok {
+				continue
+			}
+			if t, _ := partMap["type"].(string); t == "tool_result" {
+				return true
+			}
+		}
+	}
+	role, _ := msg["role"].(string)
+	return role == "tool"
+}
+
+// assistantRequestsTools reports whether the message asked for the tool results
+// that follow it, in any wire shape: OpenAI `tool_calls`, Responses
+// `function_call`, or a Claude `tool_use` block.
+func assistantRequestsTools(msg map[string]any) bool {
+	if msgType, _ := msg["type"].(string); msgType == "function_call" {
+		return true
+	}
+	if calls, ok := msg["tool_calls"].([]any); ok && len(calls) > 0 {
+		return true
+	}
+	content, ok := msg["content"].([]any)
+	if !ok {
+		return false
+	}
+	for _, part := range content {
+		partMap, ok := part.(map[string]any)
+		if !ok {
+			continue
+		}
+		if t, _ := partMap["type"].(string); t == "tool_use" {
+			return true
+		}
+	}
+	return false
 }
 
 // compactMessageToolOutputs compacts large tool results in a message item.
@@ -312,12 +377,11 @@ func formatCompactedSummary(text string) string {
 		// Short line count but large bytes (e.g., minified JSON or single long line)
 		headChars := 80
 		tailChars := 40
-		if originalBytes > headChars+tailChars {
-			// Slice by rune boundaries, not byte offsets, so multibyte UTF-8
-			// (CJK, emoji) is never split mid-sequence. A byte-offset slice could
-			// produce invalid UTF-8, which json.Marshal with json.Deterministic(true)
-			// rejects on Go 1.27.
-			runes := []rune(text)
+		// Measure rune count rather than originalBytes before slicing head/tail,
+		// otherwise multibyte UTF-8 text >120 bytes and <=80 runes panics on runes[:80]
+		// (and >120 bytes with <=120 runes produces an overlapping preview).
+		runes := []rune(text)
+		if len(runes) > headChars+tailChars {
 			head := string(runes[:headChars])
 			tail := string(runes[len(runes)-tailChars:])
 			return fmt.Sprintf("%s\n[output compacted: %d bytes, %d lines omitted]\n%s", head, originalBytes, lineCount, tail)

@@ -31,7 +31,7 @@ func TestSetupServerRouter_JailbreakRoutesAreLive(t *testing.T) {
 	r := chi.NewRouter()
 	SetupServerRouter(r, repo, nil)
 
-	token, err := auth.Sign("jailbreak-router-test-secret", time.Now())
+	token, err := auth.Sign("jailbreak-router-test-secret", time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session token: %v", err)
 	}

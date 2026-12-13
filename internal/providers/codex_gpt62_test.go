@@ -6,7 +6,7 @@ import (
 
 func TestCodexGpt62SolAndAstraRegistered(t *testing.T) {
 	InvalidateCapabilitiesCache()
-	models := []string{"gpt-6.2-sol", "gpt-6.2-sol[1m]", "gpt-6.2-astra", "gpt-6.2-astra[1m]"}
+	models := []string{"gpt-6.3-astra", "gpt-6.3-astra[1m]", "gpt-6.2-sol", "gpt-6.2-sol[1m]", "gpt-6.2-astra", "gpt-6.2-astra[1m]"}
 	for _, provider := range []string{"codex", "cx"} {
 		set := map[string]bool{}
 		for _, m := range ProviderModels[provider] {

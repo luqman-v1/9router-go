@@ -217,6 +217,16 @@ POST /api/usage/{connectionId}/glm-reset-cards
 GET /api/analytics/compression                      Token-saver analytics
 ```
 
+`GET /api/usage/{connectionId}` answers from the header-quota cache first when
+the upstream reported its quota on a forwarded response (issue #2137): the
+response carries `"source": "response-headers"` and a `daily` quota row built
+from `x-quota-*`-style headers. Providers opt in through their registry preset
+(`megaseek` ships one) or a per-connection
+`providerSpecificData.quotaHeaders` override, e.g.
+`{"quotaHeaders": {"limit": "x-quota-limit", "used": "x-quota-used", "reset": "x-quota-reset"}}`.
+When no fresh reading exists, the route falls back to the live per-provider
+usage fetchers exactly as before.
+
 ### Cache
 
 ```text
@@ -314,6 +324,73 @@ GET    /headroom/proxy
 ```
 
 The same set is also mounted under `/api/headroom/…`.
+
+### MCP
+
+```text
+POST /mcp
+```
+
+`/mcp` is a Model Context Protocol server — JSON-RPC 2.0 over HTTP — that any
+MCP-capable host can drive: Cursor, Claude Desktop, or an agent's own MCP client.
+It needs no external process and no headroom proxy running, because the
+compression engine it exposes is in-process; the endpoint answers while the
+Headroom proxy above is stopped. A GET is `405` — the endpoint is POST-only.
+
+Two things are exposed. First the compression engine's own tools:
+
+| Tool | Does |
+|---|---|
+| `headroom_compress` | Folds repetitive tool output in a message list and returns the compressed messages plus token accounting. Fail-open: a list with nothing to compress answers `compressed: false` and comes back untouched |
+| `headroom_stats` | The process-lifetime counters — compressions and tokens saved |
+
+Then read-only introspection of the gateway, so an MCP client can answer "what is
+this install doing" without a dashboard session:
+
+| Tool | Does |
+|---|---|
+| `gateway_list_combos` | Every combo's name, strategy and member models. An empty list means no combo is configured |
+| `gateway_list_providers` | Connected providers as `{provider, active: true}` |
+| `gateway_usage_summary` | Requests, errors, prompt/completion tokens, cost and last-used per provider. Optional `since` takes an ISO-8601 date or datetime and defaults to 24 hours ago; it is normalized to UTC first, because usage timestamps are stored as UTC text and a local-offset cutoff would compare lexicographically and drop every row |
+| `gateway_health` | Status, uptime, connected-provider and combo counts, compression counters |
+
+The four `gateway_*` tools are read-only by design — an MCP client cannot mutate
+gateway state. `headroom://stats` is published as a resource mirroring
+`headroom_stats`. The server answers `initialize`, `tools/list`, `tools/call` and
+`resources/read`, reports protocol version `2024-11-05`, and returns a JSON-RPC
+error for anything else: an unknown method is `-32601 method not found` rather
+than a failed request. stdio and SSE transports are out of scope, so a host needs
+its HTTP (or "streamable HTTP") transport.
+
+Authentication is the gateway's own client API key, in the two header forms the
+proxy routes use — `Authorization: Bearer sk-…` or `X-API-Key: sk-…`. The `?key=`
+query form is accepted for `/stream` paths only, so a key in the URL here answers
+`401`. Inspecting the surface is one request:
+
+```bash
+curl http://localhost:20130/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer sk-your-api-key' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+Point a host at that URL. Most clients configure servers in an `mcpServers` block:
+
+```json
+{
+  "mcpServers": {
+    "9router-go": {
+      "url": "http://localhost:20130/mcp",
+      "headers": { "Authorization": "Bearer sk-your-api-key" }
+    }
+  }
+}
+```
+
+This is the inbound direction. Outbound, a turn on a CLI-backed ACP lane —
+Antigravity (`agy-acp`) or OpenCode (`opencode-acp`) — opens its own MCP
+server on an ephemeral loopback port so the CLI can discover the client's tools
+for that turn; it is internal to the session and closed when the turn ends.
 
 ## Finding an endpoint
 

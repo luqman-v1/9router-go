@@ -170,6 +170,7 @@ func parseModelsFeedLiveModels(body []byte) []LiveModel {
 			MaxOutput:           maxOut,
 			CompletionChat:      completionChat,
 			LimitsAuthoritative: ctxLen > 0 || maxOut > 0,
+			Formats:             declaredModelFormats(entry),
 		})
 	}
 	return out

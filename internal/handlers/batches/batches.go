@@ -2,6 +2,7 @@ package batches
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -48,6 +49,14 @@ func (h *BatchHandler) HandleCreateBatch(w http.ResponseWriter, r *http.Request)
 	}
 	if req.CompletionWindow == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Missing required field: completion_window")
+		return
+	}
+	if _, err := h.repo.GetFile(ctx, req.InputFileID); err != nil {
+		if errors.Is(err, db.ErrFileNotFound) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "Invalid file_id: file not found")
+			return
+		}
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to validate input file: "+err.Error())
 		return
 	}
 
@@ -142,7 +151,7 @@ func (h *BatchHandler) HandleCancelBatch(w http.ResponseWriter, r *http.Request)
 
 	err := h.repo.CancelBatch(ctx, batchID)
 	if err != nil {
-		if err.Error() == "CancelBatch: batch not found or not cancellable" {
+		if errors.Is(err, db.ErrBatchNotFound) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "Batch not found or not cancellable")
 			return
 		}

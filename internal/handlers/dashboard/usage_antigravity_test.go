@@ -168,3 +168,98 @@ func TestFetchAntigravityDashboardWeekly_HundredScaleAndWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchAntigravityDashboardUsage_Exhausted5hPreservesWeekly(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1internal:loadCodeAssist", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"cloudaicompanionProject":"proj","currentTier":{"name":"Pro"},"paidTier":{"id":"g1-pro-tier"}}`))
+	})
+	mux.HandleFunc("/v1internal:fetchAvailableModels", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"models": {
+				"gemini-3.8-flash-high": {"quotaInfo": {"remainingFraction": 0, "resetTime": "2026-12-11T09:00:00Z"}},
+				"claude-sonnet-5-5": {"quotaInfo": {"remainingFraction": 0, "resetTime": "2026-12-11T09:00:00Z"}}
+			}
+		}`))
+	})
+	mux.HandleFunc("/v1internal:retrieveUserQuotaSummary", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"groups": [
+				{
+					"displayName": "Gemini Models",
+					"buckets": [
+						{"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0, "resetTime": "2026-12-11T09:00:00Z"},
+						{"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.72, "resetTime": "2026-12-16T00:00:00Z"}
+					]
+				},
+				{
+					"displayName": "Claude and GPT Models",
+					"buckets": [
+						{"bucketId": "claude-5h", "window": "5h", "remainingFraction": 0, "resetTime": "2026-12-11T09:00:00Z"},
+						{"bucketId": "claude-weekly", "window": "weekly", "remainingFraction": 0.65, "resetTime": "2026-12-16T00:00:00Z"}
+					]
+				}
+			]
+		}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	useAntigravityQuotaServer(t, srv)
+
+	res := fetchAntigravityDashboardUsage(context.Background(), "tok", "proj")
+	for _, tc := range []struct {
+		key     string
+		wantPct float64
+	}{
+		{"gemini_session", 0},
+		{"gemini_weekly", 72},
+		{"claude_gpt_session", 0},
+		{"claude_gpt_weekly", 65},
+	} {
+		m, _ := res.quotas[tc.key].(map[string]any)
+		if m == nil {
+			t.Fatalf("missing %s in quotas", tc.key)
+		}
+		if got, _ := m["remainingPercentage"].(float64); got != tc.wantPct {
+			t.Errorf("%s remainingPercentage = %v, want %v", tc.key, got, tc.wantPct)
+		}
+	}
+}
+
+func TestFetchAntigravityDashboardUsage_WeeklyOnlyStillReconcilesExhaustedFamily(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1internal:loadCodeAssist", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"cloudaicompanionProject":"proj","currentTier":{"name":"Pro"},"paidTier":{"id":"g1-pro-tier"}}`))
+	})
+	mux.HandleFunc("/v1internal:fetchAvailableModels", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"models": {
+				"gemini-3.8-flash-high": {"quotaInfo": {"remainingFraction": 0, "resetTime": "2026-12-16T00:00:00Z"}}
+			}
+		}`))
+	})
+	mux.HandleFunc("/v1internal:retrieveUserQuotaSummary", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"groups": [
+				{
+					"displayName": "Gemini Models",
+					"buckets": [
+						{"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 1, "resetTime": "2026-12-16T00:00:00Z"}
+					]
+				}
+			]
+		}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	useAntigravityQuotaServer(t, srv)
+
+	res := fetchAntigravityDashboardUsage(context.Background(), "tok", "proj")
+	gw, _ := res.quotas["gemini_weekly"].(map[string]any)
+	if gw == nil {
+		t.Fatalf("missing gemini_weekly")
+	}
+	if got, _ := gw["remainingPercentage"].(float64); got != 0 {
+		t.Errorf("gemini_weekly remainingPercentage = %v, want 0 when weekly-only and all models exhausted", got)
+	}
+}

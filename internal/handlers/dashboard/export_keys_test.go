@@ -14,6 +14,14 @@ import (
 func TestHandleExportProviderKeys(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
+	// requireLogin is on by default in the fixture, so a caller with no
+	// credential is anonymous and #2037 refuses it the raw keys. This test
+	// pins the raw-credential contract for the operator caller, so it models
+	// the default local install with login disabled, which
+	// CallerIsDashboardPrivileged documents as privileged.
+	if err := repo.UpdateSettingsRaw(map[string]any{"requireLogin": false}); err != nil {
+		t.Fatalf("disable requireLogin: %v", err)
+	}
 
 	handler := NewDashboardHandler(repo)
 

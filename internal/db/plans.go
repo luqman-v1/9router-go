@@ -19,14 +19,14 @@ import (
 
 // Plan represents a reusable policy template that API keys can inherit from.
 type Plan struct {
-	ID               string
-	TenantID         string
-	Name             string
-	Description      string
-	LimitMicros      int64
-	LimitTokens      int64
-	RPMLimit         int
-	TPMLimit         int
+	ID          string
+	TenantID    string
+	Name        string
+	Description string
+	LimitMicros int64
+	LimitTokens int64
+	RPMLimit    int
+	TPMLimit    int
 	// RPHLimit and RPDLimit are the hourly and daily request ceilings. RPM
 	// alone cannot express a reseller's daily tier without also capping the
 	// minute, and a daily ceiling is the axis abuse actually trips.
@@ -55,7 +55,7 @@ func (r *Repo) CreatePlan(p Plan) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.TenantID, p.Name, p.Description, p.LimitMicros, p.LimitTokens,
 		p.RPMLimit, p.TPMLimit, p.RPHLimit, p.RPDLimit, p.ConcurrencyLimit, p.Period,
-		p.AlertPct, boolToInt(p.HardCutoff), strings.Join(p.AllowedModels, ","),
+		p.AlertPct, p.HardCutoff, strings.Join(p.AllowedModels, ","),
 		now, now,
 	)
 	if err != nil {
@@ -100,18 +100,11 @@ func (r *Repo) plansTableMissing() (bool, error) {
 	if r == nil || r.db == nil {
 		return true, nil
 	}
-	var name string
-	err := r.db.QueryRow( //nolint:noctx
-		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`,
-		planTable,
-	).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
+	present, err := tableExistsOnDB(r.db, planTable)
 	if err != nil {
 		return false, err
 	}
-	return name != planTable, nil
+	return !present, nil
 }
 
 // classifyPlanReadError turns a failed plan read into either ErrNoPlansTable
@@ -193,7 +186,7 @@ func (r *Repo) UpdatePlan(p Plan) error {
 		`UPDATE `+planTable+` SET name = ?, description = ?, limit_micros = ?, limit_tokens = ?, rpm_limit = ?, tpm_limit = ?, rph_limit = ?, rpd_limit = ?, concurrency_limit = ?, period = ?, alert_pct = ?, hard_cutoff = ?, allowed_models = ?, updated_at = ? WHERE id = ?`,
 		p.Name, p.Description, p.LimitMicros, p.LimitTokens,
 		p.RPMLimit, p.TPMLimit, p.RPHLimit, p.RPDLimit, p.ConcurrencyLimit, p.Period,
-		p.AlertPct, boolToInt(p.HardCutoff), strings.Join(p.AllowedModels, ","),
+		p.AlertPct, p.HardCutoff, strings.Join(p.AllowedModels, ","),
 		time.Now().UTC().Format(time.RFC3339), p.ID,
 	)
 	if err != nil {
@@ -278,20 +271,14 @@ func (r *Repo) GetPlansForKeys(ids []string) (map[string]Plan, error) {
 
 // HasPlansTable reports whether the plans table exists. A database created
 // before F-3 answers false, which keeps a missing table a "no plan" case
-// instead of a startup failure.
+// instead of a startup failure. The probe reads the catalog of this engine,
+// so it answers on PostgreSQL too instead of failing on sqlite_master.
 func (r *Repo) HasPlansTable() bool {
 	if r == nil || r.db == nil {
 		return false
 	}
-	var name string
-	err := r.db.QueryRow( //nolint:noctx
-		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`,
-		planTable,
-	).Scan(&name)
-	if err == sql.ErrNoRows {
-		return false
-	}
-	return err == nil && name == planTable
+	present, err := tableExistsOnDB(r.db, planTable)
+	return err == nil && present
 }
 
 // planSelectColsPrefixed is the plan column list qualified with the p alias
@@ -308,7 +295,7 @@ type rowScanner interface {
 // scanPlanRow scans one row into a Plan using the shared column order.
 func scanPlanRow(row rowScanner) (Plan, error) {
 	var p Plan
-	var hardCut int
+	var hardCut any
 	var created, updated string
 	var allowedModelsStr string
 	err := row.Scan(
@@ -320,7 +307,7 @@ func scanPlanRow(row rowScanner) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.HardCutoff = hardCut != 0
+	p.HardCutoff = scanBoolAsInt(hardCut) != 0
 	p.CreatedAt = parsePlanTime(created)
 	p.UpdatedAt = parsePlanTime(updated)
 	p.AllowedModels = splitPlanModels(allowedModelsStr)
@@ -336,7 +323,7 @@ func scanPlanRows(rows *sql.Rows) (Plan, error) {
 // then the plan columns in the shared order.
 func scanPlanRowsPrefixed(rows *sql.Rows, keyID *string) (Plan, error) {
 	var p Plan
-	var hardCut int
+	var hardCut any
 	var created, updated string
 	var allowedModelsStr string
 	err := rows.Scan(
@@ -349,7 +336,7 @@ func scanPlanRowsPrefixed(rows *sql.Rows, keyID *string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.HardCutoff = hardCut != 0
+	p.HardCutoff = scanBoolAsInt(hardCut) != 0
 	p.CreatedAt = parsePlanTime(created)
 	p.UpdatedAt = parsePlanTime(updated)
 	p.AllowedModels = splitPlanModels(allowedModelsStr)
@@ -384,7 +371,11 @@ func splitPlanModels(s string) []string {
 	return out
 }
 
-// boolToInt converts a bool to 0/1 for SQLite INTEGER columns.
+// boolToInt converts a bool to 0/1 for a column both engines declare INTEGER
+// (apiKeys.hardCutoff). Never use it for a column PG declares BOOLEAN —
+// providerConnections.isActive, apiKeys.isActive, proxyPools.isActive,
+// guardrail_policies.enabled, plans.hard_cutoff: bind the Go bool and let each
+// engine store its own form.
 func boolToInt(b bool) int {
 	if b {
 		return 1

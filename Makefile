@@ -66,7 +66,7 @@ GOAMD64 ?= v1
 export CGO_ENABLED
 export GOAMD64
 
-.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size
+.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross cross-check dep-check mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge audit-file-size
 
 ## web-build — build frontend static assets (Svelte/Vite) into web/dist
 #
@@ -170,11 +170,14 @@ test:
 test-short:
 	go test ./...
 
-# test-race runs the same command as CI's Race detector job (20m timeout to
-# match the per-package ceiling CI uses there). -race needs cgo, so it stays
-# out of `test` and `test-short`: a toolchain without a C compiler would
-# otherwise fail there with a confusing build error rather than a clear
-# "this target needs cgo". The live upstream tests are opt-in and stay skipped.
+# test-race runs the full ./... sweep — the push/nightly form of CI's Race
+# detector job (20m timeout to match the per-package ceiling CI uses there).
+# On a PR, CI races only the packages the PR changes, so this target is the
+# one to run when a change's blast radius is in doubt. -race needs cgo, so
+# it stays out of `test` and `test-short`: a toolchain without a C compiler
+# would otherwise fail there with a confusing build error rather than a
+# clear "this target needs cgo". The live upstream tests are opt-in and
+# stay skipped.
 ## test-race — run all unit tests under the race detector
 test-race:
 	go test -race -count=1 -timeout 20m ./...
@@ -211,7 +214,7 @@ test-integration: web-build
 vet-integration: web-build
 	go vet -tags=integration ./internal/integration/...
 
-## vet — run go vet static analysis
+## vet — run go vet static analysis (local quick check; CI's lint job runs govet via golangci-lint, and the `test` job has no separate vet step)
 vet:
 	go vet ./...
 
@@ -286,12 +289,99 @@ cross-android-arm64:
 
 CROSS_BUILD_TARGETS := cross-linux-amd64 cross-linux-amd64-noavx cross-linux-arm64 cross-darwin-amd64 cross-darwin-arm64 cross-windows-amd64 cross-android-arm64
 
+# How many release targets are built at once.
+#
+# `make -j` with no number means "as many as there are", which on a 4-core box
+# ran seven `go build` invocations, each spawning up to four compiler processes
+# — roughly 28 processes competing for 4 cores and 11 GB of RAM, with swap
+# pressure. Measured on the reference dev box from a cold build cache:
+# unbounded took 18m06s, `-j4` took 14m20s, `-j2` took 16m45s. The bound is
+# what makes the build faster, not slower.
+#
+# It can still be raised on a machine that has the cores: `make -j8 cross`.
+CROSS_JOBS ?= 4
+
 cross: web-build
-	@$(MAKE) -j $(CROSS_BUILD_TARGETS)
+	@$(MAKE) -j$(CROSS_JOBS) $(CROSS_BUILD_TARGETS)
 	@ls -lh $(CROSS_BIN)-*
 	@(sha256sum $(CROSS_BIN)-* || shasum -a 256 $(CROSS_BIN)-*) > SHA256SUMS.txt
 	@cat SHA256SUMS.txt
-.PHONY: cross-one cross-tray-one $(CROSS_BUILD_TARGETS)
+
+## cross-check — compile the WHOLE MODULE for every CROSS_TARGETS pair, cgo off
+#
+# This is the portability gate of §4.F condition 1: the guarantee is per
+# package, not per binary. `make cross` links only ./cmd/9router-go/, so a
+# package the release binary does not import (cmd/9router-tray, internal/tray,
+# internal/dbtest, tools/sitegen, ...) is never compiled for a foreign target
+# by it. `go build -o /dev/null ./...` compiles every package in the module for
+# that target and fails on the first one that does not compile.
+#
+# It needs web/dist to exist (`make web-build`), because web/embed.go is a
+# //go:embed all:dist directive.
+#
+# This is CI's job on every PR (the `portability` job, parallel with `cross`), not a local development step
+# (AGENTS.md §4.I): every distinct GOOS/GOARCH recompiles the 692-package
+# dependency closure from scratch, because Go's build cache is keyed per target.
+# Run it locally only when a go.mod change makes the portability answer change
+# what you write.
+cross-check: web-build
+	@for pair in $(CROSS_TARGETS); do \
+		os=$${pair%-*}; arch=$${pair#*-}; \
+		printf '%-16s' "$$os/$$arch"; \
+		if CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOAMD64=v1 \
+			go build -o /dev/null ./... ; then \
+			echo "OK"; \
+		else \
+			echo "FAIL"; exit 1; \
+		fi; \
+	done
+
+## dep-check — fast, compile-free portability pre-flight for a dependency change
+#
+# This is what you run locally when you change go.mod. It answers the one
+# question a new dependency can break, in seconds, without compiling a single
+# package:
+#
+#   Does every package of this module still resolve for every target?
+#
+# `go list` evaluates the build constraints per GOOS/GOARCH. A package with no
+# files for that target fails the check with "build constraints exclude all Go
+# files". That is the shape of both breakages a dependency can introduce:
+#
+#   - a package that only ships files for some platforms (x_linux.go only),
+#   - a package that needs cgo and has no `!cgo` stub — with CGO_ENABLED=0 a
+#     cgo-only package has no files for the target at all.
+#
+# A cgo package that DOES have a `!cgo` stub is portable by design and is
+# correctly not reported.
+#
+# The package list is built with CGO_ENABLED=1 on purpose: with cgo disabled,
+# `go list` itself drops a cgo-only package from the list, and the check
+# would never look at it.
+#
+# Because this is compile-free, it costs seconds instead of the 10-18 minutes
+# `make cross-check` spends recompiling the 692-package closure for every
+# target (AGENTS.md §4.I). What it does NOT prove is that the code compiles —
+# a type error or an incompatible API is invisible to it. That is what CI's
+# `cross` job proves, on the PR that introduces the change.
+#
+# It needs web/dist to exist (`make web-build`), because web/embed.go is a
+# //go:embed all:dist directive.
+dep-check: web-build
+	@set -e; \
+	pkgs=$$(CGO_ENABLED=1 go list -f '{{.Dir}}' ./... | sed "s|^$$(pwd)/|./|"); \
+	for pair in $(CROSS_TARGETS); do \
+		os=$${pair%-*}; arch=$${pair#*-}; \
+		printf '%-16s' "$$os/$$arch"; \
+		err=$$(CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOAMD64=v1 \
+			go list $$pkgs 2>&1 >/dev/null | grep -v '^#' | head -2); \
+		if [ -n "$$err" ]; then \
+			echo "FAIL"; echo "$$err"; exit 1; \
+		fi; \
+		echo "OK"; \
+	done
+
+.PHONY: cross-one cross-tray-one cross-check dep-check $(CROSS_BUILD_TARGETS)
 cross-one:
 	go build -ldflags="$(LDFLAGS)" -o $(OUT) ./cmd/9router-go/
 

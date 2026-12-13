@@ -1,10 +1,14 @@
 package executor
 
 import (
+	"9router/proxy/internal/log"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/oauth"
+	"9router/proxy/internal/translator"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -287,7 +291,7 @@ func TestAutoclawExecutorNonStreamFoldsSSEIntoJSON(t *testing.T) {
 		_, _ = w.Write([]byte(
 			`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1730000000,"model":"zai_glm-5.3-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"hello "}}]}` + "\n\n" +
 				`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1730000000,"model":"zai_glm-5.3-flash","choices":[{"index":0,"delta":{"content":"world"}}]}` + "\n\n" +
-				`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1730000000,"model":"zai_glm-5.3-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}` + "\n\n" +
+				`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1730000000,"model":"zai_glm-5.3-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9,"prompt_tokens_details":{"cached_tokens":5}}}` + "\n\n" +
 				"data: [DONE]\n\n"))
 	}))
 	defer srv.Close()
@@ -350,6 +354,20 @@ func TestAutoclawExecutorNonStreamFoldsSSEIntoJSON(t *testing.T) {
 	}
 	if doc.Usage.TotalTokens != 9 {
 		t.Errorf("usage.total_tokens = %d, want 9", doc.Usage.TotalTokens)
+	}
+
+	// The non-stream lane must publish the folded usage to the handler instead
+	// of letting it fall back to a body-size estimate. A missing capture is
+	// exactly what recorded cached=0 on a cache-hit turn.
+	usage := translator.GetAndClearUsage(t.Context())
+	if usage == nil {
+		t.Fatal("non-stream usage was not captured")
+	}
+	if usage.PromptTokens != 7 || usage.CompletionTokens != 2 {
+		t.Errorf("usage = prompt %d / completion %d, want 7 / 2", usage.PromptTokens, usage.CompletionTokens)
+	}
+	if got := usage.GetCachedTokens(); got != 5 {
+		t.Errorf("cached tokens = %d, want 5", got)
 	}
 }
 
@@ -436,6 +454,135 @@ func TestAutoclawExecutorStreamFlushesBeforeUpstreamCloses(t *testing.T) {
 	}
 	if firstByte >= holdOpen/2 {
 		t.Errorf("first frame took %v while the upstream held the stream open %v: the relay buffered the whole stream", firstByte, holdOpen)
+	}
+}
+
+func TestAutoclawExecutorNonStreamStalledUpstreamDoesNotHang(t *testing.T) {
+	oauth.ResetRefreshCache()
+
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/userapi/v1/refresh" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"access_token":"at-2","refresh_token":"rt-2"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"index":0,"delta":{"content":"first"}}]}` + "\n\n"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		// Headers and one chunk already on the wire, then silence: exactly the
+		// large-prompt prefill gap that made a non-stream request block until
+		// the client gave up.
+		<-release
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	oldBase := autoclawExecutorBaseURL
+	autoclawExecutorBaseURL = upstream.URL
+	defer func() { autoclawExecutorBaseURL = oldBase }()
+
+	oldRefreshBase := oauth.SetAutoclawBaseURLForTest(upstream.URL)
+	defer func() { oauth.SetAutoclawBaseURLForTest(oldRefreshBase) }()
+
+	req := &Request{
+		Ctx:       t.Context(),
+		Client:    http.DefaultClient,
+		Provider:  "autoclaw",
+		APIKey:    autoclawTestCredential(),
+		Body:      []byte(`{"model":"zai_glm-5.3-flash","stream":false}`),
+		IsStream:  false,
+		ModelName: "zai_glm-5.3-flash",
+		Config:    &providers.ProviderConfig{StallTimeoutMs: 150},
+	}
+
+	start := time.Now()
+	err := ForwardAutoclaw(httptest.NewRecorder(), req)
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, proxy.ErrStreamStall) {
+		t.Fatalf("ForwardAutoclaw error = %v, want a stream stall", err)
+	}
+	// The stall budget is 150ms; anything near the old unbounded wait means the
+	// watchdog did not install on the non-stream read.
+	if elapsed > 2*time.Second {
+		t.Errorf("stalled non-stream read took %v, want it bounded by the 150ms stall timeout", elapsed)
+	}
+}
+
+func TestAutoclawExecutorCompletedStreamStopsWatchdog(t *testing.T) {
+	oauth.ResetRefreshCache()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/userapi/v1/refresh" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"access_token":"at-2","refresh_token":"rt-2"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}` + "\n\n" + "data: [DONE]\n\n"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		// Hold the response open after [DONE]. SSECopy returns on the terminal
+		// frame without reading to EOF, so the only thing that can stop the
+		// watchdog is the executor's own Close, not an EOF from upstream.
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+
+	oldBase := autoclawExecutorBaseURL
+	autoclawExecutorBaseURL = upstream.URL
+	defer func() { autoclawExecutorBaseURL = oldBase }()
+
+	oldRefreshBase := oauth.SetAutoclawBaseURLForTest(upstream.URL)
+	defer func() { oauth.SetAutoclawBaseURLForTest(oldRefreshBase) }()
+
+	log.ClearConsoleLogs()
+	rec := httptest.NewRecorder()
+	err := ForwardAutoclaw(rec, &Request{
+		Ctx:       t.Context(),
+		Client:    http.DefaultClient,
+		Provider:  "autoclaw",
+		APIKey:    autoclawTestCredential(),
+		Body:      []byte(`{"model":"zai_glm-5.3-flash","stream":true}`),
+		IsStream:  true,
+		ModelName: "zai_glm-5.3-flash",
+		Config:    &providers.ProviderConfig{StallTimeoutMs: 100},
+	})
+	if err != nil {
+		t.Fatalf("ForwardAutoclaw: %v", err)
+	}
+
+	// Wait past the stall budget. An unclosed watchdog fires here and logs a
+	// stall for a turn that already delivered its terminal frame.
+	time.Sleep(300 * time.Millisecond)
+	for _, e := range log.ConsoleEntries() {
+		if strings.Contains(e.Line, "stall detected") && strings.Contains(e.Line, "autoclaw") {
+			t.Fatalf("completed stream logged a false stall: %s", e.Line)
+		}
+	}
+}
+
+func TestAutoclawBodyReaderClosesUnderlying(t *testing.T) {
+	var closed atomic.Bool
+	body := &recordingBody{ReadCloser: io.NopCloser(strings.NewReader("ok")), closed: &closed}
+
+	reader := autoclawBodyReader(&Request{Config: &providers.ProviderConfig{StallTimeoutMs: 50}}, body)
+	got, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if string(got) != "ok" {
+		t.Fatalf("read body = %q, want %q", got, "ok")
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatalf("close body: %v", err)
+	}
+	if !closed.Load() {
+		t.Fatal("closing the watchdog reader did not reach the upstream body")
 	}
 }
 

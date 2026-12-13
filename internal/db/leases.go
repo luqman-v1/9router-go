@@ -71,7 +71,7 @@ func (r *Repo) ReadLease(scope, key string) (*Lease, error) {
 		`SELECT value, expires_at, updated_at FROM upstream_leases
 		 WHERE scope = ? AND key = ? LIMIT 1`, scope, key,
 	).Scan(&value, &expiresAt, &updatedAt)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {

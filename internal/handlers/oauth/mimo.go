@@ -113,11 +113,11 @@ func mimoDecryptCallback(verifier, code string) (mimoPayload, error) {
 	}
 	privDer, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(verifier, prefix))
 	if err != nil {
-		return mimoPayload{}, fmt.Errorf("bad verifier: %v", err)
+		return mimoPayload{}, fmt.Errorf("bad verifier: %w", err)
 	}
 	privAny, err := x509.ParsePKCS8PrivateKey(privDer)
 	if err != nil {
-		return mimoPayload{}, fmt.Errorf("bad private key: %v", err)
+		return mimoPayload{}, fmt.Errorf("bad private key: %w", err)
 	}
 	priv, ok := privAny.(*ecdh.PrivateKey)
 	if !ok {
@@ -145,11 +145,11 @@ func mimoDecryptCallback(verifier, code string) (mimoPayload, error) {
 	// prefix only for its own API; Go wants the raw coordinate).
 	ephPub, err := ecdh.X25519().NewPublicKey(ephRaw)
 	if err != nil {
-		return mimoPayload{}, fmt.Errorf("bad ephemeral key: %v", err)
+		return mimoPayload{}, fmt.Errorf("bad ephemeral key: %w", err)
 	}
 	secret, err := priv.ECDH(ephPub)
 	if err != nil {
-		return mimoPayload{}, fmt.Errorf("ECDH failed: %v", err)
+		return mimoPayload{}, fmt.Errorf("ECDH failed: %w", err)
 	}
 	key := sha256.Sum256(secret)
 	block, err := aes.NewCipher(key[:])
@@ -162,7 +162,7 @@ func mimoDecryptCallback(verifier, code string) (mimoPayload, error) {
 	}
 	plain, err := gcm.Open(nil, nonce, append(ct, tag...), nil)
 	if err != nil {
-		return mimoPayload{}, fmt.Errorf("decrypt failed: %v", err)
+		return mimoPayload{}, fmt.Errorf("decrypt failed: %w", err)
 	}
 	var obj map[string]any
 	if err := json.Unmarshal(plain, &obj); err != nil {

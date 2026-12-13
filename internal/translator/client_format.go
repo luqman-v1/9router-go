@@ -17,6 +17,8 @@ const (
 	ClientFormatChat ClientFormat = "openai"
 	// ClientFormatResponses is the OpenAI Responses wire format of /v1/responses.
 	ClientFormatResponses ClientFormat = "openai-responses"
+	// ClientFormatClaude is the Anthropic Messages wire format of /v1/messages.
+	ClientFormatClaude ClientFormat = "claude"
 )
 
 // WithClientFormat marks the format the client is speaking on this request.

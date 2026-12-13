@@ -283,7 +283,7 @@ func (h *MediaHandler) postCodexTranscribe(ctx context.Context, connData *chat.C
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("ChatGPT-Account-Id", accountID)
-	httpReq.Header.Set("User-Agent", providers.CodexCLIUserAgent)
+	httpReq.Header.Set("User-Agent", func() string { ua, _ := providers.CodexIdentityHeaders(); return ua }())
 	httpReq.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
 	httpReq.Header.Set("Content-Length", fmt.Sprint(body.Len()))
 

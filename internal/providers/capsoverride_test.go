@@ -18,8 +18,8 @@ func TestNormalizeModelCapsOverride(t *testing.T) {
 	}{
 		{
 			name: "booleans kept",
-			in:   map[string]any{"vision": true, "tools": false},
-			want: ModelCapsOverride{Vision: boolPtr(true), Tools: boolPtr(false)},
+			in:   map[string]any{"vision": true, "tools": false, "forcedToolChoice": false},
+			want: ModelCapsOverride{Vision: boolPtr(true), Tools: boolPtr(false), ForcedToolChoice: boolPtr(false)},
 		},
 		{
 			name: "string booleans dropped",
@@ -100,11 +100,15 @@ func TestCapsOverrideModelKey(t *testing.T) {
 // A pinned field must win over detection, and an absent field must leave the
 // detected value untouched. This is the whole contract of a sparse override.
 func TestOverrideAppliesToCapabilities(t *testing.T) {
-	o := ModelCapsOverride{Vision: boolPtr(true), ContextWindow: intPtr(500000)}
-	c := Capabilities{Vision: false, Reasoning: true, ContextWindow: 128000}
+	allowed := new(true)
+	o := ModelCapsOverride{Vision: boolPtr(true), ForcedToolChoice: new(false), ContextWindow: intPtr(500000)}
+	c := Capabilities{Vision: false, Reasoning: true, ForcedToolChoice: allowed, ContextWindow: 128000}
 	o.applyToCapabilities(&c)
 	if !c.Vision {
 		t.Error("pinned vision did not win over detection")
+	}
+	if c.CanForceToolChoice() {
+		t.Error("pinned forcedToolChoice=false did not win over detection")
 	}
 	if c.ContextWindow != 500000 {
 		t.Errorf("contextWindow = %d, want the pinned 500000", c.ContextWindow)
@@ -112,6 +116,15 @@ func TestOverrideAppliesToCapabilities(t *testing.T) {
 	if !c.Reasoning {
 		t.Error("an absent field overwrote detection: reasoning was not pinned")
 	}
+
+	detail := CapabilitiesDetail{ForcedToolChoice: allowed}
+	o.applyToDetail(&detail)
+	if detail.ForcedToolChoice == nil || *detail.ForcedToolChoice {
+		t.Errorf("detail forcedToolChoice = %v, want pinned false", detail.ForcedToolChoice)
+	}
+}
+
+func TestOverrideAppliesToCapabilities_NilReceiver(t *testing.T) {
 
 	// A nil override is a no-op, which is the fail-open path.
 	var nilOverride *ModelCapsOverride
@@ -202,6 +215,6 @@ func equalOverride(a, b ModelCapsOverride) bool {
 		eqBool(a.AudioInput, b.AudioInput) && eqBool(a.VideoInput, b.VideoInput) &&
 		eqBool(a.ImageOutput, b.ImageOutput) && eqBool(a.AudioOutput, b.AudioOutput) &&
 		eqBool(a.Search, b.Search) && eqBool(a.Tools, b.Tools) &&
-		eqBool(a.Reasoning, b.Reasoning) &&
+		eqBool(a.Reasoning, b.Reasoning) && eqBool(a.ForcedToolChoice, b.ForcedToolChoice) &&
 		eqInt(a.ContextWindow, b.ContextWindow) && eqInt(a.MaxOutput, b.MaxOutput)
 }

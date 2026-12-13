@@ -46,6 +46,9 @@ type ModelCapsOverride struct {
 	Search      *bool `json:"search,omitempty"`
 	Tools       *bool `json:"tools,omitempty"`
 	Reasoning   *bool `json:"reasoning,omitempty"`
+	// ForcedToolChoice false means the model rejects forced tool_choice pins
+	// (named/hosted) with a hard 4xx; the gateway downgrades them to "auto".
+	ForcedToolChoice *bool `json:"forcedToolChoice,omitempty"`
 	// Limits are positive integers; 0 is never stored because "no opinion" and
 	// "zero tokens" would be indistinguishable to a client.
 	ContextWindow *int `json:"contextWindow,omitempty"`
@@ -57,7 +60,7 @@ type ModelCapsOverride struct {
 func (o ModelCapsOverride) Empty() bool {
 	return o.Vision == nil && o.PDF == nil && o.AudioInput == nil && o.VideoInput == nil &&
 		o.ImageOutput == nil && o.AudioOutput == nil && o.Search == nil && o.Tools == nil &&
-		o.Reasoning == nil && o.ContextWindow == nil && o.MaxOutput == nil
+		o.Reasoning == nil && o.ForcedToolChoice == nil && o.ContextWindow == nil && o.MaxOutput == nil
 }
 
 // decodeJSONObject decodes one JSON object. An array, a scalar or malformed
@@ -106,6 +109,7 @@ func NormalizeModelCapsOverride(raw map[string]any) (ModelCapsOverride, error) {
 	setBool(&out.Search, "search")
 	setBool(&out.Tools, "tools")
 	setBool(&out.Reasoning, "reasoning")
+	setBool(&out.ForcedToolChoice, "forcedToolChoice")
 	setNum := func(dst **int, key string) {
 		if n, ok := capsOverrideNumber(raw[key]); ok {
 			*dst = &n
@@ -345,6 +349,9 @@ func (o *ModelCapsOverride) applyToCapabilities(c *Capabilities) {
 	set(&c.Search, o.Search)
 	set(&c.Tools, o.Tools)
 	set(&c.Reasoning, o.Reasoning)
+	if o.ForcedToolChoice != nil {
+		c.ForcedToolChoice = o.ForcedToolChoice
+	}
 	if o.ContextWindow != nil {
 		c.ContextWindow = *o.ContextWindow
 	}
@@ -375,6 +382,9 @@ func (o *ModelCapsOverride) applyToDetail(d *CapabilitiesDetail) {
 	set(&d.Search, o.Search)
 	set(&d.Tools, o.Tools)
 	set(&d.Reasoning, o.Reasoning)
+	if o.ForcedToolChoice != nil {
+		d.ForcedToolChoice = o.ForcedToolChoice
+	}
 	if o.ContextWindow != nil {
 		d.ContextWindow = *o.ContextWindow
 	}
@@ -405,6 +415,7 @@ func CapsOverrideFields() []CapsOverrideField {
 		{"search", "Web search", "Built-in web search / grounding", "boolean"},
 		{"tools", "Tool calling", "Function / tool calling", "boolean"},
 		{"reasoning", "Reasoning", "Thinking / reasoning", "boolean"},
+		{"forcedToolChoice", "Forced tool choice", "Accepts forced/hosted tool_choice pins", "boolean"},
 		{"contextWindow", "Context window", "Max input tokens", "number"},
 		{"maxOutput", "Max output", "Max output tokens", "number"},
 	}

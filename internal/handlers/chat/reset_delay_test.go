@@ -43,6 +43,43 @@ func TestExtractResetDuration_GoogleRPCDetails(t *testing.T) {
 	}
 }
 
+// TestExtractResetDuration_SnakeCaseMetadata pins the snake_case quota_reset_delay
+// alias against inert (non-network) fixtures. The existing valid camelCase
+// result is unchanged when both keys are present (camelCase wins), and the
+// 5s..2h clamp still applies to the snake_case carrier.
+func TestExtractResetDuration_SnakeCaseMetadata(t *testing.T) {
+	body := []byte(`{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"quota_reset_delay":"90s"}}]}}`)
+	dur, ok := extractResetDuration(body)
+	if !ok {
+		t.Fatalf("expected extractResetDuration to succeed on snake_case quota_reset_delay")
+	}
+	if dur != 90*time.Second {
+		t.Errorf("expected 90s, got %v", dur)
+	}
+
+	// Mixed keys: an existing valid camelCase value must be unchanged, i.e.
+	// camelCase wins over snake_case.
+	bodyCamel := []byte(`{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"quotaResetDelay":"120s","quota_reset_delay":"300s"}}]}}`)
+	durCamel, ok := extractResetDuration(bodyCamel)
+	if !ok {
+		t.Fatalf("expected extractResetDuration to succeed when both keys present")
+	}
+	if durCamel != 120*time.Second {
+		t.Errorf("expected camelCase 120s to take precedence, got %v", durCamel)
+	}
+
+	// The clamp is unchanged for the snake_case carrier: sub-5s floors to
+	// minResetCooldown and >2h ceilings to maxResetCooldown.
+	bodyShort := []byte(`{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"quota_reset_delay":"1s"}}]}}`)
+	if durShort, ok := extractResetDuration(bodyShort); !ok || durShort != minResetCooldown {
+		t.Errorf("snake_case sub-5s = (%v, %v), want (%v, true)", durShort, ok, minResetCooldown)
+	}
+	bodyLong := []byte(`{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"quota_reset_delay":"720h"}}]}}`)
+	if durLong, ok := extractResetDuration(bodyLong); !ok || durLong != maxResetCooldown {
+		t.Errorf("snake_case >2h = (%v, %v), want (%v, true)", durLong, ok, maxResetCooldown)
+	}
+}
+
 func TestExtractResetDuration_TextMessage(t *testing.T) {
 	body := []byte(`{"error":{"message":"Rate limit exceeded. Resets in 45m30s. Try again later."}}`)
 	dur, ok := extractResetDuration(body)

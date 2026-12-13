@@ -31,13 +31,13 @@ func TestDailyUsageMemoIsScopedToOneRepository(t *testing.T) {
 	// The second must read its own row, not the memo the first one seated:
 	// its database is empty, so the merge starts from zero.
 	row := second.readDailyUsageForUpdate(today)
-	if got := getJSONInt(row, "requests"); got != 0 {
+	if got := row.Requests; got != 0 {
 		t.Fatalf("the second repository's row was answered from the first's memo: requests=%d, want 0 (its own database is empty)", got)
 	}
 
 	// And the first repository still answers from its memo.
 	again := first.readDailyUsageForUpdate(today)
-	if got := getJSONInt(again, "requests"); got != 1 {
+	if got := again.Requests; got != 1 {
 		t.Fatalf("the first repository lost its memo: requests=%d, want 1", got)
 	}
 
@@ -45,10 +45,10 @@ func TestDailyUsageMemoIsScopedToOneRepository(t *testing.T) {
 	// and must not reach back into the first one's totals.
 	second.upsertDailyUsage("probe-provider", "gpt-probe", "/v1/chat/completions", "conn-1", "sk-****abcd", 5, 1, 0, 0.001)
 	secondRow := second.readDailyUsageForUpdate(today)
-	if got := getJSONInt(secondRow, "requests"); got != 1 {
+	if got := secondRow.Requests; got != 1 {
 		t.Fatalf("the second repository accumulated the first's row: requests=%d, want 1", got)
 	}
-	if got := getJSONInt(secondRow, "promptTokens"); got != 5 {
+	if got := secondRow.PromptTokens; got != 5 {
 		t.Fatalf("the second repository's promptTokens = %d, want 5 — the first repository's 100 leaked", got)
 	}
 }

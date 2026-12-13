@@ -68,9 +68,9 @@ func ParseCommandCodeError(event map[string]any) (int, string) {
 			if msg, ok := errMap["message"].(string); ok && msg != "" {
 				message = msg
 			}
-			if sc, ok := errMap["statusCode"].(float64); ok && sc >= 400 && sc <= 599 {
+			if sc, ok := jsonNumber(errMap["statusCode"]); ok && sc >= 400 && sc <= 599 {
 				statusCode = int(sc)
-			} else if sc, ok := errMap["status"].(float64); ok && sc >= 400 && sc <= 599 {
+			} else if sc, ok := jsonNumber(errMap["status"]); ok && sc >= 400 && sc <= 599 {
 				statusCode = int(sc)
 			}
 		} else if msg, ok := errVal.(string); ok && msg != "" {
@@ -80,7 +80,7 @@ func ParseCommandCodeError(event map[string]any) (int, string) {
 		message = msg
 	}
 
-	if sc, ok := event["statusCode"].(float64); ok && sc >= 400 && sc <= 599 {
+	if sc, ok := jsonNumber(event["statusCode"]); ok && sc >= 400 && sc <= 599 {
 		statusCode = int(sc)
 	}
 
@@ -455,7 +455,7 @@ func ProcessCommandcodeEvent(event map[string]any, eventType string, state *Comm
 				usage["completion_tokens_details"] = map[string]any{"reasoning_tokens": int(rt)}
 			}
 			if len(usage) > 0 {
-				total, hasTotal := totalUsage["totalTokens"].(float64)
+				total, hasTotal := jsonNumber(totalUsage["totalTokens"])
 				if !hasTotal {
 					pt, _ := usage["prompt_tokens"].(int)
 					ct, _ := usage["completion_tokens"].(int)

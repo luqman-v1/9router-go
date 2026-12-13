@@ -550,7 +550,7 @@
           ? 'flex flex-col overflow-hidden'
           : ''}"
       >
-        <div class="mx-auto w-full max-w-7xl {activeTab === 'models' ? 'flex min-h-0 flex-1 flex-col' : ''}">
+        <div class="mx-auto w-full {activeTab === 'console-log' || activeTab === 'terminal' ? '' : 'max-w-7xl'} {activeTab === 'models' ? 'flex min-h-0 flex-1 flex-col' : ''}">
           {#if isLoading}
             <div class="flex flex-col items-center justify-center h-[70vh] gap-3 text-text-muted">
               <Loader2 class="w-7 h-7 animate-spin text-brand-500" />

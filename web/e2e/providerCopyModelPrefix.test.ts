@@ -114,3 +114,13 @@ describe('provider page copy button', () => {
     expect(copied).toBe(`${PUBLISHED_PREFIX}/${modelId}`)
   })
 })
+
+test('Codex lists both Astra 6.3 IDs without retired Daybreak', async () => {
+  await page.goto(`${app.baseURL}/dashboard/providers/codex`)
+  await page.waitForLoadState('networkidle')
+  const ids = await renderedModelIds()
+  expect(ids).toContain('cx/gpt-6.3-astra')
+  expect(ids).toContain('cx/gpt-6.3-astra[1m]')
+  expect(ids).not.toContain('cx/gpt-daybreak-blue-latest')
+  expect(ids).toContain('cx/gpt-5.6-terra')
+})

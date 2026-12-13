@@ -61,7 +61,11 @@ func IsAlwaysProtectedPath(path string) bool {
 		"/admin/health/reset",
 		"/api/oauth/commandcode/auto-import",
 		"/api/oauth/cursor/auto-import",
-		"/api/oauth/kiro/auto-import":
+		"/api/oauth/kiro/auto-import",
+		// Blocklist management is an operator control: a client API key handed
+		// to a tenant must never ban or unban IPs, and an install with login
+		// disabled must not expose it to anyone who can reach the port.
+		"/api/blocked-ips":
 		return true
 	default:
 		return false

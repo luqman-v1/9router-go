@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"reflect"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestApplyComboStrategy_RoundRobinInitialSpace(t *testing.T) {
 			models = []string{"p/a", "p/c"}
 			own = all
 		}
-		rotated := h.applyComboStrategyWithSeats("round-robin", models, "rr-initial-space", 1, true, own)
+		rotated := h.applyComboStrategyWithSeats(context.Background(), "round-robin", models, "rr-initial-space", 1, true, own)
 		heads = append(heads, rotated[0])
 	}
 
@@ -44,7 +45,7 @@ func TestApplyComboStrategy_RoundRobinInitialSpaceFilteredEveryTurn(t *testing.T
 
 	counts := map[string]int{}
 	for range 6 {
-		rotated := h.applyComboStrategyWithSeats("round-robin", filtered, "rr-initial-space-filtered", 1, true, all)
+		rotated := h.applyComboStrategyWithSeats(context.Background(), "round-robin", filtered, "rr-initial-space-filtered", 1, true, all)
 		counts[rotated[0]]++
 	}
 
@@ -68,7 +69,7 @@ func TestApplyComboStrategy_RoundRobinInitialSpacePinnedWithoutFix(t *testing.T)
 
 	counts := map[string]int{}
 	for range 6 {
-		rotated := h.applyComboStrategyWithSeats("round-robin", filtered, "rr-initial-space-pinned", 1, true, all)
+		rotated := h.applyComboStrategyWithSeats(context.Background(), "round-robin", filtered, "rr-initial-space-pinned", 1, true, all)
 		counts[rotated[0]]++
 	}
 	if counts["p/c"] == 0 {

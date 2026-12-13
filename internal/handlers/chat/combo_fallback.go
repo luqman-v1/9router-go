@@ -46,6 +46,23 @@ func upstreamErrorBody(message string) []byte {
 	return body
 }
 
+// preOutputQuotaBody words the terminal billing-quota refusal with the
+// upstream's structured code, so the account earns the quota cooldown
+// instead of a generic rate-limit lock.
+func preOutputQuotaBody(code, message string) []byte {
+	body, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    code,
+			"code":    code,
+		},
+	})
+	if err != nil {
+		return upstreamErrorBody(message)
+	}
+	return body
+}
+
 // comboLastTried tracks the index of the last entry a pass over models can
 // still send a request for. The loop skips entries that do not resolve, a
 // provider whose model is locked, and a provider whose every connection is
@@ -197,6 +214,31 @@ func isLocalQueueRefusal(ue *upstreamError) bool {
 	return ue != nil && ue.Local
 }
 
+// isComboGatewayFault reports whether a retryable failure names the endpoint
+// that answered rather than the credential in front of it. A 502/503/504 from
+// one model says that route is unhealthy at this instant; it does not prove
+// that the account behind it cannot serve a sibling model, because the combo's
+// members frequently share one provider and one connection. Locking the model
+// and this entry's connection (recordModelCooldown + `tried`) is enough; an
+// account-wide park here made a single failing model answer 503 for every
+// later member on the same account.
+//
+// Local refusals and the classified pre-output 502s keep their existing
+// pass-scoped exclusion: the first says our own queue was busy, the second says
+// the stream died before the first token, and neither is a sibling-model
+// verdict.
+func isComboGatewayFault(ue *upstreamError) bool {
+	if ue == nil || ue.Local || isClassifiedEmptyContentError(ue) {
+		return false
+	}
+	switch ue.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 // emptyContentErrorCodes are the structured `error.code` values an upstream
 // uses to say it produced no output before the first token: an empty
 // completion, a stream that closed early, or a readiness probe that timed
@@ -293,6 +335,16 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 	if isOpencodeFreeTierRefusal(provider, ue) {
 		*excludeIDs = append(*excludeIDs, connID)
 		log.Warn("combo", "opencode free-tier refusal, not locking the account",
+			"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
+		return
+	}
+	// A conversation another account opened is refused by the CONVERSATION, not
+	// by the credential: this account still serves every other conversation.
+	// The refusal arrives as a 403, so the generic rule below parked a healthy
+	// account for two minutes, once per refused turn.
+	if isConversationOwnedRefusal(ue) {
+		*excludeIDs = append(*excludeIDs, connID)
+		log.Warn("combo", "conversation owned by another account, not locking the account",
 			"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
 		return
 	}
