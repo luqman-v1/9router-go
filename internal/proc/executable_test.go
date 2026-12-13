@@ -3,6 +3,7 @@ package proc
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"testing"
 )
 
@@ -11,8 +12,10 @@ import (
 // fail closed, and the daemon would then be unable to find itself — so the live
 // child has to report the very binary that started it.
 func TestExecutable_ReportsSelfForLiveChild(t *testing.T) {
-	if _, err := Executable(os.Getpid()); err != nil {
-		t.Skipf("image path lookup is unavailable on this platform: %v", err)
+	switch runtime.GOOS {
+	case "linux", "android", "darwin", "windows", "freebsd", "netbsd", "openbsd", "dragonfly":
+	default:
+		t.Skipf("image path lookup is unsupported on %s", runtime.GOOS)
 	}
 	child := longLivedPID(t)
 	t.Cleanup(func() { _ = ForceKill(child) })
