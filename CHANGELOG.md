@@ -1,5 +1,144 @@
 # Changelog
 
+## [v1.9.19-exp.7] - 2026-12-13
+
+### feat(minimax): MiniMax-M4 on the API-key lane + live model discovery
+
+Port of upstream decolua/9router `7bf4dac6` and `bf0ad380a`.
+
+- **MiniMax-M4 joins the direct API-key catalogues** (`minimax`, `minimax-cn`) with its published 1M context window, 262144 output cap and API pricing, and keeps `output_config.effort` on both the translated and passthrough Claude lanes while older MiniMax models still drop it.
+- **Live discovery merges both authenticated feeds** (OpenAI + Anthropic shapes) over the static registry, caches per credential (10 minutes when both answer, 30 seconds otherwise, keeping the surviving feed's list on a partial refresh), and falls back to the static list with a warning when both fail.
+- **A discovered model's limits come from MiniMax itself**: feed-stated windows register ahead of the synced catalog and the substring floor, and the synced catalog lookup for an unregistered MiniMax id never borrows another provider's numbers.
+- **`MiniMax-M3.1-Flash` joins the static catalogue** and the `minimax` registry declares `passthroughModels`, so any other id the account actually has is accepted.
+
+Verified: `go test ./internal/providers/ ./internal/pricing/ ./internal/proxy/executor/ ./internal/handlers/chat/ ./internal/handlers/dashboard/ -run 'MiniMax|M4|LiveCatalog|WithModelCapabilities|StripMinimax|ProviderTokenLimits' -count=1` green. New coverage mirrors upstream's `minimax-m4-api-key.test.js` and `minimax-live-models.test.js`: M4 limits/levels/pricing, dual-feed merge + cache + partial-refresh, dashboard fallback with warning, and the catalog-limits guard.
+
+### feat(autoclaw): claim daily sign-in credits with one button
+
+- Opening the AutoClaw desktop app grants the daily sign-in credits by itself: the renderer resolves the check-in card's experiment group to `on_login` (group C) and claims with no click (`zwork.checkin.card_visible` → `group_resolved C` → `claim_requested popup` → `claim_claimed success` in `zwork-main-2026-12-13.log` 03:15:34Z, +200 for the backupheva@gmail.com account). The gateway never did this, so an AutoClaw connection that was not also opened in the desktop app silently missed its daily grant.
+- New manual claim in the dashboard handler (`CheckAutoClaw`, `internal/handlers/dashboard/autoclaw_checkin.go`): fire the login trigger `POST /userapi/v1/user-info {source_id, device_id}` best-effort, `GET /asset-operation/api/v1/checkin/card`, claim via `POST /asset-operation/api/v1/checkin/claim {client_request_id}` when the card is unclaimed (codes 650301/650303 ineligible, 650302 processing, 650304 already claimed, mapped as the client's `y5r` maps them), then re-read the card for the settled amount. Contract traced in the installed app v2.7.1 (`dist/main.cjs` jEt/Dlo + renderer `Xoe`/`Sun`, REA `ev_2fff9d14…`) and confirmed against the live startup log; this is a shipped-client contract, not upstream decolua/9router parity.
+- Deliberately **no background loop for AutoClaw**: unlike Qoder/MiniMax, the operator's click is the only traffic this makes, so no periodic polling pattern accumulates against the vendor. The Quota Tracker shows a per-account **Claim** button (the MiniMax shape) on each OAuth AutoClaw card; `GET /api/autoclaw/checkins` reports the last manual outcome per connection and `POST /api/autoclaw/checkins/{connectionId}` claims one account. Outcomes are recorded in the `autoclaw-checkin.json` ledger under DATA_DIR by the manual handlers only. Only OAuth AutoClaw connections qualify; accounts never share credentials.
+- The signed call and its refresh reuse the wallet-read envelope. A 401/403 spends one guarded refresh persisted the chat executor's way — `refresh_token|device_id|app_key` triple, `refreshToken` and `accessToken` in one write — so the next chat turn spends the rotated pair instead of the revoked refresh token the loose-field persist would leave behind. A dead grant (parked by `ConnectionRequiresReauth`) is not re-refreshed on every click.
+- Verified against a fake identity gateway: unclaimed card claims and re-reads (+200), claimed card skips the claim, hidden card is inactive, the 6503xx codes map, and a 401 refreshes once and persists the rotated triple. The e2e (`web/e2e/autoclawCheckin.test.ts`) drives the real dashboard: the Claim button renders on the AutoClaw quota card and its click posts to the check-in endpoint for that connection. New-connection note: an account signed into only the desktop app has no gateway connection yet — connect it here (OAuth login or exported credential), then press Claim once a day.
+
+### OpenCode ACP confinement
+
+- The ACP worker's confined agent now denies `read` universally instead of
+  by path, removing the tool from dispatch entirely. A universal deny is a
+  stronger guarantee than filtering individual resources by name.
+- The gateway's configuration now also reaches the CLI through
+  `OPENCODE_CONFIG_CONTENT`, which loads above global and project
+  configuration, so a project-level `opencode.json` cannot restore a tool
+  the gateway denied.
+- The turn now also disables CLI features that reach state outside the
+  turn, in the highest-priority configuration document, so a project
+  config cannot turn them back on.
+- Only the gateway's own keys travel through the environment variable, so
+  a large operator configuration cannot exceed the process environment's
+  per-variable limit. Project configuration discovery is disabled for the
+  turn, because the CLI merges MCP servers across documents instead of
+  letting a higher-priority document remove one.
+
+### fix(media): stop Gemini media lanes answering 404
+
+- **Gemini native base is normalised, not suffix-trimmed.** Image/TTS/STT dialled `…/models/<model>:generateContent` off whatever spelling the connection stored (bare host, `/v1`, `/embeddings`, the chat-completed `/v1/chat/completions`), producing routes Google never served. All spellings now resolve to the `…/v1beta` root (`internal/handlers/media/gemini_native.go`); the Google host's version is forced to `v1beta` because `/v1/openai/*` probes answered 404 live.
+- **Native lanes authenticate with `x-goog-api-key`.** The image lane sent the registry Bearer credential, which the native surface reads as an OAuth token (401) where the same key on `x-goog-api-key` is verified (400 invalid-key). Image lane fixed; the new TTS/STT lanes send it from the start.
+- **Gemini embeddings resolve from the normalised root.** Host-only/`/v1`/already-suffixed bases dialled `/embeddings`, `/v1/embeddings` or `…/embeddings/embeddings` (404). The lane now uses its own builder to `…/v1beta/openai/embeddings`, like the Ollama builder.
+- **Dedicated Gemini TTS lane.** TTS models fell through to the generic OpenAI forward (`…/openai/v1/audio/speech`, 404 under every credential). Gemini TTS now synthesises via native `generateContent` with `responseModalities: [AUDIO]` and `speech_config.voice_config.prebuilt_voice_config.voice_name`, rotating accounts like the Nvidia lane.
+- **Dedicated Gemini STT lane (non-Live models).** Whole-file transcription now uses native `generateContent` with the audio as an inlineData part, dispatched in both the direct and combo lanes alongside the existing Live-socket lane.
+
+Verified: `go vet ./internal/handlers/media/` clean; `go test ./internal/handlers/media/ -count=1` green except two pre-existing Windows file-mode failures (`TestPiSettingsPost_KeepsFileModeAndLeavesNoTemp`, `TestWriteHermesConfig_KeepsFileMode`, also failing on `main`). New regression coverage in `gemini_native_test.go` asserts the upstream path and auth header for image/TTS/STT/embeddings across stored base spellings.
+
+### fix(providers): drop hydrogen tier ids from the native Gemini catalog
+
+- The `gemini` provider catalog no longer offers `gemini-4-hydrogen-high/-medium/-low/-xhigh`. Those are Antigravity backend ids (one per effort, mapped in `internal/translator/antigravity_models.go`); the native Gemini API behind the `gemini` provider serves only the bare `gemini-4-hydrogen` — verified live: `ListModels` lists the bare id, `GET /v1beta/models/gemini-4-hydrogen-high` and the OpenAI-compat endpoint answer 404 "not found for API version v1main". Publishing tier ids on this provider advertised models no request could ever satisfy (dashboard Test probes one connection with the bare-id probe shape, so the button stayed green while chat on a tier id failed permanently).
+- Antigravity, gemini-cli (`gc`), vertex, github and agy-acp keep their tier entries unchanged. Frontend `gemini` block trimmed to match; pricing/caps for tier ids remain for the alias forms those providers resolve.
+
+### Guardrails: reversible masking
+
+- Masking is now two-way: when a provider echoes back a value the agent itself sent (and the inbound tap masked), the reply reaches the agent with the original value restored instead of a second `[REDACTED]`.
+- Values the provider produced on its own stay masked — the restore set only holds what the agent already held, so nothing new leaks.
+- `Decision.Masked` records the original values the mask replaced; the inbound middleware carries the restore set on the request context and the outbound tap (`ScanResponseBody`, `ScanJSONAllow`, streaming window scan) substitutes the span's own text for its redaction.
+
+# 2159 — feat(azure): route requests to configured deployment pools
+
+Upstream parity: decolua/9router `0641ab75` (v0.5.128).
+
+- `internal/providers/azure_deployment.go`: ParseAzureDeploymentNames and
+  GetAzureDeploymentPool — a connection with `deploymentMode: "pool"` owns the
+  deployments named in `providerSpecificData.enabledModels`.
+- Connection routing (`filterAzureDeploymentPools`): a pooled model selects the
+  connection whose pool contains it; a legacy fixed-deployment connection stays
+  eligible unless some pool owns the model; a model no pool declares keeps
+  every connection (upstream getProviderCredentials filter).
+- Executor (`ForwardAzure`): a pool-mode connection routes the request to the
+  deployment the model names; the connection's azureEndpoint overrides the env
+  endpoint so each pool reaches its own resource.
+- `/v1/models`: pool deployment names are published as the connection's model
+  ids (`azure/<deployment>`).
+- Dashboard: AddConnectionModal gains Deployment Routing (Single deployment /
+  Deployment pool) and a comma-separated Deployment Names field; pool mode
+  saves `deploymentMode` + `enabledModels` instead of `deployment`.
+
+# 2151 — feat(search): Desearch web search provider
+
+Upstream parity: decolua/9router `99cbcc8a` (v0.5.131) — add Desearch web
+search provider.
+
+- Provider registered: `desearch` (category apikey, serviceKinds webSearch,
+  color #1E4094, icon search, website desearch.ai, key console.desearch.ai).
+- Known-provider lane: `https://api.desearch.ai/web`, GET search, raw
+  `authorization` header.
+- Search funnel: both lanes (`media_forward.go`, `media_forward_conn.go`) map
+  the JSON body onto `?query=...&start=...` like the Brave/SpecStream lanes;
+  offset is validated to 0-100 exactly as upstream's buildDesearchRequest.
+- Key probe: GET `https://api.desearch.ai/desearch/balance` with the raw key,
+  401/403 → "Invalid API key" (upstream probeDesearchApiKey).
+- Wiki mention added (`wiki/providers.md`), apikey count 94 → 95.
+
+### Go version single-sourced from go.mod
+
+- The `toolchain` directive in `go.mod` is now the only place the Go version is written; bumping Go is a one-line edit there.
+- All ten hardcoded `go-version` pins in the workflows now resolve through a composite action that reads that line exactly — including `pg-smoke.yml`, whose `go-version-file: go.mod` previously floated to the newest 1.27.x patch because `actions/setup-go` parses only the `go 1.27` language directive.
+- The Dockerfile builder takes the version as a build-arg with no default, supplied by CI, release, and the Makefile from the same source; a bare `docker build` now fails loudly instead of silently floating.
+- Fixes drift where the Docker builder was still on `golang:1.27.4-alpine` while everything else pinned 1.27.5.
+
+### fix(free-pi): stop ownership 403s on the Claude Code lane
+
+- **The client-owned `prompt_cache_key` is now rebound on recovery.** `freePiRebindPromptCacheKey` only replaced the value when it exactly equalled the refused gateway session, but Claude Code sends its own conversation id there. The replay therefore carried the refused identity and upstream answered the streamed ownership notice a second time. Any non-empty string value is now rebound to the fresh session; absent or non-string values stay untouched.
+- **Per-account headers win over static overrides.** `freePiDoChatBody` applied `StaticHeaders` after `x-session-id`/`x-client-version`, so a stale override resurrected the locked session on every recovery replay. The derived identity is now applied last.
+- **Conversation fingerprint is stable across Claude Code turns.** It hashes the `metadata.user_id` session when present, otherwise only the client's typed text (`tool_result` and `<system-reminder>` blocks no longer re-key the conversation every turn). The old raw-content hash minted a new key per turn, so the per-conversation seat pin never engaged and turn 2 landed on another account.
+- **Conversation-bound providers always pin the account affinity.** `BindsConversations` providers now participate in session affinity regardless of the rotation strategy (picker and account-fallback paths), and both handlers lift a body-carried Claude session id (`claudeSessionIDFromBody`) into ctx when no session header is present.
+
+Verified: `go vet` and `gofmt -l` clean on touched packages; `go test ./internal/proxy/executor/ ./internal/handlers/chat/ -count=1` green, including new `TestConversationFingerprintStableForClaudeCodeTurns` and `TestFreePiStreamOwnershipRecoveryRebindsClientCacheKey`. AGENTS.md §3.E point 7 now requires verifying both client lanes (OpenAI and Claude) for provider ports.
+
+### Codex / image models
+
+- Codex image models (`cx/gpt-image-*`) are now discoverable: `GET /v1/models/image` lists them (resolvable as `codex/{model}`), the Text to Image dashboard shows them instead of "No models registered for this kind.", and `GET /v1/models/info` advertises `/v1/images/generations` for them instead of `/v1/chat/completions`. The image listing no longer requires a provider `ImageURL`, so Responses-API image lanes (Codex) are admitted from their catalog alone; `gpt-image-2.6-flare`/`sunburst` also gained `kind: image` and `ImageOutput` caps in the backend registries.
+
+### Dashboard — TTS picker
+
+- The TTS example card's model selector now merges the provider's custom models registered for kind 'tts' — the kind filter runs before dedupe, so a same-ID chat registration can no longer hide the typed model — and the list reloads when the provider's custom models change.
+
+### Claude signed thinking
+
+- `IsValidClaudeSignature` accepts the 'C' CAIS/CAQS envelope (protobuf magic + CAQS inner) the newest Anthropic models emit, so signed thinking from those models is no longer silently dropped.
+- A new in-memory store keeps the signed thinking blocks Anthropic issued in the last hour per provider + model + connection, and splices them back in front of the tool_use they preceded on the next turn for clients that replay only reasoning text; on an Anthropic thinking-signature 400 the gateway resends once with the restored blocks dropped.
+- The restore only applies to requests whose body enables thinking; a body without a thinking object passes through unchanged and no longer panics the forward path.
+
+### TokenSaver / RTK
+
+- Test-failure output is now kept verbatim: `CompressTextDetailedWithCommand` detects pytest (`=+ FAILURES/ERRORS =+`) and Go test (`--- FAIL:`) payloads and returns them untrimmed, before any line-capped filter can drop failure diff lines (`expected/got/actual/diff:` etc., now also matched by the `test-go.json`/`test-pytest.json` include patterns).
+- Lossy catch-all filters are skipped for content-only autodetect (empty command), matching upstream `DISABLED_FILTERS` (smart-truncate / generic-output): unrecognized tool output is no longer silently truncated by the generic filter; `git status`/`git diff` lines no longer match `git` filters merely from the word "status" (guard requires `On branch `/`Changes not staged`/`Untracked files`, so padded status lines like ` 123 file changed` stay untouched).
+- Line deduplication and error preservation are unchanged; `git status` JSON gains no rewrite.
+
+### Fixes
+
+- **An assistant turn that carries `tool_calls` no longer forwards a Claude thinking block to the upstream.** The OpenAI filter's shortcut for that turn (`open-sse/translator/formats/openai.js:25` in upstream, `filterMessages` here) returned the message untouched, so a `{"type":"thinking"}` block riding next to the tool calls reached a provider that serves text parts only, which answers `400 litellm.BadRequestError: Custom_openaiException - only text content parts are supported` and drops the whole turn — tool calls included. The turn now runs through the same block filter as every other OpenAI-bound message: the thinking block is dropped, `tool_calls` and the turn's text survive, and a turn that only carried thinking gets the empty text part so it stays valid.
+- Reproduced against the gateway that recorded the failure (`opencode` / `seaglass-alpha-free` through `combo-wombo`, 4577 ms, ttft 0, 0 tokens): an assistant content array holding a `thinking` or `reasoning` part answers exactly that 400, while text parts, tool results as strings or text-part arrays, tool results with an image part, an old-turn image plus a text tail, `file`/`document` parts, and Responses items (`reasoning`, `function_call_output`) all answer 200. It is the only shape that reproduces the message.
+- Reasoning that a provider expects is untouched: `reasoning_content` is a separate field and the filter does not rewrite it, and Claude-native targets skip this filter entirely.
+- Pinned by `assistant tool_calls keeps the calls and drops the thinking block` and `assistant tool_calls with only thinking gets an empty text block` in `internal/translator/openai_filter_test.go`; `go vet ./internal/translator/`, `go test ./internal/translator/` and the diff-scoped `golangci-lint` are clean.
+
 ## [v1.9.19-exp.6] - 2026-12-12
 
 ---
