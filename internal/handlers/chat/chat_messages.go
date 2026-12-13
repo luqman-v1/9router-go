@@ -162,7 +162,14 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 			workingBody["stream_options"] = map[string]any{"include_usage": true}
 		}
 	}
-	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
+	sessionID := handlerutil.ExtractSessionID(r)
+	if sessionID == "" {
+		// Claude Code carries its session in metadata.user_id, not a header.
+		// Without it the account affinity never binds and a conversation
+		// bound upstream (free-pi) lands on a different account next turn.
+		sessionID = claudeSessionIDFromBody(body)
+	}
+	ctx := handlerutil.WithSessionID(r.Context(), sessionID)
 	// Same one-settings-holder install as the Chat Completions path.
 	ctx = withRequestSettingsHolder(ctx)
 	// Same end-to-end bound as the Chat Completions path.

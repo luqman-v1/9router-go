@@ -235,30 +235,46 @@ func freePiDoChatBody(ctx context.Context, client *http.Client, req *Request, st
 	// every request in the process, so the two per-account headers must never
 	// be written into that map.
 	headers := map[string]string{
-		"Authorization":    "Bearer " + req.APIKey,
-		"Content-Type":     "application/json",
-		"x-session-id":     state.SessionID,
-		"x-client-version": state.ClientVersion,
-	}
-	if req.IsStream {
-		headers["Accept"] = "text/event-stream"
+		"Authorization": "Bearer " + req.APIKey,
+		"Content-Type":  "application/json",
 	}
 	for k, v := range req.Config.StaticHeaders {
 		headers[k] = v
 	}
+	// Per-account identity is applied LAST: a stale operator override or a
+	// registry default in StaticHeaders must never resurrect the session a
+	// rotation just replaced, or every recovery replay sends the locked id
+	// again and upstream refuses it a second time.
+	headers["x-session-id"] = state.SessionID
+	headers["x-client-version"] = state.ClientVersion
+	if req.IsStream {
+		headers["Accept"] = "text/event-stream"
+	}
 	return proxy.DoRequest(ctx, client, http.MethodPost, req.Config.BaseURL, headers, body)
 }
 
-// freePiRebindPromptCacheKey replaces a top-level prompt_cache_key only when
-// it is exactly the session being replaced. All other bytes remain untouched.
+// freePiRebindPromptCacheKey rebinds a forwarded top-level prompt_cache_key
+// to the replacement session. The value need not equal the refused session:
+// Claude Code sends its OWN conversation id there, which never equals the
+// gateway-derived session id, so exact-match-only rebinding left the client
+// identity in place and the replay was refused again with the same notice.
+// Any non-empty string value is replaced; a non-string value, or an absent
+// field, leaves the body untouched, as does every other byte.
 func freePiRebindPromptCacheKey(body []byte, from, to string) []byte {
-	if from == "" || to == "" || from == to {
+	return freePiSetPromptCacheKey(body, to)
+}
+
+// freePiSetPromptCacheKey replaces a top-level string prompt_cache_key with
+// to, locating the value structurally at depth one so identical text inside
+// a prompt string is never rewritten.
+func freePiSetPromptCacheKey(body []byte, to string) []byte {
+	if to == "" {
 		return body
 	}
 	var envelope struct {
 		PromptCacheKey string `json:"prompt_cache_key"`
 	}
-	if err := json.Unmarshal(body, &envelope); err != nil || envelope.PromptCacheKey != from {
+	if err := json.Unmarshal(body, &envelope); err != nil || envelope.PromptCacheKey == "" {
 		return body
 	}
 	encoded, err := json.Marshal(to)
@@ -266,9 +282,6 @@ func freePiRebindPromptCacheKey(body []byte, from, to string) []byte {
 		return body
 	}
 
-	// Locate the value structurally at depth one. A byte search for the key
-	// could instead find the same text inside a prompt string and corrupt
-	// user content.
 	dec := jsontext.NewDecoder(bytes.NewReader(body))
 	if _, err := dec.ReadToken(); err != nil { // opening brace
 		return body
@@ -289,7 +302,7 @@ func freePiRebindPromptCacheKey(body []byte, from, to string) []byte {
 		}
 		beforeValue := dec.InputOffset()
 		valTok, err := dec.ReadToken()
-		if err != nil || valTok.Kind() != '"' || valTok.String() != from {
+		if err != nil || valTok.Kind() != '"' {
 			return body
 		}
 		end := dec.InputOffset()

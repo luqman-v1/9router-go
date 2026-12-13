@@ -207,7 +207,12 @@ func (h *ChatHandler) handleAccountFallback(
 	settings := h.settingsForRequest(ctx)
 	if settings != nil {
 		strat = connRotationStrategy(settings, provider)
-		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
+		// Conversation-bound providers (free-pi) pin regardless of rotation
+		// strategy: a conversation opened on one account is refused by every
+		// other, and session rotation cannot fix an account binding.
+		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy) || providers.BindsConversations(provider)
+	} else {
+		affinityEligible = providers.BindsConversations(provider)
 	}
 	// The rotation below stamps whichever row it reaches (selectByRecency) and
 	// persists that stamp, so an account parked until its Codex quota resets
