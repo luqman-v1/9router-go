@@ -43,7 +43,7 @@ func desearchSearchParams(targetURL string, body []byte) (string, error) {
 	params.Set("query", q)
 	if req.Offset != nil {
 		if *req.Offset < 0 || *req.Offset > 100 {
-			return "", fmt.Errorf("Desearch search offset must be an integer between 0 and 100")
+			return "", fmt.Errorf("desearch search offset must be an integer between 0 and 100")
 		}
 		params.Set("start", strconv.Itoa(*req.Offset))
 	}
