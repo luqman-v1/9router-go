@@ -41,11 +41,8 @@ jobs:
           # depth-1 checkout does not have.
           fetch-depth: 0
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # Tool binaries, cached (2026-12-12): govulncheck and actionlint were
       # invoked via `go run ...@version`, which re-downloads and recompiles
@@ -292,11 +289,8 @@ jobs:
         working-directory: web
         run: bun run ratchet:svelte
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # No `go vet ./...` step here (2026-12-12): the lint job's golangci-lint
       # runs govet as part of its standard set, over the same ./... — verified
@@ -418,11 +412,8 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       - name: Build binary for E2E
         run: go build -o 9router-go ./cmd/9router-go/
@@ -469,11 +460,8 @@ jobs:
           mkdir -p web/dist
           printf '<!doctype html><title>stub</title>' > web/dist/index.html
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       - name: Test service package
         run: go test -count=1 ./internal/service/
@@ -580,11 +568,8 @@ jobs:
             }
           '
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # Resolves the package list for the test step. The base ref is read from
       # the environment, never interpolated into the script — a branch name
@@ -700,11 +685,8 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # `go vet ./...` skips the suite: its files are behind the "integration"
       # build tag. Vet them explicitly so a broken suite fails here rather than
@@ -784,6 +766,10 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
+      - name: Resolve pinned Go version from go.mod
+        id: goversion
+        run: echo "go-version=$(./scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
+
       - name: Build image
         uses: docker/build-push-action@v7
         with:
@@ -791,8 +777,11 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: 9router-go:ci
+          build-args: |
+            GO_VERSION=${{ steps.goversion.outputs.go-version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
 
       # The image binary is -s -w stripped, but the buildinfo section survives
       # stripping, so go version -m still reports the profile it was built with.
@@ -836,11 +825,8 @@ jobs:
         with:
           bun-version: 1.4.2
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # `make cross` starts one go build per target, and Go fills the module
       # cache as it goes — so a single transient read error from the module
@@ -986,11 +972,8 @@ jobs:
         with:
           bun-version: 1.4.2
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # Same transient-proxy guard as `cross`: the sweep compiles the whole
       # module per target, and a module-proxy hiccup mid-sweep must not read
