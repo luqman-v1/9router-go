@@ -98,6 +98,8 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchClaudeUsage(ctx, firstNonEmptyStr(accessToken, apiKey)), true
 	case "gemini-web":
 		return fetchGeminiWebUsage(ctx, apiKey), true
+	case "google-ai-plan":
+		return fetchGoogleAiPlanUsage(ctx, accessToken), true
 	case "opencode-zen":
 		return fetchOpenCodeZenUsage(ctx, apiKey, connectionBaseURL(data)), true
 	case "free-pi":
