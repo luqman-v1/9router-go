@@ -38,6 +38,29 @@ const (
 	kimiResponsesPath = "/responses"
 )
 
+// kimiPlatformBaseURL is the Moonshot platform host a non-sk-kimi- API key
+// must use (upstream decolua/9router 107ee2be: the coding endpoint rejects
+// platform keys). Var so the lane tests can point it at a fake upstream.
+var kimiPlatformBaseURL = providers.KimiPlatformBaseURL
+
+// isKimiPlatformAPIKey reports whether the request carries a Moonshot platform
+// key: an apikey credential whose key is not a Kimi Code key. OAuth access
+// tokens always stay on the Kimi Code endpoints; creation defaults AuthType to
+// "apikey", so the strict gate covers every real API-key connection.
+func isKimiPlatformAPIKey(req *Request) bool {
+	return req != nil && req.AuthType == "apikey" &&
+		providers.IsKimiPlatformAPIKeyShape(req.APIKey)
+}
+
+// kimiPlatformLanePath maps an executor lane path onto the platform URL for
+// that lane. The platform serves OpenAI chat and Responses under /v1/.
+func kimiPlatformLanePath(lanePath string) string {
+	if lanePath == kimiResponsesPath {
+		return "/v1/responses"
+	}
+	return "/v1/chat/completions"
+}
+
 // ForwardKimi handles requests for the kimi and kimi-coding providers.
 //
 // A client-supplied reasoning_effort is normalized onto the values Kimi's
@@ -100,6 +123,10 @@ func kimiBaseURL(cfg *providers.ProviderConfig) string {
 // lane swap from writing through to the registry entry.
 func kimiConfig(req *Request, lanePath string) providers.ProviderConfig {
 	cfg := *req.Config
+	if isKimiPlatformAPIKey(req) {
+		cfg.BaseURL = kimiPlatformBaseURL + kimiPlatformLanePath(lanePath)
+		return cfg
+	}
 	cfg.BaseURL = kimiBaseURL(&cfg) + lanePath
 	return cfg
 }
