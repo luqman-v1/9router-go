@@ -197,6 +197,10 @@ type GeminiRequest struct {
 	// scopes a cascade to. It is only populated on the Antigravity lane; the
 	// public Gemini API has no such field and omitempty keeps it off that wire.
 	SessionID string `json:"sessionId,omitempty"`
+	// Labels carries the native Antigravity identity (trajectory_id,
+	// last_step_index, used_claude, used_claude_conservative) the official
+	// client sends beside sessionId. Only populated on the Antigravity lane.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // GeminiResponse is the Gemini API response body (non-stream).
