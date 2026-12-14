@@ -1,0 +1,3 @@
+### TokenSaver / RTK
+
+- An HTTP exchange whose body is a JSON document now reaches the model intact: `MatchFilter` treats a payload that starts with an `HTTP/<x> <code>` status line and whose body after the first blank line parses as JSON like a structured payload (pass-through), instead of letting the curl filter cut the body down to its opening brace. Non-JSON bodies keep the status-line + body-head compaction with the progress meter dropped.
