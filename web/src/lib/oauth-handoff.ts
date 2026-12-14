@@ -185,3 +185,10 @@ export function loopbackPeerOrigin(origin: string): string | null {
  * with the wrong path. The loopback server behind it is started by
  * `POST /api/oauth/codex/start-proxy`. */
 export const CODEX_REDIRECT_URI = 'http://localhost:1455/auth/callback'
+
+/** ChatGPT (plan) — "Sign in with ChatGPT" (SIWC) runs the same fixed-port
+ * loopback pattern on 1456: OpenAI validates redirect_uri at the authorize
+ * step, and the token exchange needs the client_id the callback carries, so
+ * the listener completes the exchange server-side
+ * (upstream decolua/9router 91c02d64). */
+export const CHATGPT_REDIRECT_URI = 'http://127.0.0.1:1456/auth/callback'

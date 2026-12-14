@@ -210,7 +210,10 @@ func TestBuildConnectionData_storesCodexAccountClaims(t *testing.T) {
 			},
 		}),
 	}
-	data, email := ex.buildConnectionData(t.Context(), tokens)
+	data, email, idFail := ex.buildConnectionData(t.Context(), tokens)
+	if idFail != nil {
+		t.Fatalf("buildConnectionData: %s", idFail.message)
+	}
 
 	if email != "dev@example.com" {
 		t.Errorf("email = %q, want dev@example.com", email)
@@ -239,10 +242,13 @@ func TestBuildConnectionData_omitsEmptyProviderSpecificData(t *testing.T) {
 	// GitLab shares this path via emailFromIDTok=false; an empty claim set
 	// must not write an empty providerSpecificData blob.
 	ex := &pkceExchange{cfg: pkceProviders["codex"], provider: "codex"}
-	data, _ := ex.buildConnectionData(t.Context(), &pkceTokens{
+	data, _, idFail := ex.buildConnectionData(t.Context(), &pkceTokens{
 		AccessToken: "at-1",
 		IDToken:     makeIDToken(t, map[string]any{"email": "bare@example.com"}),
 	})
+	if idFail != nil {
+		t.Fatalf("buildConnectionData: %s", idFail.message)
+	}
 	if _, ok := data["providerSpecificData"]; ok {
 		t.Errorf("providerSpecificData should be absent when no account claims exist: %+v", data)
 	}
@@ -255,9 +261,9 @@ func TestCodexProxy_strayCallbackKeepsListenerForPendingLogin(t *testing.T) {
 	// another login is still waiting on.
 	p := &codexProxy{port: 0, sessions: map[string]*codexSession{}}
 	defer p.stop()
-	if err := p.start("20130", func(context.Context, string, *codexSession) (pkceExchangeResult, error) {
+	if err := p.start("20130", func(context.Context, string, *codexSession) (pkceExchangeResult, *exchangeError) {
 		return pkceExchangeResult{}, nil
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("start loopback: %v", err)
 	}
 	p.register("state-live", "verifier", codexRedirectURI, "")
@@ -362,7 +368,7 @@ func TestCodexProxy_rejectsNonCallbackPaths(t *testing.T) {
 func TestCodexProxy_reportsProviderDenial(t *testing.T) {
 	p := &codexProxy{sessions: map[string]*codexSession{}, appPort: "20130"}
 	p.register("state-1", "v", codexRedirectURI, "")
-	p.exchange = func(context.Context, string, *codexSession) (pkceExchangeResult, error) {
+	p.exchange = func(context.Context, string, *codexSession) (pkceExchangeResult, *exchangeError) {
 		t.Fatal("exchange must not run when the provider denied the request")
 		return pkceExchangeResult{}, nil
 	}
@@ -542,7 +548,7 @@ func TestCodexLoopback_completesLoginEndToEnd(t *testing.T) {
 	// exercising the actual listener rather than a stubbed handler.
 	proxy := &codexProxy{port: 0, sessions: map[string]*codexSession{}}
 	defer proxy.stop()
-	if err := proxy.start("20130", func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error) {
+	if err := proxy.start("20130", func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError) {
 		ex := &pkceExchange{
 			cfg: pkceProviders["codex"], provider: "codex", code: code,
 			codeVerifier: sess.codeVerifier, redirectURI: sess.redirectURI,
@@ -550,10 +556,10 @@ func TestCodexLoopback_completesLoginEndToEnd(t *testing.T) {
 		}
 		res, fail := handler.completePKCEExchange(ctx, ex)
 		if fail != nil {
-			return pkceExchangeResult{}, errors.New(fail.message)
+			return pkceExchangeResult{}, fail
 		}
 		return res, nil
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("start loopback: %v", err)
 	}
 	proxy.register("state-e2e", "verifier-e2e", codexRedirectURI, "")

@@ -48,6 +48,7 @@ type ConnectionNeedingRefresh struct {
 	Provider             string
 	RefreshToken         string
 	AccessToken          string
+	ExpiresAt            time.Time
 	ProviderSpecificData map[string]string
 }
 
@@ -89,6 +90,7 @@ func SelectConnectionsNeedingRefresh(conns []*models.ProviderConnection, now tim
 				Provider:             c.Provider,
 				RefreshToken:         data.RefreshToken,
 				AccessToken:          data.AccessToken,
+				ExpiresAt:            exp,
 				ProviderSpecificData: StringMap(data.PSD),
 			})
 		}
@@ -186,6 +188,7 @@ func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c Connectio
 			Provider:             fresh.Provider,
 			RefreshToken:         fresh.RefreshToken,
 			AccessToken:          fresh.AccessToken,
+			ExpiresAt:            fresh.ExpiresAt,
 			ProviderSpecificData: fresh.ProviderSpecificData,
 		})
 		if err != nil || result == nil || result.AccessToken == "" {
@@ -239,6 +242,19 @@ func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c Connectio
 		}
 		if result.ProjectID != "" {
 			existing["projectId"] = result.ProjectID
+		}
+		// A refresher that rotated provider-specific material (ChatGPT
+		// SIWC's earliestRefreshAt / scopes) merges it into the stored
+		// providerSpecificData so the next refresh reads the new values.
+		if len(result.ProviderSpecificData) > 0 {
+			psd, _ := existing["providerSpecificData"].(map[string]any)
+			if psd == nil {
+				psd = map[string]any{}
+			}
+			for k, v := range result.ProviderSpecificData {
+				psd[k] = v
+			}
+			existing["providerSpecificData"] = psd
 		}
 		merged, err := json.Marshal(existing)
 		if err != nil {

@@ -99,6 +99,12 @@ func mountOAuthRoutes(r interface {
 	r.Get("/api/oauth/codex/start-proxy", oauthH.HandleCodexStartProxy)
 	r.Get("/api/oauth/codex/poll-status", oauthH.HandleCodexPollStatus)
 	r.Get("/api/oauth/codex/stop-proxy", oauthH.HandleCodexStopProxy)
+	// ChatGPT (SIWC) runs the same fixed-port loopback pattern on 1456: the
+	// authorize redirect is validated by OpenAI and the token exchange needs
+	// the client id the callback carries. See internal/handlers/oauth/chatgpt_proxy.go.
+	r.Get("/api/oauth/chatgpt/start-proxy", oauthH.HandleChatGptStartProxy)
+	r.Get("/api/oauth/chatgpt/poll-status", oauthH.HandleChatGptPollStatus)
+	r.Get("/api/oauth/chatgpt/stop-proxy", oauthH.HandleChatGptStopProxy)
 	r.Get("/api/oauth/callback-result", oauthH.HandleCallbackResult)
 	r.Get("/api/oauth/authcode/authorize", oauthH.HandleAuthCodeAuthorize)
 	r.Post("/api/oauth/authcode/exchange", oauthH.HandleAuthCodeExchange)

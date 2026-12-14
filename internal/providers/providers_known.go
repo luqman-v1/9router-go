@@ -473,6 +473,27 @@ var KnownProviders = map[string]ProviderConfig{
 			"x-codebuddy-request": "1",
 		},
 	},
+	// WorkBuddy (Tencent) — "Sign in with WorkBuddy" device-flow plan traffic on
+	// its own gateway, a separate product from CodeBuddy CN/Intl with its own
+	// host, account and catalogue (upstream decolua/9router 91c02d64,
+	// open-sse/config/workbuddy.js). The channel-attribution headers ride every
+	// route, including the auth routes, so the executor cannot synthesise them
+	// per request the way CodeBuddy does.
+	"workbuddy": {
+		BaseURL:        "https://www.workbuddy.ai/v2/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
+		ThinkingFormat: "openai",
+		StaticHeaders: map[string]string{
+			"User-Agent":       workbuddyUserAgent,
+			"X-Product":        "SaaS",
+			"X-IDE-Type":       "WorkBuddy",
+			"X-IDE-Name":       "WorkBuddy",
+			"X-IDE-Version":    workbuddyUAVersion,
+			"X-Requested-With": "XMLHttpRequest",
+			"X-Domain":         "www.workbuddy.ai",
+		},
+	},
 	"gitlab": {
 		BaseURL:    "https://gitlab.com/api/v4/chat/completions",
 		AuthHeader: "Authorization",
@@ -725,6 +746,21 @@ var KnownProviders = map[string]ProviderConfig{
 			// Upstream sends `version` next to the User-Agent; the codex
 			// backend gates newer models on the pair.
 			"version": CodexCLIVersionHeader,
+		},
+	},
+	// ChatGPT (plan) — "Sign in with ChatGPT" (SIWC) plan-usage OAuth on the
+	// public Responses API, drawn from the plan quota and strictly separate
+	// from the codex backend above (upstream decolua/9router 91c02d64,
+	// open-sse/config/chatgpt.js + providers/registry/chatgpt.js). The plan
+	// scope is gated in the executor: a token issued without
+	// chatgpt.tokens.use.direct answers 403 rather than burning a request.
+	"chatgpt": {
+		BaseURL:    "https://api.openai.com/v1/responses",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		Format:     "openai-responses",
+		StaticHeaders: map[string]string{
+			"User-Agent": "9Router",
 		},
 	},
 	"grok-cli": {

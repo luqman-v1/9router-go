@@ -405,6 +405,23 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"gpt-image-2":            {ImageOutput: true, Tools: true},
 		"gpt-image-1.5":          {ImageOutput: true, Tools: true},
 	},
+	// ChatGPT (plan) — the same OpenAI model family as the codex table above,
+	// reached through the public Responses API on the plan quota. The windows
+	// are the Codex-verified ones for the shared ids (OpenAI's own
+	// measurements for this family); the [1m] codex variants do not exist on
+	// the plan lane, so the plan table carries only base ids.
+	"chatgpt": {
+		"gpt-6.2-sol":   codexGpt56Caps(272000),
+		"gpt-6.2-astra": codexGpt56Caps(272000),
+		"gpt-6.1-sol":   codexGpt56Caps(272000),
+		"gpt-6.1-terra": codexGpt56Caps(500000),
+		"gpt-6-sol":     codexGpt56Caps(272000),
+		"gpt-6-astra":   codexGpt56Caps(272000),
+		"gpt-6-luna":    codexGpt56Caps(272000),
+		"gpt-5.6-sol":   codexGpt56Caps(372000),
+		"gpt-5.6-terra": codexGpt56Caps(272000),
+		"gpt-5.6-luna":  codexGpt56Caps(272000),
+	},
 	// Catalog mirrors the codebuddy.cn product-config payload, snapshot
 	// 2026-09-30 (upstream #4614). ContextWindow AND MaxOutput are both
 	// declared on purpose: GetCapabilitiesDetailForModel only consults the

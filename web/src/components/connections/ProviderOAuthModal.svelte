@@ -3,6 +3,7 @@
   import { api } from '../../api/client'
   import {
     clearCallback,
+    CHATGPT_REDIRECT_URI,
     CODEX_REDIRECT_URI,
     clearPending,
     dashboardCallbackURL,
@@ -65,7 +66,7 @@
   }
 
   let isClineOAuth = $derived(providerId === 'cline' || providerId === 'clinepass')
-  let isPKCEOAuth = $derived(providerId === 'claude' || providerId === 'codex' || providerId === 'xai' || providerId === 'gitlab')
+  let isPKCEOAuth = $derived(providerId === 'claude' || providerId === 'codex' || providerId === 'xai' || providerId === 'gitlab' || providerId === 'chatgpt')
   let isAuthCodeOAuth = $derived(providerId === 'gemini-cli' || providerId === 'iflow' || providerId === 'autoclaw')
   let isCustomOAuth = $derived(providerId === 'trae' || providerId === 'windsurf' || providerId === 'zed')
   let isDeviceOAuth = $derived(
@@ -74,7 +75,7 @@
     providerId === 'kimi-coding' || providerId === 'codebuddy-cn' || providerId === 'codebuddy-intl' ||
     providerId === 'minimax-code' || providerId === 'minimax-code-global' || providerId === 'muse' ||
     providerId === 'nous' || providerId === 'glm' ||
-    providerId === 'zcode'
+    providerId === 'zcode' || providerId === 'workbuddy'
   )
   let isSpecialOAuth = $derived(
     providerId === 'cursor' || providerId === 'kimchi' || providerId === 'xiaomi-mimo'
@@ -90,6 +91,9 @@
   let pkceCodeVerifier = $state('')
   let pkceState = $state('')
   let pkceRedirectUri = $state('')
+  // ChatGPT (SIWC) binds its returned id_token to this attempt with a nonce
+  // the authorize step minted; the exchange sends it back.
+  let pkceNonce = $state('')
   let autoclawDeviceId = $state('')
   let autoclawCaptchaHost = $state<HTMLElement | null>(null)
   let autoclawCaptchaBusy = $state(false)
@@ -114,6 +118,9 @@
   // Codex completes its login on a server-owned loopback listener, so the
   // modal watches the server instead of the browser callback page.
   let codexPollTimer: ReturnType<typeof setInterval> | null = $state(null)
+  // ChatGPT (SIWC) completes on its own server-owned loopback listener
+  // (port 1456); the modal watches it exactly like the codex listener.
+  let chatgptPollTimer: ReturnType<typeof setInterval> | null = $state(null)
 
   let isPollingDevice = $state(false)
 
@@ -468,12 +475,16 @@
       // redirect URI registered for the Codex CLI client.
       // Claude's public client only registers loopback callbacks, so a custom
       // domain /callback is refused ("Redirect URI ... is not supported").
+      // ChatGPT (SIWC) authorizes only on its own registered loopback URI,
+      // and the token exchange needs the client_id that redirect carries.
       const cb =
-        providerId === 'codex'
-          ? CODEX_REDIRECT_URI
-          : providerId === 'claude'
-            ? loopbackCallback()
-            : dashboardCallback()
+        providerId === 'chatgpt'
+          ? CHATGPT_REDIRECT_URI
+          : providerId === 'codex'
+            ? CODEX_REDIRECT_URI
+            : providerId === 'claude'
+              ? loopbackCallback()
+              : dashboardCallback()
       const res = await api.pkceAuthorize(
         providerId,
         providerId === 'gitlab'
@@ -488,7 +499,10 @@
       pkceCodeVerifier = res.codeVerifier || ''
       pkceState = res.state || ''
       pkceRedirectUri = res.redirectUri || cb
-      if (providerId === 'codex') {
+      pkceNonce = res.nonce || ''
+      if (providerId === 'chatgpt') {
+        await startChatgptLoopback()
+      } else if (providerId === 'codex') {
         await startCodexLoopback()
       }
       rememberPending({
@@ -562,12 +576,62 @@
     }
   }
 
+  // ChatGPT (SIWC) redirects the browser to its own fixed loopback port, so
+  // the server needs that listener running before the popup opens — the
+  // token exchange also needs the client_id the callback carries, which only
+  // the server-side listener can capture.
+  async function startChatgptLoopback() {
+    stopChatgptPoll()
+    const proxy = await api.chatgptStartProxy({
+      appPort: window.location.port || (window.location.protocol === 'https:' ? '443' : '80'),
+      state: pkceState,
+      codeVerifier: pkceCodeVerifier,
+      redirectUri: CHATGPT_REDIRECT_URI,
+      nonce: pkceNonce || undefined,
+    })
+    if (!proxy.success) {
+      throw new Error(
+        proxy.reason === 'port_busy'
+          ? 'Port 1456 is in use; close the conflicting process and retry'
+          : 'Could not start the local login listener',
+      )
+    }
+    chatgptPollTimer = setInterval(pollChatgptStatus, 1500)
+  }
+
+  async function pollChatgptStatus() {
+    try {
+      const res = await api.chatgptPollStatus(pkceState)
+      if (res.status === 'done') {
+        stopChatgptPoll()
+        isOpen = false
+        onConnected()
+      } else if (res.status === 'error') {
+        stopChatgptPoll()
+        oauthError = res.error || 'Authorization failed'
+      } else if (res.status === 'unknown') {
+        stopChatgptPoll()
+        oauthError = 'The local login listener is no longer running. Close this window and click Login again.'
+      }
+    } catch {
+      // Let the next poll try again.
+    }
+  }
+
+  function stopChatgptPoll() {
+    if (chatgptPollTimer) {
+      clearInterval(chatgptPollTimer)
+      chatgptPollTimer = null
+    }
+  }
+
   // Dismissing the modal abandons the login, so any loopback listener and
   // poll loop it started have to be released with it.
   function closeOAuthModal() {
     isOpen = false
     stopDevicePoll()
     stopCodexPoll()
+    stopChatgptPoll()
     kiroResetSignal++
     if (freebuffPollTimer) {
       clearInterval(freebuffPollTimer)
@@ -577,6 +641,8 @@
     onModalClose?.()
     if (providerId === 'codex') {
       void api.codexStopProxy().catch(() => {})
+    } else if (providerId === 'chatgpt') {
+      void api.chatgptStopProxy().catch(() => {})
     }
   }
 
@@ -904,6 +970,29 @@
       if (!raw) return
       let code = raw.trim()
       let redirectUri: string | undefined
+      // ChatGPT (SIWC): a pasted callback URL carries the client_id OpenAI
+      // issued for this host's registration. The exchange must send that id
+      // back, or the grant is refused — the server-side loopback listener
+      // normally consumes this redirect itself, and this is its fallback.
+      let chatgptClientId: string | undefined
+      if (providerId === 'chatgpt' && raw.includes('://')) {
+        try {
+          const pasted = new URL(raw.trim())
+          const callbackError = pasted.searchParams.get('error')
+          if (callbackError) {
+            throw new Error(pasted.searchParams.get('error_description') || callbackError)
+          }
+          const callbackCode = pasted.searchParams.get('code') || ''
+          if (!callbackCode) throw new Error('No authorization code found in URL')
+          code = callbackCode
+          redirectUri = `${pasted.origin}${pasted.pathname}`
+          const issuedClientId = pasted.searchParams.get('client_id')
+          if (issuedClientId) chatgptClientId = issuedClientId
+        } catch (err) {
+          oauthError = err instanceof Error ? err.message : String(err)
+          return
+        }
+      }
       if (code.includes('code=')) {
         try {
           const u = new URL(code)
@@ -954,8 +1043,9 @@
             redirectUri: redirectUri || pkceRedirectUri || undefined,
             state: pkceState || undefined,
             baseUrl: providerId === 'gitlab' ? gitlabBaseUrl.trim() || undefined : undefined,
-            clientId: providerId === 'gitlab' ? gitlabClientId.trim() || undefined : undefined,
+            clientId: providerId === 'chatgpt' ? chatgptClientId : providerId === 'gitlab' ? gitlabClientId.trim() || undefined : undefined,
             clientSecret: providerId === 'gitlab' ? gitlabClientSecret.trim() || undefined : undefined,
+            nonce: providerId === 'chatgpt' ? pkceNonce || undefined : undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
             oauthError = (res as { error?: string })?.error || 'Authorization failed'

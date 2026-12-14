@@ -329,16 +329,14 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		})
 		return
 	}
-	// CodeBuddy (both variants) and WorkBuddy expose no /models route at all —
-	// probed live, every candidate path answers 404 — so the generic branch
-	// reported "does not support models listing" and the dashboard's fetch
-	// button was dead. The catalogue lives in the Go registry
+	// CodeBuddy (both variants) exposes no /models route at all — probed live,
+	// every candidate path answers 404 — so the generic branch reported "does
+	// not support models listing" and the dashboard's fetch button was dead.
+	// WorkBuddy, the Tencent sibling product, exposes no /models route either:
+	// its own catalogue is served live from /v3/config by the branch below.
+	// The catalogue CodeBuddy serves lives in the Go registry
 	// (providers.ProviderModels), which is the same list the chat router serves,
 	// so Import offers exactly what a request can reach.
-	//
-	// WorkBuddy is a separate service with its own smaller catalogue and must not
-	// inherit the CodeBuddy list: ids CodeBuddy still serves are rejected by
-	// WorkBuddy, and importing them seeds models that fail on first use.
 	if isCodebuddyFamily(conn.Provider) {
 		ids := codebuddyCatalogModels(conn.Provider)
 		items := make([]map[string]any, 0, len(ids))
@@ -350,6 +348,29 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			"connectionId": conn.ID,
 			"models":       withModelCapabilities(conn.Provider, items),
 			"warning":      "CodeBuddy exposes no /models endpoint — using the built-in catalogue.",
+		})
+		return
+	}
+	// WorkBuddy publishes no /models route either, but its authenticated
+	// /v3/config carries the account's own catalogue, so Import offers the
+	// live roster rather than a static list (upstream decolua/9router
+	// 91c02d64). A separate service from CodeBuddy: the CodeBuddy list is
+	// never offered here, because ids CodeBuddy still serves are rejected by
+	// WorkBuddy.
+	if conn.Provider == "workbuddy" {
+		items, ferr := fetchWorkbuddyModels(r.Context(), conn.Data)
+		if ferr != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "failed to fetch WorkBuddy models: "+ferr.Error())
+			return
+		}
+		rows := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			rows = append(rows, map[string]any{"id": item.ID, "name": item.Name})
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"provider":     conn.Provider,
+			"connectionId": conn.ID,
+			"models":       withModelCapabilities(conn.Provider, rows),
 		})
 		return
 	}

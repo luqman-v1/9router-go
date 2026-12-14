@@ -235,6 +235,19 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://www.codebuddy.ai",
 		Notice:       &Notice{SignupURL: "https://www.codebuddy.ai"},
 	},
+	"workbuddy": {
+		ID:                "workbuddy",
+		Name:              "WorkBuddy",
+		Alias:             "wb",
+		Category:          CategoryOAuth,
+		Color:             "#1A73E8",
+		Icon:              "smart_toy",
+		AuthModes:         []string{"oauth"},
+		PassthroughModels: true,
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://www.workbuddy.ai",
+		Notice:            &Notice{Text: "Tencent WorkBuddy account sign-in (device flow). Streaming-only gateway; the model catalog is discovered from the account.", SignupURL: "https://www.workbuddy.ai"},
+	},
 	"codebuddy-cn": {
 		ID:           "codebuddy-cn",
 		Name:         "CodeBuddy CN",
@@ -373,6 +386,22 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"llm", "image"},
 		Website:      "https://chatgpt.com/codex",
 		Notice:       &Notice{SignupURL: "https://chatgpt.com/codex"},
+	},
+	// ChatGPT (plan) — "Sign in with ChatGPT" (SIWC). Separate from codex: the
+	// plan quota is spent on the public Responses API, not the Codex backend
+	// (upstream decolua/9router 91c02d64, providers/registry/chatgpt.js).
+	"chatgpt": {
+		ID:                "chatgpt",
+		Name:              "ChatGPT (plan)",
+		Alias:             "cgt",
+		Category:          CategoryOAuth,
+		Color:             "#10A37F",
+		Icon:              "chat",
+		AuthModes:         []string{"oauth"},
+		PassthroughModels: true,
+		ServiceKinds:      []string{"llm"},
+		Website:           "https://chatgpt.com",
+		Notice:            &Notice{Text: "Sign in with your ChatGPT account to use the plan's included usage through the official Responses API. Preview limits apply; this is separate from Codex and ChatGPT Web.", SignupURL: "https://chatgpt.com"},
 	},
 	"qoder-cn": {
 		ID:           "qoder-cn",

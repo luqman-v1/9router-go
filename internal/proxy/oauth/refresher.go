@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 )
 
 // TokenResult holds the result of a token refresh.
@@ -17,6 +18,11 @@ type TokenResult struct {
 	Scope        string
 	ProjectID    string // provider-specific extra field
 	APIKey       string
+	// ProviderSpecificData carries the provider-specific fields a refresh
+	// rotated (ChatGPT SIWC's earliestRefreshAt and scopes). The background
+	// refresher merges them into the connection row; a provider that leaves
+	// it nil changes nothing.
+	ProviderSpecificData map[string]any
 }
 
 // Params holds all inputs for a refresh call.
@@ -26,6 +32,11 @@ type Params struct {
 	RefreshToken string
 	AccessToken  string // current (possibly expired) token
 	Force        bool
+	// ExpiresAt is when the current access token stops working. A refresher
+	// whose provider gates refreshes by a not-before time (ChatGPT SIWC's
+	// earliest_refresh_at) uses it to answer "keep the current token"
+	// instead of failing a request the current token can still serve.
+	ExpiresAt time.Time
 	// ProviderSpecificData carries per-account OAuth material stored at login
 	// time (e.g. Kiro clientId/clientSecret/region for AWS SSO OIDC refresh).
 	ProviderSpecificData map[string]string
