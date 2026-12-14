@@ -76,7 +76,6 @@ func storeOpenDesignWorkspace(controlKey string, entry openDesignWorkspaceEntry)
 type openDesignWorkspaceEntry struct {
 	id     string
 	at     time.Time
-	tier   string
 	expire time.Time
 }
 
@@ -91,32 +90,34 @@ func fetchOpenDesignUsage(ctx context.Context, data map[string]any) usageResult 
 			message: "Signed in with an API key: the Design Plan allowance needs the account sign-in.",
 		}
 	}
-	id, tier, err := openDesignWorkspace(ctx, controlKey)
+	id, err := openDesignWorkspace(ctx, controlKey, usageStr(psd["opendesignWorkspaceId"]))
 	if err != nil {
-		return usageResult{message: err.Error()}
+		return usageResult{message: fmt.Sprintf("could not resolve the OpenDesign workspace: %v", err)}
 	}
 
 	signalCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	preflightURL := fmt.Sprintf("%s/api/v1/workspaces/%s/billing/preflight", openDesignControlHost, id)
 	status, _, out, err := usageGet(signalCtx, preflightURL, map[string]string{
-		"Authorization": "Bearer " + controlKey,
-		"Accept":        "application/json",
-		"User-Agent":    usageUserAgent,
+		"Authorization":       "Bearer " + controlKey,
+		"Accept":              "application/json",
+		"User-Agent":          usageUserAgent,
+		"x-vela-workspace-id": id,
 	})
+	plan := "Open Design"
 	if err != nil {
-		return usageResult{message: fmt.Sprintf("Open Design usage: %v", err)}
+		return usageResult{plan: plan, message: fmt.Sprintf("Open Design usage: %v", err)}
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return usageResult{
-			plan:    openDesignPlanLabel(tier),
+			plan:    plan,
 			quotas:  map[string]any{},
 			message: "Open Design refused the account's sign-in — sign in again.",
 		}
 	}
 	if status < 200 || status >= 300 {
 		return usageResult{
-			plan:    openDesignPlanLabel(tier),
+			plan:    plan,
 			quotas:  map[string]any{},
 			message: fmt.Sprintf("the Design Plan read answered %d", status),
 		}
@@ -124,19 +125,27 @@ func fetchOpenDesignUsage(ctx context.Context, data map[string]any) usageResult 
 	payload := usageJSON(out)
 	if payload == nil {
 		return usageResult{
-			plan:    openDesignPlanLabel(tier),
+			plan:    plan,
 			quotas:  map[string]any{},
 			message: "the Design Plan read answered no reading",
 		}
 	}
+	// The endpoint accepts whatever id rides in the header; an answer naming a
+	// different workspace is refused rather than rendered as this account's.
+	if !workspaceMatches(payload, id) {
+		return usageResult{
+			plan:    plan,
+			quotas:  map[string]any{},
+			message: "the Design Plan read answered for another workspace",
+		}
+	}
 
-	plan := payload["codingPlan"]
-	balanceUsd := usageNum(payload["balanceUsd"], math.NaN())
+	planMap, _ := payload["codingPlan"].(map[string]any)
 	var summary map[string]any
 	if s, ok := payload["summary"].(map[string]any); ok {
 		summary = s
 	}
-	balance := balanceUsd
+	balance := usageNum(payload["balanceUsd"], math.NaN())
 	if math.IsNaN(balance) && summary != nil {
 		balance = usageNum(summary["balanceUsd"], math.NaN())
 	}
@@ -145,23 +154,22 @@ func fetchOpenDesignUsage(ctx context.Context, data map[string]any) usageResult 
 		balanceStr = fmt.Sprintf("$%.2f", balance)
 	}
 
-	planStr := openDesignPlanLabel(tier)
-	if summary != nil {
-		if t := usageStr(summary["membershipTier"]); t != "" {
-			planStr = "Design Plan " + strings.ToUpper(t[:1]) + t[1:]
-		}
+	tier := usageStr(summary["membershipTier"])
+	if t := usageStr(planMap["tier"]); t != "" {
+		tier = t
 	}
+	plan = openDesignPlanLabel(tier)
 
 	planEligible := false
-	if p, ok := plan.(map[string]any); ok {
-		if e, ok := p["eligible"].(bool); ok {
+	if planMap != nil {
+		if e, ok := planMap["eligible"].(bool); ok {
 			planEligible = e
 		}
 	}
 
 	quotas := map[string]any{}
-	if p, ok := plan.(map[string]any); ok {
-		if windowsRaw, ok := p["windows"].([]any); ok {
+	if planMap != nil {
+		if windowsRaw, ok := planMap["windows"].([]any); ok {
 			for _, w := range windowsRaw {
 				wm, ok := w.(map[string]any)
 				if !ok {
@@ -195,13 +203,13 @@ func fetchOpenDesignUsage(ctx context.Context, data map[string]any) usageResult 
 	}
 	if !planEligible {
 		return usageResult{
-			plan:    planStr,
+			plan:    plan,
 			message: "This account has no Design Plan allowance: its requests draw on the wallet balance.",
 			quotas:  quotas,
 		}
 	}
 	return usageResult{
-		plan:   planStr,
+		plan:   plan,
 		quotas: quotas,
 		extra:  map[string]any{"balance": balanceStr},
 	}
@@ -221,48 +229,72 @@ func controlKeyOfPsd(psd map[string]any, apiKey string) string {
 	return ""
 }
 
-// openDesignWorkspace reads the current workspace id for a control key, cached
-// ~10 min per key.
-func openDesignWorkspace(ctx context.Context, controlKey string) (id string, tier string, err error) {
+// openDesignWorkspace resolves the workspace a control key may read.
+//
+// A pinned providerSpecificData.opendesignWorkspaceId wins (upstream
+// opendesign.js resolveWorkspaceId). Otherwise the key's workspace list is
+// read, and a key that sees several workspaces is REFUSED instead of guessed:
+// picking the first would render another account's spend under this
+// connection. The single discovered id is cached ~10 min per control key.
+func openDesignWorkspace(ctx context.Context, controlKey, pinned string) (string, error) {
+	if pinned = strings.TrimSpace(pinned); pinned != "" {
+		return pinned, nil
+	}
 	openDesignWorkspaceMu.Lock()
 	cached, ok := openDesignWorkspaceCache[controlKey]
 	openDesignWorkspaceMu.Unlock()
 	if ok && time.Now().Before(cached.expire) {
-		return cached.id, cached.tier, nil
+		return cached.id, nil
 	}
 
-	url := openDesignControlHost + "/api/v1/workspaces/current"
+	url := openDesignControlHost + "/api/v1/workspaces"
 	status, _, out, err := usageGet(ctx, url, map[string]string{
 		"Authorization": "Bearer " + controlKey,
 		"Accept":        "application/json",
 		"User-Agent":    usageUserAgent,
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("the workspaces read answered: %w", err)
+		return "", fmt.Errorf("the workspaces read answered: %w", err)
 	}
 	if status < 200 || status >= 300 {
-		return "", "", fmt.Errorf("the workspaces read answered %d", status)
+		return "", fmt.Errorf("the workspaces read answered %d", status)
 	}
 	payload := usageJSON(out)
 	if payload == nil {
-		return "", "", errors.New("the workspaces read answered no reading")
+		return "", errors.New("the workspaces read answered no reading")
 	}
-	id = usageStr(payload["activeWorkspaceId"])
-	if id == "" {
-		id = usageStr(payload["workspaceId"])
+	items, _ := payload["items"].([]any)
+	var ids []string
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if id := strings.TrimSpace(usageStr(entry["workspaceId"])); id != "" {
+			ids = append(ids, id)
+		}
 	}
-	if id == "" {
-		return "", "", errors.New("the account has no active workspace")
+	switch {
+	case len(ids) == 0:
+		return "", errors.New("this Control Key sees no workspace")
+	case len(ids) > 1:
+		return "", fmt.Errorf("this Control Key sees %d workspaces (%s): pin providerSpecificData.opendesignWorkspaceId so another account's quota is never shown", len(ids), strings.Join(ids, ", "))
 	}
-	tier = usageStr(payload["personalMembershipTier"])
 
 	now := time.Now()
 	openDesignWorkspaceMu.Lock()
 	storeOpenDesignWorkspace(controlKey, openDesignWorkspaceEntry{
-		id: id, at: now, tier: tier, expire: now.Add(openDesignWorkspaceTTL),
+		id: ids[0], at: now, expire: now.Add(openDesignWorkspaceTTL),
 	})
 	openDesignWorkspaceMu.Unlock()
-	return id, tier, nil
+	return ids[0], nil
+}
+
+// workspaceMatches refuses an answer that names another workspace: the
+// endpoint accepts whatever id rides in the header, so a stale or mismatched
+// id would render another workspace's spend as this connection's own.
+func workspaceMatches(body map[string]any, workspaceID string) bool {
+	return strings.TrimSpace(usageStr(body["workspaceId"])) == workspaceID
 }
 
 // openDesignDecimal parses a decimal credit value with big.Rat so values that
