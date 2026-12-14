@@ -1,0 +1,3 @@
+### Search
+
+- Search failures no longer park the shared chat key: the failure lock is scoped to the search lane (`websearch:<provider>`, upstream `ec669280`) instead of the seat's model name, which on the antigravity lane is `gemini-2.5-flash` — a live chat model. One failed web search used to make the connection read "unavailable" to the chat availability check, taking antigravity chat offline. A served search also stops clearing a chat-scoped lock it never wrote. Upstream parity: decolua/9router `ec669280`.
