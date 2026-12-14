@@ -884,24 +884,53 @@ func TestInjectSystemPrompt_SystemRoleArrayContentIsPreserved(t *testing.T) {
 	}
 }
 
-// An array-shaped system turn that already carries the prompt is left alone.
+// An array-shaped system turn that already carries the prompt as its own
+// segment is left alone. A substring occurrence inside a longer block text is
+// NOT the prompt (upstream cadef6c4 made idempotency exact): skipping there
+// would silently drop the persona the operator enabled.
 func TestInjectSystemPrompt_SystemRoleArrayContentAlreadyCarries(t *testing.T) {
 	prompt := "extra instructions"
 	in := []byte(`{"messages":[{"role":"system","content":[{"type":"text","text":"has extra instructions inside"}]}]}`)
 	out, ok := InjectSystemPrompt(in, prompt)
-	if ok {
-		t.Errorf("expected false when the prompt is already in the block array, got body %s", out)
+	if !ok {
+		t.Fatal("expected true: the prompt is a substring of a block, not its own segment")
+	}
+	var res map[string]any
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal(err)
+	}
+	blocks, _ := res["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	if len(blocks) != 2 {
+		t.Fatalf("block count = %d, want 2 (original plus the prompt)", len(blocks))
+	}
+
+	// The whole-string and segment cases stay no-ops.
+	exact := []byte(`{"messages":[{"role":"system","content":[{"type":"text","text":"extra instructions"}]}]}`)
+	if out, ok := InjectSystemPrompt(exact, prompt); ok {
+		t.Errorf("expected false when a block IS the prompt, got body %s", out)
+	}
+	segmented := []byte(`{"messages":[{"role":"system","content":[{"type":"text","text":"head\n\nextra instructions"}]}]}`)
+	if out, ok := InjectSystemPrompt(segmented, prompt); ok {
+		t.Errorf("expected false when a block ends with the prompt as its own segment, got body %s", out)
 	}
 }
 
-// A string element inside the block array counts as carrying the prompt too:
-// some clients send content as a mixed array of strings and blocks.
+// A string element inside the block array carries the prompt the same way a
+// text block does: whole-string or own-segment only, never a substring.
 func TestInjectSystemPrompt_SystemRoleArrayContentStringElement(t *testing.T) {
 	prompt := "extra instructions"
 	in := []byte(`{"messages":[{"role":"system","content":["plain string holding extra instructions"]}]}`)
 	out, ok := InjectSystemPrompt(in, prompt)
-	if ok {
-		t.Errorf("expected false when a string element already carries the prompt, got %s", out)
+	if !ok {
+		t.Fatal("expected true: the prompt is a substring of the string element, not its own segment")
+	}
+	var res map[string]any
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal(err)
+	}
+	content, _ := res["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	if len(content) != 2 {
+		t.Fatalf("element count = %d, want 2 (original plus the prompt)", len(content))
 	}
 }
 
