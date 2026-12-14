@@ -57,6 +57,28 @@ func ConnectionCooldownUntil(rawData string) (time.Time, bool) {
 	return readTimestampField(raw, "rateLimitedUntil")
 }
 
+// ConnectionErrorStatus reports the HTTP status of the error last recorded on a
+// connection, and when it landed. The chat path keeps both in lastError
+// (LockConnectionRateLimit, RecordConnectionScopedError), so this is how a
+// reader tells a 429 park from a credential or request-scoped strike. A missing
+// or malformed blob reports 0, which never reads as a rate limit.
+func ConnectionErrorStatus(rawData string) (int, time.Time) {
+	raw, ok := parseConnData(rawData)
+	if !ok {
+		return 0, time.Time{}
+	}
+	last, ok := raw["lastError"].(map[string]any)
+	if !ok {
+		return 0, time.Time{}
+	}
+	status, ok := last["status"].(float64)
+	if !ok {
+		return 0, time.Time{}
+	}
+	at, _ := readTimestampField(last, "timestamp")
+	return int(status), at
+}
+
 // RecordConnectionError stores the error message, status, and backoffLevel on
 // the connection row for dashboard visibility without setting an account-level
 // rateLimitedUntil cooldown.
