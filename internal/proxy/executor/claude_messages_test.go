@@ -116,3 +116,17 @@ func TestSSEStream_ClaudePassthroughWithToolMapCapturesUsage(t *testing.T) {
 		t.Errorf("CompletionTokens = %d, want 25", usage.CompletionTokens)
 	}
 }
+
+// Upstream 85e9243f: top_k is deprecated on current Claude models and never
+// sent by Claude Code, and Anthropic answers HTTP 400 when a client forwards
+// it through the gateway.
+func TestEnsureClaudeMessages_DropsTopK(t *testing.T) {
+	in := `{"model":"claude-sonnet-4-5","top_k":40,"top_p":0.9,"messages":[{"role":"user","content":"hi"}]}`
+	out := string(EnsureClaudeMessages([]byte(in), "claude-sonnet-4-5"))
+	if strings.Contains(out, "top_k") {
+		t.Fatalf("top_k leaked to Claude: %s", out)
+	}
+	if !strings.Contains(out, `"top_p":0.9`) {
+		t.Errorf("top_p must survive: %s", out)
+	}
+}

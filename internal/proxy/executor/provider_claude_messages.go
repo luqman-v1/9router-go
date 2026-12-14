@@ -119,6 +119,10 @@ func ensureMessagesFor(body []byte, provider, model string) []byte {
 	SanitizeClaudeThinking(reqMap)
 	applyClaudeThinkingOffAndToolChoice(reqMap, provider, model)
 	enforceClaudeThinkingSampling(reqMap)
+	// top_k is deprecated on current Claude models and never sent by Claude
+	// Code; Anthropic answers HTTP 400 when a client forwards it (upstream
+	// sanitizeClaudeRequestParams, decolua/9router 85e9243f).
+	delete(reqMap, "top_k")
 	delete(reqMap, "stream_options")
 	delete(reqMap, "store")
 	delete(reqMap, "reasoning_effort")

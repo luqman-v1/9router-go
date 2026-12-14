@@ -34,6 +34,11 @@ var ccDecoySet = func() map[string]bool {
 	return m
 }()
 
+// CCNativeTools is the same set under its upstream name (CC_DEFAULT_TOOLS):
+// the Claude Code native tool names the model is trained on. The cloak
+// forwards them unsuffixed (upstream 82d298f2).
+var CCNativeTools = ccDecoySet
+
 func isDecoyTool(name string) bool {
 	return ccDecoySet[name]
 }
