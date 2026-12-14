@@ -13,6 +13,7 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/providers"
+	internalproxy "9router/proxy/internal/proxy"
 )
 
 // newWalkRepo builds a handler with one pool of the given URLs and a connection
@@ -467,13 +468,8 @@ func TestWalkAcrossSeparateImportedPools_Until200OK(t *testing.T) {
 // other. Whichever lands second renames.
 func poolWalkProxyURLOf(t *testing.T, client *http.Client) string {
 	t.Helper()
-	tr, ok := client.Transport.(*http.Transport)
-	if !ok || tr.Proxy == nil {
-		return ""
-	}
-	u, err := tr.Proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: "api.example.invalid"}})
-	if err != nil || u == nil {
-		return ""
-	}
-	return u.String()
+	// The router's own discovery: it unwraps the transport wrappers this
+	// gateway installs (fallback, strict-proxy, connect budget) instead of
+	// asserting the chain's outer shape.
+	return internalproxy.ProxyURLForTarget(client, &url.URL{Scheme: "https", Host: "api.example.invalid"})
 }

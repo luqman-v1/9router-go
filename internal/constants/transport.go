@@ -117,6 +117,19 @@ const DefaultResponseHeaderTimeout = 2 * time.Minute
 // the same variable for its fetch connect timeout.
 const ResponseHeaderTimeoutEnv = "FETCH_CONNECT_TIMEOUT_MS"
 
+// DefaultConnectTimeout bounds the total connect phase of one upstream
+// attempt: the dial, a proxy CONNECT and the TLS handshake together. Each
+// phase already carried its own bound (dial 30s, the stdlib's proxy CONNECT
+// 60s, TLS handshake 10s) and nothing bounded the sum, so a request to a dead
+// upstream burned ~100s of connect before the response-header wait even
+// started, and the combo failover repeated the stack per account. The budget
+// covers the connect phase only — once RoundTrip returns with response
+// headers the deadline is cancelled, so a slow stream is never cut. A healthy
+// connect is milliseconds, so the bound never sees a healthy path. Operator
+// behaviour ported from 9router-pro v0.5.109-pro.19 (opt79); deliberately a
+// constant rather than a new env surface.
+const DefaultConnectTimeout = 45 * time.Second
+
 // MinimaxCodeResponseHeaderTimeoutEnv names the operator override for the
 // MiniMax Code regions' response-header wait, in milliseconds. Both regions
 // (minimax-code, minimax-code-global) can hold response headers until

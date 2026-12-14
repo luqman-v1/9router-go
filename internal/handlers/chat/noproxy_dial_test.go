@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"9router/proxy/internal/db"
+	internalproxy "9router/proxy/internal/proxy"
 )
 
 // newNoProxyRepo builds a handler whose pool table holds one pool per case, so
@@ -48,15 +49,10 @@ func newNoProxyRepo(t *testing.T, pools []struct{ id, typ, proxyURL, noProxy str
 // proxyURLOf resolves the proxy a client dials, or "" when it dials directly.
 func proxyURLOf(t *testing.T, client *http.Client) string {
 	t.Helper()
-	tr, ok := client.Transport.(*http.Transport)
-	if !ok || tr.Proxy == nil {
-		return ""
-	}
-	u, err := tr.Proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: "api.example.invalid"}})
-	if err != nil || u == nil {
-		return ""
-	}
-	return u.String()
+	// The router's own discovery: it unwraps the transport wrappers this
+	// gateway installs (fallback, strict-proxy, connect budget) instead of
+	// asserting the chain's outer shape.
+	return internalproxy.ProxyURLForTarget(client, &url.URL{Scheme: "https", Host: "api.example.invalid"})
 }
 
 // A dialable pool's noProxy list must be honoured on the dial path. It was read

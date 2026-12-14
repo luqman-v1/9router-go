@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"9router/proxy/internal/constants"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/middleware"
@@ -30,7 +31,10 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 	// killing a stream that has already begun.
 	var transport http.RoundTripper
 	safeTransport := proxy.NewSafeTransport()
-	transport = proxy.NewFallbackTransport(safeTransport)
+	// The per-phase connect bounds (dial, proxy CONNECT, TLS handshake) each
+	// carry their own timeout and stack to ~100s against a dead upstream, so
+	// the total connect phase gets one budget on top.
+	transport = proxy.WithConnectBudget(proxy.NewFallbackTransport(safeTransport), constants.DefaultConnectTimeout)
 	var sc *semanticcache.Cache
 	if cfg != nil {
 		ttl := time.Duration(cfg.SemanticCacheTTL()) * time.Minute
