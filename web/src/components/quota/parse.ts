@@ -449,7 +449,7 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
             quotaStatus: 'unknown',
             used: 0,
             total: 0,
-            emptyMessage: (d.message as string) || 'Ollama Cloud connected. No usage limits reported.',
+            emptyMessage: (d.message as string) || 'Ollama Cloud did not report quota data for this connection.',
             message: (d.message as string) || undefined,
           })
         }
