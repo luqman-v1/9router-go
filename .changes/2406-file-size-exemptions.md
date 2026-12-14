@@ -1,0 +1,1 @@
+- `internal/providers/providers_known.go` and `internal/providers/caps_tables.go` join the file-size exemption list: both are static provider data (config table and capability tables), not logic, matching the classification in #1516. The audit stays non-blocking and still reports every mixed-responsibility file.
