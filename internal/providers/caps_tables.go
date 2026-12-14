@@ -698,6 +698,26 @@ func init() {
 		"gemini-4-hydrogen":     geminiWebCaps,
 	}
 
+	providerCapabilities["google-ai-plan"] = map[string]Capabilities{
+		// Flash-Lite on the Google AI Ultra plan (upstream decolua/9router
+		// d661a58a capabilities.js). The unversioned alias tracks the newest
+		// Flash-Lite: without this exact row it matched the generic *gemini*
+		// pattern (vision + search, no reasoning, no output limit). Upstream
+		// declares no per-model entry for the plan's other models — they resolve
+		// through the shared Gemini tables exactly as upstream's PATTERN rows do.
+		"gemini-flash-lite-latest": {
+			Vision:             true,
+			AudioInput:         true,
+			VideoInput:         true,
+			Reasoning:          true,
+			Search:             true,
+			ThinkingFormat:     "gemini-level",
+			ThinkingCanDisable: new(false),
+			ContextWindow:      1048576,
+			MaxOutput:          65536,
+		},
+	}
+
 	providerCapabilities["opencode-go"] = map[string]Capabilities{
 		"glm-5.3-flash": {
 			Vision: true, VideoInput: true, PDF: true, Reasoning: true, Tools: true,

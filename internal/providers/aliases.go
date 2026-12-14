@@ -65,6 +65,7 @@ var ProviderAliasMap = map[string]string{
 	"gc":             "gemini-cli",
 	"gweb":           "gemini-web",
 	"gcli":           "grok-cli",
+	"gaip":           "google-ai-plan",
 	"gh":             "github",
 	"gl":             "gitlab",
 	"glmcn":          "glm-cn",

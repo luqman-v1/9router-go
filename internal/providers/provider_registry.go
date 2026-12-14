@@ -508,6 +508,28 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://github.com/google-gemini/gemini-cli",
 		Notice:       &Notice{Text: "Risk Notice: This provider uses a personal OAuth session not officially licensed for proxy gateways. Account may be restricted or suspended by the upstream provider. Use at your own risk.", SignupURL: "https://github.com/google-gemini/gemini-cli"},
 	},
+	// Google AI Ultra plan — the per-user-quota lane on the Gemini
+	// Interactions API. Registration parity with upstream decolua/9router
+	// (a8dada61, re-enabled with Flash-Lite caps by d661a58a): the catalog
+	// values, models and caps are ported here; the Interactions executor and
+	// the DPoP-bound OAuth exchange are that upstream port's own work and are
+	// deliberately not part of this entry (see the PR body).
+	"google-ai-plan": {
+		ID:           "google-ai-plan",
+		Name:         "Google AI Ultra",
+		Alias:        "gaip",
+		Category:     CategoryOAuth,
+		Priority:     20,
+		Color:        "#4285F4",
+		Icon:         "diamond",
+		ServiceKinds: []string{"llm"},
+		Usage:        true,
+		Website:      "https://ai.dev/connect",
+		Notice: &Notice{
+			Text:      "Requires an active Google AI Ultra plan; requests follow the Gemini API Unpaid Services terms (Google may use and review prompts), so avoid confidential code.",
+			SignupURL: "https://ai.dev/ultra",
+		},
+	},
 	"kiro": {
 		ID:           "kiro",
 		Name:         "Kiro AI",
@@ -1491,14 +1513,14 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Notice:       &Notice{APIKeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key"},
 	},
 	"minimax": {
-		ID:           "minimax",
-		Name:         "Minimax Coding",
-		Alias:        "minimax",
-		Category:     CategoryAPIKey,
-		AuthType:     "apikey",
-		Color:        "#7C3AED",
-		Icon:         "memory",
-		Priority:     90,
+		ID:       "minimax",
+		Name:     "Minimax Coding",
+		Alias:    "minimax",
+		Category: CategoryAPIKey,
+		AuthType: "apikey",
+		Color:    "#7C3AED",
+		Icon:     "memory",
+		Priority: 90,
 		// MiniMax lists new models before the table knows them; the live
 		// catalogue resolves them, and any other id the account has is still
 		// accepted (upstream registry passthroughModels).

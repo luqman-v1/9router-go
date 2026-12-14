@@ -212,6 +212,22 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 		Format:     "gemini-openai",
 	},
+	// Google AI Ultra plan — the per-user-quota lane on the Gemini
+	// Interactions API (upstream decolua/9router a8dada61 registry
+	// transport). Registration parity only: the Interactions executor that
+	// dials /interactions:createPerUserQuota and the DPoP-bound OAuth token
+	// exchange are that upstream port's own work and are NOT in this port, so
+	// a chat request on this base is answered by the upstream (404/403)
+	// rather than silently misrouted.
+	"google-ai-plan": {
+		BaseURL:    "https://generativelanguage.googleapis.com/v1beta",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		Format:     "gemini-native",
+		StaticHeaders: map[string]string{
+			"User-Agent": "opencode/2.5.1",
+		},
+	},
 	// Gemini Web: gemini.google.com reached directly over HTTP, the way the
 	// page's own JavaScript reaches it. This was never an API — but it is an
 	// HTTP surface, and the executor drives it without a browser.

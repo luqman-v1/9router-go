@@ -45,6 +45,7 @@ var RegistryAliases = map[string]string{
 	"free-pi":           "fp",
 	"gemini-cli":        "gc",
 	"gemini-web":        "gweb",
+	"google-ai-plan":    "gaip",
 	"github":            "gh",
 	"google-pse":        "gpse",
 	"grok-cli":          "gcli",
