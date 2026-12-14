@@ -328,16 +328,16 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 	client := &http.Client{Timeout: 15 * time.Second}
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
-		return nil, exchangeFail(http.StatusBadGateway, "token exchange failed: %v", err)
+		return nil, exchangeFail(http.StatusBadGateway, "token exchange to %s failed: %v", ex.tokenURL, err)
 	}
 	defer tokenResp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, 1<<20))
+	respBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, pkceTokenErrorBodyCap+1))
 	if err != nil {
 		return nil, exchangeFail(http.StatusBadGateway, "failed to read token response")
 	}
 	if tokenResp.StatusCode != http.StatusOK {
 		log.Warn("oauth", "pkce token exchange non-200", "provider", ex.provider, "status", tokenResp.StatusCode, "bytes", len(respBody))
-		return nil, exchangeFail(http.StatusBadGateway, "token exchange returned status %d: %s", tokenResp.StatusCode, string(respBody))
+		return nil, exchangeFail(http.StatusBadGateway, "token exchange returned status %d: %s", tokenResp.StatusCode, pkceTokenErrorMessage(ex.tokenURL, respBody))
 	}
 	var wire struct {
 		AccessToken  string `json:"access_token"`
@@ -359,6 +359,52 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 		Scope:        wire.Scope,
 		IDToken:      wire.IDToken,
 	}, nil
+}
+
+// pkceTokenErrorBodyCap bounds the failure body kept for an error message. A
+// provider answers a small JSON error; a 1 MiB body is a proxy or CDN page,
+// and pasting it into the dashboard verbatim is what turned a broken egress
+// proxy into an unreadable "got an error" report (#2313).
+const pkceTokenErrorBodyCap = 8 << 10
+
+// pkceTokenErrorMessage shapes one failed token response into an actionable
+// message. A provider's JSON OAuth error keeps its description; anything else
+// names the endpoint host and says a middlebox answered, without the body.
+func pkceTokenErrorMessage(tokenURL string, body []byte) string {
+	if len(body) > pkceTokenErrorBodyCap {
+		body = body[:pkceTokenErrorBodyCap]
+	}
+	var wire struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+		Message     string `json:"message"`
+	}
+	if json.Unmarshal(body, &wire) == nil {
+		if detail := firstNonEmpty(wire.Description, wire.Message); detail != "" {
+			if wire.Error != "" && wire.Error != detail {
+				return fmt.Sprintf("%s (%s)", truncateForErrorMessage(detail), wire.Error)
+			}
+			return truncateForErrorMessage(detail)
+		}
+		if wire.Error != "" {
+			return truncateForErrorMessage(wire.Error)
+		}
+	}
+	host := tokenURL
+	if u, err := url.Parse(tokenURL); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return fmt.Sprintf("non-JSON body from %s: a proxy or CDN between this host and the provider failed the request — check this host's egress proxy", host)
+}
+
+// truncateForError caps one detail line so an oversized provider message
+// cannot flood the dashboard.
+func truncateForErrorMessage(msg string) string {
+	msg = strings.Join(strings.Fields(msg), " ")
+	if len(msg) > 300 {
+		return msg[:300]
+	}
+	return msg
 }
 
 // buildConnectionData maps tokens plus provider-specific claims onto the
