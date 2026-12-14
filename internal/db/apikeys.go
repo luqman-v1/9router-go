@@ -40,7 +40,7 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	keyHash, lookupHash, keyDisplay,
 	expiresAt, lastUsedAt, usedCount, metadata, planId,
 	limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff,
-	rateLimitRPH, rateLimitRPD`
+	rateLimitRPH, rateLimitRPD, note`
 
 // apiKeyColumnsLegacy is the pre-F-2 read: everything above except the five
 // budget columns.
@@ -158,6 +158,7 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 	var budgetPeriod string
 	var isActive any
 	var alertPct, hardCutoff int
+	var noteVal sql.NullString
 	dest = []any{&k.ID, &k.Key, &nameVal, &machineVal, &isActive, &k.CreatedAt,
 		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout}
 	if withAdditive {
@@ -172,6 +173,8 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 		// one has all of them. Appending them here keeps the destination count
 		// equal to apiKeyColumns' column count.
 		dest = append(dest, &rateRPH, &rateRPD)
+		// The note column is added by the same pass (issue #2318).
+		dest = append(dest, &noteVal)
 	}
 	apply = func() {
 		switch v := isActive.(type) {
@@ -198,6 +201,9 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 			if rateRPD.Valid {
 				v := int(rateRPD.Int64)
 				k.RateLimitRPD = &v
+			}
+			if noteVal.Valid {
+				k.Note = &noteVal.String
 			}
 			k.LimitMicros = limitMicros
 			k.LimitTokens = limitTokens

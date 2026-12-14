@@ -41,6 +41,9 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	{"apiKeys", "lastUsedAt", "TEXT DEFAULT ''"},
 	{"apiKeys", "usedCount", "INTEGER DEFAULT 0"},
 	{"apiKeys", "metadata", "TEXT DEFAULT ''"},
+	// Operator-facing free-text note on a key (issue #2318); mirrors SQLite's
+	// goOnlyColumns entry.
+	{"apiKeys", "note", "TEXT DEFAULT ''"},
 	// Combo system prompts: SQLite's goOnlyColumns has these but the PG
 	// mirror omitted them, so db import failed with "column customprompt
 	// of relation combos does not exist".

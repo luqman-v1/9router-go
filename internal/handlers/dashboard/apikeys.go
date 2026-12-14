@@ -125,6 +125,9 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 			"lastUsedAt":   stringOrEmpty(k.LastUsedAt),
 			"usedCount":    intOrZero(k.UsedCount),
 			"metadata":     stringOrEmpty(k.Metadata),
+			// The operator-facing note (issue #2318) travels with the row so
+			// the endpoint table can show it without a second fetch.
+			"note": stringOrEmpty(k.Note),
 			// #365 The spend a tokenQuota is measured against. The dashboard
 			// renders it against the quota as a progress bar and offers a
 			// reset, so it has to travel with the row: without it every

@@ -39,6 +39,9 @@ var goOnlyColumns = [][3]string{
 	{"apiKeys", "lastUsedAt", "TEXT DEFAULT ''"},
 	{"apiKeys", "usedCount", "INTEGER DEFAULT 0"},
 	{"apiKeys", "metadata", "TEXT DEFAULT ''"},
+	// Operator-facing free-text note on a key (issue #2318): whose key it is,
+	// what consumes it. Echoed in /api/keys, never reaches the wire.
+	{"apiKeys", "note", "TEXT DEFAULT ''"},
 	// #365 Resettable token budget: the usageHistory row id a key's tokenQuota is
 	// measured from, so an exhausted key can be given a fresh budget without
 	// deleting the usage history behind it. A row id rather than a timestamp

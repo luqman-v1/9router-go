@@ -217,6 +217,9 @@ type APIKey struct {
 	LastUsedAt *string `json:"lastUsedAt,omitempty"`
 	UsedCount  *int    `json:"usedCount,omitempty"`
 	Metadata   *string `json:"metadata,omitempty"`
+	// Operator-facing free-text note on a key (issue #2318): whose key it is,
+	// what consumes it. Echoed in /api/keys, never reaches the wire.
+	Note *string `json:"note,omitempty"`
 	// F-3 Plans: id of the reusable policy template this key inherits from.
 	// Empty means no plan; plan values are defaults the key can override.
 	PlanID *string `json:"planId,omitempty"`

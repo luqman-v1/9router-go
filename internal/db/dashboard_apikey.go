@@ -369,3 +369,16 @@ func (r *Repo) SetApiKeyName(keyID, name string) error {
 	}
 	return nil
 }
+
+// SetApiKeyNote stores the operator-facing note on a key (issue #2318). Like
+// the name it never reaches the wire; an empty value clears it.
+func (r *Repo) SetApiKeyNote(keyID, note string) error {
+	_, err := r.db.ExecContext(context.Background(),
+		`UPDATE apiKeys SET note = ? WHERE id = ?`,
+		note, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key note %s: %w", keyID, err)
+	}
+	return nil
+}

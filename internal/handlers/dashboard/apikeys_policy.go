@@ -26,6 +26,9 @@ import (
 // megabyte would ride along on each call.
 const maxAPIKeyNameLen = 200
 
+// maxAPIKeyNoteLen bounds the operator-facing note the same way (issue #2318).
+const maxAPIKeyNoteLen = 1000
+
 // HandleUpdateApiKey handles PUT /api/keys/{id}, a partial update: an omitted
 // field is left as stored rather than reset.
 //
@@ -77,6 +80,10 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 		// which is what the dashboard's edit dialog sends when the operator
 		// blanks the field.
 		Name *string `json:"name"`
+		// Operator-facing free-text note on the key (issue #2318). Pointer so an
+		// omitted field leaves the stored note alone; an empty string is a
+		// deliberate "clear the note".
+		Note *string `json:"note"`
 		// Model access, in the shape the Node dashboard sends: an object, not
 		// the flat `models` list. Omitted leaves the stored allowlist alone;
 		// present is validated and written whole (see apikeys_access.go).
@@ -217,6 +224,16 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	note := ""
+	if req.Note != nil {
+		// Same bound as the name: the note rides along on every /api/keys
+		// listing (issue #2318).
+		note = strings.TrimSpace(*req.Note)
+		if len(note) > maxAPIKeyNoteLen {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "note is too long")
+			return
+		}
+	}
 	// F-3 plan assignment. An unknown plan is refused rather than stored: a
 	// dangling id would silently resolve to "no plan", so the key would keep
 	// its old limits while the dashboard showed it on a template.
@@ -282,6 +299,12 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 	}
 	if req.Name != nil {
 		if err := h.Repo.SetApiKeyName(id, name); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if req.Note != nil {
+		if err := h.Repo.SetApiKeyNote(id, note); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
