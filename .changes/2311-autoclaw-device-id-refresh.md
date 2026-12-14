@@ -1,3 +1,0 @@
-### Fixed
-
-- **AutoClaw idle accounts expired permanently**: the OAuth refresher read the device id only under the snake_case key `device_id`, but stored connections carry it as `deviceId` (camelCase, written at login). Every background/usage refresh therefore sent an empty `device_id` and the vendor answered `400001` ("request data problem"), while chat kept working because the executor reads the id from the `apiKey` triple. Idle accounts past their 24h access-token expiry never rotated again. The refresher now falls back to `deviceId`, and the check-in refresh bridges the key before calling it. Covered by `TestRefreshAutoclawAcceptsCamelCaseDeviceID` (fails on base: empty `device_id` sent upstream).

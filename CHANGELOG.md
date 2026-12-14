@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.9.19-exp.9] - 2026-12-14
+
+### Provider model controls
+
+- Keep Add Model visible and place maintenance actions in a keyboard-operable menu.
+- Keep filters the same size in both states and announce selected filters to assistive technology.
+
+### Fixed
+
+- **"Add Model to Combo" opened behind the Edit Combo dialog.** The picker rendered at `z-[70]` while the shared `Modal` the combo editor (and confirm dialogs) use sits at `z-[100]`, so from *Add Models Manually* the picker was under the editor's backdrop — invisible and unclickable. The picker now renders at `z-[110]`, above the editor, and locks body scroll while open (ref-counted like `Modal`'s own lock, so closing the picker does not unlock scrolling while the editor underneath is still open). Verified by `web/e2e/comboPickerOverEdit.test.ts`: driving the real dashboard, it opens Edit Combo → Add Models Manually, asserts the picker is the topmost element at its centre (`elementFromPoint`), clicks a model pill, and checks the model lands in the editor after Escape closes the picker alone. The test fails on the base bundle (picker behind the editor) and passes with the fix.
+
+### Fixed
+
+- **AutoClaw idle accounts expired permanently**: the OAuth refresher read the device id only under the snake_case key `device_id`, but stored connections carry it as `deviceId` (camelCase, written at login). Every background/usage refresh therefore sent an empty `device_id` and the vendor answered `400001` ("request data problem"), while chat kept working because the executor reads the id from the `apiKey` triple. Idle accounts past their 24h access-token expiry never rotated again. The refresher now falls back to `deviceId`, and the check-in refresh bridges the key before calling it. Covered by `TestRefreshAutoclawAcceptsCamelCaseDeviceID` (fails on base: empty `device_id` sent upstream).
+
 ## [v1.9.19-exp.8] - 2026-12-14
 
 ### Dashboard dialogs and routing layout
