@@ -64,7 +64,6 @@ jobs:
         env:
           TAG_INPUT: ${{ inputs.tag }}
           CHANNEL_INPUT: ${{ inputs.channel }}
-          REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
@@ -82,7 +81,6 @@ jobs:
             echo "dispatching the given tag: $TAG_INPUT"
             exit 0
           fi
-
           if [ "$REF_TYPE" = "tag" ]; then
             printf 'tags=%s\n' "$REF_NAME" >> "$GITHUB_OUTPUT"
             echo "dispatching the workflow's own tag: $REF_NAME"
@@ -92,23 +90,39 @@ jobs:
           # Newest tag per channel, from the release list rather than git tags:
           # a published release is what the receivers read, and the list is what
           # they see. Both spellings of "experimental" agree here (`*-*`).
-          RELEASES="$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            | jq -r '.[].tag_name')"
-          if [ -z "$RELEASES" ]; then
+          mapfile -t RELEASES < <(curl -fsSL \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -r '.[].tag_name')
+          if [ "${#RELEASES[@]}" -eq 0 ]; then
             echo "::error::no releases in ${GITHUB_REPOSITORY}; nothing to dispatch"
             exit 1
           fi
-          NEWEST_STABLE="$(printf '%s\n' "$RELEASES" | grep -v -- '-' | sort -V | tail -1 || true)"
-          NEWEST_EXP="$(printf '%s\n' "$RELEASES" | grep -- '-' | sort -V | tail -1 || true)"
+          NEWEST_STABLE=""
+          NEWEST_EXP=""
+          for TAG in "${RELEASES[@]}"; do
+            case "$TAG" in
+              *-*)
+                if [ -z "$NEWEST_EXP" ] || \
+                   [ "$(printf '%s\n%s\n' "$NEWEST_EXP" "$TAG" | sort -V | tail -1)" = "$TAG" ]; then
+                  NEWEST_EXP="$TAG"
+                fi ;;
+              *)
+                if [ -z "$NEWEST_STABLE" ] || \
+                   [ "$(printf '%s\n%s\n' "$NEWEST_STABLE" "$TAG" | sort -V | tail -1)" = "$TAG" ]; then
+                  NEWEST_STABLE="$TAG"
+                fi ;;
+            esac
+          done
 
-          CHOSEN=""
+          TAGS=()
           case "$CHANNEL_INPUT" in
             both)
-              CHOSEN="$NEWEST_STABLE $NEWEST_EXP" ;;
+              [ -n "$NEWEST_STABLE" ] && TAGS+=("$NEWEST_STABLE")
+              [ -n "$NEWEST_EXP" ] && TAGS+=("$NEWEST_EXP") ;;
             stable)
-              CHOSEN="$NEWEST_STABLE" ;;
+              [ -n "$NEWEST_STABLE" ] && TAGS+=("$NEWEST_STABLE") ;;
             experimental)
-              CHOSEN="$NEWEST_EXP" ;;
+              [ -n "$NEWEST_EXP" ] && TAGS+=("$NEWEST_EXP") ;;
             "")
               echo "::error::no tag and no channel given; nothing to dispatch"
               exit 1 ;;
@@ -116,18 +130,17 @@ jobs:
               echo "::error::channel '$CHANNEL_INPUT' is not stable, experimental or both"
               exit 1 ;;
           esac
-          CHOSEN="$(printf '%s\n' $CHOSEN | sed '/^$/d')"
-          if [ -z "$CHOSEN" ]; then
+          if [ "${#TAGS[@]}" -eq 0 ]; then
             echo "::error::no $CHANNEL_INPUT release to dispatch"
             exit 1
           fi
           {
             echo "tags<<EOF"
-            printf '%s\n' "$CHOSEN"
+            printf '%s\n' "${TAGS[@]}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
           echo "dispatching:"
-          printf '  %s\n' $CHOSEN
+          printf '  %s\n' "${TAGS[@]}"
 
       # Every repository in the org that is neither archived nor disabled. A
       # private repository needs the token to see it, and the token does.
@@ -139,19 +152,19 @@ jobs:
             echo "repos=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          REPOS="$(gh api "orgs/9router-go/repos?per_page=100" --paginate \
-            --jq '.[] | select((.archived | not) and (.disabled | not)) | .full_name' | sort)"
-          if [ -z "$REPOS" ]; then
+          mapfile -t REPOS < <(gh api "orgs/9router-go/repos?per_page=100" --paginate \
+            --jq '.[] | select((.archived | not) and (.disabled | not)) | .full_name' | sort)
+          if [ "${#REPOS[@]}" -eq 0 ]; then
             echo "::error::orgs/9router-go/repos returned nothing"
             exit 1
           fi
           {
             echo "repos<<EOF"
-            printf '%s\n' "$REPOS"
+            printf '%s\n' "${REPOS[@]}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
           echo "org repositories:"
-          printf '  %s\n' $REPOS
+          printf '  %s\n' "${REPOS[@]}"
 
       # One dispatch per (repository, tag). Each is independent: one repository
       # refusing the call must not silence the others, and a tag older than a
@@ -159,11 +172,17 @@ jobs:
       # in its workflow, not here).
       - name: Dispatch every (repository, tag)
         if: steps.tags.outputs.tags != '' && steps.repos.outputs.repos != ''
+        env:
+          TAGS_INPUT: ${{ steps.tags.outputs.tags }}
+          REPOS_INPUT: ${{ steps.repos.outputs.repos }}
         run: |
           set -euo pipefail
+          mapfile -t TAGS <<< "$TAGS_INPUT"
+          mapfile -t REPOS <<< "$REPOS_INPUT"
           FAILED=""
           COUNT=0
-          for TAG in ${{ steps.tags.outputs.tags }}; do
+          for TAG in "${TAGS[@]}"; do
+            [ -n "$TAG" ] || continue
             # The channel comes from the tag, with the rule the release
             # workflow uses (`*-*`, not `*-exp*`), so an rc tag reads as
             # experimental everywhere.
@@ -175,7 +194,8 @@ jobs:
             # would otherwise produce an invalid JSON body.
             BODY="$(jq -nc --arg tag "$TAG" --arg channel "$CHANNEL" \
               '{event_type:"gateway-release",client_payload:{tag:$tag,channel:$channel}}')"
-            for REPO in ${{ steps.repos.outputs.repos }}; do
+            for REPO in "${REPOS[@]}"; do
+              [ -n "$REPO" ] || continue
               COUNT=$((COUNT + 1))
               echo "dispatching $REPO for $TAG ($CHANNEL)"
               if curl -fsSL -X POST \
