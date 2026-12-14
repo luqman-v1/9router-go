@@ -190,6 +190,12 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 	forwardUpstreamResponseHeaders(w, resp.Header)
 
 	if req.IsStream {
+		if isOllamaNDJSONResponse(req.Provider, resp.Header) {
+			// Ollama's native stream is NDJSON, not SSE, so the document branch
+			// below would read the whole 200, fail the JSON parse, and report a
+			// healthy stream as an unusable body (upstream a63ed187).
+			return relayOllamaNDJSON(w, resp.Body, req.ResponseBuf)
+		}
 		streamBody := io.ReadCloser(resp.Body)
 		if !isEventStreamResponse(resp.Header) {
 			// A 200 that is not an event stream is usually one document, not
