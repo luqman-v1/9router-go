@@ -335,11 +335,11 @@ func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader
 		body = folded
 	}
 
-	if armed, canFallback := proxy.ZeroContentProbe(ctx); armed && proxy.IsZeroContentResponse(body) {
+	if armed, canFallback := proxy.ZeroContentProbe(ctx); armed && proxy.IsFlakyResponse(body) {
 		if canFallback {
-			return &proxy.ZeroContentError{Body: body}
+			return proxy.FlakyResponseError(body)
 		}
-		// The last member of a combo serves its zero-content response normally (FR3).
+		// The last member of a combo serves its flaky response normally (FR3).
 	} else if err := proxy.EmptyUpstreamError(body); err != nil && !proxy.EmptyCompletionAllowed(ctx) {
 		return err
 	}
