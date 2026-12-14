@@ -1,4 +1,0 @@
-### fix(usage): quota endpoints refuse inactive connections
-
-- The per-connection quota read (`GET /api/usage/{connectionId}`) and both reset-credit endpoints (Claude list/consume, Codex list/consume) now refuse a turned-off connection with a typed 400 before any upstream call: no token refresh and no quota fetch runs for an account the operator switched off. Port of the 9router-pro v0.5.109-pro.16 operator behaviour (not upstream parity).
-- The per-connection read used to answer an empty-quota payload for an inactive connection, which read as real exhaustion; it now names the refusal instead. Active connections keep the exact previous behaviour (control test in the same file).
