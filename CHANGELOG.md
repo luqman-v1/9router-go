@@ -1,5 +1,65 @@
 # Changelog
 
+## [v1.9.19-exp.8] - 2026-12-14
+
+### Dashboard dialogs and routing layout
+
+- Keep keyboard focus within shared dialogs and return it to the opener on close.
+- Keep the primary combo actions visible and show advanced routing controls on demand.
+- Give the animation control and description separate columns when space allows.
+
+### fix(autoclaw): mount the check-in routes on the dashboard auth group
+
+- **The Quota Tracker's Claim button was answered with 401 by the gateway's own session.** `GET /api/autoclaw/checkins` and `POST /api/autoclaw/checkins/{connectionId}` were registered only in `SetupRoutes`, which the server mounts behind `RequireApiKey`; the dashboard SPA authenticates with the session cookie, not an engine API key, so every Claim click and ledger read was refused (`GET /api/autoclaw/checkins status=401`, `POST /api/autoclaw/checkins/autoclaw-810f18173fd8 status=401` in the live gateway log). The SPA's request layer treats any 401 as an expired login, which is why the view bounced to the endpoint/keys tab.
+- **Fixed by registering both routes in `SetupDashboardRoutes`**, next to the MiniMax check-in siblings which already had the correct shape (`RequireDashboardAuth`, so session cookie, CLI token or a valid API key are all admitted).
+- Verified: `go test ./internal/handlers/ -run TestSetupServerRouter_AutoClawCheckinRoutesAreLive` fails on the base commit with 401 and passes after the move; `go test ./internal/handlers/` green.
+
+### ci(release): dispatch the new version to every repository in the org
+
+The release workflow named its receivers by hand — `android`, `openwrt`, `wiki`
+— so a repository added to the `9router-go` organisation stayed invisible to a
+release until somebody edited that list. The fan-out now lives in one reusable
+workflow that asks the org API for the repositories: archived and disabled ones
+are skipped, everything else receives `gateway-release` with `{tag, channel}`
+for the tag the release published.
+
+Both channels are covered. A tag push dispatches that tag (stable or
+experimental, classified from `*-*` as before). The workflow is also runnable by
+hand for recovery: `channel=both` sends the newest stable tag *and* the newest
+experimental tag to every repository in one run, and an explicit `tag` overrides
+the channel entirely. That is the path after a broken receiver, or to seed a
+repository that was added to the org later.
+
+`release.yml` keeps only a job that calls it, `if: !cancelled()` so a failed
+Telegram step cannot silence the dispatch, and non-fatal because every artifact
+is published before it starts.
+
+### Fixed
+
+- `proc.Executable` on macOS: the BSD implementation queried `sysctl kern.proc.pathname.<pid>`, which current macOS rejects, so every lookup failed with `no such file or directory` and process identity checks could not see the executable. Darwin has its own implementation over `KERN_PROCARGS2`, with the PID validated before the lookup.
+
+### Fixed
+
+- RTK: a tool output that no filter changes no longer reports a compression. `CompressMessagesWithConfig` set `compressed = true` after every call to `CompressTextWithCommand`, even when the text came back unchanged, so the request body was re-serialised (canonical JSON, different bytes) and the handler logged a zero-token compression. The flag now follows an actual content change.
+
+### Fixed
+
+- Capabilities: a table row that declares `tools:false` now publishes that verdict. `mergeCapabilities` OR-ed the flag with `DefaultCapabilities.Tools`, so `gpt-image-1` (declared `tools:false`) resolved as tool-capable and consumers could send function declarations to an image endpoint. A tri-state `ToolsDeclared` carries an explicit verdict; an omitted flag still inherits the default.
+
+### Fixed
+
+- PostgreSQL import: a JSONL record that omits a column no longer emits a bind placeholder for it. The placeholder was written before the key check, producing `$2DEFAULT` — one placeholder more than the argument list carries — so PostgreSQL rejected the statement instead of applying the column default.
+
+### fix(free-pi): pin the opening account for clients that send no session identity
+
+- **A conversation-bound provider now derives its session identity from the body when the client sends none.** Session affinity (the connection picker and both fallback loops) keys on the request session slot alone, so a Messages-lane client with no session header and no `metadata.user_id` — Kilo Code — rotated accounts between turns. Upstream refuses every later turn on the wrong account ("This conversation belongs to another Freepi account"), and a fresh-session replay cannot repair an account binding. Both handlers now lift the stable conversation fingerprint into the session slot, gated on the registry's `BindsConversations` declaration, so turn 2 returns straight to the opening account. The earlier Claude-lane fix only covered clients that carry `metadata.user_id`.
+- Verified: `TestFreePiConversationStaysOnOpeningAccountNoSession` covers both lanes against a fake upstream that binds conversations per account — it fails on the base (the second account is dialled and refused) and passes with the fix (the opener serves both turns, the other account is never dialled).
+- **A long conversation's ownership pin now survives its opening account being parked.** Mid-run account failures (hourly ceiling, cooldown) evicted every affinity binding for that account and for that session, so a deep-research run that lived long enough to park its opener lost the pin: the next turn rotated to another account and upstream refused it as an ownership 403. Bindings for conversation-bound providers are now pinned ownership facts — they survive account parks, session evictions and the idle TTL for the life of the process (still capacity-bounded) — and a pinned owner is never rewritten by an optimistic re-bind. Verified by `TestFreePiLongConversationSurvivesOwnerPark` (fails on the base: the park erases the pin and turn 3 rotates away) and `TestSessionAffinityStore_PinnedBindingSurvivesPark`.
+
+### Fixed
+
+- Antigravity image generation/edits (`/v1/images/generations`, `/v1/images/edits`) no longer fail with an upstream 401 on OAuth connections: `tryAntigravityImageConn` resolved the bearer via `chat.ExtractAPIKey`, which prefers the stale login-time `connData.APIKey` copy that a token refresh does not rotate. It now prefers `connData.AccessToken` (mirroring the chat lane's `resolveProviderAuthToken`), falling back to `ExtractAPIKey` only when the access token is empty so API-key-only connections keep working.
+
 ## [v1.9.19-exp.7] - 2026-12-13
 
 ### feat(minimax): MiniMax-M4 on the API-key lane + live model discovery

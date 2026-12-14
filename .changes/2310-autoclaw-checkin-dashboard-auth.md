@@ -1,5 +1,0 @@
-### fix(autoclaw): mount the check-in routes on the dashboard auth group
-
-- **The Quota Tracker's Claim button was answered with 401 by the gateway's own session.** `GET /api/autoclaw/checkins` and `POST /api/autoclaw/checkins/{connectionId}` were registered only in `SetupRoutes`, which the server mounts behind `RequireApiKey`; the dashboard SPA authenticates with the session cookie, not an engine API key, so every Claim click and ledger read was refused (`GET /api/autoclaw/checkins status=401`, `POST /api/autoclaw/checkins/autoclaw-810f18173fd8 status=401` in the live gateway log). The SPA's request layer treats any 401 as an expired login, which is why the view bounced to the endpoint/keys tab.
-- **Fixed by registering both routes in `SetupDashboardRoutes`**, next to the MiniMax check-in siblings which already had the correct shape (`RequireDashboardAuth`, so session cookie, CLI token or a valid API key are all admitted).
-- Verified: `go test ./internal/handlers/ -run TestSetupServerRouter_AutoClawCheckinRoutesAreLive` fails on the base commit with 401 and passes after the move; `go test ./internal/handlers/` green.
