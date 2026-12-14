@@ -262,6 +262,8 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 		ImageURL:   "https://api.x.ai/v1/images/generations",
 		VideoURL:   "https://api.x.ai/v1/videos",
+		TTSURL:     "https://api.x.ai/v1/tts",
+		STTURL:     "https://api.x.ai/v1/stt",
 	},
 	"cohere": {
 		BaseURL:    "https://api.cohere.ai/v1/chat/completions",

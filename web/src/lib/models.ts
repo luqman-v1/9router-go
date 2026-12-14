@@ -6971,6 +6971,16 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
         "resolution"
       ],
       "kind": "video"
+    },
+    {
+      "id": "grok-tts",
+      "name": "Grok TTS",
+      "kind": "tts"
+    },
+    {
+      "id": "grok-voice-transcribe-2.0",
+      "name": "Grok Voice Transcribe 2.0",
+      "kind": "stt"
     }
   ],
   "xiaomi-mimo": [

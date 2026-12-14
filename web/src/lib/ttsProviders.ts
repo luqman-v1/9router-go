@@ -73,6 +73,13 @@ export const TTS_PROVIDER_CONFIG: Record<string, TTSProviderConfig> = {
     hasVoiceIdInput: true,
     voiceSource: 'config',
   },
+  'xai': {
+    hasModelSelector: true,
+    hasBrowseButton: false,
+    hasVoiceIdInput: true,
+    voiceSource: 'config',
+    defaultVoiceId: 'eve',
+  },
   'hyperbolic': {
     hasModelSelector: true,
     hasBrowseButton: false,

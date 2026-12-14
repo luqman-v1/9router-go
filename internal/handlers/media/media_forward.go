@@ -279,6 +279,24 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				continue
 			}
 
+			// xAI file transcription: the native Grok wire takes
+			// model-first, file-last multipart at a fixed base URL, so
+			// the OpenAI-compatible rebuild cannot serve it (upstream
+			// sttCore.js transcribeXai, daba1e00).
+			if isTranscriptionEndpoint(endpoint) && (subInfo.Provider == "xai") {
+				laneErr := h.handleXaiSTT(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				lastStatus = http.StatusBadGateway
+				var stErr *xaiSTTError
+				if errors.As(laneErr, &stErr) {
+					lastStatus = stErr.status
+				}
+				continue
+			}
+
 			conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), subInfo.Provider, subInfo.ConnectionID, nil, subInfo.Model)
 			if err != nil || conn == nil {
 				lastErr = fmt.Sprintf("no connection for %s", subInfo.Provider)
@@ -611,6 +629,21 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 	if isTranscriptionEndpoint(endpoint) && (modelInfo.Provider == "gemini" || modelInfo.Provider == "gm") {
 		if err := h.handleGeminiSTT(w, r, body, modelInfo); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+
+	// xAI file transcription: the native Grok wire takes model-first,
+	// file-last multipart at a fixed base URL, so the OpenAI-compatible
+	// rebuild cannot serve it (upstream sttCore.js transcribeXai, daba1e00).
+	if isTranscriptionEndpoint(endpoint) && (modelInfo.Provider == "xai") {
+		if err := h.handleXaiSTT(w, r, body, modelInfo); err != nil {
+			var stErr *xaiSTTError
+			if errors.As(err, &stErr) {
+				handlerutil.WriteJSONError(w, stErr.status, stErr.message)
+			} else {
+				handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
+			}
 		}
 		return
 	}
