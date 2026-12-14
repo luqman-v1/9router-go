@@ -131,6 +131,9 @@ func (t *comboLastTried) lastSendableComboIndex(excludeIDs []string) int {
 // on every exclusion change, and re-querying a provider's rows each time would
 // put the database back in the hot loop this tracker exists to keep it out of.
 func (h *ChatHandler) comboEntrySendable(ctx context.Context, modelInfo *ModelInfo, excludeIDs []string, cache map[string][]*models.ProviderConnection) bool {
+	if !handlerutil.IsProbeContext(ctx) && !modelBreakerAllowed(modelInfo.Provider, modelInfo.Model) {
+		return false
+	}
 	if cfg, ok := providers.KnownProviders[modelInfo.Provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
 		return true
 	}
@@ -346,6 +349,14 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 		*excludeIDs = append(*excludeIDs, connID)
 		log.Warn("combo", "conversation owned by another account, not locking the account",
 			"provider", provider, "model", model, "conn", connID, "status", ue.StatusCode)
+		return
+	}
+	// Per-model breaker refusal is scoped to (provider, model), not the
+	// credential: leave excludeIDs and account cooldown untouched so sibling
+	// models on the same provider keep using this healthy connection.
+	if isModelBreakerRefusal(ue) {
+		log.Warn("combo", "model breaker open, keeping account for sibling models",
+			"provider", provider, "model", model, "conn", connID)
 		return
 	}
 	// Our own queue was full: exclude the connection for this pass and try the

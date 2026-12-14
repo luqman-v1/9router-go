@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	json "encoding/json/v2"
 	"net/http"
 	"strconv"
@@ -144,4 +145,13 @@ func modelBreakerUnavailable(retryAfter time.Duration) *upstreamError {
 		Header: http.Header{"Retry-After": []string{ra}},
 		Local:  true,
 	}
+}
+
+// isModelBreakerRefusal reports a refusal our own per-model breaker produced.
+// Unlike a per-connection local queue refusal (admitAntigravity), the breaker
+// is scoped to (provider, model), so retrying sibling connections for the same
+// model cannot succeed — and excluding the healthy connection from a combo pass
+// would starve sibling models on the same provider.
+func isModelBreakerRefusal(ue *upstreamError) bool {
+	return ue != nil && ue.Local && ue.StatusCode == http.StatusServiceUnavailable && bytes.Equal(ue.Body, breakerBody)
 }

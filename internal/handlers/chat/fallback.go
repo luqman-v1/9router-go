@@ -457,6 +457,14 @@ func (h *ChatHandler) handleAccountFallback(
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
 			}
+			// A per-model breaker refusal applies to every account of this
+			// (provider, model) pair: stop rotating immediately instead of
+			// hitting the same open breaker on every sibling connection.
+			if isModelBreakerRefusal(ue) {
+				log.Warn("fallback", "model breaker open, stopping account rotation",
+					"conn", connObj.ID, "provider", provider, "model", model)
+				break
+			}
 			// A local queue refusal is not an upstream verdict: the account never
 			// saw the request, so cooling it would park a healthy connection
 			// because our own admission queue was busy.
