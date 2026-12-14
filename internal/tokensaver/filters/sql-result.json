@@ -1,0 +1,59 @@
+{
+  "id": "sql-result",
+  "label": "SQL Result",
+  "description": "Keep psql/mysql result tables, command tags and errors while dropping session banner and prompt echo.",
+  "category": "system",
+  "priority": 70,
+  "match": {
+    "outputTypes": ["sql-result"],
+    "commands": ["^psql\\b", "^mysql\\b"],
+    "patterns": ["^\\(\\d+ rows?\\)?$", "rows? in set", "^ERROR\\b", "^\\+-{3,}\\+"]
+  },
+  "rules": {
+    "stripAnsi": true,
+    "includePatterns": [
+      "^\\+-{3,}\\+",
+      "^[-\\s]+\\+",
+      "\\|",
+      "^\\(\\d+ rows?\\)?$",
+      "rows? in set",
+      "^ERROR\\b",
+      "^LINE \\d+:",
+      "^\\s+\\^",
+      "^HINT:|^DETAIL:|^NOTICE: ",
+      "^Query OK",
+      "rows? affected",
+      "^(?:INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|SELECT|TRUNCATE|SET|BEGIN|COMMIT|ROLLBACK|REINDEX|VACUUM|ANALYZE|GRANT|REVOKE)(?:\\s|$)",
+      "^(?:Database changed|Tables? provided|No database selected)"
+    ],
+    "dropPatterns": [
+      "^\\s*$",
+      "^Welcome to the MySQL monitor",
+      "^Your MySQL connection id is",
+      "^Server version:",
+      "^Copyright \\(c\\)",
+      "^Oracle is a registered trademark",
+      "^Other names may be trademarks",
+      "^Type 'help;'",
+      "^\\S+=[#>]\\s",
+      "^\\S+=[#>]\\s*$",
+      "^\\s*mysql>\\s",
+      "^\\s*mysql>\\s*$",
+      "^psql \\(\\d",
+      "^Type \"help\" for help.",
+      "^Bye$",
+      "^Reading table information for table completion",
+      "^Generating column name completion table"
+    ],
+    "collapsePatterns": ["^(?:INSERT|UPDATE|DELETE|SELECT) 0? ?\\d*$"],
+    "deduplicate": false,
+    "maxLines": 160,
+    "headLines": 25,
+    "tailLines": 60,
+    "onEmpty": "sql: ok"
+  },
+  "preserve": {
+    "errorPatterns": ["^ERROR", "rows? in set", "^LINE "],
+    "summaryPatterns": ["rows? in set", "^\\(\\d+ rows?\\)?$", "^Query OK", "^(?:INSERT|UPDATE|DELETE|CREATE) "]
+  }
+}
