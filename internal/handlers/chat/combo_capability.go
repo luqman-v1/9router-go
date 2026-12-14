@@ -140,10 +140,19 @@ func contentHasText(content jsontext.Value) bool {
 //
 // Port of upstream detectRequiredCapabilities (open-sse/services/combo.js).
 func DetectRequiredCapabilities(body []byte) map[string]bool {
-	required := make(map[string]bool)
-
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
+		return map[string]bool{}
+	}
+	return DetectRequiredCapabilitiesMap(m)
+}
+
+// DetectRequiredCapabilitiesMap is DetectRequiredCapabilities over an
+// already-decoded body. It only reads the map, so the request path can share
+// its single decode instead of paying a second one here (body_decode.go).
+func DetectRequiredCapabilitiesMap(m map[string]any) map[string]bool {
+	required := make(map[string]bool)
+	if m == nil {
 		return required
 	}
 
