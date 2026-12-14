@@ -300,6 +300,11 @@ var ProviderModels = map[string][]string{
 	"opendesign":           {"claude-haiku-5.5", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-eco", "glm-5.3-flash", "glm-5.3-flashx", "gpt-6-luna", "kimi-k2.7-code", "mimo-v2.6-flash", "mimo-v2.6-pro"},
 	"od":                   {"claude-haiku-5.5", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-eco", "glm-5.3-flash", "glm-5.3-flashx", "gpt-6-luna", "kimi-k2.7-code", "mimo-v2.6-flash", "mimo-v2.6-pro"},
 	"deeprelay":            {"deeprelay/deepseek-v4-pro", "deeprelay/deepseek-v4.1-flash", "deeprelay/glm-5.3", "deeprelay/kimi-k3", "deeprelay/qwen3.6-plus", "deeprelay/qwen3-embedding-8b", "deeprelay/seedream-4.0", "deeprelay/wan2.7-t2v"},
+	// OrcaRouter publishes the whole upstream catalog under provider-prefixed
+	// ids and its /v1/models feed requires the key, so the seed rows stay a
+	// hint: the live catalogue is authoritative and passthroughModels accepts
+	// any prefixed id the account holds.
+	"orcarouter": {"openai/gpt-5", "openai/gpt-4o-mini", "anthropic/claude-fable-5", "anthropic/claude-opus-4.8", "google/gemini-3.6-flash", "deepseek/deepseek-chat"},
 }
 
 // ProviderModelKinds maps provider alias/ID → model id → service kind for the

@@ -1925,6 +1925,22 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://www.tokenrouter.com",
 		Notice:       &Notice{Text: "OpenAI-compatible gateway. 300+ models (OpenAI, Claude, Gemini, Qwen, DeepSeek, Kimi, GLM, dsb).", APIKeyURL: "https://www.tokenrouter.com"},
 	},
+	"orcarouter": {
+		ID:           "orcarouter",
+		Name:         "OrcaRouter",
+		Alias:        "orcarouter",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#0EA5E9",
+		Icon:         "hub",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://orcarouter.ai",
+		Notice:       &Notice{Text: "OpenAI-compatible gateway. 40+ providers (OpenAI, Claude, Gemini, DeepSeek, Grok, Qwen, Kimi, GLM). Rate limits are per workspace — account rotation only helps keys from different workspaces.", APIKeyURL: "https://orcarouter.ai"},
+		// The catalogue is keyed and the seed list is only a hint, so any
+		// prefixed id an account has is accepted (upstream passthroughModels).
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://api.orcarouter.ai/v1/models", Type: "openai"},
+	},
 	"topaz": {
 		ID:           "topaz",
 		Name:         "Topaz",
