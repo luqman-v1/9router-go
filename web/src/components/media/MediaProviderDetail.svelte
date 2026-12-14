@@ -244,11 +244,15 @@
   // Models state — upstream parity (ModelsCard kindFilter): builtin filtered by
   // kind + custom models for this provider+kind (providerAlias match, builtin dedupe).
   let customKindModels = $state<Array<{ id: string; name?: string }>>([])
+  // Live ElevenLabs account catalog (24h server-side cache) — upstream parity:
+  // TtsExampleCard model choices come from the live /models list, not a static one.
+  let liveTTSModels = $state<Array<{ id: string; name?: string }>>([])
   let rawModels = $derived(getModelsByProviderId(provider.id))
   let mediaModels = $derived.by(() => {
     const builtin = rawModels.filter((m) => getModelKind(m) === kind)
+    const live = kind === 'tts' && provider.id === 'elevenlabs' ? liveTTSModels : []
     const seen = new Set(builtin.map((m) => m.id))
-    return [...builtin, ...customKindModels.filter((m) => m.id && !seen.has(m.id))]
+    return [...builtin, ...live.filter((m) => m.id && !seen.has(m.id)), ...customKindModels.filter((m) => m.id && !seen.has(m.id))]
   })
   let selectedModelId = $state('')
   let selectedModelObj = $derived(mediaModels.find((m: any) => m.id === selectedModelId) ?? null)
@@ -268,6 +272,16 @@
       }).catch(() => {})
     }
     loadCustom()
+    // Live ElevenLabs TTS catalog from the account (24h server-side cache).
+    if (k === 'tts' && pid === 'elevenlabs') {
+      fetch('/api/media-providers/tts/elevenlabs/models').then(async (r) => {
+        if (!r.ok) return
+        const d: any = await r.json()
+        liveTTSModels = (d?.models || []).map((m: any) => ({ id: m.id, name: m.name }))
+      }).catch(() => {})
+    } else {
+      liveTTSModels = []
+    }
     const unsub = subscribeCustomModelsChanged(loadCustom)
     return unsub
   })
