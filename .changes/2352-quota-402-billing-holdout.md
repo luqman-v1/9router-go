@@ -1,0 +1,6 @@
+### fix(quota): hold out billing-exhausted (402) accounts until the balance resets
+
+- A provider account that answers HTTP 402 (billing/spend exhausted) is now held out of rotation for a 24-hour billing window instead of the generic quota cooldown — a topped-out balance resets on a billing cycle, not a rate-limit window, so it no longer re-enters rotation to burn guaranteed 402s (issue #2330).
+- The hold-out is measured from the response's reset hint when the response carries one (Retry-After header or a documented body reset field such as `resets_at` / `retry_after`), capped at 31 days — a billing cycle is monthly at most. Operator-behaviour reference: 9router-pro v0.5.109-pro.33, "Billing-exhausted 402 hold-out (XRouter #57)" — operator behaviour, NOT upstream parity.
+- A healthy usage read from the dashboard releases the hold early — a top-up made outside the gateway, or a rolled-over billing cycle, puts the account back on the next request ("returns automatically on first success after a top-up", pro.33).
+- Other 4xx handling unchanged: a 400 keeps its base cooldown, 429 keeps its Retry-After reading, model-scoped 402s (Zen "insufficient account funds") still lock the model alone, and the account-ban escalation ladder still overrides the window.
