@@ -29,6 +29,14 @@ import (
 // four call sites cannot drift into four different sentences.
 const NoCompletionInStream = "upstream event stream carried no completion chunk"
 
+// StalledWhileBuffering is the one wording for the failure a watchdog abort
+// shares: an event stream an upstream forced onto a non-streaming request
+// stalled mid-flight while the reply was being buffered as JSON. It names
+// neither provider nor model — those are already fields on the failure row
+// and on the `fallback` log line. One constant so the executor and chat
+// buffering paths cannot drift into different sentences.
+const StalledWhileBuffering = "upstream event stream stalled while buffering a JSON reply"
+
 // UpstreamFailure builds the error an unusable 200 body is reported as.
 // Pass a status that providers.RetryableStatusCodes lists (502) so the
 // fallback layer both retries the next connection and records the lock.

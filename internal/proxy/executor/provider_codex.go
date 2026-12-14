@@ -4,6 +4,7 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -57,7 +58,17 @@ func ForwardCodex(w http.ResponseWriter, req *Request) error {
 		return fmt.Errorf("ForwardCodex: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return handleCodexStream(w, req, resp.Body)
+	var upstream io.Reader = resp.Body
+	if !req.IsStream && isEventStreamResponse(resp.Header) {
+		// A non-streaming Codex request is buffered from the forced event
+		// stream below (fold or Responses passthrough). A stalled upstream
+		// must abort the read and surface 502 instead of hanging the
+		// client (#2322).
+		stall := proxy.NewStallReaderWithContext(ctx, resp.Body, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "codex-nonstream")
+		defer func() { _ = stall.Close() }() // stops the watchdog once the buffered read ends
+		upstream = stall
+	}
+	return handleCodexStream(w, req, upstream)
 }
 
 func injectCodexPromptCacheKey(body []byte, sessionID string) []byte {

@@ -316,6 +316,12 @@ func sseToClaudeJSON(raw []byte) ([]byte, bool) {
 func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translate bool, metrics *streamMetrics) error {
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {
+		// The watchdog aborted a stalled upstream mid-body (#2322): what is
+		// in hand is a fragment, so report 502 and let combo fallback rotate
+		// instead of surfacing an opaque transport error.
+		if errors.Is(err, internalproxy.ErrStreamStall) {
+			return internalproxy.UpstreamFailure(http.StatusBadGateway, internalproxy.StalledWhileBuffering)
+		}
 		return fmt.Errorf("read upstream response body: %w", err)
 	}
 

@@ -163,9 +163,23 @@ func (h *ChatHandler) forwardRequest(
 		return h.handleStreamResponse(ctx, w, stallReader, translateResponse, start, metrics)
 	}
 	if upstreamClaude && !clientClaude {
-		return h.handleClaudeUpstreamJSON(ctx, w, resp.Body, metrics)
+		return h.handleClaudeUpstreamJSON(ctx, w, bufferedNonStreamBody(ctx, cfg, resp, &bodyCloser), metrics)
 	}
-	return h.handleJSONResponse(ctx, w, resp.Body, translateResponse, metrics)
+	return h.handleJSONResponse(ctx, w, bufferedNonStreamBody(ctx, cfg, resp, &bodyCloser), translateResponse, metrics)
+}
+
+// bufferedNonStreamBody wraps a non-streaming upstream body in the same stall
+// watchdog the streaming branch arms when the upstream forced an event stream
+// onto the request: buffering that stream into a JSON reply must abort and
+// surface 502 when it stalls (#2322), not hang the client. A body that is not
+// an event stream is one document and needs no watchdog.
+func bufferedNonStreamBody(ctx context.Context, cfg *providers.ProviderConfig, resp *http.Response, bodyCloser *io.Closer) io.Reader {
+	if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		return resp.Body
+	}
+	stall := internalproxy.NewStallReaderWithContext(ctx, resp.Body, cfg.ResolveStallTimeout(internalproxy.ResolveDefaultStallTimeout()), "upstream-nonstream")
+	*bodyCloser = stall
+	return stall
 }
 
 // handleClaudeUpstreamJSON serves a non-streaming Claude Messages response to a
@@ -176,6 +190,12 @@ func (h *ChatHandler) forwardRequest(
 func (h *ChatHandler) handleClaudeUpstreamJSON(ctx context.Context, w http.ResponseWriter, upstream io.Reader, metrics *streamMetrics) error {
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {
+		// The watchdog aborted a stalled upstream mid-body (#2322): report
+		// 502 so combo fallback rotates instead of surfacing an opaque
+		// transport error.
+		if errors.Is(err, internalproxy.ErrStreamStall) {
+			return internalproxy.UpstreamFailure(http.StatusBadGateway, internalproxy.StalledWhileBuffering)
+		}
 		return fmt.Errorf("read upstream response body: %w", err)
 	}
 	if internalproxy.LooksLikeSSE(body) {

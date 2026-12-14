@@ -252,5 +252,15 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 		raw = normalizeMistralVibeCompletion(raw)
 		return jsonResponse(req.Ctx, w, bytes.NewReader(raw), req.TranslateResp, req.ResponseBuf)
 	}
-	return jsonResponse(req.Ctx, w, resp.Body, req.TranslateResp, req.ResponseBuf)
+	buffered := io.ReadCloser(resp.Body)
+	if isEventStreamResponse(resp.Header) {
+		// An SSE-only upstream answered a non-streaming request with an event
+		// stream. Buffering it below must not hang forever when the upstream
+		// stalls mid-stream: the same watchdog the streaming branch arms
+		// bounds every idle gap, and the aborted read surfaces 502 so combo
+		// fallback rotates (#2322).
+		buffered = proxy.NewStallReaderWithContext(req.Ctx, resp.Body, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "openai-nonstream")
+		bodyCloser = buffered
+	}
+	return jsonResponse(req.Ctx, w, buffered, req.TranslateResp, req.ResponseBuf)
 }
