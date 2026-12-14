@@ -69,6 +69,25 @@ func TestDetectInbandSSEError(t *testing.T) {
 			wantMsgPart: "bare envelope",
 		},
 		{
+			name:        "type:error event without an error object fails the turn",
+			line:        `data: {"type":"error","code":500,"message":"upstream failed"}`,
+			wantFound:   true,
+			wantCode:    500,
+			wantMsgPart: "upstream failed",
+		},
+		{
+			name:        "type:error event without detail falls back to 502",
+			line:        `data: {"type":"error"}`,
+			wantFound:   true,
+			wantCode:    502,
+			wantMsgPart: "upstream event stream carried an error",
+		},
+		{
+			name:      "normal typed event passes through",
+			line:      `data: {"type":"message_start","message":{"role":"assistant"}}`,
+			wantFound: false,
+		},
+		{
 			name:      "DONE sentinel is not an error",
 			line:      "data: [DONE]",
 			wantFound: false,
