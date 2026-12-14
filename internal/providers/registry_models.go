@@ -944,9 +944,9 @@ var ProviderModelKinds = map[string]map[string]string{
 		"veo-3.1-generate-preview":      "video",
 	},
 	"xai": {
-		"grok-2-image-1212":       "image",
-		"grok-imagine-video":      "video",
-		"grok-tts":                "tts",
+		"grok-2-image-1212":         "image",
+		"grok-imagine-video":        "video",
+		"grok-tts":                  "tts",
 		"grok-voice-transcribe-2.0": "stt",
 	},
 	"xiaomi-mimo": {

@@ -422,7 +422,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Icon:         "auto_awesome",
 		Priority:     280,
 		AuthModes:    []string{"oauth", "apikey"},
-		ServiceKinds: []string{"llm", "image", "video", "webSearch"},
+		ServiceKinds: []string{"llm", "image", "video", "webSearch", "stt", "tts"},
 		Website:      "https://x.ai",
 		Notice:       &Notice{APIKeyURL: "https://console.x.ai"},
 	},
