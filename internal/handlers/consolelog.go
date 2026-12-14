@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"9router/proxy/internal/handlerutil"
@@ -93,6 +94,39 @@ func HandleConsoleLogsLevelPut(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// consoleProviderFilter builds the predicate the stream applies to every
+// entry. The ?provider= param is additive: absent, every entry streams
+// exactly as before. Ported from 9Router Pro pro.20 (opt86).
+//
+// A console line names its provider as a JSON field when LOG_FORMAT=json and
+// as a space-separated key=value pair in the default text shape, so both
+// spellings are matched — as whole tokens, so provider=opencode never keeps
+// an opencode-zen line.
+func consoleProviderFilter(r *http.Request) func(log.ConsoleEntry) bool {
+	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
+	if provider == "" {
+		return func(log.ConsoleEntry) bool { return true }
+	}
+	jsonPair := `"provider":"` + provider + `"`
+	textPrefix := "provider=" + provider
+	return func(e log.ConsoleEntry) bool {
+		if strings.Contains(e.Line, jsonPair) {
+			return true
+		}
+		for i := 0; ; {
+			j := strings.Index(e.Line[i:], textPrefix)
+			if j < 0 {
+				return false
+			}
+			end := i + j + len(textPrefix)
+			if end == len(e.Line) || e.Line[end] == ' ' {
+				return true
+			}
+			i = end
+		}
+	}
+}
+
 // HandleConsoleLogsStream streams live console output over SSE. On connect it
 // sends the buffered entries as an "init" event, then one "line" event per
 // captured entry as they arrive and a "clear" event on buffer clear, with a
@@ -124,8 +158,16 @@ func HandleConsoleLogsStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Buffered entries first.
-	if buffered := log.ConsoleEntries(); len(buffered) > 0 {
-		if !send(map[string]any{"type": "init", "entries": buffered}) {
+	matches := consoleProviderFilter(r)
+	buffered := log.ConsoleEntries()
+	filtered := make([]log.ConsoleEntry, 0, len(buffered))
+	for _, e := range buffered {
+		if matches(e) {
+			filtered = append(filtered, e)
+		}
+	}
+	if len(filtered) > 0 {
+		if !send(map[string]any{"type": "init", "entries": filtered}) {
 			return
 		}
 	}
@@ -156,6 +198,9 @@ func HandleConsoleLogsStream(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			default:
+				if !matches(ev.Entry()) {
+					continue
+				}
 				if !send(map[string]any{"type": "line", "entry": ev.Entry()}) {
 					return
 				}
