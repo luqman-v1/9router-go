@@ -100,9 +100,11 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		}
 		reqPayload, _ := json.Marshal(map[string]any{"project": projectID})
 		headers := map[string]string{
-			"Content-Type":  "application/json",
-			"Authorization": "Bearer " + token,
-			"User-Agent":    providers.AntigravityCLIUserAgent,
+			"Content-Type":     "application/json",
+			"Authorization":    "Bearer " + token,
+			"User-Agent":       providers.AntigravityCLIUserAgent,
+			"X-Client-Name":    "antigravity",
+			"X-Client-Version": providers.AntigravityCLIVersion,
 		}
 		status, body, err := validateProbeDo(r.Context(), http.MethodPost, "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels", headers, reqPayload)
 		if err != nil {
