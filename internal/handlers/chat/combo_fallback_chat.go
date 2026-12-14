@@ -5,6 +5,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -161,7 +162,18 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		// pass itself takes out of reach stops counting as the last one.
 		lastTried := newComboLastTried(ctx, h, models)
 
+		// The delayed hedge spends the member that races beside this one, so
+		// the loop must not send it again (opt82 raced members are decided:
+		// winner, loser, or failed).
+		hedgeSpent := -1
+		// At most one hedge per turn: a second one would pay for two extra
+		// upstream requests inside a single answer.
+		hedged := false
+
 		for i, entry := range models {
+			if i == hedgeSpent {
+				continue
+			}
 			modelInfo := h.resolveModelEntry(ctx, entry)
 			if modelInfo == nil {
 				continue
@@ -201,7 +213,17 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			if seatBudgetMs > 0 {
 				candidateCtx = internalproxy.WithSeatBudget(candidateCtx, seatBudgetMs)
 			}
-			candidateWriter := http.ResponseWriter(cw)
+			// The raced member's own context: the gate cancels it when the
+			// hedged member answers first, which is the only way a streaming
+			// member's upstream request is cut off mid-answer.
+			candidateCtx, candidateCancel := context.WithCancel(candidateCtx)
+			defer candidateCancel()
+			// Delayed hedge (opt82): both members of a race write through
+			// this gate, which relays the first bytes to the client and
+			// cancels the loser. It stays transparent until a race is armed.
+			hedge := newComboHedgeRace(cw, candidateCancel)
+			defer hedge.stop()
+			candidateWriter := http.ResponseWriter(hedge.primaryWriter())
 			// The candidate tried last keeps the global deadline: the response
 			// timeout only advances a combo, it never makes one fail sooner
 			// than it would without the setting (#744).
@@ -219,7 +241,9 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				window = comboFirstResponseWindow
 			}
 			if window > 0 && !isLastModel {
-				timeoutGate = newComboResponseTimeout(ctx, cw, window)
+				// The hedge and the timeout gate share one writer face: the
+				// first-response bound must not cut a stream the hedge won.
+				timeoutGate = newComboResponseTimeout(candidateCtx, hedge.primaryWriter(), window)
 				defer timeoutGate.finish()
 				candidateCtx, candidateWriter = timeoutGate.ctx, timeoutGate
 			}
@@ -320,6 +344,30 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				targetWriter := candidateWriter
 				var streamPeeker *internalproxy.StreamContentPeeker
 				customJSON := isCustomJSONConn(connData)
+				if customJSON && hedge.isArmed() {
+					if hedge.wonByHedge() {
+						// The hedged member already answered the client, so
+						// sending the business call now would repeat its
+						// operation: the turn is over.
+						entrySuccess = true
+						break
+					}
+					// A custom JSON node is a business call whose operation
+					// may not be repeated, so a second member may never be
+					// sent beside it.
+					hedge.abort()
+				}
+				if !hedged && !customJSON && comboHedgeArms(isStream, i, len(models), responseTimeout) {
+					next := models[i+1 : i+2]
+					// The hedge walks its own visited map: the recursion
+					// mutates it when it reaches this combo's fallbacks, and
+					// that must not race the turn's own map.
+					hedgeVisited := maps.Clone(visited)
+					hedge.arm(ctx, responseTimeout, func(hedgeCtx context.Context) {
+						h.handleComboFallbackWithVisited(hedgeCtx, newCommittedResponseWriter(hedge.hedgeWriter()), body, next, strategy, isStream, translateResponse, comboName, stickyLimit, hedgeVisited, false, adapterModels...)
+					})
+					hedged = true
+				}
 				// The response timeout advances a combo to the next member,
 				// which for a business endpoint would replay its operation.
 				// Its member runs to completion instead; a gate that already
@@ -580,6 +628,17 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 
 				entrySuccess = true
 				break
+			}
+			if hedge.settle() {
+				hedgeSpent = i + 1
+			}
+			if hedge.wonByHedge() {
+				// The hedged member answered first: the client already has
+				// its stream, this candidate's output is discarded, and
+				// its upstream request was cancelled by the race. Nothing
+				// below may run — the loser never served a byte, so its
+				// failure must not cool the account or bench the model.
+				return
 			}
 			if timeoutGate != nil && timeoutGate.finish() && ctx.Err() == nil {
 				lastErr = comboTimeoutError()
