@@ -59,6 +59,33 @@ func seedHeldOutGLMConnection(t *testing.T, repo *db.Repo, connID string, status
 	}
 }
 
+// TestReleaseBillingHoldoutGate pins the 402 lane's own gate at the unit
+// seam: a connection whose last recorded error is not 402 is never touched
+// by this lane, even on a healthy quota read. (Since #2342 a healthy read
+// also runs the 429-release lane, which is what clears 429 parks at the
+// endpoint — composed there, gated here.)
+func TestReleaseBillingHoldoutGate(t *testing.T) {
+	const model = "glm-5"
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	seedHeldOutGLMConnection(t, repo, "conn-429", 429, model)
+	h := NewDashboardHandler(repo)
+	healthy := usageResult{quotas: map[string]any{
+		"tokens": map[string]any{"remainingPercentage": float64(75)},
+	}}
+	h.releaseBillingHoldoutOnUsage(t.Context(), "conn-429", healthy, time.Now().Add(-time.Minute))
+
+	ctx := t.Context()
+	locked, err := repo.IsConnectionModelLocked(ctx, "conn-429", model)
+	if err != nil {
+		t.Fatalf("read lock: %v", err)
+	}
+	if !locked {
+		t.Fatal("a 429 park must survive a call to the 402 hold-out lane: the last-error gate is 402-only")
+	}
+}
+
 func TestGetConnectionUsageReleases402Holdout(t *testing.T) {
 	const model = "glm-5"
 
@@ -70,7 +97,11 @@ func TestGetConnectionUsageReleases402Holdout(t *testing.T) {
 	}{
 		{name: "healthy quota releases the 402 hold-out", errStatus: 402, usedPct: 25, wantLocked: false},
 		{name: "exhausted window keeps the hold-out", errStatus: 402, usedPct: 100, wantLocked: true},
-		{name: "429 park is not released by the 402 lane", errStatus: 429, usedPct: 25, wantLocked: true},
+		// Since #2342 the usage read also runs the 429-release lane, so at the
+		// endpoint a healthy quota read DOES clear a 429 park — by the 429
+		// lane, not this one. The 402 lane's own gate (last recorded error
+		// must be 402) is pinned directly in TestReleaseBillingHoldoutGate.
+		{name: "429 park is released by the 429 lane, not the 402 lane", errStatus: 429, usedPct: 25, wantLocked: false},
 		{name: "no recorded error keeps the hold-out", errStatus: 0, usedPct: 25, wantLocked: true},
 	}
 
