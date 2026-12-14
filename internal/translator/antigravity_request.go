@@ -420,7 +420,13 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 		rawSession = strings.TrimSpace(sessionID[0])
 	}
 
+	sess := projectID
+	if rawSession != "" {
+		sess = rawSession
+	}
+
 	contentCount := 1
+	var cleanedReq *GeminiRequest
 	var geminiReq GeminiRequest
 	if err := json.Unmarshal(geminiBody, &geminiReq); err == nil {
 		contentCount = len(geminiReq.Contents)
@@ -434,24 +440,52 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 		fixAntigravityContents(&geminiReq, modelName)
 		normalizeAntigravityToolResultTurns(geminiReq.Contents)
 		ensureAntigravityIdentity(&geminiReq)
-		cleanedReq := StripCompetitivePrompts(&geminiReq)
-		if len(cleanedReq.Tools) > 0 {
-			cloaked, _ := CloakAntigravityRequest(cleanedReq, "")
-			cleanedReq = cloaked
+		stripped := StripCompetitivePrompts(&geminiReq)
+		if len(stripped.Tools) > 0 {
+			cloaked, _ := CloakAntigravityRequest(stripped, "")
+			stripped = cloaked
 		}
-		if cloakedBytes, err := json.Marshal(cleanedReq, json.Deterministic(true)); err == nil {
-			geminiBody = cloakedBytes
+		// Gemini 4 models reject the sampling parameters; the native client
+		// never sends them (upstream stripGemini4SamplingParams).
+		if isHydrogenModel(modelName) && len(stripped.GenerationConfig) > 0 {
+			var genConfig map[string]any
+			if json.Unmarshal(stripped.GenerationConfig, &genConfig) == nil {
+				for _, k := range antigravitySamplingParams {
+					delete(genConfig, k)
+				}
+				if reduced, err := json.Marshal(genConfig, json.Deterministic(true)); err == nil {
+					stripped.GenerationConfig = reduced
+				}
+			}
+		}
+		cleanedReq = stripped
+	}
+
+	// One identity per call: the wrapper's requestId and the labels riding
+	// inside the request beside sessionId are derived from the same
+	// trajectory and step, so the two can never contradict each other
+	// (upstream 2ed59a16).
+	requestID := antigravityBuildRequestID(sess, modelName, "agent", contentCount)
+	var identityLabels map[string]string
+	if labels, ok := antigravityIdentityForID(requestID, modelName); ok {
+		identityLabels = labels
+	}
+	if cleanedReq != nil {
+		if cleanedReq.Labels == nil {
+			cleanedReq.Labels = make(map[string]string, len(identityLabels))
+		}
+		for k, v := range identityLabels {
+			// The identity wins on collision: caller labels are metadata
+			// the IDE sends; the identity labels describe the wire id.
+			cleanedReq.Labels[k] = v
+		}
+		if cleanedBytes, err := json.Marshal(cleanedReq, json.Deterministic(true)); err == nil {
+			geminiBody = cleanedBytes
 		}
 	}
 	geminiBody = hardenAntigravityRequest(geminiBody, modelName)
 	geminiBody = antigravityCanonicalThinkingLevel(geminiBody)
 
-	sess := projectID
-	if rawSession != "" {
-		sess = rawSession
-	}
-
-	requestID := antigravityBuildRequestID(sess, modelName, "agent", contentCount)
 	wrapper := AntigravityRequest{
 		Project:   projectID,
 		Model:     modelName,
@@ -462,10 +496,10 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 		RequestID: requestID,
 		Request:   geminiBody,
 	}
-	// Native trajectory labels beside the id (upstream 2ed59a16): derived from
-	// the id's own trajectory and step, so the two can never disagree.
-	if labels, ok := antigravityIdentityForID(requestID, modelName); ok {
-		wrapper.Labels = labels
+	// Native trajectory labels beside the id: the same labels the inner
+	// request carries.
+	if identityLabels != nil {
+		wrapper.Labels = identityLabels
 	}
 	out, err := json.Marshal(wrapper, json.Deterministic(true))
 	if err != nil {
