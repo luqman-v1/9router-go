@@ -1,0 +1,3 @@
+### TokenSaver / RTK
+
+- New `sql-result.json` RTK family: `psql`/`mysql` output keeps result tables byte-identical (psql ` id | name | email` rows, `----+---+` separators, mysql `| … |` rows and `+---+` borders), row-count footers (`(5 rows)` / `2 rows in set`), status tags (`CREATE TABLE`, `INSERT 0 1`, `Query OK, 1 row affected`) and error payloads verbatim (`ERROR:  relation … does not exist` with its `LINE 1:`/caret context, `ERROR 1146 (42S02) …`), while the mysql welcome banner, prompt echoes and runs of identical DML tags drop.
