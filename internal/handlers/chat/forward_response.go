@@ -344,11 +344,12 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 		body = leadingJSON
 	}
 
-	if armed, canFallback := internalproxy.ZeroContentProbe(ctx); armed && internalproxy.IsZeroContentResponse(body) {
+	if armed, canFallback := internalproxy.ZeroContentProbe(ctx); armed && internalproxy.IsFlakyResponse(body) {
 		if canFallback {
-			return &internalproxy.ZeroContentError{Body: body}
+			return internalproxy.FlakyResponseError(body)
 		}
-		// The last member of a combo serves its zero-content response normally (FR3).
+		// The last member of a combo serves its flaky response normally
+		// (FR3): the anti-flaky guard fails open rather than erroring.
 	} else if err := internalproxy.EmptyUpstreamError(body); err != nil && !internalproxy.EmptyCompletionAllowed(ctx) {
 		return err
 	}

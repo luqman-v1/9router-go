@@ -345,11 +345,11 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 		}
 		return fmt.Errorf("read responses body: %w", err)
 	}
-	if armed, canFallback := proxy.ZeroContentProbe(req.Ctx); armed && proxy.IsZeroContentResponse(body) {
+	if armed, canFallback := proxy.ZeroContentProbe(req.Ctx); armed && proxy.IsFlakyResponse(body) {
 		if canFallback {
-			return &proxy.ZeroContentError{Body: body}
+			return proxy.FlakyResponseError(body)
 		}
-		// The last member of a combo serves its zero-content response normally (FR3).
+		// The last member of a combo serves its flaky response normally (FR3).
 	} else if err := proxy.EmptyUpstreamError(body); err != nil {
 		return err
 	}

@@ -64,6 +64,10 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 	// to subsequent models, no retry pass.
 	var inbandError bool
 	var retry passRetry
+	// flakyRetries counts the anti-flaky guard's retries this pass: a
+	// degenerate 200 re-dispatched to another account of the same model.
+	// The cap fails the guard open, so the last flaky response is served.
+	var flakyRetries int
 	responseTimeout, timeoutGrace := h.comboTimeoutPolicy(ctx, comboName)
 	modelTimedOut := false
 	// Read once per request, like the chat loop: the member attempt cap is
@@ -138,6 +142,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			firstRequestScoped = nil
 			retry.reset()
 			excludeIDs = nil
+			flakyRetries = 0
 		}
 
 		// See the chat loop: the entry tried last is the last one this pass
@@ -261,7 +266,11 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				// like the last member's rather than probed for a fallback that
 				// would replay the business request.
 				if !isStream {
-					fwdCtx = internalproxy.WithZeroContentProbe(candidateCtx, !isLastModel && !customJSON)
+					fwdCtx = internalproxy.WithZeroContentProbe(candidateCtx, !isLastModel && !customJSON && flakyRetries < antiFlakyRetryCap)
+					// The retry count rides on the headers of the answer that
+					// finally reaches the client, so it is stamped before the
+					// retrying attempt is dispatched.
+					noteAntiFlakyRetry(cw, flakyRetries)
 				} else if !isLastModel && !customJSON {
 					streamPeeker = internalproxy.NewStreamContentPeeker(candidateWriter)
 					targetWriter = streamPeeker
@@ -361,9 +370,13 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 					}
 					var zcErr *internalproxy.ZeroContentError
 					if errors.As(fwdErr, &zcErr) {
-						log.Warn("combo", "zero usable content, falling back to next model", "provider", modelInfo.Provider, "model", modelInfo.Model)
+						// Same contract as the chat lane: a finished 200 that
+						// is empty or degenerate is retried on another
+						// account of the same model, capped, fail-open.
+						flakyRetries++
+						log.Warn("combo", "flaky 200 intercepted, retrying on another account", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID, "reason", zcErr.Reason, "retries", flakyRetries)
 						lastErr = &upstreamError{StatusCode: http.StatusOK, Body: zcErr.Body}
-						break
+						continue
 					}
 					if ctx.Err() != nil {
 						// The gateway's own bound expiring is a 504, not a 499:

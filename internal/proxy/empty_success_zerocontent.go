@@ -12,12 +12,21 @@ import (
 )
 
 // ZeroContentError is returned by the response path when a 2xx JSON body
-// carries zero usable content while the zero-content probe is armed.
+// carries zero usable content or a degenerate repetition loop while the
+// anti-flaky probe is armed. The chat path fails over to the next account
+// on it; the last account's flaky response is served instead.
 type ZeroContentError struct {
 	Body []byte
+	// Reason names which half of the anti-flaky verdict fired:
+	// "zero-content" for a body with no usable content,
+	// "degenerate-content" for a repetition loop.
+	Reason string
 }
 
 func (e *ZeroContentError) Error() string {
+	if e.Reason == flakyReasonDegenerate {
+		return "upstream returned HTTP 200 with degenerate repeated content"
+	}
 	return "upstream returned HTTP 200 with zero usable content"
 }
 
