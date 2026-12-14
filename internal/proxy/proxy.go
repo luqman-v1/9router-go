@@ -119,7 +119,14 @@ func InsecureClientFor(proxyURL string) *http.Client {
 		return client
 	}
 	transport := NewSafeTransportForProxy(proxyURL)
-	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	// Mutate rather than replace: replacing the whole config would drop the
+	// classical curve fallbacks the shared outbound transport now carries
+	// (decolua/9router@bcab1426 parity), and the retry dials the same DPI'd
+	// path that failed the first time.
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	}
+	transport.TLSClientConfig.InsecureSkipVerify = true
 	client = &http.Client{Transport: transport, Timeout: directProxyClient.Timeout}
 	insecureClients[proxyURL] = client
 	return client

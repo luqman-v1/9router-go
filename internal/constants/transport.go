@@ -1,11 +1,55 @@
 package constants
 
 import (
+	"crypto/tls"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
+
+// TLSCurveEnv is the operator override for the offered TLS curves, a
+// colon-separated list of group names. Matches upstream decolua/9router@bcab1426's
+// NINEROUTER_TLS_ECDH_CURVE.
+const TLSCurveEnv = "NINEROUTER_TLS_ECDH_CURVE"
+
+// classicalCurveFallbacks is upstream bcab1426's default curve list
+// (X25519:P-256:P-384). The PQ-hybrid groups Go 1.24+ prefers by default are
+// excluded: some ISP DPI resets the ClientHello that leads with one, while the
+// classical groups pass and P-256/P-384 cover servers without X25519.
+var classicalCurveFallbacks = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}
+
+// tlsCurveNames maps the group names NINEROUTER_TLS_ECDH_CURVE understands
+// (OpenSSL spellings, upstream's own vocabulary) to Go curve IDs.
+var tlsCurveNames = map[string]tls.CurveID{
+	"X25519":         tls.X25519,
+	"P-256":          tls.CurveP256,
+	"P-384":          tls.CurveP384,
+	"P-521":          tls.CurveP521,
+	"X25519MLKEM768": tls.X25519MLKEM768,
+}
+
+// TLSCurvePreferences returns the curves the outbound transport offers:
+// classicalCurveFallbacks, or the list NINEROUTER_TLS_ECDH_CURVE names when it
+// holds at least one known group (a fresh slice per call, never shared).
+func TLSCurvePreferences() []tls.CurveID {
+	raw := os.Getenv(TLSCurveEnv)
+	if strings.TrimSpace(raw) == "" {
+		return slices.Clone(classicalCurveFallbacks)
+	}
+	var curves []tls.CurveID
+	for _, name := range strings.Split(raw, ":") {
+		if id, ok := tlsCurveNames[strings.TrimSpace(name)]; ok {
+			curves = append(curves, id)
+		}
+	}
+	if len(curves) == 0 {
+		return slices.Clone(classicalCurveFallbacks)
+	}
+	return curves
+}
 
 // HTTPTransportConfig encapsulates connection pooling and timeout configurations
 // for upstream HTTP transports in reverse proxying and streaming workloads.
@@ -202,6 +246,13 @@ func (c HTTPTransportConfig) Configure(t *http.Transport) {
 			t.HTTP2.PingTimeout = c.HTTP2PingTimeout
 		}
 	}
+	// Upstream decolua/9router@bcab1426 parity: the outbound ClientHello offers
+	// classical groups so ISP DPI that resets the PQ-hybrid list still gets a
+	// handshake. MinVersion stays untouched — this is a fallback list, not a floor.
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{}
+	}
+	t.TLSClientConfig.CurvePreferences = TLSCurvePreferences()
 }
 
 // NewTransport instantiates a fresh *http.Transport with these settings applied and Proxy: nil.
