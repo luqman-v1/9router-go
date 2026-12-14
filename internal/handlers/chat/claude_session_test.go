@@ -65,7 +65,7 @@ func TestExtractClaudeSessionIdFromUserId(t *testing.T) {
 // baked into metadata.user_id is already clean, so the header and the body
 // agree without a second pass.
 func TestGenerateFakeUserID_StripsCLIPrefix(t *testing.T) {
-	withPrefix := generateFakeUserID("claude:session-abc", "key")
+	withPrefix := generateFakeUserID("claude:session-abc", "key", "")
 	if !strings.Contains(withPrefix, `"session_id":"session-abc"`) {
 		t.Errorf("user id kept the CLI prefix: %s", withPrefix)
 	}
@@ -75,7 +75,7 @@ func TestGenerateFakeUserID_StripsCLIPrefix(t *testing.T) {
 
 	// An id that is only the prefix falls back to a generated uuid rather than
 	// producing an empty session.
-	if generated := generateFakeUserID("claude:", "key"); strings.Contains(generated, `"session_id":""`) {
+	if generated := generateFakeUserID("claude:", "key", ""); strings.Contains(generated, `"session_id":""`) {
 		t.Errorf("empty session was not replaced: %s", generated)
 	}
 }
