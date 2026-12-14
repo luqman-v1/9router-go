@@ -108,8 +108,11 @@ describe('Settings › Display card layout', () => {
         .map((text) => label(text))
         .filter((node): node is Element => node !== undefined)
       if (rows.length !== 4) return null
-      // Each label sits in its own row; the row's parent is the card.
-      const rowOf = (node: Element) => node.closest('div.flex.items-center, div.space-y-3')
+      // Each label sits in its own row; the row's parent is the card. The
+      // rows are not all flex: "Animation level" became a two-column grid
+      // in #2071 (its `sm:items-center` does not match a bare `.items-center`
+      // selector), so the grid row has to be named here too.
+      const rowOf = (node: Element) => node.closest('div.flex.items-center, div.space-y-3, div.grid')
       const card = rowOf(rows[0])?.parentElement
       if (!card) return null
       return rows.map((node) => rowOf(node)?.parentElement === card)

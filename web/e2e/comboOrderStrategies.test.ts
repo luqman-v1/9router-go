@@ -73,6 +73,17 @@ describe('order-only combo strategies', () => {
     }
   })
 
+  test('advanced routing keeps the call budget collapsed until requested', async () => {
+    const summary = page.locator('summary').filter({ hasText: 'Advanced routing' })
+    const budget = page.getByRole('spinbutton', { name: 'Requests per window for this combo' })
+    expect(await budget.isVisible()).toBe(false)
+    await summary.press('Enter')
+    await budget.waitFor()
+    await budget.fill('12')
+    await budget.press('Tab')
+    await page.getByRole('spinbutton', { name: 'Budget window in minutes' }).waitFor()
+  }, 15_000)
+
   test('the original strategies are unchanged', async () => {
     const sel = strategySelect(page)
     for (const value of ['fallback', 'round-robin', 'sticky', 'capacity', 'cascade']) {

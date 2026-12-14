@@ -1334,7 +1334,7 @@
           }}
         />
       </div>
-      <div class="flex items-center justify-between gap-3 border-t border-border pt-3">
+      <div class="grid min-w-0 grid-cols-1 gap-2 border-t border-border pt-3 sm:grid-cols-[minmax(0,1fr)_9rem] sm:items-center">
         <div class="min-w-0">
           <p class="text-xs font-semibold text-text-main">Animation level</p>
           <p class="text-[11px] text-text-subtle">
@@ -1343,9 +1343,10 @@
           </p>
         </div>
         <select
+          aria-label="Animation level"
           bind:value={animationLevel}
           onchange={() => setAnimationLevel(animationLevel)}
-          class="shrink-0 rounded-lg border border-border bg-bg px-2 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
+          class="min-w-0 rounded-lg border border-border bg-bg px-2 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
         >
           {#each ANIMATION_LEVELS as option (option.id)}
             <option value={option.id}>{option.label}</option>
