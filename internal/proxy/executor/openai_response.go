@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -297,10 +298,22 @@ func captureUsageFromSSEChunk(ctx context.Context, acc *translator.OpenAIUsage, 
 	return acc
 }
 
+// stalledWhileBuffering is the 502 wording for an event stream the watchdog
+// aborted while a non-streaming reply was being buffered from it. One
+// constant so the codex fold, the Responses passthrough and the generic JSON
+// buffer cannot drift into three different sentences.
+const stalledWhileBuffering = proxy.StalledWhileBuffering
+
 // jsonResponse writes the upstream JSON response with optional translation.
 func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translate bool, buf io.Writer) error {
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {
+		// The watchdog aborted a stalled upstream mid-body (#2322): what is
+		// in hand is a fragment, so report 502 and let combo fallback rotate
+		// instead of surfacing an opaque transport error.
+		if errors.Is(err, proxy.ErrStreamStall) {
+			return proxy.UpstreamFailure(http.StatusBadGateway, stalledWhileBuffering)
+		}
 		return fmt.Errorf("read upstream response: %w", err)
 	}
 
