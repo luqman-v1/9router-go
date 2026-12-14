@@ -154,8 +154,14 @@ func TestAlitpClaudeTransport_Registry(t *testing.T) {
 	}
 	// Isolation: a sibling Alibaba plan provider declares no second lane, so
 	// nothing can route its traffic onto alitp-intl's Claude endpoint.
-	if providers.KnownProviders["qwencloud"].ClaudeMessagesURL != "" {
-		t.Error("qwencloud must not inherit alitp-intl's Claude endpoint")
+	// QwenCloud is not the sibling to check here — it now carries its own
+	// Messages lane on its own host (upstream registry/qwencloud.js
+	// transports[]), and both endpoints live in their provider's entry rather
+	// than in a shared default.
+	for _, sibling := range []string{"alims-intl", "alicode-intl", "alicode"} {
+		if providers.KnownProviders[sibling].ClaudeMessagesURL != "" {
+			t.Errorf("%s must not inherit alitp-intl's Claude endpoint", sibling)
+		}
 	}
 }
 

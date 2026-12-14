@@ -39,6 +39,19 @@ type ProviderConfig struct {
 	// BaseURL is the only endpoint; set, a /v1/messages request is dialled
 	// here instead of BaseURL, with no other routing change.
 	ClaudeMessagesURL string
+	// ClaudeAuthHeader and ClaudeAuthScheme name the credential header the
+	// Claude Messages lane reads when it differs from the OpenAI lane's
+	// (upstream transports[].auth of the "claude" format, e.g. qwencloud takes
+	// a raw x-api-key where its OpenAI lane takes an Authorization bearer).
+	// Empty falls back to AuthHeader/AuthScheme.
+	ClaudeAuthHeader string
+	ClaudeAuthScheme string
+	// ResponsesURL is the OpenAI Responses endpoint of a provider that serves
+	// both lanes on one credential (upstream registry `transports[]` entry of
+	// format "openai-responses"). Empty means the provider has a single OpenAI
+	// lane and BaseURL is the only endpoint; set, a /v1/responses request is
+	// dialled here instead of BaseURL, with no other routing change.
+	ResponsesURL string
 	// ThinkingFormat mirrors the upstream registry's transport.thinkingFormat:
 	// the wire dialect this provider expects for reasoning fields ("" = the
 	// model's capability decides). Consumed by internal/thinking.resolveFormat.

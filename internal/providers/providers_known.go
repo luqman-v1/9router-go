@@ -518,6 +518,16 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme:           "bearer",
 		Format:               "openai",
 		PreserveCacheControl: true,
+		// Two more lanes on the same key, from upstream registry/qwencloud.js
+		// transports[] entries of format "claude" and "openai-responses". A
+		// /v1/messages request is dialled on the Anthropic-shaped endpoint and
+		// keeps the caller's Claude body; a /v1/responses request is dialled on
+		// the Responses endpoint and keeps its own. The Messages endpoint reads
+		// a raw x-api-key, not the Authorization bearer the other two use.
+		ClaudeMessagesURL: "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1/messages",
+		ClaudeAuthHeader:  "x-api-key",
+		ClaudeAuthScheme:  "raw",
+		ResponsesURL:      "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/responses",
 	},
 	"autoclaw": {
 		BaseURL:    "https://autoglm-api.autoglm.ai",

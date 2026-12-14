@@ -10,6 +10,7 @@ import (
 	"9router/proxy/internal/headerquota"
 	"9router/proxy/internal/providers"
 	internalproxy "9router/proxy/internal/proxy"
+	"9router/proxy/internal/translator"
 	"9router/proxy/internal/updater"
 )
 
@@ -51,6 +52,33 @@ func withClaudeMessagesLane(cfg *providers.ProviderConfig, connData *ConnectionD
 		cloned.BaseURL = cfg.ClaudeMessagesURL
 	}
 	cloned.StaticHeaders = providers.WithHeader(cfg.StaticHeaders, "anthropic-version", providers.AnthropicAPIVersion)
+	// The Messages endpoint may read a different credential header than the
+	// OpenAI lane does (upstream transports[].auth of the "claude" format).
+	if cfg.ClaudeAuthHeader != "" {
+		cloned.AuthHeader = cfg.ClaudeAuthHeader
+		if cfg.ClaudeAuthScheme != "" {
+			cloned.AuthScheme = cfg.ClaudeAuthScheme
+		}
+	}
+	return &cloned
+}
+
+// withResponsesLane moves a provider that declares a third, Responses-shaped
+// endpoint onto it, so a /v1/responses client keeps its own wire end to end
+// instead of being converted to Chat Completions and back (upstream
+// transports[] entry of format "openai-responses"). The copy rule is
+// withClaudeMessagesLane's, for the same reason: the registry entry is shared
+// by every request.
+func withResponsesLane(cfg *providers.ProviderConfig, connData *ConnectionData) *providers.ProviderConfig {
+	if cfg == nil || cfg.ResponsesURL == "" {
+		return cfg
+	}
+	cloned := *cfg
+	// A connection that overrode baseUrl named its own route, so the
+	// provider's Responses endpoint is only dialled when it did not.
+	if connData == nil || connData.BaseURL == "" {
+		cloned.BaseURL = cfg.ResponsesURL
+	}
 	return &cloned
 }
 
@@ -189,7 +217,21 @@ func (h *ChatHandler) getProviderConfigCtx(ctx context.Context, provider string,
 			baseCfg = &cloned
 		}
 	}
-	return h.applyProviderOverrides(ctx, provider, h.withCodexIdentity(provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg)))), nil
+	cfg := h.applyProviderOverrides(ctx, provider, h.withCodexIdentity(provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg))))
+	// A provider that publishes a third, Responses-shaped endpoint (upstream
+	// registry transports[] entry of format "openai-responses") serves a
+	// /v1/responses caller on it, so the body keeps its own wire end to end
+	// instead of being converted to Chat Completions and back. The lane is
+	// chosen here, on the client wire format the context carries, rather than
+	// as a registry-level format switch: the same key answers the Chat
+	// Completions and Messages lanes too, and a Chat caller must stay on
+	// BaseURL. Every reader of the config then sees one verdict —
+	// newResponsesContext leaves the body unconverted and
+	// tryForwardWithConnection picks the Responses forwarder.
+	if translator.IsResponsesClient(ctx) {
+		cfg = withResponsesLane(cfg, connData)
+	}
+	return cfg, nil
 }
 
 // resolveEdgeRelay returns the edge relay an assigned pool puts in front of a
