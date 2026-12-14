@@ -70,6 +70,62 @@ func TestRefreshAutoclawRoundTrip(t *testing.T) {
 	}
 }
 
+// Regression: stored connections key the device id as "deviceId" (camelCase,
+// written at login) while the executor passes "device_id" explicitly. The
+// background/usage refreshers read the stored blob, so reading only
+// "device_id" sent an empty device_id upstream and the vendor answered
+// code 400001 ("request data problem"), leaving idle accounts dead while
+// chat — which reads the apiKey triple — kept working.
+func TestRefreshAutoclawAcceptsCamelCaseDeviceID(t *testing.T) {
+	oldBase := autoclawBaseURL
+	defer func() { autoclawBaseURL = oldBase }()
+
+	var gotDeviceID string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Errorf("decode body: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		gotDeviceID = in["device_id"]
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"data":{"access_token":"at-2","refresh_token":"rt-2"}}`))
+	}))
+	defer srv.Close()
+	autoclawBaseURL = srv.URL
+
+	// Stored-blob shape: camelCase key only.
+	result, err := refreshAutoclaw(t.Context(), &Params{
+		RefreshToken:         "rt-1",
+		ProviderSpecificData: map[string]string{"deviceId": "did-camel"},
+	})
+	if err != nil {
+		t.Fatalf("refreshAutoclaw: %v", err)
+	}
+	if result == nil || result.AccessToken != "at-2" {
+		t.Fatalf("result = %+v, want access at-2", result)
+	}
+	if gotDeviceID != "did-camel" {
+		t.Errorf("device_id = %q, want %q (camelCase deviceId must be honoured)", gotDeviceID, "did-camel")
+	}
+
+	// snake_case still wins when both are present (executor path).
+	result, err = refreshAutoclaw(t.Context(), &Params{
+		RefreshToken:         "rt-1",
+		ProviderSpecificData: map[string]string{"device_id": "did-snake", "deviceId": "did-camel"},
+	})
+	if err != nil {
+		t.Fatalf("refreshAutoclaw (snake precedence): %v", err)
+	}
+	if result == nil {
+		t.Fatal("result = nil, want token")
+	}
+	if gotDeviceID != "did-snake" {
+		t.Errorf("device_id = %q, want %q (snake_case must win)", gotDeviceID, "did-snake")
+	}
+}
+
 func TestRefreshAutoclawRejectsEmptyRefreshToken(t *testing.T) {
 	_, err := refreshAutoclaw(t.Context(), &Params{})
 	if err == nil {

@@ -90,7 +90,16 @@ func refreshAutoclaw(ctx context.Context, p *Params) (*TokenResult, error) {
 
 	deviceID, baseURL := "", autoclawBaseURL
 	if p.ProviderSpecificData != nil {
+		// Connections store the device id under the camelCase key the login
+		// writes ("deviceId"); the snake_case key is what the executor
+		// passes explicitly. Accept both — reading only "device_id" sent an
+		// empty device_id on every background/usage refresh, which the
+		// vendor rejects with code 400001 while chat (which reads the
+		// apiKey triple) kept working.
 		deviceID = strings.TrimSpace(p.ProviderSpecificData["device_id"])
+		if deviceID == "" {
+			deviceID = strings.TrimSpace(p.ProviderSpecificData["deviceId"])
+		}
 		if custom := strings.TrimSpace(p.ProviderSpecificData["base_url"]); custom != "" {
 			baseURL = strings.TrimRight(custom, "/")
 		}

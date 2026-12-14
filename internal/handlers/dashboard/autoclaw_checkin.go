@@ -304,12 +304,26 @@ func (h *DashboardHandler) refreshAutoClawCheckinToken(ctx context.Context, a au
 			creds.adoptedRefreshToken = rt
 		}
 	}
+	psd := oauth.StringMap(mapFromAny(raw["providerSpecificData"]))
+	if psd == nil {
+		psd = map[string]string{}
+	}
+	// The stored blob keys the device id as "deviceId"; the refresher reads
+	// "device_id" first. Bridge it (and the apiKey triple's copy) so a
+	// check-in refresh never spends an empty device_id.
+	if strings.TrimSpace(psd["device_id"]) == "" {
+		if d := strings.TrimSpace(psd["deviceId"]); d != "" {
+			psd["device_id"] = d
+		} else if a.DeviceID != "" {
+			psd["device_id"] = a.DeviceID
+		}
+	}
 	result, err := oauth.Refresh(ctx, &oauth.Params{
 		Client:               &http.Client{Timeout: usageHTTPTimeout},
 		Provider:             providers.ResolveAlias(conn.Provider),
 		RefreshToken:         creds.refreshTokenFor(),
 		AccessToken:          creds.accessToken(),
-		ProviderSpecificData: oauth.StringMap(mapFromAny(raw["providerSpecificData"])),
+		ProviderSpecificData: psd,
 		Force:                true,
 	})
 	if err != nil {
