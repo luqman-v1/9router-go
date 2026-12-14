@@ -23,23 +23,25 @@ import (
 )
 
 // Gemini Live API realtime STT transport. Port of
-// open-sse/handlers/geminiLiveStt.js (upstream v0.5.91).
+// open-sse/handlers/geminiLiveStt.js (upstream v0.5.131).
 //
 // The REST generateContent path only transcribes whole files inline. The Live
-// API's `:bidiGenerateContent` WebSocket is the streaming counterpart: audio
-// goes up as realtimeInput mediaChunks and the server pushes incremental
-// `serverContent.inputTranscription` events back. This file owns the socket
-// lifecycle only — the response envelope stays the engine's single STT shape.
+// API's BidiGenerateContent WebSocket is the streaming counterpart: audio goes
+// up as realtimeInput.audio (PCM 16 kHz — containers are decoded up front) and
+// the server pushes incremental `serverContent.inputTranscription` events back.
+// This file owns the socket lifecycle only — the response envelope stays the
+// engine's single STT shape.
 
 const (
 	geminiLiveSetupTimeout = 10 * time.Second  // open → setupComplete
 	geminiLiveTurnTimeout  = 60 * time.Second  // audio streamed → turnComplete
 	geminiLiveMaxTimeout   = 300 * time.Second // clamp ceiling for caller-supplied knobs
 	geminiLiveChunkBytes   = 16 * 1024         // ~0.5s of 16-bit 16kHz mono PCM
-	// geminiLiveGoAwayReconnects is how many goAway advisories a single call may
-	// rotate through: the socket is re-dialled, setup replayed, and audio
-	// resumed from the offset already sent.
-	geminiLiveGoAwayReconnects = 1
+	// geminiLiveSampleRate is the PCM rate the Live API expects;
+	// geminiLivePCMMime is its declared content type. Raw uploads in this
+	// format skip ffmpeg; everything else is decoded up front.
+	geminiLiveSampleRate = 16000
+	geminiLivePCMMime    = "audio/pcm;rate=16000"
 )
 
 // liveSTTError carries the HTTP status so the caller shapes the same error
@@ -76,199 +78,184 @@ type liveFrame struct {
 		Message string `json:"message"`
 		Status  any    `json:"status"`
 	} `json:"error"`
-	GoAway *struct {
-		Time string `json:"time"`
-	} `json:"goAway"`
+	// SetupComplete is the top-level ack; audio may only stream after it.
+	SetupComplete any                `json:"setupComplete"`
 	ServerContent *liveServerContent `json:"serverContent"`
 }
 
-// liveSTTSession owns one transcription call across however many sockets the
-// goAway advisories cost.
+// liveSTTSession owns one transcription call on a single socket: a fresh
+// socket is a fresh session, so goAway byte-offset resume is dropped.
 type liveSTTSession struct {
-	wsURL    string
-	token    string
-	model    string
-	audio    []byte
-	mimeType string
-	system   string
-	form     map[string]string
-
-	text       string
-	chunks     []string
-	sent       int // audio prefix already handed to the current socket
-	streamed   bool
-	goAwayLeft int
-
-	dialer *websocket.Dialer
+	wsURL     string
+	model     string
+	audio     []byte
+	system    string
+	form      map[string]string
+	dialer    *websocket.Dialer
+	setupDone bool
 }
 
 // transcribeGeminiLive streams one audio file through the Live bidirectional
-// socket and returns the accumulated transcript.
+// socket and returns the accumulated transcript. Containers are decoded to
+// 16 kHz PCM16 up front; raw 16 kHz PCM uploads skip ffmpeg.
 func transcribeGeminiLive(ctx context.Context, baseURL, model, token string, audio []byte, mimeType string, form map[string]string) (*liveSTTResult, error) {
 	if len(audio) == 0 {
 		return nil, liveErrf(http.StatusBadRequest, "Empty audio file")
 	}
+	rawPCM := strings.ReplaceAll(strings.ToLower(mimeType), " ", "") == geminiLivePCMMime
+	if rawPCM {
+		if len(audio)%2 != 0 || len(audio) > codexMaxAudioSeconds*geminiLiveSampleRate*2 {
+			return nil, liveErrf(http.StatusBadRequest, "Invalid PCM audio length")
+		}
+	} else {
+		decoded, err := decodePCMAudio(ctx, audio, geminiLiveSampleRate)
+		if err != nil {
+			return nil, err
+		}
+		audio = decoded
+	}
 
-	wsURL, err := toLiveWSURL(baseURL, model, token)
+	wsURL, err := toLiveWSURL(baseURL, token)
 	if err != nil {
 		return nil, err
 	}
-
 	session := &liveSTTSession{
-		wsURL:      wsURL,
-		model:      model,
-		audio:      audio,
-		mimeType:   mimeType,
-		system:     liveSystemInstruction(form),
-		form:       form,
-		goAwayLeft: geminiLiveGoAwayReconnects,
-		dialer:     websocket.DefaultDialer,
+		wsURL:  wsURL,
+		model:  model,
+		audio:  audio,
+		system: liveSystemInstruction(form),
+		form:   form,
+		dialer: websocket.DefaultDialer,
 	}
 	return session.run(ctx)
 }
 
 func (s *liveSTTSession) run(ctx context.Context) (*liveSTTResult, error) {
 	result := &liveSTTResult{}
-
-	for {
-		socket, _, err := s.dialer.DialContext(ctx, s.wsURL, nil)
-		if err != nil {
-			if strings.TrimSpace(result.text) != "" {
-				return result, nil
-			}
-			return nil, liveErrf(http.StatusBadGateway, "Gemini Live websocket connection failed")
+	socket, resp, err := s.dialer.DialContext(ctx, s.wsURL, nil)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, liveErrf(http.StatusGatewayTimeout, "Transcription cancelled")
 		}
-
-		done, err := s.converse(ctx, socket, result)
-		socket.Close()
-		if done || err != nil {
-			return result, err
-		}
-		// A goAway rotated the socket: the transcript survives, and audio
-		// resumes from the offset already sent.
+		return nil, liveErrf(http.StatusBadGateway, "Gemini Live websocket connection failed")
 	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	defer func() { _ = socket.Close() }()
+	return result, s.converse(ctx, socket, result)
 }
 
-// converse drives one socket. It reports done=true when the turn completed or
-// closed with a partial transcript, and (false, nil) when a goAway asked for a
-// rotation before the deadline.
-func (s *liveSTTSession) converse(ctx context.Context, socket *websocket.Conn, result *liveSTTResult) (bool, error) {
-	if err := socket.WriteJSON(map[string]any{"setup": map[string]any{
+// converse drives the single socket: setup → wait for the top-level
+// setupComplete ack → stream PCM audio + audioStreamEnd → turnComplete.
+func (s *liveSTTSession) converse(ctx context.Context, socket *websocket.Conn, result *liveSTTResult) error {
+	setup := map[string]any{
 		"model": "models/" + s.model,
 		"generationConfig": map[string]any{
-			"responseModalities":      []string{"TEXT"},
+			"responseModalities":      []string{s.responseModality()},
 			"inputAudioTranscription": map[string]any{},
 		},
-		"systemInstruction": map[string]any{
-			"parts": []any{map[string]any{"text": s.system}},
-		},
-	}}); err != nil {
-		return false, liveErrf(http.StatusBadGateway, "Gemini Live socket closed while sending setup")
 	}
-
+	if !s.transcriptionOnly() {
+		setup["systemInstruction"] = map[string]any{
+			"parts": []any{map[string]any{"text": s.system}},
+		}
+	}
+	if err := socket.WriteJSON(map[string]any{"setup": setup}); err != nil {
+		return liveErrf(http.StatusBadGateway, "Gemini Live socket closed while sending setup")
+	}
 	for {
 		if err := socket.SetReadDeadline(time.Now().Add(s.nextTimeout())); err != nil {
-			return false, liveErrf(http.StatusBadGateway, "Gemini Live socket setup failed")
+			return liveErrf(http.StatusBadGateway, "Gemini Live socket setup failed")
 		}
 		_, data, err := socket.ReadMessage()
 		if err != nil {
 			if ctx.Err() != nil {
-				return true, ctx.Err()
+				return liveErrf(http.StatusGatewayTimeout, "Transcription cancelled")
 			}
 			// A partial transcript beats a hard error on a graceful close;
 			// silence is a hard error.
-			if strings.TrimSpace(result.text) != "" {
-				return true, nil
+			var closeErr *websocket.CloseError
+			if errors.As(err, &closeErr) && closeErr.Code == websocket.CloseNormalClosure && strings.TrimSpace(result.text) != "" {
+				return nil
 			}
-			return true, liveErrf(http.StatusBadGateway, "Gemini Live socket closed before completion")
+			return liveErrf(http.StatusBadGateway, "Gemini Live socket closed before completion")
 		}
-
 		var frame liveFrame
 		if err := json.Unmarshal(data, &frame, handlerutil.UpstreamBody); err != nil {
 			continue // non-JSON frames carry no Live API semantics
 		}
-
 		if frame.Error != nil {
 			status := ""
 			if frame.Error.Status != nil {
 				status = fmt.Sprintf(" (%v)", frame.Error.Status)
 			}
-			return true, liveErrf(http.StatusBadGateway, "Gemini Live error%s: %s", status, frame.Error.Message)
+			return liveErrf(http.StatusBadGateway, "Gemini Live error%s: %s", status, frame.Error.Message)
 		}
-
+		if frame.SetupComplete != nil && !s.setupDone {
+			s.setupDone = true
+			if err := s.streamAudio(socket); err != nil {
+				return err
+			}
+			continue
+		}
+		// Server content is only meaningful after the setup ack.
+		if !s.setupDone || frame.ServerContent == nil {
+			continue
+		}
 		if delta := liveTranscriptionDelta(frame); delta != "" {
 			result.text += delta
 			result.chunks = append(result.chunks, delta)
 		}
-
-		if frame.ServerContent == nil {
-			if frame.GoAway != nil && s.tryRotate(frame.GoAway.Time) {
-				return false, nil
-			}
-			continue
-		}
-
-		if frame.ServerContent.SetupComplete {
-			s.streamed = true
-			if err := s.streamAudioAndPrompt(socket); err != nil {
-				return true, err
-			}
-			continue
-		}
 		if frame.ServerContent.TurnComplete {
-			return true, nil
+			return nil
 		}
 	}
+}
+
+// transcriptionOnly: gemini-3.5-transcribe-live answers TEXT and takes no
+// system instruction; conversational live models keep AUDIO plus the prompt.
+func (s *liveSTTSession) transcriptionOnly() bool {
+	return strings.HasPrefix(s.model, "gemini-3.5-transcribe-live")
+}
+
+func (s *liveSTTSession) responseModality() string {
+	if s.transcriptionOnly() {
+		return "TEXT"
+	}
+	return "AUDIO"
 }
 
 // nextTimeout is the read deadline for the next frame: the setup budget before
 // setupComplete, the turn budget after audio has been streamed.
 func (s *liveSTTSession) nextTimeout() time.Duration {
-	if s.streamed {
+	if s.setupDone {
 		return liveTimeoutField(s.form, "turn_timeout_ms", geminiLiveTurnTimeout)
 	}
 	return liveTimeoutField(s.form, "setup_timeout_ms", geminiLiveSetupTimeout)
 }
 
-// tryRotate spends one goAway advisory. The server names the instant it will
-// force-close; rotating before that is the graceful play. Once the budget is
-// spent a later goAway is left to the close path, which settles on the partial
-// transcript.
-func (s *liveSTTSession) tryRotate(goAwayTime string) bool {
-	if s.goAwayLeft <= 0 {
-		return false
-	}
-	s.goAwayLeft--
-	return true
-}
-
-// streamAudioAndPrompt sends every audio byte not yet sent as realtimeInput
-// mediaChunks, then the flushing user turn that yields turnComplete.
-func (s *liveSTTSession) streamAudioAndPrompt(socket *websocket.Conn) error {
-	for s.sent < len(s.audio) {
-		end := min(s.sent+geminiLiveChunkBytes, len(s.audio))
+// streamAudio sends the whole buffer as realtimeInput.audio PCM chunks and
+// closes the stream with audioStreamEnd.
+func (s *liveSTTSession) streamAudio(socket *websocket.Conn) error {
+	for off := 0; off < len(s.audio); off += geminiLiveChunkBytes {
+		end := min(off+geminiLiveChunkBytes, len(s.audio))
 		frame := map[string]any{
 			"realtimeInput": map[string]any{
-				"mediaChunks": []any{map[string]any{
-					"mimeType": s.mimeType,
-					"data":     base64.StdEncoding.EncodeToString(s.audio[s.sent:end]),
-				}},
+				"audio": map[string]any{
+					"mimeType": geminiLivePCMMime,
+					"data":     base64.StdEncoding.EncodeToString(s.audio[off:end]),
+				},
 			},
 		}
 		if err := socket.WriteJSON(frame); err != nil {
 			return liveErrf(http.StatusBadGateway, "Gemini Live socket closed while streaming audio")
 		}
-		s.sent = end
 	}
-	// Final user turn: flushes the recognizer and yields turnComplete.
-	err := socket.WriteJSON(map[string]any{
-		"clientContent": map[string]any{
-			"turns":        []any{map[string]any{"parts": []any{map[string]any{"text": s.system}}}},
-			"turnComplete": true,
-		},
-	})
-	if err != nil {
-		return liveErrf(http.StatusBadGateway, "Gemini Live socket closed while streaming audio")
+	if err := socket.WriteJSON(map[string]any{
+		"realtimeInput": map[string]any{"audioStreamEnd": true},
+	}); err != nil {
+		return liveErrf(http.StatusBadGateway, "Gemini Live socket closed before audio ended")
 	}
 	return nil
 }
@@ -320,9 +307,10 @@ func liveTimeoutField(form map[string]string, key string, fallback time.Duration
 	return d
 }
 
-// toLiveWSURL turns a REST base (https://host/v1beta/models) into the Live
-// WebSocket endpoint (wss://host/ws/api/v1beta/models/<model>:bidiGenerateContent).
-func toLiveWSURL(baseURL, model, token string) (string, error) {
+// toLiveWSURL turns a REST base (https://host/v1beta/models) into Google's
+// documented Live WebSocket endpoint
+// (wss://host/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent).
+func toLiveWSURL(baseURL, token string) (string, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
 		return "", liveErrf(http.StatusBadGateway, "Gemini Live base URL is unparseable: %s", baseURL)
@@ -335,11 +323,9 @@ func toLiveWSURL(baseURL, model, token string) (string, error) {
 	default:
 		return "", liveErrf(http.StatusBadGateway, "Gemini Live needs an http(s) base URL, got %q", baseURL)
 	}
-	if !strings.HasPrefix(u.Path, "/ws/") {
-		u.Path = "/ws/api" + u.Path
-	}
-	return fmt.Sprintf("%s/%s:bidiGenerateContent?key=%s",
-		strings.TrimRight(u.String(), "/"), url.PathEscape(model), url.QueryEscape(token)), nil
+	u.Path = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+	u.RawQuery = "key=" + url.QueryEscape(token)
+	return u.String(), nil
 }
 
 // parseLiveSTTForm pulls the multipart fields this transport reads out of a

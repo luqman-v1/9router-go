@@ -21,9 +21,6 @@ const (
 	codexMaxAudioBytes = 25 * 1024 * 1024
 	// codexMaxAudioSeconds caps the decoded audio (120 s).
 	codexMaxAudioSeconds = 120
-	// codexMaxPCMBytes is what codexMaxAudioSeconds of mono 24 kHz 16-bit
-	// audio occupies.
-	codexMaxPCMBytes = codexMaxAudioSeconds * 24000 * 2
 	// codexSampleRate is the rate of both the decoded PCM and the WAV header.
 	codexSampleRate = 24000
 )
@@ -60,14 +57,18 @@ func buildWav(pcm []byte) []byte {
 	return wav
 }
 
-// convertAudio decodes the uploaded file to mono 24 kHz PCM16 with ffmpeg and
-// wraps it in a WAV container. The input is staged in a private temporary
-// directory that is removed on both success and failure, the decoder runs
-// single-threaded against a whitelisted set of demuxers, and a recording
-// longer than codexMaxAudioSeconds is killed and refused rather than
-// truncated.
-func convertAudio(fileBytes []byte) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "9router-codex-stt-")
+// decodePCMAudio decodes an uploaded container to mono PCM16 at sampleRate
+// with ffmpeg, shared by the Codex and Gemini Live STT transports (upstream
+// decodePcmAudio). The input is staged in a private temporary directory that
+// is removed on both success and failure, the decoder runs single-threaded
+// against a whitelisted set of demuxers, and a recording longer than
+// codexMaxAudioSeconds is killed and refused rather than truncated.
+func decodePCMAudio(ctx context.Context, fileBytes []byte, sampleRate int) ([]byte, error) {
+	if len(fileBytes) > codexMaxAudioBytes {
+		return nil, codexSTTFailure(413, "Audio exceeds size limit")
+	}
+	maxPCMBytes := codexMaxAudioSeconds * sampleRate * 2
+	dir, err := os.MkdirTemp("", "9router-stt-")
 	if err != nil {
 		return nil, codexSTTFailure(502, "Audio conversion failed")
 	}
@@ -77,21 +78,20 @@ func convertAudio(fileBytes []byte) ([]byte, error) {
 	if err := os.WriteFile(input, fileBytes, 0o600); err != nil {
 		return nil, codexSTTFailure(502, "Audio conversion failed")
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ffCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg",
+	cmd := exec.CommandContext(ffCtx, "ffmpeg",
 		"-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1",
 		"-protocol_whitelist", "file,pipe", "-format_whitelist", "wav,mp3,mov,matroska,webm,ogg,flac,aac",
 		"-i", input, "-map", "0:a:0", "-vn", "-t", fmt.Sprintf("%.2f", float64(codexMaxAudioSeconds)+0.01),
-		"-threads", "1", "-ac", "1", "-ar", fmt.Sprint(codexSampleRate), "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
+		"-threads", "1", "-ac", "1", "-ar", fmt.Sprint(sampleRate), "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
 	)
 	cmd.Stderr = nil
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, codexSTTFailure(503, "ffmpeg is required for transcription")
 	}
-	if ctx.Err() != nil {
+	if ffCtx.Err() != nil || ctx.Err() != nil {
 		return nil, codexSTTFailure(504, "Audio conversion timed out")
 	}
 	if err != nil {
@@ -102,8 +102,18 @@ func convertAudio(fileBytes []byte) ([]byte, error) {
 	if len(out) == 0 {
 		return nil, codexSTTFailure(400, "Invalid or unsupported audio")
 	}
-	if len(out) > codexMaxPCMBytes {
+	if len(out) > maxPCMBytes {
 		return nil, codexSTTFailure(400, fmt.Sprintf("Audio duration exceeds %d seconds", codexMaxAudioSeconds))
 	}
-	return buildWav(out), nil
+	return out, nil
+}
+
+// convertAudio decodes the uploaded file to mono 24 kHz PCM16 with ffmpeg and
+// wraps it in a WAV container.
+func convertAudio(fileBytes []byte) ([]byte, error) {
+	pcm, err := decodePCMAudio(context.Background(), fileBytes, codexSampleRate)
+	if err != nil {
+		return nil, err
+	}
+	return buildWav(pcm), nil
 }
