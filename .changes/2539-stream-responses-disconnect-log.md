@@ -1,0 +1,3 @@
+### Streams
+
+- A Responses client that closes the socket on the terminal event (`response.completed` — the Responses wire has no `[DONE]` sentinel) no longer logs a disconnect line per completed call: the stall reader's client-cancel line is debug-only, matching the demotion upstream made in `createStreamController`. The stream's own outcome log stays the authoritative record. Upstream parity: decolua/9router `c4af43fa`.
