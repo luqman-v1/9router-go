@@ -476,7 +476,7 @@ var (
 	reAnsiOSC           = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 	rePytestBanner      = regexp.MustCompile(`=+\s+test session starts\s+=+`)
 	rePytestFailuresHdr = regexp.MustCompile(`(?m)^=+\s+(?:FAILURES|ERRORS)\s+=+\s*$`)
-	reGoTestFailLine    = regexp.MustCompile(`(?m)^--- FAIL:|^FAIL\b|^panic:`)
+	reGoTestFailLine    = regexp.MustCompile(`(?m)^--- FAIL:|^FAIL\t|^panic:`)
 	reGoTestJSON        = regexp.MustCompile(`"Action"\s*:\s*"(?:output|fail|pass|skip)"`)
 )
 
