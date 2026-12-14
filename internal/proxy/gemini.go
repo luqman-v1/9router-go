@@ -154,6 +154,19 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 	// header map and never reads cfg.StaticHeaders.
 	headers = providers.ApplyHeaderOverrides(headers, cfg.HeaderOverrides)
 
+	// Antigravity lane: upstream 2ed59a16 mirrors the native request identity
+	// (the translator adds the labels) and bounds 429 re-sends. An identical
+	// re-send of a request the upstream already refused with a bare 429 is
+	// answered here — zero upstream calls.
+	antigravityLane := projectID != "" && cfg.Format != "gemini-cli"
+	var budget429 antigravity429Budget
+	if antigravityLane {
+		budget429.max = antigravity429AttemptBudget()
+		if replay := antigravityRefusalReplay(ctx, sendBody); replay != nil {
+			return nil, replay
+		}
+	}
+
 	req, err := http.NewRequestWithContext(ctx, "POST", requestURL, bytes.NewReader(sendBody))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -179,34 +192,49 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 	// "Individual quota reached" marker), the backend flagged the
 	// systemInstruction shape itself. Retry once with the
 	// systemInstruction folded into contents[0].
-	if resp.StatusCode == http.StatusTooManyRequests && projectID != "" && cfg.Format != "gemini-cli" {
+	if resp.StatusCode == http.StatusTooManyRequests && antigravityLane {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, constants.UpstreamErrLimit))
 		_ = resp.Body.Close()
+		// Upstream 2ed59a16: every upstream 429 spends the request's budget,
+		// and a bare one is remembered so the identical re-send is answered
+		// locally instead of reaching Google again.
+		retryAllowed := budget429.spend()
 		if isBareResourceExhausted(errBody) {
-			// Translate the OpenAI body to Gemini, move the systemInstruction,
-			// then re-wrap for Antigravity.
-			geminiBody, terr := translator.TranslateOpenAIToGeminiWithSession(body, handlerutil.GetSessionID(ctx), apiKeyID)
-			if terr == nil {
-				if rewritten, ok := translator.MoveSystemInstructionToContents(geminiBody); ok {
-					sessID := handlerutil.GetSessionID(ctx)
-					rewrapped, werr := translator.WrapForAntigravity(rewritten, projectID, modelName, sessID)
-					if werr == nil {
-						log.Warn("gemini", "retrying with systemInstruction moved to contents[0]", "model", modelName)
-						reqRetry, rerr := http.NewRequestWithContext(ctx, "POST", requestURL, bytes.NewReader(rewrapped))
-						if rerr == nil {
-							for k, v := range headers {
-								reqRetry.Header.Set(k, v)
-							}
-							if respRetry, derr := client.Do(reqRetry); derr == nil {
-								UnwrapIdentityGzip(reqRetry, respRetry)
-								if respRetry.StatusCode == http.StatusOK {
-									return respRetry, nil
+			antigravityRememberBare429Refusal(ctx, sendBody, resp)
+			// The re-send only happens while the request still has budget:
+			// once it is gone the 429 goes back to the caller as-is.
+			if retryAllowed {
+				// Translate the OpenAI body to Gemini, move the systemInstruction,
+				// then re-wrap for Antigravity.
+				geminiBody, terr := translator.TranslateOpenAIToGeminiWithSession(body, handlerutil.GetSessionID(ctx), apiKeyID)
+				if terr == nil {
+					if rewritten, ok := translator.MoveSystemInstructionToContents(geminiBody); ok {
+						sessID := handlerutil.GetSessionID(ctx)
+						rewrapped, werr := translator.WrapForAntigravity(rewritten, projectID, modelName, sessID)
+						if werr == nil {
+							log.Warn("gemini", "retrying with systemInstruction moved to contents[0]", "model", modelName)
+							reqRetry, rerr := http.NewRequestWithContext(ctx, "POST", requestURL, bytes.NewReader(rewrapped))
+							if rerr == nil {
+								for k, v := range headers {
+									reqRetry.Header.Set(k, v)
 								}
-								errBodyRetry, _ := io.ReadAll(io.LimitReader(respRetry.Body, constants.UpstreamErrLimit))
-								_ = respRetry.Body.Close()
-								log.Warn("gemini", "retry with moved systemInstruction also failed", "status", respRetry.StatusCode, "body", string(errBodyRetry[:min(500, len(errBodyRetry))]))
-								// Return the original 429 so the combo loop can rotate.
-								return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header}
+								if respRetry, derr := client.Do(reqRetry); derr == nil {
+									UnwrapIdentityGzip(reqRetry, respRetry)
+									if respRetry.StatusCode == http.StatusOK {
+										return respRetry, nil
+									}
+									errBodyRetry, _ := io.ReadAll(io.LimitReader(respRetry.Body, constants.UpstreamErrLimit))
+									_ = respRetry.Body.Close()
+									// The re-send's own bare 429 is remembered too,
+									// so a client that repeats it hits the local
+									// block with a doubled wait.
+									if respRetry.StatusCode == http.StatusTooManyRequests && isBareResourceExhausted(errBodyRetry) {
+										antigravityRememberBare429Refusal(ctx, rewrapped, respRetry)
+									}
+									log.Warn("gemini", "retry with moved systemInstruction also failed", "status", respRetry.StatusCode, "body", string(errBodyRetry[:min(500, len(errBodyRetry))]))
+									// Return the original 429 so the combo loop can rotate.
+									return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header}
+								}
 							}
 						}
 					}

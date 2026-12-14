@@ -192,11 +192,24 @@ func WrapAntigravityImageRequest(prompt, base64Input, projectID, cleanModel, asp
 			"aspectRatio": aspectRatio,
 		},
 	}
+	// Gemini 4 models reject sampling parameters; the native client never
+	// sends them (upstream stripGemini4SamplingParams).
+	if isHydrogenModel(cleanModel) {
+		for _, k := range antigravitySamplingParams {
+			delete(genConfig, k)
+		}
+	}
+
+	// Image identity: the same native requestId + labels pair the chat lane
+	// builds (main's refactored helpers).
+	requestID := antigravityBuildRequestID(sess, cleanModel, "image_gen", 1)
+	labels, _ := antigravityIdentityForID(requestID, cleanModel)
 
 	reqPayload := map[string]any{
 		"contents":         contents,
 		"generationConfig": genConfig,
 		"sessionId":        sess,
+		"labels":           labels,
 	}
 
 	reqJSON, err := json.Marshal(reqPayload)
@@ -209,7 +222,7 @@ func WrapAntigravityImageRequest(prompt, base64Input, projectID, cleanModel, asp
 		Model:       cleanModel,
 		UserAgent:   "antigravity",
 		RequestType: "image_gen",
-		RequestID:   antigravityBuildRequestID(sess, cleanModel, "image_gen", 1),
+		RequestID:   requestID,
 		Request:     reqJSON,
 	}
 
