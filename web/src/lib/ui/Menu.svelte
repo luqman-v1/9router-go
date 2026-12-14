@@ -177,11 +177,20 @@
     aria-label={label}
     disabled={disabled}
     onclick={toggle}
+    onkeydown={(e) => {
+      // A closed menu button opens on ArrowDown (WAI-ARIA menu button) and
+      // lands focus on the first item; an open one is already navigated by
+      // the panel's own handler, so this only fires while closed.
+      if (!open && e.key === 'ArrowDown') {
+        e.preventDefault()
+        void toggle()
+      }
+    }}
     class="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-main shadow-sm transition-colors hover:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 disabled:opacity-50 sm:px-3 sm:text-sm {fullWidth
       ? 'w-full justify-center py-2.5 text-sm'
       : iconOnly
         ? compact
-          ? 'size-7 justify-center rounded-lg bg-transparent p-0 shadow-none sm:px-0'
+          ? 'size-9 justify-center rounded-lg bg-transparent p-0 shadow-none sm:px-0'
           : 'w-9 justify-center bg-transparent px-0 py-0 shadow-none'
         : ''}"
   >

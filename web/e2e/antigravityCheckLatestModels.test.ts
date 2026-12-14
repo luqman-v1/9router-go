@@ -52,6 +52,14 @@ describe('Check Latest Models on Antigravity', () => {
 
     const actions = page.getByRole('button', { name: 'Model actions' })
     const menu = page.getByRole('menu', { name: 'Model actions' })
+    // ArrowDown on the closed trigger opens the menu (WAI-ARIA menu button)
+    // and moves focus into the panel; Escape returns focus to the trigger.
+    await actions.press('ArrowDown')
+    await menu.waitFor()
+    expect(await menu.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+    expect(await actions.evaluate((el) => el === document.activeElement)).toBe(true)
     await actions.press('Enter')
     await menu.waitFor()
     expect(await menu.evaluate((el) => el.contains(document.activeElement))).toBe(true)
