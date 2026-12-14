@@ -102,8 +102,28 @@ func comboPassRetryWait(earliest time.Duration, rateLimited bool) time.Duration 
 	return earliest
 }
 
+// billingHoldoutCooldown is the account hold-out for a billing-exhausted
+// (HTTP 402) upstream: a topped-out balance resets on a billing cycle, not a
+// rate-limit window, so the account waits out a day instead of re-entering
+// rotation to burn guaranteed 402s (issue #2330). The window is measured from
+// the response's reset hint when the response carries one; this constant is
+// the fallback. Operator-behaviour reference: 9router-pro v0.5.109-pro.33
+// ("Billing-exhausted 402 hold-out (XRouter #57)") — 24h, released early by a
+// healthy usage read.
+const billingHoldoutCooldown = 24 * time.Hour
+
+// billingHoldoutMaxCooldown caps a 402 reset hint. A billing cycle is monthly
+// at most (pro.33's longest named 402 lock is "until the next UTC month"), so
+// a hint past 31 days is malformed rather than a window to honour.
+const billingHoldoutMaxCooldown = 31 * 24 * time.Hour
+
 // retryableCooldownSec returns how long a failed account must stay out of
 // rotation, in seconds, given the classifier's own backoff as the baseline.
+//
+// A billing-exhausted 402 is held out on the billing window: the response's
+// reset hint when it carries one, else the long hold-out — never the generic
+// quota cooldown the classifier answers with, and not the 2h maxCooldownFor
+// cap, which is a rate-limit ceiling.
 //
 // A 429 names the window the account is out for, in either direction: honour a
 // long one and the next request no longer re-picks an exhausted account (the
@@ -114,6 +134,12 @@ func comboPassRetryWait(earliest time.Duration, rateLimited bool) time.Duration 
 // status keeps the quota-reset reading it has always had. maxResetCooldown
 // stops a hostile or nonsensical duration from parking an account forever.
 func retryableCooldownSec(statusCode int, base time.Duration, ue *upstreamError, provider string) int {
+	if statusCode == http.StatusPaymentRequired {
+		if wait, ok := retryAfterWait(ue); ok {
+			return ceilSeconds(min(wait, billingHoldoutMaxCooldown))
+		}
+		return ceilSeconds(billingHoldoutCooldown)
+	}
 	cooldown := base
 	if statusCode == http.StatusTooManyRequests {
 		if wait, ok := retryAfterWait(ue); ok {

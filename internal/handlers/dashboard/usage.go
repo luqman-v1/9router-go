@@ -156,6 +156,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 			if retried, retryOK := fetchProviderUsage(r.Context(), conn.Provider, data); retryOK {
 				h.recoverClaudeUsageLocks(r.Context(), conn, retried)
 				h.releaseRateLimitLocksOnUsage(r.Context(), connID, retried, readStartedAt)
+				h.releaseBillingHoldoutOnUsage(r.Context(), connID, retried, readStartedAt)
 				handlerutil.WriteJSON(w, http.StatusOK, retried.toResponse())
 				return
 			}
@@ -165,6 +166,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 		h.syncCodexPlanFromUsage(r.Context(), conn, data, res.plan)
 		h.recoverClaudeUsageLocks(r.Context(), conn, res)
 		h.releaseRateLimitLocksOnUsage(r.Context(), connID, res, readStartedAt)
+		h.releaseBillingHoldoutOnUsage(r.Context(), connID, res, readStartedAt)
 		handlerutil.WriteJSON(w, http.StatusOK, res.toResponse())
 		return
 	}
@@ -188,6 +190,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 
 			res := fetchAntigravityDashboardUsage(ctx, accessToken, projectID)
 			h.releaseRateLimitLocksOnUsage(r.Context(), connID, res, readStartedAt)
+			h.releaseBillingHoldoutOnUsage(r.Context(), connID, res, readStartedAt)
 			handlerutil.WriteJSON(w, http.StatusOK, res.toResponse())
 			return
 		}
