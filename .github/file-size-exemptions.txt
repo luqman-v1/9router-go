@@ -5,4 +5,6 @@
 web/src/lib/models.ts	auto-generated catalog data
 internal/providers/provider_registry.go	generated provider metadata (DO NOT EDIT)
 internal/providers/registry_models.go	large static provider model catalog/data
+internal/providers/providers_known.go	static known-provider config table (data, not logic)
+internal/providers/caps_tables.go	static capability data tables (data, not logic)
 tools/sitegen/wiki_template.go	template/data blob
