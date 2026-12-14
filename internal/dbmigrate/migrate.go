@@ -387,12 +387,12 @@ func insertChunk(ctx context.Context, tx *sql.Tx, table string, cols []string, r
 			if i > 0 {
 				sb.WriteString(", ")
 			}
-			if legacy {
-				fmt.Fprintf(&sb, "$%d::jsonb", len(args)+1)
-			} else {
-				fmt.Fprintf(&sb, "$%d", len(args)+1)
-			}
 			if v, ok := row[c]; ok {
+				if legacy {
+					fmt.Fprintf(&sb, "$%d::jsonb", len(args)+1)
+				} else {
+					fmt.Fprintf(&sb, "$%d", len(args)+1)
+				}
 				if legacy {
 					b, err := json.Marshal(v)
 					if err != nil {
