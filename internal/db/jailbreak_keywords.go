@@ -43,16 +43,28 @@ func canonicalBindingID(id string) string {
 //	         hostile pattern costs linear time rather than hanging the
 //	         request path.
 //
-// Precedence when several rules match one request, highest first:
+// Precedence when several rules match one request, highest first. The tiers
+// below are the documented injection order — global, key, combo, variant,
+// model+key — in the shape this store already had: the global exclude list is
+// the "global" tier, key-scoped bindings are "key", an exact binding on the
+// id the client sent is "combo" (a combo name binds here, and so does a raw
+// model requested directly), a variant is its own tier, and exact bindings or
+// keywords on the forwarded leg ids are "model+key".
 //
-//  1. an exact model/combo binding — the pre-keyword behaviour, unchanged.
-//     An exact binding stays authoritative even when its preset prompt is
-//     empty: binding a model to an empty preset means "inject nothing here".
-//  2. a keyword on the id the client sent, before a keyword on a forwarded
-//     leg id — the request's primary id outranks what it resolves to.
-//  3. among keyword hits on the same id, the longest keyword wins; a length
-//     tie goes to the lowest preset id, so the answer never depends on map
-//     iteration order.
+//  1. the global exclude list — absolute, before any preset.
+//  2. an exact binding scoped to the request's API key.
+//  3. an exact binding on the id the client sent. An exact binding stays
+//     authoritative even when its preset prompt is empty: binding a model to
+//     an empty preset means "inject nothing here".
+//  4. a variant matched on the id the client sent. Only the client id is
+//     consulted, so a variant used as a member of another combo — which
+//     expands to its backing model and never surfaces its own name —
+//     injects nothing.
+//  5. an exact binding on a forwarded leg id, then keyword rules on any
+//     candidate id. A keyword on the id the client sent outranks one on a
+//     forwarded leg id; among hits on the same id the longest keyword wins,
+//     and a length tie goes to the lowest preset id, so the answer never
+//     depends on map iteration order.
 //
 // Keyword rules live inside the preset, so deleting a preset removes its rules
 // with it, and the resolution snapshot is rebuilt after any jailbreak write.
@@ -140,6 +152,10 @@ type jailbreakRuleset struct {
 	// They outrank the same model's entry in exact, so a resold key can carry
 	// a different persona than the operator's own.
 	keyExact map[string]map[string]JailbreakModelConfig
+	// variants maps a variant name to its record. The variant tier is
+	// consulted on the id the client sent only, which is what keeps a
+	// variant used inside another combo from injecting.
+	variants map[string]*JailbreakVariant
 }
 
 // ResolveJailbreakDoc resolves the injection document for one request. ids are
@@ -185,26 +201,41 @@ func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDo
 		}
 	}
 
-	for _, id := range ids {
-		if id == "" {
-			continue
+	// Combo tier: an exact binding on the id the client sent — a combo name,
+	// or a raw model requested directly. Splitting the id list here (client
+	// id before forwarded legs) is what puts the variant tier above
+	// model+key; a request whose client id has no binding walks the same ids
+	// in the same order as before.
+	primary := ""
+	if len(ids) > 0 {
+		primary = ids[0]
+	}
+	if primary != "" {
+		if doc, decided := rs.exactDocFor(primary, ids); decided {
+			return doc, nil
 		}
-		cfg, ok := rs.exact[id]
-		if !ok || !cfg.Enabled {
-			continue
+	}
+
+	// Variant tier: the client asked for a variant by name. Only the client
+	// id is consulted, so a variant used as another combo's member — which
+	// the expansion resolves to its backing model, never surfacing its own
+	// name — injects nothing.
+	if primary != "" {
+		if doc := rs.variants[primary].variantDoc(); doc != nil {
+			return doc, nil
 		}
-		presetID := cfg.PresetID
-		if presetID == "" {
-			presetID = jailbreakDocKey
+	}
+
+	// Model+key tier: exact bindings on the ids the request is forwarded to.
+	if len(ids) > 1 {
+		for _, id := range ids[1:] {
+			if id == "" {
+				continue
+			}
+			if doc, decided := rs.exactDocFor(id, ids); decided {
+				return doc, nil
+			}
 		}
-		doc, ok := rs.presets[presetID]
-		if !ok || !doc.EffectiveEnabled() {
-			continue // orphan or switched-off preset: keep looking
-		}
-		if rs.excluded(presetID, ids) {
-			return nil, nil // this preset denies the request
-		}
-		return doc, nil // authoritative, even when the preset prompt is empty
 	}
 
 	best := -1
@@ -239,6 +270,55 @@ func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDo
 		return nil, nil
 	}
 	return doc, nil
+}
+
+// exactDocFor resolves one candidate id through the exact-binding tier. The
+// second result reports whether the tier decided the request: a hit, or a
+// preset-exclude denial. false means no binding on this id, so the caller
+// keeps looking. An empty prompt is authoritative, exactly like before: an
+// exact binding on an empty preset means "inject nothing here".
+func (rs *jailbreakRuleset) exactDocFor(id string, ids []string) (*JailbreakDoc, bool) {
+	cfg, ok := rs.exact[id]
+	if !ok || !cfg.Enabled {
+		return nil, false
+	}
+	presetID := cfg.PresetID
+	if presetID == "" {
+		presetID = jailbreakDocKey
+	}
+	doc, ok := rs.presets[presetID]
+	if !ok || !doc.EffectiveEnabled() {
+		return nil, false // orphan or switched-off preset: keep looking
+	}
+	if rs.excluded(presetID, ids) {
+		return nil, true // this preset denies the request
+	}
+	return doc, true
+}
+
+// exactMatchFor is exactDocFor with the wording the dashboard's test-match
+// field needs: the same decision, plus the preset and the id that made it.
+func (rs *jailbreakRuleset) exactMatchFor(id string, ids []string) (*JailbreakMatch, bool) {
+	doc, decided := rs.exactDocFor(id, ids)
+	if !decided {
+		return nil, false
+	}
+	if doc == nil {
+		return &JailbreakMatch{
+			Injected:  false,
+			Reason:    "preset-exclude",
+			MatchedID: id,
+			Detail:    "An exact binding matched, but that preset's own exclude list denies this id.",
+		}, true
+	}
+	return &JailbreakMatch{
+		Injected:   true,
+		Reason:     "exact-binding",
+		PresetID:   doc.ID,
+		PresetName: doc.Name,
+		MatchedID:  id,
+		Detail:     "An exact binding on this id wins over every keyword rule.",
+	}, true
 }
 
 // excluded reports whether any exclude rule denies this request: the global
@@ -287,6 +367,7 @@ func (r *Repo) jailbreakRuleset() *jailbreakRuleset {
 			exact:          map[string]JailbreakModelConfig{},
 			presets:        map[string]*JailbreakDoc{},
 			presetExcludes: map[string][]jailbreakKeywordRule{},
+			variants:       map[string]*JailbreakVariant{},
 		}
 	}
 	r.jbRules.Store(rs)
@@ -305,6 +386,15 @@ func (r *Repo) buildJailbreakRuleset() (*jailbreakRuleset, error) {
 		presets:        map[string]*JailbreakDoc{},
 		presetExcludes: map[string][]jailbreakKeywordRule{},
 		keyExact:       map[string]map[string]JailbreakModelConfig{},
+		variants:       map[string]*JailbreakVariant{},
+	}
+
+	variants, err := r.listVariants(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range variants {
+		rs.variants[v.Name] = v
 	}
 
 	pRows, err := r.db.QueryContext(context.Background(),
@@ -503,8 +593,9 @@ func (r *Repo) SaveJailbreakExcludes(rules []JailbreakKeyword) error {
 type JailbreakMatch struct {
 	// Injected is the final verdict: true when a prompt is prepended.
 	Injected bool `json:"injected"`
-	// Reason names the winning rule: "global-exclude", "exact-binding",
-	// "keyword", "preset-exclude", or "no-match".
+	// Reason names the winning rule: "global-exclude", "key-binding",
+	// "exact-binding", "variant", "keyword", "preset-exclude", or
+	// "no-match".
 	Reason string `json:"reason"`
 	// PresetID and PresetName identify the winning preset, when there is one.
 	PresetID   string `json:"presetId,omitempty"`
@@ -568,39 +659,38 @@ func (r *Repo) ExplainJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakMa
 			}
 		}
 	}
-	for _, id := range ids {
-		if id == "" {
-			continue
+	// Combo tier: an exact binding on the id the client sent.
+	primary := ""
+	if len(ids) > 0 {
+		primary = ids[0]
+	}
+	if primary != "" {
+		if m, decided := rs.exactMatchFor(primary, ids); decided {
+			return m, nil
 		}
-		cfg, ok := rs.exact[id]
-		if !ok || !cfg.Enabled {
-			continue
-		}
-		presetID := cfg.PresetID
-		if presetID == "" {
-			presetID = jailbreakDocKey
-		}
-		doc, ok := rs.presets[presetID]
-		if !ok || !doc.EffectiveEnabled() {
-			continue // orphan or switched-off preset: keep looking
-		}
-		if rs.excluded(presetID, ids) {
+		// Variant tier: only the client id is consulted, so a variant used
+		// inside another combo injects nothing.
+		if doc := rs.variants[primary].variantDoc(); doc != nil {
 			return &JailbreakMatch{
-				Injected:  false,
-				Reason:    "preset-exclude",
-				PresetID:  presetID,
-				MatchedID: id,
-				Detail:    "An exact binding matched, but that preset's own exclude list denies this id.",
+				Injected:   true,
+				Reason:     "variant",
+				PresetID:   doc.ID,
+				PresetName: doc.Name,
+				MatchedID:  primary,
+				Detail:     "A variant matched this id, so its prompt is injected for this name only.",
 			}, nil
 		}
-		return &JailbreakMatch{
-			Injected:   true,
-			Reason:     "exact-binding",
-			PresetID:   presetID,
-			PresetName: doc.Name,
-			MatchedID:  id,
-			Detail:     "An exact binding on this id wins over every keyword rule.",
-		}, nil
+	}
+	// Model+key tier: exact bindings on the forwarded leg ids.
+	if len(ids) > 1 {
+		for _, id := range ids[1:] {
+			if id == "" {
+				continue
+			}
+			if m, decided := rs.exactMatchFor(id, ids); decided {
+				return m, nil
+			}
+		}
 	}
 	best := -1
 	bestID := ""

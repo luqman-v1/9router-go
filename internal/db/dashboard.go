@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	json "encoding/json/v2"
 	"fmt"
 	"slices"
 	"time"
@@ -176,6 +178,10 @@ func (r *Repo) CreateCombo(id, name, kind, modelsJSON, strategy, customPrompt st
 
 // UpdateCombo updates an existing combo routing configuration.
 func (r *Repo) UpdateCombo(id, name, kind, modelsJSON, strategy, customPrompt string) error {
+	// A variant's record is keyed by the combo's bare name, so a rename
+	// arriving through this generic writer must move the record too, or the
+	// variant silently stops injecting while its combo still routes.
+	oldName, oldKind := r.variantComboNameKind(id)
 	now := time.Now().UTC().Format(time.RFC3339)
 	var kindVal any
 	if kind != "" {
@@ -188,6 +194,11 @@ func (r *Repo) UpdateCombo(id, name, kind, modelsJSON, strategy, customPrompt st
 	if err != nil {
 		return fmt.Errorf("update combo %s: %w", id, err)
 	}
+	if oldKind == VariantComboKind && oldName != "" && oldName != name {
+		if err := r.renameVariantRecord(context.Background(), oldName, name); err != nil {
+			return err
+		}
+	}
 	if strategy != "" {
 		// Update strategy if column exists in the schema
 		_, _ = r.db.Exec(`UPDATE combos SET strategy = ? WHERE id = ?`, strategy, id)
@@ -197,9 +208,73 @@ func (r *Repo) UpdateCombo(id, name, kind, modelsJSON, strategy, customPrompt st
 
 // DeleteCombo deletes a combo configuration by its ID.
 func (r *Repo) DeleteCombo(id string) error {
+	// The generated combo of a variant is deleted through here as often as
+	// through the variant endpoint; dropping the row without the record
+	// would orphan a variant that injects a prompt nobody can edit.
+	oldName, oldKind := r.variantComboNameKind(id)
 	_, err := r.db.Exec(`DELETE FROM combos WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete combo %s: %w", id, err)
 	}
+	if oldKind == VariantComboKind && oldName != "" {
+		r.invalidateJailbreakRuleset()
+		if _, err := r.db.ExecContext(context.Background(),
+			`DELETE FROM kv WHERE scope = ? AND key = ?`, jailbreakVariantScope, oldName,
+		); err != nil {
+			return fmt.Errorf("delete combo %s: variant record: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// variantComboNameKind reads a combo row's name and kind for the variant sync.
+// A missing row reads as no variant.
+func (r *Repo) variantComboNameKind(id string) (name, kind string) {
+	var k sql.NullString
+	if err := r.db.QueryRowContext(context.Background(),
+		`SELECT name, kind FROM combos WHERE id = ? LIMIT 1`, id,
+	).Scan(&name, &k); err != nil {
+		return "", ""
+	}
+	return name, k.String
+}
+
+// renameVariantRecord moves a variant record onto a new key, keeping the
+// combo id it carries. A missing record is not an error: the row stopped being
+// a variant before the rename.
+func (r *Repo) renameVariantRecord(ctx context.Context, oldName, newName string) error {
+	v, err := r.variantByName(ctx, oldName)
+	if err != nil {
+		return err
+	}
+	if v == nil {
+		return nil
+	}
+	v.Name = newName
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("encode variant %s: %w", newName, err)
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("rename variant record %s: begin transaction: %w", oldName, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM kv WHERE scope = ? AND key = ?`,
+		jailbreakVariantScope, oldName,
+	); err != nil {
+		return fmt.Errorf("rename variant record %s: %w", oldName, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)
+		 ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
+		jailbreakVariantScope, newName, string(raw),
+	); err != nil {
+		return fmt.Errorf("rename variant record %s: %w", oldName, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("rename variant record %s: commit: %w", oldName, err)
+	}
+	r.invalidateJailbreakRuleset()
 	return nil
 }

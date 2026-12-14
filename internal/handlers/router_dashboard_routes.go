@@ -217,6 +217,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 
 	r.Get("/api/combos", dashH.HandleGetCombos)
 	r.Post("/api/combos", dashH.HandleCreateCombo)
+	// Variants: variant-based prompt injection. Each variant resolves through
+	// a generated single-member combo of the same name (POST /api/variants),
+	// and the combo is kept in sync by every write here and by the generic
+	// combo writers, which refuse a kind="variant" row of their own.
+	r.Post("/api/variants", dashH.HandleCreateVariant)
+	r.Put("/api/variants/{name}", dashH.HandleUpdateVariant)
+	r.Delete("/api/variants/{name}", dashH.HandleDeleteVariant)
 	r.Post("/api/combos/auto-free", dashH.HandleAutoFreeCombo)
 	r.Post("/api/combos/auto-family", dashH.HandleAutoFamilyCombos)
 	r.Get("/api/combos/presets", dashH.HandleGetComboPresets)
