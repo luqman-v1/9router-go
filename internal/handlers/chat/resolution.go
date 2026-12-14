@@ -207,42 +207,14 @@ func (h *ChatHandler) resolveModel(ctx context.Context, modelStr string) (*Model
 		return &ModelInfo{Provider: provider, Model: model}, nil
 	}
 
-	// 2. Check if it's a model alias (e.g., "gpt-4o" -> "openai/gpt-4o")
-	if h.Repo != nil {
-		aliasTarget, err := h.Repo.GetModelAlias(modelStr)
-		if err == nil && aliasTarget != "" {
-			if strings.Contains(aliasTarget, "/") {
-				parts := strings.SplitN(aliasTarget, "/", 2)
-				prefix := parts[0]
-				model := parts[1]
-
-				if info := h.resolvePrefixProvider(ctx, prefix, model); info != nil {
-					return info, nil
-				}
-
-				provider := resolveProviderAlias(prefix)
-				if provider != prefix {
-					if info := h.resolvePrefixProvider(ctx, provider, model); info != nil {
-						return info, nil
-					}
-					if h.Repo != nil {
-						if node, _, err := h.Repo.GetProviderNodeByPrefix(prefix); err == nil && node != nil {
-							conns, _ := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
-							if len(conns) == 0 {
-								return &ModelInfo{Provider: node.ID, Model: model}, nil
-							}
-						}
-					}
-				}
-				return &ModelInfo{
-					Provider: provider,
-					Model:    model,
-				}, nil
-			}
-		}
-	}
-
-	// 3. Check if it's a combo name
+	// 2. Check if it's a stored combo name. Combo routing beats an individual
+	// model alias: the cited precedence (OmniRoute src/lib/modelAliasResolver.ts
+	// resolveModelAliasWithSeedFallback) consults getComboByName before the alias
+	// table, so an alias that answered first would hijack the combo's own name —
+	// the client asked for the combo and got one unrelated model. The dashboard's
+	// name guard refuses creating either once the other exists, so the only way
+	// to reach the collision is an import, a backup restore or a hand-edited row,
+	// and that is exactly the case a client cannot work around.
 	if h.Repo != nil {
 		combo, err := h.Repo.GetComboByNameForRequest(ctx, modelStr)
 		if err == nil && combo != nil && combo.Models != "" {
@@ -273,6 +245,42 @@ func (h *ChatHandler) resolveModel(ctx context.Context, modelStr string) (*Model
 						return firstInfo, nil
 					}
 				}
+			}
+		}
+	}
+
+	// 3. Check if it's a model alias (e.g., "gpt-4o" -> "openai/gpt-4o"), now that
+	// no combo owns the name.
+	if h.Repo != nil {
+		aliasTarget, err := h.Repo.GetModelAlias(modelStr)
+		if err == nil && aliasTarget != "" {
+			if strings.Contains(aliasTarget, "/") {
+				parts := strings.SplitN(aliasTarget, "/", 2)
+				prefix := parts[0]
+				model := parts[1]
+
+				if info := h.resolvePrefixProvider(ctx, prefix, model); info != nil {
+					return info, nil
+				}
+
+				provider := resolveProviderAlias(prefix)
+				if provider != prefix {
+					if info := h.resolvePrefixProvider(ctx, provider, model); info != nil {
+						return info, nil
+					}
+					if h.Repo != nil {
+						if node, _, err := h.Repo.GetProviderNodeByPrefix(prefix); err == nil && node != nil {
+							conns, _ := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
+							if len(conns) == 0 {
+								return &ModelInfo{Provider: node.ID, Model: model}, nil
+							}
+						}
+					}
+				}
+				return &ModelInfo{
+					Provider: provider,
+					Model:    model,
+				}, nil
 			}
 		}
 	}
