@@ -10,8 +10,25 @@ import (
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/headerquota"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
 )
+
+// refuseTurnedOffConnection writes the typed refusal for an inactive
+// connection and reports whether it refused.
+//
+// 9router-pro v0.5.109-pro.16 (operator behaviour, not upstream parity): a
+// quota endpoint must never refresh a token or call the provider for a
+// connection the operator switched off. The old paths either spent the
+// upstream call anyway, or answered an empty-quota payload that read as real
+// exhaustion.
+func refuseTurnedOffConnection(w http.ResponseWriter, conn *models.ProviderConnection) bool {
+	if conn == nil || conn.IsActive == 1 {
+		return false
+	}
+	writePlainError(w, http.StatusBadRequest, "Connection is turned off.")
+	return true
+}
 
 // quotaFetchGate paces every live quota read this handler makes (issue #30).
 //
@@ -105,6 +122,14 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 	}
 	if conn == nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "connection not found")
+		return
+	}
+	// A turned-off connection is never read against upstream (9router-pro
+	// v0.5.109-pro.16, operator behaviour): the empty-quota answer it used
+	// to fall through to read as real exhaustion, and the token refresh
+	// before it spent an upstream call on an account the operator switched
+	// off. Refuse with a typed error instead.
+	if refuseTurnedOffConnection(w, conn) {
 		return
 	}
 
