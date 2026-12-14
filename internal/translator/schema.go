@@ -3,6 +3,7 @@ package translator
 import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -161,43 +162,33 @@ func cleanGeminiSchema(schema map[string]any) {
 		schema["items"] = normalizeArrayItems(schema["items"])
 	}
 
-	// Fix misplaced `required` inside `properties` (common generator bug: required as property instead of sibling)
-	// e.g. {"properties":{"query":{...},"required":["query"]}} -> {"properties":{"query":{...}},"required":["query"]}
-	if propsRaw, hasProps := schema["properties"]; hasProps {
-		if props, ok := propsRaw.(map[string]any); ok {
-			if reqInProps, hasReqInProps := props["required"]; hasReqInProps {
-				// If value is not an object schema, it's misplaced required array
-				if _, isObj := reqInProps.(map[string]any); !isObj {
-					delete(props, "required")
-					if _, hasTopReq := schema["required"]; !hasTopReq {
-						// Only promote if top-level required missing
-						if reqArr, ok := reqInProps.([]any); ok {
-							schema["required"] = reqArr
-						} else if reqStrArr, ok := reqInProps.([]string); ok {
-							schema["required"] = reqStrArr
-						} else {
-							// Fallback: marshal and unmarshal to handle mixed types
-							if b, err := json.Marshal(reqInProps); err == nil {
-								var arr []any
-								if err := json.Unmarshal(b, &arr); err == nil {
-									schema["required"] = arr
-								}
-							}
-						}
-					}
-				}
+	// Repair a misplaced `required` name list pasted into `properties` instead of
+	// beside them (generator bug). Only an array of names is that bug: any other
+	// value is a parameter that happens to be *called* `required`, and a
+	// properties key is a name, not a keyword, so it is not ours to delete
+	// (upstream decolua/9router befb210b, #2327).
+	if props, ok := schema["properties"].(map[string]any); ok {
+		switch reqInProps := props["required"].(type) {
+		case []any, []string:
+			delete(props, "required")
+			// Only promote if top-level required missing
+			if _, hasTopReq := schema["required"]; !hasTopReq {
+				schema["required"] = reqInProps
 			}
 		}
 	}
 
 	// Recurse into properties definitions (each value is a property schema, NOT the container map)
-	if propsRaw, hasProps := schema["properties"]; hasProps {
-		if props, ok := propsRaw.(map[string]any); ok {
-			for _, propVal := range props {
-				if propSchema, ok := propVal.(map[string]any); ok {
-					cleanGeminiSchema(propSchema)
-				}
+	if props, ok := schema["properties"].(map[string]any); ok {
+		for name, propVal := range props {
+			if propSchema, ok := propVal.(map[string]any); ok {
+				cleanGeminiSchema(propSchema)
+				continue
 			}
+			// Boolean/string/null property schemas are legal JSON Schema and
+			// generators emit them; Gemini's proto needs a Schema object here, so
+			// keep the name and give it the permissive shape upstream uses.
+			props[name] = map[string]any{"type": "string"}
 		}
 	}
 
@@ -246,12 +237,10 @@ func cleanGeminiSchema(schema map[string]any) {
 
 		if len(reqStrs) > 0 {
 			var validReqs []string
-			if propsRaw, hasProps := schema["properties"]; hasProps {
-				if props, ok := propsRaw.(map[string]any); ok {
-					for _, rStr := range reqStrs {
-						if _, exists := props[rStr]; exists {
-							validReqs = append(validReqs, rStr)
-						}
+			if props, ok := schema["properties"].(map[string]any); ok {
+				for _, rStr := range reqStrs {
+					if _, exists := props[rStr]; exists && !slices.Contains(validReqs, rStr) {
+						validReqs = append(validReqs, rStr)
 					}
 				}
 			}
