@@ -1,6 +1,9 @@
 <script module lang="ts">
   import type { ResolvedPickerExtras } from './pickerExtras'
   let cachedPickerExtras: ResolvedPickerExtras | null = null
+  // Ref-count for the body scroll lock below (see the effect on isOpen).
+  let openPickers = 0
+  let previousBodyOverflow = ''
 </script>
 
 <script lang="ts">
@@ -99,6 +102,19 @@
     if (!isOpen) return
     return pushEscapeHandler(() => onClose())
   })
+  // Same scroll lock as the shared Modal: the page behind the picker must not
+  // scroll while it is up. Ref-counted like Modal's own lock so closing the
+  // picker does not restore scrolling while the dialog underneath is open.
+  $effect(() => {
+    if (!isOpen) return
+    if (openPickers++ === 0) {
+      previousBodyOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+    }
+    return () => {
+      if (--openPickers === 0) document.body.style.overflow = previousBodyOverflow
+    }
+  })
 
   let groups = $derived(
     resolveModelPickerGroups(connections, providerNodes, {
@@ -132,7 +148,10 @@
 </script>
 
 {#if isOpen}
-  <div class="fixed inset-0 z-[70] flex items-center justify-center p-4">
+  <!-- z-[110] sits above the shared Modal (z-[100]) the combo editor and the
+       confirm dialogs render in: at z-[70] the picker opened behind Edit
+       Combo, its overlay swallowed under the editor's backdrop. -->
+  <div class="fixed inset-0 z-[110] flex items-center justify-center p-4">
     <!-- Overlay -->
     <div class="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in" onclick={onClose} aria-hidden="true"></div>
 
