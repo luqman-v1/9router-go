@@ -222,7 +222,10 @@ func AccumulateClaudeStreamUsage(curr *OpenAIUsage, chunk []byte) *OpenAIUsage {
 			Usage jsontext.Value `json:"usage"`
 		} `json:"message"`
 		Usage *struct {
-			OutputTokens int `json:"output_tokens"`
+			OutputTokens             int `json:"output_tokens"`
+			InputTokens              int `json:"input_tokens"`
+			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal(chunk, &raw) != nil {
@@ -259,6 +262,26 @@ func AccumulateClaudeStreamUsage(curr *OpenAIUsage, chunk []byte) *OpenAIUsage {
 	case "message_delta":
 		if raw.Usage != nil {
 			next.CompletionTokens = raw.Usage.OutputTokens
+			// Alibaba Token Plan and the Alibaba-compatible gateways report
+			// message_start.input_tokens as the cache-INCLUSIVE total with no
+			// cache breakdown, then message_delta.input_tokens as the
+			// NON-CACHED portion beside the cache fields. The generic rule
+			// above keeps the start's total and silently drops the cache
+			// counts, so every cached token is billed at the full input rate.
+			// Adopt the delta's breakdown and rebuild the total from its
+			// parts, never letting it fall below the total the start already
+			// stated (upstream mergeUsage's preferNextInput, decolua/9router
+			// dbe446d05). Re-running it is a no-op: the cache counts the guard
+			// reads are the ones this branch just wrote.
+			if next.CachedTokens == 0 && next.CacheCreationInputTokens == 0 &&
+				(raw.Usage.CacheReadInputTokens > 0 || raw.Usage.CacheCreationInputTokens > 0) {
+				parts := raw.Usage.InputTokens + raw.Usage.CacheReadInputTokens + raw.Usage.CacheCreationInputTokens
+				next.CachedTokens = raw.Usage.CacheReadInputTokens
+				next.CacheCreationInputTokens = raw.Usage.CacheCreationInputTokens
+				if parts > next.PromptTokens {
+					next.PromptTokens = parts
+				}
+			}
 		}
 	}
 	return &next
