@@ -375,35 +375,6 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_TOPIC_ID: ${{ secrets.TELEGRAM_TOPIC_ID }}
 
-      # Ask the companion repositories to act on this release.
-      #
-      # It lives here rather than in its own job because it must run *after*
-      # the release exists: every receiver reads this repository's release for
-      # the tag, and a dispatch fired in parallel with the build would ask for
-      # binaries that have not been uploaded yet - which is exactly the
-      # ordering the Telegram notification above explains.
-      #
-      # Three receivers, one event name (`gateway-release`) and one payload:
-      #
-      #   9router-go/android  builds the APK for the tag (stable or experimental
-      #                       from the `-exp` in it) and publishes its release.
-      #   9router-go/openwrt  bumps its VERSION to the tag, cuts and pushes the
-      #                       tag through scripts/release.sh, then publishes the
-      #                       .ipk set for it.
-      #   9router-go/wiki     syncs the mirrored wiki/docs paths and opens the
-      #                       sync pull request, so the published docs catch up.
-      #
-      # continue-on-error is already set on this job, and that is deliberate
-      # here too: the release is published, so a companion that cannot be asked
-      # is a follow-up, not a failed release.
-      #
-      # The token is a secret a maintainer adds to *this* repository, scoped to
-      # the companion repositories alone. It is never the default GITHUB_TOKEN:
-      # that one is scoped to this repository and cannot create a workflow run
-      # in another one. When the secret is absent the step skips rather than
-      # failing, so this workflow stays correct for everyone who forks without
-      # one.
-      #
   # One reusable workflow owns the org-wide fan-out, so the loop exists in one
   # place: `dispatch-org.yml` asks the org API for the repositories instead of
   # naming them, so a repository added to `9router-go` starts receiving releases
