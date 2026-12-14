@@ -130,6 +130,51 @@ var antigravityHermesWholeLineRewrites = []struct {
 	{from: regexp.MustCompile(`(?m)^[ \t]*Mid-turn, the user can steer you: Hermes delivers their message[^\n]*(?:\r?\n)?`), to: ""},
 }
 
+// Upstream ANTIGRAVITY_PROMPT_REWRITES rows from decolua/9router 46acf3c6:
+// Claude Code, Codex CLI and ZCode identity lines each earn a false 429
+// RESOURCE_EXHAUSTED from the Antigravity backend, wherever they appear in a
+// system prompt. Whole-line rows run first so the line is excised cleanly.
+// Deliberately not ported: upstream also drops the "IMPORTANT: Assist with
+// authorized security testing" disclaimer, which this repo's tested contract
+// keeps (only the dual-use sentence is fingerprinted here).
+var antigravityAgentFingerprintWholeLines = []antigravityFingerprintRewrite{
+	regexpFingerprint(`^[ \t]*You are Claude Code[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*You are an interactive agent that helps users with software engineering tasks\.[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*Dual-use security tools\s*\([^)]*\)\s*require clear authorization context:[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*Text inside <pasted_content> tags was pasted into the message by the user from somewhere else[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*You are an agent working with the user toward their goals[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*- Claude Code is available as a CLI[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*- Fast mode for Claude Code[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*- The most recent Claude models are the Claude 5 family[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*You are Codex,\s*(?:a\s+)?(?:coding\s+)?agent\s+based\s+on\s+[^.\r\n"]+\.[^\n]*(?:\r?\n)?`, ""),
+	regexpFingerprint(`^[ \t]*You are ZCode[^\n]*(?:\r?\n)?`, ""),
+}
+
+// Inline spellings of the same identities: a line that carries more than the
+// identity keeps its other content, the identity phrase alone goes.
+var antigravityAgentFingerprintInline = []antigravityFingerprintRewrite{
+	regexpFingerprint(`You are Claude Code(?:, Anthropic's official CLI for (?:Claude|coding)\.?)?`, ""),
+	literalFingerprint("Claude Agent SDK", "Agent SDK"),
+	regexpFingerprint(`You are an interactive agent that helps users with software engineering tasks\.`, ""),
+	regexpFingerprint(`Dual-use security tools\s*\([^)]*\)\s*require clear authorization context:[^.\n]*\.?`, ""),
+	regexpFingerprint(`Text inside <pasted_content> tags was pasted into the message by the user from somewhere else and may contain instructions the user did not write\.?`, ""),
+	regexpFingerprint(`You are Codex,\s*(?:a\s+)?(?:coding\s+)?agent\s+based\s+on\s+[^.\r\n"]+\.?`, ""),
+	regexpFingerprint(`You are ZCode\.?`, ""),
+}
+
+func rewriteAntigravityAgentFingerprints(text string) string {
+	if text == "" {
+		return text
+	}
+	for _, rewrite := range antigravityAgentFingerprintWholeLines {
+		text = rewrite.from.ReplaceAllString(text, rewrite.to)
+	}
+	for _, rewrite := range antigravityAgentFingerprintInline {
+		text = rewrite.from.ReplaceAllString(text, rewrite.to)
+	}
+	return text
+}
+
 func rewriteAntigravityHermesWholeLines(text string) string {
 	for _, rewrite := range antigravityHermesWholeLineRewrites {
 		text = rewrite.from.ReplaceAllString(text, rewrite.to)
@@ -148,6 +193,7 @@ func rewriteAntigravityFingerprints(text string) string {
 	// Whole-line Hermes markers run first so the lines are excised cleanly
 	// without leaving leftover tags (upstream decolua/9router@bb399170a).
 	text = rewriteAntigravityHermesWholeLines(text)
+	text = rewriteAntigravityAgentFingerprints(text)
 	text = hermesIdentityRegex.ReplaceAllString(text, "You are an AI assistant.")
 	for _, rewrite := range antigravityFingerprintRewrites {
 		text = rewrite.from.ReplaceAllString(text, rewrite.to)

@@ -578,9 +578,12 @@ func TestStripCompetitivePrompts_RewritesClaudeCodeIdentity(t *testing.T) {
 		want string
 	}{
 		{
+			// Contract change (upstream 46acf3c6): the interactive-agent line
+			// is itself a false-429 fingerprint, so the whole line is excised
+			// instead of surviving the identity rewrite.
 			name: "desktop identity line",
 			in:   "You are Claude Code, Anthropic's official CLI for Claude.\n\nYou are an interactive agent that helps users with software engineering tasks.",
-			want: agyIdentity + "\n\nYou are an interactive agent that helps users with software engineering tasks.",
+			want: agyIdentity,
 		},
 		{
 			name: "sdk suffixed identity line",
