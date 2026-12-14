@@ -14,7 +14,7 @@ import (
 // "studio") has no registry entry and no alias, so studio/gemini-3.8-flash-tts
 // resolved with audioOutput false while its endpoint answered audio/wav. The
 // same gap hits a builtin provider that carries a TTS id without declaring its
-// kind (vertex, ag) and the eight mimo TTS pairs on xiaomi-tokenplan / xmtp.
+// kind (vertex, ag).
 //
 // Only ever turns audio output ON. Never used to turn a declared capability
 // off — upstream advertises thinking levels for its TTS models, so clearing

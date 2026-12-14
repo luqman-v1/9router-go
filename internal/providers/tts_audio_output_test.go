@@ -48,13 +48,7 @@ var reportedTTSCases = []ttsCase{
 // registry alone.
 var nameOnlyTTSCases = []ttsCase{
 	{provider: "xiaomi-tokenplan", model: "mimo-v2-tts", why: "no kind declared on this provider"},
-	{provider: "xiaomi-tokenplan", model: "mimo-v2.5-tts", why: "no kind declared on this provider"},
-	{provider: "xiaomi-tokenplan", model: "mimo-v2.5-tts-voiceclone", why: "no kind declared on this provider"},
-	{provider: "xiaomi-tokenplan", model: "mimo-v2.5-tts-voicedesign", why: "no kind declared on this provider"},
 	{provider: "xmtp", model: "mimo-v2-tts", why: "no kind declared on this provider"},
-	{provider: "xmtp", model: "mimo-v2.5-tts", why: "no kind declared on this provider"},
-	{provider: "xmtp", model: "mimo-v2.5-tts-voiceclone", why: "no kind declared on this provider"},
-	{provider: "xmtp", model: "mimo-v2.5-tts-voicedesign", why: "no kind declared on this provider"},
 }
 
 // architectureNamedTTSCases name their architecture or product line instead of
@@ -131,9 +125,9 @@ func TestStudioTTSPublishesAudioOutput(t *testing.T) {
 	}
 }
 
-// The name signal is the only source that reaches a custom provider node, so
-// it carries the reported case and the eight mimo pairs on their own. Pinned
-// because a narrowing of the rule to the registry would lose exactly these.
+// The name signal is the only source that reaches an id its provider leaves
+// unclassified, so it carries those pairs on their own. Pinned because a
+// narrowing of the rule to the registry would lose exactly these.
 func TestTTSNameSignalIsTheOnlySourceForUnclassifiedPairs(t *testing.T) {
 	InvalidateCapabilitiesCache()
 	t.Cleanup(InvalidateCapabilitiesCache)

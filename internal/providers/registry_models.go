@@ -960,6 +960,21 @@ var ProviderModelKinds = map[string]map[string]string{
 	"xiaomi-mimo": {
 		"mimo-v2.5-tts": "tts",
 	},
+	// The Token Plan catalog declares its speech ids with a service kind
+	// (upstream decolua/9router@5e54377b): the ASR id carries no name signal,
+	// so without these rows /v1/models publishes it as an LLM.
+	"xiaomi-tokenplan": {
+		"mimo-v2.5-asr":             "stt",
+		"mimo-v2.5-tts":             "tts",
+		"mimo-v2.5-tts-voiceclone":  "tts",
+		"mimo-v2.5-tts-voicedesign": "tts",
+	},
+	"xmtp": {
+		"mimo-v2.5-asr":             "stt",
+		"mimo-v2.5-tts":             "tts",
+		"mimo-v2.5-tts-voiceclone":  "tts",
+		"mimo-v2.5-tts-voicedesign": "tts",
+	},
 	"hcnsec": {
 		"Qwen3-Embedding-8B": "embedding",
 		"stepaudio-2.5-asr":  "stt",
