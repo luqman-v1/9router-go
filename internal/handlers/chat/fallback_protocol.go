@@ -74,6 +74,17 @@ func recordPersonaInjection(origTokens, savedTokens *int, beforeLen, afterLen in
 
 // claudeSessionIDFromBody reads the session id the cloak wrote into
 // metadata.user_id, so it can be echoed in x-claude-code-session-id.
+// claudeBetaBody parses the outbound body for the per-request beta assembly.
+// A nil map reads as "no body signals": the assembly then carries the
+// model-derived profile alone, which is the safe default.
+func claudeBetaBody(body []byte) map[string]any {
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil
+	}
+	return req
+}
+
 func claudeSessionIDFromBody(body []byte) string {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
