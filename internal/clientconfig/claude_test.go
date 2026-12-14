@@ -459,3 +459,52 @@ func TestClaudeReset_DecisiveKnownBaseURL(t *testing.T) {
 		t.Errorf("foreign model was wrongly deleted because substring fallback fired despite known BaseURL:\n%s", afterReset)
 	}
 }
+
+// #2331: an unpinned Sonnet tier must land on the current model id, not the
+// older one Claude Code still assumes. A pin from either source wins, and a
+// value the operator wrote by hand is never replaced.
+func TestClaudeUnpinnedSonnetDefaults(t *testing.T) {
+	newHome := func() (string, string) {
+		home := t.TempDir()
+		return home, claudePaths(home).Files[0].Path
+	}
+	apply := func(opts Options, home string) string {
+		t.Helper()
+		opts.Home, opts.BaseURL, opts.APIKey = home, "http://h:1", "k"
+		if _, err := newClaudeAdapter().Apply(opts); err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		return readFixture(t, claudePaths(home).Files[0].Path)
+	}
+
+	home, _ := newHome()
+	if got := apply(Options{}, home); !strings.Contains(got, `"ANTHROPIC_DEFAULT_SONNET_MODEL": "cc/claude-sonnet-5-5"`) {
+		t.Errorf("unpinned sonnet did not default to cc/claude-sonnet-5-5:\n%s", got)
+	}
+
+	for _, tt := range []struct {
+		name string
+		opts Options
+		want string
+	}{
+		{name: "flag pin", opts: Options{Tiers: map[string]string{"sonnet": "cc/from-flag"}}, want: "cc/from-flag"},
+		{name: "server pin", opts: Options{ServerTiers: map[string]string{"sonnet": "cc/claude-sonnet-4-6"}}, want: "cc/claude-sonnet-4-6"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home, _ := newHome()
+			got := apply(tt.opts, home)
+			if !strings.Contains(got, `"ANTHROPIC_DEFAULT_SONNET_MODEL": "`+tt.want+`"`) {
+				t.Errorf("pin %q lost:\n%s", tt.want, got)
+			}
+			if strings.Contains(got, "cc/claude-sonnet-5-5") {
+				t.Errorf("default written over a pin:\n%s", got)
+			}
+		})
+	}
+
+	home, path := newHome()
+	writeFixture(t, path, `{"env": {"ANTHROPIC_DEFAULT_SONNET_MODEL": "my-own"}}`+"\n")
+	if got := apply(Options{}, home); !strings.Contains(got, `"ANTHROPIC_DEFAULT_SONNET_MODEL": "my-own"`) {
+		t.Errorf("hand-set sonnet replaced by the default:\n%s", got)
+	}
+}

@@ -24,6 +24,11 @@ var claudeEnvKeys = []string{
 	"CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 }
 
+// claudeDefaultSonnet is the Sonnet tier written when nothing pins one.
+// claude-sonnet-4-5-20250929 retires 2026-11-30 and then answers 404
+// not_found_error, so an unpinned connect must not leave Claude Code on it.
+const claudeDefaultSonnet = "cc/claude-sonnet-5-5"
+
 // claudeTierEnv maps a --<tier> flag name to the env key it sets.
 var claudeTierEnv = map[string]string{
 	"fable":  "ANTHROPIC_DEFAULT_FABLE_MODEL",
@@ -127,6 +132,34 @@ func claudePointsAtUs(file TargetFile, baseURL string) (bool, error) {
 	return false, nil
 }
 
+// claudeEnvHas reports whether the settings file already carries key in env.
+// The Sonnet default fills a missing key only: a value the user wrote by hand
+// is their own pin, and replacing it on every connect is a silent downgrade.
+func claudeEnvHas(file TargetFile, key string) bool {
+	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
+	if err != nil {
+		return false
+	}
+	b, err := readThroughGuard(g)
+	if err != nil || len(b) == 0 {
+		return false
+	}
+	_, root, err := parseJSONC(b)
+	if err != nil || root == nil {
+		return false
+	}
+	envMem := findJSONMember(root, "env")
+	if envMem == nil || envMem.val == nil || envMem.val.kind != jLBrace {
+		return false
+	}
+	for _, m := range envMem.val.members {
+		if m.key == key {
+			return true
+		}
+	}
+	return false
+}
+
 func (a claudeAdapter) Current(opts Options) (map[string]any, error) {
 	paths, err := a.Paths(opts)
 	if err != nil || len(paths.Files) == 0 {
@@ -214,6 +247,10 @@ func (a claudeAdapter) Current(opts Options) (map[string]any, error) {
 // run. Keeping a stale value fails softly and visibly; deleting a right one
 // fails hard and silently.
 //
+// Sonnet is the one exception: with neither source pinned, a missing key takes
+// claudeDefaultSonnet, because Claude Code's own fallback is the retired id.
+// A key that is present was pinned by the user and is left alone.
+//
 // Every edit here is CreateIfMissing, so a first-ever connect creates "env" and
 // fills it without a separate branch.
 func claudeApplyEdits(file TargetFile, opts Options) []Edit {
@@ -227,7 +264,13 @@ func claudeApplyEdits(file TargetFile, opts Options) []Edit {
 	for _, tier := range []string{"fable", "opus", "sonnet", "haiku"} {
 		value, ok := claudeTierValue(opts, tier)
 		if !ok {
-			continue // neither source has one: leave whatever the user had
+			// Neither source pinned it: Sonnet falls back to the current
+			// model, but only into a missing key. A hand-written value is the
+			// user's own pin, so it survives.
+			if tier != "sonnet" || claudeEnvHas(file, claudeTierEnv[tier]) {
+				continue
+			}
+			value = claudeDefaultSonnet
 		}
 		edits = append(edits, Edit{
 			KeyPath:         []string{"env", claudeTierEnv[tier]},
