@@ -161,7 +161,7 @@ var usageSupportedProviders = []string{
 	"commandcode", "commandcode-goat", "deeprelay", "deepseek", "gemini-cli", "gemini-web", "github", "glm", "glm-cn",
 	"grok-cli", "groq", "kimi", "kiro", "minimax", "minimax-cn", "minimax-code",
 	"minimax-code-global", "ollama", "opendesign",
-	"free-pi", "freebuff", "opencode-acp", "opencode-go", "opencode-zen", "qoder", "qoder-cn", "qoder-team", "trae",
+	"free-pi", "freebuff", "opencode-acp", "opencode-go", "opencode-zen", "qoder", "qoder-cn", "qoder-team", "synthetic", "trae",
 	"vercel-ai-gateway", "xiaomi-mimo", "zed",
 	"zcode",
 }
@@ -171,7 +171,7 @@ var usageSupportedProviders = []string{
 var usageApikeyProviders = []string{
 	"clinepass", "cloudflare-ai", "codebuddy-cn", "codebuddy-intl", "commandcode", "commandcode-goat", "deeprelay", "deepseek", "gemini-web", "glm",
 	"glm-cn", "groq", "kimi", "kiro", "minimax", "minimax-cn", "ollama",
-	"free-pi", "freebuff", "opencode-go", "opencode-zen", "opendesign", "qoder", "qoder-cn", "qoder-team",
+	"free-pi", "freebuff", "opencode-go", "opencode-zen", "opendesign", "qoder", "qoder-cn", "qoder-team", "synthetic",
 	"vercel-ai-gateway", "xiaomi-mimo",
 }
 

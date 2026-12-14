@@ -163,22 +163,26 @@ func TestFetchOpenDesignUsage_EndToEnd(t *testing.T) {
 	var preflightCalls int
 	var seenAuth []string
 	var seenWorkspace string
+	var seenWorkspaceHeader string
 
 	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/workspaces/current":
+		case "/api/v1/workspaces":
 			workspaceCalls++
 			seenAuth = append(seenAuth, r.Header.Get("Authorization"))
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"activeWorkspaceId":"ws-123","personalMembershipTier":"pro"}`)
+			fmt.Fprint(w, `{"items":[{"workspaceId":"ws-123","name":"default"}]}`)
 		case "/api/v1/workspaces/ws-123/billing/preflight":
 			preflightCalls++
 			seenAuth = append(seenAuth, r.Header.Get("Authorization"))
 			seenWorkspace = r.URL.Path
+			seenWorkspaceHeader = r.Header.Get("x-vela-workspace-id")
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{
+				"workspaceId": "ws-123",
 				"codingPlan": {
 					"eligible": true,
+					"tier": "pro",
 					"windows": [
 						{"usedCredits": "12.5", "limitCredits": "50", "durationSeconds": 86400, "resetsAt": 1733000000000},
 						{"usedCredits": "100", "limitCredits": "200", "durationSeconds": 604800, "resetsAt": 1733086400000}
@@ -209,6 +213,9 @@ func TestFetchOpenDesignUsage_EndToEnd(t *testing.T) {
 	if seenWorkspace != "/api/v1/workspaces/ws-123/billing/preflight" {
 		t.Errorf("preflight path = %q", seenWorkspace)
 	}
+	if seenWorkspaceHeader != "ws-123" {
+		t.Errorf("x-vela-workspace-id = %q, want ws-123", seenWorkspaceHeader)
+	}
 	if res.plan != "Design Plan Pro" {
 		t.Errorf("plan = %q, want Design Plan Pro", res.plan)
 	}
@@ -237,9 +244,9 @@ func TestFetchOpenDesignUsage_EndToEnd(t *testing.T) {
 func TestFetchOpenDesignUsage_401_Message(t *testing.T) {
 	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/workspaces/current":
+		case "/api/v1/workspaces":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"activeWorkspaceId":"ws-123","personalMembershipTier":"free"}`)
+			fmt.Fprint(w, `{"items":[{"workspaceId":"ws-123"}]}`)
 		case "/api/v1/workspaces/ws-123/billing/preflight":
 			w.WriteHeader(http.StatusUnauthorized)
 		default:
@@ -258,12 +265,12 @@ func TestFetchOpenDesignUsage_401_Message(t *testing.T) {
 func TestFetchOpenDesignUsage_IneligiblePlan(t *testing.T) {
 	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/workspaces/current":
+		case "/api/v1/workspaces":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"activeWorkspaceId":"ws-123","personalMembershipTier":"free"}`)
+			fmt.Fprint(w, `{"items":[{"workspaceId":"ws-123"}]}`)
 		case "/api/v1/workspaces/ws-123/billing/preflight":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"codingPlan": {"eligible": false, "windows": []}, "balanceUsd": 0}`)
+			fmt.Fprint(w, `{"workspaceId":"ws-123","codingPlan": {"eligible": false, "windows": []}, "balanceUsd": 0}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -280,21 +287,116 @@ func TestFetchOpenDesignUsage_IneligiblePlan(t *testing.T) {
 	}
 }
 
+// TestFetchOpenDesignUsage_PinnedWorkspaceSkipsList pins the workspace in
+// providerSpecificData: the key may see many workspaces, but the operator has
+// already chosen one, so the list read is skipped entirely (upstream
+// resolveWorkspaceId).
+func TestFetchOpenDesignUsage_PinnedWorkspaceSkipsList(t *testing.T) {
+	var listCalls, preflightCalls int
+	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/workspaces":
+			listCalls++
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"items":[{"workspaceId":"ws-other"},{"workspaceId":"ws-pinned"}]}`)
+		case "/api/v1/workspaces/ws-pinned/billing/preflight":
+			preflightCalls++
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"workspaceId":"ws-pinned","codingPlan":{"eligible":true,"windows":[{"usedCredits":"1","limitCredits":"4","durationSeconds":18000,"resetsAt":1733000000000}]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	res := fetchOpenDesignUsage(context.Background(), map[string]any{
+		"providerSpecificData": map[string]any{
+			"controlKey":            "vela_ctrl_live_abc",
+			"opendesignWorkspaceId": "ws-pinned",
+		},
+	})
+	if listCalls != 0 {
+		t.Errorf("workspace list calls = %d, want 0 (pinned)", listCalls)
+	}
+	if preflightCalls != 1 {
+		t.Errorf("preflight calls = %d, want 1", preflightCalls)
+	}
+	if _, ok := res.quotas["5 hours"]; !ok {
+		t.Errorf("expected the 5 hours window row, got %v", res.quotas)
+	}
+}
+
+// TestFetchOpenDesignUsage_AmbiguousWorkspaceRefused refuses a control key
+// that sees several workspaces instead of guessing: items[0] would render
+// another account's spend under this connection.
+func TestFetchOpenDesignUsage_AmbiguousWorkspaceRefused(t *testing.T) {
+	var preflightCalls int
+	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/workspaces":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"items":[{"workspaceId":"ws-personal"},{"workspaceId":"ws-team"}]}`)
+		default:
+			preflightCalls++
+			http.NotFound(w, r)
+		}
+	})
+
+	res := fetchOpenDesignUsage(context.Background(), map[string]any{
+		"providerSpecificData": map[string]any{"controlKey": "vela_ctrl_live_abc"},
+	})
+	if preflightCalls != 0 {
+		t.Errorf("preflight calls = %d, want 0 (ambiguous key refused)", preflightCalls)
+	}
+	if res.message == "" || !strings.Contains(res.message, "opendesignWorkspaceId") {
+		t.Errorf("message should name the pin field: %q", res.message)
+	}
+	if !strings.Contains(res.message, "ws-personal") || !strings.Contains(res.message, "ws-team") {
+		t.Errorf("message should list the ambiguous workspace ids: %q", res.message)
+	}
+}
+
+// TestFetchOpenDesignUsage_WorkspaceMismatchRefused rejects a preflight answer
+// that names another workspace than the one requested.
+func TestFetchOpenDesignUsage_WorkspaceMismatchRefused(t *testing.T) {
+	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/workspaces":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"items":[{"workspaceId":"ws-123"}]}`)
+		case "/api/v1/workspaces/ws-123/billing/preflight":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"workspaceId":"ws-someone-else","codingPlan":{"eligible":true,"windows":[{"usedCredits":"1","limitCredits":"4","durationSeconds":18000,"resetsAt":1733000000000}]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	res := fetchOpenDesignUsage(context.Background(), map[string]any{
+		"providerSpecificData": map[string]any{"controlKey": "vela_ctrl_live_abc"},
+	})
+	if res.message == "" {
+		t.Fatalf("expected a message on workspace mismatch, got %+v", res)
+	}
+	if len(res.quotas) != 0 {
+		t.Errorf("quotas = %v, want none on a mismatch", res.quotas)
+	}
+}
+
 func TestOpenDesignWorkspaceCacheTTL(t *testing.T) {
 	var calls int
 	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/workspaces/current" {
+		if r.URL.Path != "/api/v1/workspaces" {
 			http.NotFound(w, r)
 			return
 		}
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"activeWorkspaceId":"ws-cached","personalMembershipTier":"free"}`)
+		fmt.Fprint(w, `{"items":[{"workspaceId":"ws-cached"}]}`)
 	})
 
 	ctx := context.Background()
-	id1, _, err1 := openDesignWorkspace(ctx, "ctrl-1")
-	id2, _, err2 := openDesignWorkspace(ctx, "ctrl-1")
+	id1, err1 := openDesignWorkspace(ctx, "ctrl-1", "")
+	id2, err2 := openDesignWorkspace(ctx, "ctrl-1", "")
 	if err1 != nil || err2 != nil {
 		t.Fatalf("err1=%v err2=%v", err1, err2)
 	}
@@ -307,11 +409,11 @@ func TestOpenDesignWorkspaceCacheTTL(t *testing.T) {
 
 	openDesignWorkspaceMu.Lock()
 	openDesignWorkspaceCache["ctrl-1"] = openDesignWorkspaceEntry{
-		id: "ws-cached", at: time.Now().Add(-openDesignWorkspaceTTL), tier: "free", expire: time.Now().Add(-time.Second),
+		id: "ws-cached", at: time.Now().Add(-openDesignWorkspaceTTL), expire: time.Now().Add(-time.Second),
 	}
 	openDesignWorkspaceMu.Unlock()
 
-	id3, _, err3 := openDesignWorkspace(ctx, "ctrl-1")
+	id3, err3 := openDesignWorkspace(ctx, "ctrl-1", "")
 	if err3 != nil || id3 != "ws-cached" {
 		t.Errorf("id3=%q err=%v", id3, err3)
 	}
@@ -323,18 +425,18 @@ func TestOpenDesignWorkspaceCacheTTL(t *testing.T) {
 func TestOpenDesignWorkspace_DifferentKeysAreIsolated(t *testing.T) {
 	var calls int
 	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/workspaces/current" {
+		if r.URL.Path != "/api/v1/workspaces" {
 			http.NotFound(w, r)
 			return
 		}
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"activeWorkspaceId":"ws-shared","personalMembershipTier":"free"}`)
+		fmt.Fprint(w, `{"items":[{"workspaceId":"ws-shared"}]}`)
 	})
 
 	ctx := context.Background()
-	idA, _, errA := openDesignWorkspace(ctx, "ctrl-a")
-	idB, _, errB := openDesignWorkspace(ctx, "ctrl-b")
+	idA, errA := openDesignWorkspace(ctx, "ctrl-a", "")
+	idB, errB := openDesignWorkspace(ctx, "ctrl-b", "")
 	if errA != nil || errB != nil {
 		t.Fatalf("errA=%v errB=%v", errA, errB)
 	}
@@ -343,6 +445,28 @@ func TestOpenDesignWorkspace_DifferentKeysAreIsolated(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Errorf("expected 2 workspace reads (one per key), got %d", calls)
+	}
+}
+
+func TestOpenDesignWorkspace_SingleItemResolves(t *testing.T) {
+	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"items":[{"workspaceId":" ws-trimmed "},{"workspaceId":""},{"name":"no id"}]}`)
+	})
+	id, err := openDesignWorkspace(context.Background(), "ctrl-x", "")
+	if err != nil || id != "ws-trimmed" {
+		t.Errorf("id=%q err=%v, want ws-trimmed (blank ids skipped)", id, err)
+	}
+}
+
+func TestOpenDesignWorkspace_EmptyListRefused(t *testing.T) {
+	withOpenDesignUsageServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"items":[]}`)
+	})
+	id, err := openDesignWorkspace(context.Background(), "ctrl-x", "")
+	if err == nil || id != "" {
+		t.Errorf("id=%q err=%v, want a refusal with no workspace", id, err)
 	}
 }
 
@@ -355,7 +479,7 @@ func TestStoreOpenDesignWorkspace_IsBounded(t *testing.T) {
 	for i := range openDesignWorkspaceMax + 10 {
 		at := base.Add(time.Duration(i) * time.Second)
 		storeOpenDesignWorkspace(fmt.Sprintf("ctrl-%d", i), openDesignWorkspaceEntry{
-			id: "ws", at: at, tier: "free", expire: at.Add(openDesignWorkspaceTTL),
+			id: "ws", at: at, expire: at.Add(openDesignWorkspaceTTL),
 		})
 	}
 	if len(openDesignWorkspaceCache) > openDesignWorkspaceMax {
@@ -390,12 +514,12 @@ func TestStoreOpenDesignWorkspace_RefreshDoesNotEvict(t *testing.T) {
 	for i := range openDesignWorkspaceMax {
 		at := base.Add(time.Duration(i) * time.Second)
 		storeOpenDesignWorkspace(fmt.Sprintf("ctrl-%d", i), openDesignWorkspaceEntry{
-			id: "ws", at: at, tier: "free", expire: at.Add(openDesignWorkspaceTTL),
+			id: "ws", at: at, expire: at.Add(openDesignWorkspaceTTL),
 		})
 	}
 	// Refreshing a live key must not evict a sibling.
 	storeOpenDesignWorkspace("ctrl-0", openDesignWorkspaceEntry{
-		id: "ws", at: base, tier: "free", expire: base.Add(openDesignWorkspaceTTL),
+		id: "ws", at: base, expire: base.Add(openDesignWorkspaceTTL),
 	})
 	if len(openDesignWorkspaceCache) != openDesignWorkspaceMax {
 		t.Fatalf("cache = %d entries, want %d", len(openDesignWorkspaceCache), openDesignWorkspaceMax)
