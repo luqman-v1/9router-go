@@ -1016,6 +1016,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			CompressionDurationMs: compressDurMs,
 		}
 		logInfo.ConnName, logInfo.ConnEmail = identityNames(h.connIdentityKVOr(f, connectionID))
+		// Feed the rotation's latency-weighted pick: the same measured
+		// latency the usage row carries is the signal the picker reads, so
+		// recording it here adds no measurement of its own.
+		recordConnectionLatency(connectionID, latencyMs)
 		h.logUsage(ctx, logInfo, usage, latencyMs, body, metrics)
 		metrics.ResponseBuf.Reset()
 		fwdErr = nil

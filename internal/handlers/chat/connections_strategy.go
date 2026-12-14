@@ -84,20 +84,32 @@ func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, sticky
 	}
 
 	if winner < 0 {
-		// Least recently used; a row that has never served sorts first, and
-		// rows stamped in the same pass keep priority order.
-		var oldest *string
-		for i, c := range conns {
-			if c == nil {
-				continue
-			}
-			if c.LastUsedAt == nil {
-				winner = i
-				break
-			}
-			if oldest == nil || *c.LastUsedAt < *oldest {
-				winner = i
-				oldest = c.LastUsedAt
+		// Latency-weighted pick inside the rotation window: the sticky
+		// incumbent just spent its window, so choose the next key by
+		// measured latency, ties on least-recently-used order. Re-pinning
+		// the incumbent on latency alone would collapse the rotation onto
+		// one key, so the incumbent is not a weighted candidate. A pool
+		// with no latency samples falls through to the least-recently-used
+		// pick below unchanged, so a latency-free pool rotates exactly as
+		// before.
+		if w := pickLatencyWeighted(conns); w >= 0 && w != currentIdx {
+			winner = w
+		} else {
+			// Least recently used; a row that has never served sorts first,
+			// and rows stamped in the same pass keep priority order.
+			var oldest *string
+			for i, c := range conns {
+				if c == nil {
+					continue
+				}
+				if c.LastUsedAt == nil {
+					winner = i
+					break
+				}
+				if oldest == nil || *c.LastUsedAt < *oldest {
+					winner = i
+					oldest = c.LastUsedAt
+				}
 			}
 		}
 		consecutive = 1
