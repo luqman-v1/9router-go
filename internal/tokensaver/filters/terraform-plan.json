@@ -6,13 +6,13 @@
   "priority": 88,
   "match": {
     "outputTypes": [],
-    "commands": ["^terraform\\s+plan\\b"],
-    "patterns": ["Terraform will perform the following actions", "Plan: \\d+ to add"]
+    "commands": ["^terraform\\s+plan\\b", "^terraform\\s+apply\\b"],
+    "patterns": ["Terraform will perform the following actions", "Plan: \\d+ to add", "Apply complete!"]
   },
   "rules": {
     "stripAnsi": true,
     "dropPatterns": ["Refreshing state", "Acquiring state lock", "Releasing state lock", "^\\s*$"],
-    "includePatterns": ["Terraform will perform", "^[ ]*[#~+\\-/]", "Plan: \\d+", "Error:"],
+    "includePatterns": ["Terraform will perform the following actions", "^[ ]*[#~+\\-/]", "Plan: \\d+", "Error:", "Apply complete!", "Destroy complete!", "^[\\s│]*with \\S+,", "^[\\s│]*on \\S+ line \\d+", "^[\\s│]*\\d+: "],
     "collapsePatterns": [],
     "deduplicate": false,
     "maxLines": 160,
