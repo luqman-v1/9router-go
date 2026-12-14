@@ -190,8 +190,20 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			// timeout only advances a combo, it never makes one fail sooner
 			// than it would without the setting (#744).
 			var timeoutGate *comboResponseTimeout
-			if responseTimeout > 0 && !isLastModel {
-				timeoutGate = newComboResponseTimeout(ctx, cw, responseTimeout)
+			// A streaming member that sends no response within
+			// comboFirstResponseWindow is abandoned for the next one (Pro
+			// pro.19 opt78). The default only fills in when the operator
+			// left this combo's firstTokenTimeoutMs unset, and the gate is
+			// disarmed by the first byte, so a stream that has begun is
+			// never cut. Non-streaming members are not armed: their headers
+			// and body arrive together, so a first-response bound there
+			// would only shorten a healthy slow answer.
+			window := responseTimeout
+			if window <= 0 && isStream {
+				window = comboFirstResponseWindow
+			}
+			if window > 0 && !isLastModel {
+				timeoutGate = newComboResponseTimeout(ctx, cw, window)
 				defer timeoutGate.finish()
 				candidateCtx, candidateWriter = timeoutGate.ctx, timeoutGate
 			}

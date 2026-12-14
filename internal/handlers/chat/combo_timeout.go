@@ -112,6 +112,16 @@ func (t *comboResponseTimeout) timedOut() bool {
 	return t.expired
 }
 
+// comboFirstResponseWindow is how long a combo member may take to send its
+// first response before the pass abandons it and tries the next member.
+// Ported from 9Router Pro pro.19 (opt78): "a member with no headers in 60s
+// is abandoned for the next member." It only fills the gap the per-combo
+// firstTokenTimeoutMs setting leaves when that setting is off — without it a
+// silent member held the turn until the transport's two-minute
+// response-header timeout produced a generic 502. A var so tests can shrink
+// it, the same hook shape as antigravityProbeDelay.
+var comboFirstResponseWindow = 60 * time.Second
+
 // comboTimeoutPolicy returns the per-candidate response timeout and the grace
 // period a timed-out model sits out. Both are zero when the timeout is off.
 func (h *ChatHandler) comboTimeoutPolicy(ctx context.Context, comboName string) (timeout, grace time.Duration) {
