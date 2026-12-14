@@ -6,6 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"9router/proxy/internal/db"
+	json "encoding/json/v2"
 )
 
 // TestFetchElevenLabsModels_LiveCatalogAndCache: the live catalog is fetched
@@ -19,7 +22,7 @@ func TestFetchElevenLabsModels_LiveCatalogAndCache(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"models":[{"model_id":"eleven_v3","name":"Eleven v3"},{"model_id":"eleven_turbo_v2_5","name":"Turbo v2.5","description":"fast"},{"model_id":"","name":"skipped"}]}`))
+		_, _ = w.Write([]byte(`{"models":[{"model_id":"eleven_v3","name":"Eleven v3","can_do_text_to_speech":true},{"model_id":"eleven_turbo_v2_5","name":"Turbo v2.5","description":"fast","can_do_text_to_speech":true},{"model_id":"scribe_v1","name":"Scribe","can_do_text_to_speech":false},{"model_id":"eleven_alpha","name":"Alpha","can_do_text_to_speech":true,"requires_alpha_access":true},{"model_id":"","name":"skipped"}]}`))
 	}))
 	defer srv.Close()
 
@@ -37,7 +40,12 @@ func TestFetchElevenLabsModels_LiveCatalogAndCache(t *testing.T) {
 		t.Fatalf("fetch: %v", err)
 	}
 	if len(models) != 2 {
-		t.Fatalf("got %d models, want 2 (empty model_id skipped): %v", len(models), models)
+		t.Fatalf("got %d models, want 2 (non-TTS, alpha-gated and empty ids skipped): %v", len(models), models)
+	}
+	for _, m := range models {
+		if m["id"] == "scribe_v1" || m["id"] == "eleven_alpha" {
+			t.Errorf("filter leaked %v", m)
+		}
 	}
 	if models[0]["id"] != "eleven_v3" || models[0]["name"] != "Eleven v3" || models[0]["kind"] != "tts" {
 		t.Errorf("model[0] = %v", models[0])
@@ -81,5 +89,41 @@ func TestFetchElevenLabsModels_CacheExpiry(t *testing.T) {
 	t.Cleanup(func() { elevenLabsModelsURL = origURL })
 	if _, err := fetchElevenLabsModels(http.DefaultClient, context.Background(), "stale-key"); err == nil {
 		t.Fatal("expired cache entry must refetch, not serve the stale models")
+	}
+}
+
+// TestHandleElevenLabsTTSModels_StaticFallback: with no key configured the
+// route answers the builtin catalog, never an error (upstream route.js).
+func TestHandleElevenLabsTTSModels_StaticFallback(t *testing.T) {
+	database, cleanup := setupMultimodalTestDB(t)
+	defer cleanup()
+	h := newTestMediaHandler(db.NewRepo(database))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/media-providers/tts/elevenlabs/models", nil)
+	rec := httptest.NewRecorder()
+	h.HandleElevenLabsTTSModels(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Models []map[string]any `json:"models"`
+		Source string           `json:"source"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	if out.Source != "static" {
+		t.Errorf("source = %q, want static", out.Source)
+	}
+	sawTTS := false
+	for _, m := range out.Models {
+		if m["kind"] != "tts" {
+			t.Errorf("static fallback leaked kind %v", m["kind"])
+		} else {
+			sawTTS = true
+		}
+	}
+	if !sawTTS {
+		t.Error("static fallback returned no tts models")
 	}
 }
