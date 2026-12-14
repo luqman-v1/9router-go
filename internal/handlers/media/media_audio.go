@@ -279,12 +279,12 @@ func (h *MediaHandler) tryMiMoSpeechConn(
 	}
 
 	// response_format=json returns {audio, format}; default returns raw audio bytes.
+	// Both branches share the success bookkeeping: lastUsed plus the account
+	// state a served request proves clear (upstream decolua/9router#688441c9).
 	if responseFmt == "json" {
 		if conn != nil && h.Repo != nil {
 			_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
-			if !handlerutil.IsProbeContext(r.Context()) {
-				_ = h.Repo.UnlockConnectionModel(r.Context(), conn.ID, modelInfo.Model)
-			}
+			h.clearMediaAccountStateOnSuccess(r, conn.ID, modelInfo.Model)
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"audio": audio, "format": format})
 		return nil
@@ -295,9 +295,7 @@ func (h *MediaHandler) tryMiMoSpeechConn(
 	}
 	if conn != nil && h.Repo != nil {
 		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
-		if !handlerutil.IsProbeContext(r.Context()) {
-			_ = h.Repo.UnlockConnectionModel(r.Context(), conn.ID, modelInfo.Model)
-		}
+		h.clearMediaAccountStateOnSuccess(r, conn.ID, modelInfo.Model)
 	}
 	w.Header().Set("Content-Type", "audio/"+format)
 	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
