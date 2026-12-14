@@ -82,6 +82,11 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// a route added to that table alone 404s on a production boot.
 	r.Get("/api/minimax/checkins", dashH.HandleGetMiniMaxCheckins)
 	r.Post("/api/minimax/checkins/{connectionId}", dashH.HandleMiniMaxCheckinNow)
+	// AutoClaw daily sign-in claim, the MiniMax shape above: the Quota
+	// Tracker's Claim button is a dashboard action, so it must answer the
+	// dashboard session gate, not RequireApiKey.
+	r.Get("/api/autoclaw/checkins", dashH.HandleGetAutoClawCheckins)
+	r.Post("/api/autoclaw/checkins/{connectionId}", dashH.HandleAutoClawCheckinNow)
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
 	// Usage per client API key. Registered before the {connectionId} route:
 	// chi matches in order, so a route added after it would be read as a

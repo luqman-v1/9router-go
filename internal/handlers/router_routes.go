@@ -200,8 +200,6 @@ func SetupRoutes(r interface {
 	r.Get("/api/qoder/checkins", dashH.HandleGetQoderCheckins)
 	r.Get("/api/minimax/checkins", dashH.HandleGetMiniMaxCheckins)
 	r.Post("/api/minimax/checkins/{connectionId}", dashH.HandleMiniMaxCheckinNow)
-	r.Get("/api/autoclaw/checkins", dashH.HandleGetAutoClawCheckins)
-	r.Post("/api/autoclaw/checkins/{connectionId}", dashH.HandleAutoClawCheckinNow)
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
 	// Usage per client API key. Registered before the {connectionId} route:
 	// chi matches in order, so a route added after it would be read as a
