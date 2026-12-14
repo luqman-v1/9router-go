@@ -17,7 +17,13 @@ type Capabilities struct {
 	AudioOutput bool
 	Search      bool
 	Tools       bool
-	Reasoning   bool
+	// ToolsDeclared is the tri-state companion of Tools: nil means the row
+	// says nothing about tool support (the default flows through), while a
+	// pointer carries the row's explicit verdict. It exists because upstream
+	// declares tools:false for image-only models, and a plain bool cannot
+	// express that once the default is merged in.
+	ToolsDeclared *bool `json:"-"`
+	Reasoning     bool
 	// Jailbreak reports that the model is uncensored / unrestricted — it
 	// accepts prompts a policy-filtered model refuses. It is not a modality
 	// and not a wire feature: nothing in the request path reads it, and no
@@ -271,6 +277,20 @@ func ExplicitToolSupport(provider, model string) bool {
 	return false
 }
 
+// explicitBool returns a pointer to b, for the tri-state capability fields.
+func explicitBool(b bool) *bool { return &b }
+
+// toolsAfterMerge resolves the Tools flag for a merged row. An explicit
+// ToolsDeclared verdict wins, so a table can publish tools:false; otherwise
+// the default is OR-ed in, so a row that only names modalities keeps tool
+// support.
+func toolsAfterMerge(baseTools bool, overlay Capabilities) bool {
+	if overlay.ToolsDeclared != nil {
+		return *overlay.ToolsDeclared
+	}
+	return baseTools || overlay.Tools
+}
+
 func mergeCapabilities(base, overlay Capabilities) Capabilities {
 	if overlay.Vision {
 		base.Vision = true
@@ -303,14 +323,15 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 		AudioOutput: base.AudioOutput || overlay.AudioOutput,
 		Search:      base.Search || overlay.Search,
 		// A capability table's plain bool cannot distinguish an omitted
-		// `Tools:false` from a declaration that says nothing about tools,
-		// and no current table declares it false. Merge the default
-		// through, matching the JS spread `{...DEFAULT, ...caps}`: an
-		// omitted flag keeps the default's tool support instead of
-		// silently publishing a chat model as text-only. Turning tool
-		// support OFF needs a tri-state field, not a zero value.
-		Tools:     base.Tools || overlay.Tools,
-		Reasoning: base.Reasoning || overlay.Reasoning,
+		// `Tools:false` from a declaration that says nothing about tools.
+		// Merge the default through, matching the JS spread
+		// `{...DEFAULT, ...caps}`: an omitted flag keeps the default's tool
+		// support instead of silently publishing a chat model as text-only.
+		// A row that really declares "no tools" sets ToolsDeclared, which is
+		// how an image-only model keeps the false upstream publishes for it.
+		Tools:         toolsAfterMerge(base.Tools, overlay),
+		ToolsDeclared: overlay.ToolsDeclared,
+		Reasoning:     base.Reasoning || overlay.Reasoning,
 		// Thinking is a declaration, not a flag: an overlay that names no
 		// thinking format says nothing about thinking and must not clear the
 		// base ThinkingCanDisable=true. The whole block is taken from the
