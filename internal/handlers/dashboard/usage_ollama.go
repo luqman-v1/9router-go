@@ -152,7 +152,10 @@ func fetchOllamaUsage(ctx context.Context, apiKey string) usageResult {
 		ollamaBalanceQuotas(ctx, apiKey, quotas)
 	}
 	if len(quotas) == 0 {
-		return usageResult{plan: plan, message: "Ollama Cloud connected. No usage limits reported.", quotas: map[string]any{}}
+		// "No usage limits reported" read as "this account has no limits"; the
+		// account is connected and simply answered without a quota payload, so
+		// the row says that instead of implying unlimited quota.
+		return usageResult{plan: plan, message: "Ollama Cloud did not report quota data for this connection.", quotas: map[string]any{}}
 	}
 	return usageResult{plan: plan, quotas: quotas}
 }
