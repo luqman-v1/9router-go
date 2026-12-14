@@ -139,8 +139,11 @@ describe('Check All probe status vs real request outcome', () => {
       MODEL,
       { timeout: 30_000 },
     )
-    // Run the sweep. The fake upstream passes every short probe.
-    await page.getByRole('button', { name: /Check All Models/ }).click()
+    // Run the sweep. The fake upstream passes every short probe. #2070
+    // moved the bulk actions into the "Model actions" menu, so open it
+    // first — the sweep item does not exist in the DOM while closed.
+    await page.getByRole('button', { name: 'Model actions' }).click()
+    await page.getByRole('menuitem', { name: /Check All Models/ }).click()
 
     // Probe verdict lands: green check on the row, and no stale chip yet —
     // a probe's own rows must never paint the row stale.
