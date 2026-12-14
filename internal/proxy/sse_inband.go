@@ -25,7 +25,9 @@ const InbandStreamErrorMessage = "upstream event stream carried an error"
 
 // DetectInbandSSEError inspects one raw SSE line for a provider-injected
 // error event: a `data:` payload (or a bare JSON line) whose top-level
-// `error` field is present and non-null. OpenRouter relays a dead downstream
+// `error` field is present and non-null, or that spells the failure as an
+// event with `type: "error"` and no error object (decolua/9router 84fac8ce).
+// OpenRouter relays a dead downstream
 // this way (`choices: []` plus `error: {code, message}` on HTTP 200), and
 // Claude-style `event: error` frames carry the same shape in their data line.
 //
@@ -181,7 +183,7 @@ func inbandPayload(line []byte) []byte {
 	return payload
 }
 
-// inbandEnvelope reads only the field that decides failure.
+// inbandEnvelope reads only the fields that decide failure.
 type inbandEnvelope struct {
 	Error jsontext.Value `json:"error"`
 	// Responses-API lanes (Codex) report a failed turn as `response.failed`
@@ -189,6 +191,10 @@ type inbandEnvelope struct {
 	// Without this the peek reads a failure envelope as "an answer" and
 	// commits the 200, so the combo can no longer rotate.
 	Response jsontext.Value `json:"response"`
+	// Type carries the event name when a frame spells the failure as an
+	// event (`{"type":"error",...}`) instead of an error object. Raw value:
+	// a non-string `type` must not fail the whole envelope parse.
+	Type jsontext.Value `json:"type"`
 }
 
 // inbandErrorObject reads the failure detail out of an error object. Code
@@ -215,7 +221,20 @@ func parseInbandError(payload []byte) (int, string, bool) {
 		raw = responsesNestedError(env.Response)
 	}
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return 0, "", false
+		// Event spelling with no error object (decolua/9router 84fac8ce,
+		// codebuddyStream.js `chunk?.type === "error"`): the OpenAI error
+		// event shape {"type":"error","code":...,"message":...}. No
+		// successful stream carries one.
+		if !bytes.Equal(bytes.TrimSpace(env.Type), []byte(`"error"`)) {
+			return 0, "", false
+		}
+		var obj inbandErrorObject
+		if err := json.Unmarshal(payload, &obj, handlerutil.UpstreamBody); err != nil {
+			return defaultInbandErrorStatus, inbandMessage(""), true
+		}
+		// obj.Type is the literal "error" here, not a reason; only
+		// obj.Message names the failure.
+		return inbandStatusCode(obj.Code, obj.Status), inbandMessage(obj.Message), true
 	}
 	if raw[0] == '"' {
 		var msg string
