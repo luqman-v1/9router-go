@@ -146,8 +146,14 @@ var githubReleasesAPI = lo.CoalesceOrEmpty(os.Getenv("UPSTREAM_API_BASE"), "http
 // the release's SHA256SUMS.txt would never run. version.json ships exactly
 // three keys — downloadUrl, latestVersion, releaseNotes — so taking it on trust
 // made the checksum path unreachable in production and broke `9router-go
-// update` outright. A manifest without a digest therefore falls through to the
-// GitHub Releases API, and its version metadata is used only if that fails too.
+// update` outright. A manifest without a digest therefore falls through to
+// the GitHub Releases API, and its version metadata is used only if that fails too.
+//
+// The version a manifest advertises is a pin, not a hint (opt85): when the
+// feed answers a DIFFERENT version, the manual update still installs the
+// manifest's. The feed fills only what the pin lacks — the digest, and only
+// for that same version, since another version's digest verifies a different
+// binary.
 func CheckUpdate(ctx context.Context) (*UpdateInfo, error) {
 	updateURL := lo.CoalesceOrEmpty(os.Getenv("UPDATE_URL"), DefaultUpdateURL)
 	repo := lo.CoalesceOrEmpty(os.Getenv("UPDATE_REPO"), DefaultGitHubRepo)
@@ -193,6 +199,24 @@ func CheckUpdate(ctx context.Context) (*UpdateInfo, error) {
 		ghErr = fmt.Errorf("no repo channel configured")
 	}
 	if ghErr == nil && ghInfo != nil {
+		// opt85: a manifest that advertised a version is the pin — the
+		// manual update installs THAT version, never whatever the feed
+		// happens to consider latest. The feed may only fill what the
+		// pin lacks, and only when it describes the same version:
+		// another version's digest verifies a different binary, so
+		// borrowing it would make the install unverifiable rather
+		// than pin it.
+		if info != nil && info.HasUpdate {
+			if ghInfo.LatestVersion == info.LatestVersion {
+				info.SHA256 = ghInfo.SHA256
+				if info.DownloadURL == "" {
+					info.DownloadURL = ghInfo.DownloadURL
+				}
+			}
+			log.Debug("updater", "manifest pin wins over release feed", "pinned", info.LatestVersion, "feed", ghInfo.LatestVersion)
+			cacheUpdateInfo(info)
+			return info, nil
+		}
 		cacheUpdateInfo(ghInfo)
 		return ghInfo, nil
 	}

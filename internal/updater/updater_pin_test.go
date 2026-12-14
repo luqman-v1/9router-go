@@ -1,0 +1,180 @@
+package updater
+
+import (
+	"bytes"
+	"context"
+	json "encoding/json/v2"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// opt85: the manifest's advertised version is the pin. A release feed that
+// answers a NEWER version must not decide what the manual update installs.
+func TestCheckUpdate_ManifestPinBeatsNewerRelease(t *testing.T) {
+	payload := bytes.Repeat([]byte("NEWER_BINARY_PAYLOAD"), 200)
+	digest := ComputeSHA256(payload)
+	assetName := platformBinaryAsset()
+
+	previousVersion := CurrentVersion
+	previousAPI := githubReleasesAPI
+	t.Cleanup(func() {
+		CurrentVersion = previousVersion
+		githubReleasesAPI = previousAPI
+	})
+	CurrentVersion = "1.9.19"
+
+	var base string
+	server := releaseServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/version.json":
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"downloadUrl":   base + "pinned-asset",
+				"latestVersion": "1.9.20",
+				"releaseNotes":  "pinned notes",
+			})
+		case r.URL.Path == "/repos/owner/repo/releases/latest":
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"tag_name": "v1.9.21",
+				"body":     "feed notes",
+				"assets": []map[string]any{
+					{"name": assetName, "browser_download_url": base + assetName},
+					{"name": checksumsAssetName, "browser_download_url": base + checksumsAssetName},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/"+checksumsAssetName):
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprintf(w, "%s  %s\n", digest, assetName)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	base = server.URL + "/"
+
+	githubReleasesAPI = server.URL + "/repos/%s/releases/latest"
+	t.Setenv("UPDATE_URL", server.URL+"/version.json")
+	t.Setenv("UPDATE_REPO", "owner/repo")
+
+	info, err := CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("CheckUpdate failed: %v", err)
+	}
+	if info.LatestVersion != "1.9.20" {
+		t.Errorf("LatestVersion = %q, want the pinned 1.9.20", info.LatestVersion)
+	}
+	if info.DownloadURL != base+"pinned-asset" {
+		t.Errorf("DownloadURL = %q, want the manifest's pinned asset", info.DownloadURL)
+	}
+	if info.SHA256 != "" {
+		t.Errorf("SHA256 = %q, want empty: the feed's digest verifies 1.9.21, not the pinned 1.9.20", info.SHA256)
+	}
+	if info.Source != "manifest" {
+		t.Errorf("Source = %q, want manifest", info.Source)
+	}
+	if !info.HasUpdate {
+		t.Error("HasUpdate = false, want true")
+	}
+}
+
+// The pin still takes the feed's digest when the feed describes the SAME
+// version — that is the #72 path that fills version.json's missing sha256.
+func TestCheckUpdate_ManifestPinFillsDigestFromSameVersionRelease(t *testing.T) {
+	payload := bytes.Repeat([]byte("PINNED_BINARY_PAYLOAD"), 200)
+	digest := ComputeSHA256(payload)
+	assetName := platformBinaryAsset()
+
+	previousVersion := CurrentVersion
+	previousAPI := githubReleasesAPI
+	t.Cleanup(func() {
+		CurrentVersion = previousVersion
+		githubReleasesAPI = previousAPI
+	})
+	CurrentVersion = "1.9.19"
+
+	var base string
+	server := releaseServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/version.json":
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"latestVersion": "1.9.20",
+				"downloadUrl":   base + assetName,
+			})
+		case r.URL.Path == "/repos/owner/repo/releases/latest":
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"tag_name": "v1.9.20",
+				"assets": []map[string]any{
+					{"name": assetName, "browser_download_url": base + assetName},
+					{"name": checksumsAssetName, "browser_download_url": base + checksumsAssetName},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/"+checksumsAssetName):
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprintf(w, "%s  %s\n", digest, assetName)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	base = server.URL + "/"
+
+	githubReleasesAPI = server.URL + "/repos/%s/releases/latest"
+	t.Setenv("UPDATE_URL", server.URL+"/version.json")
+	t.Setenv("UPDATE_REPO", "owner/repo")
+
+	info, err := CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("CheckUpdate failed: %v", err)
+	}
+	if info.LatestVersion != "1.9.20" {
+		t.Errorf("LatestVersion = %q, want the pinned 1.9.20", info.LatestVersion)
+	}
+	if info.SHA256 != digest {
+		t.Errorf("SHA256 = %q, want the feed digest %q", info.SHA256, digest)
+	}
+	if info.Source != "manifest" {
+		t.Errorf("Source = %q, want manifest: the pin is the answer, the feed only fills the digest", info.Source)
+	}
+}
+
+// Unpinned: no manifest channel at all, so the release feed is the only
+// answer and its version installs.
+func TestCheckUpdate_ReleaseFeedAnswersWhenManifestAbsent(t *testing.T) {
+	previousVersion := CurrentVersion
+	previousAPI := githubReleasesAPI
+	t.Cleanup(func() {
+		CurrentVersion = previousVersion
+		githubReleasesAPI = previousAPI
+	})
+	CurrentVersion = "1.9.19"
+
+	server := releaseServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/owner/repo/releases/latest" {
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"tag_name": "v1.9.21",
+				"assets": []map[string]any{
+					{"name": platformBinaryAsset(), "browser_download_url": "http://" + r.Host + "/" + platformBinaryAsset()},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	})
+	githubReleasesAPI = server.URL + "/repos/%s/releases/latest"
+	// A manifest channel that answers nothing (404): an empty value would
+	// fall back to the built-in default, which is a live channel.
+	t.Setenv("UPDATE_URL", server.URL+"/missing.json")
+	t.Setenv("UPDATE_REPO", "owner/repo")
+
+	info, err := CheckUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("CheckUpdate failed: %v", err)
+	}
+	if info.LatestVersion != "1.9.21" || info.Source != "github_releases" {
+		t.Errorf("unpinned feed answer = %+v, want 1.9.21 from github_releases", info)
+	}
+}

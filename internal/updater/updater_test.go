@@ -746,8 +746,11 @@ func TestCheckUpdate_ManifestWithoutDigestFallsThroughToReleaseDigest(t *testing
 	if info.SHA256 != digest {
 		t.Errorf("SHA256 = %q, want the release digest %q", info.SHA256, digest)
 	}
-	if info.Source != "github_releases" {
-		t.Errorf("Source = %q, want github_releases", info.Source)
+	if info.Source != "manifest" {
+		// opt85: the manifest's version is the pin, so the answer's
+		// authority is the manifest even when the digest (and only
+		// the digest) was filled from the release feed.
+		t.Errorf("Source = %q, want manifest: the pin is the answer, the feed only fills the digest", info.Source)
 	}
 	if !info.HasUpdate || info.LatestVersion != "1.9.7" {
 		t.Fatalf("expected 1.9.7 to be reported as available, got %+v", info)
