@@ -15,9 +15,12 @@ import (
 // conversationState envelope — a top-level `systemPrompt` is also rejected, so
 // the system text travels inside the first user turn's content.
 //
-// Session replay, thinking budgets and tool-spec name canonicalization from the
-// JS version are NOT ported: this covers text/image conversations plus tool
-// calls and tool results, which is what the dashboard and CLI clients send.
+// Session replay and tool-spec name canonicalization from the JS version are
+// NOT ported. A thinking budget is: internal/thinking writes it onto
+// additionalModelRequestFields, which this translator carries onto the
+// envelope (upstream 3e57bfc2). This otherwise covers text/image conversations
+// plus tool calls and tool results, which is what the dashboard and CLI clients
+// send.
 
 const kiroDefaultMaxTokens = 32000
 
@@ -51,6 +54,10 @@ func OpenAIToKiro(body []byte, opts KiroTranslateOptions) ([]byte, error) {
 		Tools       []map[string]any `json:"tools"`
 		Temperature *float64         `json:"temperature"`
 		TopP        *float64         `json:"top_p"`
+		// AdditionalModelRequestFields carries the thinking budget the thinking
+		// pass wrote (internal/thinking writeKiro); Kiro reads it on the
+		// envelope, not in the OpenAI body.
+		AdditionalModelRequestFields map[string]any `json:"additionalModelRequestFields"`
 	}
 	if err := json.Unmarshal(body, &in); err != nil {
 		return nil, fmt.Errorf("kiro: parse openai body: %w", err)
@@ -108,6 +115,9 @@ func OpenAIToKiro(body []byte, opts KiroTranslateOptions) ([]byte, error) {
 	}
 	if opts.ProfileArn != "" {
 		payload["profileArn"] = opts.ProfileArn
+	}
+	if len(in.AdditionalModelRequestFields) > 0 {
+		payload["additionalModelRequestFields"] = in.AdditionalModelRequestFields
 	}
 
 	inference := map[string]any{"maxTokens": kiroDefaultMaxTokens}

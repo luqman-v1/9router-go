@@ -404,13 +404,44 @@ func writeTokenRouter(c *writerCtx) {
 	}
 }
 
-// writeKiro writes no field: the Kiro envelope carries the effort in its own
-// schema, not in a body field. This port does not implement that injection
-// (the Kiro translator documents it as not ported), so a Kiro request runs at
-// the model's default effort. The format exists so the pass still strips the
-// reasoning dialects on that lane instead of forwarding a field the Kiro
-// envelope does not carry.
-func writeKiro(c *writerCtx) {}
+// Kiro thinking-budget bounds, from open-sse/config/kiroConstants.js.
+const (
+	// KiroThinkingBudgetDefault is the budget Kiro itself uses when the client
+	// expresses thinking without a size.
+	KiroThinkingBudgetDefault = 16000
+	// KiroThinkingBudgetMax is the ceiling Kiro ignores or rejects above.
+	KiroThinkingBudgetMax = 32000
+)
+
+// writeKiro emits the reasoning request as a concrete thinking budget on
+// additionalModelRequestFields, the one place the Kiro envelope reads it
+// (upstream 3e57bfc2). Kiro answers 200 with no reasoning content when the
+// request carries thinking.type "adaptive" or output_config.effort, so an
+// enabled budget is the only shape that reaches the client at all.
+//
+// The OpenAI body carries no Kiro field of its own: internal/translator copies
+// this key onto the envelope. Models whose effort path is "reasoning" (GPT-5.6)
+// or unsupported (4.5 and older, which reject the fields outright) keep their
+// existing behaviour — nothing is injected.
+func writeKiro(c *writerCtx) {
+	if c.none || providers.ResolveKiroEffortPath(c.model) != "output_config" {
+		return
+	}
+	budget, ok := ToBudget(c.eff, nil)
+	if !ok {
+		return
+	}
+	if budget <= 0 {
+		// auto: upstream's no-budget sentinel means Kiro's own default.
+		budget = KiroThinkingBudgetDefault
+	}
+	if budget > KiroThinkingBudgetMax {
+		budget = KiroThinkingBudgetMax
+	}
+	c.body["additionalModelRequestFields"] = map[string]any{
+		"thinking": map[string]any{"type": "enabled", "budget_tokens": budget},
+	}
+}
 
 // writeCommandcode emits the CommandCode dialect: the native CLI sends
 // reasoning_effort inside the params of the /alpha/generate envelope. Go's
