@@ -508,3 +508,98 @@ func TestClaudeUnpinnedSonnetDefaults(t *testing.T) {
 		t.Errorf("hand-set sonnet replaced by the default:\n%s", got)
 	}
 }
+
+// Port of upstream c4690307: a managed write must not clobber a token that is
+// already in the file — the operator's own key or an earlier config. Only an
+// absent or empty token gains the router's key; Reset still clears it, so the
+// operator replacement path stays: clear (or reset), then re-apply.
+func TestClaudeApply_GuardsExistingAuthToken(t *testing.T) {
+	tests := []struct {
+		name      string
+		seed      string // JSONC written before Apply; "" means no file yet
+		apiKey    string
+		wantToken string // expected ANTHROPIC_AUTH_TOKEN after Apply; "" = key must be absent
+		wantAlso  []string
+	}{
+		{
+			name: "an operator token survives a managed write",
+			seed: `{
+	"env": {
+		"ANTHROPIC_BASE_URL": "https://api.anthropic.com/v1",
+		"ANTHROPIC_AUTH_TOKEN": "operator-direct-key"
+	}
+}`,
+			apiKey:    "router-issued-key",
+			wantToken: "operator-direct-key",
+			wantAlso:  []string{`"ANTHROPIC_BASE_URL": "http://127.0.0.1:20130/v1"`},
+		},
+		{
+			name: "an earlier router token survives a later managed write",
+			seed: `{
+	"env": {
+		"ANTHROPIC_BASE_URL": "http://127.0.0.1:20130/v1",
+		"ANTHROPIC_AUTH_TOKEN": "earlier-key"
+	}
+}`,
+			apiKey:    "router-issued-key",
+			wantToken: "earlier-key",
+		},
+		{
+			name: "an empty token counts as absent",
+			seed: `{
+	"env": {
+		"ANTHROPIC_BASE_URL": "http://127.0.0.1:20130/v1",
+		"ANTHROPIC_AUTH_TOKEN": ""
+	}
+}`,
+			apiKey:    "router-issued-key",
+			wantToken: "router-issued-key",
+		},
+		{
+			name:      "an absent token gains the router key on connect",
+			seed:      `{"env": {"ANTHROPIC_BASE_URL": "https://api.anthropic.com/v1"}}`,
+			apiKey:    "router-issued-key",
+			wantToken: "router-issued-key",
+		},
+		{
+			name:      "no file at all still writes the router key",
+			seed:      "",
+			apiKey:    "router-issued-key",
+			wantToken: "router-issued-key",
+		},
+		{
+			name:      "no key in options writes no token",
+			seed:      "",
+			apiKey:    "",
+			wantToken: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			paths := claudePaths(home)
+			if tt.seed != "" {
+				writeFixture(t, paths.Files[0].Path, tt.seed)
+			}
+			adapter := newClaudeAdapter()
+			if _, err := adapter.Apply(Options{Home: home, BaseURL: "http://127.0.0.1:20130", APIKey: tt.apiKey}); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			after := readFixture(t, paths.Files[0].Path)
+			if tt.wantToken == "" {
+				if strings.Contains(after, "ANTHROPIC_AUTH_TOKEN") {
+					t.Errorf("no key in options, yet a token was written:\n%s", after)
+				}
+				return
+			}
+			if !strings.Contains(after, `"ANTHROPIC_AUTH_TOKEN": "`+tt.wantToken+`"`) {
+				t.Errorf("token %q did not survive the managed write:\n%s", tt.wantToken, after)
+			}
+			for _, also := range tt.wantAlso {
+				if !strings.Contains(after, also) {
+					t.Errorf("after Apply, missing %q (the guard must only narrow the token edit):\n%s", also, after)
+				}
+			}
+		})
+	}
+}

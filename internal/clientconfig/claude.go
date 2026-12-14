@@ -236,6 +236,37 @@ func (a claudeAdapter) Current(opts Options) (map[string]any, error) {
 	return res, nil
 }
 
+// claudeExistingToken returns the file's current env.ANTHROPIC_AUTH_TOKEN, or
+// "" when the file is missing, unreadable, or the key is absent or empty —
+// the Go read of upstream c4690307's currentSettings.env?.ANTHROPIC_AUTH_TOKEN.
+func claudeExistingToken(file TargetFile) string {
+	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
+	if err != nil {
+		return ""
+	}
+	b, err := readThroughGuard(g)
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	p, root, err := parseJSONC(b)
+	if err != nil || root == nil {
+		return ""
+	}
+	if envMem := findJSONMember(root, "env"); envMem != nil && envMem.val != nil && envMem.val.kind == jLBrace {
+		for _, m := range envMem.val.members {
+			if m.key == "ANTHROPIC_AUTH_TOKEN" && m.val != nil && m.val.kind == jString && m.val.tok < len(p.toks) {
+				tok := p.toks[m.val.tok]
+				if tok.off+tok.len <= len(b) {
+					if str, err := decodeJSONString(b[tok.off : tok.off+tok.len]); err == nil {
+						return str
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // claudeApplyEdits builds the settings write.
 //
 // The tier rule is the whole subtlety (connect-cli-spec §3.2.4): a tier takes
@@ -257,8 +288,14 @@ func claudeApplyEdits(file TargetFile, opts Options) []Edit {
 	edits := []Edit{
 		{KeyPath: []string{"env", "ANTHROPIC_BASE_URL"}, Value: withV1(opts.BaseURL), CreateIfMissing: true},
 	}
-	if apiKey := strings.TrimSpace(opts.APIKey); apiKey != "" {
-		edits = append(edits, Edit{KeyPath: []string{"env", "ANTHROPIC_AUTH_TOKEN"}, Value: apiKey, CreateIfMissing: true})
+	// Port of upstream c4690307: an existing non-empty token — the operator's
+	// own key or an earlier config — is never clobbered by a managed write;
+	// only an absent (or empty) token gains the router's key. Reset still
+	// clears it via claudeEnvKeys.
+	if claudeExistingToken(file) == "" {
+		if apiKey := strings.TrimSpace(opts.APIKey); apiKey != "" {
+			edits = append(edits, Edit{KeyPath: []string{"env", "ANTHROPIC_AUTH_TOKEN"}, Value: apiKey, CreateIfMissing: true})
+		}
 	}
 	// Deterministic order so a dry-run prints the same plan twice.
 	for _, tier := range []string{"fable", "opus", "sonnet", "haiku"} {
