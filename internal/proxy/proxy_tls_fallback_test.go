@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -161,6 +162,26 @@ type wrappedErr struct{ err error }
 func (e *wrappedErr) Error() string { return `Post "https://upstream.invalid": ` + e.err.Error() }
 
 func (e *wrappedErr) Unwrap() error { return e.err }
+
+// TestInsecureClientKeepsCurveFallbacks pins decolua/9router@bcab1426 parity
+// on the retry path: the insecure transport is rebuilt from the shared outbound
+// transport, so the classical curve list must survive it — the retry dials the
+// same ISP-DPI'd path that failed the first time.
+func TestInsecureClientKeepsCurveFallbacks(t *testing.T) {
+	client := InsecureClientFor("http://ciel-tlscc-probe.invalid:3128")
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport type = %T, want *http.Transport", client.Transport)
+	}
+	if tr.TLSClientConfig == nil || !tr.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("the insecure transport must still skip certificate verification")
+	}
+	got := tr.TLSClientConfig.CurvePreferences
+	want := []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}
+	if !slices.Equal(got, want) {
+		t.Fatalf("CurvePreferences = %v, want the classical fallback list %v", got, want)
+	}
+}
 
 // TestStrictTLSRequestedFollowsEnv pins the opt-out reading. It is read per
 // request rather than at init, so a flipped variable takes effect without a
