@@ -7,7 +7,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -77,17 +79,37 @@ func (h *DashboardHandler) HandleGetProvidersClient(w http.ResponseWriter, r *ht
 		}
 	}
 	accountFiltered := make([]*models.ProviderConnection, 0, len(providerFiltered))
+	now := time.Now().UTC()
 	for _, c := range providerFiltered {
 		// "active" means the account can serve a request, not that the toggle
 		// is on. A credit-exhausted or cooldown-locked connection with
 		// isActive=1 is not active, so filtering reads the same effective
 		// status derivation as sanitizeProviderConnection.
-		_, active := providers.ConnectionStatus(c.IsActive, c.Data)
-		if accountStatus == "active" && !active {
-			continue
-		}
-		if accountStatus == "inactive" && active {
-			continue
+		status, active := providers.ConnectionStatus(c.IsActive, c.Data)
+		switch accountStatus {
+		case "active":
+			if !active {
+				continue
+			}
+		case "inactive":
+			if active {
+				continue
+			}
+		case "error":
+			// A hard failure — rejected credential, spent balance — which is
+			// exactly the bucket StatusVariant paints red. A live throttle is
+			// amber there and belongs to the cooldown filter instead, so the
+			// two filters are separate operator queues.
+			if providers.StatusVariant(c.IsActive, status) != "error" {
+				continue
+			}
+		case "cooldown":
+			// The rotation layer's own question, asked once per row: the
+			// account-scoped parks the connection selector waits out. A
+			// modelLock_* parks one model, not the account, and is not one.
+			if until, ok := db.ConnectionBlockedUntil(c.Data); !ok || !now.Before(until) {
+				continue
+			}
 		}
 		accountFiltered = append(accountFiltered, c)
 	}
