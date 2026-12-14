@@ -476,12 +476,36 @@ func (h *ChatHandler) handleAccountFallback(
 			}
 			// Extract error text from upstream body for classification
 			errorText := extractErrorText(ue.Body)
+			// A Claude failure is classified against the unified rate-limit
+			// windows before the generic rules: a transport reset or a
+			// model-level 429 belongs to this request, so the connection is
+			// excluded for the rest of the pass and no lock or cooldown is
+			// written (upstream classifyClaudeError, decolua/9router 85e9243f).
+			if provider == "claude" {
+				if claudeErr := classifyClaudeError(ue.StatusCode, errorText, ue.Header); claudeErr != nil {
+					if claudeErr.RequestScoped {
+						log.Warn("fallback", "request-scoped claude failure, not locking the account",
+							"conn", connObj.ID, "provider", provider, "model", model,
+							"status", ue.StatusCode, "scope", claudeErr.ErrorScope)
+						excludeIDs = append(excludeIDs, connObj.ID)
+						continue
+					}
+				}
+			}
 			// Get current backoff level from this connection
 			currentBackoffLevel := h.Repo.GetConnectionBackoffLevel(ctx, connObj.ID)
 			// Classify error to get dynamic cooldown; provider-scoped rules
 			// key off the canonical provider the request routed to.
 			classification := providers.ClassifyErrorForProvider(ue.StatusCode, errorText, currentBackoffLevel, provider, ue.Body)
 			cooldownSec := retryableCooldownSec(ue.StatusCode, time.Duration(classification.CooldownMs)*time.Millisecond, ue, provider)
+			// Anthropic's unified 5h/7d windows carry an exact reset: the
+			// generic 30-minute cap would park a healthy account long past
+			// the window it lost.
+			if provider == "claude" && (ue.StatusCode == http.StatusTooManyRequests || ue.StatusCode == http.StatusBadGateway) {
+				if claudeErr := classifyClaudeError(ue.StatusCode, errorText, ue.Header); claudeErr != nil && claudeErr.CooldownMs > 0 {
+					cooldownSec = ceilSeconds(time.Duration(claudeErr.CooldownMs) * time.Millisecond)
+				}
+			}
 			errMsg := errorText
 			if errMsg == "" {
 				errMsg = fmt.Sprintf("%d upstream error", ue.StatusCode)

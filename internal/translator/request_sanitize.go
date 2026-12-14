@@ -218,7 +218,22 @@ func downgradeUnsupportedHaikuThinking(req map[string]any) bool {
 	return true
 }
 
+// SanitizeClaudePassthrough normalises a native Claude passthrough body with
+// no provider context: mid-history system turns are always folded. The
+// provider-aware form is SanitizeClaudePassthroughFor.
 func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
+	return sanitizeClaudePassthrough(body, intentionalPrefill, "", "")
+}
+
+// SanitizeClaudePassthroughFor is the provider-aware form: on the gateway's
+// own Claude provider a mid-history system turn may stay when the body is
+// shaped for the mid-conversation-system beta (upstream
+// shouldUseMidConversationSystem, decolua/9router 85e9243f).
+func SanitizeClaudePassthroughFor(body []byte, intentionalPrefill bool, provider, model string) []byte {
+	return sanitizeClaudePassthrough(body, intentionalPrefill, provider, model)
+}
+
+func sanitizeClaudePassthrough(body []byte, intentionalPrefill bool, provider, model string) []byte {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
 		return body
@@ -239,14 +254,24 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 		changed = true
 	}
 
+	// Newer Claude models keep a role:"system" turn when the body is shaped
+	// for the mid-conversation-system beta (a top-level system prompt, tools,
+	// a capable model, and a real user turn before the first system message).
+	// Folding them would change an operator-level directive into user text, so
+	// the fold skips those bodies (upstream shouldUseMidConversationSystem,
+	// decolua/9router 85e9243f).
+	keepSystemRole := provider == "claude" && shouldUseMidConversationSystem(req, model)
+
 	// A system turn is only valid at the head, or as the directive form (empty
 	// content plus output_config) which the API accepts anywhere. Clients and
 	// harnesses do inject reminders mid-history, and Anthropic then refuses the
 	// whole request — "role 'system' must precede an 'assistant' message" — so
 	// fold that text into the top-level system field instead.
-	if kept, moved := liftMidArraySystemTurns(req, messagesRaw); moved {
-		messagesRaw = kept
-		changed = true
+	if !keepSystemRole {
+		if kept, moved := liftMidArraySystemTurns(req, messagesRaw); moved {
+			messagesRaw = kept
+			changed = true
+		}
 	}
 
 	// A tool call that carries no arguments is never answerable: the client

@@ -123,7 +123,7 @@ func TestForwardClientAnthropicBeta_Table(t *testing.T) {
 			wantMerged: true,
 		},
 		{
-			name:        "anthropic-compatible node merges and keeps the static default",
+			name:        "anthropic-compatible node merges and keeps the profile default",
 			provider:    "anthropic-compatible-acme",
 			model:       "claude-sonnet-4-5",
 			wantMerged:  true,
@@ -171,8 +171,10 @@ func TestForwardClientAnthropicBeta_Table(t *testing.T) {
 			}
 			assertSingleFlag(t, gotBeta, betaFlag)
 			if tt.wantDefault {
-				// The registry default for a claude- model must survive the merge.
-				assertSingleFlag(t, gotBeta, "prompt-caching-scope-2026-01-05")
+				// The assembled Claude profile default must survive the
+				// merge: the caller's flag rides alongside it (upstream
+				// selectClaudeBeta, 85e9243f).
+				assertSingleFlag(t, gotBeta, "claude-code-20250219")
 			}
 		})
 	}

@@ -35,7 +35,7 @@ const (
 	// Base spelling; the version is refreshed per fetch through
 	// chat.ApplyClaudeCLIVersionHeader (upstream applyClaudeCliVersion),
 	// so a stale literal here never drifts from the chat lane's fingerprint.
-	claudeUsageUserAgent = "claude-cli/2.1.322 (external, cli)"
+	claudeUsageUserAgent = "claude-cli/2.1.337 (external, cli)"
 
 	// A successful read is reused for this long. The tracker polls every visible
 	// connection in one tick and several tabs can be open; the endpoint answers

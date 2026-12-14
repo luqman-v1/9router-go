@@ -373,15 +373,38 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 	if h.comboSkipClassifiedEmptyContent(ctx, excludeIDs, connID, provider, model, ue) {
 		return
 	}
+	// A request-scoped Claude failure (transport reset, model-level 429,
+	// entitlement refusal) belongs to this request: rotating accounts or
+	// cooling the credential would evict a healthy connection. A shared-quota
+	// rejection keeps the exact unified reset, uncapped by the generic
+	// 30-minute clamp (upstream classifyClaudeError, decolua/9router 85e9243f).
+	var claudeResetMs int
+	if provider == "claude" {
+		if claudeErr := classifyClaudeError(ue.StatusCode, extractErrorText(ue.Body), ue.Header); claudeErr != nil {
+			if claudeErr.RequestScoped {
+				*excludeIDs = append(*excludeIDs, connID)
+				log.Warn("combo", "request-scoped claude failure, not locking the account",
+					"provider", provider, "model", model, "conn", connID,
+					"status", ue.StatusCode, "scope", claudeErr.ErrorScope)
+				return
+			}
+			if claudeErr.CooldownMs > 0 {
+				claudeResetMs = claudeErr.CooldownMs
+			}
+		}
+	}
 	currentLevel := h.Repo.GetConnectionBackoffLevel(ctx, connID)
 	cls := providers.ClassifyErrorForProvider(ue.StatusCode, extractErrorText(ue.Body), currentLevel, provider, ue.Body)
 	// Upstream parity (checkFallbackError): request-scoped 4xx (400/404/405/
-	// 409/422/...) must not lock the account — the bug is in the request,
-	// not the credential. Only lock when ShouldFallback is set.
+	// 409/422/...) must not lock the account — the bug is in the request, not
+	// the credential. Only lock when ShouldFallback is set.
 	if !cls.ShouldFallback || cls.CooldownMs <= 0 {
 		return
 	}
 	cooldownSec := retryableCooldownSec(ue.StatusCode, time.Duration(cls.CooldownMs)*time.Millisecond, ue, provider)
+	if claudeResetMs > 0 {
+		cooldownSec = ceilSeconds(time.Duration(claudeResetMs) * time.Millisecond)
+	}
 	lockKey := canonicalLockModel(provider, model)
 	// ignoreRateLimit skips the per-model locks too: on a custom endpoint a
 	// model-scoped 429 is the same upstream window as an account one, and a

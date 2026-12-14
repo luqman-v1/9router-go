@@ -151,7 +151,7 @@ func ForwardMinimaxCode(w http.ResponseWriter, req *Request) error {
 	}
 	body := req.Body
 	if req.ClaudeClient {
-		body = translator.SanitizeClaudePassthrough(body, translator.ClaudeIntentionalPrefill(req.Body))
+		body = translator.SanitizeClaudePassthrough(body, translator.ClaudeIntentionalPrefill(body))
 		body = stripMinimaxOutputConfigFor(body, req.ModelName)
 	} else {
 		body = EnsureClaudeMessagesFor(body, "minimax-code", req.ModelName)

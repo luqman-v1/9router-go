@@ -326,6 +326,22 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		pipedBody = executor.SanitizeClaudeThinkingBody(pipedBody)
 	}
 
+	// Drop the parameter combinations Anthropic answers with HTTP 400 (a
+	// forced tool_choice while thinking is on, the deprecated top_k, top_p
+	// next to temperature or low while thinking). Runs for every
+	// official-Anthropic claude-format request, OAuth or not — the same gate
+	// upstream finalizeClaudeRequest uses. Upstream
+	// sanitizeClaudeRequestParams, decolua/9router 85e9243f.
+	if claudeNative && isAnthropic {
+		var sanitizeMap map[string]any
+		if err := json.Unmarshal(pipedBody, &sanitizeMap); err == nil {
+			sanitizeClaudeRequestParams(sanitizeMap, provider)
+			if out, err := json.Marshal(sanitizeMap); err == nil {
+				pipedBody = out
+			}
+		}
+	}
+
 	// A body that asked for thinking summaries must not also carry the
 	// redact-thinking beta: it asks Anthropic for signature-only thinking blocks
 	// and would blank exactly what the client requested. The header map is
@@ -350,7 +366,27 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// Prior art: BerriAI/litellm 505f16fe8c6c6bb01ac64bd330b7c816ddcb7aab
 	// (PR #55113) — LiteLLM prior art, NOT decolua parity. MergeAnthropicBeta
 	// de-duplicates, so a flag the registry already sends is never repeated.
-	if clientBeta := handlerutil.GetClientAnthropicBeta(ctx); clientBeta != "" && (isAnthropic || upstreamClaude) && !isMinimaxCodeProvider(provider) {
+	clientBeta := handlerutil.GetClientAnthropicBeta(ctx)
+	// Claude lanes assemble the Anthropic-Beta header per request from the
+	// model and body, matching the current Claude Code wire shape instead of
+	// the static registry superset (upstream selectClaudeBeta, decolua/9router
+	// 85e9243f). Every other Messages lane keeps the static list and merges
+	// the caller's flags into it, exactly as before.
+	//
+	// The gate is the registry provider id, not the host: "claude" and an
+	// "anthropic-compatible-" node fronting a claude-* model are the two lanes
+	// upstream shapes. MiniMax Code still pins its own set and takes neither.
+	if claudeIsClaudeBetaLane(provider, model) && !isMinimaxCodeProvider(provider) {
+		assembled := selectClaudeBeta(model, claudeBetaBody(pipedBody), claudeBetaOptions{
+			OAuth:      isOAuth || strings.Contains(apiKey, "sk-ant-oat"),
+			ClientBeta: clientBeta,
+			RawHeaders: handlerutil.ClientFingerprintHeaders(ctx),
+			FirstParty: provider == "claude",
+		})
+		if assembled != "" {
+			providerCfg.StaticHeaders = providers.WithAnthropicBeta(providerCfg.StaticHeaders, assembled)
+		}
+	} else if clientBeta != "" && (isAnthropic || upstreamClaude) && !isMinimaxCodeProvider(provider) {
 		merged := providers.MergeAnthropicBeta(providerCfg.StaticHeaders["Anthropic-Beta"], clientBeta)
 		if merged != "" {
 			providerCfg.StaticHeaders = providers.WithAnthropicBeta(providerCfg.StaticHeaders, merged)
@@ -367,6 +403,21 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 					providerCfg.StaticHeaders = providers.WithHeader(
 						providerCfg.StaticHeaders, "x-claude-code-session-id", sid,
 					)
+				}
+			}
+		}
+		// Per-request identity a native Claude Code client attaches travels
+		// with the request; the Stainless platform pair is stamped on every
+		// claude request (upstream applyClaudeFingerprintHeaders, decolua/9router
+		// 85e9243f). Device identity is never forwarded — the gateway always
+		// presents its own fingerprint.
+		if provider == "claude" {
+			var fpReq map[string]any
+			if err := json.Unmarshal(pipedBody, &fpReq); err == nil {
+				fpHeaders := map[string]string{}
+				applyClaudeFingerprintHeaders(fpHeaders, handlerutil.ClientFingerprintHeaders(ctx), fpReq)
+				for name, value := range fpHeaders {
+					providerCfg.StaticHeaders = providers.WithHeader(providerCfg.StaticHeaders, name, value)
 				}
 			}
 		}
@@ -744,6 +795,16 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// The context budget of the request that is about to be served, so a client
 	// can see how much of the window this turn used.
 	injectContextHeaders(w, resolveContextBudget(ctx, provider, model, pipedBody))
+
+	// The cch is signed over the final body once every other shaping pass has
+	// run — token savers, tool fitting and prefetch all reshape the body, and
+	// a hash over an earlier shape would not match what the API sees
+	// (upstream finalizeClaudeRequest's last step, decolua/9router 85e9243f).
+	if (isOAuth || strings.Contains(apiKey, "sk-ant-oat")) && upstreamClaude {
+		if signed := signClaudeBillingBody(pipedBody); signed != nil {
+			pipedBody = signed
+		}
+	}
 
 	if exec := resolveExecutor(provider, wireModel, providerCfg, claudeNative, upstreamClaude, connData); exec != nil {
 		execReq := &executor.Request{

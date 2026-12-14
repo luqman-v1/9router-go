@@ -261,6 +261,54 @@ func GetSessionID(ctx context.Context) string {
 
 type clientBetaKey struct{}
 
+// claudeClientFingerprintHeaders are the caller headers the Claude OAuth
+// fingerprint reads: the detection pair (UA, X-App), the caller's beta list,
+// and the per-request ids a native Claude Code client attaches.
+var claudeClientFingerprintHeaders = []string{
+	"User-Agent",
+	"X-App",
+	"Anthropic-Beta",
+	"anthropic-beta",
+	"x-client-request-id",
+	"x-claude-code-agent-id",
+	"x-claude-code-parent-agent-id",
+}
+
+type clientFingerprintKey struct{}
+
+// WithClientFingerprintHeaders carries the caller headers the Claude OAuth
+// fingerprint needs on the context: UA/X-App for Claude Code detection, the
+// beta list, and the per-request ids. Only those headers are copied, so the
+// request's full header map is never retained on the context.
+func WithClientFingerprintHeaders(ctx context.Context, h http.Header) context.Context {
+	if ctx == nil || len(h) == 0 {
+		return ctx
+	}
+	copied := http.Header{}
+	for _, name := range claudeClientFingerprintHeaders {
+		if values, ok := h[http.CanonicalHeaderKey(name)]; ok {
+			copied[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
+		}
+	}
+	if len(copied) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, clientFingerprintKey{}, copied)
+}
+
+// ClientFingerprintHeaders returns the caller headers saved by
+// WithClientFingerprintHeaders, or nil. http.Header lookups are
+// case-insensitive, so callers read them with Get.
+func ClientFingerprintHeaders(ctx context.Context) http.Header {
+	if ctx == nil {
+		return nil
+	}
+	if h, ok := ctx.Value(clientFingerprintKey{}).(http.Header); ok {
+		return h
+	}
+	return nil
+}
+
 // WithClientAnthropicBeta carries the caller's own anthropic-beta flags on the
 // context. They have to be merged into the upstream request rather than dropped:
 // a client asking for a beta the gateway does not list would otherwise fail

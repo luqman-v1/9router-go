@@ -63,14 +63,22 @@ func TestExtractClaudeSessionIdFromUserId(t *testing.T) {
 
 // TestGenerateFakeUserID_StripsCLIPrefix pins the other half: the session id
 // baked into metadata.user_id is already clean, so the header and the body
-// agree without a second pass.
+// agree without a second pass. A gateway session key that is not a UUID maps
+// to a stable derived UUID (upstream rebuildClaudeUserId), and an id that is
+// only the prefix never leaves an empty session behind.
 func TestGenerateFakeUserID_StripsCLIPrefix(t *testing.T) {
 	withPrefix := generateFakeUserID("claude:session-abc", "key", "")
-	if !strings.Contains(withPrefix, `"session_id":"session-abc"`) {
+	if strings.Contains(withPrefix, "claude:") {
 		t.Errorf("user id kept the CLI prefix: %s", withPrefix)
 	}
-	if got := extractClaudeSessionIdFromUserId(withPrefix); got != "session-abc" {
-		t.Errorf("session read back = %q, want session-abc", got)
+	uuid := extractClaudeSessionIdFromUserId(withPrefix)
+	if !claudeUUIDRE.MatchString(uuid) {
+		t.Errorf("session read back = %q, want a derived UUID shape", uuid)
+	}
+	// The mapping is deterministic: the same session key always derives the
+	// same UUID, so a replayed turn stays in one conversation.
+	if again := extractClaudeSessionIdFromUserId(generateFakeUserID("claude:session-abc", "key", "")); again != uuid {
+		t.Errorf("derived session not stable: %q vs %q", again, uuid)
 	}
 
 	// An id that is only the prefix falls back to a generated uuid rather than

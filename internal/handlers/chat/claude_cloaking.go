@@ -27,7 +27,7 @@ import (
 // block as system[0] and a metadata.user_id. Without them the API returns
 // 429 rate_limit_error ("Error") even though auth and the body are valid.
 
-const defaultClaudeCLIVersion = "2.1.322"
+const defaultClaudeCLIVersion = "2.1.337"
 
 var (
 	claudeVersionMu      sync.RWMutex
@@ -186,24 +186,171 @@ func fetchClaudeAccountUUID(accessToken string) string {
 	return uuid
 }
 
-// generateFakeUserID mirrors generateFakeUserID: device_id is derived from the
-// token (stable per account), account_uuid is the real account uuid when the
-// profile lookup has one and the derived value otherwise (upstream
-// connectionIdentity, decolua/9router 85e9243f), session_id is per-conversation.
-func generateFakeUserID(sessionID, apiKey, connectionID string) string {
-	deviceSum := sha256.Sum256([]byte("device:" + apiKey))
-	deviceID := hex.EncodeToString(deviceSum[:])
-	accountUUID := claudeAccountUUID(connectionID, apiKey)
-	if accountUUID == "" {
-		accountUUID = deriveUuid("account:" + apiKey)
+// claudeCodeIdentityPrompt is the identity line a Claude Code client always
+// carries in system; the CLI never sends a turn without it. Clients that are
+// not Claude Code send none, and the fingerprint looks incomplete without one
+// (upstream CLAUDE_SYSTEM_PROMPT + ensureClaudeIdentityPrompt).
+const claudeCodeIdentityPrompt = "You are Claude Code, Anthropic's official CLI for Claude."
+
+// claudeConnectionIdentity binds device_id/account_uuid to the connection
+// rather than the access token: a token refresh must not make the account
+// look like a new device (upstream connectionIdentity). device_id is a stable
+// hash of the connection seed; account_uuid is the real profile uuid when the
+// lookup has one and a derived value otherwise.
+func claudeConnectionIdentity(apiKey, connectionID string) (deviceID, accountUUID string) {
+	seed := connectionID
+	if seed == "" {
+		seed = apiKey
 	}
-	// The CLI's own "claude:" prefix is stripped so the API only ever sees the
-	// bare session id.
+	deviceSum := sha256.Sum256([]byte("claude-device:" + seed))
+	deviceID = hex.EncodeToString(deviceSum[:])
+	accountUUID = claudeAccountUUID(connectionID, apiKey)
+	if accountUUID == "" {
+		accountUUID = deriveUuid("claude-account:" + seed)
+	}
+	return deviceID, accountUUID
+}
+
+// generateFakeUserID mirrors generateFakeUserID for a bare session id, with
+// the connection-bound identity above. Sessions are mapped to a stable
+// UUID-v4 shape when they are not one already (upstream rebuildClaudeUserId).
+func generateFakeUserID(sessionID, apiKey, connectionID string) string {
+	deviceID, accountUUID := claudeConnectionIdentity(apiKey, connectionID)
+	sessionID = claudeSessionUUID(sessionID)
+	return fmt.Sprintf(`{"device_id":%q,"account_uuid":%q,"session_id":%q}`, deviceID, accountUUID, sessionID)
+}
+
+// claudeSessionUUID maps any session key to a UUID: a real one is kept, a
+// gateway key is derived deterministically, and an empty key becomes random.
+func claudeSessionUUID(sessionID string) string {
 	sessionID = cleanClaudeSessionID(sessionID)
 	if sessionID == "" {
-		sessionID = randomUUID()
+		return randomUUID()
 	}
-	return fmt.Sprintf(`{"device_id":%q,"account_uuid":%q,"session_id":%q}`, deviceID, accountUUID, sessionID)
+	if claudeUUIDRE.MatchString(sessionID) {
+		return sessionID
+	}
+	return deriveUuid("claude-session:" + sessionID)
+}
+
+// rebuildClaudeUserID replaces metadata.user_id with the gateway identity:
+// the connection-bound device/account pair, the client's own session when it
+// sent a UUID (the gateway key otherwise), and a parent_session_id when the
+// client carried one. Upstream rebuildClaudeUserId.
+func rebuildClaudeUserID(req map[string]any, apiKey, sessionID, connectionID string) {
+	deviceID, accountUUID := claudeConnectionIdentity(apiKey, connectionID)
+
+	userID := ""
+	if meta, ok := req["metadata"].(map[string]any); ok {
+		userID, _ = meta["user_id"].(string)
+	}
+	existing := map[string]any{}
+	if strings.HasPrefix(userID, "{") {
+		_ = json.Unmarshal([]byte(userID), &existing)
+	}
+
+	clientSession := extractClaudeSessionIdFromUserId(userID)
+	resolved := clientSession
+	if !claudeUUIDRE.MatchString(resolved) {
+		resolved = cleanClaudeSessionID(sessionID)
+	}
+	identity := map[string]any{
+		"device_id":    deviceID,
+		"account_uuid": accountUUID,
+		"session_id":   claudeSessionUUID(resolved),
+	}
+	if parent, ok := existing["parent_session_id"].(string); ok && claudeUUIDRE.MatchString(parent) {
+		identity["parent_session_id"] = parent
+	}
+	meta, ok := req["metadata"].(map[string]any)
+	if !ok || meta == nil {
+		meta = map[string]any{}
+	}
+	meta["user_id"] = fmt.Sprintf(`{"device_id":%q,"account_uuid":%q,"session_id":%q`, identity["device_id"], identity["account_uuid"], identity["session_id"]) +
+		parentSuffix(identity)
+	req["metadata"] = meta
+}
+
+func parentSuffix(identity map[string]any) string {
+	if parent, ok := identity["parent_session_id"].(string); ok {
+		return fmt.Sprintf(`,"parent_session_id":%q}`, parent)
+	}
+	return "}"
+}
+
+// systemHasClaudeIdentity reports whether a real Claude Code / Agent SDK
+// identity line is already present (upstream CLAUDE_IDENTITY_MARKERS).
+func systemHasClaudeIdentity(system any) bool {
+	switch sys := system.(type) {
+	case string:
+		return strings.Contains(sys, "You are Claude Code") || strings.Contains(sys, "Claude Agent SDK")
+	case []any:
+		for _, block := range sys {
+			if m, ok := block.(map[string]any); ok {
+				if text, _ := m["text"].(string); text != "" && !strings.HasPrefix(text, claudeBillingPrefix) {
+					if strings.Contains(text, "You are Claude Code") || strings.Contains(text, "Claude Agent SDK") {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// ensureClaudeIdentityPrompt puts the Claude Code identity line at the head
+// of system when the client sent none. Nothing is stripped — a client that
+// brought its own identity keeps it.
+func ensureClaudeIdentityPrompt(req map[string]any) {
+	if systemHasClaudeIdentity(req["system"]) {
+		return
+	}
+	prependClaudeSystemBlock(req, map[string]any{"type": "text", "text": claudeCodeIdentityPrompt})
+}
+
+// applyClaudeCloaking shapes a Claude Messages body as Claude Code would
+// (upstream finalizeClaudeRequest): any existing gateway billing block is
+// replaced, the identity line is present, and metadata.user_id is rebuilt
+// from the connection identity. The billing cch stays a placeholder until
+// the final body is signed — see signClaudeBillingBody.
+func applyClaudeCloaking(body []byte, apiKey, sessionID, connectionID string) []byte {
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return body
+	}
+
+	stripClaudeBillingBlock(req)
+	ensureClaudeIdentityPrompt(req)
+	prependClaudeSystemBlock(req, map[string]any{
+		"type": "text",
+		"text": buildClaudeBillingText(req, ClaudeCLIVersion()),
+	})
+	rebuildClaudeUserID(req, apiKey, sessionID, connectionID)
+
+	out, err := json.Marshal(req)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// signClaudeBillingBody signs the cch over the final body once every other
+// shaping pass has run (upstream finalizeClaudeRequest's last step). Returns
+// nil when there is nothing to sign.
+func signClaudeBillingBody(body []byte) []byte {
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil
+	}
+	if findClaudeBillingText(req) == "" {
+		return nil
+	}
+	signClaudeBilling(req)
+	out, err := json.Marshal(req)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 // claudeSessionPrefix is what the Claude CLI puts in front of its own session
@@ -249,76 +396,6 @@ func randomUUID() string {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
-// applyClaudeCloaking injects the billing header as system[0] and the fake
-// metadata.user_id into a Claude Messages request body.
-func applyClaudeCloaking(body []byte, apiKey, sessionID, connectionID string) []byte {
-	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
-		return body
-	}
-
-	// cch and build: derived stably from apiKey and sessionID rather than body and rand.Read.
-	// If the billing header text changes on every turn, system[0] mutates, busting Anthropic's
-	// prefix prompt cache and driving cache_read_input_tokens to zero.
-	salt := apiKey
-	if sessionID != "" {
-		salt += ":" + sessionID
-	}
-	h := sha256.Sum256([]byte(salt))
-	build := hex.EncodeToString(h[16:18])[:3]
-	cch := hex.EncodeToString(h[:4])[:5]
-
-	billingText := fmt.Sprintf("x-anthropic-billing-header: cc_version=%s.%s; cc_entrypoint=sdk-cli; cch=%s;",
-		ClaudeCLIVersion(), build, cch)
-	billingBlock := map[string]any{"type": "text", "text": billingText}
-
-	switch sys := req["system"].(type) {
-	case []any:
-		if len(sys) > 0 {
-			if first, ok := sys[0].(map[string]any); ok {
-				if t, ok := first["text"].(string); ok && strings.HasPrefix(t, "x-anthropic-billing-header:") {
-					// already injected
-					req["metadata"] = ensureMetadata(req["metadata"], generateFakeUserID(sessionID, apiKey, connectionID))
-					out, err := json.Marshal(req)
-					if err != nil {
-						return body
-					}
-					return out
-				}
-			}
-		}
-		req["system"] = append([]any{billingBlock}, sys...)
-	case string:
-		if sys != "" {
-			req["system"] = []any{billingBlock, map[string]any{"type": "text", "text": sys}}
-		} else {
-			req["system"] = []any{billingBlock}
-		}
-	default:
-		req["system"] = []any{billingBlock}
-	}
-
-	req["metadata"] = ensureMetadata(req["metadata"], generateFakeUserID(sessionID, apiKey, connectionID))
-
-	out, err := json.Marshal(req)
-	if err != nil {
-		return body
-	}
-	return out
-}
-
-// ensureMetadata fills in user_id when absent, preserving other metadata keys.
-func ensureMetadata(meta any, userID string) map[string]any {
-	m, ok := meta.(map[string]any)
-	if !ok || m == nil {
-		m = map[string]any{}
-	}
-	if _, exists := m["user_id"]; !exists {
-		m["user_id"] = userID
-	}
-	return m
 }
 
 // --- Tool cloaking (anti-ban parity with the dashboard) ---
