@@ -60,6 +60,10 @@ func AntigravityNumericSessionID(sessionID string) string {
 	return "-" + strconv.FormatUint(n, 10)
 }
 
+// antigravitySamplingParams are the generationConfig members Gemini 4 models
+// reject; the native client never sends them (upstream stripGemini4SamplingParams).
+var antigravitySamplingParams = [...]string{"temperature", "topP", "topK"}
+
 // antigravityBuildRequestID builds the IDE request ID in the same shape as the
 // Next.js reference: agent/<conversationId>/<ts>/<trajectoryId>/<step>.
 func antigravityBuildRequestID(sessionID, model, requestType string, contentCount int) string {

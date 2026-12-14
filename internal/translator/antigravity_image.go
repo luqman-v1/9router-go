@@ -200,13 +200,16 @@ func WrapAntigravityImageRequest(prompt, base64Input, projectID, cleanModel, asp
 		}
 	}
 
-	identity := antigravityBuildIdentity(sess, cleanModel, "image_gen", 1)
+	// Image identity: the same native requestId + labels pair the chat lane
+	// builds (main's refactored helpers).
+	requestID := antigravityBuildRequestID(sess, cleanModel, "image_gen", 1)
+	labels, _ := antigravityIdentityForID(requestID, cleanModel)
 
 	reqPayload := map[string]any{
 		"contents":         contents,
 		"generationConfig": genConfig,
 		"sessionId":        sess,
-		"labels":           identity.labels,
+		"labels":           labels,
 	}
 
 	reqJSON, err := json.Marshal(reqPayload)
@@ -219,7 +222,7 @@ func WrapAntigravityImageRequest(prompt, base64Input, projectID, cleanModel, asp
 		Model:       cleanModel,
 		UserAgent:   "antigravity",
 		RequestType: "image_gen",
-		RequestID:   identity.requestID,
+		RequestID:   requestID,
 		Request:     reqJSON,
 	}
 
