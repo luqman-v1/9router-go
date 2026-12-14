@@ -46,12 +46,15 @@ var antigravityRequestBlacklist = []string{
 // is present, causing false 429 RESOURCE_EXHAUSTED on OMP harness payloads
 // even with quota remaining. So the agent path omits the field entirely.
 type AntigravityRequest struct {
-	Project     string         `json:"project"`
-	Model       string         `json:"model"`
-	UserAgent   string         `json:"userAgent"`
-	RequestType string         `json:"requestType,omitempty"`
-	RequestID   string         `json:"requestId"`
-	Request     jsontext.Value `json:"request"`
+	Project     string `json:"project"`
+	Model       string `json:"model"`
+	UserAgent   string `json:"userAgent"`
+	RequestType string `json:"requestType,omitempty"`
+	RequestID   string `json:"requestId"`
+	// Labels carries the native trajectory identity beside the requestId
+	// (upstream 2ed59a16 buildIdeIdentity).
+	Labels  map[string]string `json:"labels,omitempty"`
+	Request jsontext.Value    `json:"request"`
 }
 
 // AntigravityNativeToolNames are tool names preserved without suffix.
