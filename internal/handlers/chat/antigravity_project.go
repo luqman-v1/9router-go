@@ -110,7 +110,7 @@ func getOnboardMaxAttempts() int {
 			return n
 		}
 	}
-	return 2 // upstream default 2 to prevent Google anti-abuse rate limits (#3813)
+	return 5 // upstream shared timing (1b08e9ad): onboardUser is polled, not retried hard
 }
 
 func getOnboardRetryDelay() time.Duration {
@@ -122,18 +122,32 @@ func getOnboardRetryDelay() time.Duration {
 			return time.Duration(ms) * time.Millisecond
 		}
 	}
-	return 12 * time.Second // upstream default 12s
+	return 2 * time.Second // upstream shared poll interval (1b08e9ad)
 }
 
-// probeBackoffWait sleeps an exponential backoff for the given retry attempt
-// (attempt 1 = base, attempt 2 = 2x base, ...) and returns false if ctx was
-// cancelled mid-wait so callers can bail out promptly instead of sleeping blind.
+// getOnboardAttemptTimeout bounds ONE onboardUser attempt. onboardUser is a
+// long-running operation: Google answers {"done": false} until the project
+// exists and expects the same request again, so a stalled operation must be
+// abandoned inside the attempt budget instead of holding the request open.
+func getOnboardAttemptTimeout() time.Duration {
+	if s := os.Getenv("ONBOARD_TIMEOUT_MS"); s != "" {
+		if ms, err := strconv.Atoi(s); err == nil && ms > 0 {
+			return time.Duration(ms) * time.Millisecond
+		}
+	}
+	return 15 * time.Second // upstream default (1b08e9ad)
+}
+
+// probeBackoffWait sleeps the shared poll interval between onboarding attempts
+// and returns false if ctx was cancelled mid-wait so callers can bail out
+// promptly instead of sleeping blind. A timed-out attempt still waits here:
+// retrying at once would spend the whole budget on back-to-back timeouts
+// (upstream 1b08e9ad).
 func probeBackoffWait(ctx context.Context, attempt int) bool {
 	if attempt <= 0 {
 		return true
 	}
-	delay := getOnboardRetryDelay() * time.Duration(1<<uint(attempt-1))
-	timer := time.NewTimer(delay)
+	timer := time.NewTimer(getOnboardRetryDelay())
 	defer timer.Stop()
 	select {
 	case <-timer.C:
@@ -199,28 +213,32 @@ func fetchAntigravityProjectID(ctx context.Context, client *http.Client, accessT
 
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Error("antigravity", "loadCodeAssist HTTP error", "error", err)
-		return "", false, false
+		// A refused/blocked loadCodeAssist is exactly the un-onboarded
+		// account's shape: onboarding is what assigns the project, so still
+		// try it (upstream 1b08e9ad).
+		log.Warn("antigravity", "loadCodeAssist HTTP error — trying onboarding", "error", err)
+		return onboardAntigravityUser(ctx, client, accessToken, "legacy-tier", userAgent)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Error("antigravity", "loadCodeAssist read failed", "error", err)
-		return "", false, false
+		log.Warn("antigravity", "loadCodeAssist read failed — trying onboarding", "error", err)
+		return onboardAntigravityUser(ctx, client, accessToken, "legacy-tier", userAgent)
 	}
 	if resp.StatusCode != http.StatusOK {
-		log.Warn("antigravity", "loadCodeAssist returned", "status", resp.StatusCode)
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return "", true, false
-		}
-		return "", false, false // transient (429/5xx): DO NOT cache as "no project"
+		// Any non-200 — 403 PERMISSION_DENIED on an un-onboarded account
+		// included — falls through to onboarding. A dead token still reports
+		// authFailed from onboardUser's own 401/403, so the refresh path
+		// keeps its typed signal.
+		log.Warn("antigravity", "loadCodeAssist returned — trying onboarding", "status", resp.StatusCode)
+		return onboardAntigravityUser(ctx, client, accessToken, "legacy-tier", userAgent)
 	}
 
 	var data map[string]any
 	if err := json.Unmarshal(body, &data); err != nil {
-		log.Error("antigravity", "unmarshal error", "error", err)
-		return "", false, false
+		log.Warn("antigravity", "unmarshal error — trying onboarding", "error", err)
+		return onboardAntigravityUser(ctx, client, accessToken, "legacy-tier", userAgent)
 	}
 
 	pid = extractProjectID(data["cloudaicompanionProject"])
@@ -248,25 +266,36 @@ func fetchAntigravityProjectID(ctx context.Context, client *http.Client, accessT
 	}
 
 	pid, authFailed, onboardNoProject := onboardAntigravityUser(ctx, client, accessToken, tierID, userAgent)
-	return pid, authFailed, noProject || onboardNoProject
+	if pid != "" {
+		// Onboarding settled with a project: the account is provisioned now.
+		return pid, false, false
+	}
+	return "", authFailed, noProject || onboardNoProject
 }
 
 func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToken, tierID, userAgent string) (pid string, authFailed, noProject bool) {
 	maxAttempts := getOnboardMaxAttempts()
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		// Per-attempt budget: onboardUser is a long-running operation, so a
+		// stalled one must be abandoned inside the timeout instead of holding
+		// the request open (upstream 1b08e9ad).
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, getOnboardAttemptTimeout())
+
 		payload, err := json.Marshal(map[string]any{
-			"tierId":   tierID,
+			"tier_id":  tierID,
 			"metadata": lcaMetadata,
 		})
 		if err != nil {
+			cancelAttempt()
 			log.Error("antigravity", "onboardUser marshal failed", "error", err)
 			if !probeBackoffWait(ctx, attempt) {
 				return "", false, false
 			}
 			continue
 		}
-		req, err := http.NewRequestWithContext(ctx, "POST", onboardUserURL, bytes.NewReader(payload))
+		req, err := http.NewRequestWithContext(attemptCtx, "POST", onboardUserURL, bytes.NewReader(payload))
 		if err != nil {
+			cancelAttempt()
 			log.Error("antigravity", "onboardUser request failed", "error", err)
 			if !probeBackoffWait(ctx, attempt) {
 				return "", false, false
@@ -279,7 +308,12 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 
 		resp, err := client.Do(req)
 		if err != nil {
-			log.Error("antigravity", "onboardUser HTTP error", "attempt", attempt, "error", err)
+			cancelAttempt()
+			// The caller going away outranks any retry.
+			if ctx.Err() != nil {
+				return "", false, false
+			}
+			log.Warn("antigravity", "onboardUser attempt failed", "attempt", attempt, "error", err)
 			if !probeBackoffWait(ctx, attempt) {
 				return "", false, false
 			}
@@ -288,6 +322,7 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		cancelAttempt()
 		if err != nil {
 			log.Error("antigravity", "onboardUser read failed", "error", err)
 			if !probeBackoffWait(ctx, attempt) {
@@ -298,8 +333,14 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 
 		if resp.StatusCode != http.StatusOK {
 			log.Warn("antigravity", "onboardUser returned", "status", resp.StatusCode)
-			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			switch {
+			case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 				return "", true, false
+			case resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500:
+				// A refusal (e.g. Google requiring a user-supplied GCP
+				// project) will not change on a retry: settle it as the
+				// definitive no-project verdict (upstream 1b08e9ad).
+				return "", false, true
 			}
 			if !probeBackoffWait(ctx, attempt) {
 				return "", false, false

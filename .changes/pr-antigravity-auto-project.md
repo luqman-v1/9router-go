@@ -1,0 +1,6 @@
+### fix(antigravity): onboard the account when no Cloud Code project exists
+
+- An Antigravity account that never signed in to the Antigravity IDE kept failing every request with `antigravity: no project ID — onboard the account in Antigravity (antigravity.google) then re-login`: `loadCodeAssist` answered 403 PERMISSION_DENIED (or a 5xx, or the transport failed) and the discovery path gave up instead of onboarding.
+- The request path now runs `onboardUser` whenever `loadCodeAssist` returns nothing — refused, transport-failed, or 200-with-no-project — and keeps the project id read from the settled long-running operation, so such an account is provisioned by its own next request instead of failing.
+- The onboarding call sends the body field `tier_id` (upstream `1b08e9ad` spelling), each attempt gets a 15s budget (`ONBOARD_TIMEOUT_MS`) so a stalled operation cannot hold a request open, attempts poll at the shared 2s interval (`ONBOARD_RETRY_DELAY_MS`, max `ONBOARD_MAX_ATTEMPTS`), and a refusal that cannot change on retry (non-429, non-5xx — e.g. Google requiring a user-supplied GCP project) settles in one pass.
+- A dead token still reports `authFailed` from `onboardUser`'s own 401/403, so the one-shot OAuth refresh keeps its typed signal; the 10-minute no-project probe cache is unchanged.
