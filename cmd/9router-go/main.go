@@ -17,6 +17,7 @@ import (
 
 	"9router/proxy/internal/app"
 	"9router/proxy/internal/daemon"
+	proxylog "9router/proxy/internal/log"
 	"9router/proxy/internal/shutdown"
 	"9router/proxy/internal/updater"
 )
@@ -332,13 +333,12 @@ func unknownCommandError(args []string) error {
 
 func runServer(cCtx *cli.Context) error {
 	if logPath := os.Getenv("LOG_FILE"); logPath != "" {
-		logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-		if err == nil {
-			log.SetOutput(logFile)
-			defer logFile.Close()
-		} else {
+		// The sink itself owns rotation, retention and the periodic re-check,
+		// so the file it hands back stays bounded for the process lifetime.
+		if err := proxylog.OpenAppLogFile(logPath); err != nil {
 			log.Printf("[config] warning: cannot open LOG_FILE=%s, using stderr: %v", logPath, err)
 		}
+		defer proxylog.CloseAppLogFile()
 	}
 
 	cliParams := app.NewCLIParams(cCtx)

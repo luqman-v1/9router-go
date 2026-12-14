@@ -50,6 +50,8 @@ func SetupConsoleLogRoutes(r chi.Router, repo *db.Repo) {
 		r.Get("/api/translator/console-logs/stream", HandleConsoleLogsStream)
 		r.Get("/api/translator/console-logs/level", HandleConsoleLogsLevelGet)
 		r.Put("/api/translator/console-logs/level", HandleConsoleLogsLevelPut)
+		r.Get("/api/translator/console-logs/export", HandleConsoleLogsExport)
+		r.Get("/api/translator/console-logs/tail", HandleConsoleLogsTail)
 	})
 }
 
