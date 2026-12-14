@@ -13,6 +13,7 @@ import (
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/handlers/sso"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/healthz"
 	"9router/proxy/internal/middleware"
 	"9router/proxy/web"
 	"context"
@@ -141,7 +142,11 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		// gateway, so the headers are part of the contract, not decoration.
 		handlerutil.WriteCORSHeaders(w)
 		w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-		w.Write([]byte(`{"status":"ok"}`))
+		_, _ = w.Write(healthz.HealthBody())
+		// The stall peak is sampled here, at the probe that would otherwise
+		// never learn it: a 200 served while the process is starving is the
+		// lie OmniRoute's healthzLag warning exists to name.
+		healthz.ObserveSlowLag(time.Now())
 	}
 	r.Get("/health", healthH)
 	// Upstream serves the same answer under /api as well, and an older

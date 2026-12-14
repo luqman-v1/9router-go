@@ -8,6 +8,7 @@ import (
 	"9router/proxy/internal/handlers/media"
 	"9router/proxy/internal/handlers/oauth"
 	"9router/proxy/internal/handlers/sso"
+	"9router/proxy/internal/healthz"
 	"9router/proxy/internal/observ"
 
 	"github.com/go-chi/chi/v5"
@@ -189,6 +190,9 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Put("/api/jailbreak/github/token", dashH.HandleSaveJailbreakGithubToken)
 
 	r.Get("/api/provider-nodes", dashH.HandleGetProviderNodes)
+	// Local node health, from the background sweep: the monitoring seam the
+	// sweep's cache exists for (the SPA consuming it is a later UI task).
+	r.Get("/api/health/nodes", healthz.HandleNodeHealth)
 	// Provider Nodes (Custom Endpoints) — see dashboard/routes.go for the twin registration.
 	r.Post("/api"+dashboard.AvailabilityRoutePath, dashH.HandleCheckProviderNodeAvailability)
 	r.Post("/api/provider-nodes", dashH.HandleCreateProviderNode)
