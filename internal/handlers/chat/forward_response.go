@@ -47,6 +47,19 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 	// reaches the client byte for byte.
 	_, replayed, peekErr := internalproxy.PeekFirstStreamEvent(ctx, upstream, 0)
 	if peekErr != nil {
+		// opt84: the peek's deadline passing with nothing from upstream is
+		// a stalled account, not a dead request. A client hangup
+		// (context.Canceled) still ends the turn and the gateway's own
+		// request deadline still answers 504 without rotating — the
+		// account was never exercised. Any other deadline means this
+		// account produced zero content and zero bytes inside the bound,
+		// so report the same retryable no-completion failure an empty
+		// stream gets and let the account/model loop fail over instead
+		// of surfacing a terminal context error. Nothing was written to
+		// the client: the peek runs before the header write.
+		if errors.Is(peekErr, context.DeadlineExceeded) && !isRequestDeadline(ctx) {
+			return internalproxy.UpstreamFailure(http.StatusBadGateway, internalproxy.NoCompletionInStream)
+		}
 		return peekErr
 	}
 	upstream = replayed
