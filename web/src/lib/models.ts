@@ -22,6 +22,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "daoxe": "dx",
   "sumopod": "sp",
   "orcarouter": "orcarouter",
+  "totu-ai": "totu-ai",
   "tokenharbor": "tokenharbor",
   "alicode": "alicode",
   "alicode-intl": "alicode-intl",
@@ -1729,6 +1730,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "anthropic/claude-fable-5",
       "name": "Claude Fable 5"
+    },
+  ],
+  "totu-ai": [
+    {
+      "id": "openai/gpt-5",
+      "name": "Gpt 5"
     },
     {
       "id": "anthropic/claude-opus-4.8",

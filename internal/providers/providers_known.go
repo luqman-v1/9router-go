@@ -1269,6 +1269,14 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme:     "bearer",
 		ThinkingFormat: "tokenrouter",
 	},
+	// TOTU AI — OpenAI-compatible NewAPI gateway (totu-ai.com). One bearer
+	// key reaches every model id it sells; the catalogue at /v1/models
+	// requires the key, so it is wired as a live fetch.
+	"totu-ai": {
+		BaseURL:    "https://totu-ai.com/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"trae": {
 		BaseURL:    "https://core-normal.trae.ai/api/remote/v1",
 		AuthHeader: "Authorization",
