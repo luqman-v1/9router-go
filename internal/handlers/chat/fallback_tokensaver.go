@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"fmt"
 	"strings"
 
@@ -19,15 +20,15 @@ func (h *ChatHandler) claudeCacheTTL() string {
 	return h.TokenSaver.ClaudeCacheTTL()
 }
 
-func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeNative bool, provider, model string) ([]byte, int, int, int) {
+func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeNative bool, provider, model string) ([]byte, int, int, int, string) {
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver — RTK, Caveman, Ponytail, ADHD, Headroom, system prompt
 	// prefix/suffix — and the body is forwarded untouched with 0 tokens saved.
 	if TokenSaverBypassEnabled(ctx) {
-		return body, 0, 0, 0
+		return body, 0, 0, 0, ""
 	}
 	if h.TokenSaver == nil {
-		return body, 0, 0, 0
+		return body, 0, 0, 0, ""
 	}
 	// Prompt-injection guard: tag (never block) flagged user content. Early
 	// detection here means operators can see abuse before it reaches upstream.
@@ -39,6 +40,7 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	}
 	out := body
 	var origTokens, savedTokens, savedPct int
+	var rtkCategoryCounts string
 	if h.TokenSaver.ReaAllowEnabled() {
 		format := detectReaFormat(out, claudeNative)
 		if next, did := tokensaver.ApplyReaAllow(out, format); did {
@@ -47,7 +49,13 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	}
 	if h.TokenSaver.RTKEnabled() {
 		rtkCfg := h.TokenSaver.RTKConfig()
-		if next, did := tokensaver.CompressMessagesWithConfig(out, rtkCfg); did {
+		var rtkStats tokensaver.RTKCategoryCounts
+		if next, did := tokensaver.CompressMessagesWithConfig(out, rtkCfg, &rtkStats); did {
+			if len(rtkStats) > 0 {
+				if raw, err := json.Marshal(rtkStats); err == nil {
+					rtkCategoryCounts = string(raw)
+				}
+			}
 			origTokens = len(out) / 4
 			compressedTokens := len(next) / 4
 			savedTokens = origTokens - compressedTokens
@@ -277,7 +285,7 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 			}
 		}
 	}
-	return out, origTokens, savedTokens, savedPct
+	return out, origTokens, savedTokens, savedPct, rtkCategoryCounts
 }
 
 // tokenSaverBypassKey carries the X-9Router-Token-Saver opt-out on the context.

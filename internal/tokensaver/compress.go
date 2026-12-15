@@ -281,9 +281,25 @@ func compressToolText(text, command, toolName string, cfg RTKConfig) string {
 	return CompressTextWithCommand(text, "", cfg)
 }
 
+// compressToolTextDetailed is compressToolText with the metrics of the run.
+func compressToolTextDetailed(text, command, toolName string, cfg RTKConfig) RTKCompressResult {
+	if command != "" {
+		return CompressTextDetailedWithCommand(text, command, cfg)
+	}
+	if toolName != "" {
+		return compressTextWithToolDetailed(text, toolName, cfg)
+	}
+	return CompressTextDetailedWithCommand(text, "", cfg)
+}
+
 // CompressMessagesWithConfig compresses tool_result content in LLM request bodies in-place using RTKConfig.
-// Returns modified body and true if any compression was applied.
-func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
+// Returns modified body and true if any compression was applied. An optional
+// stats sink receives the per-filter savings of the request.
+func CompressMessagesWithConfig(body []byte, cfg RTKConfig, stats ...*RTKCategoryCounts) ([]byte, bool) {
+	var sink *RTKCategoryCounts
+	if len(stats) > 0 {
+		sink = stats[0]
+	}
 	if !bodyMentionsToolOutput(body) {
 		return body, false
 	}
@@ -334,7 +350,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				continue
 			}
 			if output, ok := msg["output"].(string); ok && len(output) > MinCompressSize {
-				if next, did := compressTextIfChanged(output, command, name, cfg); did {
+				if next, did := compressTextIfChanged(output, command, name, cfg, sink); did {
 					msg["output"] = next
 					compressed = true
 				}
@@ -343,7 +359,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 					if partMap, ok := part.(map[string]any); ok {
 						if t, ok := partMap["type"].(string); ok && (t == "input_text" || t == "text") {
 							if text, ok := partMap["text"].(string); ok && len(text) > MinCompressSize {
-								if next, did := compressTextIfChanged(text, command, name, cfg); did {
+								if next, did := compressTextIfChanged(text, command, name, cfg, sink); did {
 									partMap["text"] = next
 									compressed = true
 								}
@@ -373,7 +389,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				continue
 			}
 			if content, ok := msg["content"].(string); ok && len(content) > MinCompressSize {
-				if next, did := compressTextIfChanged(content, command, name, cfg); did {
+				if next, did := compressTextIfChanged(content, command, name, cfg, sink); did {
 					msg["content"] = next
 					compressed = true
 				}
@@ -382,7 +398,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 					if partMap, ok := part.(map[string]any); ok {
 						if t, ok := partMap["type"].(string); ok && t == "text" {
 							if text, ok := partMap["text"].(string); ok && len(text) > MinCompressSize {
-								if next, did := compressTextIfChanged(text, command, name, cfg); did {
+								if next, did := compressTextIfChanged(text, command, name, cfg, sink); did {
 									partMap["text"] = next
 									compressed = true
 								}
@@ -422,13 +438,13 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				}
 
 				if text, ok := block["text"].(string); ok && len(text) > MinCompressSize {
-					if next, did := compressTextIfChanged(text, command, name, cfg); did {
+					if next, did := compressTextIfChanged(text, command, name, cfg, sink); did {
 						block["text"] = next
 						compressed = true
 					}
 				}
 				if content, ok := block["content"].(string); ok && len(content) > MinCompressSize {
-					if next, did := compressTextIfChanged(content, command, name, cfg); did {
+					if next, did := compressTextIfChanged(content, command, name, cfg, sink); did {
 						block["content"] = next
 						compressed = true
 					}
@@ -437,7 +453,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 						if innerBlock, ok := innerPart.(map[string]any); ok {
 							if innerBlock["type"] == "text" {
 								if text, ok := innerBlock["text"].(string); ok && len(text) > MinCompressSize {
-									if next, did := compressTextIfChanged(text, command, name, cfg); did {
+									if next, did := compressTextIfChanged(text, command, name, cfg, sink); did {
 										innerBlock["text"] = next
 										compressed = true
 									}
@@ -467,9 +483,12 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 	return out, true
 }
 
-func compressTextIfChanged(text, command, toolName string, cfg RTKConfig) (string, bool) {
-	next := compressToolText(text, command, toolName, cfg)
-	return next, next != text
+func compressTextIfChanged(text, command, toolName string, cfg RTKConfig, stats *RTKCategoryCounts) (string, bool) {
+	res := compressToolTextDetailed(text, command, toolName, cfg)
+	if res.Text != text && stats != nil && res.SavedTokens > 0 && res.MatchedFilter != "" {
+		stats.Add(res.MatchedFilter, res.SavedTokens)
+	}
+	return res.Text, res.Text != text
 }
 
 // CompressText is the content-scoped legacy entry point. The lossy

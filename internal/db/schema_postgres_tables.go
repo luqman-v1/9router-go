@@ -217,6 +217,7 @@ var postgresTables = []pgTableDef{
 			{"actualCacheWriteTokens", "INTEGER DEFAULT 0"},
 			{"estimatedUsdSaved", "DOUBLE PRECISION DEFAULT 0"},
 			{"skipReason", "TEXT"},
+			{"rtkCategoryCounts", "TEXT DEFAULT ''"},
 		},
 		indexes: []string{
 			"CREATE INDEX IF NOT EXISTS idx_ca_ts ON compressionAnalytics(timestamp DESC)",
