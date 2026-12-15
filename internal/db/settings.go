@@ -243,6 +243,10 @@ type SettingsData struct {
 	SemanticCacheEnabled    bool `json:"semanticCacheEnabled"`
 	SemanticCacheTTL        int  `json:"semanticCacheTTL,omitempty"`
 	SemanticCacheMaxEntries int  `json:"semanticCacheMaxEntries,omitempty"`
+	// IdempotencyWindowMs is the replay window for writes carrying an
+	// idempotency key, in milliseconds. Zero leaves the middleware's own
+	// default in place, which is the window the OmniRoute contract ships.
+	IdempotencyWindowMs int `json:"idempotencyWindowMs,omitempty"`
 	// ClaudeCacheTTL picks the prompt-cache window for the head anchors 9router
 	// writes onto Claude requests: "5m" (default) or "1h". The two are billed
 	// differently — a cache write costs 1.25x at 5m and 2x at 1h — and which is

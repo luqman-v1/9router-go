@@ -247,6 +247,9 @@ func applyCacheSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["semanticCacheMaxEntries"].(float64); ok && v > 0 {
 		s.SemanticCacheMaxEntries = int(v)
 	}
+	if v, ok := raw["idempotencyWindowMs"].(float64); ok && v > 0 {
+		s.IdempotencyWindowMs = int(v)
+	}
 	// Only the two known windows are accepted: an unknown value would leave the
 	// head anchors on the default 5m while the dashboard showed something else.
 	if v := handlerutil.GetString(raw, "claudeCacheTtl"); v == "5m" || v == "1h" {
