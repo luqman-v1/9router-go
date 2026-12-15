@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
@@ -83,30 +85,56 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 	if data.AllowPrivateNetworking {
 		ctx = proxy.WithAllowPrivateNetworking(ctx)
 	}
-	client, proxyURL := h.probeHTTPClient(data, raw)
+	client, proxyURL, borrowedProxy := h.probeHTTPClient(conn.Provider, data, raw)
+	var borrowedProxyErr error
 	if proxyURL != "" {
 		if err := probeProxyURL(ctx, proxyURL); err != nil {
-			return probeOutcome{message: err.Error()}
+			if !borrowedProxy {
+				// An explicitly configured proxy keeps its hard fail: the
+				// operator pinned that egress, so a dead one must surface.
+				return probeOutcome{message: err.Error()}
+			}
+			// A borrowed proxy that fails its pre-check falls back to
+			// direct (9router-pro pro.5): the pool is a convenience for the
+			// test, never a binding on the connection, so a down pool must
+			// not mark the connection broken. The failure still rides along
+			// so the operator learns the probe left the host's own IP.
+			client, borrowedProxyErr = nil, err
 		}
 	}
 
+	var out probeOutcome
 	if conn.AuthType == "apikey" || conn.AuthType == "cookie" || conn.AuthType == "compatible" || conn.AuthType == "none" || (conn != nil && providers.KnownProviders[providers.ResolveAlias(conn.Provider)].NoAuth) {
-		return h.probeAPIKeyConnection(ctx, conn, data, raw, client)
+		out = h.probeAPIKeyConnection(ctx, conn, data, raw, client)
+	} else {
+		out = h.probeOAuthConnection(ctx, conn, data, client)
 	}
-	return h.probeOAuthConnection(ctx, conn, data, client)
+	if out.valid && borrowedProxyErr != nil {
+		out.message += borrowedProxyErr.Error() + borrowedProxyWarning
+	}
+	return out
 }
+
+// borrowedProxyWarning suffixes a successful probe that ran direct because
+// the borrowed pool failed its pre-check.
+const borrowedProxyWarning = " (tested directly without a proxy)"
 
 // probeHTTPClient resolves the connection's proxy the way the chat pipeline
 // does (proxy pool first, then the legacy per-connection proxy fields) and
 // returns the client a probe should dial with plus the proxy URL when it is a
-// plain HTTP proxy worth pre-checking.
+// plain HTTP proxy worth pre-checking. The third value reports the proxy was
+// borrowed from an active pool rather than configured on the connection.
 //
 // A relay pool (vercel/cloudflare/deno) is not dialed as an HTTP proxy, so it
 // gets a client that points at the relay host and carries the provider in
 // x-relay-target/x-relay-path — the same contract the chat pipeline uses. It
 // previously returned nil here, which made every "Test Connection" on a
 // relayed connection run straight at the provider from the host's own IP.
-func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[string]any) (*http.Client, string) {
+//
+// A connection with no proxy of its own borrows one from the active standard
+// pools when it is tested (9router-pro pro.5), so the probe proves the egress
+// production traffic will actually use instead of the host's own IP.
+func (h *DashboardHandler) probeHTTPClient(provider string, data connectionProbeData, raw map[string]any) (*http.Client, string, bool) {
 	poolID := psdStr(data.ProviderSpecificData, "proxyPoolId")
 	if poolID == "" {
 		poolID = psdStr(raw, "proxyPoolId")
@@ -136,20 +164,51 @@ func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[str
 		}
 	}
 	if proxyURLStr == "" {
-		return nil, ""
+		if poolURL := borrowedProbePoolURL(h.Repo, provider); poolURL != "" {
+			return newProbeProxyClient(poolURL), poolURL, true
+		}
+		return nil, "", false
 	}
 	if edgeRelay {
-		return newProbeRelayClient(proxyURLStr, probeUpstreamURL(data, raw)), ""
+		return newProbeRelayClient(proxyURLStr, probeUpstreamURL(data, raw)), "", false
 	}
 
 	if _, err := url.Parse(proxyURLStr); err != nil {
-		return nil, ""
+		return nil, "", false
 	}
-	tr := proxy.NewSafeTransportForProxy(proxyURLStr)
+	return newProbeProxyClient(proxyURLStr), proxyURLStr, false
+}
+
+// newProbeProxyClient builds the client a probe dials a plain HTTP (or SOCKS)
+// proxy through.
+func newProbeProxyClient(proxyURLStr string) *http.Client {
 	return &http.Client{
-		Transport: tr,
+		Transport: proxy.NewSafeTransportForProxy(proxyURLStr),
 		Timeout:   connectionProbeTimeout,
-	}, proxyURLStr
+	}
+}
+
+// borrowedProbePoolURL picks the proxy a connection test with no proxy of its
+// own borrows from the active pools (9router-pro pro.5).
+//
+// Edge-relay pools are skipped: a relay answers ordinary HTTPS requests
+// instead of CONNECT tunnels, so it cannot serve a provider probe.
+// Local-by-design providers are skipped too — their probe targets the
+// operator's own machine, which an external egress must never reach.
+func borrowedProbePoolURL(repo *db.Repo, provider string) string {
+	if repo == nil || providers.IsLocalByDesign(provider) {
+		return ""
+	}
+	for _, id := range repo.ActivePoolIDs() {
+		pool, err := repo.GetProxyPool(id)
+		if err != nil || pool == nil || pool.IsEdgeRelay() {
+			continue
+		}
+		if u := pool.NextURL(); u != "" {
+			return u
+		}
+	}
+	return ""
 }
 
 // probeUpstreamURL is the provider endpoint a probe should be aimed at, from
@@ -172,6 +231,13 @@ func probeUpstreamURL(data connectionProbeData, raw map[string]any) string {
 
 // probeProxyURL pre-checks a proxy before probing through it (upstream runs
 // testProxyUrl and marks the connection broken when the proxy itself is down).
+//
+// proxyPrecheckURLEnv names the environment override for the target URL:
+// PROXY_PRECHECK_URL points the check at a local stand-in the way
+// ONBOARD_RETRY_DELAY_MS shortens the onboarding delay, keeping the pre-check
+// deterministic in tests without a network stub in production.
+const proxyPrecheckURLEnv = "PROXY_PRECHECK_URL"
+
 func probeProxyURL(ctx context.Context, proxyURLStr string) error {
 	if _, err := url.Parse(proxyURLStr); err != nil {
 		return fmt.Errorf("invalid proxy URL format")
@@ -179,12 +245,17 @@ func probeProxyURL(ctx context.Context, proxyURLStr string) error {
 	ctx, cancel := context.WithTimeout(ctx, connectionProxyProbeTimeout)
 	defer cancel()
 
+	target := "https://www.google.com/generate_204"
+	if override := strings.TrimSpace(os.Getenv(proxyPrecheckURLEnv)); override != "" {
+		target = override
+	}
+
 	tr := proxy.NewSafeTransportForProxy(proxyURLStr)
 	client := &http.Client{
 		Transport: tr,
 		Timeout:   connectionProxyProbeTimeout,
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.google.com/generate_204", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return err
 	}
