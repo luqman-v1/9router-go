@@ -165,16 +165,34 @@ func FilterToOpenAIFormatJSON(body []byte, opts FilterOptions) ([]byte, error) {
 	if err := json.Unmarshal(body, &m); err != nil || m == nil {
 		return body, nil
 	}
+	out, err := FilterToOpenAIFormatJSONMap(m, opts)
+	if out == nil {
+		// Unchanged (or a marshal failure): the client's bytes ride on
+		// untouched, which is the byte-identity contract this entry point
+		// has always had.
+		return body, err
+	}
+	return out, nil
+}
+
+// FilterToOpenAIFormatJSONMap is FilterToOpenAIFormatJSON over an
+// already-decoded body: the caller hands it a map it owns (the request
+// path's single decode, see the chat package's body_decode.go) and saves the
+// filter's own decode. The filter mutates the map it is given, exactly as it
+// mutates the fresh decode in the JSON entry point, so the caller must not
+// read the map afterwards. A nil result with a nil error reports an
+// unchanged body — the caller keeps the bytes it offered.
+func FilterToOpenAIFormatJSONMap(m map[string]any, opts FilterOptions) ([]byte, error) {
 	changed := filterToOpenAIFormat(m, opts)
 	if msgs, ok := m["messages"].([]any); ok && len(msgs) == 0 {
-		return body, ErrNoMessages
+		return nil, ErrNoMessages
 	}
 	if !changed {
-		return body, nil
+		return nil, nil
 	}
 	out, err := json.Marshal(m, json.Deterministic(true))
 	if err != nil {
-		return body, nil
+		return nil, nil
 	}
 	return out, nil
 }

@@ -549,11 +549,27 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 		pipedBody = thinking.ApplyJSON(pipedBody, target, provider, wireModel, thinkingIntent)
 		if target == "openai" && !providerCfg.IsGeminiNative() {
-			filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, translator.FilterOptions{
+			// The body's decode rides ctx when nothing between the
+			// capability scan and here changed the bytes: filter over that
+			// map and save the decode. Stale — a token saver, a conversion,
+			// or an earlier attempt of this request already consumed it —
+			// falls back to the plain decode.
+			filterOpts := translator.FilterOptions{
 				PreserveCacheControl:    translator.PreservesClaudeCacheControl(provider, wireModel),
 				StrictReasoningRemoving: providers.StrictReasoningRemoving(provider),
 				FlattenContent:          provider == "cloudflare-ai",
-			})
+			}
+			var filtered []byte
+			var filterErr error
+			if m, ok := takeChatBodyDecode(ctx, pipedBody); ok {
+				filtered, filterErr = translator.FilterToOpenAIFormatJSONMap(m, filterOpts)
+				if filterErr == nil && filtered == nil {
+					// Unchanged: the client's bytes ride on untouched.
+					filtered = pipedBody
+				}
+			} else {
+				filtered, filterErr = translator.FilterToOpenAIFormatJSON(pipedBody, filterOpts)
+			}
 			if filterErr != nil {
 				// The request lost every message. The upstream answers an
 				// empty messages array with a 400, so the gateway says so
