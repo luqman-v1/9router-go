@@ -82,6 +82,9 @@ export interface CustomModelData {
 // `minimax-code`, `opencode-zen`, `ollama-search`) but this repo ships distinct
 // artwork for all of those, so aliasing them here would throw away a real logo.
 const ICON_ALIASES: Record<string, string> = {
+  // ChatGPT is OpenAI's product and wears the OpenAI mark: upstream ships
+  // openai.png and no chatgpt.png of its own.
+  'chatgpt': 'openai',
   'zai-search': 'glm',
   // ZCode rides the GLM/Z.ai brand and wears the same mark. This is an alias
   // rather than a committed copy of `glm.png`: a duplicate file is never
