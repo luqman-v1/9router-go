@@ -661,7 +661,7 @@ func TestProbeHTTPClient_Socks5Proxy(t *testing.T) {
 		ConnectionProxyEnabled: true,
 		ConnectionProxyURL:     "socks5h://192.168.22.206:1080",
 	}
-	client, proxyURL := h.probeHTTPClient(data, nil)
+	client, proxyURL, _ := h.probeHTTPClient("openai", data, nil)
 	if proxyURL != "socks5h://192.168.22.206:1080" {
 		t.Errorf("proxyURL = %q, want socks5h://192.168.22.206:1080", proxyURL)
 	}
