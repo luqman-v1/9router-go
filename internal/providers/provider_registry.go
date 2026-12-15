@@ -1970,6 +1970,22 @@ var ProviderRegistry = map[string]ProviderMeta{
 		PassthroughModels: true,
 		ModelsFetcher:     &Fetcher{URL: "https://api.orcarouter.ai/v1/models", Type: "openai"},
 	},
+	"totu-ai": {
+		ID:           "totu-ai",
+		Name:         "TOTU AI",
+		Alias:        "totu-ai",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#8B5CF6",
+		Icon:         "bolt",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://totu-ai.com",
+		Notice:       &Notice{Text: "OpenAI-compatible NewAPI gateway. Models and credentials are managed through the TOTU AI dashboard; the catalogue is fetched live from the provider.", APIKeyURL: "https://totu-ai.com"},
+		// The catalogue is keyed and the seed list is only a hint, so any
+		// id the account holds is accepted (upstream passthroughModels).
+		PassthroughModels: true,
+		ModelsFetcher:     &Fetcher{URL: "https://totu-ai.com/v1/models", Type: "openai"},
+	},
 	"topaz": {
 		ID:           "topaz",
 		Name:         "Topaz",

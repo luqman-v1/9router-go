@@ -159,6 +159,7 @@ var ProviderAliasMap = map[string]string{
 	// (open-sse/services/model.js:16-19). Verified against upstream:
 	// resolveProviderAlias("tr") === "tokenrouter".
 	"tr":       "tokenrouter",
+	"totu":     "totu-ai",
 	"marscode": "trae",
 	"voyage":   "voyage-ai",
 	"vx":       "vertex",
