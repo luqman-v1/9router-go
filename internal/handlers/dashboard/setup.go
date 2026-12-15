@@ -32,11 +32,14 @@ func setupCompleted(raw map[string]any) bool {
 }
 
 // personalModeHiddenNav is the sidebar hide list written when the operator
-// picks Personal. Plans, the token saver and Persona are the three surfaces
-// that only matter when someone else is spending the quota. The list is
-// advisory: the routes stay reachable, because the dashboard is single-operator
-// behind a password and Plans only arranges the operator's own keys.
-var personalModeHiddenNav = []string{"plans", "token-saver", "jailbreak"}
+// picks Personal. Plans and Persona are the two surfaces that only matter when
+// someone else is spending the quota. The token saver stays visible on purpose:
+// it compresses every request the single operator makes too, and the wizard
+// copy ("Plans, budgets and prompt presets are hidden") never promised to hide
+// it. The list is advisory: the routes stay reachable, because the dashboard is
+// single-operator behind a password and Plans only arranges the operator's own
+// keys.
+var personalModeHiddenNav = []string{"plans", "jailbreak"}
 
 // First-run setup wizard
 // A fresh install sets the dashboard password from the
