@@ -1,0 +1,4 @@
+### feat(probe): connection test borrows a proxy from active pools, falls back to direct
+
+- A connection test on a connection with no proxy of its own now borrows one from the active standard proxy pools, so "Test Connection" proves the egress production traffic will actually use instead of the host's own IP (9router-pro v0.5.104-pro.5). Edge-relay pools and local-by-design providers are skipped — a relay is not a CONNECT proxy, and a local probe must not leave the machine.
+- A borrowed proxy that fails its pre-check falls back to direct and rides the failure along as a warning on an otherwise valid result; an explicitly configured proxy keeps its hard fail. Chat traffic is untouched.
