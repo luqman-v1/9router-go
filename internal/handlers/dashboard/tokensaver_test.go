@@ -67,8 +67,8 @@ func TestDashboard_HandleGetRTKFilters(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if len(res.Filters) != 59 {
-		t.Fatalf("expected 59 filters (58 merged RTK filters + the one this PR adds), got: %d", len(res.Filters))
+	if len(res.Filters) != 60 {
+		t.Fatalf("expected 60 filters (59 merged RTK filters incl. journalctl + the psql filter this PR adds), got: %d", len(res.Filters))
 	}
 	// The ping filter is the one this PR adds; pin it by id so its presence in
 	// the operator-facing catalog is asserted, not just the count.
