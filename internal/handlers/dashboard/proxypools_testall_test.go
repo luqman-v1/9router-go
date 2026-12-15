@@ -137,7 +137,18 @@ func TestProxyPoolTestAllBackgroundRun(t *testing.T) {
 	// exactly the dual-probe shape the single-pool endpoint uses, pointed at
 	// a local address. A pool pointing at a closed port is the failure case:
 	// the dial is refused before any probe URL is reached.
+	//
+	// The good pool's probe blocks on release: the run stays in flight while
+	// the second-click 409 is asserted, instead of racing a four-pool
+	// fan-out that can finish before the click arrives. A closed channel
+	// (and the timeout guard, so a stalled gate fails this test rather than
+	// the suite) lets every later probe through.
+	release := make(chan struct{})
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-time.After(30 * time.Second):
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer probe.Close()
@@ -177,6 +188,7 @@ func TestProxyPoolTestAllBackgroundRun(t *testing.T) {
 		t.Errorf("second click: status %d, want 409", again.Code)
 	}
 
+	close(release)
 	snap := drainTestAll(t, router)
 	if snap["running"] != false || snap["completed"] != float64(4) || snap["total"] != float64(4) {
 		t.Errorf("finished run = %v, want running=false completed=4 total=4", snap)
