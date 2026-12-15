@@ -2,11 +2,14 @@ package executor
 
 import (
 	"context"
+	json "encoding/json/v2"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/translator"
 )
 
 func TestForwardCommandcodeGoat_RoutesToMessagesForClaude(t *testing.T) {
@@ -91,6 +94,47 @@ func TestForwardCommandcodeGoat_RoutesToChatForOpenModel(t *testing.T) {
 	}
 	if gotZDR != "1" {
 		t.Errorf("got x-cmd-zdr %q, want 1", gotZDR)
+	}
+}
+
+func TestForwardCommandcodeGoat_RoutesResponsesClientToResponsesLane(t *testing.T) {
+	var gotPath, gotModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err == nil {
+			gotModel, _ = body["model"].(string)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"resp_1","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+
+	cfg := providers.ProviderConfig{
+		BaseURL:    srv.URL,
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	}
+	ctx := translator.WithClientFormat(context.Background(), translator.ClientFormatResponses)
+	req := &Request{
+		Ctx:      ctx,
+		Client:   srv.Client(),
+		Config:   &cfg,
+		Provider: "commandcode-goat",
+		APIKey:   "user_testkey123",
+		Body:     []byte(`{"model":"cmc-goat/deepseek/deepseek-v4.1-flash","input":"hi","stream":false}`),
+	}
+	rec := httptest.NewRecorder()
+	if err := ForwardCommandcodeGoat(rec, req); err != nil {
+		t.Fatalf("ForwardCommandcodeGoat error: %v", err)
+	}
+	if gotPath != "/responses" {
+		t.Errorf("got path %q, want /responses", gotPath)
+	}
+	if gotModel != "deepseek/deepseek-v4.1-flash" {
+		t.Errorf("got model %q, want deepseek/deepseek-v4.1-flash", gotModel)
 	}
 }
 

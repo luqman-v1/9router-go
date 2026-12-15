@@ -42,12 +42,21 @@ const (
 )
 
 // ForwardCommandcodeGoat routes one request onto the lane its model declares.
+// When a /v1/responses client targets a model that declares the Responses
+// lane (UpstreamSpeaksResponses returns true, so the handler skipped
+// ResponsesBridge), stay on /responses instead of falling back to /chat/completions.
 func ForwardCommandcodeGoat(w http.ResponseWriter, req *Request) error {
 	cleanModel := commandcodeGoatModel(req.Body)
 	if cleanModel == "" {
 		return fmt.Errorf("ForwardCommandcodeGoat: missing model")
 	}
-	switch providers.CommandcodeGoatTarget(cleanModel) {
+	target := providers.CommandcodeGoatTarget(cleanModel)
+	if translator.IsResponsesClient(reqCtx(req)) {
+		if mf, ok := providers.GetModelFormats("commandcode-goat", cleanModel); ok && mf.SupportsFormat(providers.FormatOpenAIResponses) {
+			target = providers.FormatOpenAIResponses
+		}
+	}
+	switch target {
 	case providers.FormatClaude:
 		return forwardCommandcodeGoatMessages(w, req, cleanModel)
 	case providers.FormatOpenAIResponses:

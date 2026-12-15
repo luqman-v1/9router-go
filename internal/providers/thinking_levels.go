@@ -139,6 +139,12 @@ var patternThinking = []thinkingPattern{
 	// mimo-v2.5-pro on opencode-go rejects reasoning_effort "max" (probed live);
 	// v2.5 accepts it.
 	{Pattern: "*mimo*v2.5-pro*", Levels: []string{"none", "low", "medium", "high", "xhigh"}},
+	// Command Code (Provider API): deepseek-v4.1-flash* supports none/low/high/max
+	// (omitting medium/xhigh), while deepseek-v4-pro / v4-flash take none/high/max.
+	{Provider: "commandcode-goat", Pattern: "*deepseek-v4.1-flash*", Levels: []string{"none", "low", "high", "max"}},
+	{Provider: "cmc-goat", Pattern: "*deepseek-v4.1-flash*", Levels: []string{"none", "low", "high", "max"}},
+	{Provider: "commandcode-goat", Pattern: "*deepseek-v4*", Levels: []string{"none", "high", "max"}},
+	{Provider: "cmc-goat", Pattern: "*deepseek-v4*", Levels: []string{"none", "high", "max"}},
 	// DeepSeek v4.* (Alibaba MaaS, probed live): effort low|medium|high|xhigh|max
 	// all 200 via output_config.effort; "none" is a 400 on the anthropic route
 	// (disable thinking instead). none kept for the picker = disable.
