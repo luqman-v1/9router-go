@@ -1,0 +1,3 @@
+### TokenSaver / RTK
+
+- `terraform apply` output now goes through the `terraform-plan` family: the plan preview rows stay byte-identical, `Apply complete! Resources: …`/`Destroy complete! …` summaries are kept, terraform error context (`with …`, `on main.tf line N …`, `│   24: …` snippet) is kept, while the provider banner, `Refreshing state …`, `Still creating...` and the `Enter a value: yes` prompt drop. `terraform output` and other subcommands are untouched.
