@@ -41,12 +41,26 @@ type SyncedModelLimits struct {
 // SyncedModelPricing holds synced list prices from models.dev for a
 // provider/model pair. Pointers distinguish an absent rate from an explicit
 // zero so "free" prices are preserved instead of being dropped.
-type SyncedModelPricing struct {
+// SyncedLongContextPricing holds the per-tier rates above a context threshold.
+type SyncedLongContextPricing struct {
+	Threshold          int      `json:"threshold"`
 	InputPer1M         *float64 `json:"input,omitempty"`
 	OutputPer1M        *float64 `json:"output,omitempty"`
 	CachedPer1M        *float64 `json:"cached,omitempty"`
 	ReasoningPer1M     *float64 `json:"reasoning,omitempty"`
 	CacheCreationPer1M *float64 `json:"cache_creation,omitempty"`
+}
+
+// SyncedModelPricing holds synced list prices from models.dev for a
+// provider/model pair. Pointers distinguish an absent rate from an explicit
+// zero so "free" prices are preserved instead of being dropped.
+type SyncedModelPricing struct {
+	InputPer1M         *float64                  `json:"input,omitempty"`
+	OutputPer1M        *float64                  `json:"output,omitempty"`
+	CachedPer1M        *float64                  `json:"cached,omitempty"`
+	ReasoningPer1M     *float64                  `json:"reasoning,omitempty"`
+	CacheCreationPer1M *float64                  `json:"cache_creation,omitempty"`
+	LongContext        *SyncedLongContextPricing `json:"long_context,omitempty"`
 }
 
 // SyncedCatalog represents the processed catalog file written to disk / kept in
@@ -370,7 +384,30 @@ func syncedPricingToModel(sp SyncedModelPricing) pricing.ModelPricing {
 	if sp.CacheCreationPer1M != nil {
 		out.CacheCreationPer1M = *sp.CacheCreationPer1M
 	}
+	// A partial tier (missing rates) still prices through the long-context
+	// fallbacks in CalculateCost, so only its presence and input/output rates
+	// gate publication; a zero threshold is not a tier.
+	if sp.LongContext != nil && sp.LongContext.Threshold > 0 && sp.LongContext.InputPer1M != nil && sp.LongContext.OutputPer1M != nil {
+		out.LongContext = &pricing.LongContextPricing{
+			Threshold:          sp.LongContext.Threshold,
+			InputPer1M:         *sp.LongContext.InputPer1M,
+			OutputPer1M:        *sp.LongContext.OutputPer1M,
+			CachedPer1M:        derefFloat64(sp.LongContext.CachedPer1M),
+			ReasoningPer1M:     derefFloat64(sp.LongContext.ReasoningPer1M),
+			CacheCreationPer1M: derefFloat64(sp.LongContext.CacheCreationPer1M),
+		}
+	}
 	return out
+}
+
+// derefFloat64 returns the pointed-to value, or 0 when the rate is absent. A
+// synced tier omits a rate it has no entry for, which is the same "not set"
+// signal the base rates use.
+func derefFloat64(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 func LoadCatalogFromFile(filePath string) error {
@@ -395,6 +432,56 @@ func LoadCatalogFromFile(filePath string) error {
 	syncState.ModelCount = len(cat.Models)
 	syncStateMu.Unlock()
 
+	return nil
+}
+
+// syncedTierRate is one entry of a model's cost.tiers array: a rate table plus
+// the slice it applies to ({"type":"context","size":272000}).
+type syncedTierRate struct {
+	Input      *float64 `json:"input"`
+	Output     *float64 `json:"output"`
+	CacheRead  *float64 `json:"cache_read"`
+	CacheWrite *float64 `json:"cache_write"`
+	Reasoning  *float64 `json:"reasoning"`
+	Tier       struct {
+		Type string `json:"type"`
+		Size int    `json:"size"`
+	} `json:"tier"`
+}
+
+// syncedModelCostRaw is the cost object of a models.dev model. tiers is only
+// present for models that ship a long-context rate; the raw shape is kept
+// separate from SyncedModelPricing so the two never drift.
+type syncedModelCostRaw struct {
+	Input      *float64         `json:"input"`
+	Output     *float64         `json:"output"`
+	CacheRead  *float64         `json:"cache_read"`
+	CacheWrite *float64         `json:"cache_write"`
+	Reasoning  *float64         `json:"reasoning"`
+	Tiers      []syncedTierRate `json:"tiers"`
+}
+
+// syncedLongContextPricing returns the first context-tier rate above its
+// threshold from a model's cost.tiers, or nil when the model has none. A tier
+// needs a positive size and both input and output rates, matching the rule that
+// a cost without both rates cannot be priced.
+func syncedLongContextPricing(cost *syncedModelCostRaw) *SyncedLongContextPricing {
+	if cost == nil {
+		return nil
+	}
+	for _, t := range cost.Tiers {
+		if t.Tier.Type != "context" || t.Tier.Size <= 0 || t.Input == nil || t.Output == nil {
+			continue
+		}
+		return &SyncedLongContextPricing{
+			Threshold:          t.Tier.Size,
+			InputPer1M:         t.Input,
+			OutputPer1M:        t.Output,
+			CachedPer1M:        t.CacheRead,
+			ReasoningPer1M:     t.Reasoning,
+			CacheCreationPer1M: t.CacheWrite,
+		}
+	}
 	return nil
 }
 
@@ -470,24 +557,7 @@ func SyncModelCatalog(ctx context.Context, client *http.Client, filePath string)
 				Context int `json:"context"`
 				Output  int `json:"output"`
 			} `json:"limit"`
-			Cost *struct {
-				Input      *float64 `json:"input"`
-				Output     *float64 `json:"output"`
-				CacheRead  *float64 `json:"cache_read"`
-				CacheWrite *float64 `json:"cache_write"`
-				Reasoning  *float64 `json:"reasoning"`
-				Tiers      []struct {
-					Input      *float64 `json:"input"`
-					Output     *float64 `json:"output"`
-					CacheRead  *float64 `json:"cache_read"`
-					CacheWrite *float64 `json:"cache_write"`
-					Reasoning  *float64 `json:"reasoning"`
-					Tier       struct {
-						Type string `json:"type"`
-						Size int    `json:"size"`
-					} `json:"tier"`
-				} `json:"tiers"`
-			} `json:"cost"`
+			Cost *syncedModelCostRaw `json:"cost"`
 		} `json:"models"`
 	}
 
@@ -557,6 +627,7 @@ func SyncModelCatalog(ctx context.Context, client *http.Client, filePath string)
 					CachedPer1M:        mData.Cost.CacheRead,
 					ReasoningPer1M:     mData.Cost.Reasoning,
 					CacheCreationPer1M: mData.Cost.CacheWrite,
+					LongContext:        syncedLongContextPricing(mData.Cost),
 				}
 				locals := catalogProviderKeys(provID)
 				for _, local := range locals {
