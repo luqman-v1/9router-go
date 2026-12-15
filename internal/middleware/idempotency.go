@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-// Idempotency-key deduplication for the engine's write routes.
+// Idempotency-key deduplication for the gateway's write requests.
 //
-// Ported from the OmniRoute contract (src/lib/idempotencyLayer.ts): a write
+// Ported from the OmniRoute contract (src/lib/idempotencyLayer.ts): a request
 // carrying an idempotency key is answered from the stored response while the
 // replay window is open, so a client retry does not call the provider twice.
 // Only the behaviour is ported — the in-memory store, its bounds and the
@@ -38,8 +38,10 @@ const (
 	IdempotencyWaitCeiling = 30 * time.Second
 )
 
-// idempotentMethods are the write verbs the layer honours. OmniRoute arms it
-// on /v1 writes; a read carries no response worth replaying.
+// idempotentMethods are the write verbs the layer honours. OmniRoute arms it on
+// /v1 writes; a read carries no response worth replaying. A request that sends
+// neither header is untouched, so the layer is inert for every client that does
+// not opt in — including the dashboard SPA, which stamps neither.
 var idempotentMethods = map[string]bool{
 	http.MethodPost: true,
 	http.MethodPut:  true,
