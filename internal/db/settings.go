@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"9router/proxy/internal/pricing"
 )
 
 // ComboStrategy defines routing strategy, sticky limit, and judge model for a combo.
@@ -276,11 +278,17 @@ type SettingsData struct {
 	// PerModelRateLimit caps requests per model on CUSTOM providers, so one hot
 	// model cannot drain a shared endpoint's quota. Nil means "not configured",
 	// which the resolver reads as the built-in default.
-	PerModelRateLimit   *PerModelRateLimitSettings `json:"perModelRateLimit,omitempty"`
-	EnableObservability bool                       `json:"enableObservability"`
-	ObservabilityMode   string                     `json:"observabilityMode,omitempty"`
-	RetentionDays       int                        `json:"retentionDays,omitempty"`
-	MaxRequestRecords   int                        `json:"maxRequestRecords,omitempty"`
+	PerModelRateLimit *PerModelRateLimitSettings `json:"perModelRateLimit,omitempty"`
+	// UserModelPricing is the operator price overlay (OmniRoute
+	// catalogUserPricing.ts, pricing source `user`): provider -> model ->
+	// per-1M-token rates that win over the synced catalog and the built-in
+	// tables in cost accounting and in GET /v1/models. Nil means "no
+	// operator prices", which leaves every catalog rate in force.
+	UserModelPricing    map[string]map[string]pricing.ModelPricing `json:"userModelPricing,omitempty"`
+	EnableObservability bool                                       `json:"enableObservability"`
+	ObservabilityMode   string                                     `json:"observabilityMode,omitempty"`
+	RetentionDays       int                                        `json:"retentionDays,omitempty"`
+	MaxRequestRecords   int                                        `json:"maxRequestRecords,omitempty"`
 	// UsageHistoryRetentionDays bounds how far back the usage ledger is kept.
 	// It is a separate knob from RetentionDays on purpose: that one governs
 	// requestDetails, which is diagnostics nothing bills from, while this one

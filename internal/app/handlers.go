@@ -13,6 +13,7 @@ import (
 	"9router/proxy/internal/handlers"
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/pricing"
 )
 
 // HandlersModule provides TokenSaverConfig and sets up the server router.
@@ -68,6 +69,12 @@ func ProvideTokenSaverConfig(repo *db.Repo, params CLIParams) *handlers.TokenSav
 // entries while the engine served hits, and clearing entries from the dashboard
 // would leave the engine still serving them (see handlers.SetupRoutes).
 func ProvideRouter(repo *db.Repo, ts *handlers.TokenSaverConfig) (*chi.Mux, *chat.ChatHandler, error) {
+	// The operator price overlay (settings userModelPricing) is resolved in
+	// the pricing package, so it is pushed once at boot and re-pushed on
+	// every settings write (dashboard/settings.go).
+	if settings, err := repo.GetSettings(); err == nil && settings != nil {
+		pricing.SetUserPricingOverrides(settings.UserModelPricing)
+	}
 	// An invalid MAX_JSON_BODY_SIZE_MB fails the boot instead of silently
 	// serving the default.
 	jsonLimit, err := middleware.JSONBodyLimitFromEnv()

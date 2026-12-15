@@ -6,6 +6,7 @@ import (
 
 	"9router/proxy/internal/codexplan"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/pricing"
 	json "encoding/json/v2"
 )
 
@@ -39,7 +40,56 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyPerModelRateLimit(s, raw)
 	applyCodexPlanOrder(s, raw)
 	applyAutoBackup(s, raw)
+	applyUserModelPricing(s, raw)
 	return s, true
+}
+
+func applyUserModelPricing(s *SettingsData, raw map[string]any) {
+	up, ok := raw["userModelPricing"].(map[string]any)
+	if !ok {
+		return
+	}
+	out := make(map[string]map[string]pricing.ModelPricing, len(up))
+	for provider, models := range up {
+		pm, ok := models.(map[string]any)
+		if !ok {
+			continue
+		}
+		row := make(map[string]pricing.ModelPricing, len(pm))
+		for model, v := range pm {
+			fm, ok := v.(map[string]any)
+			if !ok {
+				continue
+			}
+			p := pricing.ModelPricing{}
+			anySet := false
+			if n, ok := fm["input"].(float64); ok {
+				p.InputPer1M = n
+				anySet = true
+			}
+			if n, ok := fm["output"].(float64); ok {
+				p.OutputPer1M = n
+				anySet = true
+			}
+			if n, ok := fm["cached"].(float64); ok {
+				p.CachedPer1M = n
+				anySet = true
+			}
+			if n, ok := fm["cache_creation"].(float64); ok {
+				p.CacheCreationPer1M = n
+				anySet = true
+			}
+			if anySet {
+				row[model] = p
+			}
+		}
+		if len(row) > 0 {
+			out[provider] = row
+		}
+	}
+	if len(out) > 0 {
+		s.UserModelPricing = out
+	}
 }
 
 // applyAutoBackup reads the daily snapshot knobs. The keep count is clamped
