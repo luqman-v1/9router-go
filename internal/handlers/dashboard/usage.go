@@ -240,6 +240,7 @@ func (h *DashboardHandler) HandleGetUsageProviders(w http.ResponseWriter, r *htt
 		Name string `json:"name"`
 	}
 	var list []ProviderItem
+	activeKeys := make(map[string]int)
 	for _, c := range conns {
 		if c.Provider != "" && !seen[c.Provider] {
 			canonical := providers.ResolveAlias(c.Provider)
@@ -252,8 +253,24 @@ func (h *DashboardHandler) HandleGetUsageProviders(w http.ResponseWriter, r *htt
 				Name: c.Provider,
 			})
 		}
+		if c.IsActive == 1 && seen[c.Provider] {
+			activeKeys[c.Provider]++
+		}
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"providers": list,
-	})
+	resp := map[string]any{"providers": list}
+	// Additive aggregate (9router-pro v0.5.109-pro.19, opt83): the provider
+	// holding the most active keys, with the count. Ties go to the first
+	// provider in the list, so the answer is deterministic, and an install
+	// with no active keys omits the field entirely — the response is then
+	// byte-identical to what this endpoint returned before.
+	top, topCount := "", 0
+	for _, item := range list {
+		if n := activeKeys[item.ID]; n > topCount {
+			top, topCount = item.ID, n
+		}
+	}
+	if top != "" {
+		resp["mostKeysProvider"] = map[string]any{"provider": top, "activeKeys": topCount}
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
