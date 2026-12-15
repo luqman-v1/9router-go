@@ -1,0 +1,1 @@
+- Fixed `commandcode-goat` (`cmc-goat`) routing for `/v1/responses` callers on models supporting `/responses` (e.g. `deepseek/deepseek-v4.1-flash`), aligned `deepseek-v4*` thinking levels (`none/low/high/max` for `v4.1-flash`), and synced the `commandcode-goat` catalog to 115 live models.

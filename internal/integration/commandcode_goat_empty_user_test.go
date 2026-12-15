@@ -60,3 +60,40 @@ func TestCommandcodeGoatDropsEmptyUserTurn(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want 1", up.Count())
 	}
 }
+
+// TestCommandcodeGoatResponsesBridgeParity verifies that a /v1/responses
+// request for a commandcode-goat model supporting /responses (such as
+// deepseek/deepseek-v4.1-flash) reaches /responses directly and returns a
+// valid Responses payload to the client.
+func TestCommandcodeGoatResponsesBridgeParity(t *testing.T) {
+	env := newEnv(t)
+
+	var gotPath string
+	var up *Upstream
+	up = env.NewUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"resp_cmc_1","object":"response","status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"pong"}]}],"usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6}}`))
+	}))
+
+	env.AddConnection(t, "conn-cmc-goat-resp", "commandcode-goat", "CommandCode Goat", up, "test-key")
+
+	res := env.Post(t, "/v1/responses", map[string]any{
+		"model":  "cmc-goat/deepseek/deepseek-v4.1-flash",
+		"input":  "ping",
+		"stream": false,
+	})
+	if res.Status != http.StatusOK {
+		t.Fatalf("POST /v1/responses = %d, want 200 (body: %s)", res.Status, truncate(res.Body))
+	}
+	if gotPath != "/responses" {
+		t.Errorf("upstream path = %q, want /responses", gotPath)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(res.Body, &out); err != nil {
+		t.Fatalf("unmarshal client response: %v (body: %s)", err, truncate(res.Body))
+	}
+	if out["object"] != "response" {
+		t.Errorf("response object = %v, want response", out["object"])
+	}
+}

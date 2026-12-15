@@ -83,6 +83,22 @@ func TestCommandcodeGoatCapabilities(t *testing.T) {
 	if c200k.ContextWindow != 200000 {
 		t.Errorf("GLM-5.1 ContextWindow = %d, want 200000", c200k.ContextWindow)
 	}
+
+	// deepseek-v4.1-flash keeps live reasoningEfforts (no medium/xhigh) and /messages support
+	levels := GetThinkingLevels("commandcode-goat", "deepseek/deepseek-v4.1-flash")
+	wantLevels := []string{"none", "low", "high", "max"}
+	if len(levels) != len(wantLevels) {
+		t.Fatalf("GetThinkingLevels(deepseek-v4.1-flash) = %v, want %v", levels, wantLevels)
+	}
+	for i := range wantLevels {
+		if levels[i] != wantLevels[i] {
+			t.Errorf("GetThinkingLevels[%d] = %q, want %q", i, levels[i], wantLevels[i])
+		}
+	}
+	mf, ok := GetModelFormats("commandcode-goat", "deepseek/deepseek-v4.1-flash")
+	if !ok || !mf.SupportsFormat(FormatOpenAIResponses) || !mf.SupportsFormat(FormatClaude) {
+		t.Errorf("deepseek-v4.1-flash formats = %+v, want OpenAI + Responses + Claude support", mf)
+	}
 }
 
 func TestCommandcodeGoatModelsListURL(t *testing.T) {
