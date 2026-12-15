@@ -55,6 +55,16 @@ type codexSession struct {
 	email        string
 	errMsg       string
 	createdAt    time.Time
+	// nonce binds the returned id_token to this attempt (chatgpt SIWC).
+	nonce string
+	// state is the OAuth state this session is keyed by; the re-authorize
+	// retry keeps it so the modal keeps polling the same login.
+	state string
+	// clientID is the OpenAI-issued SIWC client id the callback redirect
+	// carried; the token exchange must send it back.
+	clientID string
+	// retried marks the single invalid_grant re-authorization SIWC allows.
+	retried bool
 }
 
 // codexProxy is the process-wide loopback listener for Codex logins. One
@@ -73,13 +83,25 @@ type codexProxy struct {
 	idle     *time.Timer
 	// exchange completes a login; wired by the start handler because it needs
 	// the OAuthHandler's repository to persist the connection.
-	exchange func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error)
+	exchange func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError)
+	// reauthorize mints a fresh authorize URL for the same login, renewing
+	// only the verifier and nonce (chatgpt SIWC's single invalid_grant
+	// retry). Nil for providers without that retry.
+	reauthorize func(sess *codexSession) (string, error)
 }
 
 var codexLoopback = &codexProxy{port: codexProxyPort, sessions: map[string]*codexSession{}}
 
 // register records a pending login so the loopback listener can complete it.
 func (p *codexProxy) register(state, codeVerifier, redirectURI, name string) {
+	p.registerNonce(state, codeVerifier, redirectURI, name, "")
+}
+
+// registerNonce records a pending login carrying an attempt nonce. The
+// nonce rides the session, not the browser: the loopback listener completes
+// the exchange server-side, so only it can bind the returned id_token to the
+// attempt that started it.
+func (p *codexProxy) registerNonce(state, codeVerifier, redirectURI, name, nonce string) {
 	if state == "" || codeVerifier == "" {
 		return
 	}
@@ -92,6 +114,8 @@ func (p *codexProxy) register(state, codeVerifier, redirectURI, name string) {
 		name:         name,
 		status:       "pending",
 		createdAt:    time.Now(),
+		nonce:        nonce,
+		state:        state,
 	}
 }
 
@@ -152,7 +176,7 @@ func (p *codexProxy) clear(state string) {
 // already taken is reported as such rather than retried elsewhere: the
 // redirect URI registered with OpenAI names port 1455, so listening anywhere
 // else would be a silent dead end for the browser.
-func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, string, *codexSession) (pkceExchangeResult, error)) error {
+func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, string, *codexSession) (pkceExchangeResult, *exchangeError), reauthFn func(*codexSession) (string, error)) error {
 	p.mu.Lock()
 	if p.listener != nil {
 		p.mu.Unlock()
@@ -173,6 +197,7 @@ func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, stri
 	p.addr = ln.Addr().String()
 	p.appPort = appPort
 	p.exchange = exchangeFn
+	p.reauthorize = reauthFn
 	srv := &http.Server{
 		Handler:           p,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -295,6 +320,18 @@ func (p *codexProxy) handleSessionCallback(w http.ResponseWriter, r *http.Reques
 		p.stopIfIdle()
 		return
 	}
+	// SIWC: the callback carries the client id OpenAI issued for this host's
+	// registration. It is kept even when the exchange below fails, because
+	// the next sign-in must reuse this registration rather than mint a new
+	// one, and the token exchange itself has to send it back.
+	if issued := chatgptIssuedClientID(q.Get("client_id")); issued != "" {
+		sess.clientID = issued
+		p.mu.Lock()
+		if live, ok := p.sessions[state]; ok {
+			live.clientID = issued
+		}
+		p.mu.Unlock()
+	}
 
 	// Detach from the request context: closing the popup must not abort a token
 	// exchange that is already in flight, or the account would be left
@@ -302,10 +339,22 @@ func (p *codexProxy) handleSessionCallback(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), codexExchangeTimeout)
 	defer cancel()
 
-	res, err := p.runExchange(ctx, code, &sess)
-	if err != nil {
-		p.fail(state, err)
-		p.writeResultPage(w, false, err.Error())
+	res, fail := p.runExchange(ctx, code, &sess)
+	if fail != nil {
+		// OpenAI's own SDK repeats the authorization once when a code was
+		// already spent, reusing the registration, so a single retry with
+		// a fresh verifier and nonce keeps the login alive instead of
+		// failing it.
+		if fail.code == "invalid_grant" && !sess.retried && sess.clientID != "" {
+			if authURL, ok := p.reauthorizeLogin(state, &sess); ok {
+				w.Header().Set("Location", authURL)
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusFound)
+				return
+			}
+		}
+		p.fail(state, errors.New(fail.message))
+		p.writeResultPage(w, false, fail.message)
 	} else {
 		p.complete(state, res.ConnectionID, res.Email)
 		p.writeResultPage(w, true, fmt.Sprintf("Connected as %s. You can close this window.", res.Name))
@@ -313,12 +362,38 @@ func (p *codexProxy) handleSessionCallback(w http.ResponseWriter, r *http.Reques
 	p.stopIfIdle()
 }
 
-func (p *codexProxy) runExchange(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error) {
+// reauthorizeLogin renews one spent attempt's verifier and nonce on the same
+// state, so the modal keeps polling the login it started. The listener stays
+// up: the port is fixed, and a dead listener means a dead login.
+func (p *codexProxy) reauthorizeLogin(state string, sess *codexSession) (string, bool) {
+	p.mu.Lock()
+	reauthorize := p.reauthorize
+	live, ok := p.sessions[state]
+	if ok {
+		live.retried = true
+	}
+	p.mu.Unlock()
+	if !ok || reauthorize == nil {
+		return "", false
+	}
+	authURL, err := reauthorize(live)
+	if err != nil {
+		p.mu.Lock()
+		if live, ok := p.sessions[state]; ok {
+			live.retried = false
+		}
+		p.mu.Unlock()
+		return "", false
+	}
+	return authURL, true
+}
+
+func (p *codexProxy) runExchange(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError) {
 	p.mu.Lock()
 	exchange := p.exchange
 	p.mu.Unlock()
 	if exchange == nil {
-		return pkceExchangeResult{}, fmt.Errorf("loopback proxy has no exchange handler")
+		return pkceExchangeResult{}, exchangeFail(http.StatusInternalServerError, "loopback proxy has no exchange handler")
 	}
 	return exchange(ctx, code, sess)
 }
@@ -382,7 +457,7 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	err := codexLoopback.start(appPort, func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error) {
+	err := codexLoopback.start(appPort, func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError) {
 		ex := &pkceExchange{
 			cfg:          pkceProviders["codex"],
 			provider:     "codex",
@@ -396,10 +471,10 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		}
 		res, fail := h.completePKCEExchange(ctx, ex)
 		if fail != nil {
-			return pkceExchangeResult{}, fmt.Errorf("codex exchange: %s", fail.message)
+			return pkceExchangeResult{}, fail
 		}
 		return res, nil
-	})
+	}, nil)
 	if err != nil {
 		reason := "start_failed"
 		if isAddrInUse(err) {

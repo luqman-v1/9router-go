@@ -74,11 +74,11 @@ const oauthEndpoints = {
     if (opts?.redirectUri) q.set('redirect_uri', opts.redirectUri)
     if (opts?.baseUrl) q.set('baseUrl', opts.baseUrl)
     if (opts?.clientId) q.set('clientId', opts.clientId)
-    return request<{ url: string; authUrl: string; state: string; codeVerifier: string; codeChallenge: string; redirectUri: string }>(
+    return request<{ url: string; authUrl: string; state: string; codeVerifier: string; codeChallenge: string; redirectUri: string; nonce?: string }>(
       `/api/oauth/pkce/authorize?${q.toString()}`
     )
   },
-  pkceExchange: (payload: { provider: string; code: string; codeVerifier: string; redirectUri?: string; state?: string; baseUrl?: string; clientId?: string; clientSecret?: string; name?: string }) =>
+  pkceExchange: (payload: { provider: string; code: string; codeVerifier: string; redirectUri?: string; state?: string; baseUrl?: string; clientId?: string; clientSecret?: string; nonce?: string; name?: string }) =>
     request<{ status: string; connectionId: string; error?: string }>('/api/oauth/pkce/exchange', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -108,6 +108,27 @@ const oauthEndpoints = {
       `/api/oauth/callback-result?state=${encodeURIComponent(state)}`
     ),
   codexStopProxy: () => request<{ success: boolean }>('/api/oauth/codex/stop-proxy'),
+  // ChatGPT (SIWC): same fixed-port loopback shape as codex, on port 1456.
+  // The nonce rides along so the server-side session can bind the returned
+  // id_token to this attempt.
+  chatgptStartProxy: (params: { appPort: string; state: string; codeVerifier: string; redirectUri: string; nonce?: string; name?: string }) => {
+    const q = new URLSearchParams({
+      app_port: params.appPort,
+      state: params.state,
+      code_verifier: params.codeVerifier,
+      redirect_uri: params.redirectUri,
+    })
+    if (params.nonce) q.set('nonce', params.nonce)
+    if (params.name) q.set('name', params.name)
+    return request<{ success: boolean; serverSide?: boolean; port?: number; reason?: string }>(
+      `/api/oauth/chatgpt/start-proxy?${q.toString()}`
+    )
+  },
+  chatgptPollStatus: (state: string) =>
+    request<{ status: string; connectionId?: string; email?: string; error?: string }>(
+      `/api/oauth/chatgpt/poll-status?state=${encodeURIComponent(state)}`
+    ),
+  chatgptStopProxy: () => request<{ success: boolean }>('/api/oauth/chatgpt/stop-proxy'),
   authcodeAuthorize: (provider: string, redirectUri?: string, reconnectConnectionId?: string) => {
     const q = new URLSearchParams({ provider })
     if (redirectUri) q.set('redirect_uri', redirectUri)

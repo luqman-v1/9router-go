@@ -68,6 +68,13 @@ var ProviderModels = map[string][]string{
 	// thinking-level parity fixture is captured from a tag where they exist.
 	"codebuddy-cn":   {"glm-5.2", "glm-5.1", "glm-5v-turbo", "minimax-m3", "kimi-k2.7", "kimi-k2.6", "hy3", "hy4-preview", "glm-5.3", "glm-5.3-flash", "kimi-k3-1", "kimi-k2.8-preview", "deepseek-v4-pro", "deepseek-v4.1-flash"},
 	"codebuddy-intl": {"glm-5.2", "glm-5.1", "glm-5.0", "glm-5.0-turbo", "glm-5v-turbo", "glm-4.7", "minimax-m3", "minimax-m2.7", "kimi-k2.7", "kimi-k2.6", "kimi-k2.5", "hy3-preview", "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v3-2-volc"},
+	// ChatGPT (plan) — the SIWC Responses-API roster (upstream decolua/9router
+	// 91c02d64, providers/registry/chatgpt.js). Same OpenAI model family as
+	// codex but a different endpoint and quota; the ids are seeded here, not
+	// imported from the codex list, so a codex-side removal never strands a
+	// plan connection. WorkBuddy publishes no static catalogue: its roster is
+	// discovered per account from /v3/config, so it carries no seed entry.
+	"chatgpt": {"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"},
 	// gpt-5.5 / gpt-5.5-review / gpt-5.4 / gpt-5.4-mini / gpt-5.3-codex-spark, gpt-daybreak-blue-latest, and image variants removed:
 	// absent from backend-api/codex/models for ChatGPT accounts, so they answer HTTP 400 (#4202, #4848).
 	// The [1m] ids are the extended-context variants; they map to their base id upstream via `upstreamModelId`.

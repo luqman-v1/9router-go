@@ -19,7 +19,7 @@ import (
 var deviceProviders = []string{
 	"qoder", "qoder-cn", "qoder-team", "kilocode", "grok-cli", "github", "kiro", "kimi", "kimi-coding",
 	"codebuddy-cn", "codebuddy-intl", "muse", "minimax-code", "minimax-code-global", "nous",
-	"glm", "zcode",
+	"glm", "zcode", "workbuddy",
 }
 
 func deviceSupported(p string) bool {
@@ -115,6 +115,8 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 		return kimiStart(ctx)
 	case "codebuddy-cn", "codebuddy-intl":
 		return codebuddyStart(ctx, provider)
+	case "workbuddy":
+		return workbuddyStart(ctx)
 	case "muse":
 		return museStart(ctx)
 	case "minimax-code", "minimax-code-global":
@@ -205,6 +207,8 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 		t, err = kimiPoll(ctx, session, code)
 	case "codebuddy-cn", "codebuddy-intl":
 		t, err = codebuddyPoll(ctx, provider, code)
+	case "workbuddy":
+		t, err = workbuddyPoll(ctx, code)
 	case "muse":
 		t, err = musePoll(ctx, code)
 	case "minimax-code", "minimax-code-global":
@@ -248,7 +252,7 @@ func (h *OAuthHandler) saveDeviceConnection(ctx context.Context, provider string
 	name := connectionDisplayName(provider, t.name, email, map[string]string{
 		"qoder": "Qoder", "qoder-cn": "Qoder CN", "qoder-team": "Qoder Teams", "kilocode": "KiloCode", "grok-cli": "Grok CLI",
 		"github": "GitHub", "kiro": "Kiro", "kimi": "Kimi", "muse": "Muse",
-		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy",
+		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy", "workbuddy": "WorkBuddy",
 		"zcode": "ZCode",
 		"nous":  "Nous Research", "glm": "Zai GLM Coding",
 	}[provider])

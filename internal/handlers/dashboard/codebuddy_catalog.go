@@ -19,10 +19,10 @@ import (
 // same list the chat router resolves against. Import therefore offers exactly
 // what a request can reach, with no second list to drift from the router's.
 //
-// WorkBuddy is deliberately NOT handled here. It is a separate service that this
-// build does not register at all — no KnownProviders entry, no ProviderModels
-// entry, no executor — so it cannot be connected to and a branch for it would
-// only ever return an empty list. It joins the branch when it is registered.
+// WorkBuddy is deliberately NOT handled here: it is a separate service with
+// its own live /v3/config catalogue (workbuddy_catalog.go), so it never
+// inherits the CodeBuddy list — ids CodeBuddy still serves are rejected by
+// WorkBuddy, and importing them seeds models that fail on first use.
 // codebuddyNonChatTokens are the non-chat surfaces a chat-completions client can
 // never call. Matched on segment boundaries only, so a legitimate id that merely
 // contains the letters is never rejected — the same rule

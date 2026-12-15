@@ -29,6 +29,8 @@ var RegistryAliases = map[string]string{
 	"cloudflare-ai":     "cf",
 	"codebuddy-cn":      "cbcn",
 	"codebuddy-intl":    "cbai",
+	"workbuddy":         "wb",
+	"chatgpt":           "cgt",
 	"codex":             "cx",
 	"commandcode":       "cmc",
 	"commandcode-goat":  "cmc-goat",
