@@ -42,6 +42,11 @@ func (h *DashboardHandler) resolveClaudeResetTarget(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "connection not found")
 		return claudeResetTarget{}, false
 	}
+	// A turned-off connection is never read or redeemed against upstream
+	// (9router-pro v0.5.109-pro.16, operator behaviour).
+	if refuseTurnedOffConnection(w, conn) {
+		return claudeResetTarget{}, false
+	}
 	if conn.Provider != "claude" {
 		writePlainError(w, http.StatusBadRequest, "Reset credits can only be redeemed for Anthropic Claude connections.")
 		return claudeResetTarget{}, false
