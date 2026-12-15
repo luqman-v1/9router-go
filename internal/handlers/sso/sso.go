@@ -110,6 +110,16 @@ func (h *Handler) HandleOidcTest(w http.ResponseWriter, r *http.Request) {
 	if probe.tested && probe.valid == false {
 		result["ok"] = false
 		result["error"] = "Discovery loaded, but the client secret is not valid: " + probe.message
+		handlerutil.WriteJSON(w, http.StatusOK, result)
+		return
+	}
+	// Record the pass so the SSO-only gate can allow this exact
+	// configuration later. A failed secret check above records nothing, so
+	// it can never open the gate. A settings write that fails here answers
+	// 500: an unrecorded pass must not read as an armed one.
+	if err := recordSSOTestOK(h.Repo, "oidc", fingerprintOIDC(issuerURL, clientID, clientSecret)); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to record the SSO test result")
+		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, result)
 }
@@ -151,6 +161,14 @@ func (h *Handler) HandleSamlTest(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validCertificate(cert) {
 		writeError(w, http.StatusBadRequest, "Invalid IdP X.509 Certificate format")
+		return
+	}
+
+	// Record the pass so the SSO-only gate can allow this exact
+	// configuration later. A settings write that fails here answers 500: an
+	// unrecorded pass must not read as an armed one.
+	if err := recordSSOTestOK(h.Repo, "saml", fingerprintSAML(entryPoint, issuer, cert)); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to record the SSO test result")
 		return
 	}
 
