@@ -249,7 +249,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// the OAuth cloaking, which stay on isAnthropic alone.
 	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg) || providerCfg.ClaudeMessagesURL != ""
 	compressStart := time.Now()
-	pipedBody, origTokens, savedTokens, savedPct, rtkCategoryCounts := h.applyTokenSavers(ctx, body, claudeNative, provider, model)
+	pipedBody, origTokens, savedTokens, savedPct, rtkCategoryCounts := h.applyTokenSavers(ctx, body, claudeNative, provider, model, guardrailKeyIDFromContext(ctx))
 	compressDurMs := int(time.Since(compressStart).Milliseconds())
 	if compressDurMs <= 0 {
 		compressDurMs = 1

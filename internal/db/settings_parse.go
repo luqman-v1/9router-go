@@ -94,6 +94,37 @@ func applyPerModelRateLimit(s *SettingsData, raw map[string]any) {
 	s.PerModelRateLimit = cfg
 }
 
+// applyCavemanScopes reads the per-key / per-model Caveman overrides. An
+// unset switch or level keeps inheriting the scope below it, so a scope that
+// names only one field is a valid partial override.
+func applyCavemanScopes(s *SettingsData, raw map[string]any) {
+	scopesRaw, ok := raw["cavemanScopes"].(map[string]any)
+	if !ok || len(scopesRaw) == 0 {
+		return
+	}
+	scopes := make(map[string]CavemanScope, len(scopesRaw))
+	for k, v := range scopesRaw {
+		sm, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		scope := CavemanScope{}
+		if b, ok := sm["enabled"].(bool); ok {
+			scope.Enabled = &b
+		}
+		if lvl := handlerutil.GetString(sm, "level"); lvl != "" {
+			scope.Level = lvl
+		}
+		if scope.Enabled == nil && scope.Level == "" {
+			continue
+		}
+		scopes[k] = scope
+	}
+	if len(scopes) > 0 {
+		s.CavemanScopes = scopes
+	}
+}
+
 // applyTotalRequestTimeout reads the end-to-end request bound. A negative value
 // is stored as 0 (off) rather than as a request that may run for no time.
 func applyTotalRequestTimeout(s *SettingsData, raw map[string]any) {
@@ -184,6 +215,7 @@ func applyPromptSettings(s *SettingsData, raw map[string]any) {
 	if v := handlerutil.GetString(raw, "cavemanPreserveKeywords"); v != "" {
 		s.CavemanPreserveKeywords = v
 	}
+	applyCavemanScopes(s, raw)
 	if v, ok := raw["ponytailEnabled"].(bool); ok {
 		s.PonytailEnabled = v
 	}

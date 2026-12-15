@@ -20,7 +20,7 @@ func (h *ChatHandler) claudeCacheTTL() string {
 	return h.TokenSaver.ClaudeCacheTTL()
 }
 
-func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeNative bool, provider, model string) ([]byte, int, int, int, string) {
+func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeNative bool, provider, model, keyID string) ([]byte, int, int, int, string) {
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver — RTK, Caveman, Ponytail, ADHD, Headroom, system prompt
 	// prefix/suffix — and the body is forwarded untouched with 0 tokens saved.
@@ -102,7 +102,7 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 			out = next
 		}
 	}
-	if h.TokenSaver.CavemanInputMode() {
+	if cavemanEnabled, _ := h.TokenSaver.CavemanScoped(keyID, model); cavemanEnabled {
 		if next, did := tokensaver.CompressInputMessages(out, h.TokenSaver.CavemanPreserveKeywords()); did {
 			out = next
 		}
@@ -186,13 +186,14 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	// only its own prompt, and measuring it against the pre-persona length would
 	// count the earlier persona's bytes a second time.
 	beforeLen := len(out)
-	if h.TokenSaver.CavemanEnabled() {
+	cavemanEnabled, cavemanLevel := h.TokenSaver.CavemanScoped(keyID, model)
+	if cavemanEnabled {
 		bypass := false
 		if h.TokenSaver.CavemanAutoClarity() && tokensaver.ShouldBypassCaveman(out) {
 			bypass = true
 		}
 		if !bypass {
-			prompt := tokensaver.GetCavemanPromptWithLang(h.TokenSaver.CavemanLevel(), h.TokenSaver.CavemanLanguage())
+			prompt := tokensaver.GetCavemanPromptWithLang(cavemanLevel, h.TokenSaver.CavemanLanguage())
 			if next, did := inject(out, prompt); did {
 				out = next
 				recordPersonaInjection(&origTokens, &savedTokens, beforeLen, len(next))
