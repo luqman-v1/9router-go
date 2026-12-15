@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,13 +88,71 @@ func isPoolRotationStrategy(s string) bool {
 	return false
 }
 
+// defaultProxyPoolPageSize is the page size the list falls back to when the
+// caller asks for one outside the offered set (10/20/50).
+const defaultProxyPoolPageSize = 20
+
+// filterProxyPoolsByName keeps the pools whose name contains the substring,
+// case-insensitively. The name rides the pool's data payload.
+func filterProxyPoolsByName(pools []map[string]any, name string) []map[string]any {
+	needle := strings.ToLower(name)
+	out := make([]map[string]any, 0, len(pools))
+	for _, p := range pools {
+		poolName, _ := p["name"].(string)
+		if strings.Contains(strings.ToLower(poolName), needle) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// proxyPoolPage reads the page knobs; paged is false when the caller sent
+// neither, which keeps the unpaged response shape for existing callers. A
+// pageSize outside the offered set falls back to the default, a malformed or
+// non-positive page to the first page — the list page must never 400 over a
+// pagination typo.
+func proxyPoolPage(q url.Values) (page, pageSize int, paged bool) {
+	_, hasPage := q["page"]
+	rawSize, hasSize := q["pageSize"]
+	if !hasPage && !hasSize {
+		return 1, defaultProxyPoolPageSize, false
+	}
+	page = 1
+	if raw := strings.TrimSpace(q.Get("page")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			page = n
+		}
+	}
+	pageSize = defaultProxyPoolPageSize
+	if hasSize {
+		if raw := strings.TrimSpace(rawSize[0]); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil {
+				switch n {
+				case 10, 20, 50:
+					pageSize = n
+				}
+			}
+		}
+	}
+	return page, pageSize, true
+}
+
 // HandleGetProxyPools handles GET /api/proxy-pools.
+//
+// Additive query params ported as operator behaviour from 9router-pro
+// v0.5.109-pro.11: page/pageSize server-side the list, name filters it. With
+// neither param present the response is the historical unpaged dump, so
+// existing callers are untouched.
 func (h *DashboardHandler) HandleGetProxyPools(w http.ResponseWriter, r *http.Request) {
 	includeUsage := r.URL.Query().Get("includeUsage") == "true"
 	pools, err := h.Repo.ListProxyPools()
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	if name := strings.TrimSpace(r.URL.Query().Get("name")); name != "" {
+		pools = filterProxyPoolsByName(pools, name)
 	}
 
 	if includeUsage {
@@ -106,9 +165,22 @@ func (h *DashboardHandler) HandleGetProxyPools(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"proxyPools": pools,
-	})
+	page, pageSize, paged := proxyPoolPage(r.URL.Query())
+	body := map[string]any{"proxyPools": pools}
+	if paged {
+		total := len(pools)
+		totalPages := (total + pageSize - 1) / pageSize
+		start := min((page-1)*pageSize, total)
+		body["proxyPools"] = pools[start:min(start+pageSize, total)]
+		body["pagination"] = map[string]any{
+			"page":       page,
+			"pageSize":   pageSize,
+			"total":      total,
+			"totalPages": totalPages,
+		}
+	}
+
+	handlerutil.WriteJSON(w, http.StatusOK, body)
 }
 
 // HandleCreateProxyPool handles POST /api/proxy-pools.
