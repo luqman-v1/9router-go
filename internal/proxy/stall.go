@@ -100,7 +100,11 @@ func NewStallReaderWithFirstEvent(ctx context.Context, rc io.ReadCloser, timeout
 				log.Info("stream", "shutdown, closing stream", "label", label)
 				_ = s.Close()
 			case <-ctx.Done():
-				log.Info("stream", "client context canceled, closing stream", "label", label)
+				// Debug-only: a Responses client (codex, droid) closes on
+				// the terminal event — there is no [DONE] sentinel on that
+				// wire — so this line fired for every completed call. The
+				// stream's own outcome log is the authoritative record.
+				log.Debug("stream", "client context canceled, closing stream", "label", label)
 				_ = s.Close()
 			case <-s.done:
 			}
@@ -150,7 +154,9 @@ func NewStallReaderWithContext(ctx context.Context, rc io.ReadCloser, timeout ti
 				log.Info("stream", "shutdown, closing stream", "label", label)
 				s.Close()
 			case <-ctx.Done():
-				log.Info("stream", "client context canceled, closing stream", "label", label)
+				// Same demotion as NewStallReaderWithFirstEvent: a completed
+				// Responses call closes here on every request.
+				log.Debug("stream", "client context canceled, closing stream", "label", label)
 				s.Close()
 			case <-s.done:
 			}
