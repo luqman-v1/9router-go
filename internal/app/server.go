@@ -172,6 +172,10 @@ func ProvideServer(p ServerParams) *http.Server {
 			// It is started here rather than in a provider because it must run
 			// before the server accepts traffic but after the database is up.
 			stopAudit = startAuditTrail(p.Repo)
+			// One full database snapshot per calendar day while the operator
+			// leaves auto-backup on (it is on by default). The first pass runs
+			// at boot so a daily restart still keeps one per day.
+			dashboard.StartAutoBackupLoop(shutdown.Context(), p.Repo)
 
 			log.Printf("9router-go Proxy (%s) starting on port %d", updater.CurrentVersion, p.Config.Port)
 

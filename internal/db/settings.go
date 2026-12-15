@@ -312,6 +312,12 @@ type SettingsData struct {
 	TrayAppName    string `json:"trayAppName,omitempty"`
 	TrayIconURL    string `json:"trayIcon,omitempty"`
 
+	// AutoBackupEnabled turns the daily full database snapshot on. On by
+	// default: an operator must opt out, not in — losing the database to a
+	// bad import is unrecoverable without a copy (9router-pro pro.3/pro.5).
+	AutoBackupEnabled bool `json:"autoBackupEnabled"`
+	// AutoBackupKeep is how many daily snapshots survive retention.
+	AutoBackupKeep int `json:"autoBackupKeep,omitempty"`
 	// CodexPlanOrderEnabled turns on tier-first ordering for Codex connection
 	// rotation. Off by default: an operator who never asked for it must keep
 	// today's routing exactly.
@@ -377,6 +383,8 @@ func DefaultSettings() *SettingsData {
 		CompactEnabled:          false,
 		PromptCacheEnabled:      false,
 		AutoUpdate:              false,
+		AutoBackupEnabled:       true,
+		AutoBackupKeep:          7,
 		CapacityAdapter: map[string]CapacityAdapterEntry{
 			"vision":     {Enabled: true, RoundRobin: false, Models: []string{}},
 			"pdf":        {Enabled: false, RoundRobin: false, Models: []string{}},
