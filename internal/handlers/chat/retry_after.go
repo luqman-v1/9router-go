@@ -117,16 +117,45 @@ const billingHoldoutCooldown = 24 * time.Hour
 // a hint past 31 days is malformed rather than a window to honour.
 const billingHoldoutMaxCooldown = 31 * 24 * time.Hour
 
+// balanceDeadPhrases is the unambiguous balance language that holds an
+// account out on the billing window even when the status carries no 402 of
+// its own: a provider may answer a spent balance with 403 or with a 429, and
+// waiting does not restore either. "quota exceeded" is deliberately absent: it
+// also names a rate window, and a window that clears must not hold the key
+// out for a day (9router-pro v0.5.109-pro.19, opt80 — DEAD_KEY_COOLDOWN_MS,
+// the same distinction the Pro rule table draws).
+var balanceDeadPhrases = []string{
+	"insufficient credit",
+	"insufficient balance",
+	"credit balance is too low",
+	"out of credit",
+}
+
+// isBalanceDeadMessage reports whether the upstream's message says the key
+// itself is spent, as opposed to a window that will clear on its own.
+func isBalanceDeadMessage(body []byte) bool {
+	message := strings.ToLower(extractErrorText(body))
+	for _, phrase := range balanceDeadPhrases {
+		if strings.Contains(message, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 // retryableCooldownSec returns how long a failed account must stay out of
 // rotation, in seconds, given the classifier's own backoff as the baseline.
 //
-// A billing-exhausted 402 is held out on the billing window: the response's
+// A balance-dead key is held out on the billing window first: the response's
 // reset hint when it carries one, else the long hold-out — never the generic
 // quota cooldown the classifier answers with, and not the 2h maxCooldownFor
-// cap, which is a rate-limit ceiling.
+// cap, which is a rate-limit ceiling. The status 402 carries its own hint
+// reading (a billing cycle); a balance phrase on another status reads no hint,
+// because the Retry-After that travels with it is a throttle window that
+// would release a dead key in seconds.
 //
-// A 429 names the window the account is out for, in either direction: honour a
-// long one and the next request no longer re-picks an exhausted account (the
+// A 429 names the window the account is out for, in either direction: honour
+// a long one and the next request no longer re-picks an exhausted account (the
 // old code locked it for the classifier's 2s base, so the same limited account
 // came back two seconds later and absorbed another failing request), and
 // honour a short one and the bounded second pass below actually finds the
@@ -138,6 +167,13 @@ func retryableCooldownSec(statusCode int, base time.Duration, ue *upstreamError,
 		if wait, ok := retryAfterWait(ue); ok {
 			return ceilSeconds(min(wait, billingHoldoutMaxCooldown))
 		}
+		return ceilSeconds(billingHoldoutCooldown)
+	}
+	var body []byte
+	if ue != nil {
+		body = ue.Body
+	}
+	if isBalanceDeadMessage(body) {
 		return ceilSeconds(billingHoldoutCooldown)
 	}
 	cooldown := base
