@@ -38,7 +38,7 @@ score.
     <img src="https://avatars.githubusercontent.com/u/131765086?v=4&s=200" alt="Alexander Davin Kristanto" loading="lazy" decoding="async" width="64" height="64" />
     <p class="contrib-name"><a href="https://github.com/lw-xiong">Alexander Davin Kristanto</a></p>
     <p class="contrib-login">@lw-xiong</p>
-    <p class="contrib-count">223 commits</p>
+    <p class="contrib-count">260 commits</p>
   </div>
 
   <div class="contrib-card">
@@ -91,6 +91,13 @@ score.
   </div>
 
   <div class="contrib-card">
+    <img src="https://avatars.githubusercontent.com/u/40638736?v=4&s=200" alt="Natan M." loading="lazy" decoding="async" width="64" height="64" />
+    <p class="contrib-name"><a href="https://github.com/Natan-M64">Natan M.</a></p>
+    <p class="contrib-login">@Natan-M64</p>
+    <p class="contrib-count">6 commits</p>
+  </div>
+
+  <div class="contrib-card">
     <img src="https://avatars.githubusercontent.com/u/66246006?v=4&s=200" alt="Yi Zheng Wu" loading="lazy" decoding="async" width="64" height="64" />
     <p class="contrib-name"><a href="https://github.com/forggy0113">Yi Zheng Wu</a></p>
     <p class="contrib-login">@forggy0113</p>
@@ -102,13 +109,6 @@ score.
     <p class="contrib-name"><a href="https://github.com/rafaelvieiras">Rafael Vieiras</a></p>
     <p class="contrib-login">@rafaelvieiras</p>
     <p class="contrib-count">6 commits</p>
-  </div>
-
-  <div class="contrib-card">
-    <img src="https://avatars.githubusercontent.com/u/40638736?v=4&s=200" alt="Natan M." loading="lazy" decoding="async" width="64" height="64" />
-    <p class="contrib-name"><a href="https://github.com/Natan-M64">Natan M.</a></p>
-    <p class="contrib-login">@Natan-M64</p>
-    <p class="contrib-count">5 commits</p>
   </div>
 
   <div class="contrib-card">
