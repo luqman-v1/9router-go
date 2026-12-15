@@ -42,7 +42,7 @@ func TestLookupUserPricingFallbacks(t *testing.T) {
 	t.Cleanup(func() { SetUserPricingOverrides(nil) })
 	SetUserPricingOverrides(UserPricingOverrides{
 		"glm-cn": {"GLM-4.6": {InputPer1M: 0.5}},
-		"mixed": {"model-x": {InputPer1M: 3}},
+		"mixed":  {"model-x": {InputPer1M: 3}},
 	})
 
 	cases := []struct {
