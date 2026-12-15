@@ -1,0 +1,4 @@
+### feat(backup): scoped backup/restore by section and provider
+
+- A backup download can now be scoped by section (providers, API keys, combos, proxy pools, settings) and by provider, and the scope block rides in the payload (9router-pro v0.5.104-pro.5): `GET /api/settings/database?scope=apiKeys,settings&provider=openai`.
+- A scoped file restores scoped — it wipes and restores only its sections, and a providers section carrying a provider list replaces only that provider's rows — so restoring one provider's backup no longer deletes its siblings. An unscoped import keeps its previous full-import behaviour byte for byte.
