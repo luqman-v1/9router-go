@@ -223,56 +223,19 @@ func (h *DashboardHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	pool, err := h.Repo.GetProxyPool(id)
-	if err != nil || pool == nil {
+	if _, err := h.Repo.GetProxyPool(id); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "proxy pool not found")
 		return
 	}
 
-	targetURL := pool.NextURL()
-	if targetURL == "" {
-		h.writeProbeResult(w, id, false, 0, "no proxy URLs configured")
-		return
-	}
+	ok, latencyMs, errStr := h.probeProxyPoolOutcome(r.Context(), id)
+	h.persistProxyPoolHealth(id, ok, latencyMs, errStr)
 
-	// Upstream parity: relay-type pools (vercel/cloudflare/deno) are not HTTP
-	// proxies but plain HTTPS endpoints that forward based on x-relay-*
-	// headers. Dialing them via http.ProxyURL breaks with
-	// "malformed HTTP status code", so they get the upstream relay test.
-	if pool.IsEdgeRelay() {
-		h.testRelayPool(w, r, id, targetURL)
-		return
+	body := map[string]any{"success": ok, "status": statusOf(ok), "latency": latencyMs}
+	if !ok {
+		body["error"] = errStr
 	}
-
-	tr, probeErr := poolProbeTransport(targetURL)
-	if probeErr != "" {
-		h.writeProbeResult(w, id, false, 0, probeErr)
-		return
-	}
-
-	defer tr.CloseIdleConnections()
-	client := &http.Client{
-		Transport: tr,
-		Timeout:   5 * time.Second,
-	}
-
-	// Dual probe: some networks block Google, which would report a working
-	// proxy as dead. Fall back to a Cloudflare endpoint before giving up. The
-	// reported latency always belongs to the attempt that decided the
-	// outcome, so a slow primary failure never inflates a fast fallback.
-	ok, latencyMs, primaryErr := probeViaProxy(r.Context(), client, h.primaryProbeURL())
-	if ok {
-		h.writeProbeResult(w, id, true, latencyMs, "")
-		return
-	}
-
-	ok, latencyMs, secondaryErr := probeViaProxy(r.Context(), client, h.secondaryProbeURL())
-	if ok {
-		h.writeProbeResult(w, id, true, latencyMs, "")
-		return
-	}
-
-	h.writeProbeResult(w, id, false, 0, probeFailureMessage(primaryErr, secondaryErr))
+	handlerutil.WriteJSON(w, http.StatusOK, body)
 }
 
 // probeViaProxy runs one GET through the proxy and reports the round-trip
@@ -309,28 +272,6 @@ func probeFailureMessage(primary, secondary error) string {
 	return ""
 }
 
-// writeProbeResult persists the terminal test state of a pool and mirrors it
-// into the response, so the dashboard can repaint one row without a refetch.
-// A failed pool stores latency 0: an unmeasured value must not be mistaken for
-// a measured fast one.
-func (h *DashboardHandler) writeProbeResult(w http.ResponseWriter, id string, ok bool, latencyMs int64, errStr string) {
-	status := "passed"
-	if !ok {
-		status = "failed"
-		latencyMs = 0
-		if errStr == "" {
-			errStr = "connection timed out or failed"
-		}
-	}
-	_ = h.Repo.SetProxyPoolStatus(id, status, latencyMs)
-
-	body := map[string]any{"success": ok, "status": status, "latency": latencyMs}
-	if !ok {
-		body["error"] = errStr
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, body)
-}
-
 // primaryProbeURL and secondaryProbeURL fall back to the package defaults so a
 // handler built as a bare struct literal still probes real endpoints.
 func (h *DashboardHandler) primaryProbeURL() string {
@@ -345,67 +286,6 @@ func (h *DashboardHandler) secondaryProbeURL() string {
 		return DefaultSecondaryProbeURL
 	}
 	return h.SecondaryProbeURL
-}
-
-// testRelayPool tests a deploy-relay pool (vercel/cloudflare/deno) the way
-// upstream does: a plain GET to the relay URL with x-relay-target and
-// x-relay-path headers (mirrors testVercelRelay in the Next.js dashboard).
-func (h *DashboardHandler) testRelayPool(w http.ResponseWriter, r *http.Request, id, relayURL string) {
-	start := time.Now()
-	finish := func(ok bool, errStr string) {
-		latencyMs := time.Since(start).Milliseconds()
-		status := "passed"
-		var lastError any
-		if !ok {
-			status = "failed"
-			lastError = errStr
-			latencyMs = 0
-		}
-		_ = h.Repo.UpdateProxyPool(id, map[string]any{
-			"testStatus":   status,
-			"lastTestedAt": time.Now().UTC().Format(time.RFC3339),
-			"lastError":    lastError,
-			"latency":      latencyMs,
-			"isActive":     ok,
-		})
-		body := map[string]any{"success": ok, "status": status, "latency": latencyMs}
-		if !ok {
-			body["error"] = errStr
-		}
-		handlerutil.WriteJSON(w, http.StatusOK, body)
-	}
-
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, relayURL, nil)
-	if err != nil {
-		finish(false, "invalid relay URL format")
-		return
-	}
-	req.Header.Set("x-relay-target", "https://httpbin.org")
-	req.Header.Set("x-relay-path", "/get")
-	tr := &http.Transport{
-		DisableKeepAlives: true,
-	}
-	defer tr.CloseIdleConnections()
-	client := &http.Client{
-		Transport: tr,
-		Timeout:   10 * time.Second,
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		msg := err.Error()
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) && urlErr.Timeout() {
-			msg = "Relay test timed out"
-		}
-		finish(false, msg)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		finish(false, "relay test failed with status "+resp.Status)
-		return
-	}
-	finish(true, "")
 }
 
 // poolProbeTransport returns the transport the pool test endpoint probes
