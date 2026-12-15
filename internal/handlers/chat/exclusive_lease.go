@@ -567,6 +567,19 @@ func (t *exclusiveLeaseTracker) retryAfter() string {
 	return t.retryAfterLocked()
 }
 
+// invalidateLeaseForPinDrop ends an owner's lease when its pinned connection
+// turned out ineligible, so the fallback to another account does not leave a
+// stale lease pointing at an account this request just abandoned. The
+// picker's reason decides the end reason: a cooldown or quota verdict says
+// the account is unhealthy, anything else says the connection cannot serve.
+func invalidateLeaseForPinDrop(ctx context.Context, reason string) {
+	lease := exclusiveLeaseFromContext(ctx)
+	if lease == nil {
+		return
+	}
+	exclusiveLeases.end(lease.ownerID, lease.generation, leaseInvalidationReasonFor(reason))
+}
+
 // leaseInvalidationReasonFor maps the picker's ineligibility reason onto the
 // spec's end reasons: a cooldown or quota verdict says the account is
 // unhealthy; anything else says the connection itself cannot serve.
@@ -579,15 +592,4 @@ func leaseInvalidationReasonFor(reason string) string {
 	default:
 		return leaseReasonIneligible
 	}
-}
-
-// invalidateLeaseForPinDrop ends an owner's lease when its pinned connection
-// turned out ineligible, so the fallback to another account does not leave a
-// stale lease pointing at an account this request just abandoned.
-func invalidateLeaseForPinDrop(ctx context.Context) {
-	lease := exclusiveLeaseFromContext(ctx)
-	if lease == nil {
-		return
-	}
-	exclusiveLeases.end(lease.ownerID, lease.generation, leaseReasonIneligible)
 }
