@@ -254,6 +254,14 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Put("/api/proxy-pools/{id}", dashH.HandleUpdateProxyPool)
 	r.Delete("/api/proxy-pools/{id}", dashH.HandleDeleteProxyPool)
 	r.Post("/api/proxy-pools/{id}/test", dashH.HandleTestProxyPool)
+	// Test All: one background pass over every pool (bounded concurrency),
+	// with its progress read back from the same static path. Registered here
+	// as well as in dashboard.RegisterRoutes because that table is mounted by
+	// tests only — a route added there alone 404s on the real server. The
+	// static segment wins over {id} in chi, so it cannot be shadowed by the
+	// parameterised pool routes above.
+	r.Post("/api/proxy-pools/test-all", dashH.HandleTestAllProxyPools)
+	r.Get("/api/proxy-pools/test-all", dashH.HandleGetProxyPoolHealthJob)
 
 	// Relay deploy endpoints. Dashboard reads/writes, not engine traffic: the
 	// SPA reaches them with its session cookie, exactly like the pool CRUD

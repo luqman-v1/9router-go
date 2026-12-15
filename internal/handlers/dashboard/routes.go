@@ -199,6 +199,12 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Put("/proxy-pools/{id}", h.HandleUpdateProxyPool)
 		r.Delete("/proxy-pools/{id}", h.HandleDeleteProxyPool)
 		r.Post("/proxy-pools/{id}/test", h.HandleTestProxyPool)
+		// Test All: one background pass over every pool (bounded concurrency),
+		// with its progress read back from the same static path. The static
+		// segment wins over {id} in chi, so it cannot be shadowed by the
+		// parameterised pool routes above.
+		r.Post("/proxy-pools/test-all", h.HandleTestAllProxyPools)
+		r.Get("/proxy-pools/test-all", h.HandleGetProxyPoolHealthJob)
 
 		// API Keys
 		r.Get("/keys", h.HandleGetApiKeys)
