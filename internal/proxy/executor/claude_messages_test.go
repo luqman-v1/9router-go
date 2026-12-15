@@ -118,6 +118,31 @@ func TestHandleClaudeMessagesStream_ClaudeClientReportsTruncatedStream(t *testin
 	}
 }
 
+func TestSSEStream_TranslatedClaudeErrorAfterMessageStopStaysSuccess(t *testing.T) {
+	sseData := "data: {\"id\":\"msg_1\",\"model\":\"deepseek/deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n" +
+		"data: {\"id\":\"msg_1\",\"model\":\"deepseek/deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":3}}\n\n"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rec := httptest.NewRecorder()
+	err := sseStream(sseStreamOpts{
+		W:         rec,
+		Upstream:  &cancelAfterBytesReader{data: []byte(sseData), cancel: cancel},
+		Translate: true,
+		StartTime: time.Now(),
+		Ctx:       ctx,
+	})
+	if err != nil {
+		t.Fatalf("sseStream after message_stop = %v, want nil", err)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: message_stop") {
+		t.Errorf("message_stop missing from client stream:\n%s", body)
+	}
+	if strings.Contains(body, "event: error") {
+		t.Errorf("a complete stream must not get an error event:\n%s", body)
+	}
+}
+
 // TestSSEStream_ClaudePassthroughWithToolMapCapturesUsage covers the other
 // passthrough branch: translate=false with a decloaker tool map, i.e. a
 // Claude-native combo member whose tool names were fitted. That branch used to
