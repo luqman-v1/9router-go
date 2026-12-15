@@ -54,6 +54,12 @@ func transportWithResponseHeaderTimeout(rt http.RoundTripper, timeout time.Durat
 			return t, false
 		}
 		return &FallbackTransport{Base: base, Direct: direct}, true
+	case connectBudgetTransport:
+		base, baseChanged := transportWithResponseHeaderTimeout(t.base, timeout)
+		if !baseChanged {
+			return t, false
+		}
+		return connectBudgetTransport{base: base, timeout: t.timeout}, true
 	case *relayTransport:
 		// The relay only moves the dial; the header wait happens on the base
 		// transport underneath it, so the relay is re-wrapped as-is.

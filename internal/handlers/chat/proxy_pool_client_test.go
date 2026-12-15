@@ -2,7 +2,10 @@ package chat
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
+
+	internalproxy "9router/proxy/internal/proxy"
 )
 
 func TestGetClientForConnection_PoolsAndReusesClient(t *testing.T) {
@@ -31,13 +34,12 @@ func TestGetClientForConnection_PoolsAndReusesClient(t *testing.T) {
 		t.Errorf("expected client instance to be reused and identical (pooled), but got different pointers")
 	}
 
-	tr1, ok1 := client1.Transport.(*http.Transport)
-	tr2, ok2 := client2.Transport.(*http.Transport)
-	if !ok1 || !ok2 {
-		t.Fatal("expected *http.Transport")
-	}
-	if tr1 != tr2 {
-		t.Errorf("expected *http.Transport to be identical (shared connection pool), but got different transports")
+	// Transport identity is the pool-sharing assertion: the same cached
+	// client hands back the same transport (and its idle sockets). Compared
+	// through the RoundTripper interface because the router's own wrappers
+	// may sit in front of the transport.
+	if client1.Transport != client2.Transport {
+		t.Errorf("expected one shared transport (connection pool), but got different transports")
 	}
 }
 
@@ -90,20 +92,12 @@ func TestGetClientForConnection_Socks5ProxyPool(t *testing.T) {
 				t.Errorf("expected SOCKS5 proxy client, but got direct fallback client h.Client")
 			}
 
-			tr, ok := client.Transport.(*http.Transport)
-			if !ok {
-				t.Fatalf("expected *http.Transport, got %T", client.Transport)
-			}
-			if tr.Proxy == nil {
-				t.Fatal("expected tr.Proxy to be set for SOCKS5 proxy")
-			}
-			dummyReq, _ := http.NewRequest("GET", "https://api.openai.com", nil)
-			resolvedProxy, err := tr.Proxy(dummyReq)
-			if err != nil {
-				t.Fatalf("tr.Proxy returned error: %v", err)
-			}
-			if resolvedProxy == nil || resolvedProxy.String() != tt.proxyURL {
-				t.Errorf("tr.Proxy = %v, want %s", resolvedProxy, tt.proxyURL)
+			// The router's own proxy discovery, which unwraps the transport
+			// wrappers this gateway installs instead of asserting the
+			// chain's outer shape.
+			resolvedProxy := internalproxy.ProxyURLForTarget(client, &url.URL{Scheme: "https", Host: "api.openai.com"})
+			if resolvedProxy != tt.proxyURL {
+				t.Errorf("resolved proxy = %q, want %s", resolvedProxy, tt.proxyURL)
 			}
 		})
 	}

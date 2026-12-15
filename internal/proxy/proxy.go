@@ -309,6 +309,8 @@ func unwrapHTTPTransport(rt http.RoundTripper) *http.Transport {
 			rt = t.base
 		case *FallbackTransport:
 			rt = t.Base
+		case connectBudgetTransport:
+			rt = t.base
 		default:
 			return nil
 		}

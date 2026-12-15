@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"9router/proxy/internal/constants"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/log"
 	internalproxy "9router/proxy/internal/proxy"
@@ -251,7 +252,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 
 		baseTransport := internalproxy.NewSafeTransportForProxy(parsedURL.String())
 		client = &http.Client{
-			Transport: baseTransport,
+			Transport: internalproxy.WithConnectBudget(baseTransport, constants.DefaultConnectTimeout),
 			Timeout:   h.Client.Timeout,
 		}
 		if strictProxy {
