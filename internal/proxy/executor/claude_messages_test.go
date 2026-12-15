@@ -62,6 +62,48 @@ func TestHandleClaudeMessagesStream_ClaudeClientDropsDoneSentinel(t *testing.T) 
 	}
 }
 
+// An upstream read failing after message_stop is a client disconnect after
+// the terminal frame, not a truncated stream: the client already has the
+// full answer, so the handler must return success without appending an error
+// event.
+func TestHandleClaudeMessagesStream_ClaudeClientErrorAfterMessageStopStaysSuccess(t *testing.T) {
+	sseData := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\"}}\n\n" +
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reader := &cancelAfterBytesReader{data: []byte(sseData), cancel: cancel}
+	rec := httptest.NewRecorder()
+	req := &Request{Ctx: ctx, ClaudeClient: true}
+	if err := handleClaudeMessagesStream(rec, req, reader); err != nil {
+		t.Fatalf("handleClaudeMessagesStream after message_stop = %v, want nil", err)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: message_stop") {
+		t.Errorf("message_stop missing from client stream:\n%s", body)
+	}
+	if strings.Contains(body, "event: error") {
+		t.Errorf("a complete stream must not get an error event:\n%s", body)
+	}
+}
+
+type cancelAfterBytesReader struct {
+	data   []byte
+	cancel context.CancelFunc
+}
+
+func (r *cancelAfterBytesReader) Read(p []byte) (int, error) {
+	if len(r.data) > 0 {
+		n := copy(p, r.data)
+		r.data = r.data[n:]
+		return n, nil
+	}
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+	return 0, context.Canceled
+}
+
 // An upstream that ends mid-turn (no message_stop) answered 200, so the
 // failure must be reported in-band as an Anthropic error event instead of a
 // silently truncated stream.
