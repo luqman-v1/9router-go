@@ -299,6 +299,7 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 		}
 		liveCatalogStoreModels(cacheKey, discovered)
 		publishLiveModelFormats(providerID, discovered)
+		publishLiveTokenLimits(providerID, discovered)
 		return discovered, nil
 	})
 	if err != nil || result == nil {
@@ -418,6 +419,40 @@ func publishLiveModelFormats(providerID string, models []LiveModel) {
 		return
 	}
 	providers.SetDynamicModelFormats(providerID, declared)
+}
+
+// publishLiveTokenLimits routes a live catalogue's own windows into the
+// capability chain.
+//
+// A feed marks the entries whose ContextLength/MaxOutput are the provider's
+// own figures for that exact model (LimitsAuthoritative); a resolver's best
+// guess is not published, so a static table keeps answering it. Publishing
+// replaces the provider's previous live entry, which is what makes the pin
+// self-heal: a model the feed stops listing loses its entry on the next pass,
+// and the static chain answers again — the OmniRoute reconciler's
+// "drop a stale auto pin" half, without a stored override to remove.
+//
+// The operator's own declarations still win: GetCapabilitiesDetailForModel
+// writes a custom row's limits at step 1 and stamps a manual
+// ModelCapsOverride last, and both sit ahead of this table.
+//
+// shortcut: a fetch that returns nothing is recorded as a failure (the negative
+// cache) rather than as discovery reporting no window, so a feed that
+// legitimately empties keeps its previous pin until it lists something again.
+// A genuine failure keeping the last good number is the right trade; upgrade
+// only if a provider starts serving an empty catalog as a real state.
+func publishLiveTokenLimits(providerID string, discovered []LiveModel) {
+	limits := make(map[string][2]int, len(discovered))
+	for _, model := range discovered {
+		if !model.LimitsAuthoritative {
+			continue
+		}
+		if model.ContextLength <= 0 && model.MaxOutput <= 0 {
+			continue
+		}
+		limits[model.ID] = [2]int{model.ContextLength, model.MaxOutput}
+	}
+	providers.RegisterLiveProviderTokenLimits(providerID, limits)
 }
 
 // declaredModelFormats reads a feed entry's lane declaration. OpenCode states
