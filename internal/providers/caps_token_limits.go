@@ -75,10 +75,18 @@ func RegisterProviderTokenLimits(provider string, limits map[string][2]int) {
 // lookupProviderTokenLimits returns the limits a provider declares for a model,
 // or (0, 0) when it declares none. It tries the published id and its canonical
 // id so an alias sees the same provider-qualified declaration.
+//
+// A limit the provider declared in a live /models feed is read first: it is the
+// same source of truth the static rows carry, fresher, and it is what the
+// model will actually accept (AGENTS.md §3.E). The static rows are never
+// overwritten by it — the feed result lives in its own table.
 func lookupProviderTokenLimits(provider, model string) (contextWindow, maxOutput int) {
 	base := model
 	if _, after, found := strings.CutLast(model, "/"); found {
 		base = after
+	}
+	if limits, ok := lookupLiveProviderTokenLimits(provider, model, base); ok {
+		return limits[0], limits[1]
 	}
 	providerTokenLimitsMu.RLock()
 	defer providerTokenLimitsMu.RUnlock()
@@ -95,6 +103,75 @@ func lookupProviderTokenLimits(provider, model string) (contextWindow, maxOutput
 		}
 	}
 	return 0, 0
+}
+
+// Live-declared per-provider token limits.
+//
+// The OmniRoute context-window reconciler (src/lib/contextWindowResolver.ts)
+// pins the window each model's provider declares by /models discovery ahead of
+// the catalog, "so the real window wins". This table is that pin, Go-native:
+// it is republished from the current feed each time discovery runs, so it
+// self-heals (a model the feed no longer lists loses its entry on the next
+// pass) without any stored state to reconcile.
+//
+// It is a separate table from providerTokenLimits on purpose: that one carries
+// this repo's own static declarations (codebuddy-intl, minimax), which a
+// replace-the-provider write would destroy.
+var (
+	liveProviderTokenLimitsMu sync.RWMutex
+	liveProviderTokenLimits   = map[string]map[string][2]int{}
+)
+
+// RegisterLiveProviderTokenLimits publishes a live catalogue's per-model
+// limits for a provider, replacing whatever the previous pass published for it.
+// The model id is the provider's own spelling, so a feed that qualifies ids
+// (`qwen/qwen4-max`) resolves against the same key the caps chain is addressed
+// with.
+func RegisterLiveProviderTokenLimits(provider string, limits map[string][2]int) {
+	key := strings.ToLower(strings.TrimSpace(provider))
+	if key == "" {
+		return
+	}
+	liveProviderTokenLimitsMu.Lock()
+	defer liveProviderTokenLimitsMu.Unlock()
+	if len(limits) == 0 {
+		delete(liveProviderTokenLimits, key)
+		return
+	}
+	byModel := make(map[string][2]int, len(limits))
+	for model, lim := range limits {
+		byModel[model] = lim
+	}
+	liveProviderTokenLimits[key] = byModel
+}
+
+// lookupLiveProviderTokenLimits reads the live table, trying the qualified and
+// the bare spelling under the provider id and its canonical id.
+func lookupLiveProviderTokenLimits(provider, model, base string) ([2]int, bool) {
+	liveProviderTokenLimitsMu.RLock()
+	defer liveProviderTokenLimitsMu.RUnlock()
+	for _, key := range providerCapabilityKeys(provider) {
+		byModel, ok := liveProviderTokenLimits[strings.ToLower(key)]
+		if !ok {
+			continue
+		}
+		if limits, found := byModel[model]; found {
+			return limits, true
+		}
+		if limits, found := byModel[base]; found {
+			return limits, true
+		}
+	}
+	return [2]int{}, false
+}
+
+// ClearLiveProviderTokenLimits empties the live table (for tests and for a
+// provider whose credential was deleted).
+func ClearLiveProviderTokenLimits() {
+	liveProviderTokenLimitsMu.Lock()
+	liveProviderTokenLimits = map[string]map[string][2]int{}
+	liveProviderTokenLimitsMu.Unlock()
+	InvalidateCapabilitiesCache()
 }
 
 // lookupCanonicalStaticLimits copies only the token limits from the canonical
