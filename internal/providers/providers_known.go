@@ -1277,6 +1277,12 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Nodecode - OpenAI-compatible zero-data-retention API (https://nodecode.ai/cyber).
+	"nodecode": {
+		BaseURL:    "https://api.nodecode.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"trae": {
 		BaseURL:    "https://core-normal.trae.ai/api/remote/v1",
 		AuthHeader: "Authorization",

@@ -30,6 +30,8 @@ var modelsListURL = map[string]string{
 	"helbi": "https://api.helbi.id/v1/models",
 	// TOTU AI is a NewAPI gateway on the same keyed /v1/models contract.
 	"totu-ai": "https://totu-ai.com/v1/models",
+	// Nodecode serves public model metadata at /v1/models (https://nodecode.ai/cyber).
+	"nodecode": "https://api.nodecode.ai/v1/models",
 	// OrcaRouter serves the whole upstream catalog under provider-prefixed
 	// ids, and its /v1/models requires the key (same contract as sumopod).
 	"orcarouter": "https://api.orcarouter.ai/v1/models",

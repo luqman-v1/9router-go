@@ -23,6 +23,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "sumopod": "sp",
   "orcarouter": "orcarouter",
   "totu-ai": "totu-ai",
+  "nodecode": "nodecode",
   "tokenharbor": "tokenharbor",
   "alicode": "alicode",
   "alicode-intl": "alicode-intl",
@@ -1743,6 +1744,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "deepseek/deepseek-chat",
       "name": "DeepSeek Chat"
     },
+  ],
+  "nodecode": [
+    {
+      "id": "nodecode-cyber-v1",
+      "name": "Cyber v1"
+    }
   ],
   "totu-ai": [
     {
