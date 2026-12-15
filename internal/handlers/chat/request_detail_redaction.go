@@ -47,7 +47,7 @@ func redactStoredSecrets(payload map[string]any) map[string]any {
 	// before the per-message truncation cuts it to a corrupt fragment. It is
 	// cheap — length first, anchored match only for strings already over the
 	// limit — and the fast path below then applies to the compacted payload.
-	compacted := compactOversizedImages(payload)
+	compacted := redactStoredPIIFields(compactOversizedImages(payload))
 	if !guardrails.HasSecretShape(marshalForSecretGate(payload)) {
 		if m, ok := compacted.(map[string]any); ok {
 			return m
@@ -59,7 +59,7 @@ func redactStoredSecrets(payload map[string]any) map[string]any {
 		return payload
 	}
 	mutated, _ := storedSecretEngine.ScanJSON(generic)
-	compacted = compactOversizedImages(mutated)
+	compacted = redactStoredPIIFields(compactOversizedImages(mutated))
 	masked, ok := compacted.(map[string]any)
 	if !ok {
 		return payload
