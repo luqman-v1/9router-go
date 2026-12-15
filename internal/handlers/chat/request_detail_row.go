@@ -109,6 +109,9 @@ type requestDetailResponse struct {
 // makes the splice decline, which costs the walk and never a leak: the walk
 // masks a real credential either way.
 func redactStoredDetailBytes(row []byte) ([]byte, bool) {
+	if redacted, changed := redactStoredPIIRow(row); changed {
+		return redacted, true
+	}
 	if !guardrails.HasSecretShape(stripJSONMember(row, "apiKey")) {
 		return row, false
 	}
