@@ -62,13 +62,20 @@ func TestHandleSearch_AntigravityFailoverOnValidationRequired(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("expected 2 upstream calls (failover), got %d", calls)
 	}
-	// The attempt locks both the normalized key and the raw request model.
-	lockedRaw, err := repo.IsConnectionModelLocked(context.Background(), "conn-ag-1", "gemini-2.5-flash")
+	// The failure lock is scoped to the search lane (upstream ec669280): the
+	// chat model gemini-2.5-flash stays free so antigravity chat is not taken
+	// offline by a search failure.
+	searchLocked, err := repo.IsConnectionModelLocked(context.Background(), "conn-ag-1", searchLockModel("antigravity"))
 	if err != nil {
 		t.Fatalf("lock check: %v", err)
 	}
-	if !lockedRaw {
-		t.Errorf("expected first account locked for gemini-2.5-flash after 403 VALIDATION_REQUIRED")
+	if !searchLocked {
+		t.Errorf("expected first account locked under the search-scoped key after 403 VALIDATION_REQUIRED")
+	}
+	if chatLocked, err := repo.IsConnectionModelLocked(context.Background(), "conn-ag-1", "gemini-2.5-flash"); err != nil {
+		t.Fatalf("chat lock check: %v", err)
+	} else if chatLocked {
+		t.Errorf("search failure must not lock the shared chat model gemini-2.5-flash")
 	}
 }
 
@@ -123,7 +130,7 @@ func TestHandleSearch_XquikFailover(t *testing.T) {
 	if metrics["response_time_ms"] == nil || metrics["upstream_latency_ms"] == nil {
 		t.Errorf("expected timing metrics, got %v", metrics)
 	}
-	locked, err := repo.IsConnectionModelLocked(context.Background(), "conn-xq-1", "xquik")
+	locked, err := repo.IsConnectionModelLocked(context.Background(), "conn-xq-1", searchLockModel("xquik"))
 	if err != nil {
 		t.Fatalf("lock check: %v", err)
 	}
