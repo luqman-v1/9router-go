@@ -176,11 +176,14 @@ var (
 	awsAccessKeyRe = regexp.MustCompile(`\bA[KS]IA[0-9A-Z]{16}\b`)
 
 	// bearerTokenRe keeps the scheme so a masked header still reads as a
-	// header. Only a 16+ character credential behind the scheme is a match;
-	// "Bearer abc" in prose is not. Trailing = padding is part of the match:
-	// a base64 token's padding is credential bytes, and a mask that stops
-	// before it writes the padding into the forwarded prompt.
-	bearerTokenRe = regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/-]{16,}={0,2}`)
+	// header. Any value behind the scheme is masked, not only a 16+ character
+	// one: the reference (OmniRoute src/lib/logPayloads.ts redactPayload) masks
+	// whatever follows "Bearer " unconditionally, and a short token — a
+	// hand-made test key, a truncated paste — is a credential the length gate
+	// used to wave through into the stored log. Trailing = padding is part of
+	// the match: a base64 token's padding is credential bytes, and a mask that
+	// stops before it writes the padding into the forwarded prompt.
+	bearerTokenRe = regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/-]{1,}={0,2}`)
 	// labelledSecretRe matches a key/value assignment whose key names a
 	// credential field. Group 1 is the label through the separator; group 2 is
 	// the value, which is what redactKeepLabel masks. The value class omits
