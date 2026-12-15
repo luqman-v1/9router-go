@@ -1,0 +1,4 @@
+### fix(proxy-pools): health checks never reactivate operator-disabled pools
+
+- `POST /api/proxy-pools/{id}/test` on a relay-type pool (vercel/cloudflare/deno) wrote `isActive: ok` into the pool row, so one passing check silently re-enabled a pool the operator had switched off — the dashboard kept showing it enabled again and it kept carrying traffic. Ported as operator behaviour from **9router-pro `v0.5.109-pro.16`** ("health checks no longer reactivate disabled pools"); not upstream parity.
+- A failing check still deactivates the pool, as before; only the re-enable half was the defect. The operator's own `PUT /api/proxy-pools/{id}` with `isActive` is unchanged — the rule binds health checks, not the operator's explicit edits.

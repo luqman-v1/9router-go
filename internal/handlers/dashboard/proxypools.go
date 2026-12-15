@@ -356,18 +356,24 @@ func (h *DashboardHandler) testRelayPool(w http.ResponseWriter, r *http.Request,
 		latencyMs := time.Since(start).Milliseconds()
 		status := "passed"
 		var lastError any
+		updates := map[string]any{}
 		if !ok {
 			status = "failed"
 			lastError = errStr
 			latencyMs = 0
+			// A dead relay still drops the pool out of rotation; only the
+			// re-enable half was the defect.
+			updates["isActive"] = false
 		}
-		_ = h.Repo.UpdateProxyPool(id, map[string]any{
-			"testStatus":   status,
-			"lastTestedAt": time.Now().UTC().Format(time.RFC3339),
-			"lastError":    lastError,
-			"latency":      latencyMs,
-			"isActive":     ok,
-		})
+		// Upstream parity (9router-pro v0.5.109-pro.16): a health check
+		// reports what it measured, never the pool's enabled state. This
+		// lane used to write isActive=ok, so one passing test silently
+		// re-enabled a pool the operator had disabled.
+		updates["testStatus"] = status
+		updates["lastTestedAt"] = time.Now().UTC().Format(time.RFC3339)
+		updates["lastError"] = lastError
+		updates["latency"] = latencyMs
+		_ = h.Repo.UpdateProxyPool(id, updates)
 		body := map[string]any{"success": ok, "status": status, "latency": latencyMs}
 		if !ok {
 			body["error"] = errStr
