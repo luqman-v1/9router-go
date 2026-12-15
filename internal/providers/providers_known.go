@@ -1289,6 +1289,15 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// OrcaRouter — OpenAI-compatible aggregator (api.orcarouter.ai). One
+	// bearer key reaches every upstream model, addressed by a provider-
+	// prefixed id (openai/gpt-5, anthropic/claude-opus-4.8, …); the
+	// catalogue at /v1/models requires the key, so it is a live fetch.
+	"orcarouter": {
+		BaseURL:    "https://api.orcarouter.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"runcrate": {
 		BaseURL:    "https://api.runcrate.ai/v1/chat/completions",
 		AuthHeader: "Authorization",

@@ -28,7 +28,10 @@ var modelsListURL = map[string]string{
 	// Helbi answers 401 without a key, so the live catalogue is reachable only
 	// from a stored connection — the same keyed contract as sumopod.
 	"helbi": "https://api.helbi.id/v1/models",
-	"nous":  "https://inference-api.nousresearch.com/v1/models",
+	// OrcaRouter serves the whole upstream catalog under provider-prefixed
+	// ids, and its /v1/models requires the key (same contract as sumopod).
+	"orcarouter": "https://api.orcarouter.ai/v1/models",
+	"nous":       "https://inference-api.nousresearch.com/v1/models",
 	// Command Code publishes its whole Provider API catalogue on the standard
 	// OpenAI /v1/models shape, keyless: every id it sells, the free tiers
 	// included (reflection/beam:free, stealth/glyph-cluster:free,
