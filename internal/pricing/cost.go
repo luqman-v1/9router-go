@@ -85,6 +85,12 @@ func GetPricingForModel(provider, model string) (ModelPricing, bool) {
 	if model == "" {
 		return ModelPricing{}, false
 	}
+	// The operator's price layer wins over every other source, the synced
+	// catalog included (OmniRoute catalogUserPricing.ts: source `user`
+	// beats models.dev / LiteLLM / defaults, and GET /v1/models reports it).
+	if p, ok := LookupUserPricing(provider, model); ok {
+		return p, true
+	}
 	if byModel, ok := providerPricing[strings.ToLower(provider)]; ok {
 		if p, ok := byModel[model]; ok {
 			return p, true

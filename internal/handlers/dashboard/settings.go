@@ -18,6 +18,7 @@ import (
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/sso"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/pricing"
 	"9router/proxy/internal/thinking"
 )
 
@@ -242,6 +243,11 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		if s, err := h.Repo.GetSettings(); err == nil && s != nil {
 			h.TokenSaver.UpdateFromSettings(s)
 		}
+	}
+	// The operator price overlay rides the settings row, so a pricing write
+	// replaces the layer cost accounting and /v1/models resolve against.
+	if s, err := h.Repo.GetSettings(); err == nil && s != nil {
+		pricing.SetUserPricingOverrides(s.UserModelPricing)
 	}
 
 	updated, err := h.Repo.GetSettingsRaw()
