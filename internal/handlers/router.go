@@ -15,6 +15,7 @@ import (
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/healthz"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/shutdown"
 	"9router/proxy/web"
 	"context"
 	json "encoding/json/v2"
@@ -150,6 +151,18 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		// gateway, so the headers are part of the contract, not decoration.
 		handlerutil.WriteCORSHeaders(w)
 		w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+		// Once the drain begins the listener is on its way out, so 200 here is
+		// a lie a readiness prober acts on: OmniRoute's gracefulShutdown.ts
+		// marks the server stopping before it drains, and its /healthz answers
+		// 503 for the whole drain. shutdown.Fired() is the same mark on the Go
+		// side — RequestStop, the updater's restart hook and main's
+		// SIGINT/SIGTERM path all reach it before in-flight work is asked to
+		// finish, so the 503 leads the drain rather than trailing it.
+		if shutdown.Fired() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"draining"}`))
+			return
+		}
 		_, _ = w.Write(healthz.HealthBody())
 		// The stall peak is sampled here, at the probe that would otherwise
 		// never learn it: a 200 served while the process is starving is the
