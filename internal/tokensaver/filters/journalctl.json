@@ -1,0 +1,59 @@
+{
+  "id": "journalctl",
+  "label": "journalctl",
+  "description": "Keep the journal's error/warning window verbatim while dropping lifecycle chatter and restart-loop bookkeeping.",
+  "category": "system",
+  "priority": 76,
+  "match": {
+    "outputTypes": ["journalctl"],
+    "commands": ["^journalctl\\b"],
+    "patterns": ["^-- Logs begin at", "^[A-Z][a-z]{2} \\d{1,2} \\d{2}:\\d{2}:\\d{2} \\S+ \\S+:.*(error|failed|fatal|panic)"]
+  },
+  "rules": {
+    "stripAnsi": true,
+    "includePatterns": [
+      "error",
+      "failed",
+      "failure",
+      "fatal",
+      "panic",
+      "critical",
+      "exception",
+      "traceback",
+      "segfault",
+      "\\bwarning\\b",
+      "\\bOut of memory\\b",
+      "\\bOOM\\b",
+      "\\bkilled process\\b",
+      "\\bcannot\\b",
+      "\\bcould not\\b",
+      "\\bunable to\\b",
+      "\\btimeout\\b",
+      "\\btimed out\\b",
+      "\\bunreachable\\b",
+      "\\brefused\\b",
+      "\\bdenied\\b",
+      "\\bcorrupt",
+      "\\bkernel:"
+    ],
+    "dropPatterns": [
+      "^\\s*$",
+      "^-- (?:Logs begin|Journal begins|Boot |Reboot |No entries)",
+      " systemd\\[\\d+\\]: (?:Started|Starting|Finished|Stopped|Stopping|Created slice|Reached target) ",
+      " systemd\\[\\d+\\]: Consumed ",
+      "Scheduled restart job, restart counter is at",
+      "systemd-journald\\[\\d+\\]: (?:Journal started|System Journal)",
+      "audit\\[\\d+\\]: AVC apparmor=\"DENIED\" operation=open"
+    ],
+    "collapsePatterns": ["^\\s*$"],
+    "deduplicate": false,
+    "maxLines": 200,
+    "headLines": 40,
+    "tailLines": 100,
+    "onEmpty": "journalctl: ok"
+  },
+  "preserve": {
+    "errorPatterns": ["error", "failed", "failure", "Out of memory", "\\bkernel:"],
+    "summaryPatterns": ["error", "failed"]
+  }
+}
