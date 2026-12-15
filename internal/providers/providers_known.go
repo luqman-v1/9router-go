@@ -1283,6 +1283,12 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Atlara - local-first, OpenAI-compatible API (https://atlara.ai).
+	"atlara": {
+		BaseURL:    "https://api.atlara.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"trae": {
 		BaseURL:    "https://core-normal.trae.ai/api/remote/v1",
 		AuthHeader: "Authorization",
