@@ -80,7 +80,7 @@ func (h *DashboardHandler) nameConflict(namespace, name string) (code, detail st
 	if namespace != nsModelAlias {
 		if target, err := h.Repo.GetModelAlias(name); err == nil && target != "" {
 			return "MODEL_ALIAS_CONFLICT",
-				"a model alias \"" + name + "\" already resolves this name, and an alias is consulted before a combo, so the combo would be unreachable; rename one of them",
+				"a model alias \"" + name + "\" already resolves this name, and a combo is consulted before an alias, so the alias would be unreachable; rename one of them",
 				true
 		}
 	}
