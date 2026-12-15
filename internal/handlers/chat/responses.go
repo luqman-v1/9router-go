@@ -140,6 +140,15 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	// The operator's providerThinking overrides are read once here, not once
 	// per connection attempt.
 	ctx = h.withProviderThinkingModes(ctx)
+	// Exclusive-lease headers: the owner identity and the generation fence
+	// ride the request, and the lease it claims is released when the request
+	// ends (spec: src/lib/exclusiveLeaseIsolation.ts).
+	ctx, leaseErr := withExclusiveLeaseRequest(ctx, r, requestKey(r))
+	if leaseErr != nil {
+		writeLeaseRefusal(w, leaseErr)
+		return
+	}
+	defer releaseExclusiveLeaseFromContext(ctx)
 
 	var workingBody map[string]any
 	if err := json.Unmarshal(body, &workingBody); err != nil {
