@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 )
 
 // ComboStrategy defines routing strategy, sticky limit, and judge model for a combo.
@@ -192,14 +194,19 @@ type SettingsData struct {
 	CavemanLanguage         string          `json:"cavemanLanguage,omitempty"`
 	CavemanInputMode        bool            `json:"cavemanInputMode,omitempty"`
 	CavemanPreserveKeywords string          `json:"cavemanPreserveKeywords,omitempty"`
-	PonytailEnabled         bool            `json:"ponytailEnabled"`
-	PonytailLevel           string          `json:"ponytailLevel"`
-	ADHDEnabled             bool            `json:"adhdEnabled"`
-	ADHDLevel               string          `json:"adhdLevel"`
-	SystemPromptEnabled     bool            `json:"systemPromptEnabled"`
-	SystemPromptPrefix      string          `json:"systemPromptPrefix,omitempty"`
-	SystemPromptSuffix      string          `json:"systemPromptSuffix,omitempty"`
-	HeadroomUrl             string          `json:"headroomUrl"`
+	// CavemanScopes scopes the Caveman switch and level to one API key or one
+	// model. Keys "key:<api key id>" and plain model ids (with an optional
+	// trailing "*") read as their own Caveman setting; an unset field falls
+	// back to the scope below it and ultimately to the global Caveman* fields.
+	CavemanScopes       map[string]CavemanScope `json:"cavemanScopes,omitempty"`
+	PonytailEnabled     bool                    `json:"ponytailEnabled"`
+	PonytailLevel       string                  `json:"ponytailLevel"`
+	ADHDEnabled         bool                    `json:"adhdEnabled"`
+	ADHDLevel           string                  `json:"adhdLevel"`
+	SystemPromptEnabled bool                    `json:"systemPromptEnabled"`
+	SystemPromptPrefix  string                  `json:"systemPromptPrefix,omitempty"`
+	SystemPromptSuffix  string                  `json:"systemPromptSuffix,omitempty"`
+	HeadroomUrl         string                  `json:"headroomUrl"`
 	// HeadroomEnabled is the master switch for in-flight compression. It is
 	// separate from HeadroomUrl because the URL has a default the panel fills
 	// in, so "a URL exists" cannot stand in for "the operator turned this on".
@@ -444,8 +451,60 @@ func cloneSettings(s *SettingsData) *SettingsData {
 	out.ProviderOverrides = cloneProviderOverrides(s.ProviderOverrides)
 	out.ProviderThinking = cloneProviderThinking(s.ProviderThinking)
 	out.PerModelRateLimit = clonePerModelRateLimit(s.PerModelRateLimit)
+	out.CavemanScopes = maps.Clone(s.CavemanScopes)
 	out.CodexPlanOrderTiers = slices.Clone(s.CodexPlanOrderTiers)
 	return &out
+}
+
+// CavemanScope is one scoped Caveman override, keyed in CavemanScopes by
+// "key:<api key id>" or by a model id. A nil Enabled or empty Level means
+// "inherit the scope below", so a scope that names only a level keeps the
+// global switch and one that names only a switch keeps the global level.
+type CavemanScope struct {
+	Enabled *bool  `json:"enabled,omitempty"`
+	Level   string `json:"level,omitempty"`
+}
+
+// CavemanScoped resolves the effective Caveman switch and level for one key
+// and model. Precedence is model scope, then key scope, then the global
+// Caveman fields. A model scope key ending in "*" matches every model with
+// that prefix; the exact id always wins over a wildcard.
+func (s *SettingsData) CavemanScoped(keyID, model string) (enabled bool, level string) {
+	if s == nil {
+		return false, ""
+	}
+	enabled, level = s.CavemanEnabled, s.CavemanLevel
+	for _, sc := range [...]CavemanScope{s.modelScope(model), s.keyScope(keyID)} {
+		if sc.Enabled != nil {
+			enabled = *sc.Enabled
+		}
+		if sc.Level != "" {
+			level = sc.Level
+		}
+	}
+	return enabled, level
+}
+
+func (s *SettingsData) modelScope(model string) CavemanScope {
+	if len(s.CavemanScopes) == 0 || model == "" {
+		return CavemanScope{}
+	}
+	if sc, ok := s.CavemanScopes[model]; ok {
+		return sc
+	}
+	for pattern, sc := range s.CavemanScopes {
+		if prefix, ok := strings.CutSuffix(pattern, "*"); ok && prefix != "" && strings.HasPrefix(model, prefix) {
+			return sc
+		}
+	}
+	return CavemanScope{}
+}
+
+func (s *SettingsData) keyScope(keyID string) CavemanScope {
+	if len(s.CavemanScopes) == 0 || keyID == "" {
+		return CavemanScope{}
+	}
+	return s.CavemanScopes["key:"+keyID]
 }
 
 // clonePerModelRateLimit deep-copies the per-model cap block. Every other map

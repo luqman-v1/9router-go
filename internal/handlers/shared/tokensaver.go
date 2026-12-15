@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"strings"
 	"sync"
 
 	"9router/proxy/internal/db"
@@ -12,19 +13,23 @@ import (
 // TokenSaverConfig holds runtime-configurable token saver flags and levels.
 // Thread-safe via RWMutex. Zero value = all off.
 type TokenSaverConfig struct {
-	mu                      sync.RWMutex
-	rtkEnabled              bool
-	rtkMode                 string
-	rtkIntensity            string
-	rtkMaxLines             int
-	rtkMaxChars             int
-	rtkDeduplicate          bool
-	rtkCategories           map[string]bool
-	rtkFilters              map[string]bool
-	rtkRawRetention         string
-	cavemanEnabled          bool
-	cavemanMode             string
-	cavemanLevel            string
+	mu              sync.RWMutex
+	rtkEnabled      bool
+	rtkMode         string
+	rtkIntensity    string
+	rtkMaxLines     int
+	rtkMaxChars     int
+	rtkDeduplicate  bool
+	rtkCategories   map[string]bool
+	rtkFilters      map[string]bool
+	rtkRawRetention string
+	cavemanEnabled  bool
+	cavemanMode     string
+	cavemanLevel    string
+	// cavemanScoped holds the resolved (enabled, level) per key and per model,
+	// filled from settings.cavemanScopes. A missing entry means "inherit the
+	// global Caveman fields".
+	cavemanScoped           map[string]cavemanScopeSetting
 	cavemanAutoClarity      bool
 	cavemanLanguage         string
 	cavemanInputMode        bool
@@ -151,6 +156,80 @@ func (c *TokenSaverConfig) SetCaveman(v bool, level ...string) {
 	if len(level) > 0 && level[0] != "" {
 		c.cavemanLevel = level[0]
 	}
+}
+
+// cavemanScopeSetting is one scoped override of the Caveman switch (nil =
+// inherit) and level ("" = inherit).
+type cavemanScopeSetting struct {
+	enabled *bool
+	level   string
+}
+
+// CavemanScoped reports the effective Caveman switch and level for one key and
+// model. Each field falls back through model scope, key scope, then the global
+// Caveman fields, so a scoped level with no scoped switch keeps the switch of
+// the scope below it. Model scopes are exact ids or a trailing-"*" prefix
+// pattern, longest match first.
+func (c *TokenSaverConfig) CavemanScoped(keyID, model string) (enabled bool, level string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	enabled, level = c.cavemanEnabled, c.cavemanLevel
+	for _, sc := range [...]cavemanScopeSetting{
+		c.keyScope(keyID),
+		c.modelScope(strings.ToLower(strings.TrimSpace(model))),
+	} {
+		if sc.enabled != nil {
+			enabled = *sc.enabled
+		}
+		if sc.level != "" {
+			level = sc.level
+		}
+	}
+	return enabled, level
+}
+
+func (c *TokenSaverConfig) modelScope(model string) cavemanScopeSetting {
+	scope, ok := c.cavemanScoped[model]
+	if ok {
+		return scope
+	}
+	best := ""
+	for pattern, sc := range c.cavemanScoped {
+		prefix, wildcard := strings.CutSuffix(pattern, "*")
+		if !wildcard || prefix == "" || !strings.HasPrefix(model, prefix) || len(prefix) <= len(best) {
+			continue
+		}
+		best, scope = prefix, sc
+	}
+	return scope
+}
+
+func (c *TokenSaverConfig) keyScope(keyID string) cavemanScopeSetting {
+	if keyID == "" {
+		return cavemanScopeSetting{}
+	}
+	return c.cavemanScoped["key:"+keyID]
+}
+
+// resolveCavemanScopes copies settings.cavemanScopes into the runtime map,
+// lower-cased so a model id typed in any case resolves. A scope that names
+// neither field is dropped: it would override nothing.
+func resolveCavemanScopes(s *db.SettingsData) map[string]cavemanScopeSetting {
+	if s == nil || len(s.CavemanScopes) == 0 {
+		return nil
+	}
+	out := make(map[string]cavemanScopeSetting, len(s.CavemanScopes))
+	for k, sc := range s.CavemanScopes {
+		if sc.Enabled == nil && sc.Level == "" {
+			continue
+		}
+		k = strings.ToLower(k)
+		if sc.Level != "" {
+			sc.Level = strings.ToLower(sc.Level)
+		}
+		out[k] = cavemanScopeSetting{enabled: sc.Enabled, level: sc.Level}
+	}
+	return out
 }
 
 // PonytailEnabled reports whether Ponytail lazy dev code style is on.
@@ -397,6 +476,7 @@ func (c *TokenSaverConfig) UpdateFromSettings(s *db.SettingsData) {
 	}
 	c.cavemanInputMode = s.CavemanInputMode
 	c.cavemanPreserveKeywords = s.CavemanPreserveKeywords
+	c.cavemanScoped = resolveCavemanScopes(s)
 
 	c.ponytailEnabled = s.PonytailEnabled
 	if s.PonytailLevel != "" {

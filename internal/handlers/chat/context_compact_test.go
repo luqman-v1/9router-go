@@ -74,7 +74,7 @@ func TestApplyTokenSavers_CompactFoldsAgedToolOutput(t *testing.T) {
 	defer stdlog.SetOutput(os.Stderr)
 
 	body := compactStageBody(t)
-	got, origTokens, savedTokens, savedPct, _ := h.applyTokenSavers(context.Background(), body, false, "deepseek", "gpt-3.5-turbo")
+	got, origTokens, savedTokens, savedPct, _ := h.applyTokenSavers(context.Background(), body, false, "deepseek", "gpt-3.5-turbo", "")
 	if string(got) == string(body) {
 		t.Fatal("expected compaction to rewrite the body")
 	}
@@ -105,7 +105,7 @@ func TestApplyTokenSavers_CompactOffLeavesHistoryIntact(t *testing.T) {
 	h.TokenSaver.SetRTK(false)
 
 	body := compactStageBody(t)
-	got, orig, saved, pct, _ := h.applyTokenSavers(context.Background(), body, false, "deepseek", "gpt-3.5-turbo")
+	got, orig, saved, pct, _ := h.applyTokenSavers(context.Background(), body, false, "deepseek", "gpt-3.5-turbo", "")
 	if string(got) != string(body) {
 		t.Fatalf("compaction must be off by default; the body was rewritten: %.120s", got)
 	}
@@ -125,7 +125,7 @@ func TestApplyTokenSavers_CompactUnknownWindowIsNoop(t *testing.T) {
 	h.TokenSaver.SetCompact(true)
 
 	body := compactStageBody(t)
-	got, orig, saved, pct, _ := h.applyTokenSavers(context.Background(), body, false, "", "")
+	got, orig, saved, pct, _ := h.applyTokenSavers(context.Background(), body, false, "", "", "")
 	if string(got) != string(body) {
 		t.Fatalf("an unknown window must not compact anything; the body was rewritten: %.120s", got)
 	}
