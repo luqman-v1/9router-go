@@ -2,8 +2,10 @@ package handlers
 
 import (
 	json "encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +48,55 @@ func HandleDebugTraces(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(body)
+}
+
+// HandleConsoleLogsExport downloads the buffered console entries as one JSON
+// document. The buffer is the dashboard's live view (consoleMaxLines deep), so
+// the export is a snapshot of what the console page shows rather than the whole
+// app log file — the tail endpoint covers that. The response is an attachment
+// so a browser saves it instead of rendering it.
+func HandleConsoleLogsExport(w http.ResponseWriter, r *http.Request) {
+	entries := log.ConsoleEntries()
+	stamp := time.Now().UTC().Format("2006-01-02")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="9router-console-logs-%s.json"`, stamp))
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"success": true,
+		"count":   len(entries),
+		"logs":    entries,
+	})
+}
+
+// HandleConsoleLogsTail returns the end of the app log file, bounded by ?limit=
+// (default 500, max 2000). It reads from the end in doubling windows, so a
+// large file costs only the bytes the answer needs. A missing file reads as an
+// empty tail rather than an error: the operator asked what is there, and the
+// answer is nothing.
+func HandleConsoleLogsTail(w http.ResponseWriter, r *http.Request) {
+	limit := 500
+	if q := r.URL.Query().Get("limit"); q != "" {
+		if v, err := strconv.Atoi(q); err == nil && v > 0 {
+			limit = min(v, 2000)
+		}
+	}
+	path := log.AppLogFilePath()
+	lines, err := log.TailFileLines(path, limit)
+	if err != nil {
+		// Only a read failure lands here; a missing file was handled by the
+		// empty tail above.
+		if os.IsNotExist(err) {
+			lines = nil
+		} else {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to read the app log file")
+			return
+		}
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"success": true,
+		"path":    path,
+		"count":   len(lines),
+		"lines":   lines,
+	})
 }
 
 // HandleConsoleLogsDelete clears the buffered console logs.
