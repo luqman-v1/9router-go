@@ -38,7 +38,19 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyTotalRequestTimeout(s, raw)
 	applyPerModelRateLimit(s, raw)
 	applyCodexPlanOrder(s, raw)
+	applyAutoBackup(s, raw)
 	return s, true
+}
+
+// applyAutoBackup reads the daily snapshot knobs. The keep count is clamped
+// at use, not here, so the stored row stays what the operator wrote.
+func applyAutoBackup(s *SettingsData, raw map[string]any) {
+	if v, ok := raw["autoBackupEnabled"].(bool); ok {
+		s.AutoBackupEnabled = v
+	}
+	if v, ok := raw["autoBackupKeep"].(float64); ok {
+		s.AutoBackupKeep = int(v)
+	}
 }
 
 // applyPerModelRateLimit reads the per-model cap block. A value outside its

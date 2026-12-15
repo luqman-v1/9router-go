@@ -116,6 +116,17 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 	scope := scopeFromPayload(payload)
 	payloadKeysInScope(payload, scope)
 	dryRun := isDryRun(r)
+	if !dryRun {
+		// Every import first takes a safety snapshot: the restore wipes the
+		// dashboard tables, so a payload that turns out wrong must leave the
+		// pre-import state recoverable (9router-pro pro.3/pro.5). Refusing
+		// beats importing without one — an unwritable snapshots directory
+		// means an unwritable backup strategy.
+		if _, err := h.writeSnapshot(r.Context(), snapshotPrefixSafety, safetySnapshotKeep); err != nil {
+			writePlainError(w, http.StatusInternalServerError, "Failed to write safety snapshot")
+			return
+		}
+	}
 	report, err := h.importDatabase(r.Context(), payload, scope, dryRun)
 	if err != nil {
 		writePlainError(w, http.StatusBadRequest, err.Error())
