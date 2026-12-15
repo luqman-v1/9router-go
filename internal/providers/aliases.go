@@ -8,6 +8,7 @@ import (
 
 // ProviderAliasMap maps short aliases to canonical provider IDs.
 var ProviderAliasMap = map[string]string{
+	"orca":              "orcarouter",
 	"b-ai":              "bai",
 	"agnes-ai":          "agnes",
 	"atria-asi":         "atria",
