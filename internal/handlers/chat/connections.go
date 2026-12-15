@@ -134,7 +134,7 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 			return nil, nil, fmt.Errorf("connection %s is disabled; a probe is not redirected to another account", connectionID)
 		}
 		if ineligible {
-			invalidateLeaseForPinDrop(ctx)
+			invalidateLeaseForPinDrop(ctx, reason)
 			log.Warn("connections", "pinned connection ineligible, falling back to strategy",
 				"provider", provider, "conn", conn.ID, "reason", reason)
 			connectionID = ""

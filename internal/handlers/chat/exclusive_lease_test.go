@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -133,7 +134,8 @@ func TestExclusiveLease_UnmanagedTrafficSkipsLeasedConnection(t *testing.T) {
 }
 
 func asUpstreamError(err error, target **upstreamError) bool {
-	if ue, ok := err.(*upstreamError); ok {
+	var ue *upstreamError
+	if errors.As(err, &ue) {
 		*target = ue
 		return true
 	}
