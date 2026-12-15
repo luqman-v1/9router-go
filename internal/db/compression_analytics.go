@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	json "encoding/json/v2"
 	"fmt"
 	"math"
 	"strings"
@@ -31,11 +32,11 @@ func (r *Repo) InsertCompressionAnalytics(ctx context.Context, rec CompressionAn
 	}
 
 	query := `
-INSERT INTO compressionAnalytics (
+	INSERT INTO compressionAnalytics (
 	timestamp, provider, model, mode, originalTokens, compressedTokens, tokensSaved,
 	durationMs, requestId, actualPromptTokens, actualCompletionTokens,
-	actualTotalTokens, actualCacheReadTokens, actualCacheWriteTokens, estimatedUsdSaved, skipReason
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	actualTotalTokens, actualCacheReadTokens, actualCacheWriteTokens, estimatedUsdSaved, skipReason, rtkCategoryCounts
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	_, err := r.db.ExecContext(ctx, query,
 		rec.Timestamp,
@@ -54,6 +55,7 @@ INSERT INTO compressionAnalytics (
 		rec.ActualCacheWriteTokens,
 		rec.EstimatedUsdSaved,
 		rec.SkipReason,
+		rec.RTKCategoryCounts,
 	)
 	if err != nil {
 		return fmt.Errorf("Repo.InsertCompressionAnalytics: %w", err)
@@ -184,6 +186,13 @@ FROM compressionAnalytics %s`, whereClause)
 	summary.AvgSavingsPct = math.Round(avgPct.Float64)
 	summary.AvgDurationMs = int64(math.Round(avgDur.Float64))
 	summary.TotalSkipped = skipped.Int64
+
+	// By RTK filter. The per-filter counters ride each row as JSON text, so the
+	// same scan feeds both engines and a row that carried none is skipped in
+	// SQL rather than parsed.
+	if err := r.queryRTKCategoryCounts(ctx, summary, whereClause, args); err != nil {
+		return nil, err
+	}
 
 	// By Mode
 	modeQuery := fmt.Sprintf(`
@@ -465,4 +474,41 @@ LIMIT 10`, whereClause)
 	}
 
 	return summary, nil
+}
+
+// queryRTKCategoryCounts folds the per-filter counters of the window's rows
+// into summary.ByRTKCategory. One row's counters were written by the tokensaver
+// accumulator, so a corrupt or absent blob is skipped rather than failing the
+// whole summary: the totals above are still exact without them.
+func (r *Repo) queryRTKCategoryCounts(ctx context.Context, summary *CompressionAnalyticsSummary, whereClause string, args []any) error {
+	query := fmt.Sprintf(`SELECT rtkCategoryCounts FROM compressionAnalytics %s`, whereClause)
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("queryCompressionAnalyticsTable rtk filters: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return fmt.Errorf("queryCompressionAnalyticsTable rtk filters scan: %w", err)
+		}
+		if raw == "" {
+			continue
+		}
+		var perFilter map[string]CompressionRTKCategoryStats
+		if err := json.Unmarshal([]byte(raw), &perFilter); err != nil {
+			continue
+		}
+		if summary.ByRTKCategory == nil {
+			summary.ByRTKCategory = make(map[string]CompressionRTKCategoryStats, len(perFilter))
+		}
+		for filter, entry := range perFilter {
+			cur := summary.ByRTKCategory[filter]
+			cur.Count += entry.Count
+			cur.TokensSaved += entry.TokensSaved
+			cur.CompressedOutputs += entry.CompressedOutputs
+			summary.ByRTKCategory[filter] = cur
+		}
+	}
+	return rows.Err()
 }

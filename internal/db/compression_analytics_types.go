@@ -55,6 +55,13 @@ type CompressionRealUsage struct {
 	BySource             map[string]int64 `json:"bySource"`
 }
 
+// CompressionRTKCategoryStats holds one RTK filter's savings over a window.
+type CompressionRTKCategoryStats struct {
+	Count             int64 `json:"count"`
+	TokensSaved       int64 `json:"tokensSaved"`
+	CompressedOutputs int64 `json:"compressedOutputs"`
+}
+
 // CompressionAnalyticsSummary matches the OmniRoute summary payload.
 type CompressionAnalyticsSummary struct {
 	TotalRequests    int64                               `json:"totalRequests"`
@@ -83,6 +90,9 @@ type CompressionAnalyticsSummary struct {
 	RealUsage           CompressionRealUsage  `json:"realUsage"`
 	RoiTokensPerMs      float64               `json:"roiTokensPerMs"`
 	TopSavers           []CompressionTopSaver `json:"topSavers"`
+	// ByRTKCategory is the per-filter breakdown of RTK's savings over the
+	// window: which filters compressed how many outputs for how many tokens.
+	ByRTKCategory map[string]CompressionRTKCategoryStats `json:"byRtkCategory,omitempty"`
 }
 
 // CompressionAnalyticsRecord represents a single run to record in compressionAnalytics table.
@@ -103,6 +113,10 @@ type CompressionAnalyticsRecord struct {
 	ActualCacheWriteTokens int
 	EstimatedUsdSaved      float64
 	SkipReason             string
+	// RTKCategoryCounts is the per-filter breakdown of this run's savings as a
+	// JSON object (filter id -> {count, tokensSaved, outputs}). Empty for a run
+	// RTK did not compress. Stored as text, so both engines carry one shape.
+	RTKCategoryCounts string
 }
 
 // maxBreakdownGroups caps how many providers or models one breakdown returns.

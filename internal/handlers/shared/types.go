@@ -165,6 +165,10 @@ type UsageLogInfo struct {
 	SavedTokens           int
 	SavedPercent          int
 	CompressionDurationMs int
+	// RTKCategoryCounts is the per-filter RTK breakdown of this request as JSON
+	// (filter id -> {count, tokensSaved, outputs}). Empty when RTK compressed
+	// nothing; persisted beside the analytics row for the same request.
+	RTKCategoryCounts string
 }
 
 // AccountLabel returns a human-readable account identifier (email, name, or connection ID).

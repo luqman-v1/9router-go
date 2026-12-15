@@ -220,6 +220,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 			ActualCacheReadTokens:  cachedTokens,
 			ActualCacheWriteTokens: cacheCreationTokens,
 			SkipReason:             skipReason,
+			RTKCategoryCounts:      info.RTKCategoryCounts,
 		}
 		compressionRepo := h.Repo
 		enqueueUsageWrite(func() {

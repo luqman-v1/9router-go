@@ -47,13 +47,18 @@ func DefaultRTKConfig() RTKConfig {
 
 // RTKCompressResult contains compression metrics and the compressed text.
 type RTKCompressResult struct {
-	OriginalTokens   int      `json:"originalTokens"`
-	CompressedTokens int      `json:"compressedTokens"`
-	SavedTokens      int      `json:"savedTokens"`
-	SavedPct         float64  `json:"savedPct"`
-	Text             string   `json:"text"`
-	DetectedCategory string   `json:"detectedCategory"`
-	TechniquesUsed   []string `json:"techniquesUsed"`
+	OriginalTokens   int     `json:"originalTokens"`
+	CompressedTokens int     `json:"compressedTokens"`
+	SavedTokens      int     `json:"savedTokens"`
+	SavedPct         float64 `json:"savedPct"`
+	Text             string  `json:"text"`
+	DetectedCategory string  `json:"detectedCategory"`
+	// MatchedFilter names the filter that did the compression — a filter id
+	// when one matched, otherwise the builtin category compressor ("git-status",
+	// "build", "test", "package", "container"). Empty when nothing rewrote the
+	// text, so it doubles as "was a filter responsible".
+	MatchedFilter  string   `json:"matchedFilter,omitempty"`
+	TechniquesUsed []string `json:"techniquesUsed"`
 }
 
 var (
@@ -703,6 +708,11 @@ func compressTextWithTool(text string, toolName string, cfg RTKConfig) string {
 	return compressTextDetailed(text, "", toolName != "", cfg).Text
 }
 
+// compressTextWithToolDetailed is compressTextWithTool with the metrics.
+func compressTextWithToolDetailed(text string, toolName string, cfg RTKConfig) RTKCompressResult {
+	return compressTextDetailed(text, "", toolName != "", cfg)
+}
+
 func compressTextDetailed(text string, command string, normalizeKnown bool, cfg RTKConfig) RTKCompressResult {
 	origLen := len(text)
 	origTokens := (origLen + 3) / 4
@@ -720,6 +730,7 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 
 	maxLines, maxChars := resolveLimits(cfg)
 	techniques := make([]string, 0, 4)
+	matched := ""
 	curr := text
 
 	// 1. Line deduplication
@@ -744,6 +755,7 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 	if c, ok := compressTestFailuresVerbatim(trimmed); ok {
 		curr = c
 		cat = "test"
+		matched = "test"
 		techniques = append(techniques, "test-failures-verbatim")
 	} else {
 		// 3. Filter matching (OmniRoute 55 RTK Filters & category filtering).
@@ -760,6 +772,7 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 			// A filter that saves nothing must not grow the text either
 			// (upstream keeps the base whenever out >= bytesIn).
 			if filtered != trimmed && len(filtered) < len(trimmed) {
+				matched = matchedFilter.ID
 				curr = filtered
 				techniques = append(techniques, filterTechs...)
 			}
@@ -772,6 +785,7 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 					c := CompressGitStatus(trimmed)
 					if c != trimmed {
 						curr = c
+						matched = "git-status"
 						techniques = append(techniques, "git-status-filter")
 					}
 				}
@@ -779,18 +793,21 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 				c := CompressBuildOutput(trimmed, maxLines)
 				if c != trimmed {
 					curr = c
+					matched = "build"
 					techniques = append(techniques, "build-filter")
 				}
 			case "test":
 				c := CompressTestOutput(trimmed, maxLines)
 				if c != trimmed {
 					curr = c
+					matched = "test"
 					techniques = append(techniques, "test-filter")
 				}
 			case "package":
 				c := CompressPackageOutput(trimmed, maxLines)
 				if c != trimmed {
 					curr = c
+					matched = "package"
 					techniques = append(techniques, "package-filter")
 				}
 			case "docker", "system":
@@ -800,6 +817,7 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 					c := CompressContainerOutput(trimmed, maxLines)
 					if c != trimmed {
 						curr = c
+						matched = "system-table"
 						techniques = append(techniques, "system-table-filter")
 					}
 				}
@@ -851,6 +869,7 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 		SavedPct:         savedPct,
 		Text:             curr,
 		DetectedCategory: cat,
+		MatchedFilter:    matched,
 		TechniquesUsed:   techniques,
 	}
 }

@@ -94,6 +94,10 @@ var goOnlyColumns = [][3]string{
 	// Custom system prompt per combo, with fallback to the global custom
 	// prompt when unset. Added additively; upstream ignores unknown columns.
 	{"combos", "customPrompt", "TEXT DEFAULT ''"},
+	// Per-filter RTK savings persisted beside the run they came from, as a
+	// JSON object (filter id -> {count, tokensSaved, outputs}). Kept as text so
+	// both engines read and write one shape; "" means the run carried none.
+	{"compressionAnalytics", "rtkCategoryCounts", "TEXT DEFAULT ''"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.
