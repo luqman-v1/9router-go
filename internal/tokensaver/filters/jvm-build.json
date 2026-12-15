@@ -1,0 +1,52 @@
+{
+  "id": "jvm-build",
+  "label": "JVM Build",
+  "description": "Keep javac/maven compiler diagnostics and their source spans while dropping build progress.",
+  "category": "build",
+  "priority": 85,
+  "match": {
+    "outputTypes": ["jvm-build"],
+    "commands": ["^javac\\b", "^mvn\\b", "^\\./mvnw\\b"],
+    "patterns": ["\\.java:\\d+: ", "^\\[ERROR\\]", "^\\d+ errors?$"]
+  },
+  "rules": {
+    "stripAnsi": true,
+    "includePatterns": [
+      "\\.java:\\d+: ",
+      "\\.java:\\[\\d+,\\d+\\]",
+      "^\\s{8,}\\S",
+      "^\\s+\\^",
+      "^\\s{2}(?:symbol|location|required|found|both):",
+      "^\\d+ errors?$",
+      "^\\d+ warnings?$",
+      "^\\[ERROR\\]",
+      "^\\[WARNING\\]",
+      "^\\[INFO\\] (?:BUILD|Total time|Finished at|Reactor)",
+      "^BUILD (?:SUCCESSFUL|FAILURE)",
+      "^\\s+at [\\w$.]+\\([\\w.]+\\.java:\\d+\\)"
+    ],
+    "dropPatterns": [
+      "^\\s*$",
+      "^\\[(?:parsing|loading|checking|searching|wrote|writing|total|dependency) ",
+      "^\\[INFO\\] ---+",
+      "^\\[INFO\\] Scanning",
+      "^\\[INFO\\] Building ",
+      "^\\[INFO\\] Compiling ",
+      "^\\[INFO\\] Nothing to compile",
+      "^\\[INFO\\] Downloading",
+      "^\\[INFO\\] Downloaded",
+      "^\\[INFO\\]\\s*$",
+      "^Note: .*(?:deprecat|Recompile)"
+    ],
+    "collapsePatterns": ["^\\s*$"],
+    "deduplicate": false,
+    "maxLines": 200,
+    "headLines": 30,
+    "tailLines": 80,
+    "onEmpty": "jvm: ok"
+  },
+  "preserve": {
+    "errorPatterns": ["\\.java:\\d+: ", "^\\[ERROR\\]", "^\\d+ errors?$"],
+    "summaryPatterns": ["^\\[INFO\\] BUILD", "^BUILD (?:SUCCESSFUL|FAILURE)", "^\\d+ errors?$"]
+  }
+}
