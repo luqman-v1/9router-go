@@ -159,10 +159,16 @@ func TestSetupWizardPersonalModeHidesSurfaces(t *testing.T) {
 			found[id] = true
 		}
 	}
-	for _, want := range []string{"plans", "token-saver", "jailbreak"} {
+	for _, want := range []string{"plans", "jailbreak"} {
 		if !found[want] {
 			t.Errorf("personal hide list missing %q (got %v)", want, hidden)
 		}
+	}
+	// The token saver answers every request the single operator makes too, so
+	// Personal must not hide it: regression guard for the sidebar going blank
+	// on a first-run personal install.
+	if found["token-saver"] {
+		t.Errorf("personal hide list must not contain %q (got %v)", "token-saver", hidden)
 	}
 
 	// And the route still answers: hidden, not forbidden.
