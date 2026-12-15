@@ -135,7 +135,7 @@ describe('quota tracker header', () => {
       for (const label of [
         /Mask emails|Show full emails/,
         'Disable depleted accounts',
-        'Enable accounts with quota',
+        'Turn on turned-off accounts',
         'Refresh all',
       ]) {
         await menu.getByRole('menuitem', { name: label }).waitFor()

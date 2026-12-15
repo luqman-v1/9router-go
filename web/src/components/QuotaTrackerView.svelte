@@ -603,6 +603,12 @@
       connections = connections.map((c) =>
         c.id === id ? { ...c, isActive: nextActive ? 1 : 0 } : c,
       )
+      // A toggle changes what the row's quota means: a newly enabled account
+      // has no reading yet, and a disabled one stops spending. Refetch this
+      // row now instead of leaving it empty or stale until auto-refresh
+      // (9router-pro v0.5.109-pro.16).
+      const toggled = connections.find((c) => c.id === id)
+      if (toggled) await fetchQuota(toggled.id, toggled.provider, { force: true })
     } catch (error) {
       console.error('Error updating connection status:', error)
     } finally {
@@ -622,6 +628,15 @@
             )
           }),
         ),
+      )
+      // Refetch every toggled row now: newly enabled rows used to stay
+      // quota-empty until the auto-refresh tick (9router-pro
+      // v0.5.109-pro.16).
+      await Promise.all(
+        targetIds.map(async (id) => {
+          const conn = connections.find((c) => c.id === id)
+          if (conn) await fetchQuota(conn.id, conn.provider, { force: true })
+        }),
       )
     } catch (error) {
       console.error('Error bulk toggling connections:', error)
