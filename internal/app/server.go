@@ -19,6 +19,7 @@ import (
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlers/dashboard"
 	"9router/proxy/internal/headroom"
+	"9router/proxy/internal/healthz"
 	"9router/proxy/internal/minimaxcheckin"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/executor"
@@ -152,6 +153,10 @@ func ProvideServer(p ServerParams) *http.Server {
 			startCLIVersionRefresh(shutdown.Context())
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
 			startHeadroomOnBoot(p.Repo, config.ResolveDataDir())
+			// The local health surface: a stall recorder that keeps /health
+			// honest, and a sweep over this machine's own provider nodes.
+			healthz.StartStallRecorder(shutdown.Context())
+			healthz.StartNodeSweep(shutdown.Context(), p.Repo)
 			// The expose tunnels are supervised for the life of the process:
 			// an enabled tunnel resumes on boot and recovers after sleep, a
 			// network change, or cloudflared exiting. The gates read the
