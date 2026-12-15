@@ -98,12 +98,15 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 			forward(upstreamEv.Event, upstreamEv.Data)
 			return true
 		})
-		if err != nil || !sawTerminal {
-			code, message := proxy.ClassifyStreamAbort(err)
-			_, _ = hw.Write(proxy.BuildStreamErrorBytes(code, message, proxy.SSEFormatClaude))
-			if flusher != nil {
-				flusher.Flush()
-			}
+		// Once message_stop reached the client the answer is complete; a
+		// client hanging up before upstream EOF is not a failed turn.
+		if sawTerminal {
+			return nil
+		}
+		code, message := proxy.ClassifyStreamAbort(err)
+		_, _ = hw.Write(proxy.BuildStreamErrorBytes(code, message, proxy.SSEFormatClaude))
+		if flusher != nil {
+			flusher.Flush()
 		}
 		return err
 	}
