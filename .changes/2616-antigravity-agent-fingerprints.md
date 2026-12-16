@@ -1,0 +1,6 @@
+### fix(antigravity): strip the remaining agent-fingerprint prompt rows
+
+Upstream parity: decolua/9router@46acf3c6 ("fix(antigravity): strip agent fingerprints and drop empty system parts").
+
+- The whole-line agent-fingerprint rows (Claude Code bullets, the interactive-agent and Codex CLI and ZCode identity lines, the authorized-security-testing disclaimer, the dual-use and pasted-content spellings) now anchor per line like upstream's `/gm` rows, so a fingerprint on any line of the system prompt is excised with its line break instead of surviving as a blank line. The Codex whole-line row also takes upstream's optional `\.?`, and the disclaimer row the earlier port skipped is ported, superseding the local contract that kept it.
+- Verified red on base (fingerprint lines, their trailing line content, and a leftover blank line all survived) and green on branch with `TestStripCompetitivePrompts_StripsAgentFingerprintWholeLines` across `\n` and `\r\n`; `go test ./internal/translator/ -count=1` and `go test ./internal/handlers/chat/ -count=1` pass, and `go test ./internal/proxy/ -count=1` shows only the pre-existing environmental `TestOpenCodeProjectIDForDir` failure (reproduced on a pristine origin/main worktree).
