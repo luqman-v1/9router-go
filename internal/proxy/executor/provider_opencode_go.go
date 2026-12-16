@@ -153,6 +153,15 @@ func museSparkCleanModel(model string) string {
 	return id
 }
 
+// opencodeGoDropsStop reports whether the opencode-go upstream rejects a
+// request that carries stop for this model — true only for Muse Ember 1.1
+// Free, per the upstream STRIP_RULES row (decolua/9router@0ebbb1b9). The
+// predicate mirrors that row's /^muse-ember-1\.1-free(?:\([^()]+\))?$/i
+// scope: bare id and reasoning-suffix form, any client prefix stripped.
+func opencodeGoDropsStop(model string) bool {
+	return strings.EqualFold(stripOpenCodePrefix(model), "muse-ember-1.1-free")
+}
+
 // normalizeMuseSparkResponsesBody reshapes an OpenAI Responses body for the
 // opencode /responses lanes: the Muse Spark ids it is named for, plus every
 // other model the go lane routes there (deepseek-v4*, grok-4.x, gpt-*-luna).
@@ -240,6 +249,12 @@ func normalizeMuseSparkResponsesBody(body []byte, model string) ([]byte, error) 
 				m["tool_choice"] = "auto"
 			}
 		}
+	}
+	// Upstream omits stop for Muse Ember 1.1 Free: the OpenCode Go upstream
+	// answers HTTP 400 ("Responses does not support stop sequences") when a
+	// request for that model carries stop (decolua/9router@0ebbb1b9).
+	if opencodeGoDropsStop(model) {
+		delete(m, "stop")
 	}
 	// marshalStable, not json.Marshal: opencode-go's muse-spark lane is a
 	// prefix-caching upstream and a body whose members reshuffle on every
