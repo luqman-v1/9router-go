@@ -29,6 +29,25 @@ func requireNoTmpDump(t *testing.T, phase string) {
 	}
 }
 
+const invalidArgument400 = `{"error":{"status":"INVALID_ARGUMENT","message":"items.items: missing field."}}`
+
+func requireGemini400(t *testing.T, errBody string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(errBody))
+	}))
+	defer srv.Close()
+
+	cfg := &providers.ProviderConfig{BaseURL: srv.URL}
+	body := `{"model":"gemini-3.8-flash-medium","messages":[{"role":"user","content":"hi"}]}`
+	_, err := ForwardGemini(context.Background(), srv.Client(), cfg, "ya29.fake", body, false, "proj-1", "gemini-3.8-flash-medium", "")
+	var upstream *UpstreamError
+	if !errors.As(err, &upstream) || upstream.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ForwardGemini() error = %v, want 400 UpstreamError", err)
+	}
+}
+
 // TestForwardGemini400WritesNoTmpFile: the request body carries the user's
 // prompts and can carry credentials. A 400 must produce a log preview only —
 // never a file at a predictable world-readable path.
@@ -39,7 +58,7 @@ func TestForwardGemini400WritesNoTmpFile(t *testing.T) {
 	}{
 		{
 			name:    "invalid argument 400",
-			errBody: `{"error":{"status":"INVALID_ARGUMENT","message":"items.items: missing field."}}`,
+			errBody: invalidArgument400,
 		},
 		{
 			name:    "thought signature 400",
@@ -49,19 +68,7 @@ func TestForwardGemini400WritesNoTmpFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			requireNoTmpDump(t, "before")
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(tt.errBody))
-			}))
-			defer srv.Close()
-
-			cfg := &providers.ProviderConfig{BaseURL: srv.URL}
-			body := `{"model":"gemini-3.8-flash-medium","messages":[{"role":"user","content":"hi"}]}`
-			_, err := ForwardGemini(context.Background(), srv.Client(), cfg, "ya29.fake", body, false, "proj-1", "gemini-3.8-flash-medium", "")
-			var upstream *UpstreamError
-			if !errors.As(err, &upstream) || upstream.StatusCode != http.StatusBadRequest {
-				t.Fatalf("ForwardGemini() error = %v, want 400 UpstreamError", err)
-			}
+			requireGemini400(t, tt.errBody)
 			requireNoTmpDump(t, "after")
 		})
 	}
@@ -88,7 +95,36 @@ func TestForwardGemini400SymlinkTargetUntouched(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Windows symlink probe: %v", err)
 		}
+		// Windows may have no /tmp. Never create a shared root directory for a test.
+		dir := filepath.Dir(victim)
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			t.Run("missing dump directory stays absent", func(t *testing.T) {
+				requireGemini400(t, invalidArgument400)
+				if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("%s must remain absent after a 400 (lstat err: %v)", dir, err)
+				}
+			})
+			return
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("expected a real directory at %s (lstat err: %v)", dir, err)
+		}
 	}
+	linkGeminiDump(t, scratch, victim)
+
+	requireGemini400(t, invalidArgument400)
+	got, readErr := os.ReadFile(scratch)
+	if readErr != nil {
+		t.Fatalf("read scratch: %v", readErr)
+	}
+	if string(got) != "original" {
+		t.Errorf("symlink target was overwritten by the 400 path: %q", string(got))
+	}
+}
+
+func linkGeminiDump(t *testing.T, scratch, victim string) {
+	t.Helper()
 	if err := os.Symlink(scratch, victim); err != nil {
 		t.Fatalf("symlink %s: %v", victim, err)
 	}
@@ -113,25 +149,4 @@ func TestForwardGemini400SymlinkTargetUntouched(t *testing.T) {
 			t.Errorf("remove test symlink: %v", err)
 		}
 	})
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":{"status":"INVALID_ARGUMENT","message":"items.items: missing field."}}`))
-	}))
-	defer srv.Close()
-
-	cfg := &providers.ProviderConfig{BaseURL: srv.URL}
-	body := `{"model":"gemini-3.8-flash-medium","messages":[{"role":"user","content":"hi"}]}`
-	_, err = ForwardGemini(context.Background(), srv.Client(), cfg, "ya29.fake", body, false, "proj-1", "gemini-3.8-flash-medium", "")
-	var upstream *UpstreamError
-	if !errors.As(err, &upstream) || upstream.StatusCode != http.StatusBadRequest {
-		t.Fatalf("ForwardGemini() error = %v, want 400 UpstreamError", err)
-	}
-	got, readErr := os.ReadFile(scratch)
-	if readErr != nil {
-		t.Fatalf("read scratch: %v", readErr)
-	}
-	if string(got) != "original" {
-		t.Errorf("symlink target was overwritten by the 400 path: %q", string(got))
-	}
 }
