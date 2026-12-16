@@ -3096,6 +3096,11 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "gemini-web": [
     {
+      "id": "gemini-image",
+      "name": "Gemini Image (web)",
+      "kind": "image"
+    },
+    {
       "id": "gemini-3.1-pro",
       "name": "Gemini 3.1 Pro"
     },

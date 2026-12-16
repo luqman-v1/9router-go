@@ -197,3 +197,21 @@ func TestOpenRouterTTSSpeechLane(t *testing.T) {
 		}
 	}
 }
+
+// TestGeminiWebCatalogCarriesImage pins gemini-image, the image-kind model
+// upstream added to the gemini-web registry (decolua/9router@5f925cf9): it is
+// published, classified image so the chat lists skip it, and resolves the
+// image capabilities through the shared *gemini*image* pattern (§3.E).
+func TestGeminiWebCatalogCarriesImage(t *testing.T) {
+	if !lo.Contains(ProviderModels["gemini-web"], "gemini-image") {
+		t.Fatal("gemini-web catalog does not publish gemini-image (upstream decolua/9router@5f925cf9)")
+	}
+	if got := ProviderModelKinds["gemini-web"]["gemini-image"]; got != "image" {
+		t.Errorf("gemini-image kind = %q, want image", got)
+	}
+	InvalidateCapabilitiesCache()
+	d := GetCapabilitiesDetailForModel("gemini-web", "gemini-image")
+	if d.ContextWindow != 1048576 || !d.ImageOutput {
+		t.Errorf("gemini-web/gemini-image = %+v, want the image pattern row (1048576 + imageOutput)", d)
+	}
+}
