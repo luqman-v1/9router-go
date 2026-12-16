@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/proxy/executor/mcodelease"
 )
 
 // MiniMax Code account usage — credits balance, plan tier, and M Plan rate
@@ -436,4 +438,38 @@ func encodeURIComponent(s string) string {
 		fmt.Fprintf(&b, "%%%02X", s[i])
 	}
 	return b.String()
+}
+
+// borrowMiniMaxLease is the seam over the desktop broker so the dashboard
+// usage path can be tested without a running MiniMax Code install.
+var borrowMiniMaxLease = func(ctx context.Context, data map[string]any) (string, bool) {
+	lease, err := mcodelease.GetLeaseToken(ctx, data)
+	if err != nil || strings.TrimSpace(lease.AccessToken) == "" {
+		return "", false
+	}
+	return lease.AccessToken, true
+}
+
+// applyMiniMaxLeaseForUsage injects the desktop app's borrowed sign-in as the
+// connection's access token for a desktop-lease MiniMax Code connection, and
+// reports whether one was injected. A lease connection stores no token of its
+// own, so without this the usage fetcher is refused with "Usage API not
+// implemented" even though the handler knows how to read the account's quota
+// (upstream decolua/9router@201e81fb: the eligibility gates accept lease
+// connections and the usage dispatch borrows from the broker). Any failure
+// leaves the data untouched, so the existing failure path answers unchanged.
+func applyMiniMaxLeaseForUsage(ctx context.Context, provider, authType string, data map[string]any) bool {
+	if provider != "minimax-code" && provider != "minimax-code-global" {
+		return false
+	}
+	psd, _ := data["providerSpecificData"].(map[string]any)
+	if !mcodelease.IsLeaseAuthType(authType) && !mcodelease.IsLeaseConnection(data) && !mcodelease.IsLeaseConnection(psd) {
+		return false
+	}
+	token, ok := borrowMiniMaxLease(ctx, data)
+	if !ok {
+		return false
+	}
+	data["accessToken"] = token
+	return true
 }
