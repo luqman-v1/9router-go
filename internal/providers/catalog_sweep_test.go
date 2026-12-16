@@ -1,6 +1,10 @@
 package providers
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/samber/lo"
+)
 
 // Full-catalog sweep regression: every provider×model the gateway publishes
 // must resolve its context window from an authoritative source (the provider's
@@ -106,6 +110,28 @@ func TestCatalogLookupProviderAliases(t *testing.T) {
 	} {
 		if ProviderAliases[alias.goID] != alias.mdID {
 			t.Errorf("ProviderAliases[%q] = %q, want %q", alias.goID, ProviderAliases[alias.goID], alias.mdID)
+		}
+	}
+}
+
+// TestMiniMaxCNCarriesM31Flash pins the MiniMax (China) published catalog:
+// upstream c3c10f05 lists MiniMax-M3.1-Flash on minimax-cn, so the China lane
+// must publish the same model the global minimax lane does — the dashboard
+// picker and /v1/models read ProviderModels, not the capability tables.
+func TestMiniMaxCNCarriesM31Flash(t *testing.T) {
+	const model = "MiniMax-M3.1-Flash"
+	if !lo.Contains(ProviderModels["minimax"], model) {
+		t.Fatalf("minimax catalog lost %s; the CN lane pins parity against it", model)
+	}
+	if !lo.Contains(ProviderModels["minimax-cn"], model) {
+		t.Errorf("minimax-cn catalog does not publish %s (upstream decolua/9router@c3c10f05)", model)
+	}
+	// Both lanes resolve the same window for the shared model id.
+	for _, provider := range []string{"minimax", "minimax-cn"} {
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel(provider, model)
+		if d.ContextWindow != 1000000 {
+			t.Errorf("%s contextWindow = %d, want 1000000", provider, d.ContextWindow)
 		}
 	}
 }

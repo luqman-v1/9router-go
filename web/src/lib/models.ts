@@ -4200,6 +4200,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "minimax-cn": [
     {
+      "id": "MiniMax-M3.1-Flash",
+      "name": "MiniMax M3.1 Flash"
+    },
+    {
       "id": "MiniMax-M3",
       "name": "MiniMax M3",
       "targetFormat": "claude"
