@@ -42,6 +42,7 @@ func TestBrowserLoginProvidersInCatalog(t *testing.T) {
 			// served set is decided live per session, so what is pinned here is
 			// only which names resolve, not which succeed.
 			models: []string{
+				"gemini-image",
 				"gemini-3.1-pro", "gemini-3.7-flash", "gemini-3.1-flash-lite",
 				"gemini-pro", "gemini-flash", "gemini-flash-lite", "gemini-argon",
 				"gemini-3-pro", "gemini-4-argon",
@@ -177,6 +178,11 @@ func TestGeminiWebAdvertisesOnlyWhatTheWebSurfaceHas(t *testing.T) {
 		}
 		if !caps.Tools {
 			t.Errorf("%s: tool calling is supported through the prompt and must be advertised", model)
+		}
+		// An image-kind model (gemini-image, upstream kind image) takes no
+		// reasoning level, so the lane's gemini-level contract stops there.
+		if ProviderModelKinds["gemini-web"][model] == "image" {
+			return
 		}
 		if caps.ThinkingFormat != "gemini-level" {
 			t.Errorf("%s: ThinkingFormat = %q, want gemini-level (the site's own enum)", model, caps.ThinkingFormat)

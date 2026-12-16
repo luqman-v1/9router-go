@@ -701,7 +701,13 @@ func init() {
 	// thinking level for a model that has none is the outcome the override
 	// exists to prevent.
 	geminiWebLiteCaps := Capabilities{Vision: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}
+	// gemini-image (the image composer upstream added to the web registry,
+	// decolua/9router@5f925cf9, kind image, params n/size) takes an image
+	// input like the chat surface and emits one, carries no thinking level
+	// of its own, and keeps the shared *gemini*image* window.
+	geminiWebImageCaps := Capabilities{Vision: true, ImageOutput: true, Tools: true, ContextWindow: 1048576}
 	providerCapabilities["gemini-web"] = map[string]Capabilities{
+		"gemini-image":          geminiWebImageCaps,
 		"gemini-3.1-pro":        geminiWebCaps,
 		"gemini-3.7-flash":      geminiWebCaps,
 		"gemini-3.1-flash-lite": geminiWebLiteCaps,
