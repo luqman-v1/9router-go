@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"9router/proxy/internal/proxy"
 )
@@ -103,14 +104,88 @@ func TestHandleCodexStream_HealthyStreamSurvivesPeek(t *testing.T) {
 	}
 }
 
+// Codex holds a queued request open with ": keep-alive" comments, then a
+// keepalive data event, then response.metadata, and only then reports the
+// in-stream overload. The heartbeats carry no generated output: committing
+// the stream on the keepalive frame let the overload reach the client as an
+// empty 200 instead of rotating to the next account — wire order captured
+// 2026-12-11, upstream decolua/9router 2ea6de0d.
+func TestHandleCodexStream_QueuedKeepalivesBeforeOverloadFailOver(t *testing.T) {
+	raw := "event: response.created\ndata: " + `{"type":"response.created","response":{"id":"r1","status":"in_progress"}}` + "\n\n" +
+		"event: response.in_progress\ndata: " + `{"type":"response.in_progress","response":{"id":"r1"}}` + "\n\n" +
+		strings.Repeat(": keep-alive\n\n", 5) +
+		"event: keepalive\ndata: " + `{"type":"keepalive","sequence_number":2}` + "\n\n" +
+		"event: response.metadata\ndata: " + `{"type":"response.metadata","response_id":"r1","metadata":{}}` + "\n\n" +
+		"event: error\ndata: " + `{"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The inference service is overloaded"}}` + "\n\n"
+	rec := httptest.NewRecorder()
+	req := &Request{IsStream: true, TranslateResp: true}
+	err := handleCodexStream(rec, req, strings.NewReader(raw))
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("err = %v, want a 503 *proxy.UpstreamError the account loop can rotate on", err)
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("client stream was committed on the queue heartbeats, body = %q", rec.Body.String())
+	}
+}
+
+// Heartbeats must not spend the frame bound: a Codex queue comments about
+// every 6s, so counting them released the stream after a ~79s wait, before
+// the overload arrived — upstream decolua/9router 2ea6de0d. Unlabelled frames
+// carry the event type in the payload, as the captured wire does.
+func TestHandleCodexStream_LongQueueHeartbeatsDoNotExhaustFrameBound(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString("data: " + `{"type":"response.created","response":{"id":"r1"}}` + "\n\n")
+	sb.WriteString("data: " + `{"type":"response.in_progress","response":{"id":"r1"}}` + "\n\n")
+	for i := 0; i < 25; i++ {
+		sb.WriteString(": keep-alive\n\n")
+		if i%5 == 4 {
+			sb.WriteString("data: " + `{"type":"keepalive","sequence_number":3}` + "\n\n")
+		}
+	}
+	sb.WriteString("data: " + `{"type":"response.metadata","response_id":"r1","metadata":{}}` + "\n\n")
+	sb.WriteString("event: error\ndata: " + `{"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The inference service is overloaded"}}` + "\n\n")
+	rec := httptest.NewRecorder()
+	req := &Request{IsStream: true, TranslateResp: true}
+	err := handleCodexStream(rec, req, strings.NewReader(sb.String()))
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("err = %v, want a 503 *proxy.UpstreamError the account loop can rotate on", err)
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("client stream was committed on the queue heartbeats, body = %q", rec.Body.String())
+	}
+}
+
 // peekCodexBootstrap must replay exactly the bytes it consumed, including
 // CRLF line endings split across reads.
 func TestPeekCodexBootstrap_ReplayIsByteExact(t *testing.T) {
 	raw := "event: response.created\r\ndata: " + `{"type":"response.created","response":{"id":"r1"}}` + "\r\n\r\n" +
 		"data: " + `{"type":"response.output_text.delta","delta":"hi"}` + "\n\n"
-	replay, err := peekCodexBootstrap(&oneByteReader{s: raw})
+	replay, err := peekCodexBootstrap(&oneByteReader{s: raw}, time.Now())
 	if err != nil {
 		t.Fatalf("peek returned %v", err)
+	}
+	got, err := io.ReadAll(replay)
+	if err != nil {
+		t.Fatalf("replay read: %v", err)
+	}
+	if string(got) != raw {
+		t.Errorf("replay mismatch:\n got %q\nwant %q", got, raw)
+	}
+}
+
+// Past the wait bound the held stream is released untouched, so an overload
+// that arrives after a 4-minute queue is forwarded in-band instead of held
+// forever — decolua/9router 2ea6de0d.
+func TestPeekCodexBootstrap_TimeBoundReleasesHeldStream(t *testing.T) {
+	raw := "data: " + `{"type":"response.created","response":{"id":"r1"}}` + "\n\n" +
+		strings.Repeat(": keep-alive\n\ndata: "+`{"type":"keepalive","sequence_number":2}`+"\n\n", 3) +
+		"event: error\ndata: " + `{"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The inference service is overloaded"}}` + "\n\n"
+	// Drive the bound without sleeping through it: the hold began long ago.
+	replay, err := peekCodexBootstrap(strings.NewReader(raw), time.Now().Add(-maxCodexBootstrapWait-time.Minute))
+	if err != nil {
+		t.Fatalf("peek returned %v, want the stream released untouched", err)
 	}
 	got, err := io.ReadAll(replay)
 	if err != nil {
