@@ -166,6 +166,13 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 	}
 
 	readStartedAt := time.Now().UTC()
+	// A MiniMax Code desktop-lease connection stores no token of its own:
+	// borrow the desktop app's sign-in from the broker so the usage fetcher
+	// reads the account's quota instead of refusing the connection (upstream
+	// decolua/9router@201e81fb). The eligibility gate already accepts lease
+	// connections (connections.go); this is the fetch-side half.
+	applyMiniMaxLeaseForUsage(r.Context(), conn.Provider, conn.AuthType, data)
+
 	res, ok := fetchProviderUsage(r.Context(), conn.Provider, data)
 	// Upstream force-refreshes and retries exactly once here
 	// (src/app/api/usage/[connectionId]/route.js): a stored access token can age

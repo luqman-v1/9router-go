@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"strings"
@@ -214,4 +215,68 @@ func TestMiniMaxCodePlanLabel(t *testing.T) {
 			t.Errorf("miniMaxCodePlanLabel(%v, %q) = %q, want %q", tt.hasPlan, tt.tier, got, tt.want)
 		}
 	}
+}
+
+// TestApplyMiniMaxLeaseForUsage pins the desktop-lease usage path (upstream
+// decolua/9router@201e81fb): a lease connection borrows the desktop app's
+// sign-in and carries it into the usage fetch, every other connection is
+// left untouched, and a failed borrow degrades to the existing failure path.
+func TestApplyMiniMaxLeaseForUsage(t *testing.T) {
+	prev := borrowMiniMaxLease
+	t.Cleanup(func() { borrowMiniMaxLease = prev })
+
+	borrowMiniMaxLease = func(_ context.Context, _ map[string]any) (string, bool) {
+		return "lease-token", true
+	}
+
+	t.Run("lease authType injects the borrowed token", func(t *testing.T) {
+		data := map[string]any{}
+		if !applyMiniMaxLeaseForUsage(t.Context(), "minimax-code", "mcode-lease", data) {
+			t.Fatal("lease connection must borrow a token")
+		}
+		if data["accessToken"] != "lease-token" {
+			t.Errorf("accessToken = %v, want the borrowed lease token", data["accessToken"])
+		}
+	})
+
+	t.Run("lease marker in providerSpecificData also qualifies", func(t *testing.T) {
+		data := map[string]any{"providerSpecificData": map[string]any{
+			"authType":     "mcode-lease",
+			"mcodeDataDir": "/tmp/fake-install",
+		}}
+		if !applyMiniMaxLeaseForUsage(t.Context(), "minimax-code-global", "", data) {
+			t.Fatal("lease marker must qualify")
+		}
+		if data["accessToken"] != "lease-token" {
+			t.Errorf("accessToken = %v, want the borrowed lease token", data["accessToken"])
+		}
+	})
+
+	t.Run("non-lease connection is untouched", func(t *testing.T) {
+		data := map[string]any{}
+		if applyMiniMaxLeaseForUsage(t.Context(), "minimax-code", "oauth", data) {
+			t.Error("an oauth minimax-code connection must not borrow a lease")
+		}
+		if _, ok := data["accessToken"]; ok {
+			t.Errorf("data was modified: %v", data)
+		}
+	})
+
+	t.Run("other providers never borrow", func(t *testing.T) {
+		data := map[string]any{}
+		if applyMiniMaxLeaseForUsage(t.Context(), "deepseek", "mcode-lease", data) {
+			t.Error("a non-minimax provider must never borrow a lease")
+		}
+	})
+
+	t.Run("failed borrow leaves the failure path intact", func(t *testing.T) {
+		borrowMiniMaxLease = func(context.Context, map[string]any) (string, bool) { return "", false }
+		data := map[string]any{}
+		if applyMiniMaxLeaseForUsage(t.Context(), "minimax-code", "mcode-lease", data) {
+			t.Error("a failed borrow must not inject a token")
+		}
+		if _, ok := data["accessToken"]; ok {
+			t.Errorf("data was modified: %v", data)
+		}
+	})
 }
