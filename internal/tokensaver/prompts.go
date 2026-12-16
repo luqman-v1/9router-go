@@ -355,6 +355,10 @@ func appendResponsesPrompt(item map[string]any, prompt string) map[string]any {
 	return item
 }
 
+// claudeCodeIdentityPrefix opens every Claude Code identity line, in both the
+// CLI and the Agent SDK spelling.
+const claudeCodeIdentityPrefix = "You are Claude Code"
+
 // InjectSystemPromptClaude adds a system prompt to a Claude Messages-format
 // request body. The Anthropic API forbids role:"system" inside messages[];
 // the system prompt must be the top-level "system" field (string or text
@@ -394,15 +398,25 @@ func InjectSystemPromptClaude(body []byte, prompt string) ([]byte, bool) {
 			}
 		}
 		newBlock := map[string]any{"type": "text", "text": prompt}
-		if lastCacheIdx >= 0 {
-			res := make([]any, 0, len(sys)+1)
-			res = append(res, sys[:lastCacheIdx]...)
-			res = append(res, newBlock)
-			res = append(res, sys[lastCacheIdx:]...)
-			req["system"] = res
-		} else {
-			req["system"] = append(sys, newBlock)
+		insertAt := lastCacheIdx
+		if insertAt < 0 {
+			insertAt = len(sys)
 		}
+		// OAuth-backed Anthropic nodes answer a bare 429 unless system[0] is
+		// the Claude Code identity line, so never splice above an identity
+		// block sitting at the insertion index (upstream 2328ec94).
+		if insertAt < len(sys) {
+			if b, ok := sys[insertAt].(map[string]any); ok {
+				if text, ok := b["text"].(string); ok && strings.HasPrefix(text, claudeCodeIdentityPrefix) {
+					insertAt++
+				}
+			}
+		}
+		res := make([]any, 0, len(sys)+1)
+		res = append(res, sys[:insertAt]...)
+		res = append(res, newBlock)
+		res = append(res, sys[insertAt:]...)
+		req["system"] = res
 	case nil:
 		req["system"] = prompt
 	default:
