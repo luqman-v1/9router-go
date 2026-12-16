@@ -193,7 +193,7 @@ func TestRewriteAntigravityFingerprints(t *testing.T) {
 		{
 			name:  "openclaw identity",
 			input: "You are a personal assistant running inside OpenClaw.",
-			want:  "You are a personal assistant.",
+			want:  "You are a personal assistant running inside Antigravity.",
 		},
 		{
 			name:  "benign sentence untouched",

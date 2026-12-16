@@ -105,10 +105,11 @@ var antigravityFingerprintRewrites = []antigravityFingerprintRewrite{
 	literalFingerprint("Hermes Agent", "the agent"),
 	regexpFingerprint(`\bhermes\b`, "agent"),
 
-	// OpenClaw identity.
+	// OpenClaw identity — the replacement keeps the Antigravity identity in the
+	// forwarded system text (upstream decolua/9router@c779db2b).
 	literalFingerprint(
 		"You are a personal assistant running inside OpenClaw.",
-		"You are a personal assistant.",
+		"You are a personal assistant running inside Antigravity.",
 	),
 }
 
