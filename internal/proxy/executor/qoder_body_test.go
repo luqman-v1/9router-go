@@ -398,12 +398,19 @@ func TestForwardQoder_SendsEncodeFlagAndRequiredHeaders(t *testing.T) {
 // naming the model, not reach Qoder as a payload the router cannot match.
 func TestForwardQoder_UnknownModelNamesTheModel(t *testing.T) {
 	creds := qoderFixture(t)
-	srv, _ := qoderCaptureServer(t, qoderSSE("[DONE]"))
-
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/algo/api/v2/model/list" {
+			t.Errorf("expected only a catalogue GET, got %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"chat":[{"key":"qfmodel"}]}`)
+	}))
+	defer srv.Close()
 	rec := httptest.NewRecorder()
 	req := &Request{
 		Ctx:      t.Context(),
-		Client:   srv.Client(),
+		Client:   &http.Client{Transport: rewriteTo(srv.URL)},
 		Config:   &providers.ProviderConfig{BaseURL: srv.URL},
 		APIKey:   creds.AuthToken,
 		ConnData: map[string]any{"userId": creds.UserID},

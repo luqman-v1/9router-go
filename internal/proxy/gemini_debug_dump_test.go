@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"9router/proxy/internal/providers"
@@ -17,28 +18,12 @@ import (
 // write the full request body to (issue #2034). Nothing may write there again.
 var tmpDumpPaths = []string{"/tmp/9router-gemini-400.json", "/tmp/9router-ag-debug.json"}
 
-// clearTmpDumpPaths removes leftovers from an earlier run on the unfixed
-// binary, so a stale file cannot make a passing run look red or a red run
-// look clean.
-func clearTmpDumpPaths(t *testing.T) {
+// Never clear shared paths. Even a dangling link can belong to someone else.
+func requireNoTmpDump(t *testing.T, phase string) {
 	t.Helper()
 	for _, path := range tmpDumpPaths {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("clear %s: %v", path, err)
-		}
-	}
-	t.Cleanup(func() {
-		for _, path := range tmpDumpPaths {
-			_ = os.Remove(path)
-		}
-	})
-}
-
-func assertNoTmpDump(t *testing.T) {
-	t.Helper()
-	for _, path := range tmpDumpPaths {
-		if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
-			t.Errorf("%s exists after a 400 (stat err: %v); the request body must not reach a shared path", path, statErr)
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s must be absent %s a 400 (lstat err: %v)", path, phase, err)
 		}
 	}
 }
@@ -62,7 +47,7 @@ func TestForwardGemini400WritesNoTmpFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			clearTmpDumpPaths(t)
+			requireNoTmpDump(t, "before")
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = w.Write([]byte(tt.errBody))
@@ -72,10 +57,11 @@ func TestForwardGemini400WritesNoTmpFile(t *testing.T) {
 			cfg := &providers.ProviderConfig{BaseURL: srv.URL}
 			body := `{"model":"gemini-3.8-flash-medium","messages":[{"role":"user","content":"hi"}]}`
 			_, err := ForwardGemini(context.Background(), srv.Client(), cfg, "ya29.fake", body, false, "proj-1", "gemini-3.8-flash-medium", "")
-			if err == nil {
-				t.Fatal("ForwardGemini() error = nil, want 400 UpstreamError")
+			var upstream *UpstreamError
+			if !errors.As(err, &upstream) || upstream.StatusCode != http.StatusBadRequest {
+				t.Fatalf("ForwardGemini() error = %v, want 400 UpstreamError", err)
 			}
-			assertNoTmpDump(t)
+			requireNoTmpDump(t, "after")
 		})
 	}
 }
@@ -85,15 +71,33 @@ func TestForwardGemini400WritesNoTmpFile(t *testing.T) {
 // have the gateway truncate and overwrite the target. The symlink target must
 // keep its content.
 func TestForwardGemini400SymlinkTargetUntouched(t *testing.T) {
-	clearTmpDumpPaths(t)
+	requireNoTmpDump(t, "before")
 	scratch := filepath.Join(t.TempDir(), "victim")
 	if err := os.WriteFile(scratch, []byte("original"), 0o600); err != nil {
 		t.Fatalf("write scratch: %v", err)
 	}
 	victim := tmpDumpPaths[0]
+	if runtime.GOOS == "windows" {
+		// A link in TempDir alone would not exercise the original /tmp path.
+		if err := os.Symlink(scratch, scratch+".probe"); err != nil {
+			t.Skipf("Windows symlink probe failed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Dir(victim)); errors.Is(err, fs.ErrNotExist) {
+			t.Skipf("fixed dump directory unavailable: %v", err)
+		}
+	}
 	if err := os.Symlink(scratch, victim); err != nil {
 		t.Fatalf("symlink %s: %v", victim, err)
 	}
+	t.Cleanup(func() {
+		if target, err := os.Readlink(victim); err != nil || target != scratch {
+			t.Errorf("test symlink changed; leaving %s untouched (readlink err: %v)", victim, err)
+			return
+		}
+		if err := os.Remove(victim); err != nil {
+			t.Errorf("remove test symlink: %v", err)
+		}
+	})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -104,8 +108,9 @@ func TestForwardGemini400SymlinkTargetUntouched(t *testing.T) {
 	cfg := &providers.ProviderConfig{BaseURL: srv.URL}
 	body := `{"model":"gemini-3.8-flash-medium","messages":[{"role":"user","content":"hi"}]}`
 	_, err := ForwardGemini(context.Background(), srv.Client(), cfg, "ya29.fake", body, false, "proj-1", "gemini-3.8-flash-medium", "")
-	if err == nil {
-		t.Fatal("ForwardGemini() error = nil, want 400 UpstreamError")
+	var upstream *UpstreamError
+	if !errors.As(err, &upstream) || upstream.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ForwardGemini() error = %v, want 400 UpstreamError", err)
 	}
 	got, readErr := os.ReadFile(scratch)
 	if readErr != nil {

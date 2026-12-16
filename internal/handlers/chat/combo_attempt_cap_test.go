@@ -57,9 +57,7 @@ func TestComboMemberAttemptCapStopsGrindingThePool(t *testing.T) {
 			database, cleanup := setupChatTestDB(t)
 			defer cleanup()
 
-			if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-ds', 'conn-gq')`); err != nil {
-				t.Fatal(err)
-			}
+			clearSeededConns(t, database)
 
 			stalledData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": stalled.URL})
 			healthyData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": healthy.URL})
@@ -130,9 +128,7 @@ func TestComboMemberAttemptCapProviderOverrideWins(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 
-	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-ds', 'conn-gq')`); err != nil {
-		t.Fatal(err)
-	}
+	clearSeededConns(t, database)
 	stalledData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": stalled.URL})
 	healthyData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": healthy.URL})
 	if _, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES
@@ -223,9 +219,7 @@ func TestComboMemberAttemptCapStopsGrindingThePoolForMessages(t *testing.T) {
 			database, cleanup := setupChatTestDB(t)
 			defer cleanup()
 
-			if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-ds', 'conn-gq')`); err != nil {
-				t.Fatal(err)
-			}
+			clearSeededConns(t, database)
 			stalledData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": stalled.URL})
 			healthyData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": healthy.URL})
 			if _, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES

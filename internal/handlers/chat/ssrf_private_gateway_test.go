@@ -34,6 +34,7 @@ func TestLocalGatewayConnectionRefusedWithoutOptIn(t *testing.T) {
 
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
+	clearSeededConns(t, database)
 	repo := db.NewRepo(database)
 
 	handler := NewChatHandler(repo)
@@ -72,6 +73,7 @@ func TestLocalGatewayConnectionPermittedWithOptIn(t *testing.T) {
 
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
+	clearSeededConns(t, database)
 	repo := db.NewRepo(database)
 
 	handler := NewChatHandler(repo)
