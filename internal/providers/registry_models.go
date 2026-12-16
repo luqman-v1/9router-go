@@ -186,6 +186,7 @@ var ProviderModels = map[string][]string{
 	// refuses a request for a model the session does not offer rather than
 	// letting the site substitute another and file it under the requested name.
 	"gemini-web": {
+		"gemini-image",
 		"gemini-3.1-pro", "gemini-3.7-flash", "gemini-3.1-flash-lite",
 		"gemini-pro", "gemini-flash", "gemini-flash-lite", "gemini-argon",
 		"gemini-3-pro", "gemini-4-argon",
@@ -636,6 +637,9 @@ var ProviderModelKinds = map[string]map[string]string{
 	},
 	"mimo": {
 		"mimo-v2.5-tts": "tts",
+	},
+	"gemini-web": {
+		"gemini-image": "image",
 	},
 	"minimax": {
 		"minimax-image-01": "image",
