@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"9router/proxy/internal/proxy/kiroidentity"
 )
 
 func fetchCodeBuddyIntlUsage(ctx context.Context, accessToken, apiKey string) usageResult {
@@ -237,6 +239,12 @@ func fetchKiroUsage(ctx context.Context, accessToken string, psd map[string]any)
 	if profileARN != "" {
 		qParams.Set("profileArn", profileARN)
 	}
+	// The same shared identity the inference and refresh paths send: Kiro's
+	// client-version gate answers "This version of Kiro is no longer
+	// supported" to a stale identity on every call (upstream
+	// decolua/9router@ada236da). The seed follows upstream's precedence and
+	// stays a sha256, so no raw credential reaches a header.
+	identityUA, identityAmzUA := kiroidentity.Headers(kiroidentity.Seed(psd, "", accessToken), "runtime")
 	base := map[string]string{
 		"Authorization": "Bearer " + accessToken,
 		"Accept":        "application/json",
@@ -245,8 +253,8 @@ func fetchKiroUsage(ctx context.Context, accessToken string, psd map[string]any)
 	for k, v := range base {
 		cwGetHeaders[k] = v
 	}
-	cwGetHeaders["x-amz-user-agent"] = "aws-sdk-js/1.0.0 KiroIDE"
-	cwGetHeaders["user-agent"] = "aws-sdk-js/1.0.0 KiroIDE"
+	cwGetHeaders["x-amz-user-agent"] = identityAmzUA
+	cwGetHeaders["user-agent"] = identityUA
 	for k, v := range extra {
 		cwGetHeaders[k] = v
 	}
@@ -256,6 +264,8 @@ func fetchKiroUsage(ctx context.Context, accessToken string, psd map[string]any)
 	}
 	cwPostHeaders["Content-Type"] = "application/x-amz-json-1.0"
 	cwPostHeaders["x-amz-target"] = "AmazonCodeWhispererService.GetUsageLimits"
+	cwPostHeaders["x-amz-user-agent"] = identityAmzUA
+	cwPostHeaders["user-agent"] = identityUA
 	for k, v := range extra {
 		cwPostHeaders[k] = v
 	}
@@ -263,6 +273,8 @@ func fetchKiroUsage(ctx context.Context, accessToken string, psd map[string]any)
 	for k, v := range base {
 		qGetHeaders[k] = v
 	}
+	qGetHeaders["x-amz-user-agent"] = identityAmzUA
+	qGetHeaders["user-agent"] = identityUA
 	for k, v := range extra {
 		qGetHeaders[k] = v
 	}

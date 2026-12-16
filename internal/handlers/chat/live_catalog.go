@@ -30,11 +30,6 @@ const (
 	liveCatalogNegTTL    = 60 * time.Second
 	liveCatalogFastHTTP  = 10 * time.Second
 	kiroCatalogHTTP      = 30 * time.Second
-	kiroRuntimeSDKVer    = "1.0.0"
-	kiroAgentOS          = "windows"
-	kiroAgentOSVersion   = "10.0.26200"
-	kiroNodeVersion      = "22.21.1"
-	kiroIDEVersion       = "0.10.32"
 	kiroDefaultRegion    = "us-east-1"
 	kiroDefaultContext   = 200_000
 	grokCLIBaseURL       = "https://cli-chat-proxy.grok.com/v1"
