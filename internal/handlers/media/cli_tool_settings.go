@@ -36,6 +36,11 @@ type cliToolSettingsRequest struct {
 	Model             string            `json:"model"`
 	Tiers             map[string]string `json:"tiers"`
 	AutoCompactWindow string            `json:"autoCompactWindow"`
+	// CompactModel is the Claude-only model its conversation-compaction turns
+	// are served by. A pointer so an absent field leaves the setting alone
+	// while an empty one removes the override — upstream's
+	// `compactModel !== undefined`. Every other tool ignores it.
+	CompactModel *string `json:"compactModel"`
 }
 
 // CLIToolHandler serves the per-client settings routes.
@@ -209,12 +214,24 @@ func (h *CLIToolHandler) HandleCLIToolPost(w http.ResponseWriter, r *http.Reques
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "baseUrl is required")
 		return
 	}
+	// Refuse an unusable compact model here rather than writing a header the
+	// router will silently ignore (upstream isValidClaudeCompactModel).
+	if req.CompactModel != nil {
+		if model := strings.TrimSpace(*req.CompactModel); model != "" && !chathandlers.ValidClaudeCompactModel(model) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "Invalid compact model")
+			return
+		}
+	}
 	opts := clientconfig.Options{
 		BaseURL:           baseURL,
 		APIKey:            resolveCLIKey(h.repo, req.APIKey, nil),
 		Model:             strings.TrimSpace(req.Model),
 		Tiers:             req.Tiers,
 		AutoCompactWindow: strings.TrimSpace(req.AutoCompactWindow),
+	}
+	if req.CompactModel != nil {
+		opts.HasCompactModel = true
+		opts.CompactModel = strings.TrimSpace(*req.CompactModel)
 	}
 	h.attachModelLimits(r.Context(), &opts, opts.Model, req.Tiers["fable"], req.Tiers["opus"], req.Tiers["sonnet"], req.Tiers["haiku"])
 	result, err := adapter.Apply(opts)

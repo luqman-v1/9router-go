@@ -12,6 +12,7 @@ export interface CliToolSettingsResponse {
     model?: string
     tiers?: Record<string, string>
     autoCompactWindow?: string | number
+    compactModel?: string
   }
   message?: string
 }
@@ -23,6 +24,8 @@ export interface CliToolSettingsApplyPayload {
   models?: unknown[]
   tiers?: Record<string, string>
   autoCompactWindow?: string
+  /** Claude-only: the model its conversation-compaction turns are served by. Empty removes the override. */
+  compactModel?: string
 }
 
 export interface CliToolSettingsApplyResponse {
