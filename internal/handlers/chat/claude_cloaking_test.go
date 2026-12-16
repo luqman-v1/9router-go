@@ -456,8 +456,9 @@ func TestCloakClaudeTools_SkipsDecoysTheClientDeclares(t *testing.T) {
 		},
 	}
 
-	// Nothing is renamed when every client tool is a CC native name, so the
-	// map is nil; the decoy padding still runs (upstream 82d298f2).
+	// Nothing is renamed when every client tool is a CC native name; the
+	// native names are still recorded in the map so the response lane keeps
+	// their calls, and the decoy padding still runs (upstream 82d298f2).
 	cloakClaudeTools(req)
 
 	names := map[string]int{}
