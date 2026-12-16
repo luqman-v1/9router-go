@@ -44,6 +44,13 @@ type Options struct {
 	ServerTiers map[string]string
 	// AutoCompactWindow is an optional override for Claude Code's autoCompactWindow.
 	AutoCompactWindow string
+	// CompactModel is the model Claude Code serves its conversation-compaction
+	// turns by (upstream decolua/9router@ad5ba898). Empty clears the override.
+	// HasCompactModel distinguishes an absent field — leave the setting
+	// exactly as it is — from an empty one, which removes the override; that
+	// is upstream's `compactModel !== undefined`.
+	CompactModel    string
+	HasCompactModel bool
 	// ModelLimits carries the token capacity the gateway publishes for the
 	// models this connect names, keyed by the model id exactly as given in
 	// Model and in the Tiers values. It is how a client learns the real

@@ -76,6 +76,27 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}
+	// A Claude Code compaction turn may name a separate compact model. Both
+	// models face the access gate before any dispatch: the request's own
+	// model passed above, its override here, so a restricted key cannot
+	// reach a model through the compaction lane it may not call directly.
+	// The header is private to the gateway, including on normal turns, so it
+	// comes off the request before anything downstream can read it. The
+	// outbound request builds its headers from the provider config and the
+	// context, never from this map, so the strip is the only guard needed.
+	compactModel := claudeCompactModel(r)
+	r.Header.Del(claudeCompactHeader)
+	if compactModel != "" {
+		if !h.enforceModelAccess(w, r, compactModel) {
+			return
+		}
+		// The context marker is the client's annotation of its own request,
+		// not part of the compact model's id (upstream strips it there too).
+		compactModel = stripModelContextMarker(compactModel)
+		log.Info("chat", "claude compaction turn routed to the compact model", "requested", reqBody.Model, "compact", compactModel)
+		modelName = compactModel
+		reqBody.Model = compactModel
+	}
 
 	// Pre-filter on raw body bytes: only decode/inspect conversation history
 	// for stalled tool loops when the request actually carries tool calls.

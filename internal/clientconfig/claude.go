@@ -77,6 +77,10 @@ func (a claudeAdapter) Reset(opts Options) (Result, error) {
 	if owned, err := claudePointsAtUs(paths.Files[0], opts.BaseURL); err == nil && owned {
 		edits = append(edits, Edit{KeyPath: []string{"model"}, Delete: true})
 	}
+	// The compact-model preference is ours too, so a reset takes it back off
+	// and restores what it displaced (upstream DELETE calls setCompactModel
+	// with "" before its key list).
+	edits = append(edits, claudeCompactClearEdits(paths.Files[0])...)
 	return applyPlans([]FilePlan{{File: paths.Files[0], Edits: edits}}, nil)
 }
 
@@ -205,6 +209,12 @@ func (a claudeAdapter) Current(opts Options) (map[string]any, error) {
 							tiers["haiku"] = str
 						case "ANTHROPIC_DEFAULT_FABLE_MODEL":
 							tiers["fable"] = str
+						case "ANTHROPIC_CUSTOM_HEADERS":
+							// The compact-model preference rides this value, so
+							// the form can show what is configured.
+							if model, _ := claudeSplitCustomHeaders(str); model != "" {
+								res["compactModel"] = model
+							}
 						}
 					}
 				}
@@ -368,6 +378,16 @@ func claudeApplyEdits(file TargetFile, opts Options) []Edit {
 			Value:           strconv.Itoa(w),
 			CreateIfMissing: true,
 		})
+	}
+	// The compact-model preference is Claude Code's own opt-in: the client
+	// only sends the header this route sets once one is configured, and an
+	// absent field leaves whatever the file already holds untouched.
+	if opts.HasCompactModel {
+		if model := strings.TrimSpace(opts.CompactModel); model != "" {
+			edits = append(edits, claudeCompactApplyEdits(file, model)...)
+		} else {
+			edits = append(edits, claudeCompactClearEdits(file)...)
+		}
 	}
 	return edits
 }
