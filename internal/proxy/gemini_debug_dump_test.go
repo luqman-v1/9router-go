@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 
 	"9router/proxy/internal/providers"
@@ -78,20 +79,34 @@ func TestForwardGemini400SymlinkTargetUntouched(t *testing.T) {
 	}
 	victim := tmpDumpPaths[0]
 	if runtime.GOOS == "windows" {
-		// A link in TempDir alone would not exercise the original /tmp path.
-		if err := os.Symlink(scratch, scratch+".probe"); err != nil {
-			t.Skipf("Windows symlink probe failed: %v", err)
+		// Probe privately so a missing /tmp cannot mask the privilege error.
+		const errorPrivilegeNotHeld = syscall.Errno(1314) // Windows ERROR_PRIVILEGE_NOT_HELD
+		err := os.Symlink(scratch, scratch+".probe")
+		if errors.Is(err, errorPrivilegeNotHeld) {
+			t.Skipf("Windows symlink privilege unavailable: %v", err)
 		}
-		if _, err := os.Stat(filepath.Dir(victim)); errors.Is(err, fs.ErrNotExist) {
-			t.Skipf("fixed dump directory unavailable: %v", err)
+		if err != nil {
+			t.Fatalf("Windows symlink probe: %v", err)
 		}
 	}
 	if err := os.Symlink(scratch, victim); err != nil {
 		t.Fatalf("symlink %s: %v", victim, err)
 	}
+	owned, err := os.Lstat(victim)
+	if err != nil {
+		t.Fatalf("stat test symlink: %v", err)
+	}
+	// Windows resolves file IDs lazily; capture the link's identity before the request.
+	if owned.Mode()&os.ModeSymlink == 0 || !os.SameFile(owned, owned) {
+		t.Fatalf("cannot verify test symlink identity: %s", victim)
+	}
 	t.Cleanup(func() {
 		if target, err := os.Readlink(victim); err != nil || target != scratch {
 			t.Errorf("test symlink changed; leaving %s untouched (readlink err: %v)", victim, err)
+			return
+		}
+		if current, err := os.Lstat(victim); err != nil || !os.SameFile(owned, current) {
+			t.Errorf("test symlink replaced; leaving %s untouched (lstat err: %v)", victim, err)
 			return
 		}
 		if err := os.Remove(victim); err != nil {
@@ -107,7 +122,7 @@ func TestForwardGemini400SymlinkTargetUntouched(t *testing.T) {
 
 	cfg := &providers.ProviderConfig{BaseURL: srv.URL}
 	body := `{"model":"gemini-3.8-flash-medium","messages":[{"role":"user","content":"hi"}]}`
-	_, err := ForwardGemini(context.Background(), srv.Client(), cfg, "ya29.fake", body, false, "proj-1", "gemini-3.8-flash-medium", "")
+	_, err = ForwardGemini(context.Background(), srv.Client(), cfg, "ya29.fake", body, false, "proj-1", "gemini-3.8-flash-medium", "")
 	var upstream *UpstreamError
 	if !errors.As(err, &upstream) || upstream.StatusCode != http.StatusBadRequest {
 		t.Fatalf("ForwardGemini() error = %v, want 400 UpstreamError", err)
