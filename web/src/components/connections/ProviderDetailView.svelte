@@ -697,6 +697,7 @@
     showAddKeyModal = false
   }}
   onSubmit={handleAddKeyConnection}
+  onSignedIn={onRefresh}
   onBulkDone={onRefresh}
 />
 

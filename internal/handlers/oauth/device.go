@@ -19,7 +19,7 @@ import (
 var deviceProviders = []string{
 	"qoder", "qoder-cn", "qoder-team", "kilocode", "grok-cli", "github", "kiro", "kimi", "kimi-coding",
 	"codebuddy-cn", "codebuddy-intl", "muse", "minimax-code", "minimax-code-global", "nous",
-	"glm", "zcode", "workbuddy",
+	"glm", "zcode", "workbuddy", "opendesign",
 }
 
 func deviceSupported(p string) bool {
@@ -127,6 +127,8 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 		return glmStart(ctx)
 	case "zcode":
 		return zcodeStartContext(ctx, provider)
+	case "opendesign":
+		return openDesignStart(ctx)
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}
@@ -219,6 +221,8 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 		t, err = glmPoll(ctx, session, code)
 	case "zcode":
 		t, err = zcodePollContext(ctx, provider, code, session)
+	case "opendesign":
+		t, err = openDesignPoll(ctx, session, code)
 	default:
 		return t, "error", "unsupported provider"
 	}
@@ -253,8 +257,9 @@ func (h *OAuthHandler) saveDeviceConnection(ctx context.Context, provider string
 		"qoder": "Qoder", "qoder-cn": "Qoder CN", "qoder-team": "Qoder Teams", "kilocode": "KiloCode", "grok-cli": "Grok CLI",
 		"github": "GitHub", "kiro": "Kiro", "kimi": "Kimi", "muse": "Muse",
 		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy", "workbuddy": "WorkBuddy",
-		"zcode": "ZCode",
-		"nous":  "Nous Research", "glm": "Zai GLM Coding",
+		"zcode":      "ZCode",
+		"opendesign": "OpenDesign",
+		"nous":       "Nous Research", "glm": "Zai GLM Coding",
 	}[provider])
 	id := provider + "-" + shortHash(t.access)
 	dataMap := map[string]any{"apiKey": t.access, "accessToken": t.access}
