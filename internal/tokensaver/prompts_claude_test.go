@@ -109,3 +109,80 @@ func TestInjectSystemPromptClaudePreservesCacheControl(t *testing.T) {
 		t.Errorf("expected injected block at index 1 with text %q, got %v", prompt, injectedBlock["text"])
 	}
 }
+
+// claudeCodeIdentity is the Claude Code identity line every OAuth-backed
+// Anthropic node requires at system[0]; anything above it draws a bare 429.
+const claudeCodeIdentity = "You are Claude Code, Anthropic's official CLI for Claude."
+
+func TestInjectSystemPromptClaudeKeepsIdentityBlockFirst(t *testing.T) {
+	prompt := "be terse"
+
+	// Single-block Claude Code system prompt: the only block carries both the
+	// identity line and cache_control. On the OAuth lane the saver prompt must
+	// land AFTER it — splicing at the cached index 0 moved the identity to
+	// system[1] and Anthropic answered 429 (upstream decolua/9router@2328ec94).
+	body := []byte(`{
+		"system": [
+			{"type": "text", "text": "` + claudeCodeIdentity + `", "cache_control": {"type": "ephemeral", "ttl": "1h"}}
+		],
+		"messages": [{"role": "user", "content": "hi"}]
+	}`)
+	out, did := InjectSystemPromptClaude(body, prompt)
+	if !did {
+		t.Fatal("expected modification")
+	}
+	var req map[string]any
+	if err := json.Unmarshal(out, &req); err != nil {
+		t.Fatal(err)
+	}
+	blocks, _ := req["system"].([]any)
+	if len(blocks) != 2 {
+		t.Fatalf("expected 2 system blocks, got %d: %v", len(blocks), blocks)
+	}
+	first := blocks[0].(map[string]any)
+	if first["text"] != claudeCodeIdentity {
+		t.Errorf("identity block must stay at system[0], got %v", first["text"])
+	}
+	if first["cache_control"] == nil {
+		t.Errorf("identity block must keep its cache_control, got %v", first)
+	}
+	second := blocks[1].(map[string]any)
+	if second["text"] != prompt {
+		t.Errorf("saver prompt must land at system[1], got %v", second["text"])
+	}
+	if second["cache_control"] != nil {
+		t.Errorf("saver prompt must not steal cache_control, got %v", second)
+	}
+
+	// Control: multi-block prompt where the identity is the uncached first
+	// block and another block is cached. Behaviour is unchanged — insert
+	// before the cached block, so the identity is already at system[0].
+	body2 := []byte(`{
+		"system": [
+			{"type": "text", "text": "` + claudeCodeIdentity + `"},
+			{"type": "text", "text": "tool guidance", "cache_control": {"type": "ephemeral"}}
+		],
+		"messages": []
+	}`)
+	out2, did2 := InjectSystemPromptClaude(body2, prompt)
+	if !did2 {
+		t.Fatal("expected modification for multi-block prompt")
+	}
+	var req2 map[string]any
+	if err := json.Unmarshal(out2, &req2); err != nil {
+		t.Fatal(err)
+	}
+	blocks2, _ := req2["system"].([]any)
+	if len(blocks2) != 3 {
+		t.Fatalf("expected 3 system blocks, got %d", len(blocks2))
+	}
+	if blocks2[0].(map[string]any)["text"] != claudeCodeIdentity {
+		t.Errorf("identity must stay at system[0], got %v", blocks2[0])
+	}
+	if blocks2[1].(map[string]any)["text"] != prompt {
+		t.Errorf("saver prompt must insert before the cached block, got %v", blocks2[1])
+	}
+	if blocks2[2].(map[string]any)["text"] != "tool guidance" {
+		t.Errorf("cached block must stay last, got %v", blocks2[2])
+	}
+}
