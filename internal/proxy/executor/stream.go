@@ -22,7 +22,7 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 	// overload inside the HTTP 200 stream can fail over to another account
 	// instead of committing a stream that dies on its first error frame.
 	if req.IsStream {
-		replay, refusal := peekCodexBootstrap(upstream)
+		replay, refusal := peekCodexBootstrap(upstream, time.Now())
 		if refusal != nil {
 			return refusal
 		}
