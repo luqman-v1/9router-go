@@ -135,3 +135,26 @@ func TestMiniMaxCNCarriesM31Flash(t *testing.T) {
 		}
 	}
 }
+
+// TestCursorCatalogCarriesGrokFamily pins the cursor account catalog upstream
+// filled in with decolua/9router@0518d09c: the lane publishes the Grok ids
+// and each resolves its real window through the shared pattern tables, not
+// the substring floor (AGENTS.md §3.E).
+func TestCursorCatalogCarriesGrokFamily(t *testing.T) {
+	for _, model := range []string{"grok-4.7", "grok-4.6", "grok-4.5", "grok-4", "grok-3", "grok-composer-2.5", "grok-composer-2"} {
+		if !lo.Contains(ProviderModels["cursor"], model) {
+			t.Errorf("cursor catalog does not publish %s (upstream decolua/9router@0518d09c)", model)
+		}
+	}
+	// Only the ids upstream publishes windows for are asserted: the grok-4.7/
+	// 4.6/4.5/4.5/4 family has pattern rows upstream. grok-3 and the composer
+	// pair have no upstream window either, so they resolve through the shared
+	// tables as they do upstream — no invented number (§3.E).
+	for _, model := range []string{"grok-4.7", "grok-4.6", "grok-4.5", "grok-4"} {
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel("cursor", model)
+		if d.ContextWindow < 256000 {
+			t.Errorf("cursor/%s contextWindow = %d, want at least the grok-4 family floor 256000", model, d.ContextWindow)
+		}
+	}
+}
