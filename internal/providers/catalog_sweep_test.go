@@ -197,3 +197,20 @@ func TestOpenRouterTTSSpeechLane(t *testing.T) {
 		}
 	}
 }
+
+// TestXiaomiMimoCatalogCarriesV26 pins the v2.6 family upstream added to the
+// xiaomi-mimo registry (decolua/9router@5f925cf9): the dual-route models are
+// published and resolve their window through the shared *mimo*v2.6* pattern,
+// not the substring floor (AGENTS.md §3.E).
+func TestXiaomiMimoCatalogCarriesV26(t *testing.T) {
+	for _, model := range []string{"mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"} {
+		if !lo.Contains(ProviderModels["xiaomi-mimo"], model) {
+			t.Errorf("xiaomi-mimo catalog does not publish %s (upstream decolua/9router@5f925cf9)", model)
+		}
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel("xiaomi-mimo", model)
+		if d.ContextWindow != 1048576 {
+			t.Errorf("xiaomi-mimo/%s contextWindow = %d, want 1048576", model, d.ContextWindow)
+		}
+	}
+}

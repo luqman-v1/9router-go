@@ -7184,6 +7184,30 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "xiaomi-mimo": [
     {
+      "id": "mimo-v2.6-pro",
+      "name": "MiMo V2.6 Pro",
+      "upstreamModelId": "xiaomi/mimo-v2.6-pro",
+      "supportedFormats": [
+        "openai"
+      ]
+    },
+    {
+      "id": "mimo-v2.6-flash",
+      "name": "MiMo V2.6 Flash",
+      "upstreamModelId": "xiaomi/mimo-v2.6-flash",
+      "supportedFormats": [
+        "openai"
+      ]
+    },
+    {
+      "id": "mimo-v2.6-pro-ultraspeed",
+      "name": "MiMo V2.6 Pro UltraSpeed",
+      "upstreamModelId": "xiaomi/mimo-v2.6-pro-ultraspeed",
+      "supportedFormats": [
+        "openai"
+      ]
+    },
+    {
       "id": "mimo-x-pro-preview",
       "name": "MiMo-X-Pro-Preview",
       "upstreamModelId": "xiaomi/mimo-x-pro-preview",
