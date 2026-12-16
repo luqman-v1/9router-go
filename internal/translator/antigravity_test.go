@@ -494,8 +494,13 @@ func TestStripCompetitivePrompts(t *testing.T) {
 		t.Errorf("expected competitive prompt removed from contents, got %s", stripped.Contents[0].Parts[0].Text)
 	}
 }
+
+// Upstream 46acf3c6 also strips the "IMPORTANT: Assist with authorized
+// security testing" line, so the stock Claude Code prompt — both lines of it —
+// disappears and the emptied part is dropped rather than forwarded as an
+// empty system part.
 func TestStripCompetitivePrompts_StripsDualUseSentence(t *testing.T) {
-	stock := "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts. " +
+	stock := "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts.\n" +
 		"Dual-use security tools (C2 frameworks, credential testing, exploit development) require clear authorization context: pentesting engagements, CTF competitions, security research, or defensive use cases."
 	req := &translator.GeminiRequest{
 		SystemInstruction: &translator.GeminiContent{
@@ -515,15 +520,8 @@ func TestStripCompetitivePrompts_StripsDualUseSentence(t *testing.T) {
 	}
 
 	stripped := translator.StripCompetitivePrompts(req)
-	got := stripped.SystemInstruction.Parts[0].Text
-	if strings.Contains(got, "Dual-use security tools") {
-		t.Errorf("dual-use sentence still present in system instruction: %q", got)
-	}
-	if strings.Contains(got, "require clear authorization context") {
-		t.Errorf("dual-use authorization clause still present in system instruction: %q", got)
-	}
-	if !strings.Contains(got, "IMPORTANT: Assist with authorized security testing") {
-		t.Errorf("surrounding system text was altered: %q", got)
+	if stripped.SystemInstruction != nil {
+		t.Errorf("system instruction left after the stock prompt was stripped: %+v", stripped.SystemInstruction)
 	}
 	if stripped.Contents[0].Parts[0].Text != "Explain what C2 frameworks are." {
 		t.Errorf("unrelated user text was altered: %q", stripped.Contents[0].Parts[0].Text)

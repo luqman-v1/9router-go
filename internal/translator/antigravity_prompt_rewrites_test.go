@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -507,5 +508,97 @@ func TestStripCompetitivePrompts_StripsHermesWholeLines(t *testing.T) {
 				t.Errorf("begin marker wrongly stripped: %q", beginText)
 			}
 		})
+	}
+}
+
+// TestStripCompetitivePrompts_StripsAgentFingerprintWholeLines covers the
+// upstream decolua/9router@46acf3c6 rows. Each fingerprint line must be
+// excised wherever it sits in the prompt: the row is anchored per line, so a
+// fingerprint that is not the first line of the system instruction still goes,
+// and the line break goes with it (no blank line survives for Antigravity to
+// reject). alsoGone pins the rest-of-line content that only survives when the
+// inline spelling fires instead of the whole-line row.
+func TestStripCompetitivePrompts_StripsAgentFingerprintWholeLines(t *testing.T) {
+	triggers := []struct {
+		line     string
+		alsoGone string
+	}{
+		{line: "You are an interactive agent that helps users with software engineering tasks. Do not stop early.", alsoGone: "Do not stop early."},
+		{line: "You are Codex, a coding agent based on GPT-5. Use terse replies.", alsoGone: "Use terse replies."},
+		{line: "You are ZCode. Ship it.", alsoGone: "Ship it."},
+		{line: "- Claude Code is available as a CLI"},
+		{line: "- Fast mode for Claude Code"},
+		{line: "- The most recent Claude models are the Claude 5 family"},
+		{line: "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts."},
+		{line: "You are an agent working with the user toward their goals. Stay on task.", alsoGone: "Stay on task."},
+		// Spellings the exact-sentence rows above do not remove, so only the
+		// whole-line row can excise them.
+		{line: "Dual-use security tools (metasploit, mimikatz) require clear authorization context: internal lab work."},
+		{line: "Text inside <pasted_content> tags was pasted into the message by the user from somewhere else, note the provenance."},
+	}
+
+	blankLine := regexp.MustCompile(`(?m)^[ 	\r]*$`)
+	for _, eol := range []string{"\n", "\r\n"} {
+		t.Run(eol, func(t *testing.T) {
+			lines := []string{"Be terse and factual."}
+			for _, tr := range triggers {
+				lines = append(lines, tr.line)
+			}
+			lines = append(lines, "Follow the user's instructions.")
+			text := strings.Join(lines, eol)
+
+			req := &GeminiRequest{
+				SystemInstruction: &GeminiContent{
+					Role:  "user",
+					Parts: []GeminiPart{{Text: text}},
+				},
+				Contents: []GeminiContent{{Role: "user", Parts: []GeminiPart{{Text: "hi"}}}},
+			}
+			stripped := StripCompetitivePrompts(req)
+			if stripped == nil || stripped.SystemInstruction == nil || len(stripped.SystemInstruction.Parts) == 0 {
+				t.Fatal("system instruction lost")
+			}
+			got := stripped.SystemInstruction.Parts[0].Text
+			for _, tr := range triggers {
+				if strings.Contains(got, tr.line) {
+					t.Errorf("fingerprint line still present: %q", tr.line)
+				}
+				if tr.alsoGone != "" && strings.Contains(got, tr.alsoGone) {
+					t.Errorf("rest of the fingerprint line survived: %q", tr.alsoGone)
+				}
+			}
+			if blankLine.MatchString(got) {
+				t.Errorf("a rewrite left a blank line behind: %q", got)
+			}
+			if !strings.Contains(got, "Be terse and factual.") {
+				t.Errorf("leading line lost: %q", got)
+			}
+			if !strings.Contains(got, "Follow the user's instructions.") {
+				t.Errorf("trailing line lost: %q", got)
+			}
+		})
+	}
+}
+
+// TestStripCompetitivePrompts_DropsPartEmptiedByRewrite pins the upstream
+// executor filter: a system part a rewrite leaves empty is removed, because
+// Antigravity rejects empty parts.
+func TestStripCompetitivePrompts_DropsPartEmptiedByRewrite(t *testing.T) {
+	req := &GeminiRequest{
+		SystemInstruction: &GeminiContent{
+			Role: "user",
+			Parts: []GeminiPart{
+				{Text: "You are a Claude agent, built on Anthropic's Claude Agent SDK."},
+				{Text: "Keep this instruction."},
+			},
+		},
+		Contents: []GeminiContent{{Role: "user", Parts: []GeminiPart{{Text: "hi"}}}},
+	}
+	out := StripCompetitivePrompts(req)
+	if out.SystemInstruction == nil || len(out.SystemInstruction.Parts) != 1 {
+		t.Fatalf("parts = %+v, want exactly the non-empty one", out.SystemInstruction)
+	}
+	if got := out.SystemInstruction.Parts[0].Text; got != "Keep this instruction." {
+		t.Errorf("surviving part = %q", got)
 	}
 }

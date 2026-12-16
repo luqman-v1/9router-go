@@ -36,6 +36,16 @@ func regexpFingerprint(from, to string) antigravityFingerprintRewrite {
 	}
 }
 
+// wholeLineFingerprint compiles an upstream /gm row: the m flag is required or
+// `^` matches only the start of the whole prompt and a fingerprint on any
+// later line survives.
+func wholeLineFingerprint(from, to string) antigravityFingerprintRewrite {
+	return antigravityFingerprintRewrite{
+		from: regexp.MustCompile("(?im)" + from),
+		to:   to,
+	}
+}
+
 var antigravityFingerprintRewrites = []antigravityFingerprintRewrite{
 	// Confirmed Hermes system-prompt sentences the backend reads as a
 	// competing harness (local hardening).
@@ -134,20 +144,21 @@ var antigravityHermesWholeLineRewrites = []struct {
 // Claude Code, Codex CLI and ZCode identity lines each earn a false 429
 // RESOURCE_EXHAUSTED from the Antigravity backend, wherever they appear in a
 // system prompt. Whole-line rows run first so the line is excised cleanly.
-// Deliberately not ported: upstream also drops the "IMPORTANT: Assist with
-// authorized security testing" disclaimer, which this repo's tested contract
-// keeps (only the dual-use sentence is fingerprinted here).
+// Rows are anchored per line (`(?im)`), matching upstream's /gm flags, so a
+// fingerprint that is not the first line of the prompt still goes and no
+// blank line survives for the backend to reject.
 var antigravityAgentFingerprintWholeLines = []antigravityFingerprintRewrite{
-	regexpFingerprint(`^[ \t]*You are Claude Code[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*You are an interactive agent that helps users with software engineering tasks\.[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*Dual-use security tools\s*\([^)]*\)\s*require clear authorization context:[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*Text inside <pasted_content> tags was pasted into the message by the user from somewhere else[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*You are an agent working with the user toward their goals[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*- Claude Code is available as a CLI[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*- Fast mode for Claude Code[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*- The most recent Claude models are the Claude 5 family[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*You are Codex,\s*(?:a\s+)?(?:coding\s+)?agent\s+based\s+on\s+[^.\r\n"]+\.[^\n]*(?:\r?\n)?`, ""),
-	regexpFingerprint(`^[ \t]*You are ZCode[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*You are Claude Code[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*You are an interactive agent that helps users with software engineering tasks\.[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*Dual-use security tools\s*\([^)]*\)\s*require clear authorization context:[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*Text inside <pasted_content> tags was pasted into the message by the user from somewhere else[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*You are an agent working with the user toward their goals[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*- Claude Code is available as a CLI[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*- Fast mode for Claude Code[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*- The most recent Claude models are the Claude 5 family[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*IMPORTANT: Assist with authorized security testing[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*You are Codex,\s*(?:a\s+)?(?:coding\s+)?agent\s+based\s+on\s+[^.\r\n"]+\.?[^\n]*(?:\r?\n)?`, ""),
+	wholeLineFingerprint(`^[ 	]*You are ZCode[^\n]*(?:\r?\n)?`, ""),
 }
 
 // Inline spellings of the same identities: a line that carries more than the
