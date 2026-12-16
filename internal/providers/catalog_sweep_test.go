@@ -176,6 +176,37 @@ func TestCommandcodeCatalogCarriesFableAndCarbon(t *testing.T) {
 	}
 }
 
+// TestNvidiaCatalogCarriesChatIds pins the seven chat ids upstream added to
+// the NVIDIA NIM registry (decolua/9router@5f925cf9): the nvidia lane
+// publishes them and each resolves the window the caps table already carries —
+// asserted through GetCapabilitiesDetailForModel, never the table row alone
+// (AGENTS.md §3.E).
+func TestNvidiaCatalogCarriesChatIds(t *testing.T) {
+	for _, tt := range []struct {
+		model         string
+		contextWindow int
+		maxOutput     int
+	}{
+		{"nvidia/nemotron-3.5-lightning-30b-a3b", 128000, 8192},
+		{"nvidia/nemotron-3.5-bolt-e4b", 128000, 8192},
+		{"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", 128000, 8192},
+		{"poolside/laguna-xs-2.1", 200000, 32000},
+		{"meta/llama-guard-4-12b", 128000, 4096},
+		{"nvidia/riva-translate-4b-instruct-v2", 128000, 4096},
+		{"meta/llama-3.3-70b-instruct", 128000, 4096},
+	} {
+		if !lo.Contains(ProviderModels["nvidia"], tt.model) {
+			t.Errorf("nvidia catalog does not publish %s (upstream decolua/9router@5f925cf9)", tt.model)
+		}
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel("nvidia", tt.model)
+		if d.ContextWindow != tt.contextWindow || d.MaxOutput != tt.maxOutput {
+			t.Errorf("nvidia/%s resolved contextWindow = %d, maxOutput = %d; want %d/%d",
+				tt.model, d.ContextWindow, d.MaxOutput, tt.contextWindow, tt.maxOutput)
+		}
+	}
+}
+
 // TestOpenRouterTTSSpeechLane pins the OpenRouter TTS port (upstream
 // decolua/9router@689b2138): the speech models ride /audio/speech instead of
 // the chat lane, and the two models upstream added are published and
