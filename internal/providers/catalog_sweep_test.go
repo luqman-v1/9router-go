@@ -158,3 +158,20 @@ func TestCursorCatalogCarriesGrokFamily(t *testing.T) {
 		}
 	}
 }
+
+// TestCommandcodeCatalogCarriesFableAndCarbon pins the two ids upstream added
+// to the Command Code registry (decolua/9router@60a1b365): the cmc lane
+// publishes google/gemini-4-carbon and claude-fable-5-2 with the same windows
+// the goat lane resolves for them.
+func TestCommandcodeCatalogCarriesFableAndCarbon(t *testing.T) {
+	for _, model := range []string{"google/gemini-4-carbon", "claude-fable-5-2"} {
+		if !lo.Contains(ProviderModels["cmc"], model) {
+			t.Errorf("cmc catalog does not publish %s (upstream decolua/9router@60a1b365)", model)
+		}
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel("cmc", model)
+		if d.ContextWindow != 1000000 {
+			t.Errorf("cmc/%s contextWindow = %d, want 1000000", model, d.ContextWindow)
+		}
+	}
+}
