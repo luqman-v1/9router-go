@@ -217,7 +217,7 @@ func stripCodexNode(node any) any {
 		next := make(map[string]any, len(v))
 		for k, val := range v {
 			if k == "pattern" {
-				if str, ok := val.(string); ok && HasUnicodePropertyEscape(str) {
+				if str, ok := val.(string); ok && (HasUnicodePropertyEscape(str) || hasCodexLookaround(str)) {
 					continue
 				}
 			}
@@ -243,4 +243,30 @@ func stripCodexNode(node any) any {
 	default:
 		return v
 	}
+}
+
+// hasCodexLookaround reports whether a JSON Schema pattern uses a lookahead or
+// lookbehind. Codex's regex engine rejects both with 400 Invalid schema upstream
+// (decolua/9router@1eca47b4, upstream #6040), so the pattern is stripped like the
+// Unicode-property-escape form. The scan ports upstream's hasLookaround: a
+// backslash skips the next byte, a character class swallows the group opener,
+// and only an unescaped "(?" followed by "<", "=" or "!" counts.
+func hasCodexLookaround(pattern string) bool {
+	inClass := false
+	for i := 0; i < len(pattern); i++ {
+		switch c := pattern[i]; {
+		case c == '\\':
+			i++
+		case inClass:
+			if c == ']' {
+				inClass = false
+			}
+		case c == '[':
+			inClass = true
+		case c == '(' && i+3 < len(pattern) && pattern[i+1] == '?' &&
+			(pattern[i+2] == '<' || pattern[i+2] == '=' || pattern[i+2] == '!'):
+			return true
+		}
+	}
+	return false
 }
