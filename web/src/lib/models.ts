@@ -5773,7 +5773,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "kind": "embedding"
     },
     {
-    {
       "id": "elevenlabs/eleven-v4-turbo",
       "name": "Eleven v4 Turbo (via OpenRouter)",
       "kind": "tts"
@@ -5783,6 +5782,7 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Fish Audio Drama 3 (via OpenRouter)",
       "kind": "tts"
     },
+    {
       "id": "openai/gpt-4o-mini-tts",
       "name": "GPT-4o Mini TTS",
       "kind": "tts"
