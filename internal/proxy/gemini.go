@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -23,6 +24,18 @@ import (
 // apiKeyID scopes bare-key thought signatures when no session header is sent.
 func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey, bodyStr string, isStream bool, projectID, modelName string, apiKeyID string) (*http.Response, error) {
 	body := []byte(bodyStr)
+	sendBody, isStream, err := geminiNativeRequestBody(ctx, cfg, apiKey, body, isStream, projectID, modelName, apiKeyID)
+	if err != nil {
+		return nil, err
+	}
+	return sendGeminiNative(ctx, client, cfg, apiKey, body, sendBody, isStream, projectID, modelName, apiKeyID)
+}
+
+// geminiNativeRequestBody translates an OpenAI-format body into the
+// Gemini-native body the lane sends — the plain request, the Cloud Code
+// envelope or the Antigravity envelope — and reports whether the request still
+// streams after the lane's own rewrite (an image request never does).
+func geminiNativeRequestBody(ctx context.Context, cfg *providers.ProviderConfig, apiKey string, body []byte, isStream bool, projectID, modelName, apiKeyID string) ([]byte, bool, error) {
 	if projectID != "" {
 		// Body-inspecting tier resolution (upstream getModelUpstreamId): an
 		// unadorned id follows the client's reasoning effort when the catalog
@@ -57,19 +70,19 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		sessID := handlerutil.GetSessionID(ctx)
 		wrapped, err := translator.WrapAntigravityImageRequest(prompt, "", projectID, cleanModel, aspectRatio, sessID)
 		if err != nil {
-			return nil, fmt.Errorf("wrap antigravity image: %w", err)
+			return nil, isStream, fmt.Errorf("wrap antigravity image: %w", err)
 		}
 		sendBody = wrapped
 	} else {
 		// Translate OpenAI → Gemini native
 		geminiBody, err := translator.TranslateOpenAIToGeminiWithSession(body, handlerutil.GetSessionID(ctx), apiKeyID)
 		if err != nil {
-			return nil, fmt.Errorf("translate to Gemini: %w", err)
+			return nil, isStream, fmt.Errorf("translate to Gemini: %w", err)
 		}
 		if translator.GeminiSafetyRequested(ctx) {
 			geminiBody, err = translator.ApplyGeminiSafetySettings(geminiBody)
 			if err != nil {
-				return nil, fmt.Errorf("apply safetySettings: %w", err)
+				return nil, isStream, fmt.Errorf("apply safetySettings: %w", err)
 			}
 		}
 
@@ -81,19 +94,37 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 			// requestType or requestId — the CLI's own shape.
 			wrapped, err := translator.WrapForGeminiCLI(geminiBody, projectID, modelName)
 			if err != nil {
-				return nil, fmt.Errorf("wrap for gemini-cli: %w", err)
+				return nil, isStream, fmt.Errorf("wrap for gemini-cli: %w", err)
 			}
 			sendBody = wrapped
 		case projectID != "":
 			sessID := handlerutil.GetSessionID(ctx)
 			wrapped, err := translator.WrapForAntigravity(geminiBody, projectID, modelName, sessID)
 			if err != nil {
-				return nil, fmt.Errorf("wrap for antigravity: %w", err)
+				return nil, isStream, fmt.Errorf("wrap for antigravity: %w", err)
 			}
 			sendBody = wrapped
 		}
 	}
 
+	return sendBody, isStream, nil
+}
+
+// sendGeminiNative posts an already-translated Gemini-native body (the plain
+// request, the Cloud Code envelope or the Antigravity envelope) and runs the
+// lane's error handling: the bare-429 re-send, the thought-signature fallbacks
+// and the UpstreamError translation. openaiBody is the untranslated request,
+// which the bare-429 re-send re-translates when it moves the
+// systemInstruction into contents[0].
+func sendGeminiNative(
+	ctx context.Context,
+	client *http.Client,
+	cfg *providers.ProviderConfig,
+	apiKey string,
+	openaiBody, sendBody []byte,
+	isStream bool,
+	projectID, modelName, apiKeyID string,
+) (*http.Response, error) {
 	// Build URL
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
 	if idx := strings.Index(baseURL, "/v1beta/openai"); idx != -1 {
@@ -206,7 +237,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 			if retryAllowed {
 				// Translate the OpenAI body to Gemini, move the systemInstruction,
 				// then re-wrap for Antigravity.
-				geminiBody, terr := translator.TranslateOpenAIToGeminiWithSession(body, handlerutil.GetSessionID(ctx), apiKeyID)
+				geminiBody, terr := translator.TranslateOpenAIToGeminiWithSession(openaiBody, handlerutil.GetSessionID(ctx), apiKeyID)
 				if terr == nil {
 					if rewritten, ok := translator.MoveSystemInstructionToContents(geminiBody); ok {
 						sessID := handlerutil.GetSessionID(ctx)
@@ -326,6 +357,58 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header}
 	}
 	return resp, nil
+}
+
+// ForwardGeminiContinuation is the next-hop hook of the Gemini 4 long-decode
+// loop: it re-sends the identical request (rebuilt from the same OpenAI body,
+// so every lane transform is applied again) carrying continuationToken inside
+// the Cloud Code envelope's request member — the top level for a plain Gemini
+// body. isStream mirrors ForwardGemini's: the hop keeps the request's own
+// streaming choice.
+func ForwardGeminiContinuation(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey, bodyStr, continuationToken string, isStream bool, projectID, modelName, apiKeyID string) (*http.Response, error) {
+	body := []byte(bodyStr)
+	sendBody, isStream, err := geminiNativeRequestBody(ctx, cfg, apiKey, body, isStream, projectID, modelName, apiKeyID)
+	if err != nil {
+		return nil, err
+	}
+	return sendGeminiNative(ctx, client, cfg, apiKey, body, injectGeminiContinuationToken(sendBody, continuationToken), isStream, projectID, modelName, apiKeyID)
+}
+
+// injectGeminiContinuationToken adds continuationToken to a Gemini-native body:
+// inside request for the Cloud Code / Antigravity envelopes, at the top level
+// for a plain Gemini body. Every other member keeps its original bytes — a
+// thought signature must never be re-encoded.
+func injectGeminiContinuationToken(geminiBody []byte, token string) []byte {
+	if token == "" {
+		return geminiBody
+	}
+	quoted, err := json.Marshal(token)
+	if err != nil {
+		return geminiBody
+	}
+	var envelope map[string]jsontext.Value
+	if err := json.Unmarshal(geminiBody, &envelope); err != nil || envelope == nil {
+		return geminiBody
+	}
+	if raw, ok := envelope["request"]; ok && len(raw) > 0 && raw.Kind() == '{' {
+		var request map[string]jsontext.Value
+		if err := json.Unmarshal(raw, &request); err != nil || request == nil {
+			return geminiBody
+		}
+		request["continuationToken"] = jsontext.Value(quoted)
+		encoded, encErr := json.Marshal(request, json.Deterministic(true))
+		if encErr != nil {
+			return geminiBody
+		}
+		envelope["request"] = jsontext.Value(encoded)
+	} else {
+		envelope["continuationToken"] = jsontext.Value(quoted)
+	}
+	out, err := json.Marshal(envelope, json.Deterministic(true))
+	if err != nil {
+		return geminiBody
+	}
+	return out
 }
 
 // isBareResourceExhausted reports whether a 429 error body is a bare
