@@ -168,6 +168,11 @@ export interface APIKey {
    */
   key: string
   name: string | null
+  /**
+   * Operator-facing free-text note on the key (#2626). Empty or null when
+   * unset; the server trims it and stores a blank one as cleared.
+   */
+  note?: string | null
   machineId: string | null
   isActive: number
   createdAt: string
@@ -223,6 +228,12 @@ export interface APIKeyPolicy {
   metadata?: string
   /** Renames the key. An empty string clears the stored name. */
   name?: string
+  /**
+   * Operator-facing free-text note. Always sent as a string — empty clears
+   * the stored note, because the server reads a missing field as "leave it
+   * alone" and null would leave the note in place.
+   */
+  note?: string
   /** Plan template to inherit. An empty string detaches the key. */
   planId?: string
 /**

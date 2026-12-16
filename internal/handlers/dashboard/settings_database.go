@@ -241,8 +241,11 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 		normalizeBool(row, "isActive")
 	}
 
+	// The note rides with the row: it is editable metadata the operator keeps
+	// alongside the name (#2626), and a backup that dropped it would silently
+	// strip the annotation on restore.
 	if out.APIKeys, err = selectRows(tx,
-		`SELECT id, key, name, machineId, isActive, createdAt,
+		`SELECT id, key, name, note, machineId, isActive, createdAt,
 		        rateLimitRPM, rateLimitTPM, rateLimitConcurrency, tokenQuota, queueTimeoutMs,
 		        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff
 		   FROM apiKeys`); err != nil {
@@ -461,18 +464,18 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			continue
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt,
+			`INSERT INTO apiKeys(id, key, name, note, machineId, isActive, createdAt,
 			        rateLimitRPM, rateLimitTPM, rateLimitConcurrency, tokenQuota, queueTimeoutMs,
 			        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET
-			 key=excluded.key, name=excluded.name, machineId=excluded.machineId, isActive=excluded.isActive,
+			 key=excluded.key, name=excluded.name, note=excluded.note, machineId=excluded.machineId, isActive=excluded.isActive,
 			 createdAt=excluded.createdAt, rateLimitRPM=excluded.rateLimitRPM, rateLimitTPM=excluded.rateLimitTPM,
 			 rateLimitConcurrency=excluded.rateLimitConcurrency, tokenQuota=excluded.tokenQuota,
 			 queueTimeoutMs=excluded.queueTimeoutMs, limitMicros=excluded.limitMicros,
 			 limitTokens=excluded.limitTokens, budgetPeriod=excluded.budgetPeriod,
 			 alertPct=excluded.alertPct, hardCutoff=excluded.hardCutoff`,
-			k["id"], k["key"], stringDefault(k["name"], nil), stringDefault(k["machineId"], nil),
+			k["id"], k["key"], stringDefault(k["name"], nil), stringDefault(k["note"], nil), stringDefault(k["machineId"], nil),
 			boolValue(k["isActive"]), stringDefault(k["createdAt"], nowISO()),
 			// A restored key must come back with the limits it had: a backup
 			// that silently lifted every rate limit and token quota would turn

@@ -23,11 +23,17 @@ import (
 
 // maxAPIKeyNameLen bounds the operator-facing key name. The name is echoed in
 // every /api/keys response and rendered in the dashboard list, so a pasted
-// megabyte would ride along on each call.
-const maxAPIKeyNameLen = 200
+// megabyte would ride along on each call. The bound matches the upstream
+// dashboard (issue #2626): the name and note are one editable pair, and a
+// client that enforces a stricter bound than the server rejects would be
+// dead weight either side of the wire.
+const maxAPIKeyNameLen = 100
 
-// maxAPIKeyNoteLen bounds the operator-facing note the same way (issue #2318).
-const maxAPIKeyNoteLen = 1000
+// maxAPIKeyNoteLen bounds the operator-facing note the same way (issues #2318
+// and #2626). Aligned with maxAPIKeyNameLen and upstream's 500: the note is
+// read off the same list and edit dialog as the name, so the two bounds are
+// one contract rather than two numbers to remember.
+const maxAPIKeyNoteLen = 500
 
 // HandleUpdateApiKey handles PUT /api/keys/{id}, a partial update: an omitted
 // field is left as stored rather than reset.
