@@ -275,6 +275,13 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	// prompt has been appended in between. Skipped when a combo's own custom
 	// prompt was already injected (the combo prompt replaces the global one).
 	if h.TokenSaver.SystemPromptEnabled() && !ComboCustomPromptInjected(ctx) {
+		// The active preset's example turns lead the conversation, ahead of
+		// the original messages and of the system prompt.
+		if pairs := h.TokenSaver.ActiveSystemPromptPairs(); len(pairs) > 0 {
+			if next, did := tokensaver.InjectPromptPairs(out, pairs, claudeNative); did {
+				out = next
+			}
+		}
 		if prefix := h.TokenSaver.SystemPromptPrefix(); prefix != "" {
 			if next, did := tokensaver.InjectPrefixSystemPrompt(out, prefix, claudeNative); did {
 				out = next

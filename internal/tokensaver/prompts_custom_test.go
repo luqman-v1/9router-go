@@ -315,6 +315,42 @@ func assertBodyContains(t *testing.T, got []byte, want, absent []string) {
 	}
 }
 
+// TestCustomPromptWithoutPairsKeepsTodayShape pins the no-pair half of the
+// preset contract: a preset that carries no example turns injects only the
+// system prompt and leaves the message lane exactly as the legacy single
+// custom prompt left it.
+func TestCustomPromptWithoutPairsKeepsTodayShape(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		body         string
+		lane         string
+		turns        int
+		claudeNative bool
+	}{
+		{"chat", `{"messages":[{"role":"system","content":"base"},{"role":"user","content":"hi"}]}`, "messages", 2, false},
+		{"claude", `{"system":"base","messages":[{"role":"user","content":"hi"}]}`, "messages", 1, true},
+		{"responses", `{"instructions":"base","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`, "input", 1, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, did := InjectPrefixSystemPrompt([]byte(tt.body), "HEAD", tt.claudeNative)
+			if !did {
+				t.Fatalf("prefix inject did = false, want true")
+			}
+			var req map[string]any
+			if err := json.Unmarshal(got, &req); err != nil {
+				t.Fatalf("unmarshal result: %v", err)
+			}
+			arr, _ := req[tt.lane].([]any)
+			if len(arr) != tt.turns {
+				t.Errorf("a preset without pairs must not add turns:\ngot:  %s", got)
+			}
+			if strings.Contains(string(got), "EX USER") {
+				t.Errorf("a preset without pairs must not prepend example turns: %s", got)
+			}
+		})
+	}
+}
+
 // TestPonytailLevelsShareTheUpstreamDoctrine pins that every level carries the
 // v5.3.3 skill body: a level that drops the scope rule or the shortcut format
 // silently stops behaving like upstream's ponytail.

@@ -208,7 +208,11 @@ type SettingsData struct {
 	SystemPromptEnabled bool                    `json:"systemPromptEnabled"`
 	SystemPromptPrefix  string                  `json:"systemPromptPrefix,omitempty"`
 	SystemPromptSuffix  string                  `json:"systemPromptSuffix,omitempty"`
-	HeadroomUrl         string                  `json:"headroomUrl"`
+	// SystemPromptPresets carries the named custom-prompt presets (upstream
+	// parity decolua/9router@a7a2848f). Nil keeps the legacy single-prompt
+	// behaviour driven by the two slots above.
+	SystemPromptPresets *SystemPromptPresetConfig `json:"systemPromptPresets,omitempty"`
+	HeadroomUrl         string                    `json:"headroomUrl"`
 	// HeadroomEnabled is the master switch for in-flight compression. It is
 	// separate from HeadroomUrl because the URL has a default the panel fills
 	// in, so "a URL exists" cannot stand in for "the operator turned this on".
@@ -462,6 +466,28 @@ func cloneSettings(s *SettingsData) *SettingsData {
 	out.CavemanScopes = maps.Clone(s.CavemanScopes)
 	out.CodexPlanOrderTiers = slices.Clone(s.CodexPlanOrderTiers)
 	return &out
+}
+
+// SystemPromptPresetConfig is the custom-prompt preset collection: the
+// active preset's name plus every stored preset.
+type SystemPromptPresetConfig struct {
+	Active  string               `json:"active,omitempty"`
+	Presets []SystemPromptPreset `json:"presets"`
+}
+
+// SystemPromptPreset is one named custom prompt. Pairs are example
+// user/assistant turns prepended ahead of the original messages; an empty
+// list injects the System text alone, like the legacy single prompt.
+type SystemPromptPreset struct {
+	Name   string             `json:"name"`
+	System string             `json:"system,omitempty"`
+	Pairs  []SystemPromptPair `json:"pairs,omitempty"`
+}
+
+// SystemPromptPair is one example user/assistant turn of a preset.
+type SystemPromptPair struct {
+	User      string `json:"user"`
+	Assistant string `json:"assistant"`
 }
 
 // CavemanScope is one scoped Caveman override, keyed in CavemanScopes by

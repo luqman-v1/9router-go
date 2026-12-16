@@ -41,6 +41,8 @@ type TokenSaverConfig struct {
 	systemPromptEnabled     bool
 	systemPromptPrefix      string
 	systemPromptSuffix      string
+	systemPromptPresets     []db.SystemPromptPreset
+	systemPromptActive      string
 	injectionGuardEnabled   bool
 	reaAllowEnabled         bool
 	toolDedupEnabled        bool
@@ -316,6 +318,29 @@ func (c *TokenSaverConfig) SetSystemPrompt(enabled bool, prefix, suffix string) 
 	c.systemPromptSuffix = suffix
 }
 
+// ActiveSystemPromptPairs returns the example turns of the active custom
+// prompt preset, or nil when no preset is active: a legacy single prompt
+// injects no pairs, exactly as before.
+func (c *TokenSaverConfig) ActiveSystemPromptPairs() []tokensaver.PromptPair {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var preset *db.SystemPromptPreset
+	for i := range c.systemPromptPresets {
+		if c.systemPromptPresets[i].Name == c.systemPromptActive {
+			preset = &c.systemPromptPresets[i]
+			break
+		}
+	}
+	if preset == nil {
+		return nil
+	}
+	pairs := make([]tokensaver.PromptPair, len(preset.Pairs))
+	for i, p := range preset.Pairs {
+		pairs[i] = tokensaver.PromptPair{User: p.User, Assistant: p.Assistant}
+	}
+	return pairs
+}
+
 // InjectionGuardEnabled reports whether the prompt-injection detector is on.
 func (c *TokenSaverConfig) InjectionGuardEnabled() bool {
 	c.mu.RLock()
@@ -489,6 +514,12 @@ func (c *TokenSaverConfig) UpdateFromSettings(s *db.SettingsData) {
 	c.systemPromptEnabled = s.SystemPromptEnabled
 	c.systemPromptPrefix = s.SystemPromptPrefix
 	c.systemPromptSuffix = s.SystemPromptSuffix
+	c.systemPromptPresets = nil
+	c.systemPromptActive = ""
+	if s.SystemPromptPresets != nil {
+		c.systemPromptPresets = s.SystemPromptPresets.Presets
+		c.systemPromptActive = s.SystemPromptPresets.Active
+	}
 	c.reaAllowEnabled = s.ReaAllowEnabled
 	c.toolDedupEnabled = s.ToolDedupEnabled
 	c.compactEnabled = s.CompactEnabled
