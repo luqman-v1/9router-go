@@ -425,9 +425,11 @@ func renameToolReferenceBlock(block map[string]any, clientToolNames map[string]b
 
 // cloakClaudeTools mirrors cloakClaudeTools: renames client tools (those
 // without a "type" — server-side built-ins keep reserved names) with the
-// _ide suffix in tools[] and every tool_use block in messages[], and appends
-// the Claude Code decoy tools. Returns the suffixed→original name map
-// (nil when nothing was renamed).
+// _ide suffix in tools[] and every tool_use block in messages[], leaves
+// CC native names the client declares verbatim, and appends the Claude Code
+// decoy tools. Returns the suffixed→original name map; a CC native name the
+// client declares is recorded as an identity entry so the response decloaker
+// does not read its call as a decoy. nil when nothing was cloaked.
 func cloakClaudeTools(req map[string]any) map[string]string {
 	tools, ok := req["tools"].([]any)
 	if !ok || len(tools) == 0 {
@@ -462,6 +464,12 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 			// tool is forwarded unchanged too — only a full Claude Code set
 			// triggered the old whole-client skip.
 			nativeToolNames[name] = true
+			// Record the name so the response decloaker matches it as a
+			// forwarded client tool instead of reading the decoy branch:
+			// the decoy of this name is filtered out below, so a call in
+			// this name is the client's own tool, and rewriting it into
+			// "[Tool <name> is unavailable]" would drop a real tool call.
+			toolNameMap[name] = name
 			clientDeclarations = append(clientDeclarations, tool)
 			continue
 		}
