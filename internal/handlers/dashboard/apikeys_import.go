@@ -20,6 +20,7 @@ type importApiKeyRequest struct {
 	ID            string   `json:"id"`
 	Key           string   `json:"key"`
 	Name          string   `json:"name"`
+	Note          string   `json:"note"`
 	MachineID     string   `json:"machineId"`
 	AllowedModels []string `json:"allowedModels"`
 }
@@ -56,6 +57,14 @@ func (h *DashboardHandler) HandleImportApiKey(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "name is too long")
 		return
 	}
+	// The note rides the same path as the name (#2626): the export carries it
+	// so an import replaying that export restores it, and the same bound keeps
+	// an unbounded one off the list.
+	req.Note = strings.TrimSpace(req.Note)
+	if len(req.Note) > maxAPIKeyNoteLen {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "note is too long")
+		return
+	}
 	if req.Key == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "key is required")
 		return
@@ -65,6 +74,7 @@ func (h *DashboardHandler) HandleImportApiKey(w http.ResponseWriter, r *http.Req
 		ID:            req.ID,
 		Key:           req.Key,
 		Name:          req.Name,
+		Note:          req.Note,
 		MachineID:     req.MachineID,
 		AllowedModels: req.AllowedModels,
 	})
@@ -109,6 +119,7 @@ func importApiKeyResponse(result db.ImportApiKeyResult, allowedModels []string) 
 		"id":            k.ID,
 		"key":           apiKeyDisplay(k),
 		"name":          k.Name,
+		"note":          stringOrEmpty(k.Note),
 		"machineId":     k.MachineID,
 		"allowedModels": allowedModels,
 		"isActive":      k.IsActive,

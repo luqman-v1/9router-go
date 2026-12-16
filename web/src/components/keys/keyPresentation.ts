@@ -81,6 +81,28 @@ export function compactTokens(n: number): string {
   return String(n)
 }
 
+// The bounds the edit dialog enforces client-side, matching the server's
+// rejections in apikeys_policy.go (issue #2626). A maxLength here keeps the
+// operator from typing past the limit the server would refuse; the server
+// still rejects an over-long value from a scripted caller.
+export const API_KEY_NAME_MAX = 100
+export const API_KEY_NOTE_MAX = 500
+
+// The note as the list renders it. A missing or whitespace-only note is the
+// empty string, so the row renders no note line rather than a blank one.
+export function keyNote(k: APIKey): string {
+  return (k.note ?? '').trim()
+}
+
+// The save body of the edit dialog: the name and the note, each trimmed the
+// way the server trims them. The note is always sent — as the empty string
+// when the operator cleared it — because the server reads a missing field as
+// "leave the stored value alone", so omitting it would silently keep the old
+// note instead of clearing it.
+export function keyEditPayload(name: string, note: string): { name: string; note: string } {
+  return { name: name.trim(), note: note.trim() }
+}
+
 // Status, policy and creation date share one multi-line cell in the table
 // rather than three columns: an operator reads them as facts about the same
 // key, and the separate columns made the table wider than the row content
