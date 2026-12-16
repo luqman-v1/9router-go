@@ -1365,6 +1365,12 @@ func TestGeminiWebCatalogueNamesAllResolve(t *testing.T) {
 		t.Fatal("gemini-web publishes no models")
 	}
 	for _, name := range catalogued {
+		// An image-kind model (gemini-image, upstream kind image) is served by
+		// the image-generation lane, not the chat executor, so it carries no
+		// chat-registry entry — its catalog row is the image lane's.
+		if providers.ProviderModelKinds["gemini-web"][name] == "image" {
+			continue
+		}
 		if geminiWebResolveModel(registry, name) == nil {
 			t.Errorf("catalogued model %q matches no registry entry, so it can never be served", name)
 		}
