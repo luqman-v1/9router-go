@@ -14,10 +14,9 @@ import (
 // reasoning tokens.
 func commandCodeNDJSONResponder() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// CLI v1.88.5 (upstream decolua/9router@b114fa9f moved the identity
-		// version from 1.88.0); the fake upstream gates on the same value the
-		// executor now sends.
-		if got := r.Header.Get("x-command-code-version"); got != "1.88.5" {
+		// CLI v1.96.1 (upstream decolua/9router@de47e14a, v0.6.3); the fake
+		// upstream gates on the same value the executor now sends.
+		if got := r.Header.Get("x-command-code-version"); got != "1.96.1" {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"success":false,"error":{"code":"FORBIDDEN","status":403,"message":"bad identity headers"}}`))
 			return
