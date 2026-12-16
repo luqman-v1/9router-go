@@ -751,3 +751,29 @@ func TestBuildCommandcodeBody_ReasoningBlock(t *testing.T) {
 		})
 	}
 }
+
+// TestForwardCommandcodeSendsCurrentCLIVersion pins the static identity the
+// gateway sends upstream: the x-command-code-version must match the CLI build
+// upstream's registry declares (decolua/9router@de47e14a, released v0.6.3).
+func TestForwardCommandcodeSendsCurrentCLIVersion(t *testing.T) {
+	var gotVersion, gotUA, gotEnv string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotVersion = r.Header.Get("x-command-code-version")
+		gotUA = r.Header.Get("User-Agent")
+		gotEnv = r.Header.Get("x-cli-environment")
+		_, _ = w.Write([]byte(`{"type":"text-delta","text":"ok"}` + "\n" + `{"type":"finish","finishReason":"stop"}` + "\n"))
+	}))
+	defer srv.Close()
+	if err := ForwardCommandcode(httptest.NewRecorder(), &Request{
+		Config: &providers.ProviderConfig{BaseURL: srv.URL}, Client: srv.Client(),
+		Body: []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`),
+	}); err != nil {
+		t.Fatalf("forward: %v", err)
+	}
+	if gotVersion != "1.96.1" {
+		t.Errorf("x-command-code-version = %q, want %q (upstream decolua/9router@de47e14a)", gotVersion, "1.96.1")
+	}
+	if gotUA != "cli" || gotEnv != "production" {
+		t.Errorf("identity headers changed: ua=%q env=%q", gotUA, gotEnv)
+	}
+}
