@@ -211,6 +211,18 @@ func TestXiaomiMimoCatalogCarriesV26(t *testing.T) {
 		d := GetCapabilitiesDetailForModel("xiaomi-mimo", model)
 		if d.ContextWindow != 1048576 {
 			t.Errorf("xiaomi-mimo/%s contextWindow = %d, want 1048576", model, d.ContextWindow)
+// TestOllamaLocalCatalogCarriesClef pins the local System One ids upstream
+// added (decolua/9router@5f925cf9): clef and clef-flash are published on the
+// ollama-local lane and classified systemone so they stay out of the chat
+// list. Upstream publishes no window for either id, so the floor is the honest
+// resolution — asserted as-is, no invented number (§3.E).
+func TestOllamaLocalCatalogCarriesClef(t *testing.T) {
+	for _, model := range []string{"clef", "clef-flash"} {
+		if !lo.Contains(ProviderModels["ollama-local"], model) {
+			t.Errorf("ollama-local catalog does not publish %s (upstream decolua/9router@5f925cf9)", model)
+		}
+		if got := ProviderModelKinds["ollama-local"][model]; got != "systemone" {
+			t.Errorf("%s kind = %q, want systemone", model, got)
 		}
 	}
 }
