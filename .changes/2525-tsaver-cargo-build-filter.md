@@ -1,3 +1,0 @@
-### TokenSaver / RTK
-
-- New `cargo-build.json` RTK family: `cargo build|check|clippy|fix` and `rustc` output keeps every compiler diagnostic and its code span byte-identical (`error[E…]:`, `warning:`, ` --> file:line:col`, `N | source`, gutter ` |`, `  = help:`/`  = note:`, `error: could not compile …`, `Finished …`) while dropping compile progress (`Compiling`/`Downloading`/`Updating`/`Blocking`/`Locking`). `cargo test` keeps its own family and `cargo run` program output is never filtered.

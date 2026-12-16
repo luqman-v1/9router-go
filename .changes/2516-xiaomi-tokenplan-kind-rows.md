@@ -1,3 +1,0 @@
-### Fixed
-
-- **Xiaomi Token Plan** (`xiaomi-tokenplan` / `xmtp`): the registry now declares the service kinds upstream marks on the live Token Plan catalog — `mimo-v2.5-asr` → `stt`, `mimo-v2.5-tts` / `-voiceclone` / `-voicedesign` → `tts` (upstream `decolua/9router@5e54377b`). Previously only the name signal reached the TTS ids and `mimo-v2.5-asr` — whose id carries no tts/audio signal — leaked into the `/v1/models` LLM list. Breaking changes: None.

@@ -1,4 +1,0 @@
-- The Antigravity wrapper carries the native trajectory labels beside the requestId (`last_step_index`, `trajectory_id`, `used_claude`, `used_claude_conservative`), derived from the id's own trajectory and step so the two cannot disagree (upstream `2ed59a16`).
-- Pure tool-result turns drop Claude Code's rolling `<total_tokens>` budget block — Vertex rejects it inside a tool result — and order the responses first.
-- Claude Code bullet lines, Codex CLI and ZCode identity lines, the interactive-agent line, and the dual-use / pasted-content spellings the local rows miss are stripped from system prompts and tool descriptions; a system instruction left empty is dropped (upstream `46acf3c6`). The canonical Claude Code identity sentence keeps this repo's rewrite-to-Antigravity contract and the authorized security-testing disclaimer is kept, both divergences named in the PR.
-- The per-request 429 budget and refusal replay follow in their own PR.

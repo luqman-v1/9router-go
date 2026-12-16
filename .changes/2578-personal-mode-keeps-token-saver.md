@@ -1,4 +1,0 @@
-### fix(setup): keep the Token Saver tab visible in Personal mode
-
-- The first-run setup wizard's Personal mode wrote a sidebar hide list of `plans`, `token-saver` and `jailbreak`, so a single-operator install lost the Token Saver tab with nothing in the UI promising that — the wizard copy says "Plans, budgets and prompt presets are hidden", and the dashboard's own canonical default hides only Plans and Persona. Personal mode now hides exactly the two surfaces that only matter when someone else spends the quota.
-- Existing deployments are unaffected code-side: the stored hide list is settings data, and an operator who wants the tab back toggles it in Settings → Feature Visibility. The integration case now fails if Personal ever hides `token-saver` again.

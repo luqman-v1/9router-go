@@ -1,4 +1,0 @@
-### fix(codebuddy): emit a single valid SSE completion when upstream frames are malformed
-
-- A CodeBuddy upstream error event that spells the failure as `{"type":"error",...}` without an `error` object is now classified as an in-band error: the turn fails with a typed upstream error and the combo rotates, instead of the frame being relayed verbatim with a fabricated `finish_reason:"stop"` appended (port of decolua/9router 84fac8ce, issue #2326).
-- The other malformed shapes upstream normalizes are pinned by a new lane-level suite against a fake CodeBuddy stream: empty `finish_reason` padding relays as `null`, a split or duplicated `[DONE]` reaches the client exactly once, a missing terminal gains one `stop`/`tool_calls` chunk, a real `length` finish is preserved, and `error`-object frames fail the turn without a fabricated success.

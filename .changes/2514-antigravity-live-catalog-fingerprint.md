@@ -1,3 +1,0 @@
-### Fixed
-
-- **Antigravity**: the dashboard's live model catalog for an Antigravity connection sends the `X-Client-Name` / `X-Client-Version` fingerprint headers every other Antigravity lane already sends; Google answered the per-account `v1internal:fetchAvailableModels` probe with 403 without them, so the model picker showed a stale or empty list. Upstream `decolua/9router@c779db2b`. Breaking changes: None.

@@ -1,3 +1,0 @@
-### TokenSaver / RTK
-
-- New `journalctl.json` RTK family: journal output keeps its error/warning window verbatim (error vocabulary, `warning`, `Out of memory`, `killed process`, `cannot`/`could not`/`unable to`, `timeout`/`unreachable`/`refused`/`denied`, `kernel:` payloads are byte-identical) while lifecycle chatter and restart-loop bookkeeping (`-- Logs begin at`, `systemd[1]: Started/Stopped/Created slice/Reached target/Consumed …`, `Scheduled restart job, restart counter is at …`) drop.

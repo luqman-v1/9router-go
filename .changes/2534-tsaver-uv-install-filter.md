@@ -1,3 +1,0 @@
-### TokenSaver / RTK
-
-- `uv pip install`/`uv sync` output keeps its resolved-requirement summaries: `uv-sync.json` no longer drops the `Resolved …`/`Installed …` lines it was also configured to keep, so `Resolved 24 packages in 428ms` + `Installed 24 packages in 104ms` survive byte-identical while the `+ pkg==ver` progress list, `Prepared …` and blank lines drop. Resolution errors stay verbatim, `pip.json` is unchanged.

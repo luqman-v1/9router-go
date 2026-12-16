@@ -1,4 +1,0 @@
-- Audio uploads transcribe over the documented Gemini Live socket (upstream `34a51924`, v0.5.131): `wss://…/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, the top-level `setupComplete` ack gating streaming, `realtimeInput.audio` PCM16 chunks closed by `audioStreamEnd`, and up-front ffmpeg decode of containers with raw 16 kHz PCM skipping the decoder.
-- The goAway byte-offset resume is dropped (a fresh socket is a fresh session) and an aborted request closes the session with `504 Transcription cancelled`.
-- `gemini-3.5-transcribe-live` answers with TEXT response modality and no system instruction; conversational live models keep AUDIO plus the prompt-derived instruction. The model is registered on the Live transport in the registry and the web catalog.
-- `decodePCMAudio(ctx, bytes, sampleRate)` is now the shared bounded decoder for the Codex and Gemini Live STT lanes (413 on oversize, 120 s cap, temp dir removed on both exits).

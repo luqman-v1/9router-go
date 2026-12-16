@@ -1,3 +1,0 @@
-### TokenSaver / RTK
-
-- New `jvm-build.json` RTK family: `javac`/`mvn`/`./mvnw` output keeps every compiler diagnostic and its source span byte-identical (`Foo.java:4: error: …`, source echo, caret lines, `symbol:`/`location:` details, `1 error`/`1 warning`, `[ERROR] … Foo.java:[12,5] …`, `[INFO] BUILD SUCCESS/FAILURE`, `Total time`) while dropping javac `-verbose` annotations and maven banner/progress noise. Gradle keeps its existing family and `java` program output is never filtered.

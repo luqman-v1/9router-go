@@ -1,5 +1,0 @@
-### feat(providers): ChatGPT plan and WorkBuddy providers
-
-- ChatGPT (plan) and WorkBuddy (Tencent) providers (upstream `decolua/9router` `91c02d64`): registry entries, aliases (`cgt`, `chatgpt-plan`, `siwc` / `wb`, `work-buddy`, `tencent-workbuddy`), model seeds, codex-family caps, the Responses-API forward for the plan lane and the streaming WorkBuddy forward with derived conversation-attribution headers.
-- OAuth wiring for both providers (upstream `decolua/9router` `7320a4b0`): "Sign in with ChatGPT" loopback-proxy endpoints (`/api/oauth/chatgpt/start-proxy|poll-status|stop-proxy`), WorkBuddy device flow, token refreshers, dashboard connect rows and OAuth-modal support.
-- OpenDesign device sign-in (upstream `decolua/9router` `d64241e6`) was not ported: OpenDesign already exists in this fork at parity.

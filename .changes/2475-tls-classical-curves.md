@@ -1,8 +1,0 @@
-# 2475 — fix(tls): offer classical curve fallbacks by default
-
-Upstream parity: decolua/9router `bcab1426` (merged).
-
-- `internal/constants/transport.go`: `TLSCurvePreferences()` — the outbound transport offers `X25519`, `P-256`, `P-384` by default, installing them as `TLSClientConfig.CurvePreferences` in `HTTPTransportConfig.Configure` (so every transport built from it gets the list). Go's own default leads with the PQ-hybrid groups (`X25519MLKEM768` and friends), which some ISP DPI resets; the classical list passes, with P-256/P-384 as the fallback for older servers. `MinVersion`, cipher suites and certificate verification are untouched — a fallback list, not a weakened floor.
-- `NINEROUTER_TLS_ECDH_CURVE` (upstream's own override name) accepts a colon-separated group list (`X25519`, `P-256`, `P-384`, `P-521`, `X25519MLKEM768`); unset, empty, or all-unusable falls back to the default so the transport never ends up with no usable curve.
-- `internal/proxy/proxy.go`: `InsecureClientFor` mutates the shared transport's TLS config instead of replacing it, so the certificate-verification retry keeps the classical fallbacks — it dials the same DPI'd path that failed the first time.
-- Verified red-first on a pristine `origin/main` worktree (tests failed: `CurvePreferences = [], want [X25519 CurveP256 CurveP384]`), then green for `./internal/constants/` and `./internal/proxy/`; `gofmt -s` clean, `golangci-lint --new-from-rev` 0 issues, `make build` (copied `web/dist`) clean.

@@ -1,2 +1,0 @@
-- A failed PKCE token exchange answers an actionable message instead of the raw failure body: the body is bounded at 8 KiB, a provider's JSON OAuth error keeps its `error_description`, and a non-JSON body names the token endpoint host and reports that a proxy or CDN between the host and the provider failed the request (#2313).
-- A transport failure names the token endpoint URL, so an unreachable provider is distinguishable from a rejected code.

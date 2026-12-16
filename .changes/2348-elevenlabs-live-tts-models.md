@@ -1,3 +1,0 @@
-- ElevenLabs TTS model choices come from the account's live catalog (upstream `72ad720c`, v0.5.123): `GET /api/media-providers/tts/elevenlabs/models` fetches `/v1/models` with the connection key, keeps only TTS-capable non-alpha models, and caches the list 24h per API key.
-- The dashboard TTS model picker merges the live catalog with builtin dedupe, so newly published ElevenLabs models appear without a gateway release.
-- Without a key, on a failed fetch, or on an empty account catalog the route answers the builtin list (`source: "static"`) instead of an error, matching the upstream fallback.
