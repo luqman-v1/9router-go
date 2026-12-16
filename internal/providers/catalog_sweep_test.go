@@ -175,3 +175,25 @@ func TestCommandcodeCatalogCarriesFableAndCarbon(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenRouterTTSSpeechLane pins the OpenRouter TTS port (upstream
+// decolua/9router@689b2138): the speech models ride /audio/speech instead of
+// the chat lane, and the two models upstream added are published and
+// classified tts so they never enter the chat list.
+func TestOpenRouterTTSSpeechLane(t *testing.T) {
+	cfg, ok := KnownProviders["openrouter"]
+	if !ok {
+		t.Fatal("openrouter provider missing")
+	}
+	if cfg.TTSURL != "https://openrouter.ai/api/v1/audio/speech" {
+		t.Errorf("openrouter TTSURL = %q, want the speech endpoint (upstream decolua/9router@689b2138)", cfg.TTSURL)
+	}
+	for _, model := range []string{"elevenlabs/eleven-v4-turbo", "fish-audio/drama-3"} {
+		if !lo.Contains(ProviderModels["openrouter"], model) {
+			t.Errorf("openrouter catalog does not publish %s", model)
+		}
+		if got := ProviderModelKinds["openrouter"][model]; got != "tts" {
+			t.Errorf("%s kind = %q, want tts", model, got)
+		}
+	}
+}

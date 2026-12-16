@@ -141,6 +141,10 @@ var KnownProviders = map[string]ProviderConfig{
 		ImageURL:       "https://openrouter.ai/api/v1/images/generations",
 		VideoURL:       "https://openrouter.ai/api/v1/videos",
 		SystemoneURL:   "https://openrouter.ai/api/v1/systemone",
+		// Speech lives on its own endpoint: OpenRouter rejects speech models
+		// sent to Chat Completions and points callers at /audio/speech
+		// (upstream decolua/9router@689b2138).
+		TTSURL: "https://openrouter.ai/api/v1/audio/speech",
 		StaticHeaders: map[string]string{
 			"HTTP-Referer": "https://endpoint-proxy.local",
 			"X-Title":      "Endpoint Proxy",
