@@ -74,8 +74,10 @@ func TestGetPricingForModel_Parity(t *testing.T) {
 			found: true,
 		},
 		{
+			// Upstream repriced the cache read from $1.00 to $0.25 in
+			// decolua/9router@f87e3d0b2 (open-sse/providers/pricing.js).
 			name: "claude-fable-5-1 canonical", provider: "anthropic", model: "claude-fable-5-1",
-			want:  ModelPricing{InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
+			want:  ModelPricing{InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 0.25, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
 			found: true,
 		},
 		{
