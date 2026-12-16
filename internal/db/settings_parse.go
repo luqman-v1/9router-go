@@ -44,6 +44,77 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	return s, true
 }
 
+// applySystemPromptPresets reads the named custom-prompt presets (upstream
+// parity decolua/9router@a7a2848f). A preset without a name, or with a pair
+// missing a message, is dropped: a half-filled example turn would be
+// prepended to real conversations. The active preset's system text becomes
+// the injected prefix, and a legacy prefix edit lands in the active preset,
+// so both edit surfaces stay in step.
+func applySystemPromptPresets(s *SettingsData, raw map[string]any) {
+	cfg, ok := raw["systemPromptPresets"].(map[string]any)
+	if !ok {
+		return
+	}
+	active := handlerutil.GetString(cfg, "active")
+	var presets []SystemPromptPreset
+	items, _ := cfg["presets"].([]any)
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := strings.TrimSpace(handlerutil.GetString(m, "name"))
+		pairs, ok := presetPairs(m["pairs"])
+		if name == "" || !ok {
+			continue
+		}
+		presets = append(presets, SystemPromptPreset{
+			Name:   name,
+			System: handlerutil.GetString(m, "system"),
+			Pairs:  pairs,
+		})
+	}
+	if len(presets) == 0 {
+		return
+	}
+	if legacy := handlerutil.GetString(raw, "systemPromptPrefix"); legacy != "" {
+		for i := range presets {
+			if presets[i].Name == active {
+				presets[i].System = legacy
+			}
+		}
+	}
+	s.SystemPromptPresets = &SystemPromptPresetConfig{Active: active, Presets: presets}
+	for _, p := range presets {
+		if p.Name == active {
+			s.SystemPromptPrefix = p.System
+		}
+	}
+}
+
+// presetPairs reads a preset's example turns. An absent or empty list is a
+// preset with no pairs; a list with an incomplete pair is refused.
+func presetPairs(v any) ([]SystemPromptPair, bool) {
+	arr, ok := v.([]any)
+	if !ok || len(arr) == 0 {
+		return nil, true
+	}
+	pairs := make([]SystemPromptPair, 0, len(arr))
+	for _, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		user := strings.TrimSpace(handlerutil.GetString(m, "user"))
+		assistant := strings.TrimSpace(handlerutil.GetString(m, "assistant"))
+		if user == "" || assistant == "" {
+			return nil, false
+		}
+		pairs = append(pairs, SystemPromptPair{User: user, Assistant: assistant})
+	}
+	return pairs, true
+}
+
 // applyUserModelPricing reads the operator price overlay (OmniRoute
 // catalogUserPricing.ts pricing source `user`): provider -> model ->
 // {input, output, cached, cache_creation}, the four numeric fields the spec
@@ -292,6 +363,7 @@ func applyPromptSettings(s *SettingsData, raw map[string]any) {
 	if v := handlerutil.GetString(raw, "systemPromptSuffix"); v != "" {
 		s.SystemPromptSuffix = v
 	}
+	applySystemPromptPresets(s, raw)
 	if v, ok := raw["reaAllowEnabled"].(bool); ok {
 		s.ReaAllowEnabled = v
 	}
