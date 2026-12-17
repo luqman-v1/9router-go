@@ -87,6 +87,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Advanced Features',
     entries: [
       { kind: 'link', id: 'playground', label: 'Playground', icon: 'play_circle' },
+      { kind: 'link', id: 'chaos', label: 'Chaos Mode', icon: 'bolt' },
       { kind: 'link', id: 'token-saver', label: 'Token Saver', icon: 'savings' },
       { kind: 'link', id: 'models', label: 'Models', icon: 'tune' },
       { kind: 'link', id: 'security', label: 'Security', icon: 'shield_lock' },
