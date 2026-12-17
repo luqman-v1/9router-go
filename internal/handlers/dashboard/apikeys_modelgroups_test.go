@@ -176,3 +176,33 @@ func TestModelGroupsBackupRoundTrip(t *testing.T) {
 		t.Fatalf("key allowlist after restore = %v, want the group's members", allowed)
 	}
 }
+
+// A scoped apiKeys backup that predates groups carries no modelGroups key: the
+// restore must accept it and leave the target's groups exactly as it found
+// them, instead of refusing the payload or wiping table state the backup never
+// described.
+func TestModelGroupsLegacyScopedBackupLeavesGroupsAlone(t *testing.T) {
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+
+	if err := repo.SetModelAccessGroup("beta", []string{"gpt-4o"}); err != nil {
+		t.Fatalf("SetModelAccessGroup: %v", err)
+	}
+
+	legacy := map[string]any{
+		"scope":   map[string]any{"sections": []any{"apiKeys"}},
+		"apiKeys": []any{},
+	}
+	if _, err := h.importDatabase(context.Background(), legacy, backupScope{Sections: []string{"apiKeys"}}, false); err != nil {
+		t.Fatalf("importDatabase (legacy payload): %v", err)
+	}
+
+	groups, err := repo.GetModelAccessGroups()
+	if err != nil {
+		t.Fatalf("GetModelAccessGroups: %v", err)
+	}
+	if len(groups) != 1 || groups[0].Name != "beta" || !sameSet(groups[0].Models, []string{"gpt-4o"}) {
+		t.Fatalf("groups = %v, want the pre-existing beta row left alone", groups)
+	}
+}

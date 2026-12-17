@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -367,7 +368,18 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		return nil, err
 	}
 
-	for _, wipe := range importWipes(scope) {
+	// A scoped apiKeys backup that predates groups carries no `modelGroups`
+	// key: it describes nothing about that table, so the restore leaves the
+	// target's groups exactly as it found them instead of wiping them. A
+	// payload that carries the key (even empty) declares the groups state and
+	// gets the wipe.
+	wipes := importWipes(scope)
+	if _, hasGroups := payload["modelGroups"]; !hasGroups {
+		wipes = slices.DeleteFunc(wipes, func(w importWipe) bool {
+			return strings.Contains(w.stmt, "model_access_groups")
+		})
+	}
+	for _, wipe := range wipes {
 		if _, err := tx.ExecContext(ctx, wipe.stmt, wipe.args...); err != nil {
 			return nil, err
 		}

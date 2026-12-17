@@ -243,8 +243,16 @@ func payloadKeysInScope(payload map[string]any, scope backupScope) error {
 	owned := make(map[string]bool)
 	for _, section := range scope.Sections {
 		for _, key := range backupSectionKeys[section] {
+			// A backup that predates groups carries no `modelGroups` key: it
+			// describes nothing about that table, so absence is tolerated
+			// (and the restore leaves the target's groups alone). A key that
+			// IS present must still be a valid collection.
+			value, present := payload[key]
+			if !present && key == "modelGroups" {
+				continue
+			}
 			// Only an explicit empty collection authorizes clearing a table.
-			if !validScopedCollection(key, payload[key]) {
+			if !validScopedCollection(key, value) {
 				return fmt.Errorf("missing or invalid %s in scoped backup", key)
 			}
 			owned[key] = true
