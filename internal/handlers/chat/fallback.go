@@ -383,7 +383,7 @@ func (h *ChatHandler) handleAccountFallback(
 		} else {
 			lastErr = err
 			observ.IncFallback(provider, model, observ.FallbackReasonUpstreamError)
-			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 0, err, time.Since(attemptStart).Milliseconds())
+			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 0, redactStructuredTOSError(provider, err), time.Since(attemptStart).Milliseconds())
 			var ue *upstreamError
 			if errors.As(lastErr, &ue) {
 				if ue.StatusCode == http.StatusTooManyRequests || ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden {
@@ -431,6 +431,12 @@ func (h *ChatHandler) handleAccountFallback(
 			h.recordModelDeprecation(ctx, provider, model, connObj.ID, ue)
 			excludeIDs = append(excludeIDs, connObj.ID)
 			lastErr = ue
+			continue
+		}
+		// A structured Antigravity ToS verdict applies to the account, not a model.
+		// Do not persist the upstream body: it may contain an appeal token.
+		if errors.As(lastErr, &ue) && h.quarantineAntigravityTOS(ctx, provider, connObj.ID, ue) {
+			excludeIDs = append(excludeIDs, connObj.ID)
 			continue
 		}
 		// A model-level fault that is not a permanent deprecation (404,
@@ -606,6 +612,20 @@ func (h *ChatHandler) handleAccountFallback(
 		return opencodeClosureError(provider, model, lastErr)
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
+}
+
+// quarantineAntigravityTOS handles the account-level verdict for both routing paths.
+func (h *ChatHandler) quarantineAntigravityTOS(ctx context.Context, provider, connID string, ue *upstreamError) bool {
+	if provider != "antigravity" || ue == nil || !providers.IsAntigravityStructuredTOS(ue.StatusCode, ue.Body) {
+		return false
+	}
+	if !handlerutil.IsProbeContext(ctx) {
+		if _, _, err := h.Repo.RecordConnectionAccountBanFailure(ctx, connID); err != nil {
+			log.Warn("fallback", "account ban lock failed", "conn", connID, "error", err)
+		}
+		h.getSessionAffinity().EvictConnection(connID)
+	}
+	return true
 }
 
 // isProxyEgressRefusal reports the local "pool assigned but unusable"

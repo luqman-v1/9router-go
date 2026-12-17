@@ -322,7 +322,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 						}
 					}
 				}
-				RecordAttemptFromContext(ctx, connID, connObjName(picked), modelInfo.Provider, modelInfo.Model, 0, fwdErr, time.Since(attemptStart).Milliseconds())
+				RecordAttemptFromContext(ctx, connID, connObjName(picked), modelInfo.Provider, modelInfo.Model, 0, redactStructuredTOSError(modelInfo.Provider, fwdErr), time.Since(attemptStart).Milliseconds())
 				if fwdErr != nil && connID != "" {
 					tried = append(tried, connID)
 				}
@@ -440,6 +440,14 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) {
+						// A structured Antigravity ToS verdict applies to the account,
+						// not to this request: park it even when this combo's fallback
+						// triggers exclude 403.
+						if h.quarantineAntigravityTOS(ctx, modelInfo.Provider, connID, ue) {
+							retry.note(ue)
+							lastErr = ue
+							continue
+						}
 						// Same contract as the OpenAI loop: a 410 naming a dead
 						// model is a provider-wide fact, so it is recorded and
 						// the next combo entry is tried (#179). The connection
