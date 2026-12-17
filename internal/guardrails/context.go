@@ -93,23 +93,34 @@ func ApplyBuffered(ctx context.Context, body []byte) ([]byte, error) {
 		return body, nil
 	}
 	p := PolicyFrom(ctx)
-	if p == nil || !p.Engine.Enabled() || len(body) == 0 {
-		return body, nil
+	out := body
+	if p != nil && p.Engine.Enabled() && len(body) != 0 {
+		filtered, decision := ScanResponseBody(p.Engine, body, p.MaskAllow)
+		// A decision that found anything is reported, not only one that
+		// rewrote or refused: log_only and warn exist to record what they saw, so
+		// skipping the sink for them is the one outcome those actions cannot
+		// have. An engine that found nothing returns allow with no findings, so
+		// the guard is the same "did anything happen" test the audit needs.
+		if len(decision.Findings) > 0 {
+			p.AuditDecision(decision)
+		}
+		if decision.Blocked() {
+			return nil, ErrBlocked
+		}
+		out = filtered
 	}
-	filtered, decision := ScanResponseBody(p.Engine, body, p.MaskAllow)
-	// A decision that found anything is reported, not only one that rewrote
-	// or refused: log_only and warn exist to record what they saw, so
-	// skipping the sink for them is the one outcome those actions cannot
-	// have. An engine that found nothing returns allow with no findings, so
-	// the guard is the same "did anything happen" test the audit needs.
-	if len(decision.Findings) == 0 {
-		return filtered, nil
+	// The request's response_format json_schema (#2719) is judged here too:
+	// it rides its own context key, so it is armed by the request alone and
+	// runs for installs with no policy at all.
+	if rs := ResponseSchemaFrom(ctx); rs != nil && len(out) != 0 {
+		if d := rs.checkBody(ctx, p, out); d != nil {
+			reportSchemaDecision(p, rs, d)
+			if d.Blocked() {
+				return nil, ErrBlocked
+			}
+		}
 	}
-	p.AuditDecision(decision)
-	if decision.Blocked() {
-		return nil, ErrBlocked
-	}
-	return filtered, nil
+	return out, nil
 }
 
 // ApplyOutbound is the writer-level tap for a streamed response.
@@ -131,5 +142,12 @@ func ApplyOutbound(ctx context.Context, w http.ResponseWriter, format StreamForm
 	// target the policy was resolved for. Outbound's own Target is empty —
 	// it knows the wire format, not the key or the model — and an audit row
 	// written with it cannot say which request the finding belonged to.
-	return NewOutboundFor(w, p.Engine, func(d Decision, _ Target) { p.AuditDecision(&d) }, format, p.MaskAllow)
+	out := NewOutboundFor(w, p.Engine, func(d Decision, _ Target) { p.AuditDecision(&d) }, format, p.MaskAllow)
+	if out != nil {
+		// The request's response_format json_schema (#2719) is judged when
+		// the stream ends: the text is accumulated as the frames arrive and
+		// validated once nothing can extend it.
+		out.schema = ResponseSchemaFrom(ctx)
+	}
+	return out
 }

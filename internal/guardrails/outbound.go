@@ -106,6 +106,13 @@ type Outbound struct {
 	heldFrames []pendingFrame
 	// frame accumulates raw bytes until a complete event is available.
 	frame bytes.Buffer
+	// schema is the request's response_format json_schema (#2719), judged
+	// when the stream ends. Its verdict is audit-only: the bytes are on the
+	// wire before the last frame lands, so no action can take them back.
+	schema *ResponseSchema
+	// accText is the stream's full model text, accumulated only when a
+	// schema needs it.
+	accText strings.Builder
 	// blocked latches once a block action fires: the stream is cut and no
 	// further upstream bytes reach the client.
 	blocked bool
@@ -185,10 +192,30 @@ func (o *Outbound) Close() {
 		if err := o.flushHeld(); err != nil {
 			return
 		}
+		o.checkStreamSchema()
 	}
 	o.writeTerminalFrames()
 	if f, ok := o.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
+	}
+}
+
+// checkStreamSchema judges the stream's accumulated model text against the
+// request's response_format json_schema (#2719). It runs once, after the last
+// frame, and only reports: the answer is already on the wire, so the audit row
+// is the whole verdict a stream can carry.
+func (o *Outbound) checkStreamSchema() {
+	if o.schema == nil || o.accText.Len() == 0 {
+		return
+	}
+	d := o.schema.checkStream(o.accText.String(), o.engine)
+	if d == nil {
+		return
+	}
+	if o.audit != nil {
+		o.audit(*d, Target{})
+	} else if o.schema.Audit != nil {
+		o.schema.Audit(*d, Target{})
 	}
 }
 
@@ -206,6 +233,11 @@ func (o *Outbound) handleEvent(event []byte) error {
 	if decoded, ok := decodeOrNil(payload); isData && ok {
 		frame.payload = decoded
 		frame.text = joinText(payloadText(decoded))
+		if o.schema != nil {
+			// The schema judges the whole answer at Close, so every frame's
+			// text is kept, not only the masking window's share.
+			o.accText.WriteString(frame.text)
+		}
 	}
 
 	// The block is judged over the whole window, not just the new frame: the
