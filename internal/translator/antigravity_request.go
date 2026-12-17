@@ -426,7 +426,6 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 	}
 
 	contentCount := 1
-	var cleanedReq *GeminiRequest
 	var geminiReq GeminiRequest
 	if err := json.Unmarshal(geminiBody, &geminiReq); err == nil {
 		contentCount = len(geminiReq.Contents)
@@ -458,30 +457,22 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 				}
 			}
 		}
-		cleanedReq = stripped
+		// The inner Gemini request must not carry labels: Google generateContent
+		// rejects an unknown "labels" field at the request root ("Unknown name
+		// labels"). Native trajectory labels live on the wrapper only.
+		stripped.Labels = nil
+		if cleanedBytes, err := json.Marshal(stripped, json.Deterministic(true)); err == nil {
+			geminiBody = cleanedBytes
+		}
 	}
 
-	// One identity per call: the wrapper's requestId and the labels riding
-	// inside the request beside sessionId are derived from the same
-	// trajectory and step, so the two can never contradict each other
-	// (upstream 2ed59a16).
+	// One identity per call: the wrapper's requestId and the wrapper labels are
+	// derived from the same trajectory and step so they cannot contradict each
+	// other (upstream 2ed59a16). Inner request carries no labels.
 	requestID := antigravityBuildRequestID(sess, modelName, "agent", contentCount)
 	var identityLabels map[string]string
 	if labels, ok := antigravityIdentityForID(requestID, modelName); ok {
 		identityLabels = labels
-	}
-	if cleanedReq != nil {
-		if cleanedReq.Labels == nil {
-			cleanedReq.Labels = make(map[string]string, len(identityLabels))
-		}
-		for k, v := range identityLabels {
-			// The identity wins on collision: caller labels are metadata
-			// the IDE sends; the identity labels describe the wire id.
-			cleanedReq.Labels[k] = v
-		}
-		if cleanedBytes, err := json.Marshal(cleanedReq, json.Deterministic(true)); err == nil {
-			geminiBody = cleanedBytes
-		}
 	}
 	geminiBody = hardenAntigravityRequest(geminiBody, modelName)
 	geminiBody = antigravityCanonicalThinkingLevel(geminiBody)
@@ -496,8 +487,9 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 		RequestID: requestID,
 		Request:   geminiBody,
 	}
-	// Native trajectory labels beside the id: the same labels the inner
-	// request carries.
+	// Native trajectory labels beside the id: wrapper-only metadata; the inner
+	// Gemini request must not carry labels (Google rejects unknown field
+	// "labels" on generateContent).
 	if identityLabels != nil {
 		wrapper.Labels = identityLabels
 	}
