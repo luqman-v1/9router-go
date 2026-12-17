@@ -23,13 +23,13 @@ func imageOnlyRequest(url string) *translator.OpenAIRequest {
 // every image-only prompt collapsed onto one entry and served another user's
 // image response.
 func TestBuildCacheKey_SeparatesNonTextContent(t *testing.T) {
-	a := BuildCacheKey("", imageOnlyRequest("data:image/png;base64,AAAAAAAA"), nil)
-	b := BuildCacheKey("", imageOnlyRequest("data:image/png;base64,BBBBBBBB"), nil)
+	a := BuildCacheKey("", imageOnlyRequest("data:image/png;base64,AAAAAAAA"), nil, "")
+	b := BuildCacheKey("", imageOnlyRequest("data:image/png;base64,BBBBBBBB"), nil, "")
 
 	if a == b {
 		t.Fatal("different image payloads produced the same cache key")
 	}
-	if a != BuildCacheKey("", imageOnlyRequest("data:image/png;base64,AAAAAAAA"), nil) {
+	if a != BuildCacheKey("", imageOnlyRequest("data:image/png;base64,AAAAAAAA"), nil, "") {
 		t.Fatal("cache key is not deterministic for identical input")
 	}
 }
@@ -46,7 +46,7 @@ func TestBuildCacheKey_SeparatesFilePayloads(t *testing.T) {
 		}
 	}
 
-	if BuildCacheKey("", withFile("AAA"), nil) == BuildCacheKey("", withFile("BBB"), nil) {
+	if BuildCacheKey("", withFile("AAA"), nil, "") == BuildCacheKey("", withFile("BBB"), nil, "") {
 		t.Fatal("different file payloads produced the same cache key")
 	}
 }
@@ -65,7 +65,7 @@ func TestBuildCacheKey_SeparatesUntypedImagePayloads(t *testing.T) {
 		}
 	}
 
-	if BuildCacheKey("", build("data:image/png;base64,AAAAAAAA"), nil) == BuildCacheKey("", build("data:image/png;base64,BBBBBBBB"), nil) {
+	if BuildCacheKey("", build("data:image/png;base64,AAAAAAAA"), nil, "") == BuildCacheKey("", build("data:image/png;base64,BBBBBBBB"), nil, "") {
 		t.Fatal("untyped content: different image payloads produced the same cache key")
 	}
 }
@@ -97,7 +97,7 @@ func TestBuildCacheKey_SeparatesResponseShapingParameters(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if BuildCacheKey("", tt.a, nil) == BuildCacheKey("", tt.b, nil) {
+			if BuildCacheKey("", tt.a, nil, "") == BuildCacheKey("", tt.b, nil, "") {
 				t.Fatal("requests that produce different completions share a cache key")
 			}
 		})
@@ -108,7 +108,7 @@ func TestBuildCacheKey_SeparatesResponseShapingParameters(t *testing.T) {
 		r.MaxCompletionTokens = &v
 		return r
 	}
-	if BuildCacheKey("", maxCompletion(16), nil) == BuildCacheKey("", maxCompletion(4096), nil) {
+	if BuildCacheKey("", maxCompletion(16), nil, "") == BuildCacheKey("", maxCompletion(4096), nil, "") {
 		t.Error("max_completion_tokens does not reach the cache key")
 	}
 
@@ -117,7 +117,7 @@ func TestBuildCacheKey_SeparatesResponseShapingParameters(t *testing.T) {
 		r.ReasoningEffort = e
 		return r
 	}
-	if BuildCacheKey("", effort("low"), nil) == BuildCacheKey("", effort("high"), nil) {
+	if BuildCacheKey("", effort("low"), nil, "") == BuildCacheKey("", effort("high"), nil, "") {
 		t.Error("reasoning_effort does not reach the cache key")
 	}
 
@@ -126,15 +126,15 @@ func TestBuildCacheKey_SeparatesResponseShapingParameters(t *testing.T) {
 		r.ParallelToolCalls = &v
 		return r
 	}
-	if BuildCacheKey("", parallel(true), nil) == BuildCacheKey("", parallel(false), nil) {
+	if BuildCacheKey("", parallel(true), nil, "") == BuildCacheKey("", parallel(false), nil, "") {
 		t.Error("parallel_tool_calls does not reach the cache key")
 	}
 
 	// A request that changes nothing must keep producing the same key, or the
 	// cache would never hit.
-	stable := BuildCacheKey("", base(), nil)
+	stable := BuildCacheKey("", base(), nil, "")
 	for range 10 {
-		if BuildCacheKey("", base(), nil) != stable {
+		if BuildCacheKey("", base(), nil, "") != stable {
 			t.Error("cache key is not stable for identical requests")
 			break
 		}
@@ -162,16 +162,16 @@ func TestBuildCacheKey_SeparatesTopPAndStop(t *testing.T) {
 		return r
 	}
 
-	if BuildCacheKey("", withTopP(0.9), nil) == BuildCacheKey("", withTopP(1.0), nil) {
+	if BuildCacheKey("", withTopP(0.9), nil, "") == BuildCacheKey("", withTopP(1.0), nil, "") {
 		t.Error("top_p does not reach the cache key")
 	}
-	if BuildCacheKey("", base(), nil) == BuildCacheKey("", withTopP(0), nil) {
+	if BuildCacheKey("", base(), nil, "") == BuildCacheKey("", withTopP(0), nil, "") {
 		t.Error("an absent top_p shares the cache key with an explicit zero")
 	}
-	if BuildCacheKey("", withStop("END"), nil) == BuildCacheKey("", withStop("STOP"), nil) {
+	if BuildCacheKey("", withStop("END"), nil, "") == BuildCacheKey("", withStop("STOP"), nil, "") {
 		t.Error("stop does not reach the cache key")
 	}
-	if BuildCacheKey("", withStop([]any{"END"}), nil) == BuildCacheKey("", withStop([]any{"STOP"}), nil) {
+	if BuildCacheKey("", withStop([]any{"END"}), nil, "") == BuildCacheKey("", withStop([]any{"STOP"}), nil, "") {
 		t.Error("a stop sequence list does not reach the cache key")
 	}
 }
@@ -235,9 +235,9 @@ func TestBuildCacheKeySeparatesSteer(t *testing.T) {
 		Model:    "gpt-4o",
 		Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
 	}
-	plain := BuildCacheKey("", req, nil)
-	ignoreDeepseek := BuildCacheKey("", req, []byte(`{"ignore":["deepseek"]}`))
-	ignoreGroq := BuildCacheKey("", req, []byte(`{"ignore":["groq"]}`))
+	plain := BuildCacheKey("", req, nil, "")
+	ignoreDeepseek := BuildCacheKey("", req, []byte(`{"ignore":["deepseek"]}`), "")
+	ignoreGroq := BuildCacheKey("", req, []byte(`{"ignore":["groq"]}`), "")
 
 	if plain == ignoreDeepseek || plain == ignoreGroq {
 		t.Error("a steered request shares its semantic key with the unsteered one")
@@ -245,7 +245,29 @@ func TestBuildCacheKeySeparatesSteer(t *testing.T) {
 	if ignoreDeepseek == ignoreGroq {
 		t.Error("two different steers produced the same semantic key")
 	}
-	if BuildCacheKey("", req, nil) != plain {
+	if BuildCacheKey("", req, nil, "") != plain {
 		t.Error("semantic key is not deterministic for a nil steer")
+	}
+}
+
+// A namespace header segments the semantic key per caller on top of session
+// scoping; an empty namespace keeps the historical key byte-identical.
+func TestBuildCacheKeySeparatesNamespace(t *testing.T) {
+	req := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+	}
+	nsA := BuildCacheKey("", req, nil, "tenant-123")
+	nsB := BuildCacheKey("", req, nil, "tenant-456")
+	plain := BuildCacheKey("", req, nil, "")
+
+	if nsA == nsB {
+		t.Error("two namespaces share one semantic key")
+	}
+	if nsA == plain {
+		t.Error("a namespaced request shares its key with the unnamespaced one")
+	}
+	if BuildCacheKey("", req, nil, "") != plain {
+		t.Error("semantic key is not stable for an empty namespace")
 	}
 }

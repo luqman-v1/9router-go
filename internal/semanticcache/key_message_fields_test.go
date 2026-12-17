@@ -34,16 +34,16 @@ func messageRequest(msg translator.OpenAIMessage) *translator.OpenAIRequest {
 // turns that carry different reasoning, a different tool-call payload, or a
 // different tool-result id currently collide and serve each other's response.
 func TestBuildCacheKeySeparatesMessageToolCallsAndReasoning(t *testing.T) {
-	if a, b := BuildCacheKey("", messageRequest(assistantMessage("reason-a", "", toolCall("fetch", `{"a":1}`))), nil),
-		BuildCacheKey("", messageRequest(assistantMessage("reason-b", "", toolCall("fetch", `{"a":1}`))), nil); a == b {
+	if a, b := BuildCacheKey("", messageRequest(assistantMessage("reason-a", "", toolCall("fetch", `{"a":1}`))), nil, ""),
+		BuildCacheKey("", messageRequest(assistantMessage("reason-b", "", toolCall("fetch", `{"a":1}`))), nil, ""); a == b {
 		t.Errorf("reasoning content did not change the cache key")
 	}
-	if a, b := BuildCacheKey("", messageRequest(assistantMessage("reason", "", toolCall("fetch", `{"a":1}`))), nil),
-		BuildCacheKey("", messageRequest(assistantMessage("reason", "", toolCall("fetch", `{"a":2}`))), nil); a == b {
+	if a, b := BuildCacheKey("", messageRequest(assistantMessage("reason", "", toolCall("fetch", `{"a":1}`))), nil, ""),
+		BuildCacheKey("", messageRequest(assistantMessage("reason", "", toolCall("fetch", `{"a":2}`))), nil, ""); a == b {
 		t.Errorf("tool calls did not change the cache key")
 	}
-	if a, b := BuildCacheKey("", messageRequest(assistantMessage("reason", "call-1", toolCall("fetch", `{"a":1}`))), nil),
-		BuildCacheKey("", messageRequest(assistantMessage("reason", "call-2", toolCall("fetch", `{"a":1}`))), nil); a == b {
+	if a, b := BuildCacheKey("", messageRequest(assistantMessage("reason", "call-1", toolCall("fetch", `{"a":1}`))), nil, ""),
+		BuildCacheKey("", messageRequest(assistantMessage("reason", "call-2", toolCall("fetch", `{"a":1}`))), nil, ""); a == b {
 		t.Errorf("tool call id did not change the cache key")
 	}
 }
