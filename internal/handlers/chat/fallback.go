@@ -629,7 +629,7 @@ func isProxyEgressRefusal(err error) bool {
 // failed — but it never cools an account, since the next account may be the
 // one that proves the provider itself is down.
 func failoverWithoutPark(ctx context.Context, w http.ResponseWriter, err error) bool {
-	if err == nil || writerCommitted(w) || isClientCanceled(ctx, err) || isGuardrailBlock(err) {
+	if err == nil || writerCommitted(w) || isClientCanceled(ctx, err) || isGuardrailBlock(err) || isHookRejection(err) {
 		return false
 	}
 	if isRequestDeadline(ctx) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
