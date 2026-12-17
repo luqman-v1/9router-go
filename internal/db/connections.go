@@ -13,8 +13,10 @@ import (
 
 // providerConnectionColumns is the single column list every connection read
 // selects, so a schema addition lands in one place instead of three literals
-// that have to stay in step by hand.
-const providerConnectionColumns = `id, provider, authType, name, email, priority, isActive, data, lastUsedAt, consecutiveUseCount, createdAt, updatedAt`
+// that have to stay in step by hand. The expiry registry columns (issue
+// #2679) ride the same EnsureAdditiveColumns pass as lastUsedAt, so a
+// database that has one has the others.
+const providerConnectionColumns = `id, provider, authType, name, email, priority, isActive, data, lastUsedAt, consecutiveUseCount, createdAt, updatedAt, expiresAt, expiryType, alertDays, lastChecked, note`
 
 // connectionSortOrder mirrors the JavaScript ordering: rows with no priority sort
 // last, ties break on the most recently updated row.
@@ -25,10 +27,13 @@ const connectionSortOrder = `ORDER BY CASE WHEN priority IS NULL THEN 999999 ELS
 // single-row and list readers cannot drift apart in column order.
 func scanConnection(scan func(dest ...any) error, conn *models.ProviderConnection) error {
 	var isActive any
+	var expiresAtVal, expiryTypeVal, lastCheckedVal, noteVal sql.NullString
+	var alertDaysVal sql.NullInt64
 	err := scan(
 		&conn.ID, &conn.Provider, &conn.AuthType, &conn.Name, &conn.Email,
 		&conn.Priority, &isActive, &conn.Data, &conn.LastUsedAt, &conn.ConsecutiveUseCount,
 		&conn.CreatedAt, &conn.UpdatedAt,
+		&expiresAtVal, &expiryTypeVal, &alertDaysVal, &lastCheckedVal, &noteVal,
 	)
 	if err != nil {
 		return err
@@ -47,7 +52,31 @@ func scanConnection(scan func(dest ...any) error, conn *models.ProviderConnectio
 	case nil:
 		conn.IsActive = 0
 	}
+	applyConnectionExpiryScan(conn, expiresAtVal, expiryTypeVal, alertDaysVal, lastCheckedVal, noteVal)
 	return nil
+}
+
+// applyConnectionExpiryScan moves the expiry registry columns onto the model.
+// An empty string is the column default for "nothing tracked", which stays
+// unset on the model so JSON reads it as absent — the unknown status, never
+// a faked date.
+func applyConnectionExpiryScan(conn *models.ProviderConnection, expiresAtVal, expiryTypeVal sql.NullString, alertDaysVal sql.NullInt64, lastCheckedVal, noteVal sql.NullString) {
+	if expiresAtVal.Valid && expiresAtVal.String != "" {
+		conn.ExpiresAt = &expiresAtVal.String
+	}
+	if expiryTypeVal.Valid {
+		conn.ExpiryType = expiryTypeVal.String
+	}
+	if alertDaysVal.Valid {
+		days := int(alertDaysVal.Int64)
+		conn.AlertDays = &days
+	}
+	if lastCheckedVal.Valid && lastCheckedVal.String != "" {
+		conn.LastChecked = &lastCheckedVal.String
+	}
+	if noteVal.Valid && noteVal.String != "" {
+		conn.Note = &noteVal.String
+	}
 }
 
 // CreateProviderConnection inserts a new provider connection carrying just an
@@ -152,13 +181,11 @@ func (r *Repo) GetProviderConnectionByName(provider, authType, name string) (*mo
 		return nil, nil
 	}
 	var conn models.ProviderConnection
-	err := r.db.QueryRow(
+	err := scanConnection(r.db.QueryRowContext(context.Background(),
 		`SELECT `+providerConnectionColumns+` FROM providerConnections
 		 WHERE provider = ? AND authType = ? AND name = ? LIMIT 1`,
 		provider, authType, name,
-	).Scan(&conn.ID, &conn.Provider, &conn.AuthType, &conn.Name, &conn.Email,
-		&conn.Priority, &conn.IsActive, &conn.Data, &conn.LastUsedAt, &conn.ConsecutiveUseCount,
-		&conn.CreatedAt, &conn.UpdatedAt)
+	).Scan, &conn)
 	if isNoRows(err) {
 		return nil, nil
 	}

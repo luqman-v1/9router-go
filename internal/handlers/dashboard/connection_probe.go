@@ -488,4 +488,11 @@ func (h *DashboardHandler) persistProbeResult(ctx context.Context, conn *models.
 		return
 	}
 	_ = h.Repo.UpdateConnectionData(ctx, conn.ID, string(encoded))
+
+	if conn != nil {
+		// Issue #2679: a probe run is a verification of the credential, so
+		// stamp lastChecked for the expiration summary. Best-effort
+		// bookkeeping — a stamp failure must not fail the probe response.
+		_ = h.Repo.UpdateConnectionExpiry(ctx, conn.ID, db.ConnectionExpiryUpdate{StampCheck: true})
+	}
 }

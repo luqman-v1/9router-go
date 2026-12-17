@@ -4,7 +4,9 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
+	"time"
 
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -128,6 +130,26 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 			safe[k] = v
 		}
 	}
+	// Credential expiration registry (issue #2679). Where the registry has a
+	// tracked date it wins over the data blob's expiresAt: the blob's is the
+	// OAuth access token's own short TTL that the refresh loop renews, while
+	// the registry date is what the summary alerts on.
+	if c.ExpiresAt != nil && *c.ExpiresAt != "" {
+		safe["expiresAt"] = *c.ExpiresAt
+	}
+	if c.ExpiryType != "" {
+		safe["expiryType"] = c.ExpiryType
+	}
+	if c.AlertDays != nil {
+		safe["alertDays"] = *c.AlertDays
+	}
+	if c.LastChecked != nil && *c.LastChecked != "" {
+		safe["lastChecked"] = *c.LastChecked
+	}
+	if c.Note != nil && *c.Note != "" {
+		safe["note"] = *c.Note
+	}
+	safe["expiryStatus"] = db.ConnectionExpiryStatus(c.ExpiresAt, c.AlertDays, time.Now().UTC())
 	if psd, ok := data["providerSpecificData"].(map[string]any); ok {
 		out := map[string]any{}
 		for _, f := range []string{

@@ -35,6 +35,18 @@ type ProviderConnection struct {
 	ConsecutiveUseCount *int    `json:"consecutiveUseCount,omitempty"`
 	CreatedAt           string  `json:"createdAt"`
 	UpdatedAt           string  `json:"updatedAt"`
+
+	// Credential expiration registry (issue #2679). expiresAt is the tracked
+	// expiry date (RFC3339) or unset when nothing is tracked — the unknown
+	// status, never a faked date. AlertDays is how far ahead the summary
+	// flags the row (the column defaults to 7; nil reads as the default).
+	// LastChecked is the last verification stamp (a probe run or the write
+	// that changed expiry state), Note is operator-facing free text.
+	ExpiresAt   *string `json:"expiresAt,omitempty"`
+	ExpiryType  string  `json:"expiryType,omitempty"`
+	AlertDays   *int    `json:"alertDays,omitempty"`
+	LastChecked *string `json:"lastChecked,omitempty"`
+	Note        *string `json:"note,omitempty"`
 }
 
 // ProviderNode represents a deployment node / executor config.

@@ -5,9 +5,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/samber/lo"
 
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
@@ -93,6 +95,36 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	hasAPIKey := newAPIKey != ""
 	a, hasIsActive := rawBody["isActive"].(bool)
 
+	// Issue #2679: the credential expiration registry. All four fields are
+	// top-level and previously unhandled here, so nothing upstream of this
+	// block can have consumed them. Omitted = untouched; empty expiryType /
+	// expiresAt = deliberate clear (untracked / unknown); note empty = clear.
+	hasExpiryType := false
+	expiryTypeVal := ""
+	if v, ok := rawBody["expiryType"].(string); ok {
+		hasExpiryType = true
+		expiryTypeVal = strings.TrimSpace(v)
+	}
+	hasExpiresAt := false
+	expiresAtVal := ""
+	if v, ok := rawBody["expiresAt"].(string); ok {
+		hasExpiresAt = true
+		expiresAtVal = strings.TrimSpace(v)
+	}
+	hasAlertDays := false
+	alertDaysVal := 0
+	if v, ok := rawBody["alertDays"].(float64); ok {
+		hasAlertDays = true
+		alertDaysVal = int(v)
+	}
+	hasNote := false
+	noteVal := ""
+	if v, ok := rawBody["note"].(string); ok {
+		hasNote = true
+		noteVal = strings.TrimSpace(v)
+	}
+	hasExpiryFields := hasExpiryType || hasExpiresAt || hasAlertDays || hasNote
+
 	// Upstream normalizeProxyPoolUpdate: null/""/"__none__" unbinds, anything
 	// else must reference an existing pool.
 	proxyPoolID := ""
@@ -121,7 +153,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	}
 
 	// Fast path: if only updating active status
-	if hasIsActive && !hasName && !hasPriority && !hasData && !hasPSD && !hasAssignedModel && !hasProxyPool && !hasAPIKey && !hasAllowPrivate && !hasMediaEnabled && !hasIsMediaActive && !hasDisabledKinds && !hasIgnoreRateLimit {
+	if hasIsActive && !hasName && !hasPriority && !hasData && !hasPSD && !hasAssignedModel && !hasProxyPool && !hasAPIKey && !hasAllowPrivate && !hasMediaEnabled && !hasIsMediaActive && !hasDisabledKinds && !hasIgnoreRateLimit && !hasExpiryFields {
 		if err := h.Repo.SetConnectionStatus(id, a); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -150,6 +182,31 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	isActive := existing.IsActive == 1
 	if hasIsActive {
 		isActive = a
+	}
+
+	// Refused bodies leave the row untouched: every registry field is
+	// validated before either write runs.
+	if hasExpiryType && expiryTypeVal != "" && !db.IsValidConnectionExpiryType(expiryTypeVal) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest,
+			"invalid expiryType "+expiryTypeVal+" (want oauth_token, subscription, api_credits or free_tier_reset)")
+		return
+	}
+	if hasExpiresAt && expiresAtVal != "" {
+		if _, perr := time.Parse(time.RFC3339, expiresAtVal); perr != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest,
+				"invalid expiresAt "+expiresAtVal+" (want an RFC3339 timestamp)")
+			return
+		}
+	}
+	if hasAlertDays && (alertDaysVal < 0 || alertDaysVal > maxConnectionAlertDays) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest,
+			"invalid alertDays (want 0..365)")
+		return
+	}
+	if hasNote && len(noteVal) > maxConnectionNoteLen {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest,
+			"note exceeds max maxConnectionNoteLen")
+		return
 	}
 
 	dataStr := existing.Data
@@ -274,6 +331,25 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	if err := h.Repo.UpdateProviderConnection(id, name, priority, isActive, dataStr); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if hasExpiryFields {
+		u := db.ConnectionExpiryUpdate{}
+		if hasExpiryType {
+			u.ExpiryType = &expiryTypeVal
+		}
+		if hasExpiresAt {
+			u.ExpiresAt = &expiresAtVal
+		}
+		if hasAlertDays {
+			u.AlertDays = &alertDaysVal
+		}
+		if hasNote {
+			u.Note = &noteVal
+		}
+		if err := h.Repo.UpdateConnectionExpiry(r.Context(), id, u); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	if hasIsActive && a {
 		chat.ClearCodexQuotaBlock(id)

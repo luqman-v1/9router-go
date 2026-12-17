@@ -64,6 +64,18 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	{"providerNodes", "queueTimeoutMs", "INTEGER DEFAULT 0"},
 	{"providerNodes", "quotaResetId", "INTEGER DEFAULT 0"},
 	{"providerNodes", "contractExpiresAt", "TEXT DEFAULT ''"},
+	// Combos custom system prompt: mirrors SQLite's goOnlyColumns entry. Its
+	// absence failed every CreateCombo/UpdateCombo on PG with "column
+	// customprompt of relation combos does not exist" (caught by
+	// TestAdditiveColumnParityBetweenEngines).
+	{"combos", "customPrompt", "TEXT DEFAULT ''"},
+	// Credential expiration registry on a connection (issue #2679); mirrors
+	// SQLite's goOnlyColumns entries.
+	{"providerConnections", "expiresAt", "TEXT DEFAULT ''"},
+	{"providerConnections", "expiryType", "TEXT DEFAULT ''"},
+	{"providerConnections", "alertDays", "INTEGER DEFAULT 7"},
+	{"providerConnections", "lastChecked", "TEXT DEFAULT ''"},
+	{"providerConnections", "note", "TEXT DEFAULT ''"},
 }
 
 type pgColumn struct {
