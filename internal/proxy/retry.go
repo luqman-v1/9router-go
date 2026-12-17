@@ -101,6 +101,15 @@ func retryTransientUpstream(
 	return resp, err
 }
 
+// SendWithRetry exposes the shared transient-retry envelope to a lane that
+// owns its own transport (the Claude Code wire), so a 502/503/504 is retried
+// under exactly the policy transientRetryPolicy defines for the shared path.
+// The sender must answer a non-200 with *UpstreamError, as doRequestOnce does,
+// for the status to be recognised.
+func SendWithRetry(ctx context.Context, send func(context.Context) (*http.Response, error)) (*http.Response, error) {
+	return retryTransientUpstream(ctx, send)
+}
+
 // sleepCtx waits for d, or returns early when ctx ends. A plain time.Sleep would
 // keep the request alive for the whole backoff after the client disconnected.
 func sleepCtx(ctx context.Context, d time.Duration) error {

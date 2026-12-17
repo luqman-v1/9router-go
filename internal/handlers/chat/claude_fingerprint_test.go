@@ -10,6 +10,13 @@ import (
 	"9router/proxy/internal/providers"
 )
 
+// claudeResetClampSkewMs is the slack the max-window assertion allows. The
+// clamp is computed against the implementation's own clock reading, which is a
+// few milliseconds after the test's, and the two reads straddling a millisecond
+// boundary used to fail the assertion for no behavioural reason (flaky under
+// -race, where every read is slower).
+const claudeResetClampSkewMs = 50
+
 // RED-first suite for the remaining upstream delta of decolua/9router 85e9243f
 // ("fix(claude): align OAuth fingerprint and request shaping with the CLI").
 // Every symbol referenced here is undefined on a pristine origin/main, so the
@@ -427,7 +434,7 @@ func TestParseClaudeResetMs(t *testing.T) {
 	if !ok || !ok2 {
 		t.Fatal("unix-seconds reset not parsed")
 	}
-	if capped > nowMs+int64(maxClaudeRateLimitWindowMs) || capped <= nowMs {
+	if capped > nowMs+int64(maxClaudeRateLimitWindowMs)+claudeResetClampSkewMs || capped <= nowMs {
 		t.Errorf("reset not clamped to the max window: %d (now %d)", capped, nowMs)
 	}
 }
