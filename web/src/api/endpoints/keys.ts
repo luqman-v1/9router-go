@@ -4,12 +4,12 @@ import type {
   ApiKeyBudget,
   GuardrailLog,
   GuardrailPolicy,
+  GuardrailStats,
   LoginLockout,
   Plan,
   PlanInput,
   VaultStatus
 } from '../types'
-import type { APIKey, APIKeyPolicy, ApiKeyBudget, GuardrailLog, GuardrailPolicy, GuardrailStats, Plan, PlanInput, VaultStatus } from '../types'
 import { request } from '../runtime'
 
 const keysEndpoints = {

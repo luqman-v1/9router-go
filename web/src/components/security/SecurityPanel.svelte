@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { api, type GuardrailLog, type GuardrailPolicy, type LoginLockout, type VaultStatus } from '../../api/client'
-  import { api, type GuardrailLog, type GuardrailPolicy, type GuardrailStats, type VaultStatus } from '../../api/client'
+  import { api, type GuardrailLog, type GuardrailPolicy, type GuardrailStats, type LoginLockout, type VaultStatus } from '../../api/client'
   import Badge from '../../lib/ui/Badge.svelte'
   import Button from '../../lib/ui/Button.svelte'
   import Card from '../../lib/ui/Card.svelte'
@@ -80,12 +79,11 @@
     isLoading = true
     error = null
     try {
-      const [vaultRes, logRes, settingsRes, lockoutRes] = await Promise.all([
+      const [vaultRes, logRes, settingsRes, lockoutRes, statsRes] = await Promise.all([
         api.getVaultStatus(),
         api.getGuardrailLogs(50),
         api.getSettings(),
-        api.getLoginLockouts()
-      const [vaultRes, logRes, settingsRes, statsRes] = await Promise.all([
+        api.getLoginLockouts(),
         api.getGuardrailStats()
       ])
       // Every scope is listed, because a policy scoped to one provider or one
