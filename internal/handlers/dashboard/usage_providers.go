@@ -114,7 +114,9 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 	case "google-ai-plan":
 		return fetchGoogleAiPlanUsage(ctx, accessToken), true
 	case "opencode-zen":
-		return fetchOpenCodeZenUsage(ctx, apiKey, connectionBaseURL(data)), true
+		// OAuth (Console) connections carry the bearer on accessToken; API
+		// keys still win (upstream decolua/9router 3fd1242 usage.js).
+		return fetchOpenCodeZenUsage(ctx, firstNonEmptyStr(apiKey, accessToken), connectionBaseURL(data)), true
 	case "free-pi":
 		// GET {origin}/me/stats — the same endpoint the CLI's free_pi_usage
 		// tool reads. free-pi reports credits, not dollars, so the handler maps

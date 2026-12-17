@@ -1662,7 +1662,8 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Icon:          "terminal",
 		ServiceKinds:  []string{"llm", "image", "video", "embedding"},
 		Website:       "https://opencode.ai/auth",
-		Notice:        &Notice{Text: "OpenCode Go subscription: $5/mo (then 10/mo). Access to Kimi, GLM, Qwen, MiMo, MiniMax models.", APIKeyURL: "https://opencode.ai/auth"},
+		AuthModes:     []string{"oauth", "apikey"},
+		Notice:        &Notice{Text: "OpenCode Go subscription: $5/mo (then 10/mo). Sign in with your OpenCode Console account or paste an API key.", APIKeyURL: "https://opencode.ai/auth"},
 		ModelsFetcher: &Fetcher{URL: "https://opencode.ai/inference/go/v1/models", Type: "opencode-go"},
 	},
 	"opencode-zen": {
@@ -1677,7 +1678,8 @@ var ProviderRegistry = map[string]ProviderMeta{
 		PassthroughModels: true,
 		ServiceKinds:      []string{"llm", "systemone"},
 		Website:           "https://opencode.ai/auth",
-		Notice:            &Notice{Text: "OpenCode Zen PAYG: pay-as-you-go, key from https://opencode.ai/auth. Same models as Zen: paid + free tiers on the fast lane.", APIKeyURL: "https://opencode.ai/auth"},
+		AuthModes:         []string{"oauth", "apikey"},
+		Notice:            &Notice{Text: "OpenCode Zen PAYG: pay-as-you-go. Sign in with your OpenCode Console account or paste a key from https://opencode.ai/auth.", APIKeyURL: "https://opencode.ai/auth"},
 		ModelsFetcher:     &Fetcher{URL: "https://opencode.ai/zen/v1/models", Type: "opencode-free"},
 	},
 	// Open Design OpenDesign Cloud (open-design.ai) / AMR:

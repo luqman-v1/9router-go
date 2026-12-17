@@ -19,7 +19,7 @@ import (
 var deviceProviders = []string{
 	"qoder", "qoder-cn", "qoder-team", "kilocode", "grok-cli", "github", "kiro", "kimi", "kimi-coding",
 	"codebuddy-cn", "codebuddy-intl", "muse", "minimax-code", "minimax-code-global", "nous",
-	"glm", "zcode", "workbuddy", "opendesign",
+	"glm", "zcode", "workbuddy", "opendesign", "opencode-go", "opencode-zen",
 }
 
 func deviceSupported(p string) bool {
@@ -129,6 +129,8 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 		return zcodeStartContext(ctx, provider)
 	case "opendesign":
 		return openDesignStart(ctx)
+	case "opencode-go", "opencode-zen":
+		return opencodeConsoleStart(ctx)
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}
@@ -223,6 +225,8 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 		t, err = zcodePollContext(ctx, provider, code, session)
 	case "opendesign":
 		t, err = openDesignPoll(ctx, session, code)
+	case "opencode-go", "opencode-zen":
+		t, err = opencodeConsolePoll(ctx, code)
 	default:
 		return t, "error", "unsupported provider"
 	}
@@ -260,6 +264,7 @@ func (h *OAuthHandler) saveDeviceConnection(ctx context.Context, provider string
 		"zcode":      "ZCode",
 		"opendesign": "OpenDesign",
 		"nous":       "Nous Research", "glm": "Zai GLM Coding",
+		"opencode-go": "OpenCode Go", "opencode-zen": "OpenCode Zen",
 	}[provider])
 	id := provider + "-" + shortHash(t.access)
 	dataMap := map[string]any{"apiKey": t.access, "accessToken": t.access}

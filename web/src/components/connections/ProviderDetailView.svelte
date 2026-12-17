@@ -83,7 +83,8 @@
   )
   // Upstream per-provider button labels ([id]/page.js).
   let oauthButtonLabel = $derived(
-    providerId === 'xai' ? 'Grok Build OAuth' : providerId === 'kimi' ? 'Kimi Coding OAuth' : 'OAuth'
+    providerId === 'xai' ? 'Grok Build OAuth' : providerId === 'kimi' ? 'Kimi Coding OAuth' :
+    providerId === 'opencode-go' || providerId === 'opencode-zen' ? 'OpenCode Console Sign-in' : 'OAuth'
   )
   let apiKeyButtonLabel = $derived(
     providerId === 'xai'

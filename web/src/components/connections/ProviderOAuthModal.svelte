@@ -75,7 +75,8 @@
     providerId === 'kimi-coding' || providerId === 'codebuddy-cn' || providerId === 'codebuddy-intl' ||
     providerId === 'minimax-code' || providerId === 'minimax-code-global' || providerId === 'muse' ||
     providerId === 'nous' || providerId === 'glm' ||
-    providerId === 'zcode' || providerId === 'workbuddy'
+    providerId === 'zcode' || providerId === 'workbuddy' ||
+    providerId === 'opencode-go' || providerId === 'opencode-zen'
   )
   let isSpecialOAuth = $derived(
     providerId === 'cursor' || providerId === 'kimchi' || providerId === 'xiaomi-mimo'
