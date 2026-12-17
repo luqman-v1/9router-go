@@ -207,6 +207,17 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 			return nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
 		}
 
+		// Tag-based routing (issue #2677, upstream tagRouter.ts): a request
+		// carrying metadata.tags narrows the eligible pool before the strategy
+		// orders it. Untagged requests keep every connection; a tagged request
+		// that matches nothing is a real refusal, not a silent broadening.
+		if rt := routingTagsFromContext(ctx); rt.armed() {
+			connections = filterConnectionsByRoutingTags(connections, rt)
+			if len(connections) == 0 {
+				return nil, nil, fmt.Errorf("no connection for provider %s matches routing tags %s", provider, strings.Join(rt.tags, ","))
+			}
+		}
+
 		// A leased connection is invisible to everyone but its owner. The
 		// occupancy filter sits before the strategy so no rotation step — and no
 		// session-affinity pin — can spend the lessee's account (spec:
@@ -561,6 +572,15 @@ func (h *ChatHandler) pinnedConnectionIneligible(ctx context.Context, conn *mode
 
 	if !codexAccountServesModel(conn, model) {
 		return true, "model not enabled on account"
+	}
+
+	// Tag-based routing (issue #2677, upstream tagRouter.ts): a request
+	// carrying metadata.tags must not be served by a connection the steer
+	// excludes — the per-candidate gate keeps every dispatch path that pins
+	// a candidate (the account-fallback loop, the combo loops) behind the
+	// same filter the strategy pool applies.
+	if rt := routingTagsFromContext(ctx); rt.armed() && !matchesRoutingTags(connectionRoutingTags(conn), rt.tags, rt.matchMode) {
+		return true, "routing tags " + strings.Join(rt.tags, ",")
 	}
 
 	settings := h.settingsForRequest(ctx)
