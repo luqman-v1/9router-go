@@ -154,6 +154,9 @@ func (h *ChatHandler) LogFailure(
 		if attempts := rec.Snapshot(); len(attempts) > 0 {
 			failurePayload["attempts"] = attempts
 		}
+		if decision := rec.RouteDecision(info, status, statusCode, latencyMs); len(decision) > 0 {
+			failurePayload["routeDecision"] = decision
+		}
 	}
 	// The settings read decides whether a row is written at all, so the mask
 	// runs only then: observability "off" pays no scan for a payload that is
@@ -208,6 +211,7 @@ func (h *ChatHandler) LogFailure(
 		ComboName:        info.ComboName,
 		LatencyMs:        latencyMs,
 		LoopWarning:      loopWarning,
+		RequestID:        reqID,
 	}, h.Repo)
 
 	observ.RecordRequest(info.Provider, info.Model, info.Endpoint, statusCode)

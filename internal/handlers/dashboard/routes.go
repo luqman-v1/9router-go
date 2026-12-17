@@ -388,6 +388,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Get("/resilience", h.HandleGetResilience)
 		r.Post("/resilience/reset", h.HandleResetResilience)
 
+		// Routing decision explain (#2709) — mirrors the real server's
+		// /api/routing/decisions/{requestId} registration.
+		r.Get("/routing/decisions/{requestId}", h.HandleRouteDecision)
+
 		// Per-model circuit breaker (one provider/model pair, distinct from the
 		// provider breaker above). Static before the parameterised reset so a
 		// request to reset everything is not read as a reset of the model named

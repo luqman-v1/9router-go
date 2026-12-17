@@ -45,6 +45,10 @@ type requestDetailRow struct {
 	Response    requestDetailResponse `json:"response"`
 	Anomalies   any                   `json:"anomalies,omitempty"`
 	Attempts    any                   `json:"attempts,omitempty"`
+	// Decision carries the request's recorded routing factors (issue #2709).
+	// Recorded once at dispatch/log time; the explain endpoint replays them
+	// verbatim and must never recompute them.
+	Decision any `json:"routeDecision,omitempty"`
 }
 
 // requestDetailLatency is the row's latency object: two keys, always present.

@@ -77,6 +77,11 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/usage/request-details", HandleRequestDetails(repo))
 	r.Get("/api/usage/export", HandleUsageExport(repo))
 	r.Get("/api/usage/request-details/{id}", HandleRequestDetail(repo))
+	// Routing decision explain (#2709): why one recorded request routed the
+	// way it did — recorded factors, failover trail, and the chosen target's
+	// live resilience state. Under the dashboard auth gate like the rest of
+	// the usage surface.
+	r.Get("/api/routing/decisions/{requestId}", dashH.HandleRouteDecision)
 	// MiniMax Code daily check-in state and the manual "Check in now" action.
 	// Registered here (the real server's dashboard group, under
 	// RequireDashboardAuth) as well as in dashboard.RegisterRoutes (tests-only):

@@ -49,6 +49,11 @@ type RecentRequest struct {
 	// must not present one as the other.
 	LatencyMs   int64  `json:"latencyMs,omitempty"`
 	LoopWarning string `json:"loopWarning,omitempty"`
+	// RequestID is the requestDetails primary key of a completed request, so
+	// the dashboard can link a ring entry to its routing explain endpoint
+	// (GET /api/routing/decisions/{requestId}). History-rehydrated entries
+	// have no stored detail id and leave it empty.
+	RequestID string `json:"requestId,omitempty"`
 }
 
 // StreamPayload represents the payload sent over SSE on /api/usage/stream.

@@ -132,6 +132,9 @@ func (h *ChatHandler) handleAccountFallback(
 	if FallbackAttemptRecorderFrom(ctx) == nil {
 		ctx = WithFallbackAttemptRecorder(ctx, NewFallbackAttemptRecorder())
 	}
+	// A direct dispatch is its own routing decision: record the target beside
+	// the request so the explain API can answer for non-combo traffic too.
+	recordDirectRouteDecision(ctx, provider, model)
 	// Per-model admission moved into tryForwardWithConnection, which every
 	// dispatch path (this one, the combo loops, fusion) calls: one choke
 	// point instead of one per path.
