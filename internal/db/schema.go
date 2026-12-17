@@ -113,6 +113,9 @@ func ensureSchemaSQLite(db *sql.DB) error {
 	if err := EnsureJobRegistryTables(db); err != nil {
 		return err
 	}
+	if err := EnsurePromptTemplateTables(db); err != nil {
+		return err
+	}
 	if err := EnsureAdditiveColumns(db); err != nil {
 		return err
 	}

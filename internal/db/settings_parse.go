@@ -488,6 +488,9 @@ func applyCacheSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["promptCacheEnabled"].(bool); ok {
 		s.PromptCacheEnabled = v
 	}
+	if v, ok := raw["promptTemplatesEnabled"].(bool); ok {
+		s.PromptTemplatesEnabled = v
+	}
 	if v, ok := raw["semanticCacheEnabled"].(bool); ok {
 		s.SemanticCacheEnabled = v
 	}

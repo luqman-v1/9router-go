@@ -239,6 +239,12 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 
 	r.Get("/api/combos", dashH.HandleGetCombos)
 	r.Post("/api/combos", dashH.HandleCreateCombo)
+	// Prompt template library (issue #2706): the templates the chat lane
+	// expands through template://<slug>.
+	r.Get("/api/prompts", dashH.HandleGetPromptTemplates)
+	r.Post("/api/prompts", dashH.HandleSavePromptTemplate)
+	r.Get("/api/prompts/{slug}", dashH.HandleGetPromptTemplateVersions)
+	r.Post("/api/prompts/{slug}/rollback", dashH.HandleRollbackPromptTemplate)
 	// Variants: variant-based prompt injection. Each variant resolves through
 	// a generated single-member combo of the same name (POST /api/variants),
 	// and the combo is kept in sync by every write here and by the generic
