@@ -222,6 +222,8 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	if isTokenSaverBypassValue(r.Header.Get("X-9Router-Token-Saver")) {
 		ctx = WithTokenSaverBypass(ctx)
 	}
+	// Same per-request log-omission headers as the chat lane (#2691).
+	ctx = withLogOmission(ctx, r)
 	ctx = withProviderLimitState(ctx)
 	ctx = handlerutil.WithClientAnthropicVersion(ctx, r.Header.Get("anthropic-version"))
 	ctx = translator.WithRequestedModel(ctx, stripModelContextMarker(modelName))

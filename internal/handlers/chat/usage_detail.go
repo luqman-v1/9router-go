@@ -44,6 +44,7 @@ func (h *ChatHandler) LogFailure(
 	if usage == nil {
 		usage = &translator.OpenAIUsage{}
 	}
+	omit := logOmissionFromContext(ctx)
 	now := time.Now().UTC()
 	reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), info.Model)
 	tokens := map[string]int{
@@ -81,8 +82,14 @@ func (h *ChatHandler) LogFailure(
 		message = "request failed"
 	}
 	message = sanitizeDetailError(message)
+	// An omitted response (#2691) stores no response-derived text: the error
+	// message is the upstream body's text as often as not. The status code
+	// the row carries beside it stays, so the failure stays diagnosable.
+	if omit.omitResponse {
+		message = omitMarker
+	}
 	var responseContent string
-	if metrics != nil {
+	if metrics != nil && !omit.omitResponse {
 		responseContent = metrics.ResponseBuf.String()
 		if len(responseContent) > constants.MaxResponseContentLen {
 			responseContent = truncateDetailText(responseContent, constants.MaxResponseContentLen, "...[truncated]")
@@ -103,6 +110,15 @@ func (h *ChatHandler) LogFailure(
 	tools := detection.ExtractToolCallsFromOpenAIMessages(openaiReq.Messages)
 	findings := detection.DetectLoops(tools, message)
 	var loopWarning string
+
+	// Per-request omission (#2691), same narrowing as the success path: the
+	// omitted request body is never captured, only marked.
+	var reqMsgs []loggedMessage
+	if !omit.omitRequest {
+		reqMsgs = extractMessagesForLogging(openaiReq.Messages)
+	} else {
+		reqMsgs = []loggedMessage{{Content: omitMarker}}
+	}
 
 	failurePayload := map[string]any{
 		"id":             reqID,
@@ -126,7 +142,7 @@ func (h *ChatHandler) LogFailure(
 			"total": latencyMs,
 		},
 		"tokens":   tokens,
-		"request":  map[string]any{"messages": extractMessagesForLogging(openaiReq.Messages)},
+		"request":  map[string]any{"messages": reqMsgs},
 		"response": map[string]any{"error": message, "status": statusCode, "content": responseContent},
 	}
 	if len(findings) > 0 {
