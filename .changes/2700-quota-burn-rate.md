@@ -1,0 +1,6 @@
+### feat(quota): burn-rate metrics with fraction-per-hour forecasting
+
+- OmniRoute port (`src/domain/quotaBurnMetrics.ts`, issue #2680): the gateway now estimates how fast each provider quota window drains from remaining-percentage telemetry alone, so the dashboard can show "at this rate you run out at ~HH:MM" instead of a static remaining %.
+- `internal/quota` holds the pure estimator: one baseline per window; a reset change beyond the ±60s skew tolerance or a same-window refill above 0.25pp starts a new baseline and drops the stale rate; sub-noise drops accumulate into the baseline instead of being discarded; a measurable drop (≥0.25pp after ≥60s) produces a fraction-per-hour rate capped at 100, blended 50/50 with the window's prior rate.
+- Observation taps ride the existing quota parses — antigravity `RefreshAntigravityQuota`, codex `RefreshCodexQuota` (session + weekly), and `headerquota.Update` — costing one in-memory map update per model; synthetic strike/429 blocks are re-asserted after the tap so they never read as a burn spike.
+- `/api/usage/{connectionId}` rows gain additive `burnFractionPerHour` / `burnResetAt` / `burnObservedAt` fields, and the quota table renders "burns ~X%/h · empty ~HH:MM" under the tracked rows.

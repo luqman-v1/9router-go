@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/quota"
 )
 
 // HeaderQuotaNames is providers.HeaderQuotaNames, aliased so callers in
@@ -301,11 +302,27 @@ func Update(connectionID string, h http.Header, names HeaderQuotaNames) (Snapsho
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	prev := store.snapshots[connectionID]
-	next, ok := Parse(h, names, prev, time.Now().UTC())
+	now := time.Now().UTC()
+	next, ok := Parse(h, names, prev, now)
 	if !ok {
 		return prev, false
 	}
 	store.snapshots[connectionID] = next
+	// Burn-rate observation (issue #2680): only a complete reading with a
+	// parseable reset observes — the estimator keys every rate on the window
+	// it applies to.
+	if next.HasTotal && next.HasUsed && next.Total > 0 && next.ResetAt != "" {
+		pct := 100 * (1 - next.Used/next.Total)
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		if resetTs, err := time.Parse(time.RFC3339, next.ResetAt); err == nil {
+			quota.Observe(connectionID+"/daily", pct, resetTs, now)
+		}
+	}
 	return next, true
 }
 
