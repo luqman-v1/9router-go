@@ -1,0 +1,5 @@
+### feat(usage): expose per-request cost in response usage
+
+- The usage the gateway itself renders to a client now carries `cost` (USD, the same estimate the `usageHistory` row records) and `cost_details` (`upstream_inference_prompt_cost` / `upstream_inference_completions_cost`) — in the terminal usage chunk of a translated stream and the usage block of a translated non-streaming body (issue #2688; OpenRouter usage-accounting parity, self-host adaptation).
+- One calculation, two consumers: `pricing.CalculateCostBreakdown` splits the existing cost formula into its input/output sides and `CalculateCost` delegates to it, so the wire total and the ledger total cannot drift; the e2e test asserts the client-visible number equals the ledger's own `pricing.EstimateCost` call for the same counts.
+- Cost fields are omitted rather than zero-filled when nothing prices the model or the turn prices to 0. Upstream bodies relayed byte-for-byte (OpenAI passthrough, executor relays, Claude-native) keep the upstream's own usage untouched — the byte identity the response caches key on.
