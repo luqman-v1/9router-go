@@ -1511,10 +1511,12 @@ func BenchmarkInjectSystemPrompt(b *testing.B) {
 // ============================================================
 // Build filter integration cases (issues #2666 #2667 #2668)
 // ============================================================
+// rtkToolBody aliases buildLaneIntegrationBody for the command-scoped filter
+// tests (issues #2672-#2675): the body shape is identical.
+func rtkToolBody(t *testing.T, command string, content string) []byte {
+	return buildLaneIntegrationBody(t, command, content)
+}
 
-// buildLaneIntegrationBody marshals the request the chat handler sees: an
-// assistant bash tool call carrying the command, and the tool result it
-// produced.
 func buildLaneIntegrationBody(t *testing.T, command, content string) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
@@ -1621,5 +1623,93 @@ func TestCompressMessages_BuildNinjaDisabledKeepsBody(t *testing.T) {
 	out, _ := CompressMessagesWithConfig(body, cfg)
 	if string(out) != string(body) {
 		t.Fatalf("the disabled build-ninja filter still rewrote the body.\ninput len: %d\noutput len: %d", len(body), len(out))
+	}
+}
+
+// rtkDisabledConfig is the package-level equivalent of rtkEnabled=false at the
+// handler layer, where applyTokenSavers never calls CompressMessagesWithConfig
+// at all: dedup off, every category off, every filter — catalog and helper —
+// off.
+func rtkDisabledConfig() RTKConfig {
+	cfg := DefaultRTKConfig()
+	cfg.Deduplicate = false
+	cfg.Categories = map[string]bool{"git": false, "build": false, "test": false, "package": false, "docker": false, "system": false}
+	cfg.Filters = map[string]bool{}
+	for _, f := range LoadFilters() {
+		cfg.Filters[f.ID] = false
+	}
+	cfg.Filters["base64-blob"] = false
+	cfg.Filters["git-diff-lockfile"] = false
+	return cfg
+}
+
+func TestCompressMessages_Base64BlobToolResult(t *testing.T) {
+	blob := bigBase64Blob(40000)
+	content := `{"ok":true,"thumbnail":"data:image/png;base64,` + blob + `"}`
+	got := rtkToolResult(t, "curl -s https://example.com/thumb", content)
+	if !strings.Contains(got, "data:image/png;base64,… (40000 base64 chars elided)") {
+		t.Fatalf("the base64 payload was not collapsed:\n%s", truncateForMessage(got))
+	}
+	if strings.Contains(got, blob[:64]) {
+		t.Fatal("the base64 payload survived the pipeline")
+	}
+	body := rtkToolBody(t, "curl -s https://example.com/thumb", content)
+	out, changed := CompressMessagesWithConfig(body, rtkDisabledConfig())
+	if changed || string(out) != string(body) {
+		t.Fatal("the saver-off control rewrote the body")
+	}
+}
+
+func TestCompressMessages_GitDiffLockfileToolResult(t *testing.T) {
+	got := rtkToolResult(t, "git diff", lockfileDiffFixture())
+	if !strings.Contains(got, "lockfile: +100 −100 lines elided") {
+		t.Fatalf("the lockfile hunk was not collapsed:\n%s", truncateForMessage(got))
+	}
+	if strings.Contains(got, "\"version\": \"1.2.") {
+		t.Fatal("lockfile body lines survived the pipeline")
+	}
+	if !strings.Contains(got, "+import { newClient } from \"./client\"") {
+		t.Fatal("the source hunk line was lost")
+	}
+	body := rtkToolBody(t, "git diff", lockfileDiffFixture())
+	out, changed := CompressMessagesWithConfig(body, rtkDisabledConfig())
+	if changed || string(out) != string(body) {
+		t.Fatal("the saver-off control rewrote the body")
+	}
+}
+
+func TestCompressMessages_DevserverRequestsToolResult(t *testing.T) {
+	got := rtkToolResult(t, "npm run dev", nextDevFixture())
+	if !strings.Contains(got, "... (400 more requests; last: GET / 200 9ms)") {
+		t.Fatalf("the flood was not collapsed:\n%s", truncateForMessage(got))
+	}
+	if !strings.Contains(got, "GET /api/broken 500 22ms") {
+		t.Fatal("the 5xx line was lost")
+	}
+	if !strings.Contains(got, "    at handler (app/api/items/route.ts:12:5)") {
+		t.Fatal("the error stack was lost")
+	}
+	body := rtkToolBody(t, "npm run dev", nextDevFixture())
+	out, changed := CompressMessagesWithConfig(body, rtkDisabledConfig())
+	if changed || string(out) != string(body) {
+		t.Fatal("the saver-off control rewrote the body")
+	}
+}
+
+func TestCompressMessages_NpmLsToolResult(t *testing.T) {
+	got := rtkToolResult(t, "npm ls --all", npmLsFixture())
+	if !strings.Contains(got, "... (100 deeper levels elided under dep0-0@2.0.0)") {
+		t.Fatalf("the deep subtrees were not elided:\n%s", truncateForMessage(got))
+	}
+	if strings.Contains(got, "deep0-0-0@3.0.0") {
+		t.Fatal("deep healthy lines survived the pipeline")
+	}
+	if !strings.Contains(got, "npm ERR! code ELSPROBLEMS") {
+		t.Fatal("the ELSPROBLEMS exit was lost")
+	}
+	body := rtkToolBody(t, "npm ls --all", npmLsFixture())
+	out, changed := CompressMessagesWithConfig(body, rtkDisabledConfig())
+	if changed || string(out) != string(body) {
+		t.Fatal("the saver-off control rewrote the body")
 	}
 }
