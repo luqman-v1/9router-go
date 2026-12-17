@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"net/http"
+	"sync"
+	"time"
 
 	"9router/proxy/internal/auth"
 	"9router/proxy/internal/db"
@@ -67,6 +69,16 @@ type DashboardHandler struct {
 	// instead of a parallel one. Nil when the handler was built outside a
 	// boot — the playground endpoint then answers 503 rather than panicking.
 	ChatH *chat.ChatHandler
+
+	// monitoringMu guards the short-TTL snapshot behind GET /api/monitoring.
+	// Per-handler, not global: a test builds its own handler and inherits a
+	// cold cache.
+	monitoringMu   sync.Mutex
+	monitoringSnap *monitoringPayload
+	monitoringAt   time.Time
+	// monitoringNow is the cache clock; a test overrides it to prove the TTL
+	// without sleeping. Nil means wall time.
+	monitoringNow func() time.Time
 }
 
 func NewDashboardHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *DashboardHandler {
@@ -297,6 +309,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/models/auto-disable", h.HandleAutoDisableModels)
 		r.Get("/models/health", h.HandleGetModelHealth)
 		r.Put("/models/health", h.HandleSaveModelHealth)
+
+		// Monitoring: the operator system-status summary (names + numbers
+		// only, 5s snapshot).
+		r.Get("/monitoring", h.HandleGetMonitoring)
 
 		// Settings
 		r.Get("/settings", h.HandleGetSettings)
