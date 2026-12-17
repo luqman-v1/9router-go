@@ -467,4 +467,53 @@ var postgresTables = []pgTableDef{
 			"CREATE INDEX IF NOT EXISTS idx_jr_started_at ON job_runs(started_at)",
 		},
 	},
+	{
+		// Teams port (issue #2676): the team row and the per-key billing
+		// history. Membership is the open binding (valid_to IS NULL); the
+		// one-active-binding-per-key partial unique index is what turns a
+		// concurrent reassignment into a retryable conflict instead of a
+		// silent overwrite.
+		name: "teams",
+		columns: []pgColumn{
+			{"id", "TEXT PRIMARY KEY"},
+			{"name", "TEXT NOT NULL"},
+			{"description", "TEXT DEFAULT ''"},
+			{"status", "TEXT NOT NULL DEFAULT 'active'"},
+			{"max_budget_usd", "DOUBLE PRECISION"},
+			{"budget_duration", "TEXT"},
+			{"budget_reset_at", "TEXT"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+			{"archived_at", "TEXT"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_teams_status ON teams(status)",
+			// The SQLite mirror declares COLLATE NOCASE UNIQUE inline; PG has
+			// no NOCASE collation, so the case-insensitive uniqueness is the
+			// same shape expressed as an expression index.
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_teams_name_nocase ON teams(lower(name))",
+		},
+	},
+	{
+		name: "api_key_billing_team_history",
+		columns: []pgColumn{
+			{"id", "TEXT PRIMARY KEY"},
+			{"api_key_id", "TEXT NOT NULL"},
+			{"team_id", "TEXT NOT NULL"},
+			{"valid_from", "TEXT NOT NULL"},
+			{"valid_to", "TEXT"},
+			{"created_at", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_api_key_one_active_billing_team ON api_key_billing_team_history(api_key_id) WHERE valid_to IS NULL",
+			"CREATE INDEX IF NOT EXISTS idx_billing_team_active_members ON api_key_billing_team_history(team_id, api_key_id) WHERE valid_to IS NULL",
+			"CREATE INDEX IF NOT EXISTS idx_billing_team_history_lookup ON api_key_billing_team_history(api_key_id, valid_from, valid_to)",
+		},
+	},
 }
+
+// Teams port (issue #2676): the team row and the per-key billing
+// history. Membership is the open binding (valid_to IS NULL); the
+// one-active-binding-per-key partial unique index is what turns a
+// concurrent reassignment into a retryable conflict instead of a
+// silent overwrite.

@@ -104,6 +104,9 @@ func ensureSchemaSQLite(db *sql.DB) error {
 	if err := EnsureLedgerTables(db); err != nil {
 		return err
 	}
+	if err := EnsureTeamTables(db); err != nil {
+		return err
+	}
 	if err := EnsureThoughtSignatureTables(db); err != nil {
 		return err
 	}
@@ -221,6 +224,23 @@ func EnsureJobRegistryTables(db *sql.DB) error {
 	return nil
 }
 
+// EnsureTeamTables creates the Go-only tables backing the teams feature
+// (issue #2676). Exported for the same reason as EnsureKeiRouterTables: a
+// test fixture that builds only the upstream core schema still gets the
+// shape the runtime queries.
+func EnsureTeamTables(db *sql.DB) error {
+	if db == nil {
+		return fmt.Errorf("team tables: nil db")
+	}
+	for _, t := range teamTables {
+		if err := ensureTable(db, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureTable is the SQLite + PG table-shape applier.
 func ensureTable(db *sql.DB, t tableDef) error {
 	defs := make([]string, 0, len(t.columns)+1)
 	for _, c := range t.columns {

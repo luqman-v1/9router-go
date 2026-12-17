@@ -68,6 +68,7 @@ jobs:
         run: |
           go test -tags=integration -count=1 \
             -run 'TestJSONShimDifferential|TestPortableScalarSQLDifferential|TestRenameProviderNodeCarriesReferences|TestPlansTableProbeAnswersOnBothEngines|TestDefaultPlanResolvesForKeyOnBothEngines|TestRequestDetailLoopWarningArrayPath|TestAuditQueryCaseFoldsOnBothEngines|TestPruneUsageHistoryRunsOnBothEngines|TestPostgresBootstrapWithoutRebind|TestPGReconnectMergeGuardedUpdate|TestPGGuardrailReadsFilterOnTheBoundBool|TestBoolColumnBindsPGDifferential|TestImportPreservesSeededValues|TestResetSequencesSkipsTextPrimaryKey|TestConnectionExpiryRunsOnBothEngines|TestComboFallbackCodesRunsOnBothEngines' \
+            -run 'TestJSONShimDifferential|TestPortableScalarSQLDifferential|TestRenameProviderNodeCarriesReferences|TestPlansTableProbeAnswersOnBothEngines|TestDefaultPlanResolvesForKeyOnBothEngines|TestRequestDetailLoopWarningArrayPath|TestAuditQueryCaseFoldsOnBothEngines|TestPruneUsageHistoryRunsOnBothEngines|TestPostgresBootstrapWithoutRebind|TestPGReconnectMergeGuardedUpdate|TestPGGuardrailReadsFilterOnTheBoundBool|TestBoolColumnBindsPGDifferential|TestImportPreservesSeededValues|TestResetSequencesSkipsTextPrimaryKey|TestConnectionExpiryRunsOnBothEngines|TestTeamCRUDRunsOnBothEngines' \
             ./internal/db/ ./internal/dbmigrate/ -v
 
       - name: Export/Import round-trip
