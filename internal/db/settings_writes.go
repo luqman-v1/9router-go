@@ -174,6 +174,7 @@ func providerOverrideFromRaw(raw map[string]any, provider string) *ProviderOverr
 	if sb, ok := entry["seatBudgetMs"].(float64); ok && sb >= 0 {
 		ov.SeatBudgetMs = int(sb)
 	}
+	ov.RetryPolicy = providerRetryPolicyFromRaw(entry["retryPolicy"])
 	if mc, ok := entry["comboMemberAttemptCap"].(float64); ok {
 		v := int(mc)
 		if v < 0 {
