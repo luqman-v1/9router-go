@@ -310,6 +310,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		if attempts := rec.Snapshot(); len(attempts) > 0 {
 			row.Attempts = attempts
 		}
+		if decision := rec.RouteDecision(info, "success", http.StatusOK, latencyMs); len(decision) > 0 {
+			row.Decision = decision
+		}
 	}
 	// The settings read decides the row's fate: the mask runs only when a row
 	// will actually be written, so "off"/"errors_only" on a success pays no
@@ -363,5 +366,6 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		CachedTokens:     cachedTokens,
 		Status:           "ok",
 		LoopWarning:      loopWarning,
+		RequestID:        reqID,
 	}, h.Repo)
 }

@@ -24,6 +24,10 @@ type FallbackAttempt struct {
 type FallbackAttemptRecorder struct {
 	mu       sync.Mutex
 	attempts []FallbackAttempt
+	// decision holds the routing factors the dispatch path recorded for this
+	// request (see route_decision.go). It rides the same recorder as the
+	// attempts so both persist together with the request detail row.
+	decision []RouteDecisionFactor
 }
 
 // NewFallbackAttemptRecorder allocates no slice up front. Most requests never
@@ -62,6 +66,32 @@ func (r *FallbackAttemptRecorder) Snapshot() []FallbackAttempt {
 	}
 	out := make([]FallbackAttempt, len(r.attempts))
 	copy(out, r.attempts)
+	return out
+}
+
+// RecordDecisionFactor appends one dispatch-time routing factor, guarded like
+// the attempts it sits beside.
+func (r *FallbackAttemptRecorder) RecordDecisionFactor(f RouteDecisionFactor) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.decision = append(r.decision, f)
+}
+
+// routeDecisionSnapshot copies the recorded dispatch factors, nil when none.
+func (r *FallbackAttemptRecorder) routeDecisionSnapshot() []RouteDecisionFactor {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.decision) == 0 {
+		return nil
+	}
+	out := make([]RouteDecisionFactor, len(r.decision))
+	copy(out, r.decision)
 	return out
 }
 

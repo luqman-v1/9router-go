@@ -51,6 +51,12 @@ type smartRouteState struct {
 	comboName   string
 	sessionID   string
 	activeModel string
+	// via names the decision that produced activeModel (strict-lock,
+	// smart-switch, retained, below-threshold, smart-choice) and confidence is
+	// the System One score recorded for it — the routing decision's own
+	// numbers, persisted with the request for the explain API (#2709).
+	via        string
+	confidence float64
 }
 
 type smartRouteStateKey struct{}
@@ -337,7 +343,7 @@ func (h *ChatHandler) applySmartRouting(ctx context.Context, body []byte, comboM
 	if activeModel != "" && isStrict {
 		// Strict Lock: reuse the pinned model without an evaluation.
 		log.Info("combo", "smart-router [strict] locked session", "session", sessionID, "model", activeModel)
-		return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: activeModel}), pinFirst(activeModel)
+		return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: activeModel, via: "strict-lock"}), pinFirst(activeModel)
 	}
 
 	if activeModel != "" {
@@ -350,12 +356,12 @@ func (h *ChatHandler) applySmartRouting(ctx context.Context, body []byte, comboM
 			if choice.Choice != activeModel && containsString(models, choice.Choice) && conf >= threshold {
 				log.Info("combo", "smart-router [smart-switch] task changed", "from", activeModel, "to", choice.Choice, "confidence", conf, "threshold", threshold)
 				h.setSmartStickyModel(comboName, sessionID, choice.Choice)
-				return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: choice.Choice}), orderModelsBySmartChoice(models, choice)
+				return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: choice.Choice, via: "smart-switch", confidence: conf}), orderModelsBySmartChoice(models, choice)
 			}
 		}
 		// Below the floor, on no decision, or on error: keep the warm cache.
 		log.Info("combo", "smart-router [smart-switch] retained model", "model", activeModel)
-		return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: activeModel}), pinFirst(activeModel)
+		return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: activeModel, via: "retained"}), pinFirst(activeModel)
 	}
 
 	// Turn 1 or per-turn: evaluate and order by the choice.
@@ -370,16 +376,26 @@ func (h *ChatHandler) applySmartRouting(ctx context.Context, body []byte, comboM
 	}
 	if threshold > 0 && conf >= 0 && conf < threshold {
 		log.Info("combo", "smart-router confidence below threshold", "confidence", conf, "threshold", threshold)
-		return ctx, models
+		return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: choice.Choice, via: "below-threshold", confidence: conf}), models
 	}
 	log.Info("combo", "smart-router selected", "model", choice.Choice, "confidence", conf)
 	if !isPerTurn && sessionID != "" {
 		h.setSmartStickyModel(comboName, sessionID, choice.Choice)
 	}
-	return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: choice.Choice}), orderModelsBySmartChoice(models, choice)
+	return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: choice.Choice, via: "smart-choice", confidence: conf}), orderModelsBySmartChoice(models, choice)
 }
 
 // withSmartRouteState attaches the smart routing state to the context.
 func withSmartRouteState(ctx context.Context, state *smartRouteState) context.Context {
 	return context.WithValue(ctx, smartRouteStateKey{}, state)
+}
+
+// smartRouteStateFrom returns the request's smart routing state, nil when the
+// smart strategy made no decision for this request.
+func smartRouteStateFrom(ctx context.Context) *smartRouteState {
+	if ctx == nil {
+		return nil
+	}
+	state, _ := ctx.Value(smartRouteStateKey{}).(*smartRouteState)
+	return state
 }

@@ -124,6 +124,8 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			prefixToNode, _ := h.nodePrefixToIDMap()
 			models = prefs.reorder(models, prefixToNode, h.providerSortMetrics(prefs.Sort))
 		}
+		// The order is final: record the routing decision beside the request.
+		recordRouteDecision(ctx, comboName, strategy, comboModels, models)
 	}
 
 	// If every model fails, retry the whole pass once after a bounded
