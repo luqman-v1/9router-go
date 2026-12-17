@@ -277,6 +277,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/blocked-ips", h.HandleBlockIP)
 		r.Delete("/blocked-ips", h.HandleUnblockIP)
 
+		// Security: live login lockouts and the per-IP unlock.
+		r.Get("/security/lockouts", h.HandleListLoginLockouts)
+		r.Post("/security/lockouts", h.HandleUnlockLoginLockout)
+
 		// Models
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)
