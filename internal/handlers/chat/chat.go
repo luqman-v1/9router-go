@@ -2,6 +2,7 @@ package chat
 
 import (
 	json "9router/proxy/internal/fastjson"
+	"9router/proxy/internal/guardrails"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/jsonfence"
 	"9router/proxy/internal/log"
@@ -165,6 +166,16 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// down, behind the combo fallback loop, so the intent has to travel.
 	if jsonfence.Wants(body) {
 		ctx = jsonfence.With(ctx)
+	}
+	// Response JSON-schema validation (#2719): a request carrying
+	// response_format json_schema arms the outbound check. The schema is
+	// compiled here, where the client's own body is in hand — later stages
+	// may downgrade json_schema to json_object for providers that cannot
+	// honor it, and the answer must still be judged against what the caller
+	// asked for. A request without a schema compiles nothing.
+	if rs := guardrails.CompileResponseSchemaFromBody(body); rs != nil {
+		rs.Audit = h.guardrailAudit()
+		ctx = guardrails.WithResponseSchema(ctx, rs)
 	}
 
 	// Check prompt/response cache for non-streaming requests before model
