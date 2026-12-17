@@ -32,6 +32,12 @@ func seedRouteExplainTable(t *testing.T, repo *db.Repo) {
 	);`); err != nil {
 		t.Fatalf("create requestDetails: %v", err)
 	}
+	// The hand-rolled tables above mirror the historical shape; the shared
+	// write path may carry additive Go-only columns (usageHistory.tags from
+	// #2741). Apply the additive set so the fixture never lags the writer.
+	if err := db.EnsureAdditiveColumns(repo.RawDB()); err != nil {
+		t.Fatalf("apply additive columns: %v", err)
+	}
 }
 
 func seedRouteExplainRow(t *testing.T, repo *db.Repo, id string, data []byte) {
