@@ -24,6 +24,7 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 
 	s := DefaultSettings()
 	applyRTKSettings(s, raw)
+	applyTagBudgetSettings(s, raw)
 	applyPromptSettings(s, raw)
 	applyHeadroomSettings(s, raw)
 	applyCacheSettings(s, raw)
@@ -316,6 +317,42 @@ func applyRTKSettings(s *SettingsData, raw map[string]any) {
 	}
 	if v := handlerutil.GetString(raw, "rtkRawRetention"); v != "" {
 		s.RTKRawRetention = v
+	}
+}
+
+// applyTagBudgetSettings parses the per-tag spend ceilings (#2716). A tag
+// key is stored normalized (trimmed, lowercased) to match the ledger column's
+// members; an entry that arms no ceiling is dropped so a typo reads as absent
+// rather than as a budget that never fires.
+func applyTagBudgetSettings(s *SettingsData, raw map[string]any) {
+	m, ok := raw["tagBudgets"].(map[string]any)
+	if !ok || len(m) == 0 {
+		return
+	}
+	out := make(map[string]TagBudgetConfig, len(m))
+	for k, v := range m {
+		tag := strings.ToLower(strings.TrimSpace(k))
+		if tag == "" {
+			continue
+		}
+		entry, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		cfg := TagBudgetConfig{}
+		if n, ok := entry["limitMicros"].(float64); ok && n > 0 {
+			cfg.LimitMicros = int64(n)
+		}
+		if p, ok := entry["period"].(string); ok {
+			cfg.Period = strings.ToLower(strings.TrimSpace(p))
+		}
+		if cfg.LimitMicros <= 0 {
+			continue
+		}
+		out[tag] = cfg
+	}
+	if len(out) > 0 {
+		s.TagBudgets = out
 	}
 }
 

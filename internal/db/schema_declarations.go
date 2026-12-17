@@ -108,6 +108,16 @@ var goOnlyColumns = [][3]string{
 	{"providerConnections", "alertDays", "INTEGER DEFAULT 7"},
 	{"providerConnections", "lastChecked", "TEXT DEFAULT ''"},
 	{"providerConnections", "note", "TEXT DEFAULT ''"},
+	// #2716 Tag-based spend budgets: the tags a served request was answered
+	// under, comma-joined normalized (the routing-tags normalization), so the
+	// per-tag budget read is one more predicate over the ledger the request
+	// itself wrote. An empty column reads as "no tags", which every row
+	// written before the feature carries.
+	{"usageHistory", "tags", "TEXT DEFAULT ''"},
+	// #2716 The tag a key's requests inherit when the request names none of
+	// its own (LiteLLM's virtual-key tags): one normalized tag, empty for no
+	// inheritance. Stored normalized so the ledger write needs no re-normalize.
+	{"apiKeys", "defaultTag", "TEXT DEFAULT ''"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.

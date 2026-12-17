@@ -185,6 +185,11 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// Request-level routing tags (issue #2677): metadata.tags narrows the
 	// connection pool; they ride ctx like the provider steer.
 	ctx = withRoutingTags(ctx, resolveRequestRoutingTags(body))
+	// Tag-based spend budgets (#2716): a tag whose ceiling is spent refuses
+	// here, before any dispatch or cache answer is written.
+	if h.enforceTagBudget(w, r, ctx) {
+		return
+	}
 	if !reqBody.Stream && h.SemanticCache != nil && h.SemanticCache.Enabled() {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {

@@ -5,6 +5,7 @@ import (
 	"9router/proxy/internal/models"
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -287,6 +288,21 @@ func (r *Repo) SetApiKeyPeriodBudget(keyID string, limitMicros, limitTokens int6
 	)
 	if err != nil {
 		return fmt.Errorf("set api key period budget %s: %w", keyID, err)
+	}
+	return nil
+}
+
+// SetApiKeyDefaultTag sets the tag a key's requests inherit when they name
+// none of their own (#2716). Empty clears the inheritance. The value is
+// stored normalized (trimmed, lowercased) so the ledger write needs no
+// re-normalize and the column carries one canonical spelling.
+func (r *Repo) SetApiKeyDefaultTag(keyID, tag string) error {
+	_, err := r.db.ExecContext(context.Background(),
+		`UPDATE apiKeys SET defaultTag = ? WHERE id = ?`,
+		strings.ToLower(strings.TrimSpace(tag)), keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key default tag %s: %w", keyID, err)
 	}
 	return nil
 }

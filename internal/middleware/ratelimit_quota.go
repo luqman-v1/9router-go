@@ -132,6 +132,27 @@ func rejectBudgetExhausted(w http.ResponseWriter, d budget.Decision) {
 			d.Spend.Tokens, d.Limits.LimitTokens, d.Limits.Period))
 }
 
+// RejectTagBudgetExhausted answers a request whose tag has spent its ceiling
+// (issue #2716). The shape is the key budget's 402 — Retry-After from the
+// window reset, the spend headers, the billing error envelope — because a
+// client already parsing one budget refusal reads both; the message names the
+// tag so a cost center's caller knows which ceiling stopped the request.
+// Tags carry a cost ceiling only, so there is no token-axis branch here.
+func RejectTagBudgetExhausted(w http.ResponseWriter, d budget.Decision, tag string) {
+	if !d.ResetAt.IsZero() {
+		secs := int(time.Until(d.ResetAt).Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
+	w.Header().Set("X-Budget-Limit", budget.FormatMicros(d.Limits.LimitMicros))
+	w.Header().Set("X-Budget-Spent", budget.FormatMicros(d.Spend.Micros))
+	handlerutil.WriteJSONError(w, http.StatusPaymentRequired,
+		fmt.Sprintf("Budget exhausted for tag %q ($%s of $%s this %s period).",
+			tag, budget.FormatMicros(d.Spend.Micros), budget.FormatMicros(d.Limits.LimitMicros), d.Limits.Period))
+}
+
 // rejectQuotaExhausted answers a key that has spent its lifetime token budget.
 //
 // The status is 429: the request is refused because the caller is over its

@@ -227,6 +227,42 @@ func pctReached(spent, limit int64, pct int) bool {
 // nil dereference inside a request.
 var ErrNoReader = errors.New("budget: no ledger reader configured")
 
+// TagReader is the tag-dimension ledger read (#2716). *db.Repo satisfies it.
+// It is its own interface rather than a Reader method so a Reader implementer
+// that predates the tag dimension keeps compiling unchanged.
+type TagReader interface {
+	SpendForKeyTagSince(ctx context.Context, rawKey, tag, since string) (Spend, error)
+}
+
+// SpendForTag measures one key's consumption of one tag inside its period
+// window. The same shape SpendFor reads for the whole key: one attribution
+// term narrower, one SQL predicate more. An empty tag measures nothing rather
+// than matching every row, and a nil reader or key is zero spend, so a wiring
+// gap reads as "no budget" instead of inventing spend.
+func SpendForTag(ctx context.Context, r TagReader, rawKey, tag string, w Window) (Spend, error) {
+	if r == nil || rawKey == "" || tag == "" {
+		return Spend{}, nil
+	}
+	return r.SpendForKeyTagSince(ctx, rawKey, tag, w.Since)
+}
+
+// CheckTag measures one tag's spend and decides whether the request may
+// proceed. It is Check with a tag dimension: the same window resolution, the
+// same thresholds, the same fail-open on a read error — a tag budget is the
+// same ceiling one level down, and it must not behave differently from the
+// key budget it sits beside.
+func CheckTag(ctx context.Context, r TagReader, rawKey, tag string, limits Limits, now time.Time) Decision {
+	if !limits.Armed() || rawKey == "" || tag == "" {
+		return Decision{}
+	}
+	w := ResolveWindow(limits.Period, now)
+	spend, err := SpendForTag(ctx, r, rawKey, tag, w)
+	if err != nil {
+		return Decision{}
+	}
+	return decide(spend, limits, w.ResetAt)
+}
+
 // FormatMicros renders USD micros as a decimal string for a refusal body.
 func FormatMicros(micros int64) string {
 	return fmt.Sprintf("%.2f", float64(micros)/1_000_000)
