@@ -53,13 +53,17 @@ func TestTeamCRUDRunsOnBothEngines(t *testing.T) {
 		}
 
 		const keyID = "diff-key-1"
+		// isActive binds as a Go bool: PG declares the column BOOLEAN and has
+		// no integer→boolean assignment operator, while SQLite stores the
+		// bool as its 1/0 integer.
 		if _, err := r.db.Exec(
-			`INSERT INTO apiKeys (id, key, name, isActive, createdAt) VALUES (?, ?, 'Diff Key', 1, ?)`,
-			keyID, "sk-diff-"+team.ID, time.Now().UTC().Format(time.RFC3339),
+			`INSERT INTO apiKeys (id, key, name, isActive, createdAt) VALUES (?, ?, 'Diff Key', ?, ?)`,
+			keyID, "sk-diff-"+team.ID, true, time.Now().UTC().Format(time.RFC3339),
 		); err != nil {
 			t.Fatalf("seed key: %v", err)
 		}
 
+		now := time.Now().UTC()
 		a1, err := r.AssignApiKeyBillingTeam(keyID, team.ID, nil)
 		if err != nil {
 			t.Fatalf("assign: %v", err)
@@ -67,13 +71,21 @@ func TestTeamCRUDRunsOnBothEngines(t *testing.T) {
 		if a1.ValidTo != nil {
 			t.Fatalf("fresh binding must be open: %+v", a1)
 		}
+		// Pull the binding's start before the ledger row below: joining a
+		// team does not retroactively bill it, so a row stamped before the
+		// assignment start counts for nobody.
+		if _, err := r.db.Exec(
+			`UPDATE api_key_billing_team_history SET valid_from = ? WHERE id = ?`,
+			now.Add(-2*time.Minute).Format("2006-01-02T15:04:05.000Z"), a1.ID,
+		); err != nil {
+			t.Fatalf("backdate binding: %v", err)
+		}
 		members, err := r.ListTeamMembers(team.ID)
 		if err != nil || len(members) != 1 || members[0].ApiKeyID != keyID {
 			t.Fatalf("members: %+v %v", members, err)
 		}
 
 		// Ledger rows inside the window are attributed through the binding.
-		now := time.Now().UTC()
 		raw := "sk-diff-" + team.ID
 		if _, err := r.db.Exec(
 			`INSERT INTO usageHistory (timestamp, apiKey, clientKey, promptTokens, completionTokens, cost, status)
