@@ -301,6 +301,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Get("/security/lockouts", h.HandleListLoginLockouts)
 		r.Post("/security/lockouts", h.HandleUnlockLoginLockout)
 
+		// TOTP second factor for dashboard login (issue #2663).
+		r.Get("/auth/totp", h.HandleAuthTotpGet)
+		r.Post("/auth/totp", h.HandleAuthTotpPost)
+
 		// Models
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)

@@ -345,6 +345,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Put("/settings", dashH.HandleUpdateSettings)
 	r.Patch("/settings", dashH.HandleUpdateSettings)
 
+	// TOTP second factor for dashboard login (issue #2663). Operator control +
+	// credential material (the setup response carries the pending secret), so
+	// it is always-protected: session cookie or CLI token, never a client API
+	// key — see IsAlwaysProtectedPath in internal/middleware.
+	r.Get("/api/auth/totp", dashH.HandleAuthTotpGet)
+	r.Post("/api/auth/totp", dashH.HandleAuthTotpPost)
+
 	// Settings backup/restore + outbound proxy diagnostics (profile page)
 	r.Get("/api/settings/database", dashH.HandleExportDatabase)
 	r.Post("/api/settings/database", dashH.HandleImportDatabase)

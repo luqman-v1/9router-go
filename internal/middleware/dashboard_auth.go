@@ -68,8 +68,12 @@ func IsAlwaysProtectedPath(path string) bool {
 		"/api/blocked-ips",
 		// Lockout management is the same class of operator control: lifting a
 		// login lockout re-opens the login route for that IP, so a client API
-		// key must never do it.
-		"/api/security/lockouts":
+		// key must never do it. TOTP second factor (#2663) is the same class:
+		// enabling it locks password login behind an authenticator code and
+		// the setup response carries the pending secret, so a client API key
+		// must never reach it — an install with login disabled included.
+		"/api/security/lockouts",
+		"/api/auth/totp":
 		return true
 	default:
 		return false

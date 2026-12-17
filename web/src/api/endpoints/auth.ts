@@ -1,4 +1,13 @@
-import type { CacheEntriesResponse, CacheStatsResponse, CompressionAnalyticsSummary, LoginResponse, ModelBreakerStatusResponse, RequireLoginResponse } from '../types'
+import type {
+  CacheEntriesResponse,
+  CacheStatsResponse,
+  CompressionAnalyticsSummary,
+  LoginResponse,
+  ModelBreakerStatusResponse,
+  RequireLoginResponse,
+  TotpActionResult,
+  TotpStatus,
+} from '../types'
 import { request } from '../runtime'
 
 const authEndpoints = {
@@ -83,11 +92,15 @@ const authEndpoints = {
     } catch {}
     return { success: false, error: errText }
   },
-  login: async (password: string, newPassword?: string): Promise<LoginResponse> => {
+  login: async (password: string, newPassword?: string, totpCode?: string): Promise<LoginResponse> => {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password, ...(newPassword ? { newPassword } : {}) }),
+      body: JSON.stringify({
+        password,
+        ...(newPassword ? { newPassword } : {}),
+        ...(totpCode ? { totpCode } : {}),
+      }),
     })
     if (res.ok) {
       const data = await res.json()
@@ -102,6 +115,7 @@ const authEndpoints = {
     let resetHint: string | undefined
     let remainingBeforeLock: number | undefined
     let mustChangePassword = false
+    let totpRequired = false
     try {
       const errJson = await res.json()
       errText = errJson.error?.message || errJson.error || errJson.message || errText
@@ -110,14 +124,60 @@ const authEndpoints = {
       if (typeof errJson.resetHint === 'string') resetHint = errJson.resetHint
       if (typeof errJson.remainingBeforeLock === 'number') remainingBeforeLock = errJson.remainingBeforeLock
       if (errJson.mustChangePassword === true) mustChangePassword = true
+      if (errJson.totpRequired === true) totpRequired = true
     } catch {}
     const err = new Error(errText) as Error &
-      Pick<LoginResponse, 'retryAfter' | 'resetHint' | 'remainingBeforeLock' | 'mustChangePassword'>
+      Pick<
+        LoginResponse,
+        'retryAfter' | 'resetHint' | 'remainingBeforeLock' | 'mustChangePassword' | 'totpRequired'
+      >
     err.retryAfter = retryAfter
     err.resetHint = resetHint
     err.remainingBeforeLock = remainingBeforeLock
     err.mustChangePassword = mustChangePassword
+    err.totpRequired = totpRequired
     throw err
+  },
+  // TOTP second factor (issue #2663): state read + setup/enable/disable. The
+  // endpoints are always-protected server-side; an anonymous caller gets the
+  // disabled default rather than an error so cards render everywhere.
+  totpStatus: async (): Promise<TotpStatus> => {
+    try {
+      const res = await fetch('/api/auth/totp')
+      if (res.ok) {
+        const data = await res.json()
+        return {
+          enabled: !!data.enabled,
+          backupCodesRemaining: Number(data.backupCodesRemaining) || 0,
+          hasPendingSetup: !!data.hasPendingSetup,
+        }
+      }
+    } catch {}
+    return { enabled: false, backupCodesRemaining: 0, hasPendingSetup: false }
+  },
+  totpAction: async (action: 'setup' | 'enable' | 'disable', code?: string): Promise<TotpActionResult> => {
+    try {
+      const res = await fetch('/api/auth/totp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...(code ? { code } : {}) }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) return { success: false, error: data?.error || 'Request failed' }
+      if (action === 'setup') {
+        return {
+          success: true,
+          setup: {
+            secret: String(data?.secret ?? ''),
+            otpauthUrl: String(data?.otpauthUrl ?? ''),
+            backupCodes: Array.isArray(data?.backupCodes) ? data.backupCodes.map(String) : [],
+          },
+        }
+      }
+      return { success: true, enabled: !!data?.enabled }
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : 'Request failed' }
+    }
   },
     // Cache Analytics
     /**
