@@ -113,6 +113,15 @@
           hint="How long a request waits for a slot before the node counts as full."
         />
         <Input
+          id="node-limits-upstream-timeout"
+          label="Upstream timeout (ms)"
+          type="number"
+          min="0"
+          bind:value={draft.upstreamTimeoutMs}
+          placeholder="0"
+          hint="How long one wait against this node's upstream may last — the whole call when not streaming, each gap between chunks on a stream. 0 keeps the server default."
+        />
+        <Input
           id="node-limits-quota"
           label="Lifetime token quota"
           type="number"

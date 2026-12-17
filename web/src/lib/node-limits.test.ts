@@ -19,13 +19,14 @@ const draft = (overrides: Partial<NodeLimitsDraft> = {}): NodeLimitsDraft => ({ 
 
 describe('nodeLimitsPatchOf', () => {
   it('sends numbers, not the strings the form holds', () => {
-    const patch = nodeLimitsPatchOf(draft({ rpm: '60', tpm: '90000', concurrency: '4', tokenQuota: '5000000', queueTimeoutMs: '15000' }))
+    const patch = nodeLimitsPatchOf(draft({ rpm: '60', tpm: '90000', concurrency: '4', tokenQuota: '5000000', queueTimeoutMs: '15000', upstreamTimeoutMs: '30000' }))
     assert.deepStrictEqual(patch, {
       rpm: 60,
       tpm: 90000,
       concurrency: 4,
       tokenQuota: 5000000,
       queueTimeoutMs: 15000,
+      upstreamTimeoutMs: 30000,
       contractExpiresAt: '',
     })
   })
@@ -59,6 +60,7 @@ describe('a draft holding numbers from number inputs', () => {
     concurrency: 4,
     tokenQuota: 5000000,
     queueTimeoutMs: 15000,
+    upstreamTimeoutMs: 30000,
   })
 
   it('converts without throwing', () => {
@@ -68,13 +70,14 @@ describe('a draft holding numbers from number inputs', () => {
       concurrency: 4,
       tokenQuota: 5000000,
       queueTimeoutMs: 15000,
+      upstreamTimeoutMs: 30000,
       contractExpiresAt: '',
     })
   })
 
   it('summarises and gates the same as the string form', () => {
     assert.ok(hasAnyNodeLimit(typed()))
-    assert.strictEqual(nodeLimitsSummary(typed()), '60 rpm · 90k tpm · 4 conc · 15000 ms queue · 5M tok')
+    assert.strictEqual(nodeLimitsSummary(typed()), '60 rpm · 90k tpm · 4 conc · 15000 ms queue · 30000 ms upstream · 5M tok')
   })
 
   it('treats 0, negatives and fractions as unlimited', () => {
@@ -91,6 +94,7 @@ describe('nodeLimitsDraftOf', () => {
     concurrency: 0,
     tokenQuota: 0,
     queueTimeoutMs: 0,
+    upstreamTimeoutMs: 0,
     quotaResetId: 0,
     usedTokens: 0,
     expired: false,
@@ -160,6 +164,8 @@ describe('nodeLimitsUsageSummary', () => {
     tpm: 0,
     concurrency: 0,
     tokenQuota: 0,
+    queueTimeoutMs: 0,
+    upstreamTimeoutMs: 0,
     quotaResetId: 0,
     usedTokens: 0,
     expired: false,
@@ -176,5 +182,23 @@ describe('nodeLimitsUsageSummary', () => {
       nodeLimitsUsageSummary({ ...base, usedTokens: 620000, tokenQuota: 5000000, rpm: 60, rpmUsedWindow: 3, concurrency: 4, activeConcurrency: 1 }),
       '620k / 5M tok · 3/60 this minute · 1/4 in flight',
     )
+  })
+})
+
+describe('the upstream timeout field', () => {
+  it('opens the section on its own and names itself in the summary', () => {
+    assert.strictEqual(hasAnyNodeLimit(draft({ upstreamTimeoutMs: '30000' })), true)
+    assert.strictEqual(nodeLimitsSummary(draft({ upstreamTimeoutMs: '30000' })), '30000 ms upstream')
+  })
+
+  it('round-trips a stored value', () => {
+    const stored: ProviderNodeLimits = { ...({ rpm: 0, tpm: 0, concurrency: 0, tokenQuota: 0, queueTimeoutMs: 0, quotaResetId: 0, usedTokens: 0, expired: false, rpmUsedWindow: 0, activeConcurrency: 0 } as ProviderNodeLimits), upstreamTimeoutMs: 30000 }
+    const patch = nodeLimitsPatchOf(nodeLimitsDraftOf(stored))
+    assert.strictEqual(patch.upstreamTimeoutMs, 30000)
+  })
+
+  it('reads an unset value as an empty field', () => {
+    const stored: ProviderNodeLimits = { rpm: 0, tpm: 0, concurrency: 0, tokenQuota: 0, queueTimeoutMs: 0, upstreamTimeoutMs: 0, quotaResetId: 0, usedTokens: 0, expired: false, rpmUsedWindow: 0, activeConcurrency: 0 }
+    assert.strictEqual(nodeLimitsDraftOf(stored).upstreamTimeoutMs, '')
   })
 })

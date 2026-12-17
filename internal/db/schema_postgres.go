@@ -62,6 +62,9 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	{"providerNodes", "concurrencyLimit", "INTEGER DEFAULT 0"},
 	{"providerNodes", "tokenQuota", "INTEGER DEFAULT 0"},
 	{"providerNodes", "queueTimeoutMs", "INTEGER DEFAULT 0"},
+	// Per-provider upstream wait bound (issue #2686); mirrors SQLite's
+	// goOnlyColumns entry.
+	{"providerNodes", "upstreamTimeoutMs", "INTEGER DEFAULT 0"},
 	{"providerNodes", "quotaResetId", "INTEGER DEFAULT 0"},
 	{"providerNodes", "contractExpiresAt", "TEXT DEFAULT ''"},
 	// Combos custom system prompt: mirrors SQLite's goOnlyColumns entry. Its

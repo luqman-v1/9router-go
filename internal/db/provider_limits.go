@@ -50,6 +50,13 @@ type ProviderLimits struct {
 	// QueueTimeoutMs is how long a request may wait for an RPM or concurrency
 	// slot before it gives up and is refused. 0 = do not wait at all.
 	QueueTimeoutMs int
+	// UpstreamTimeoutMs is how long one wait against the node's upstream may
+	// last (issue #2686): the whole call on a non-streaming request, and each
+	// chunk gap on a stream — the LiteLLM request_timeout reading, so a stalled
+	// upstream ends the attempt instead of hanging it while a stream that keeps
+	// flowing is never cut. 0 inherits the global TotalRequestTimeoutMs regime;
+	// a value here tightens that bound for this node, never exceeds it.
+	UpstreamTimeoutMs int
 	// TokenQuota is a lifetime ceiling on prompt+completion tokens routed
 	// through the node. 0 = no ceiling.
 	TokenQuota int
@@ -61,13 +68,13 @@ type ProviderLimits struct {
 }
 
 // providerLimitColumns is the shared column list for every provider limit read.
-const providerLimitColumns = `rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, quotaResetId, COALESCE(contractExpiresAt, '')`
+const providerLimitColumns = `rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, upstreamTimeoutMs, quotaResetId, COALESCE(contractExpiresAt, '')`
 
 // scanProviderLimits fills limits from a row shaped like providerLimitColumns.
 func scanProviderLimits(scan func(dest ...any) error, limits *ProviderLimits) error {
 	return scan(
 		&limits.RPM, &limits.TPM, &limits.Concurrency, &limits.TokenQuota,
-		&limits.QueueTimeoutMs, &limits.QuotaResetID, &limits.ContractExpiresAt,
+		&limits.QueueTimeoutMs, &limits.UpstreamTimeoutMs, &limits.QuotaResetID, &limits.ContractExpiresAt,
 	)
 }
 
@@ -128,7 +135,7 @@ func (r *Repo) ListProviderLimits(ctx context.Context) (map[string]ProviderLimit
 		var limits ProviderLimits
 		if err := rows.Scan(&id,
 			&limits.RPM, &limits.TPM, &limits.Concurrency, &limits.TokenQuota,
-			&limits.QueueTimeoutMs, &limits.QuotaResetID, &limits.ContractExpiresAt,
+			&limits.QueueTimeoutMs, &limits.UpstreamTimeoutMs, &limits.QuotaResetID, &limits.ContractExpiresAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan provider limits: %w", err)
 		}
@@ -162,7 +169,7 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 		return fmt.Errorf("set provider limits: empty node id")
 	}
 	if limits.RPM < 0 || limits.TPM < 0 || limits.Concurrency < 0 ||
-		limits.TokenQuota < 0 || limits.QueueTimeoutMs < 0 {
+		limits.TokenQuota < 0 || limits.QueueTimeoutMs < 0 || limits.UpstreamTimeoutMs < 0 {
 		return fmt.Errorf("set provider limits %s: limits are counts and cannot be negative", nodeID)
 	}
 	expiresAt := strings.TrimSpace(limits.ContractExpiresAt)
@@ -176,10 +183,10 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE providerNodes
 		   SET rpmLimit = ?, tpmLimit = ?, concurrencyLimit = ?, tokenQuota = ?,
-		       queueTimeoutMs = ?, contractExpiresAt = ?
+		       queueTimeoutMs = ?, upstreamTimeoutMs = ?, contractExpiresAt = ?
 		 WHERE id = ?`,
 		limits.RPM, limits.TPM, limits.Concurrency, limits.TokenQuota,
-		limits.QueueTimeoutMs, expiresAt, nodeID,
+		limits.QueueTimeoutMs, limits.UpstreamTimeoutMs, expiresAt, nodeID,
 	)
 	if err != nil {
 		return fmt.Errorf("set provider limits %s: %w", nodeID, err)

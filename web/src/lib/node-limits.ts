@@ -22,6 +22,7 @@ export interface NodeLimitsDraft {
   concurrency: string | number
   tokenQuota: string | number
   queueTimeoutMs: string | number
+  upstreamTimeoutMs: string | number
   contractExpiresAt: string
 }
 
@@ -32,6 +33,7 @@ export const EMPTY_NODE_LIMITS: NodeLimitsDraft = {
   concurrency: '',
   tokenQuota: '',
   queueTimeoutMs: '',
+  upstreamTimeoutMs: '',
   contractExpiresAt: '',
 }
 
@@ -50,6 +52,7 @@ export function nodeLimitsDraftOf(limits?: ProviderNodeLimits | null): NodeLimit
     concurrency: count(limits.concurrency),
     tokenQuota: count(limits.tokenQuota),
     queueTimeoutMs: count(limits.queueTimeoutMs),
+    upstreamTimeoutMs: count(limits.upstreamTimeoutMs),
     contractExpiresAt: expires,
   }
 }
@@ -72,6 +75,7 @@ export function nodeLimitsPatchOf(draft: NodeLimitsDraft): ProviderNodeLimitsPat
     concurrency: countOf(draft.concurrency),
     tokenQuota: countOf(draft.tokenQuota),
     queueTimeoutMs: countOf(draft.queueTimeoutMs),
+    upstreamTimeoutMs: countOf(draft.upstreamTimeoutMs),
     contractExpiresAt: draft.contractExpiresAt ? `${draft.contractExpiresAt}T23:59:59Z` : '',
   }
 }
@@ -88,6 +92,7 @@ export function hasAnyNodeLimit(draft: NodeLimitsDraft): boolean {
     countOf(draft.concurrency) > 0 ||
     countOf(draft.tokenQuota) > 0 ||
     countOf(draft.queueTimeoutMs) > 0 ||
+    countOf(draft.upstreamTimeoutMs) > 0 ||
     draft.contractExpiresAt !== ''
   )
 }
@@ -104,6 +109,7 @@ export function hasAnyNodeLimitPatch(patch: ProviderNodeLimitsPatch): boolean {
     (patch.concurrency ?? 0) > 0 ||
     (patch.tokenQuota ?? 0) > 0 ||
     (patch.queueTimeoutMs ?? 0) > 0 ||
+    (patch.upstreamTimeoutMs ?? 0) > 0 ||
     (patch.contractExpiresAt ?? '') !== ''
   )
 }
@@ -116,11 +122,13 @@ export function nodeLimitsSummary(draft: NodeLimitsDraft): string {
   const tpm = countOf(draft.tpm)
   const concurrency = countOf(draft.concurrency)
   const queueTimeoutMs = countOf(draft.queueTimeoutMs)
+  const upstreamTimeoutMs = countOf(draft.upstreamTimeoutMs)
   const tokenQuota = countOf(draft.tokenQuota)
   if (rpm > 0) parts.push(`${rpm} rpm`)
   if (tpm > 0) parts.push(`${compactCount(tpm)} tpm`)
   if (concurrency > 0) parts.push(`${concurrency} conc`)
   if (queueTimeoutMs > 0) parts.push(`${queueTimeoutMs} ms queue`)
+  if (upstreamTimeoutMs > 0) parts.push(`${upstreamTimeoutMs} ms upstream`)
   if (tokenQuota > 0) parts.push(`${compactCount(tokenQuota)} tok`)
   if (draft.contractExpiresAt) parts.push(`ends ${shortDate(draft.contractExpiresAt)}`)
   return parts.join(' · ')
