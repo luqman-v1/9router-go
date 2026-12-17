@@ -123,7 +123,7 @@ func (r *Repo) SavePromptTemplate(ctx context.Context, slug, content string, var
 	}
 
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE prompt_templates SET isActive = 0 WHERE slug = ? AND isActive = 1`, slug); err != nil {
+		`UPDATE prompt_templates SET isActive = ? WHERE slug = ? AND isActive = TRUE`, false, slug); err != nil {
 		return nil, fmt.Errorf("save prompt template: deactivate previous: %w", err)
 	}
 	var maxVersion sql.NullInt64
@@ -134,8 +134,8 @@ func (r *Repo) SavePromptTemplate(ctx context.Context, slug, content string, var
 	nextVersion := maxVersion.Int64 + 1
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO prompt_templates (slug, version, content, contentHash, variables, description, isActive, createdAt)
-		 VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
-		slug, nextVersion, content, hash, variablesVal, descriptionVal, nowUTC()); err != nil {
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		slug, nextVersion, content, hash, variablesVal, descriptionVal, true, nowUTC()); err != nil {
 		return nil, fmt.Errorf("save prompt template: insert: %w", err)
 	}
 	// The id comes back through the row's own unique key: last_insert_rowid is
@@ -166,7 +166,7 @@ func (r *Repo) SavePromptTemplate(ctx context.Context, slug, content string, var
 func (r *Repo) GetActivePromptTemplate(ctx context.Context, slug string) (*PromptTemplateRow, error) {
 	return r.queryPromptTemplate(ctx,
 		`SELECT id, slug, version, content, contentHash, variables, description, isActive, createdAt
-		 FROM prompt_templates WHERE slug = ? AND isActive = 1 LIMIT 1`, slug)
+		 FROM prompt_templates WHERE slug = ? AND isActive = TRUE LIMIT 1`, slug)
 }
 
 // GetPromptTemplateVersion returns one retained version, or nil when absent.
@@ -205,7 +205,7 @@ func (r *Repo) ListPromptTemplateVersions(ctx context.Context, slug string) ([]P
 func (r *Repo) ListPromptTemplates(ctx context.Context) ([]PromptTemplateSummary, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT slug,
-		        MAX(CASE WHEN isActive = 1 THEN version ELSE 0 END) AS activeVersion,
+		        MAX(CASE WHEN isActive THEN version ELSE 0 END) AS activeVersion,
 		        COUNT(*) AS totalVersions
 		 FROM prompt_templates
 		 GROUP BY slug
@@ -246,11 +246,11 @@ func (r *Repo) RollbackPromptTemplate(ctx context.Context, slug string, version 
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE prompt_templates SET isActive = 0 WHERE slug = ?`, slug); err != nil {
+		`UPDATE prompt_templates SET isActive = ? WHERE slug = ?`, false, slug); err != nil {
 		return nil, fmt.Errorf("rollback prompt template: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE prompt_templates SET isActive = 1 WHERE slug = ? AND version = ?`, slug, version); err != nil {
+		`UPDATE prompt_templates SET isActive = ? WHERE slug = ? AND version = ?`, true, slug, version); err != nil {
 		return nil, fmt.Errorf("rollback prompt template: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -279,11 +279,20 @@ func scanPromptTemplate(scanner interface{ Scan(dest ...any) error }) (*PromptTe
 		row         PromptTemplateRow
 		variables   sql.NullString
 		description sql.NullString
-		isActive    int64
+		isActive    any
 	)
 	if err := scanner.Scan(&row.ID, &row.Slug, &row.Version, &row.Content, &row.ContentHash,
 		&variables, &description, &isActive, &row.CreatedAt); err != nil {
 		return nil, err
+	}
+	// SQLite answers an INTEGER, PostgreSQL a BOOLEAN; both read as the truth.
+	switch v := isActive.(type) {
+	case bool:
+		row.IsActive = v
+	case int64:
+		row.IsActive = v == 1
+	case []byte:
+		row.IsActive = string(v) == "1" || string(v) == "true"
 	}
 	if variables.Valid && variables.String != "" {
 		var parsed []string
@@ -296,6 +305,5 @@ func scanPromptTemplate(scanner interface{ Scan(dest ...any) error }) (*PromptTe
 		d := description.String
 		row.Description = &d
 	}
-	row.IsActive = isActive == 1
 	return &row, nil
 }
