@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -461,6 +462,52 @@ func ResetLoginLimiter() {
 	loginMu.Lock()
 	defer loginMu.Unlock()
 	loginAttempts = map[string]*loginAttempt{}
+}
+
+// LoginLockout is one client bucket's lockout state for the operator view —
+// the row shape of Pro's admin security center.
+type LoginLockout struct {
+	IP         string    `json:"ip"`
+	Fails      int       `json:"fails"`
+	LockLevel  int       `json:"lockLevel"`
+	LockUntil  time.Time `json:"lockUntil"`
+	LastFailAt time.Time `json:"lastFailAt"`
+}
+
+// maxListedLockouts caps the operator listing the way Pro's security center
+// does (LIMIT 100).
+const maxListedLockouts = 100
+
+// ListLoginLockouts returns the currently locked client buckets, newest lock
+// first, capped at maxListedLockouts. A fail bucket below the lock threshold
+// is not a lockout and is not listed.
+func ListLoginLockouts() []LoginLockout {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	now := time.Now()
+	out := make([]LoginLockout, 0, len(loginAttempts))
+	for ip, e := range loginAttempts {
+		if e.lockUntil.After(now) {
+			out = append(out, LoginLockout{
+				IP:         ip,
+				Fails:      e.fails,
+				LockLevel:  e.lockLevel,
+				LockUntil:  e.lockUntil,
+				LastFailAt: e.lastFail,
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].LockUntil.After(out[j].LockUntil) })
+	if len(out) > maxListedLockouts {
+		out = out[:maxListedLockouts]
+	}
+	return out
+}
+
+// ClearLoginLockout clears exactly one client bucket — the per-IP unlock. It
+// is the same reset a successful login gets.
+func ClearLoginLockout(ip string) {
+	RecordLoginSuccess(ip)
 }
 
 // sweepLoginBucketsLocked drops every bucket silent for a full window.

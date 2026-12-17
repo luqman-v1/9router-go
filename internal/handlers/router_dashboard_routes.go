@@ -136,6 +136,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/blocked-ips", dashH.HandleBlockIP)
 	r.Delete("/api/blocked-ips", dashH.HandleUnblockIP)
 
+	// Login lockout visibility + per-IP unlock. Registered here and in
+	// dashboard.RegisterRoutes (a tests-only table); a route added there alone
+	// 404s on a production boot. Under the always-protected gate like
+	// /api/blocked-ips (see dashboard_auth.go).
+	r.Get("/api/security/lockouts", dashH.HandleListLoginLockouts)
+	r.Post("/api/security/lockouts", dashH.HandleUnlockLoginLockout)
+
 	// Compression Analytics
 	r.Get("/api/analytics/compression", dashH.HandleGetCompressionAnalytics)
 

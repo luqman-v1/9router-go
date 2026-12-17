@@ -65,7 +65,11 @@ func IsAlwaysProtectedPath(path string) bool {
 		// Blocklist management is an operator control: a client API key handed
 		// to a tenant must never ban or unban IPs, and an install with login
 		// disabled must not expose it to anyone who can reach the port.
-		"/api/blocked-ips":
+		"/api/blocked-ips",
+		// Lockout management is the same class of operator control: lifting a
+		// login lockout re-opens the login route for that IP, so a client API
+		// key must never do it.
+		"/api/security/lockouts":
 		return true
 	default:
 		return false

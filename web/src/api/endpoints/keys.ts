@@ -1,4 +1,14 @@
-import type { APIKey, APIKeyPolicy, ApiKeyBudget, GuardrailLog, GuardrailPolicy, Plan, PlanInput, VaultStatus } from '../types'
+import type {
+  APIKey,
+  APIKeyPolicy,
+  ApiKeyBudget,
+  GuardrailLog,
+  GuardrailPolicy,
+  LoginLockout,
+  Plan,
+  PlanInput,
+  VaultStatus
+} from '../types'
 import { request } from '../runtime'
 
 const keysEndpoints = {
@@ -143,6 +153,13 @@ const keysEndpoints = {
     ),
   getGuardrailLogs: (limit = 100) =>
     request<GuardrailLog[]>(`/api/guardrails/logs?limit=${encodeURIComponent(String(limit))}`),
+  getLoginLockouts: () => request<{ lockouts: LoginLockout[] }>('/api/security/lockouts'),
+  async unlockLoginLockout(ip: string) {
+    return request<{ unlocked: string }>('/api/security/lockouts', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'unlock', ip }),
+    })
+  },
   getMetrics: () => request<string>('/api/metrics'),
 }
 

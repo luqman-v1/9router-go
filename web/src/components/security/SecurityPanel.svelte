@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type GuardrailLog, type GuardrailPolicy, type VaultStatus } from '../../api/client'
+  import { api, type GuardrailLog, type GuardrailPolicy, type LoginLockout, type VaultStatus } from '../../api/client'
   import Badge from '../../lib/ui/Badge.svelte'
   import Button from '../../lib/ui/Button.svelte'
   import Card from '../../lib/ui/Card.svelte'
@@ -37,6 +37,8 @@
   let vault = $state<VaultStatus | null>(null)
   let policies = $state<GuardrailPolicy[]>([])
   let logs = $state<GuardrailLog[]>([])
+  let lockouts = $state<LoginLockout[]>([])
+  let unlockingIP = $state<string | null>(null)
   let isLoading = $state(false)
   let error = $state<string | null>(null)
   let notice = $state<string | null>(null)
@@ -76,16 +78,18 @@
     isLoading = true
     error = null
     try {
-      const [vaultRes, logRes, settingsRes] = await Promise.all([
+      const [vaultRes, logRes, settingsRes, lockoutRes] = await Promise.all([
         api.getVaultStatus(),
         api.getGuardrailLogs(50),
-        api.getSettings()
+        api.getSettings(),
+        api.getLoginLockouts()
       ])
       // Every scope is listed, because a policy scoped to one provider or one
       // key lives under its own scope id and is invisible to a scope-wide read.
       const groups = await Promise.all(SCOPES.map((s) => api.getGuardrailPolicies(s.id)))
       vault = vaultRes
       logs = logRes ?? []
+      lockouts = lockoutRes?.lockouts ?? []
       policies = groups
         .flatMap((group) => group ?? [])
         .sort((a, b) => scopeRank(a.scope) - scopeRank(b.scope) || a.name.localeCompare(b.name))
@@ -314,6 +318,19 @@
       minute: '2-digit'
     })
   }
+
+  async function unlockLockout(ip: string) {
+    unlockingIP = ip
+    try {
+      await api.unlockLoginLockout(ip)
+      notice = `Login lockout cleared for ${ip}`
+      await load()
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    } finally {
+      unlockingIP = null
+    }
+  }
 </script>
 
 <div class="space-y-6">
@@ -445,6 +462,69 @@
         </p>
       </div>
     </Card>
+  </div>
+
+  <!-- Login lockouts -->
+  <div class="space-y-3">
+    <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+      <div class="flex items-center gap-2">
+        <AlertTriangle size={16} class="text-text-muted" />
+        <h2 class="text-base font-semibold text-text-main">Login lockouts</h2>
+      </div>
+      <span class="font-code text-xs text-text-subtle">{lockouts.length} locked</span>
+    </div>
+
+    {#if lockouts.length === 0}
+      <div class="rounded-[14px] border border-border-subtle bg-surface px-5 py-8 text-center">
+        <p class="inline-flex items-center gap-2 text-sm text-text-muted">
+          <ShieldCheck size={15} />
+          No active login lockouts.
+        </p>
+      </div>
+    {:else}
+      <div class="overflow-hidden rounded-[14px] border border-border-subtle bg-surface">
+        <table class="w-full text-sm">
+          <thead class="bg-surface-2 text-text-muted">
+            <tr>
+              <th class="px-4 py-2.5 text-left font-medium">IP</th>
+              <th class="px-4 py-2.5 text-left font-medium">Fails</th>
+              <th class="px-4 py-2.5 text-left font-medium">Lock level</th>
+              <th class="px-4 py-2.5 text-left font-medium">Locked until</th>
+              <th class="hidden px-4 py-2.5 text-left font-medium md:table-cell">Last fail</th>
+              <th class="px-4 py-2.5"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each lockouts as row (row.ip)}
+              <tr class="border-t border-border-subtle">
+                <td class="px-4 py-3 font-code text-xs text-text-main">{row.ip}</td>
+                <td class="px-4 py-3 text-text-muted">{row.fails}</td>
+                <td class="px-4 py-3">
+                  <Badge tone={row.lockLevel > 1 ? 'danger' : 'warning'} size="sm">{row.lockLevel}</Badge>
+                </td>
+                <td class="whitespace-nowrap px-4 py-3 font-code text-xs text-text-subtle">
+                  {formatWhen(row.lockUntil)}
+                </td>
+                <td class="hidden whitespace-nowrap px-4 py-3 font-code text-xs text-text-subtle md:table-cell">
+                  {formatWhen(row.lastFailAt)}
+                </td>
+                <td class="px-4 py-3 text-right">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={unlockingIP === row.ip}
+                    onclick={() => unlockLockout(row.ip)}
+                    title={`Clear the login lockout for ${row.ip}`}
+                  >
+                    Unlock
+                  </Button>
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
   </div>
 
   <!-- Policies -->

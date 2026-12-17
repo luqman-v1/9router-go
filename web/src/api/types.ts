@@ -326,6 +326,14 @@ export interface GuardrailPolicy {
   updatedAt: string
 }
 
+export interface LoginLockout {
+  ip: string
+  fails: number
+  lockLevel: number
+  lockUntil: string
+  lastFailAt: string
+}
+
 export interface GuardrailLog {
   id: string
   tenantId: string
