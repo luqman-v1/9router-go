@@ -201,6 +201,11 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// cache layers, where they may only narrow what the operator allows.
 	cacheCtl := parseCacheControl(r.Header)
 	ctx = semanticcache.WithCacheControl(ctx, cacheCtl)
+	// Tag-based spend budgets (#2716): a tag whose ceiling is spent refuses
+	// here, before any dispatch or cache answer is written.
+	if h.enforceTagBudget(w, r, ctx) {
+		return
+	}
 	if !reqBody.Stream && h.SemanticCache != nil && h.SemanticCache.Enabled() {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {

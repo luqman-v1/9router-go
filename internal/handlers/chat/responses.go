@@ -135,6 +135,11 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	// Request-level routing tags (issue #2677): metadata.tags narrows the
 	// connection pool; they ride ctx like the provider steer.
 	ctx = withRoutingTags(ctx, resolveRequestRoutingTags(body))
+	// Tag-based spend budgets (#2716): a tag whose ceiling is spent refuses
+	// here, before any dispatch.
+	if h.enforceTagBudget(w, r, ctx) {
+		return
+	}
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver; the flag travels on ctx to applyTokenSavers.
 	if isTokenSaverBypassValue(r.Header.Get("X-9Router-Token-Saver")) {

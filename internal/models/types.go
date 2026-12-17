@@ -246,6 +246,10 @@ type APIKey struct {
 	BudgetPeriod string `json:"budgetPeriod,omitempty"`
 	AlertPct     int    `json:"alertPct,omitempty"`
 	HardCutoff   bool   `json:"hardCutoff,omitempty"`
+	// #2716 Tag-based spend budgets: the tag every request on this key
+	// inherits when the request names none of its own (LiteLLM's virtual-key
+	// tags). Empty means no inheritance; the tag budget gate reads it.
+	DefaultTag string `json:"defaultTag,omitempty"`
 }
 
 // Combo represents a multi-model routing combinated alias.

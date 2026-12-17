@@ -79,6 +79,9 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	{"providerConnections", "alertDays", "INTEGER DEFAULT 7"},
 	{"providerConnections", "lastChecked", "TEXT DEFAULT ''"},
 	{"providerConnections", "note", "TEXT DEFAULT ''"},
+	// #2716 Tag-based spend budgets; mirrors SQLite's goOnlyColumns entries.
+	{"usageHistory", "tags", "TEXT DEFAULT ''"},
+	{"apiKeys", "defaultTag", "TEXT DEFAULT ''"},
 }
 
 type pgColumn struct {
