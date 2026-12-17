@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type GuardrailLog, type GuardrailPolicy, type LoginLockout, type VaultStatus } from '../../api/client'
+  import { api, type GuardrailLog, type GuardrailPolicy, type GuardrailStats, type LoginLockout, type VaultStatus } from '../../api/client'
   import Badge from '../../lib/ui/Badge.svelte'
   import Button from '../../lib/ui/Button.svelte'
   import Card from '../../lib/ui/Card.svelte'
@@ -39,6 +39,7 @@
   let logs = $state<GuardrailLog[]>([])
   let lockouts = $state<LoginLockout[]>([])
   let unlockingIP = $state<string | null>(null)
+  let stats = $state<GuardrailStats | null>(null)
   let isLoading = $state(false)
   let error = $state<string | null>(null)
   let notice = $state<string | null>(null)
@@ -78,11 +79,12 @@
     isLoading = true
     error = null
     try {
-      const [vaultRes, logRes, settingsRes, lockoutRes] = await Promise.all([
+      const [vaultRes, logRes, settingsRes, lockoutRes, statsRes] = await Promise.all([
         api.getVaultStatus(),
         api.getGuardrailLogs(50),
         api.getSettings(),
-        api.getLoginLockouts()
+        api.getLoginLockouts(),
+        api.getGuardrailStats()
       ])
       // Every scope is listed, because a policy scoped to one provider or one
       // key lives under its own scope id and is invisible to a scope-wide read.
@@ -90,6 +92,7 @@
       vault = vaultRes
       logs = logRes ?? []
       lockouts = lockoutRes?.lockouts ?? []
+      stats = statsRes ?? null
       policies = groups
         .flatMap((group) => group ?? [])
         .sort((a, b) => scopeRank(a.scope) - scopeRank(b.scope) || a.name.localeCompare(b.name))
@@ -654,6 +657,15 @@
       </div>
       <span class="font-code text-xs text-text-subtle">Last {logs.length} decisions</span>
     </div>
+
+    {#if stats && Object.keys(stats.totals).length > 0}
+      <div class="flex flex-wrap items-center gap-1.5">
+        {#each Object.entries(stats.totals) as [detector, count] (detector)}
+          <Badge tone="outline" size="sm">{detectorLabel(detector)} · {count}</Badge>
+        {/each}
+        <span class="font-code text-[10px] text-text-subtle">last {stats.days}d</span>
+      </div>
+    {/if}
 
     {#if logs.length === 0}
       <div class="rounded-[14px] border border-border-subtle bg-surface px-5 py-8 text-center">

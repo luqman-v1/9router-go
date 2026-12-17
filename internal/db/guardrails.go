@@ -271,3 +271,57 @@ func (r *Repo) ListGuardrailLogs(limit int) ([]*GuardrailLog, error) {
 	}
 	return out, nil
 }
+
+// MaxGuardrailStatsDays is Pro's retention cap: the stats window never
+// looks back further than 90 days, so the aggregate read needs no
+// pruning job.
+const MaxGuardrailStatsDays = 90
+
+// GuardrailStats is the read-only aggregate behind GET /api/guardrails/stats:
+// one total per detector over the window. guardrail_logs has no policy
+// column — the detector is the policy unit that fires — so totals are
+// counted per detector.
+type GuardrailStats struct {
+	Days   int            `json:"days"`
+	Totals map[string]int `json:"totals"`
+}
+
+// GetGuardrailStats aggregates guardrail_logs per detector over the last
+// days calendar days (UTC midnight window, today included). days is
+// clamped to 1-90 — Pro's clamp and retention, so rows older than 90
+// days are never read. Read-only: nothing is written or pruned here;
+// rows are written by the request path that records the decisions.
+func (r *Repo) GetGuardrailStats(ctx context.Context, days int) (*GuardrailStats, error) {
+	if days < 1 {
+		days = 1
+	}
+	if days > MaxGuardrailStatsDays {
+		days = MaxGuardrailStatsDays
+	}
+	now := time.Now().UTC()
+	cutoff := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(days - 1))
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT detector, COUNT(*) FROM guardrail_logs
+		 WHERE tenant_id = ? AND created_at >= ?
+		 GROUP BY detector ORDER BY detector`,
+		DefaultGuardrailTenant, cutoff.Format(time.RFC3339),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("guardrail stats: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	totals := make(map[string]int)
+	for rows.Next() {
+		var detector string
+		var n int
+		if err := rows.Scan(&detector, &n); err != nil {
+			return nil, fmt.Errorf("guardrail stats: %w", err)
+		}
+		totals[detector] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("guardrail stats: %w", err)
+	}
+	return &GuardrailStats{Days: days, Totals: totals}, nil
+}

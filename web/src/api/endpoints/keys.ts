@@ -4,6 +4,7 @@ import type {
   ApiKeyBudget,
   GuardrailLog,
   GuardrailPolicy,
+  GuardrailStats,
   LoginLockout,
   Plan,
   PlanInput,
@@ -160,6 +161,8 @@ const keysEndpoints = {
       body: JSON.stringify({ action: 'unlock', ip }),
     })
   },
+  getGuardrailStats: (days = 14) =>
+    request<GuardrailStats>(`/api/guardrails/stats?days=${encodeURIComponent(String(days))}`),
   getMetrics: () => request<string>('/api/metrics'),
 }
 
