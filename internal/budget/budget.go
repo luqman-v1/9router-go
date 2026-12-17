@@ -129,6 +129,15 @@ type Reader interface {
 	SpendForKeySince(ctx context.Context, rawKey, since string) (Spend, error)
 }
 
+// ProviderReader is the ledger read one provider node's budget needs. It is a
+// separate interface from Reader so a per-key reader stub keeps compiling: the
+// attribution is different (a node's usageHistory rows carry its id in
+// provider, a key's are matched across three spellings), but the Spend shape
+// and the window semantics are the same.
+type ProviderReader interface {
+	SpendForProviderSince(ctx context.Context, provider, since string) (Spend, error)
+}
+
 // SpendFor measures one key's consumption inside its period window.
 //
 // The read is attributed the same way the lifetime token quota is: by the
@@ -142,6 +151,17 @@ func SpendFor(ctx context.Context, r Reader, rawKey string, w Window) (Spend, er
 		return Spend{}, nil
 	}
 	return r.SpendForKeySince(ctx, rawKey, w.Since)
+}
+
+// SpendForProvider measures one provider node's consumption inside its period
+// window. A node with no history is zero spend, and an unknown node reads the
+// same way: the ledger attributes rows by the node id, and a node that has
+// never served anything has no rows.
+func SpendForProvider(ctx context.Context, r ProviderReader, provider string, w Window) (Spend, error) {
+	if r == nil || provider == "" {
+		return Spend{}, nil
+	}
+	return r.SpendForProviderSince(ctx, provider, w.Since)
 }
 
 // Decision is what the engine concluded about one request.
@@ -175,6 +195,22 @@ func Check(ctx context.Context, r Reader, rawKey string, limits Limits, now time
 	}
 	w := ResolveWindow(limits.Period, now)
 	spend, err := SpendFor(ctx, r, rawKey, w)
+	if err != nil {
+		return Decision{}
+	}
+	return decide(spend, limits, w.ResetAt)
+}
+
+// CheckProvider is Check for one provider node's spend budget. The same
+// fail-open rule applies: a read failure returns an empty decision so a
+// storage blip must not take a node out of rotation, and an unarmed budget
+// costs one short-circuit and no database read.
+func CheckProvider(ctx context.Context, r ProviderReader, provider string, limits Limits, now time.Time) Decision {
+	if !limits.Armed() || provider == "" {
+		return Decision{}
+	}
+	w := ResolveWindow(limits.Period, now)
+	spend, err := SpendForProvider(ctx, r, provider, w)
 	if err != nil {
 		return Decision{}
 	}
@@ -287,6 +323,49 @@ func Assess(ctx context.Context, r Reader, rawKey string, limits Limits, now tim
 	}
 	w := ResolveWindow(limits.Period, now)
 	spend, err := SpendFor(ctx, r, rawKey, w)
+	if err != nil {
+		return out, err
+	}
+	out.Spend = spend
+	if w.ResetAt != (time.Time{}) {
+		out.ResetAt = w.ResetAt.UTC().Format(time.RFC3339)
+	}
+	if limits.LimitMicros > 0 {
+		out.RemainingMicros = limits.LimitMicros - spend.Micros
+		if out.RemainingMicros < 0 {
+			out.RemainingMicros = 0
+		}
+	}
+	if limits.LimitTokens > 0 {
+		out.RemainingTokens = limits.LimitTokens - spend.Tokens
+		if out.RemainingTokens < 0 {
+			out.RemainingTokens = 0
+		}
+	}
+	d := decide(spend, limits, w.ResetAt)
+	switch {
+	case d.Refuse:
+		out.Status = StatusExhausted
+	case d.Alerting:
+		out.Status = StatusApproaching
+	default:
+		out.Status = StatusOK
+	}
+	return out, nil
+}
+
+// AssessProvider is Assess for one provider node's spend budget: the same
+// window resolution and decision the dispatch gate enforces, reported as the
+// operator's view so a dashboard that shows "approaching" and a gateway that
+// warns cannot disagree about the same node. A read failure is reported, not
+// swallowed, for the same reason the key assessment reports it.
+func AssessProvider(ctx context.Context, r ProviderReader, provider string, limits Limits, now time.Time) (Assessment, error) {
+	out := Assessment{Limits: limits}
+	if !limits.Armed() {
+		return out, nil
+	}
+	w := ResolveWindow(limits.Period, now)
+	spend, err := SpendForProvider(ctx, r, provider, w)
 	if err != nil {
 		return out, err
 	}

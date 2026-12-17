@@ -759,6 +759,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if providerSlot != nil {
 		defer providerSlot.Release()
 	}
+	// The attempt was admitted: a node serving while past its spend budget's
+	// alert threshold labels the response it serves with the same warning the
+	// per-key budget sets. A no-op for every unarmed or under-threshold node.
+	writeProviderBudgetAlert(w, ctx, provider)
 
 	// Hand the usage meter a way to reconcile the limiter's TPM reservations —
 	// the caller's own and this provider's — against what the turn actually cost.

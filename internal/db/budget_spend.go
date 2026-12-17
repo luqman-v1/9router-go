@@ -58,3 +58,37 @@ func (r *Repo) SpendForKeySince(ctx context.Context, rawKey, since string) (budg
 	}
 	return s, nil
 }
+
+// providerBudgetSpendQuery sums cost and tokens for one provider node inside a
+// window (issue #2689). The predicate is one equality on usageHistory.provider,
+// which holds the providerNodes id the request resolved to — the same covering
+// read idx_uh_prov_tok serves for the lifetime token quota, and the same
+// cost-to-micros fold the key reader above performs.
+const providerBudgetSpendQuery = `SELECT
+  COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0),
+  COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+FROM usageHistory
+WHERE provider = ?`
+
+// SpendForProviderSince returns the node's cost and token spend since the
+// given timestamp floor. An empty since reads the whole ledger.
+//
+// A node with no history is zero spend, not an error — that is a fresh node.
+// There is no OR across spellings here, unlike the key reader: a node has
+// exactly one name on the wire side of this gateway.
+func (r *Repo) SpendForProviderSince(ctx context.Context, provider, since string) (budget.Spend, error) {
+	if r == nil || r.db == nil || provider == "" {
+		return budget.Spend{}, nil
+	}
+	query := providerBudgetSpendQuery
+	args := []any{provider}
+	if since != "" {
+		query += ` AND timestamp >= ?`
+		args = append(args, since)
+	}
+	var s budget.Spend
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
+		return budget.Spend{}, fmt.Errorf("budget spend for provider %s: %w", provider, err)
+	}
+	return s, nil
+}

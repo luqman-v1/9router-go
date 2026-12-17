@@ -157,6 +157,17 @@ export interface ProviderNodeLimits {
   expired: boolean
   rpmUsedWindow: number
   activeConcurrency: number
+  /** Per-period spend budget (issue #2689), USD micros; 0 = no ceiling. */
+  costLimitMicros: number
+  /** daily | weekly | monthly | total; absent reads as the monthly default. */
+  costPeriod?: string
+  costAlertPct: number
+  costHardCutoff: boolean
+  /** The state the dispatch gate enforces right now. */
+  budgetSpendMicros: number
+  /** ok | approaching | exhausted; absent when no ceiling is set. */
+  budgetStatus?: string
+  budgetResetAt?: string
 }
 
 /**
@@ -172,6 +183,11 @@ export interface ProviderNodeLimitsPatch {
   queueTimeoutMs?: number
   /** RFC3339 or a date (YYYY-MM-DD); "" clears the expiry. */
   contractExpiresAt?: string
+  /** USD micros; 0 clears the spend budget. */
+  costLimitMicros?: number
+  costPeriod?: string
+  costAlertPct?: number
+  costHardCutoff?: boolean
 }
 
 /**

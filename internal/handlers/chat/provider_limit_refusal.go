@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"9router/proxy/internal/budget"
 )
 
 // The axes a node-state refusal reports. They share the attempt shape with the
@@ -20,15 +22,21 @@ import (
 const (
 	axisContract   = "contract"
 	axisTokenQuota = "token_quota"
+	axisBudget     = "budget"
 )
 
 // providerRefusalStatus derives the HTTP status from the axis. Congestion is a 429:
 // wait and retry. Node state is a 403: no amount of waiting ends an expired
-// contract, so Retry-After would promise something that cannot happen.
+// contract, so Retry-After would promise something that cannot happen. A spent
+// budget is a 402, the same payment-adjacent code the per-key budget refuses
+// with — the request is well-formed and the node healthy, it simply has no
+// spend left this period.
 func providerRefusalStatus(axis string) int {
 	switch axis {
 	case axisContract, axisTokenQuota:
 		return http.StatusForbidden
+	case axisBudget:
+		return http.StatusPaymentRequired
 	default:
 		return http.StatusTooManyRequests
 	}
@@ -41,6 +49,8 @@ func providerRefusalType(axis string) string {
 		return "provider_contract_expired"
 	case axisTokenQuota:
 		return "provider_token_quota_exhausted"
+	case axisBudget:
+		return "provider_budget_exhausted"
 	default:
 		return "rate_limit_exceeded"
 	}
@@ -114,6 +124,9 @@ func providerRefusalMessage(provider string, attempt providerLimitAttempt) strin
 		return fmt.Sprintf("provider %s contract has ended; an operator must renew it", provider)
 	case axisTokenQuota:
 		return fmt.Sprintf("provider %s lifetime token quota is spent (%d)", provider, attempt.Limit)
+	case axisBudget:
+		return fmt.Sprintf("provider %s spend budget is spent ($%s of $%s this %s period)",
+			provider, budget.FormatMicros(attempt.SpentMicros), budget.FormatMicros(attempt.LimitMicros), attempt.Period)
 	default:
 		return fmt.Sprintf("provider %s refused this request at its %s limit (%d)", provider, attempt.Axis, attempt.Limit)
 	}
