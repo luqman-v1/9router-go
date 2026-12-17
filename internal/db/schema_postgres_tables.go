@@ -616,6 +616,35 @@ var postgresTables = []pgTableDef{
 			"CREATE INDEX IF NOT EXISTS idx_eval_runs_suite ON eval_runs(suite_id, created_at)",
 		},
 	},
+	{
+		// Assessment engine (issue #2683, mirror of assessmentTables /
+		// OmniRoute migration.ts model_assessments).
+		name: "model_assessments",
+		columns: []pgColumn{
+			{"id", "TEXT PRIMARY KEY"},
+			{"model_id", "TEXT NOT NULL"},
+			{"provider_id", "TEXT NOT NULL"},
+			{"status", "TEXT NOT NULL DEFAULT 'unknown'"},
+			{"latency_p50", "BIGINT"},
+			{"latency_p95", "BIGINT"},
+			{"success_rate", "DOUBLE PRECISION DEFAULT 0"},
+			{"supports_vision", "BOOLEAN DEFAULT FALSE"},
+			{"supports_tool_call", "BOOLEAN DEFAULT FALSE"},
+			{"supports_streaming", "BOOLEAN DEFAULT FALSE"},
+			{"supports_structured_output", "BOOLEAN DEFAULT FALSE"},
+			{"max_context_window", "BIGINT"},
+			{"max_output_tokens", "BIGINT"},
+			{"categories", "TEXT DEFAULT '[]'"},
+			{"fitness_scores", "TEXT DEFAULT '{}'"},
+			{"tier", "TEXT DEFAULT 'balanced'"},
+			{"last_tested", "TEXT"},
+			{"last_error", "TEXT"},
+			{"consecutive_fails", "INTEGER DEFAULT 0"},
+			{"probe_count", "INTEGER DEFAULT 0"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+	},
 }
 
 // Teams port (issue #2676): the team row and the per-key billing

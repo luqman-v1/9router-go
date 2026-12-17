@@ -62,6 +62,13 @@ func TestSchemaParity(t *testing.T) {
 		}
 		pgTables[strings.ToLower(t.name)] = cols
 	}
+	for _, t := range assessmentTables {
+		cols := map[string]bool{}
+		for _, c := range t.columns {
+			cols[strings.ToLower(c[0])] = true
+		}
+		sqliteTables[strings.ToLower(t.name)] = cols
+	}
 
 	var missing []string
 	for name := range sqliteTables {

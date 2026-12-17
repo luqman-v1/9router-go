@@ -106,6 +106,13 @@ func setupTestDB(t *testing.T) (*db.Repo, func()) {
 		cleanup()
 		t.Fatalf("failed to create ledger tables: %v", err)
 	}
+	// The assessment engine's row table (issue #2683): HandleAssess reads and
+	// writes it on every run, so a fixture without it fails every sweep with
+	// "no such table" rather than a measured verdict.
+	if err := db.EnsureAssessmentTables(database); err != nil {
+		cleanup()
+		t.Fatalf("failed to create assessment tables: %v", err)
+	}
 	if err := db.EnsureAdditiveColumns(database); err != nil {
 		cleanup()
 		t.Fatalf("failed to apply additive columns: %v", err)

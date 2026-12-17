@@ -157,6 +157,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// (a tests-only table); a route added there alone 404s on a production boot.
 	r.Get("/api/jobs", dashH.HandleGetJobs)
 
+	// Connection assessment engine (issue #2683): POST runs one
+	// probe/categorize/self-heal sweep over a scope, GET reads the stored
+	// verdicts. Registered here and in dashboard.RegisterRoutes (a tests-only
+	// table); a route added there alone 404s on the real server.
+	r.Post("/api/assess", dashH.HandleAssess)
+	r.Get("/api/assess", dashH.HandleGetAssessments)
+
 	// Per-model circuit breaker (one provider/model pair, distinct from the
 	// provider breaker). Registered here and in dashboard.RegisterRoutes (a
 	// tests-only table); a route added there alone 404s on the real server.
