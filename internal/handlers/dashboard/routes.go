@@ -261,6 +261,12 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Delete("/teams/{id}/members", h.HandleUnassignTeamMember)
 		r.Get("/teams/{id}/budget", h.HandleGetTeamBudget)
 		r.Get("/keys/{id}/billing-history", h.HandleGetApiKeyBillingHistory)
+		// Model access groups (#2717): named pattern sets an API key's
+		// allowlist references as group:<name>; membership resolves at
+		// request time, so editing a group re-scopes every key holding it.
+		r.Get("/model-groups", h.HandleListModelGroups)
+		r.Put("/model-groups/{name}", h.HandleSetModelGroup)
+		r.Delete("/model-groups/{name}", h.HandleDeleteModelGroup)
 
 		// F-5 Credential vault: status and master-key rotation.
 		r.Get("/vault/status", h.HandleGetVaultStatus)

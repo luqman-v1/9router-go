@@ -265,6 +265,17 @@ var postgresTables = []pgTableDef{
 		},
 	},
 	{
+		// Model access groups (#2717): mirror of keiRouterTables'
+		// model_access_groups (see schema_declarations.go).
+		name: "model_access_groups",
+		columns: []pgColumn{
+			{"name", "TEXT PRIMARY KEY"},
+			{"models", "TEXT NOT NULL DEFAULT ''"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+	},
+	{
 		name: "guardrail_policies",
 		columns: []pgColumn{
 			{"id", "TEXT PRIMARY KEY"},

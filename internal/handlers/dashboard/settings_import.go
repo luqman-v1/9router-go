@@ -58,7 +58,7 @@ func headerLimitWarnings(payload map[string]any) []any {
 func importReport(payload map[string]any) map[string]any {
 	report := map[string]any{}
 	accesses := map[string]int{}
-	for _, table := range []string{"providerConnections", "providerNodes", "proxyPools", "apiKeys", "combos"} {
+	for _, table := range []string{"providerConnections", "providerNodes", "proxyPools", "apiKeys", "combos", "modelGroups"} {
 		items, _ := payload[table].([]any)
 		accepted := 0
 		for _, item := range items {

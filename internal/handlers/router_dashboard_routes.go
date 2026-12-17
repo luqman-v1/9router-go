@@ -301,6 +301,11 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Put("/api/keys/{id}/models", dashH.HandleSetApiKeyModels)
 	r.Get("/api/keys/{id}/budget", dashH.HandleGetApiKeyBudget)
 	r.Put("/api/keys/{id}", dashH.HandleUpdateApiKey)
+	// Model access groups (#2717): named pattern sets an API key's allowlist
+	// references as group:<name>; membership resolves at request time.
+	r.Get("/api/model-groups", dashH.HandleListModelGroups)
+	r.Put("/api/model-groups/{name}", dashH.HandleSetModelGroup)
+	r.Delete("/api/model-groups/{name}", dashH.HandleDeleteModelGroup)
 	r.Get("/api/plans", dashH.HandleListPlans)
 	r.Post("/api/plans", dashH.HandleCreatePlan)
 	r.Get("/api/plans/{id}", dashH.HandleGetPlan)

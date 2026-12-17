@@ -19,7 +19,7 @@ import (
 var backupSectionKeys = map[string][]string{
 	"settings":   {"settings", "modelAliases", "customModels", "mitmAlias", "pricing"},
 	"providers":  {"providerConnections", "providerNodes"},
-	"apiKeys":    {"apiKeys"},
+	"apiKeys":    {"apiKeys", "modelGroups"},
 	"combos":     {"combos"},
 	"proxyPools": {"proxyPools"},
 }
@@ -42,6 +42,9 @@ var fullImportWipes = []importWipe{
 	// Without this the access rows outlive their key and accumulate as
 	// orphans after every import.
 	{stmt: `DELETE FROM api_key_model_access`},
+	// Same for the group definitions (#2717): a stale group beside a restored
+	// key set is a policy the backup never described.
+	{stmt: `DELETE FROM model_access_groups`},
 	{stmt: `DELETE FROM combos`},
 	{stmt: `DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`},
 }
@@ -61,7 +64,7 @@ var sectionWipes = map[string][]importWipe{
 	},
 	"providers":  {{stmt: `DELETE FROM providerConnections`}, {stmt: `DELETE FROM providerNodes`}},
 	"proxyPools": {{stmt: `DELETE FROM proxyPools`}},
-	"apiKeys":    {{stmt: `DELETE FROM apiKeys`}, {stmt: `DELETE FROM api_key_model_access`}},
+	"apiKeys":    {{stmt: `DELETE FROM apiKeys`}, {stmt: `DELETE FROM api_key_model_access`}, {stmt: `DELETE FROM model_access_groups`}},
 	"combos":     {{stmt: `DELETE FROM combos`}},
 }
 
@@ -98,6 +101,7 @@ func applyExportScope(out *databaseExport, scope backupScope) {
 		}
 		if !scoped["apiKeys"] {
 			out.APIKeys = nil
+			out.ModelGroups = nil
 		}
 		if !scoped["combos"] {
 			out.Combos = nil
