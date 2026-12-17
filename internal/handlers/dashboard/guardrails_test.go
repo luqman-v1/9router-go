@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -198,4 +199,77 @@ func TestHandleUpdateGuardrailPolicy(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestHandleGuardrailStats pins GET /api/guardrails/stats (#2658): the
+// route is mounted on the real RegisterRoutes table, the body is
+// {days, totals} with one count per detector, and ?days parses and
+// clamps the way Pro's stats route does — default 14, an unparseable
+// value falls back to 14, the window clamped to 1-90.
+func TestHandleGuardrailStats(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+
+	for _, l := range []*db.GuardrailLog{
+		{Detector: "injection", Direction: "inbound", Action: "block"},
+		{Detector: "injection", Direction: "inbound", Action: "warn"},
+		{Detector: "pii", Direction: "inbound", Action: "mask"},
+	} {
+		if err := repo.InsertGuardrailLog(l); err != nil {
+			t.Fatalf("seed log: %v", err)
+		}
+	}
+
+	get := func(url string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := get("/api/guardrails/stats")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var stats struct {
+		Days   int            `json:"days"`
+		Totals map[string]int `json:"totals"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+		t.Fatalf("unmarshal stats: %v", err)
+	}
+	if stats.Days != 14 {
+		t.Fatalf("days = %d, want the default 14", stats.Days)
+	}
+	want := map[string]int{"injection": 2, "pii": 1}
+	if !maps.Equal(stats.Totals, want) {
+		t.Fatalf("totals = %v, want %v", stats.Totals, want)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{
+		{"?days=30", 30},
+		{"?days=0", 1},
+		{"?days=-5", 1},
+		{"?days=1000", 90},
+		{"?days=abc", 14},
+	} {
+		rec := get("/api/guardrails/stats" + tc.raw)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200: %s", tc.raw, rec.Code, rec.Body.String())
+		}
+		var stats struct {
+			Days   int            `json:"days"`
+			Totals map[string]int `json:"totals"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+			t.Fatalf("%s unmarshal: %v", tc.raw, err)
+		}
+		if stats.Days != tc.want {
+			t.Fatalf("%s days = %d, want %d", tc.raw, stats.Days, tc.want)
+		}
+	}
 }

@@ -256,6 +256,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Put("/guardrails/policies/{id}", h.HandleUpdateGuardrailPolicy)
 		r.Delete("/guardrails/policies/{id}", h.HandleDeleteGuardrailPolicy)
 		r.Get("/guardrails/logs", h.HandleListGuardrailLogs)
+		r.Get("/guardrails/stats", h.HandleGuardrailStats)
 
 		// Jailbreak: agent prompt presets library; per-model preset binding.
 		r.Get("/jailbreak", h.HandleGetJailbreak)

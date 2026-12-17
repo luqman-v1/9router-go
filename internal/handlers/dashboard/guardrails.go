@@ -148,6 +148,29 @@ func (h *DashboardHandler) HandleListGuardrailLogs(w http.ResponseWriter, r *htt
 	handlerutil.WriteJSON(w, http.StatusOK, logs)
 }
 
+// defaultGuardrailStatsDays matches Pro's stats route: days=14 unless a
+// parseable ?days is given. The 1-90 clamp lives on the repo, so the
+// clamped value is what the response echoes.
+const defaultGuardrailStatsDays = 14
+
+// HandleGuardrailStats handles GET /api/guardrails/stats?days=N.
+// Read-only: the aggregate is answered from guardrail_logs, which the
+// request path writes; this endpoint never writes.
+func (h *DashboardHandler) HandleGuardrailStats(w http.ResponseWriter, r *http.Request) {
+	days := defaultGuardrailStatsDays
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			days = n
+		}
+	}
+	stats, err := h.Repo.GetGuardrailStats(r.Context(), days)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, stats)
+}
+
 // guardrailPolicyFromBody parses and validates a policy payload.
 func (h *DashboardHandler) guardrailPolicyFromBody(w http.ResponseWriter, r *http.Request, id *string) (*db.GuardrailPolicy, bool) {
 	body, err := io.ReadAll(r.Body)

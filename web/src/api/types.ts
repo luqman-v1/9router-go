@@ -349,6 +349,12 @@ export interface GuardrailLog {
   createdAt: string
 }
 
+/** Read-only trigger statistics: one total per detector over the window. */
+export interface GuardrailStats {
+  days: number
+  totals: Record<string, number>
+}
+
 export interface VaultStatus {
   enabled: boolean
   sealedCount: number
