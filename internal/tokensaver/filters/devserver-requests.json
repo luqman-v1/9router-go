@@ -1,0 +1,22 @@
+{
+  "id": "devserver-requests",
+  "label": "Dev Server Requests",
+  "description": "Collapse repeat 2xx/3xx request lines from dev-server logs, keeping startup banners, every 4xx/5xx line, and error context.",
+  "category": "build",
+  "priority": 70,
+  "match": {
+    "outputTypes": ["devserver-requests"],
+    "commands": ["^(?:next\\s+dev|vite|uvicorn|flask\\s+run|rails\\s+(?:s|server)|php\\s+artisan\\s+serve|python\\s+-m\\s+http\\.server|npm\\s+(?:run\\s+)?(?:dev|start))\\b"],
+    "patterns": []
+  },
+  "rules": {
+    "includePatterns": [],
+    "dropPatterns": [],
+    "collapsePatterns": [],
+    "deduplicate": false
+  },
+  "preserve": {
+    "errorPatterns": ["error", "failed", "exception", "traceback"],
+    "summaryPatterns": []
+  }
+}

@@ -67,8 +67,8 @@ func TestDashboard_HandleGetRTKFilters(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if len(res.Filters) != 66 {
-		t.Fatalf("expected 66 filters (60 merged RTK filters + the build-go, build-cpp and build-ninja filters from the build-lane PR + the test-coverage, kubectl-logs and hexdump filters this PR adds), got: %d", len(res.Filters))
+	if len(res.Filters) != 68 {
+		t.Fatalf("expected 68 filters (60 merged RTK filters + the build-go, build-cpp, build-ninja, test-coverage, kubectl-logs and hexdump filters from the earlier series PRs + the devserver-requests and npm-ls filters this PR adds), got: %d", len(res.Filters))
 	}
 	// The ping filter is pinned by id so its presence in the operator-facing
 	// catalog is asserted, not just the count. The build filters and the

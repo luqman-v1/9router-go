@@ -111,6 +111,19 @@ func isCatEnabled(cfg RTKConfig, cat string) bool {
 	return enabled
 }
 
+// filterEnabledByID reports whether a per-filter toggle disables the named
+// filter. It mirrors IsFilterEnabled's override rule for filters that have no
+// catalog entry to hang an *RTKFilter on (the Go-helper filters).
+func filterEnabledByID(cfg RTKConfig, id string) bool {
+	if cfg.Filters == nil {
+		return true
+	}
+	if enabled, ok := cfg.Filters[id]; ok {
+		return enabled
+	}
+	return true
+}
+
 // DeduplicateLines collapses consecutive identical lines into a summary count.
 func DeduplicateLines(s string) (string, bool) {
 	lines := strings.Split(s, "\n")
@@ -864,13 +877,44 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 			}
 			if matchedFilter != nil {
 				cat = matchedFilter.Category
-				filtered, filterTechs := ApplyRTKFilter(matchedFilter, trimmed, maxLines)
+				// Cross-line rewrites the JSON rule schema cannot express: a
+				// lockfile hunk counter needs file state across lines, request
+				// collapsing needs a per-(method,path) counter, depth elision
+				// needs tree depth. They run BEFORE the filter's own rules, so
+				// the collapsed body — not the raw flood — is what the filter's
+				// line cap then sees.
+				body := trimmed
+				switch matchedFilter.ID {
+				case "git-diff":
+					if filterEnabledByID(cfg, "git-diff-lockfile") {
+						if c, did := collapseGitDiffLockfile(body); did {
+							body = c
+							techniques = append(techniques, "git-diff-lockfile")
+						}
+					}
+				case "devserver-requests":
+					if c, did := collapseDevserverRequests(body); did {
+						body = c
+						techniques = append(techniques, "devserver-requests")
+					}
+				case "npm-ls":
+					if c, did := collapseNpmLs(body); did {
+						body = c
+						techniques = append(techniques, "npm-ls")
+					}
+				}
+				filtered, filterTechs := ApplyRTKFilter(matchedFilter, body, maxLines)
 				// A filter that saves nothing must not grow the text either
 				// (upstream keeps the base whenever out >= bytesIn).
-				if filtered != trimmed && len(filtered) < len(trimmed) {
+				if filtered != body && len(filtered) < len(body) {
 					matched = matchedFilter.ID
 					curr = filtered
 					techniques = append(techniques, filterTechs...)
+				} else if body != trimmed && len(body) < len(trimmed) {
+					// The cross-line helper did the shrinking and the filter's
+					// own rules saved nothing on top of it.
+					matched = matchedFilter.ID
+					curr = body
 				}
 			} else if isCatEnabled(cfg, cat) {
 				switch cat {
@@ -930,6 +974,22 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 	if curr == base && normalized != trimmed {
 		curr = normalized
 		techniques = append(techniques, "normalize")
+	}
+
+	// 3.5 Base64 blobs are mid-line runs no line-based filter can reach.
+	// They ride the tool-known/command-known lane beside normalizeToolResult
+	// (unknown-tool content is never rewritten, matching the
+	// disabledContentFilters discipline for lossy content matching), and the
+	// marker keeps JSON parseable so the rewrite never fights the
+	// isStructuredOutput guard.
+	if normalizeKnown && filterEnabledByID(cfg, "base64-blob") {
+		if c, did := collapseBase64Blobs(curr); did {
+			curr = c
+			if matched == "" {
+				matched = "base64-blob"
+			}
+			techniques = append(techniques, "base64-blob")
+		}
 	}
 
 	// 4. Character truncation if still over maxChars (raw cap; smart line
