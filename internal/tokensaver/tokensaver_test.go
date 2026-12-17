@@ -1361,6 +1361,129 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 }
 
 // ============================================================
+// ts-test content filters (#2669 test-coverage, #2670 kubectl-logs,
+// #2671 hexdump): request-path integration + saver-off controls
+// ============================================================
+
+func toolResultBody(t *testing.T, command, content string) []byte {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"messages": []any{
+			map[string]any{
+				"role": "assistant",
+				"tool_calls": []any{
+					map[string]any{
+						"id":   "call_1",
+						"type": "function",
+						"function": map[string]any{
+							"name":      "bash",
+							"arguments": fmt.Sprintf(`{"command":%q}`, command),
+						},
+					},
+				},
+			},
+			map[string]any{
+				"role":         "tool",
+				"tool_call_id": "call_1",
+				"name":         "bash",
+				"content":      content,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+	return body
+}
+
+func toolResultText(t *testing.T, out []byte) string {
+	t.Helper()
+	var res map[string]any
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal("invalid JSON output:", err)
+	}
+	msgs := res["messages"].([]any)
+	return msgs[1].(map[string]any)["content"].(string)
+}
+
+func TestCompressMessages_TestCoverageFilter(t *testing.T) {
+	in := pytestCovFixture(34, 3)
+	out, ok := CompressMessagesWithConfig(toolResultBody(t, "pytest --cov=src", in), DefaultRTKConfig())
+	if !ok {
+		t.Fatal("expected true for a long coverage report")
+	}
+	val := toolResultText(t, out)
+	if !strings.Contains(val, "... (34 files ≥ 90% elided)") || !strings.Contains(val, "TOTAL") {
+		t.Fatalf("the coverage table was not collapsed on the request path:\n%s", val)
+	}
+
+	cfg := DefaultRTKConfig()
+	cfg.Filters = map[string]bool{"test-coverage": false}
+	body := toolResultBody(t, "pytest --cov=src", in)
+	got, changed := CompressMessagesWithConfig(body, cfg)
+	if changed {
+		t.Fatal("saver-off control reported a compression change")
+	}
+	if string(got) != string(body) {
+		t.Fatal("saver-off control re-encoded the request body")
+	}
+}
+
+func TestCompressMessages_KubectlLogsFilter(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 120; i++ {
+		if i == 60 {
+			b.WriteString("2026-12-17T09:12:44.001Z ERROR db query failed: context deadline exceeded\n")
+			continue
+		}
+		fmt.Fprintf(&b, "2026-12-17T09:12:%02d.%03dZ INFO http GET /api/v1/items 200 %dms\n", i%60, i, 1+i%3)
+	}
+	in := strings.TrimSuffix(b.String(), "\n")
+	out, ok := CompressMessagesWithConfig(toolResultBody(t, "kubectl logs api-pod --tail=5000", in), DefaultRTKConfig())
+	if !ok {
+		t.Fatal("expected true for a long kubectl logs stream")
+	}
+	val := toolResultText(t, out)
+	if !strings.Contains(val, "ERROR db query failed") || strings.Contains(val, "GET /api/v1/items") {
+		t.Fatalf("the kubectl logs stream was not filtered on the request path:\n%s", val)
+	}
+
+	cfg := DefaultRTKConfig()
+	cfg.Filters = map[string]bool{"kubectl-logs": false}
+	body := toolResultBody(t, "kubectl logs api-pod --tail=5000", in)
+	got, changed := CompressMessagesWithConfig(body, cfg)
+	if changed {
+		t.Fatal("saver-off control reported a compression change")
+	}
+	if string(got) != string(body) {
+		t.Fatal("saver-off control re-encoded the request body")
+	}
+}
+
+func TestCompressMessages_HexdumpFilter(t *testing.T) {
+	in := xxdDump(4, 12, 4)
+	out, ok := CompressMessagesWithConfig(toolResultBody(t, "xxd payload.bin", in), DefaultRTKConfig())
+	if !ok {
+		t.Fatal("expected true for a dump with a zero-fill run")
+	}
+	val := toolResultText(t, out)
+	if !strings.Contains(val, "... (rows 0x40-0xf0 identical to previous)") {
+		t.Fatalf("the zero-fill run was not collapsed on the request path:\n%s", val)
+	}
+
+	cfg := DefaultRTKConfig()
+	cfg.Filters = map[string]bool{"hexdump": false}
+	body := toolResultBody(t, "xxd payload.bin", in)
+	got, changed := CompressMessagesWithConfig(body, cfg)
+	if changed {
+		t.Fatal("saver-off control reported a compression change")
+	}
+	if string(got) != string(body) {
+		t.Fatal("saver-off control re-encoded the request body")
+	}
+}
+
+// ============================================================
 // Benchmarks
 // ============================================================
 

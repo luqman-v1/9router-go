@@ -1,0 +1,72 @@
+{
+  "id": "kubectl-logs",
+  "label": "kubectl logs",
+  "description": "Keep the kubectl logs error/crash window verbatim while dropping timestamped INFO/DEBUG request lines; streams under 100 lines pass through untouched (minLines).",
+  "category": "docker",
+  "priority": 77,
+  "match": {
+    "outputTypes": [
+      "kubectl-logs"
+    ],
+    "commands": [
+      "^kubectl\\s+logs\\b"
+    ],
+    "patterns": []
+  },
+  "rules": {
+    "stripAnsi": true,
+    "includePatterns": [
+      "error",
+      "warn",
+      "fatal",
+      "panic",
+      "exception",
+      "traceback",
+      "CrashLoopBackOff",
+      "ImagePullBackOff",
+      "ErrImagePull",
+      "OOMKilled",
+      "Killing",
+      "BackOff",
+      "Unhealthy",
+      "Evicted",
+      "restart",
+      "Error from server",
+      "\\.\\.\\. \\(repeated \\d+ times\\)"
+    ],
+    "dropPatterns": [
+      "^\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z?\\s+(?:INFO|DEBUG|TRACE|NOTICE)\\b",
+      "^I\\d{4} \\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+\\d+\\s"
+    ],
+    "deduplicate": true,
+    "maxLines": 200,
+    "headLines": 40,
+    "tailLines": 30,
+    "minLines": 100,
+    "onEmpty": "kubectl logs: ok"
+  },
+  "preserve": {
+    "errorPatterns": [
+      "error",
+      "fatal",
+      "panic",
+      "BackOff",
+      "OOMKilled"
+    ],
+    "summaryPatterns": []
+  },
+  "tests": [
+    {
+      "name": "error window kept verbatim, INFO request lines dropped",
+      "command": "kubectl logs api-pod --tail=5000",
+      "input": "2026-12-17T09:12:00.000Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:01.001Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:02.002Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:03.003Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:04.004Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:05.005Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:06.006Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:07.007Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:08.008Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:09.009Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:10.010Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:11.011Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:12.012Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:13.013Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:14.014Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:15.015Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:16.016Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:17.017Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:18.018Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:19.019Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:20.020Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:21.021Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:22.022Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:23.023Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:24.024Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:25.025Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:26.026Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:27.027Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:28.028Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:29.029Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:30.030Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:31.031Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:32.032Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:33.033Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:34.034Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:35.035Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:36.036Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:37.037Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:38.038Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:39.039Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:44.001Z ERROR db query failed: context deadline exceeded\n2026-12-17T09:12:05.000Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:06.001Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:07.002Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:08.003Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:09.004Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:10.005Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:11.006Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:12.007Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:13.008Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:14.009Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:15.010Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:16.011Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:17.012Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:18.013Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:19.014Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:20.015Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:21.016Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:22.017Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:23.018Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:24.019Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:50.100Z PANIC runtime: goroutine stack exhausted\n2026-12-17T09:12:10.000Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:11.001Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:12.002Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:13.003Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:14.004Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:15.005Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:16.006Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:17.007Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:18.008Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:19.009Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:20.010Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:21.011Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:22.012Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:23.013Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:24.014Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:25.015Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:26.016Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:27.017Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:28.018Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:29.019Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:55.900Z WARN connection pool exhausted\n2026-12-17T09:12:15.000Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:16.001Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:17.002Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:18.003Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:19.004Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:20.005Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:21.006Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:22.007Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:23.008Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:24.009Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:25.010Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:26.011Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:27.012Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:28.013Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:29.014Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:30.015Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:31.016Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:32.017Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:33.018Z INFO http GET /api/v1/items 200 3ms\n2026-12-17T09:12:34.019Z INFO http GET /api/v1/items 200 3ms",
+      "expected": "2026-12-17T09:12:44.001Z ERROR db query failed: context deadline exceeded\n2026-12-17T09:12:50.100Z PANIC runtime: goroutine stack exhausted\n2026-12-17T09:12:55.900Z WARN connection pool exhausted"
+    },
+    {
+      "name": "short stream passes through untouched (minLines floor)",
+      "command": "kubectl logs api-pod",
+      "input": "2026-05-28T10:00:00 INFO request handled\n2026-05-28T10:00:01 INFO request handled",
+      "expected": "2026-05-28T10:00:00 INFO request handled\n2026-05-28T10:00:01 INFO request handled"
+    }
+  ]
+}

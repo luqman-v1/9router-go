@@ -42,6 +42,7 @@ type RawFilterRules struct {
 	MaxLines         int              `json:"maxLines"`
 	HeadLines        int              `json:"headLines"`
 	TailLines        int              `json:"tailLines"`
+	MinLines         int              `json:"minLines"`
 	OnEmpty          string           `json:"onEmpty"`
 }
 
@@ -77,6 +78,7 @@ type RTKFilter struct {
 	MaxLines         int
 	HeadLines        int
 	TailLines        int
+	MinLines         int
 	OnEmpty          string
 }
 
@@ -219,6 +221,7 @@ func LoadFilters() []*RTKFilter {
 				MaxLines:         raw.Rules.MaxLines,
 				HeadLines:        raw.Rules.HeadLines,
 				TailLines:        raw.Rules.TailLines,
+				MinLines:         raw.Rules.MinLines,
 				OnEmpty:          raw.Rules.OnEmpty,
 			}
 			loadedFilters = append(loadedFilters, f)
@@ -327,6 +330,33 @@ func isHTTPExchangeJSON(text string) bool {
 }
 
 var reBlankLineSeparator = regexp.MustCompile(`\r?\n\r?\n`)
+
+// commandGatedFilter returns the loaded filter with the given id when the
+// command-known lane names its commands and the filter is enabled — the gate
+// a JSON filter file provides for a Go-side stage. An empty command never
+// gates: these stages are command-scoped, so content alone (a Read of a
+// saved report) stays intact.
+func commandGatedFilter(id, command string, cfg RTKConfig) *RTKFilter {
+	if strings.TrimSpace(command) == "" {
+		return nil
+	}
+	cmd := normalizeCommand(strings.TrimSpace(command))
+	for _, f := range LoadFilters() {
+		if f.ID != id {
+			continue
+		}
+		if !IsFilterEnabled(f, cfg) {
+			return nil
+		}
+		for _, re := range f.Commands {
+			if re.MatchString(cmd) {
+				return f
+			}
+		}
+		return nil
+	}
+	return nil
+}
 
 // MatchFilter finds the highest priority matching enabled filter for the given text or command.
 //
