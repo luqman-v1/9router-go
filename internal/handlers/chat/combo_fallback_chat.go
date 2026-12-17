@@ -205,8 +205,11 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			if settings != nil {
 				seatBudgetMs = settings.SeatAttemptBudgetMs
 				if settings.ProviderOverrides != nil {
-					if ov, ok := settings.ProviderOverrides[modelInfo.Provider]; ok && ov.SeatBudgetMs > 0 {
-						seatBudgetMs = ov.SeatBudgetMs
+					if ov, ok := settings.ProviderOverrides[modelInfo.Provider]; ok {
+						if ov.SeatBudgetMs > 0 {
+							seatBudgetMs = ov.SeatBudgetMs
+						}
+						candidateCtx = attachProviderRetryPolicy(candidateCtx, ov)
 					}
 				}
 			}

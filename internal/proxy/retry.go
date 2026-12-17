@@ -3,6 +3,8 @@ package proxy
 import (
 	"context"
 	"errors"
+	"math"
+	"math/rand"
 	"net/http"
 	"os"
 	"strconv"
@@ -30,6 +32,55 @@ var transientRetryPolicy = map[int]transientRetry{
 type transientRetry struct {
 	attempts int
 	delay    time.Duration
+}
+
+// RetryPolicyOverride is the per-provider transient-retry policy an operator
+// configured (issue #2685), carried on ctx the same way the seat budget is.
+// The zero value IS the built-in policy: every field unset inherits what
+// transientRetryPolicy defines for the status, so an unconfigured provider —
+// and a request that never carries an override — behaves byte-identically to
+// the fixed delays this loop always had.
+type RetryPolicyOverride struct {
+	Attempts int           // extra attempts per retryable status
+	Delay    time.Duration // base wait between attempts
+	Backoff  float64       // per-attempt multiplier (>1 = exponential)
+	Jitter   float64       // 0..1 random spread around the computed wait
+}
+
+type retryPolicyCtxKey struct{}
+
+// WithRetryPolicy attaches a provider's configured retry policy to ctx.
+func WithRetryPolicy(ctx context.Context, p RetryPolicyOverride) context.Context {
+	return context.WithValue(ctx, retryPolicyCtxKey{}, p)
+}
+
+func resolveRetryPolicy(ctx context.Context) RetryPolicyOverride {
+	if ctx != nil {
+		if p, ok := ctx.Value(retryPolicyCtxKey{}).(RetryPolicyOverride); ok {
+			return p
+		}
+	}
+	return RetryPolicyOverride{}
+}
+
+// retryWait scales one wait by the configured backoff and jitter. Backoff <= 1
+// keeps the delay fixed (upstream's DEFAULT_RETRY_CONFIG has no backoff), and
+// jitter 0 keeps the wait exactly the configured delay — the unset policy is
+// byte-identical to today's fixed delays. Jitter draws uniformly from
+// [(1-j)*wait, (1+j)*wait] and never turns a wait negative.
+func retryWait(base time.Duration, attempt int, pol RetryPolicyOverride) time.Duration {
+	wait := base
+	if pol.Backoff > 1 {
+		wait = time.Duration(float64(wait) * math.Pow(pol.Backoff, float64(attempt-1)))
+	}
+	if pol.Jitter > 0 {
+		j := pol.Jitter
+		if j > 1 {
+			j = 1
+		}
+		wait = time.Duration(float64(wait) * (1 - j + 2*j*rand.Float64()))
+	}
+	return wait
 }
 
 type seatBudgetCtxKey struct{}
@@ -74,10 +125,22 @@ func retryTransientUpstream(
 		return resp, err
 	}
 
-	policy, retryable := transientRetryPolicy[ue.StatusCode]
-	for attempt := 1; retryable && attempt <= policy.attempts; attempt++ {
+	policy := resolveRetryPolicy(ctx)
+	pr, retryable := transientRetryPolicy[ue.StatusCode]
+	// The configured policy replaces one dimension at a time: an unset field
+	// keeps the built-in attempt count and delay for this status.
+	attempts := pr.attempts
+	if policy.Attempts > 0 {
+		attempts = policy.Attempts
+	}
+	baseDelay := pr.delay
+	if policy.Delay > 0 {
+		baseDelay = policy.Delay
+	}
+	for attempt := 1; retryable && attempt <= attempts; attempt++ {
 		elapsed := time.Since(startTime).Milliseconds()
-		waitMs := policy.delay.Milliseconds()
+		wait := retryWait(baseDelay, attempt, policy)
+		waitMs := wait.Milliseconds()
 
 		if seatBudgetMs > 0 {
 			if elapsed+waitMs > int64(seatBudgetMs) {
@@ -86,11 +149,11 @@ func retryTransientUpstream(
 			}
 		}
 
-		if waitErr := sleepCtx(ctx, policy.delay); waitErr != nil {
+		if waitErr := sleepCtx(ctx, wait); waitErr != nil {
 			log.Debug("retry", "retry abandoned, client gone", "status", ue.StatusCode, "attempt", attempt)
 			return nil, err
 		}
-		log.Debug("retry", "transient upstream failure, retrying", "status", ue.StatusCode, "attempt", attempt, "max", policy.attempts, "delay_ms", policy.delay.Milliseconds())
+		log.Debug("retry", "transient upstream failure, retrying", "status", ue.StatusCode, "attempt", attempt, "max", attempts, "delay_ms", waitMs)
 
 		resp, err = executeAttempt()
 		if !errors.As(err, &ue) {

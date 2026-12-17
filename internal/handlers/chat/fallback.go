@@ -102,6 +102,21 @@ func (h *ChatHandler) borrowZenKeyForGo(ctx context.Context, model string) (conn
 	return "", "", "", "", fmt.Errorf("no active opencode-zen connection with an API key")
 }
 
+// attachProviderRetryPolicy lifts the provider's configured retry policy
+// (issue #2685) onto ctx, the same ride the seat budget takes from settings
+// to the send call. A provider without a policy leaves ctx untouched.
+func attachProviderRetryPolicy(ctx context.Context, ov db.ProviderOverrides) context.Context {
+	if ov.RetryPolicy == nil {
+		return ctx
+	}
+	return internalproxy.WithRetryPolicy(ctx, internalproxy.RetryPolicyOverride{
+		Attempts: ov.RetryPolicy.Attempts,
+		Delay:    time.Duration(ov.RetryPolicy.DelayMs) * time.Millisecond,
+		Backoff:  ov.RetryPolicy.Backoff,
+		Jitter:   ov.RetryPolicy.Jitter,
+	})
+}
+
 // handleAccountFallback attempts to forward a request with automatic account fallback.
 func (h *ChatHandler) handleAccountFallback(
 	ctx context.Context,
@@ -265,8 +280,11 @@ func (h *ChatHandler) handleAccountFallback(
 	if settings := h.settingsForRequest(ctx); settings != nil {
 		seatBudgetMs = settings.SeatAttemptBudgetMs
 		if settings.ProviderOverrides != nil {
-			if ov, ok := settings.ProviderOverrides[provider]; ok && ov.SeatBudgetMs > 0 {
-				seatBudgetMs = ov.SeatBudgetMs
+			if ov, ok := settings.ProviderOverrides[provider]; ok {
+				if ov.SeatBudgetMs > 0 {
+					seatBudgetMs = ov.SeatBudgetMs
+				}
+				ctx = attachProviderRetryPolicy(ctx, ov)
 			}
 		}
 	}
