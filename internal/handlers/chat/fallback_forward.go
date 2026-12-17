@@ -134,6 +134,21 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if err != nil {
 		return fmt.Errorf("get config for %s/%s: %w", provider, model, err)
 	}
+	// The node's own upstream wait bound (issue #2686), resolved once per
+	// attempt: on a non-streaming request it is the attempt's whole-call
+	// deadline (expiry fails over to the next candidate), and on a stream it
+	// rides the config's stall-watchdog field so every lane bounds each
+	// wait-for-next-chunk by it without cutting a stream that keeps flowing.
+	// The read feeds the per-request limits cache, so the capacity check below
+	// reuses it instead of reading the row again.
+	if upstreamTimeout := h.providerUpstreamTimeout(ctx, provider); upstreamTimeout > 0 {
+		providerCfg = withProviderStallTimeout(providerCfg, upstreamTimeout)
+		if !isStream {
+			var cancelAttempt context.CancelFunc
+			ctx, cancelAttempt = withProviderAttemptDeadline(ctx, upstreamTimeout)
+			defer cancelAttempt()
+		}
+	}
 	// A provider that publishes a second, Messages-shaped endpoint (upstream
 	// registry transports[]) serves this request on it, so a /v1/messages
 	// caller keeps its own wire end to end instead of being converted to Chat

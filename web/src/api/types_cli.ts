@@ -151,6 +151,8 @@ export interface ProviderNodeLimits {
   concurrency: number
   tokenQuota: number
   queueTimeoutMs: number
+  /** Per-wait bound against the node's upstream (issue #2686). 0 inherits the global totalRequestTimeoutMs. */
+  upstreamTimeoutMs: number
   quotaResetId: number
   contractExpiresAt?: string
   usedTokens: number
@@ -170,6 +172,8 @@ export interface ProviderNodeLimitsPatch {
   concurrency?: number
   tokenQuota?: number
   queueTimeoutMs?: number
+  /** Whole-call (non-stream) / per-chunk-gap (stream) bound in ms; 0 inherits the global. */
+  upstreamTimeoutMs?: number
   /** RFC3339 or a date (YYYY-MM-DD); "" clears the expiry. */
   contractExpiresAt?: string
 }

@@ -19,7 +19,8 @@ import (
 // A custom provider node is one upstream endpoint, so its limits are capacity
 // rather than one caller's allowance: rpmLimit/tpmLimit bound what the endpoint
 // tolerates, concurrencyLimit how many requests may be in flight, queueTimeoutMs
-// how long one may wait for a slot, tokenQuota a lifetime token ceiling and
+// how long one may wait for a slot, upstreamTimeoutMs how long one wait against
+// the upstream itself may last, tokenQuota a lifetime token ceiling and
 // contractExpiresAt the day the subscription behind it stops working. The
 // enforcement lives in internal/handlers/chat (PR2/PR3); this file is the
 // operator's view of it.
@@ -38,6 +39,9 @@ type ProviderNodeLimitsResponse struct {
 	Concurrency    int `json:"concurrency"`
 	TokenQuota     int `json:"tokenQuota"`
 	QueueTimeoutMs int `json:"queueTimeoutMs"`
+	// UpstreamTimeoutMs is the node's own upstream wait bound (issue #2686);
+	// 0 inherits the global totalRequestTimeoutMs.
+	UpstreamTimeoutMs int `json:"upstreamTimeoutMs"`
 	// QuotaResetID is the usageHistory row the token quota is measured from, and
 	// the reason usedTokens can fall back to zero without the history changing.
 	QuotaResetID      int    `json:"quotaResetId"`
@@ -113,6 +117,7 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 		Concurrency       *int    `json:"concurrency"`
 		TokenQuota        *int    `json:"tokenQuota"`
 		QueueTimeoutMs    *int    `json:"queueTimeoutMs"`
+		UpstreamTimeoutMs *int    `json:"upstreamTimeoutMs"`
 		ContractExpiresAt *string `json:"contractExpiresAt"`
 	}
 	if len(body) > 0 {
@@ -150,6 +155,7 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 		{"concurrency", patch.Concurrency, &merged.Concurrency},
 		{"tokenQuota", patch.TokenQuota, &merged.TokenQuota},
 		{"queueTimeoutMs", patch.QueueTimeoutMs, &merged.QueueTimeoutMs},
+		{"upstreamTimeoutMs", patch.UpstreamTimeoutMs, &merged.UpstreamTimeoutMs},
 	}
 	for _, p := range pairs {
 		v, err := mergeLimit(p.patch, p.target)

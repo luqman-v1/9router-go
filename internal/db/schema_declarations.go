@@ -82,6 +82,11 @@ var goOnlyColumns = [][3]string{
 	{"providerNodes", "concurrencyLimit", "INTEGER DEFAULT 0"},
 	{"providerNodes", "tokenQuota", "INTEGER DEFAULT 0"},
 	{"providerNodes", "queueTimeoutMs", "INTEGER DEFAULT 0"},
+	// Per-provider upstream wait bound (issue #2686): how long one wait against
+	// this node's upstream may last — the whole call on a non-streaming
+	// request, each chunk gap on a stream. 0 inherits the global
+	// totalRequestTimeoutMs regime; the node value tightens it, never exceeds it.
+	{"providerNodes", "upstreamTimeoutMs", "INTEGER DEFAULT 0"},
 	{"providerNodes", "quotaResetId", "INTEGER DEFAULT 0"},
 	{"providerNodes", "contractExpiresAt", "TEXT DEFAULT ''"},
 	// Smart select combo: the pattern rules that keep a combo's membership in

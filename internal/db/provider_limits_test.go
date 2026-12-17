@@ -35,7 +35,7 @@ func TestProviderLimitColumnsExistAfterBootstrap(t *testing.T) {
 	repo := openEphemeralSchemaDB(t)
 	for _, column := range []string{
 		"rpmLimit", "tpmLimit", "concurrencyLimit", "tokenQuota",
-		"queueTimeoutMs", "quotaResetId", "contractExpiresAt",
+		"queueTimeoutMs", "upstreamTimeoutMs", "quotaResetId", "contractExpiresAt",
 	} {
 		t.Run(column, func(t *testing.T) {
 			if !providerNodeHasColumn(t, repo, column) {
@@ -114,6 +114,40 @@ func TestListProviderLimits_CoversEveryNode(t *testing.T) {
 	}
 }
 
+// TestProviderLimits_UpstreamTimeoutRoundTrip pins the per-provider upstream
+// wait bound (issue #2686): the node's own timeout rides the same policy row as
+// the capacity limits, so one read carries it to the dispatch path and one
+// write stores it with the rest.
+func TestProviderLimits_UpstreamTimeoutRoundTrip(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	ctx := context.Background()
+	seedProviderNode(t, repo, "node-nara", "Nara AI")
+
+	if err := repo.SetProviderLimits(ctx, "node-nara", ProviderLimits{UpstreamTimeoutMs: 30_000}); err != nil {
+		t.Fatalf("SetProviderLimits: %v", err)
+	}
+	got, err := repo.GetProviderLimits(ctx, "node-nara")
+	if err != nil {
+		t.Fatalf("GetProviderLimits: %v", err)
+	}
+	if got.UpstreamTimeoutMs != 30_000 {
+		t.Errorf("GetProviderLimits.UpstreamTimeoutMs = %d, want 30000", got.UpstreamTimeoutMs)
+	}
+
+	// 0 stays the inherit-the-global sentinel: a cleared value must read back
+	// as "not set", not as some server default.
+	if err := repo.SetProviderLimits(ctx, "node-nara", ProviderLimits{RPM: 5}); err != nil {
+		t.Fatalf("SetProviderLimits (clear): %v", err)
+	}
+	got, err = repo.GetProviderLimits(ctx, "node-nara")
+	if err != nil {
+		t.Fatalf("GetProviderLimits after clear: %v", err)
+	}
+	if got.UpstreamTimeoutMs != 0 {
+		t.Errorf("UpstreamTimeoutMs after clear = %d, want 0", got.UpstreamTimeoutMs)
+	}
+}
+
 func TestSetProviderLimits_RejectsNegativeCounts(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
@@ -125,6 +159,7 @@ func TestSetProviderLimits_RejectsNegativeCounts(t *testing.T) {
 		{"concurrency", ProviderLimits{Concurrency: -1}},
 		{"token quota", ProviderLimits{TokenQuota: -1}},
 		{"queue timeout", ProviderLimits{QueueTimeoutMs: -1}},
+		{"upstream timeout", ProviderLimits{UpstreamTimeoutMs: -1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
