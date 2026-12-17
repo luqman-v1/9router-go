@@ -19,7 +19,7 @@ import (
 func TestForwardCommandCodeGo_CLIWire(t *testing.T) {
 	type captured struct {
 		path, auth, ua, version, env, project, taste, session, accept, contentType string
-		body                                                                      []byte
+		body                                                                       []byte
 	}
 	var got captured
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
