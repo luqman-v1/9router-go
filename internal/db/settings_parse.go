@@ -517,6 +517,17 @@ func applyObservabilitySettings(s *SettingsData, raw map[string]any) {
 	if v := handlerutil.GetString(raw, "observabilityMode"); v != "" {
 		s.ObservabilityMode = v
 	}
+	if v, ok := raw["traceTailSamplingEnabled"].(bool); ok {
+		s.TraceTailSamplingEnabled = v
+	}
+	// Only a real JSON number arms the rate; a string payload must read as
+	// unset rather than panic the type assert.
+	if v, ok := raw["traceTailSampleRate"].(float64); ok {
+		s.TraceTailSampleRate = &v
+	}
+	if v := settingsInt(raw["traceTailSlowMs"]); v > 0 {
+		s.TraceTailSlowMs = v
+	}
 	if v := settingsInt(raw["retentionDays"]); v >= 0 && raw["retentionDays"] != nil {
 		s.RetentionDays = v
 	}

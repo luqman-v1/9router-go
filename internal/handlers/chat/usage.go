@@ -313,9 +313,11 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	}
 	// The settings read decides the row's fate: the mask runs only when a row
 	// will actually be written, so "off"/"errors_only" on a success pays no
-	// scan for a payload that is never stored. The row goes to disk, so a
-	// credential the client pasted is masked out of it before the write.
-	logDetail := h.shouldLogRequestDetail(ctx, false)
+	// scan for a payload that is never stored. Tail sampling narrows the same
+	// decision on a success: a fast trace survives only by the sample rate.
+	// The row goes to disk, so a credential the client pasted is masked out
+	// of it before the write.
+	logDetail := h.shouldLogRequestDetail(ctx, false) && h.keepSampledTrace(ctx, latencyMs)
 	reqData, err := json.Marshal(row)
 	if err != nil {
 		log.Error("usage", "marshal request detail failed", "error", err)

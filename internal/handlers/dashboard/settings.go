@@ -421,6 +421,7 @@ var numericSettingKeys = []string{
 	"defaultRpm", "defaultTpm", "defaultConcurrency", "rateWindowSeconds",
 	"perIpRpm", "perIpRph", "perIpRpd", "perIpConcurrency",
 	"retentionDays", "maxRequestRecords", "usageHistoryRetentionDays",
+	"traceTailSampleRate", "traceTailSlowMs",
 	"rtkMaxLines", "rtkMaxChars", "headroomTimeoutMs",
 	"semanticCacheTTL", "semanticCacheMaxEntries",
 	"stickyRoundRobinLimit", "comboStickyRoundRobinLimit",
