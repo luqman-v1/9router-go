@@ -196,6 +196,11 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// Request-level routing tags (issue #2677): metadata.tags narrows the
 	// connection pool; they ride ctx like the provider steer.
 	ctx = withRoutingTags(ctx, resolveRequestRoutingTags(body))
+	// Per-request cache controls (#2687): X-9Router-Cache no-cache|bypass|
+	// force-refresh|no-store plus TTL/namespace headers ride ctx into both
+	// cache layers, where they may only narrow what the operator allows.
+	cacheCtl := parseCacheControl(r.Header)
+	ctx = semanticcache.WithCacheControl(ctx, cacheCtl)
 	if !reqBody.Stream && h.SemanticCache != nil && h.SemanticCache.Enabled() {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {
@@ -230,14 +235,18 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// to avoid.
 	if !reqBody.Stream && h.PromptCache != nil && h.TokenSaver != nil && h.TokenSaver.PromptCacheEnabled() {
 		if key, ok := promptcache.HashRequest(reqBody.Model, body, steer); ok {
-			if entry, hit := h.PromptCache.Get(key); hit {
-				w.Header().Set("Content-Type", entry.ContentType)
-				w.Header().Set("X-Cache", "HIT")
-				w.Header().Set("X-Prompt-Cache", "exact")
-				w.WriteHeader(entry.StatusCode)
-				_, _ = w.Write(entry.Body)
-				log.Info("chat", "prompt cache hit", "model", reqBody.Model, "bytes", len(entry.Body))
-				return
+			// A bypass or force-refresh request skips the exact layer's
+			// lookup too — the capture below still stores the fresh answer.
+			if !cacheCtl.Bypass && !cacheCtl.ForceRefresh {
+				if entry, hit := h.PromptCache.Get(key); hit {
+					w.Header().Set("Content-Type", entry.ContentType)
+					w.Header().Set("X-Cache", "HIT")
+					w.Header().Set("X-Prompt-Cache", "exact")
+					w.WriteHeader(entry.StatusCode)
+					_, _ = w.Write(entry.Body)
+					log.Info("chat", "prompt cache hit", "model", reqBody.Model, "bytes", len(entry.Body))
+					return
+				}
 			}
 			// Store on the way out. The writer is only armed when the request is
 			// hashable, so a miss on an unhashable body never allocates a
@@ -245,7 +254,8 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 			capture := &cacheCaptureWriter{ResponseWriter: w}
 			w = capture
 			defer func() {
-				if capture.statusCode == http.StatusOK && capture.body.Len() > 0 {
+				// no-store opts this response out of the exact layer too.
+				if capture.statusCode == http.StatusOK && capture.body.Len() > 0 && !cacheCtl.NoStore {
 					// The per-entry cap is read from the cache rather than
 					// assumed here, so the two cannot disagree about what is
 					// storable.

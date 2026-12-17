@@ -13,6 +13,12 @@ type Entry struct {
 	StoredAt     time.Time
 	HitCount     int64
 	TokensSaved  int64
+	// TTL is a per-entry lifetime override stamped from the storing
+	// request's cache control (#2687). Zero means the store's global TTL.
+	// shortcut: enforced at Lookup, not store eviction; the janitor and LRU
+	// expiry reclaim the entry at the global TTL. Not persisted, so entries
+	// rehydrated from disk fall back to the global TTL.
+	TTL time.Duration
 }
 
 // EntryMeta represents metadata of a cached entry for the dashboard and API.

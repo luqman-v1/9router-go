@@ -16,8 +16,10 @@ import (
 // steer is the request-level provider-routing steer: two requests that differ
 // only in it may be served by different providers, so one key would answer a
 // client from the provider it excluded. An empty steer adds nothing, keeping
-// every pre-steer key byte-identical.
-func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte) string {
+// every pre-steer key byte-identical. namespace segments the key per caller
+// (the X-9Router-Cache-Namespace control, #2687); an empty namespace adds
+// nothing either, so session scoping is never replaced — only layered on top.
+func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte, namespace string) string {
 	if req == nil {
 		return ""
 	}
@@ -28,6 +30,13 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 	if sessionID != "" {
 		h.Write([]byte("session:"))
 		h.Write([]byte(sessionID))
+		h.Write([]byte("\n"))
+	}
+
+	// Per-caller namespace: segments the key on top of session scoping.
+	if namespace != "" {
+		h.Write([]byte("namespace:"))
+		h.Write([]byte(namespace))
 		h.Write([]byte("\n"))
 	}
 
