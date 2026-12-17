@@ -64,6 +64,11 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	{"providerNodes", "queueTimeoutMs", "INTEGER DEFAULT 0"},
 	{"providerNodes", "quotaResetId", "INTEGER DEFAULT 0"},
 	{"providerNodes", "contractExpiresAt", "TEXT DEFAULT ''"},
+	// Per-provider spend budget (issue #2689); mirrors SQLite's goOnlyColumns.
+	{"providerNodes", "costLimitMicros", "INTEGER DEFAULT 0"},
+	{"providerNodes", "costPeriod", "TEXT DEFAULT ''"},
+	{"providerNodes", "costAlertPct", "INTEGER DEFAULT 0"},
+	{"providerNodes", "costHardCutoff", "INTEGER DEFAULT 0"},
 	// Combos custom system prompt: mirrors SQLite's goOnlyColumns entry. Its
 	// absence failed every CreateCombo/UpdateCombo on PG with "column
 	// customprompt of relation combos does not exist" (caught by

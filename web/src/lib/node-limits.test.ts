@@ -7,6 +7,7 @@ import { describe, it } from 'node:test'
 import {
   EMPTY_NODE_LIMITS,
   hasAnyNodeLimit,
+  hasAnyNodeLimitPatch,
   nodeLimitsDraftOf,
   nodeLimitsPatchOf,
   nodeLimitsSummary,
@@ -27,12 +28,25 @@ describe('nodeLimitsPatchOf', () => {
       tokenQuota: 5000000,
       queueTimeoutMs: 15000,
       contractExpiresAt: '',
+      costLimitMicros: 0,
+      costPeriod: 'monthly',
+      costAlertPct: 0,
+      costHardCutoff: false,
     })
   })
 
   it('treats anything that is not a positive integer as unlimited', () => {
     for (const value of ['', '0', '-5', 'abc', '1.5.2']) {
       assert.strictEqual(nodeLimitsPatchOf(draft({ rpm: value })).rpm, 0, `rpm "${value}"`)
+    }
+  })
+
+  it('converts the USD budget to integer micros', () => {
+    assert.strictEqual(nodeLimitsPatchOf(draft({ costLimitUsd: '25.50' })).costLimitMicros, 25_500_000)
+    assert.strictEqual(nodeLimitsPatchOf(draft({ costLimitUsd: 5 })).costLimitMicros, 5_000_000)
+    // Anything that is not a positive number clears the budget.
+    for (const value of ['', '0', '-1', 'abc']) {
+      assert.strictEqual(nodeLimitsPatchOf(draft({ costLimitUsd: value })).costLimitMicros, 0, `usd "${value}"`)
     }
   })
 
@@ -69,6 +83,10 @@ describe('a draft holding numbers from number inputs', () => {
       tokenQuota: 5000000,
       queueTimeoutMs: 15000,
       contractExpiresAt: '',
+      costLimitMicros: 0,
+      costPeriod: 'monthly',
+      costAlertPct: 0,
+      costHardCutoff: false,
     })
   })
 
@@ -96,6 +114,10 @@ describe('nodeLimitsDraftOf', () => {
     expired: false,
     rpmUsedWindow: 0,
     activeConcurrency: 0,
+    costLimitMicros: 0,
+    costAlertPct: 0,
+    costHardCutoff: false,
+    budgetSpendMicros: 0,
     ...overrides,
   })
 
@@ -160,11 +182,16 @@ describe('nodeLimitsUsageSummary', () => {
     tpm: 0,
     concurrency: 0,
     tokenQuota: 0,
+    queueTimeoutMs: 0,
     quotaResetId: 0,
     usedTokens: 0,
     expired: false,
     rpmUsedWindow: 0,
     activeConcurrency: 0,
+    costLimitMicros: 0,
+    costAlertPct: 0,
+    costHardCutoff: false,
+    budgetSpendMicros: 0,
   }
 
   it('shows a bare count when the matching ceiling is unlimited', () => {
@@ -176,5 +203,57 @@ describe('nodeLimitsUsageSummary', () => {
       nodeLimitsUsageSummary({ ...base, usedTokens: 620000, tokenQuota: 5000000, rpm: 60, rpmUsedWindow: 3, concurrency: 4, activeConcurrency: 1 }),
       '620k / 5M tok · 3/60 this minute · 1/4 in flight',
     )
+  })
+
+  it('appends the budget state the gateway enforces', () => {
+    assert.strictEqual(
+      nodeLimitsUsageSummary({ ...base, costLimitMicros: 5_000_000, budgetSpendMicros: 900_000, budgetStatus: 'approaching' }),
+      '0 tok · 0 this minute · 0 in flight · $0.9 / $5 spent (approaching)',
+    )
+  })
+})
+
+describe('the cost budget round trip', () => {
+  it('survives a full policy through draft and patch', () => {
+    const stored: ProviderNodeLimits = {
+      rpm: 0,
+      tpm: 0,
+      concurrency: 0,
+      tokenQuota: 0,
+      queueTimeoutMs: 0,
+      quotaResetId: 0,
+      usedTokens: 0,
+      expired: false,
+      rpmUsedWindow: 0,
+      activeConcurrency: 0,
+      costLimitMicros: 5_000_000,
+      costPeriod: 'daily',
+      costAlertPct: 80,
+      costHardCutoff: true,
+      budgetSpendMicros: 900_000,
+      budgetStatus: 'approaching',
+      budgetResetAt: '2026-12-19T00:00:00Z',
+    }
+    const d = nodeLimitsDraftOf(stored)
+    assert.strictEqual(d.costLimitUsd, '5')
+    assert.strictEqual(d.costPeriod, 'daily')
+    assert.strictEqual(d.costAlertPct, '80')
+    assert.strictEqual(d.costHardCutoff, true)
+    const patch = nodeLimitsPatchOf(d)
+    assert.strictEqual(patch.costLimitMicros, 5_000_000)
+    assert.strictEqual(patch.costPeriod, 'daily')
+    assert.strictEqual(patch.costAlertPct, 80)
+    assert.strictEqual(patch.costHardCutoff, true)
+  })
+
+  it('summarises the budget next to the counts', () => {
+    assert.strictEqual(nodeLimitsSummary(draft({ costLimitUsd: '5', costPeriod: 'daily', costAlertPct: 80 })), '$5 /day · alert 80%')
+    assert.strictEqual(nodeLimitsSummary(draft({ costLimitUsd: '12.5' })), '$12.5 /mo')
+    assert.strictEqual(nodeLimitsSummary(draft({ costLimitUsd: '5', costPeriod: 'total' })), '$5 total')
+  })
+
+  it('opens the section for a budget on its own', () => {
+    assert.strictEqual(hasAnyNodeLimit(draft({ costLimitUsd: '5' })), true)
+    assert.strictEqual(hasAnyNodeLimitPatch({ costAlertPct: 10 }), true)
   })
 })

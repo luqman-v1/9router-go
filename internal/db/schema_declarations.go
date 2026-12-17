@@ -84,6 +84,15 @@ var goOnlyColumns = [][3]string{
 	{"providerNodes", "queueTimeoutMs", "INTEGER DEFAULT 0"},
 	{"providerNodes", "quotaResetId", "INTEGER DEFAULT 0"},
 	{"providerNodes", "contractExpiresAt", "TEXT DEFAULT ''"},
+	// Per-provider spend budget (issue #2689): a USD-micros ceiling over a
+	// rolling window, with an alert percentage and a hard-cutoff switch — the
+	// same budget axes the apiKeys columns above carry, hung off the node
+	// every connection under it shares. costPeriod is daily|weekly|monthly|
+	// total ("" = the engine's monthly default) and costHardCutoff is 0/1.
+	{"providerNodes", "costLimitMicros", "INTEGER DEFAULT 0"},
+	{"providerNodes", "costPeriod", "TEXT DEFAULT ''"},
+	{"providerNodes", "costAlertPct", "INTEGER DEFAULT 0"},
+	{"providerNodes", "costHardCutoff", "INTEGER DEFAULT 0"},
 	// Smart select combo: the pattern rules that keep a combo's membership in
 	// step with the models the gateway knows about. A JSON array of rule
 	// objects; "[]" means no rules, which is what every combo written before

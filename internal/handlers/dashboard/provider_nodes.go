@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 
+	"9router/proxy/internal/budget"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -86,7 +87,18 @@ func (h *DashboardHandler) HandleGetProviderNodes(w http.ResponseWriter, r *http
 		// after the type literal — so the list derives it the same way the
 		// create/update handlers composed it.
 		item.URLSuffix, item.URLSuffixGenerated = providerNodeSuffixOf(n.ID)
-		limits := h.providerNodeLimitsFrom(n.ID, policies[n.ID], usage[n.ID])
+		// Only a node with an armed budget pays the spend read, so the list
+		// stays one policy query + one usage query for the common case.
+		var spendState *budget.Assessment
+		if policy := policies[n.ID]; policy.CostLimitMicros > 0 {
+			state, err := h.assessProviderBudget(r.Context(), n.ID, policy)
+			if err != nil {
+				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			spendState = state
+		}
+		limits := h.providerNodeLimitsFrom(n.ID, policies[n.ID], usage[n.ID], spendState)
 		item.Limits = &limits
 
 		if n.Data != "" {

@@ -211,7 +211,9 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 	if out.ProviderNodes, err = selectRows(tx,
 		`SELECT id, type, name, data, createdAt, updatedAt,
 		        rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, quotaResetId,
-		        COALESCE(contractExpiresAt, '') AS contractExpiresAt
+		        COALESCE(contractExpiresAt, '') AS contractExpiresAt,
+		        COALESCE(costLimitMicros, 0) AS costLimitMicros, COALESCE(costPeriod, '') AS costPeriod,
+		        COALESCE(costAlertPct, 0) AS costAlertPct, COALESCE(costHardCutoff, 0) AS costHardCutoff
 		   FROM providerNodes`); err != nil {
 		return nil, err
 	}
@@ -222,7 +224,8 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 		// while the restore still looked successful.
 		mergeDataColumn(row, "id", "type", "name", "createdAt", "updatedAt",
 			"rpmLimit", "tpmLimit", "concurrencyLimit", "tokenQuota", "queueTimeoutMs",
-			"quotaResetId", "contractExpiresAt")
+			"quotaResetId", "contractExpiresAt",
+			"costLimitMicros", "costPeriod", "costAlertPct", "costHardCutoff")
 	}
 
 	if out.ProxyPools, err = selectRows(tx,
@@ -425,24 +428,29 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		// charge the node for tokens it had already been forgiven.
 		data := restData(n, "id", "type", "name", "createdAt", "updatedAt",
 			"rpmLimit", "tpmLimit", "concurrencyLimit", "tokenQuota", "queueTimeoutMs",
-			"quotaResetId", "contractExpiresAt")
+			"quotaResetId", "contractExpiresAt",
+			"costLimitMicros", "costPeriod", "costAlertPct", "costHardCutoff")
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO providerNodes(id, type, name, data, createdAt, updatedAt,
 			        rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, quotaResetId,
-			        contractExpiresAt)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			        contractExpiresAt, costLimitMicros, costPeriod, costAlertPct, costHardCutoff)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET type=excluded.type, name=excluded.name, data=excluded.data,
 			 createdAt=excluded.createdAt, updatedAt=excluded.updatedAt,
 			 rpmLimit=excluded.rpmLimit, tpmLimit=excluded.tpmLimit,
 			 concurrencyLimit=excluded.concurrencyLimit, tokenQuota=excluded.tokenQuota,
 			 queueTimeoutMs=excluded.queueTimeoutMs, quotaResetId=excluded.quotaResetId,
-			 contractExpiresAt=excluded.contractExpiresAt`,
+			 contractExpiresAt=excluded.contractExpiresAt,
+			 costLimitMicros=excluded.costLimitMicros, costPeriod=excluded.costPeriod,
+			 costAlertPct=excluded.costAlertPct, costHardCutoff=excluded.costHardCutoff`,
 			n["id"], stringDefault(n["type"], nil), stringDefault(n["name"], nil), data,
 			stringDefault(n["createdAt"], nowISO()), stringDefault(n["updatedAt"], nowISO()),
 			intDefault(n["rpmLimit"], 0), intDefault(n["tpmLimit"], 0),
 			intDefault(n["concurrencyLimit"], 0), intDefault(n["tokenQuota"], 0),
 			intDefault(n["queueTimeoutMs"], 0), intDefault(n["quotaResetId"], 0),
 			stringDefault(n["contractExpiresAt"], ""),
+			int64(intDefault(n["costLimitMicros"], 0)), stringDefault(n["costPeriod"], ""),
+			intDefault(n["costAlertPct"], 0), boolToInt(n["costHardCutoff"]),
 		); err != nil {
 			return nil, err
 		}
