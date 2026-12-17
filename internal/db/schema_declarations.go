@@ -281,6 +281,50 @@ var usageLedgerTables = []tableDef{
 	},
 }
 
+// jobRegistryTables are the Go-only tables backing the background job
+// registry (issue #2708, mirror of OmniRoute migration 146): `jobs` holds one
+// row per registered periodic job, `job_runs` one row per execution. The
+// shapes follow the upstream migration so a Go database stays readable by a
+// future upstream port of the same feature.
+var jobRegistryTables = []tableDef{
+	{
+		name: "jobs",
+		columns: [][2]string{
+			{"id", "TEXT PRIMARY KEY"},
+			{"type", "TEXT NOT NULL DEFAULT 'interval'"},
+			// cron expression (type='cron'); NULL for interval jobs
+			{"cron", "TEXT"},
+			// interval in ms (type='interval'); NULL for cron jobs
+			{"interval_ms", "INTEGER"},
+			{"enabled", "INTEGER NOT NULL DEFAULT 1"},
+			// env var name (boolean gate); NULL = no gate
+			{"env_flag", "TEXT"},
+			{"config", "TEXT NOT NULL DEFAULT '{}'"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+	},
+	{
+		name: "job_runs",
+		columns: [][2]string{
+			{"id", "INTEGER PRIMARY KEY"},
+			{"job_id", "TEXT NOT NULL"},
+			// ISO-8601, written explicitly by the recorder (no DB default)
+			{"started_at", "TEXT NOT NULL"},
+			{"finished_at", "TEXT"},
+			{"status", "TEXT NOT NULL DEFAULT 'running'"},
+			{"error_message", "TEXT"},
+			{"records_affected", "INTEGER DEFAULT 0"},
+			{"duration_ms", "INTEGER"},
+			{"created_at", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_jr_job_id ON job_runs(job_id, started_at DESC)",
+			"CREATE INDEX IF NOT EXISTS idx_jr_started_at ON job_runs(started_at)",
+		},
+	},
+}
+
 // supersededIndexes are dropped on every boot: each was replaced by an index
 // whose shape a measured query plan chose, and keeping the old ones would leave
 // SQLite with candidates it never picks while every write still updates them.

@@ -173,9 +173,11 @@ func ProvideServer(p ServerParams) *http.Server {
 			// before the server accepts traffic but after the database is up.
 			stopAudit = startAuditTrail(p.Repo)
 			// One full database snapshot per calendar day while the operator
-			// leaves auto-backup on (it is on by default). The first pass runs
-			// at boot so a daily restart still keeps one per day.
-			dashboard.StartAutoBackupLoop(shutdown.Context(), p.Repo)
+			// leaves auto-backup on (it is on by default). Runs as the first
+			// background job registry entry (issue #2708): the registry's
+			// immediate boot tick keeps the boot-pass behavior, and every run is
+			// visible under GET /api/jobs with its last-run status.
+			dashboard.StartJobRegistry(shutdown.Context(), p.Repo)
 
 			log.Printf("9router-go Proxy (%s) starting on port %d", updater.CurrentVersion, p.Config.Port)
 

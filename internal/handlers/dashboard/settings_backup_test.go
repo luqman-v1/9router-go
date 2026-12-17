@@ -100,35 +100,40 @@ func TestAutoBackupDefaultsOnKeepSeven(t *testing.T) {
 	}
 }
 
-// The boot path writes today's daily snapshot, and a gateway restarted inside
+// The boot path writes today's daily snapshot, and a second pass inside
 // the same day does not stack a second one.
-func TestStartAutoBackupLoopWritesOneDailySnapshotPerDay(t *testing.T) {
+func TestRunAutoBackupPassWritesOneDailySnapshotPerDay(t *testing.T) {
 	repo, cleanup := setupSettingsTestDB(t)
 	defer cleanup()
 	t.Setenv("DATA_DIR", t.TempDir())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
-	StartAutoBackupLoop(ctx, repo)
-	deadline := time.Now().Add(10 * time.Second)
-	for len(snapshotFiles(t, snapshotPrefixDaily)) == 0 && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	records, err := RunAutoBackupPass(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("boot pass: %v", err)
+	}
+	if records != 1 {
+		t.Fatalf("boot pass records = %d, want 1", records)
 	}
 	if got := len(snapshotFiles(t, snapshotPrefixDaily)); got != 1 {
 		t.Fatalf("expected 1 daily snapshot from the boot pass, got %d", got)
 	}
 
-	// A second loop (a second boot in one day) must be a no-op while
+	// A second pass (a second boot in one day) must be a no-op while
 	// today's file exists.
-	StartAutoBackupLoop(ctx, repo)
-	time.Sleep(200 * time.Millisecond)
+	records, err = RunAutoBackupPass(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("second pass: %v", err)
+	}
+	if records != 0 {
+		t.Errorf("second pass records = %d, want 0 (idempotent per day)", records)
+	}
 	if got := len(snapshotFiles(t, snapshotPrefixDaily)); got != 1 {
 		t.Errorf("expected still 1 daily snapshot, got %d", got)
 	}
 }
 
 // An operator who turned auto-backup off gets no daily snapshot.
-func TestStartAutoBackupLoopDisabledWritesNothing(t *testing.T) {
+func TestRunAutoBackupPassDisabledWritesNothing(t *testing.T) {
 	repo, cleanup := setupSettingsTestDB(t)
 	defer cleanup()
 	t.Setenv("DATA_DIR", t.TempDir())
@@ -138,11 +143,14 @@ func TestStartAutoBackupLoopDisabledWritesNothing(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("settings write: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
-	StartAutoBackupLoop(ctx, repo)
-	time.Sleep(300 * time.Millisecond)
+	records, err := RunAutoBackupPass(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("pass with auto-backup off: %v", err)
+	}
+	if records != 0 {
+		t.Errorf("records = %d, want 0 with auto-backup off", records)
+	}
 	if got := len(snapshotFiles(t, snapshotPrefixDaily)); got != 0 {
 		t.Errorf("expected no daily snapshot with auto-backup off, got %d", got)
 	}

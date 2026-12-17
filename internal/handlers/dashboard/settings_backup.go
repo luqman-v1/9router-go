@@ -46,10 +46,6 @@ const safetySnapshotKeep = 3
 // not chosen a number.
 const defaultAutoBackupKeep = 7
 
-// autoBackupInterval is how often the daily loop checks whether today's
-// snapshot exists. A coarse interval is enough: the work is one export.
-const autoBackupInterval = time.Hour
-
 // snapshotDir returns the directory snapshots are written to.
 func snapshotDir() string {
 	return filepath.Join(config.ResolveDataDir(), backupsDirName)
@@ -231,38 +227,34 @@ func linkSnapshot(dir, stamp string, next uint64, staged string, link func(strin
 	}
 }
 
-// StartAutoBackupLoop writes one full snapshot per day when the operator
-// leaves autoBackupEnabled on. The settings row is read on every pass, so a
-// dashboard toggle takes effect without a restart. The first pass runs at
-// boot, so a gateway restarted more often than daily still keeps one
-// snapshot per calendar day.
-func StartAutoBackupLoop(ctx context.Context, repo *db.Repo) {
+// The auto-backup runs as a registry job (issue #2708): the job's interval
+// keeps the hourly cadence the old dedicated goroutine had, while the pass
+// itself stays idempotent per calendar day.
+const AutoBackupIntervalMs = 3_600_000
+
+// AutoBackupJobID is the registry id the daily auto-backup registers under.
+const AutoBackupJobID = "auto_backup"
+
+// RunAutoBackupPass is the registry job handler: one daily-snapshot attempt.
+// A pass with the feature off, or with today's snapshot already written, is a
+// no-op reporting zero records: a gateway that restarts every hour must not
+// stack one snapshot per restart. The first pass of the day (the registry's
+// immediate boot tick) keeps one snapshot per calendar day.
+func RunAutoBackupPass(ctx context.Context, repo *db.Repo) (int, error) {
 	if repo == nil || ctx == nil {
-		return
+		return 0, nil
 	}
-	h := &DashboardHandler{Repo: repo}
-	go func() {
-		for {
-			autoBackupPass(ctx, h, repo)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(autoBackupInterval):
-			}
-		}
-	}()
+	return autoBackupPass(ctx, &DashboardHandler{Repo: repo}, repo)
 }
 
-// autoBackupPass is one daily-snapshot attempt. A pass with the feature off,
-// or with today's snapshot already written, is a no-op: a gateway that
-// restarts every hour must not stack one snapshot per restart.
-func autoBackupPass(ctx context.Context, h *DashboardHandler, repo *db.Repo) {
+// autoBackupPass is one daily-snapshot attempt.
+func autoBackupPass(ctx context.Context, h *DashboardHandler, repo *db.Repo) (int, error) {
 	settings, err := repo.GetSettings()
 	if err != nil || settings == nil || !settings.AutoBackupEnabled {
-		return
+		return 0, nil
 	}
 	if todaySnapshotExists(snapshotPrefixDaily) {
-		return
+		return 0, nil
 	}
 	keep := settings.AutoBackupKeep
 	if keep <= 0 {
@@ -270,7 +262,9 @@ func autoBackupPass(ctx context.Context, h *DashboardHandler, repo *db.Repo) {
 	}
 	if _, err := h.writeSnapshot(ctx, snapshotPrefixDaily, keep); err != nil {
 		log.Warn("dashboard", "daily snapshot failed", "error", err)
+		return 0, err
 	}
+	return 1, nil
 }
 
 // todaySnapshotExists reports whether a snapshot carrying today's UTC date
