@@ -147,6 +147,11 @@ func RegisterAll() {
 	Register("tokenrouter", func() Executor { return ForwardOpenAI })
 	Register("trae", func() Executor { return ForwardTrae })
 	Register("windsurf", func() Executor { return ForwardWindsurf })
+	// Cursor speaks Connect RPC (protobuf frames over HTTP/2) on both the
+	// ChatService and AgentService endpoints, with a checksum-bound
+	// session: the shared passthrough cannot express the wire shape, the
+	// headers, or the session refresh.
+	Register("cursor", func() Executor { return ForwardCursor })
 	Register("zed", func() Executor { return ForwardZed })
 	Register("minimax-code", func() Executor { return ForwardMinimaxCode })
 	Register("minimax-code-global", func() Executor { return ForwardMinimaxCode })

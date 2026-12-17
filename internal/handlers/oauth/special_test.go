@@ -45,6 +45,10 @@ func TestHandleCursorImport_validation(t *testing.T) {
 		{"empty", `{}`, 400},
 		{"short-token", `{"accessToken":"abc","machineId":"12345678-1234-1234-1234-123456789012"}`, 400},
 		{"bad-machine", `{"accessToken":"` + strings.Repeat("x", 60) + `","machineId":"nope"}`, 400},
+		{"encrypted-secret", `{"accessToken":"cursor-safe-storage:v1:djEwabc","machineId":"12345678-1234-1234-1234-123456789012"}`, 400},
+		{"bad-refresh-prefix", `{"accessToken":"` + strings.Repeat("x", 60) + `","machineId":"12345678-1234-1234-1234-123456789012","refreshToken":"not-a-session-rt"}`, 400},
+		{"dpop-key-missing", `{"accessToken":"` + strings.Repeat("x", 60) + `","machineId":"12345678-1234-1234-1234-123456789012","refreshToken":"session_rt_x"}`, 400},
+		{"dpop-key-bad-shape", `{"accessToken":"` + strings.Repeat("x", 60) + `","machineId":"12345678-1234-1234-1234-123456789012","refreshToken":"session_rt_x","dpopJwk":{"kty":"oct"}}`, 400},
 		{"ok", `{"accessToken":"` + strings.Repeat("y", 60) + `","machineId":"12345678-1234-1234-1234-123456789012"}`, 200},
 	} {
 		req := httptest.NewRequest("POST", "/api/oauth/cursor/import", strings.NewReader(tc.payload))
