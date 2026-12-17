@@ -67,20 +67,20 @@ func TestDashboard_HandleGetRTKFilters(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if len(res.Filters) != 60 {
-		t.Fatalf("expected 60 filters (59 merged RTK filters incl. journalctl + the psql filter this PR adds), got: %d", len(res.Filters))
+	if len(res.Filters) != 63 {
+		t.Fatalf("expected 63 filters (60 merged RTK filters + the build-go, build-cpp and build-ninja filters this PR adds), got: %d", len(res.Filters))
 	}
-	// The ping filter is the one this PR adds; pin it by id so its presence in
-	// the operator-facing catalog is asserted, not just the count.
-	found := false
+	// The ping filter is pinned by id so its presence in the operator-facing
+	// catalog is asserted, not just the count. The build filters ride the
+	// same dispatch, so pin one of them too.
+	found := map[string]bool{}
 	for _, f := range res.Filters {
-		if f.ID == "ping" {
-			found = true
-			break
-		}
+		found[f.ID] = true
 	}
-	if !found {
-		t.Errorf("ping filter missing from the RTK filter catalog")
+	for _, id := range []string{"ping", "build-go", "build-cpp", "build-ninja"} {
+		if !found[id] {
+			t.Errorf("%s filter missing from the RTK filter catalog", id)
+		}
 	}
 }
 

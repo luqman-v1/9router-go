@@ -713,6 +713,57 @@ func compressTextWithToolDetailed(text string, toolName string, cfg RTKConfig) R
 	return compressTextDetailed(text, "", toolName != "", cfg)
 }
 
+// buildLaneMinSavePct is the share of the body a build lane's collapse must
+// save before the rewrite is kept (issues #2666/#2667: "saves <30% of the
+// body" — a filter that saves almost nothing must not rewrite the text).
+const buildLaneMinSavePct = 30
+
+// buildLaneEnabled mirrors IsFilterEnabled for the command-known build lanes
+// whose JSON filters supply command gating and catalog visibility: the
+// per-filter override wins, then the category switch.
+func buildLaneEnabled(cfg RTKConfig, id string) bool {
+	return IsFilterEnabled(&RTKFilter{ID: id, Category: "build"}, cfg)
+}
+
+// compressBuildLane dispatches the build filters whose collapse needs state
+// across lines — the JSON rule schema's collapsePatterns dedupes identical
+// trimmed lines only, and a module-download run, a gcc warning signature and
+// a ninja progress run all differ line by line. Each lane owns one command
+// family and claims the body whenever its filter is enabled, so a
+// sub-threshold body passes through untouched instead of falling through to
+// the generic filter. claimed is false when no lane owns the command; id is
+// non-empty (and out the rewritten body) only when the lane actually
+// collapsed something.
+func compressBuildLane(text, command string, cfg RTKConfig) (out string, id string, claimed bool) {
+	switch {
+	case reGoBuildLaneCommand.MatchString(command):
+		if !buildLaneEnabled(cfg, "build-go") {
+			return "", "", false
+		}
+		if collapsed, changed := compressGoBuildOutput(text); changed {
+			return collapsed, "build-go", true
+		}
+		return "", "", true
+	case reGoCppLaneCommand.MatchString(command):
+		if !buildLaneEnabled(cfg, "build-cpp") {
+			return "", "", false
+		}
+		if collapsed, changed := compressGoCppOutput(text); changed {
+			return collapsed, "build-cpp", true
+		}
+		return "", "", true
+	case reNinjaLaneCommand.MatchString(command):
+		if !buildLaneEnabled(cfg, "build-ninja") {
+			return "", "", false
+		}
+		if collapsed, changed := compressNinjaOutput(text); changed {
+			return collapsed, "build-ninja", true
+		}
+		return "", "", true
+	}
+	return "", "", false
+}
+
 func compressTextDetailed(text string, command string, normalizeKnown bool, cfg RTKConfig) RTKCompressResult {
 	origLen := len(text)
 	origTokens := (origLen + 3) / 4
@@ -757,6 +808,19 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 		cat = "test"
 		matched = "test"
 		techniques = append(techniques, "test-failures-verbatim")
+	} else if out, id, claimed := compressBuildLane(trimmed, command, cfg); claimed {
+		// 2b. Command-known build lanes (build-go/build-cpp/build-ninja):
+		// collapses that need state across lines the JSON rule schema cannot
+		// express. The lane claims the command whenever its filter is
+		// enabled, so a sub-threshold body passes through untouched (curr
+		// keeps the pre-normalization base) instead of falling through to
+		// the generic filter.
+		if id != "" {
+			curr = out
+			cat = "build"
+			matched = id
+			techniques = append(techniques, id)
+		}
 	} else {
 		// 3. Filter matching (OmniRoute 55 RTK Filters & category filtering).
 		// Content-only matching (empty command) skips the lossy filters that

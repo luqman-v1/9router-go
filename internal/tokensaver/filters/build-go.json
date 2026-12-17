@@ -1,0 +1,34 @@
+{
+  "id": "build-go",
+  "label": "Go Build",
+  "description": "Collapse go: downloading progress runs; keep compiler diagnostics, # package headers and build-fail summaries verbatim.",
+  "category": "build",
+  "priority": 85,
+  "match": {
+    "outputTypes": ["build-go"],
+    "commands": ["^go\\s+(?:build|vet|install|generate|mod\\s+(?:download|tidy|get|verify))\\b"],
+    "patterns": []
+  },
+  "rules": {
+    "stripAnsi": true,
+    "includePatterns": [],
+    "dropPatterns": [],
+    "collapsePatterns": [],
+    "deduplicate": false,
+    "maxLines": 0,
+    "headLines": 0,
+    "tailLines": 0
+  },
+  "preserve": {
+    "errorPatterns": ["^# ", "^[./\\w~-]+\\.go:\\d+:\\d+: ", "error:", "warning:", "^panic:"],
+    "summaryPatterns": []
+  },
+  "tests": [
+    {
+      "name": "inline sample: download run collapses to the counter, last line visible",
+      "command": "go mod download",
+      "input": "go: downloading example.com/m0 v0.1.0\ngo: downloading example.com/m1 v0.1.0\ngo: downloading example.com/m2 v0.1.0\ngo: downloading example.com/m3 v0.1.0\ngo: downloading example.com/m4 v0.1.0\ngo: downloading example.com/m5 v0.1.0\ngo: downloading example.com/m6 v0.1.0\ngo: downloading example.com/m7 v0.1.0\ngo: downloading example.com/m8 v0.1.0\ngo: downloading example.com/m9 v0.1.0\ngo: downloading example.com/m10 v0.1.0",
+      "expected": "... (11 modules downloaded; last: go: downloading example.com/m10 v0.1.0)"
+    }
+  ]
+}
