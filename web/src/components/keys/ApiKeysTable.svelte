@@ -46,6 +46,7 @@
     isBatchBusy,
     runBatch,
     toggleOne,
+    type KeyOutcome,
   } from './tableActions'
 
   interface Props {
@@ -378,35 +379,51 @@
   }
 
 
-  // Batch runs issue one request per key: there is no bulk endpoint, and a
-  // single rejected key must not roll back the keys that already succeeded.
+  // Toggle batch actions stay one request per key — they have no bulk endpoint.
+  // Delete rides the single bulk call (#2659), whose per-key failures surface
+  // in the same tally, and a single rejected key still cannot roll back the
+  // keys that already succeeded.
+  function idLabel(id: string): string {
+    const row = apiKeys.find((k) => k.id === id)
+    return row ? keyLabel(row) : id
+  }
+
+  function finishBatch(verb: string, outcome: KeyOutcome) {
+    selectedIds = outcome.failed > 0 ? outcome.failedIds : []
+    const summary = batchSummary(verb, outcome)
+    if (outcome.failed > 0) notifications.error(summary)
+    else notifications.success(summary)
+    onRefresh?.()
+  }
+
   async function runBatchAction(verb: string, action: (id: string) => Promise<unknown>) {
     if (batchBusy) return
     batchBusy = true
     try {
-      // runBatch works in ids, so the failure list is re-read as labels here
-      // rather than handing the table's id-keyed helper a mismatched signature.
-      const outcome = await runBatch(selectedIds, action, (id) => {
-        const row = apiKeys.find((k) => k.id === id)
-        return row ? keyLabel(row) : id
-      })
-      selectedIds = outcome.failed > 0 ? outcome.failedIds : []
-      const summary = batchSummary(verb, outcome)
-      if (outcome.failed > 0) notifications.error(summary)
-      else notifications.success(summary)
-      onRefresh?.()
+      finishBatch(verb, await runBatch(selectedIds, action, idLabel))
     } finally {
       batchBusy = false
     }
   }
 
-  function batchDelete() {
+  async function batchDelete() {
     const names = selectedIds
       .map((id) => apiKeys.find((k) => k.id === id))
       .filter((k): k is APIKey => Boolean(k))
       .map(keyLabel)
     if (!confirm(`Delete ${names.length} key(s)? ${names.join(', ')}. This cannot be undone.`)) return
-    return runBatchAction('deleted', (id) => api.deleteApiKey(id))
+    if (batchBusy) return
+    batchBusy = true
+    try {
+      const { deleted, failed } = await api.bulkDeleteApiKeys([...selectedIds])
+      finishBatch('deleted', {
+        ok: deleted.length,
+        failed: failed.length,
+        failedIds: failed.map((f) => idLabel(f.id)),
+      })
+    } finally {
+      batchBusy = false
+    }
   }
 
  </script>
