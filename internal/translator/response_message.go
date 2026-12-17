@@ -28,8 +28,10 @@ func IsClaudeMessageBody(body []byte) bool {
 	return probe.Type == "message" && probe.Role == "assistant"
 }
 
-// TranslateOpenAIToClaude translates an OpenAI non-streaming response into a Claude non-streaming response.
-func TranslateOpenAIToClaude(openaiResp []byte) ([]byte, *OpenAIUsage, error) {
+// TranslateOpenAIToClaude translates an OpenAI non-streaming response into a
+// Claude non-streaming response. The seed prices the rendered usage block with
+// the pair the ledger will record; a zero seed leaves the cost fields out.
+func TranslateOpenAIToClaude(openaiResp []byte, seed PricingSeed) ([]byte, *OpenAIUsage, error) {
 	trimmed := bytes.TrimSpace(openaiResp)
 	if len(trimmed) == 0 {
 		return nil, nil, fmt.Errorf("empty response body")
@@ -185,6 +187,9 @@ func TranslateOpenAIToClaude(openaiResp []byte) ([]byte, *OpenAIUsage, error) {
 		CompletionTokensDetails:  details,
 		PromptCacheIncluded:      true,
 	}
+	// Stamp the cost the ledger will record, then carry it on the wire beside
+	// the counts it was computed from (issue #2688).
+	usage.StampCost(seed.Provider, seed.Model)
 	// Anthropic's input_tokens counts only uncached input; OpenAI's
 	// prompt_tokens already includes the cached subset. Splitting them here
 	// keeps Claude Code (which sums input + cache_read + cache_creation)
@@ -202,6 +207,10 @@ func TranslateOpenAIToClaude(openaiResp []byte) ([]byte, *OpenAIUsage, error) {
 	}
 	if cacheCreationTokens > 0 {
 		claudeUsageMap["cache_creation_input_tokens"] = cacheCreationTokens
+	}
+	if usage.CostDetails != nil {
+		claudeUsageMap["cost"] = usage.Cost
+		claudeUsageMap["cost_details"] = usage.CostDetails
 	}
 
 	result := map[string]any{

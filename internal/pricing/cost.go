@@ -304,29 +304,47 @@ func longContextPricing(tokens TokenCounts, p ModelPricing) ModelPricing {
 	return merged
 }
 
-func CalculateCost(tokens TokenCounts, p ModelPricing) float64 {
+// CostBreakdown splits a request's cost the way the formula computes it: the
+// input side (non-cached prompt at the input rate, cached reads and cache
+// writes at their own rates) and the output side (completions and reasoning
+// at the output rate). The wire's cost_details carries the two sides; the
+// ledger carries the total.
+type CostBreakdown struct {
+	PromptCost     float64
+	CompletionCost float64
+}
+
+// CalculateCostBreakdown is CalculateCost's arithmetic, split into the two
+// sides the client-facing cost_details reports. The total accumulates in
+// CalculateCost's historical order, so the ledger's number is bit-identical
+// to what it recorded before the split existed; the sides are their own
+// terms' sums.
+func CalculateCostBreakdown(tokens TokenCounts, p ModelPricing) (CostBreakdown, float64) {
 	p = longContextPricing(tokens, p)
 	nonCachedInput := tokens.PromptTokens - tokens.CachedTokens - tokens.CacheCreationTokens
 	if nonCachedInput < 0 {
 		nonCachedInput = 0
 	}
 
-	cost := float64(nonCachedInput) / 1_000_000 * p.InputPer1M
+	inputTerm := float64(nonCachedInput) / 1_000_000 * p.InputPer1M
+	cachedTerm := 0.0
 	if tokens.CachedTokens > 0 {
 		rate := p.CachedPer1M
 		if rate == 0 {
 			rate = p.InputPer1M
 		}
-		cost += float64(tokens.CachedTokens) / 1_000_000 * rate
+		cachedTerm = float64(tokens.CachedTokens) / 1_000_000 * rate
 	}
-	cost += float64(tokens.CompletionTokens) / 1_000_000 * p.OutputPer1M
+	outputTerm := float64(tokens.CompletionTokens) / 1_000_000 * p.OutputPer1M
+	reasoningTerm := 0.0
 	if tokens.ReasoningTokens > 0 {
 		rate := p.ReasoningPer1M
 		if rate == 0 {
 			rate = p.OutputPer1M
 		}
-		cost += float64(tokens.ReasoningTokens) / 1_000_000 * rate
+		reasoningTerm = float64(tokens.ReasoningTokens) / 1_000_000 * rate
 	}
+	write5mTerm, writeRestTerm := 0.0, 0.0
 	if tokens.CacheCreationTokens > 0 {
 		rate := p.CacheCreationPer1M
 		if rate == 0 {
@@ -338,11 +356,40 @@ func CalculateCost(tokens TokenCounts, p ModelPricing) float64 {
 		}
 		if hourly > 0 {
 			// 2x input over 1.25x input is exactly 1.6x the 5-minute rate.
-			cost += float64(hourly) / 1_000_000 * rate * 8 / 5
+			write5mTerm = float64(hourly) / 1_000_000 * rate * 8 / 5
 		}
-		cost += float64(tokens.CacheCreationTokens-hourly) / 1_000_000 * rate
+		writeRestTerm = float64(tokens.CacheCreationTokens-hourly) / 1_000_000 * rate
 	}
-	return cost
+
+	total := inputTerm
+	total += cachedTerm
+	total += outputTerm
+	total += reasoningTerm
+	total += write5mTerm
+	total += writeRestTerm
+	return CostBreakdown{
+		PromptCost:     inputTerm + cachedTerm + write5mTerm + writeRestTerm,
+		CompletionCost: outputTerm + reasoningTerm,
+	}, total
+}
+
+func CalculateCost(tokens TokenCounts, p ModelPricing) float64 {
+	_, total := CalculateCostBreakdown(tokens, p)
+	return total
+}
+
+// EstimateCostBreakdown resolves the rates for a model and prices a request
+// against them, with the input/output split. ok is false when nothing prices
+// the model: the caller omits the cost fields rather than inventing a rate —
+// upstream records no invented rate either, and a fabricated one is worse
+// than a visible gap.
+func EstimateCostBreakdown(provider, model string, tokens TokenCounts) (CostBreakdown, float64, bool) {
+	p, ok := GetPricingForModel(provider, model)
+	if !ok {
+		return CostBreakdown{}, 0, false
+	}
+	bd, total := CalculateCostBreakdown(tokens, p)
+	return bd, total, true
 }
 
 // EstimateCost resolves the rates for a model and prices a request against them.

@@ -156,7 +156,7 @@ func TestClaudeStreamTerminalEnsureClosedAfterDeferredFinish(t *testing.T) {
 // same way the streaming terminal does.
 func TestTranslateOpenAIToClaudeUsageCacheSplit(t *testing.T) {
 	input := []byte(`{"id":"chatcmpl-cache","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":40}}}`)
-	out, _, err := TranslateOpenAIToClaude(input)
+	out, _, err := TranslateOpenAIToClaude(input, PricingSeed{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

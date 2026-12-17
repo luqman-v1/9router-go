@@ -466,7 +466,7 @@ func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader
 	}
 
 	if translate {
-		translated, usage, err := translator.TranslateOpenAIToClaude(body)
+		translated, usage, err := translator.TranslateOpenAIToClaude(body, translator.PricingSeedFromContext(ctx))
 		if err == nil && usage != nil {
 			if ctx != nil {
 				translator.SetUsage(ctx, usage)

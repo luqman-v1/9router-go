@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/pricing"
 )
 
 // StreamState holds translation state for a single SSE stream.
@@ -53,6 +55,12 @@ type StreamState struct {
 	// by the terminal usage block only when the upstream never reported
 	// prompt tokens; it never enters Usage or the analytics path.
 	PromptEstimate int
+	// PricingProvider/PricingModel are the pair the ledger prices this
+	// stream with, seeded by SeedStreamPricing from the forwarder. The
+	// terminal usage block reads them to stamp the same cost the
+	// usageHistory row records.
+	PricingProvider string
+	PricingModel    string
 }
 
 // ToolCallState holds partial tool call info during streaming.
@@ -81,6 +89,61 @@ type OpenAIUsage struct {
 	CacheWriteTokens    int                 `json:"cache_write_tokens,omitempty"`
 	InputTokensDetails  *InputTokensDetails `json:"input_tokens_details,omitempty"`
 	PromptCacheIncluded bool                `json:"-"`
+	// Cost is the gateway's own USD estimate for the request, stamped by
+	// StampCost from the same internal/pricing calculation the usageHistory
+	// row records (issue #2688). Unset — and omitted on the wire — when
+	// nothing prices the model or the turn prices to zero: an invented zero
+	// is worse than an absent field.
+	Cost float64 `json:"cost,omitempty"`
+	// CostDetails is the input/output split behind Cost. The
+	// upstream_inference_* variants this fork's pricing cannot break down are
+	// omitted rather than zero-filled.
+	CostDetails *UsageCostDetails `json:"cost_details,omitempty"`
+}
+
+// UsageCostDetails is the wire's cost breakdown, named after OpenRouter's
+// usage-accounting shape. Only the split this fork's pricing genuinely
+// computes appears: the input side and the output side of CalculateCost.
+type UsageCostDetails struct {
+	UpstreamInferencePromptCost      float64 `json:"upstream_inference_prompt_cost,omitempty"`
+	UpstreamInferenceCompletionsCost float64 `json:"upstream_inference_completions_cost,omitempty"`
+}
+
+// PricingTokens renders the counts the pricing formula reads. prompt_tokens
+// is cache-inclusive: the cached and cache-creation subsets are handed over
+// so the formula can take them out of the input rate — the same hand-off the
+// completion path makes before pricing the ledger row.
+func (u *OpenAIUsage) PricingTokens() pricing.TokenCounts {
+	if u == nil {
+		return pricing.TokenCounts{}
+	}
+	return pricing.TokenCounts{
+		PromptTokens:          u.PromptTokens,
+		CompletionTokens:      u.CompletionTokens,
+		CachedTokens:          u.GetCachedTokens(),
+		CacheCreationTokens:   u.CacheCreationInputTokens,
+		CacheCreation1hTokens: u.CacheCreation1hInputTokens,
+		ReasoningTokens:       u.ReasoningTokens(),
+	}
+}
+
+// StampCost prices the turn from the gateway's own tables (operator overrides
+// first) and records it on the usage object, so the client-facing write-back
+// and the usageHistory row read one calculation. A model the tables do not
+// price — or one priced at zero — leaves the fields unset.
+func (u *OpenAIUsage) StampCost(provider, model string) {
+	if u == nil || provider == "" || model == "" {
+		return
+	}
+	bd, total, ok := pricing.EstimateCostBreakdown(provider, model, u.PricingTokens())
+	if !ok || total == 0 {
+		return
+	}
+	u.Cost = total
+	u.CostDetails = &UsageCostDetails{
+		UpstreamInferencePromptCost:      bd.PromptCost,
+		UpstreamInferenceCompletionsCost: bd.CompletionCost,
+	}
 }
 
 // claudeCacheCreation is Anthropic's per-window split of a cache write.

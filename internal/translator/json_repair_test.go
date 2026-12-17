@@ -95,7 +95,7 @@ func TestTranslateOpenAIToClaude_TruncatedToolArgs(t *testing.T) {
 		"usage": {"prompt_tokens": 100, "completion_tokens": 4096}
 	}`)
 
-	out, _, err := TranslateOpenAIToClaude(input)
+	out, _, err := TranslateOpenAIToClaude(input, PricingSeed{})
 	if err != nil {
 		t.Fatalf("TranslateOpenAIToClaude failed on truncated tool args: %v", err)
 	}
