@@ -19,6 +19,17 @@ import (
 	"9router/proxy/internal/translator"
 )
 
+// forwardUpstream sends one request to the upstream provider, on the Claude
+// Code wire when this request rides it and on the shared transport otherwise.
+// Both answer with the same response and error shapes, so every caller below
+// reads them identically.
+func forwardUpstream(ctx context.Context, httpClient *http.Client, cfg *providers.ProviderConfig, provider, apiKey string, body []byte, isStream bool) (*http.Response, error) {
+	if claudeCodeWireEngaged(ctx, provider, cfg) {
+		return executor.ClaudeCodeWireForward(ctx, httpClient, cfg, apiKey, body, isStream)
+	}
+	return internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
+}
+
 // forwardRequest sends the request to the upstream provider and streams/pipes the response.
 // upstreamClaude marks an upstream that answers in Claude Messages format (an
 // anthropic-compatible node, minimax-code); clientClaude marks a client whose
@@ -95,12 +106,12 @@ func (h *ChatHandler) forwardRequest(
 			Body:       []byte(`{"error":{"message":"provider temporarily unavailable","type":"server_error"}}`),
 		}
 	}
-	resp, err := internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
+	resp, err := forwardUpstream(ctx, httpClient, cfg, provider, apiKey, body, isStream) //nolint:bodyclose
 	if err != nil {
 		var upstreamErr *upstreamError
 		if errors.As(err, &upstreamErr) {
 			if rewritten, ok := executor.DowngradeRejectedToolChoice(body, upstreamErr.StatusCode, upstreamErr.Body); ok {
-				resp, err = internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, rewritten, isStream) //nolint:bodyclose
+				resp, err = forwardUpstream(ctx, httpClient, cfg, provider, apiKey, rewritten, isStream) //nolint:bodyclose
 			}
 		}
 	}

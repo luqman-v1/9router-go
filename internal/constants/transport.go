@@ -105,6 +105,31 @@ func resolveKeepAliveTimeout() time.Duration {
 	return defaultKeepAliveTimeout
 }
 
+// ClaudeTLSPoolIdleTimeoutEnv names the operator override for the idle-connection
+// TTL of the Claude Code wire transport pool (api.anthropic.com), in
+// milliseconds. Upstream decolua/9router's wreq-js transport reads the same
+// variable for the same pool; it is separate from FETCH_KEEPALIVE_TIMEOUT_MS
+// because that one bounds the shared Go pool, whose idle sockets the edge reaps
+// in seconds, while a wire-faithful session ticket on a 1.1 connection is worth
+// holding for a whole idle window.
+const ClaudeTLSPoolIdleTimeoutEnv = "CLAUDE_TLS_POOL_IDLE_TIMEOUT_MS"
+
+// DefaultClaudeTLSPoolIdleTimeout is the idle TTL the Claude Code wire pool
+// uses when the operator sets nothing (upstream default, 90s).
+const DefaultClaudeTLSPoolIdleTimeout = 90 * time.Second
+
+// ResolveClaudeTLSPoolIdleTimeout reads CLAUDE_TLS_POOL_IDLE_TIMEOUT_MS
+// (milliseconds) and returns the Claude Code wire pool's idle-connection TTL; an
+// unset, empty or non-numeric value keeps DefaultClaudeTLSPoolIdleTimeout.
+func ResolveClaudeTLSPoolIdleTimeout() time.Duration {
+	if raw := os.Getenv(ClaudeTLSPoolIdleTimeoutEnv); raw != "" {
+		if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
+			return time.Duration(ms) * time.Millisecond
+		}
+	}
+	return DefaultClaudeTLSPoolIdleTimeout
+}
+
 // DefaultResponseHeaderTimeout is how long the chat transport waits for an
 // upstream's response headers. A large prompt can spend minutes in prefill
 // before the upstream sends the first byte, so this is a bound against a dead

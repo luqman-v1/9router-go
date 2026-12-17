@@ -179,6 +179,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			providerCfg.BaseURL = appendBetaQuery(providerCfg.BaseURL)
 		}
 	}
+	// The Claude Code wire applies to this lane only when the connection is a
+	// first-party Anthropic Claude OAuth one; the forward step reads the flag
+	// from ctx (upstream decolua/9router@e7b88b3 gates the same lane).
+	ctx = withClaudeCodeWire(ctx, isOAuth && claudeWireOAuthEligible(provider, connData, "") && isOfficialAnthropicBase(providerCfg.BaseURL))
 
 	apiKey := resolveProviderAuthToken(provider, connData, extractAPIKey(connData))
 	if apiKey == "" {

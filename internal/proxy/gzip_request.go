@@ -269,32 +269,49 @@ func isGzipRejection(resp *http.Response) bool {
 	return resp.StatusCode == http.StatusBadRequest && originSaysBodyIsNotJson(resp)
 }
 
-// DoRequestWithGzip sends body to targetURL, gzip-compressed when the target is
-// api.anthropic.com and the body is large enough. A refusal resends the
-// original uncompressed body once and turns gzip off for that origin.
-func DoRequestWithGzip(ctx context.Context, client *http.Client, method, targetURL string, headers map[string]string, body []byte) (*http.Response, error) {
-	origin, ok := shouldGzipRequest(client, targetURL, headers, body)
-	if !ok {
-		return DoRequest(ctx, client, method, targetURL, headers, body)
-	}
-	// Canonicalize before compressing, as DoRequest does for identity bodies: the
+// SendGzipAware sends body to targetURL through sender, gzip-compressed when
+// the target is api.anthropic.com and the body is large enough. A refusal
+// resends the original uncompressed body once and turns gzip off for that
+// origin.
+//
+// reference is the connection's client: the proxy and direct-replay checks in
+// shouldGzipRequest read the assigned egress off it, and a lane that owns its
+// own transport passes it through unchanged so those checks still decide.
+// sender carries the request on whatever transport the lane owns — the shared
+// Go transport, or a TLS-fingerprinting one.
+func SendGzipAware(ctx context.Context, reference *http.Client, targetURL string, headers map[string]string, body []byte, sender func(context.Context, map[string]string, []byte) (*http.Response, error)) (*http.Response, error) {
+	origin, ok := shouldGzipRequest(reference, targetURL, headers, body)
+	// Canonicalize before sending, as DoRequest does for identity bodies: the
 	// cached prompt prefix must not depend on map iteration order. The handler
 	// has already re-marshaled any client-signed body, so this preserves the
-	// pre-gzip behavior for signed bodies too.
+	// pre-gzip behavior for signed bodies too. The gzip branch below compresses
+	// these same bytes.
 	body = canonicalChatBody(body)
+	if !ok {
+		return sender(ctx, headers, body)
+	}
 	compressed, err := gzipCompress(body, signedBodyRe.Match(body))
 	if err != nil {
 		log.Warn("proxy", "gzip request body failed, sending identity", "url", targetURL, "error", err)
-		return doPreparedRequest(ctx, client, method, targetURL, headers, body)
+		return sender(ctx, headers, body)
 	}
-	resp, err := doPreparedRequest(ctx, client, method, targetURL, gzipHeaders(headers), compressed)
+	resp, err := sender(ctx, gzipHeaders(headers), compressed)
 	if !gzipRefused(err) {
 		return resp, err
 	}
 
 	latchGzipRefusal(origin)
 	log.Warn("proxy", "origin refused a gzip request body, resending uncompressed", "origin", origin, "status", gzipRefusalStatus(err), "bytes", len(body))
-	return doPreparedRequest(ctx, client, method, targetURL, headers, body)
+	return sender(ctx, headers, body)
+}
+
+// DoRequestWithGzip sends body to targetURL, gzip-compressed when the target is
+// api.anthropic.com and the body is large enough. A refusal resends the
+// original uncompressed body once and turns gzip off for that origin.
+func DoRequestWithGzip(ctx context.Context, client *http.Client, method, targetURL string, headers map[string]string, body []byte) (*http.Response, error) {
+	return SendGzipAware(ctx, client, targetURL, headers, body, func(c context.Context, sendHeaders map[string]string, sendBody []byte) (*http.Response, error) {
+		return doPreparedRequest(c, client, method, targetURL, sendHeaders, sendBody)
+	})
 }
 
 // gzipRefused reports whether err is the upstream refusing the gzip encoding.
