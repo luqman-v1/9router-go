@@ -268,3 +268,29 @@ func mustGetKey(t *testing.T, r *Repo, id string) *models.APIKey {
 	}
 	return k
 }
+
+// A group reference rides the allowlist rows like any pattern: the import
+// stores it verbatim and the request-path read expands it (issue #2717).
+func TestImportApiKeyAllowlistAcceptsGroupRefs(t *testing.T) {
+	r := openEphemeralSchemaDB(t)
+
+	if err := r.SetModelAccessGroup("beta", []string{"gpt-4o"}); err != nil {
+		t.Fatalf("SetModelAccessGroup: %v", err)
+	}
+	res, err := r.ImportApiKey(context.Background(), ImportApiKeyParams{
+		Key:           importTestKey,
+		Name:          "Grouped",
+		AllowedModels: []string{"group:beta", "claude-3"},
+	})
+	if err != nil {
+		t.Fatalf("ImportApiKey: %v", err)
+	}
+
+	allowed, err := r.GetAllowedModels(res.Key.ID)
+	if err != nil {
+		t.Fatalf("GetAllowedModels: %v", err)
+	}
+	if len(allowed) != 2 || allowed[0] != "claude-3" || allowed[1] != "gpt-4o" {
+		t.Fatalf("allowlist = %v, want the ref replaced by its member beside the pattern", allowed)
+	}
+}

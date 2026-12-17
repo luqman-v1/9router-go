@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -151,6 +152,10 @@ type databaseExport struct {
 	CustomModels        []any            `json:"customModels"`
 	MitmAlias           map[string]any   `json:"mitmAlias"`
 	Pricing             map[string]any   `json:"pricing"`
+	// Model access groups (#2717): a key's allowlist can reference a group by
+	// name, so a backup that dropped the definitions would restore keys whose
+	// references resolve to nothing — fail-closed, but a silent policy loss.
+	ModelGroups []map[string]any `json:"modelGroups"`
 	// Scope is set when the download was scoped by section or provider. It
 	// is what tells the restore to leave the unscoped tables alone.
 	Scope *backupScope `json:"scope,omitempty"`
@@ -185,6 +190,7 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 		ProxyPools:          []map[string]any{},
 		APIKeys:             []map[string]any{},
 		Combos:              []map[string]any{},
+		ModelGroups:         []map[string]any{},
 		ModelAliases:        map[string]any{},
 		CustomModels:        []any{},
 		MitmAlias:           map[string]any{},
@@ -273,6 +279,14 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 		row["access"] = accessShape(models)
 	}
 
+	// The group definitions ride with the keys section: a restore that kept
+	// `group:beta` references while dropping the beta row would fail every
+	// such key closed.
+	if out.ModelGroups, err = selectRows(tx,
+		`SELECT name, models, created_at, updated_at FROM model_access_groups ORDER BY name`); err != nil {
+		return nil, err
+	}
+
 	if out.Combos, err = selectRows(tx,
 		`SELECT id, name, kind, models, matchRules, createdAt, updatedAt FROM combos`); err != nil {
 		return nil, err
@@ -354,7 +368,18 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		return nil, err
 	}
 
-	for _, wipe := range importWipes(scope) {
+	// A scoped apiKeys backup that predates groups carries no `modelGroups`
+	// key: it describes nothing about that table, so the restore leaves the
+	// target's groups exactly as it found them instead of wiping them. A
+	// payload that carries the key (even empty) declares the groups state and
+	// gets the wipe.
+	wipes := importWipes(scope)
+	if _, hasGroups := payload["modelGroups"]; !hasGroups {
+		wipes = slices.DeleteFunc(wipes, func(w importWipe) bool {
+			return strings.Contains(w.stmt, "model_access_groups")
+		})
+	}
+	for _, wipe := range wipes {
 		if _, err := tx.ExecContext(ctx, wipe.stmt, wipe.args...); err != nil {
 			return nil, err
 		}
@@ -515,6 +540,28 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			); err != nil {
 				return nil, err
 			}
+		}
+	}
+
+	// Group definitions restore beside the keys that reference them; a
+	// payload that predates groups simply carries no rows, and the wipe above
+	// then correctly leaves the target with none.
+	groups, _ := payload["modelGroups"].([]any)
+	for _, item := range groups {
+		g, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := g["name"].(string)
+		if name == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO model_access_groups(name, models, created_at, updated_at) VALUES(?, ?, ?, ?)
+			 ON CONFLICT(name) DO UPDATE SET models=excluded.models, updated_at=excluded.updated_at`,
+			name, stringDefault(g["models"], ""), stringDefault(g["createdAt"], nowISO()), stringDefault(g["updatedAt"], nowISO()),
+		); err != nil {
+			return nil, err
 		}
 	}
 

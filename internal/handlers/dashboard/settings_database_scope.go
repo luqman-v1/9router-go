@@ -19,7 +19,7 @@ import (
 var backupSectionKeys = map[string][]string{
 	"settings":   {"settings", "modelAliases", "customModels", "mitmAlias", "pricing"},
 	"providers":  {"providerConnections", "providerNodes"},
-	"apiKeys":    {"apiKeys"},
+	"apiKeys":    {"apiKeys", "modelGroups"},
 	"combos":     {"combos"},
 	"proxyPools": {"proxyPools"},
 }
@@ -42,6 +42,9 @@ var fullImportWipes = []importWipe{
 	// Without this the access rows outlive their key and accumulate as
 	// orphans after every import.
 	{stmt: `DELETE FROM api_key_model_access`},
+	// Same for the group definitions (#2717): a stale group beside a restored
+	// key set is a policy the backup never described.
+	{stmt: `DELETE FROM model_access_groups`},
 	{stmt: `DELETE FROM combos`},
 	{stmt: `DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`},
 }
@@ -61,7 +64,7 @@ var sectionWipes = map[string][]importWipe{
 	},
 	"providers":  {{stmt: `DELETE FROM providerConnections`}, {stmt: `DELETE FROM providerNodes`}},
 	"proxyPools": {{stmt: `DELETE FROM proxyPools`}},
-	"apiKeys":    {{stmt: `DELETE FROM apiKeys`}, {stmt: `DELETE FROM api_key_model_access`}},
+	"apiKeys":    {{stmt: `DELETE FROM apiKeys`}, {stmt: `DELETE FROM api_key_model_access`}, {stmt: `DELETE FROM model_access_groups`}},
 	"combos":     {{stmt: `DELETE FROM combos`}},
 }
 
@@ -98,6 +101,7 @@ func applyExportScope(out *databaseExport, scope backupScope) {
 		}
 		if !scoped["apiKeys"] {
 			out.APIKeys = nil
+			out.ModelGroups = nil
 		}
 		if !scoped["combos"] {
 			out.Combos = nil
@@ -239,8 +243,16 @@ func payloadKeysInScope(payload map[string]any, scope backupScope) error {
 	owned := make(map[string]bool)
 	for _, section := range scope.Sections {
 		for _, key := range backupSectionKeys[section] {
+			// A backup that predates groups carries no `modelGroups` key: it
+			// describes nothing about that table, so absence is tolerated
+			// (and the restore leaves the target's groups alone). A key that
+			// IS present must still be a valid collection.
+			value, present := payload[key]
+			if !present && key == "modelGroups" {
+				continue
+			}
 			// Only an explicit empty collection authorizes clearing a table.
-			if !validScopedCollection(key, payload[key]) {
+			if !validScopedCollection(key, value) {
 				return fmt.Errorf("missing or invalid %s in scoped backup", key)
 			}
 			owned[key] = true

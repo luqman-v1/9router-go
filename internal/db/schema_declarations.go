@@ -170,6 +170,20 @@ var keiRouterTables = []tableDef{
 		},
 	},
 	{
+		// Model access groups (#2717): one row names a set of model patterns
+		// (comma-joined `models`) that an API key's allowlist references as
+		// `group:<name>`. Membership resolves at request time inside
+		// GetAllowedModelsContext, so editing a group re-scopes every key
+		// holding it without rewriting any allowlist row.
+		name: "model_access_groups",
+		columns: [][2]string{
+			{"name", "TEXT PRIMARY KEY"},
+			{"models", "TEXT NOT NULL DEFAULT ''"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+	},
+	{
 		name: "guardrail_policies",
 		columns: [][2]string{
 			{"id", "TEXT PRIMARY KEY"},
