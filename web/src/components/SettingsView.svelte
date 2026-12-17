@@ -12,6 +12,7 @@
   } from 'lucide-svelte'
   import { api, type Settings } from '../api/client'
   import ModelHealthPanel from './settings/ModelHealthPanel.svelte'
+  import SystemStatusPanel from './settings/SystemStatusPanel.svelte'
 
   let {
     settings = {},
@@ -278,6 +279,18 @@
         </span>
       </div>
       <ModelHealthPanel />
+    </div>
+
+    <!-- Card 4: System Status (issue #2662) -->
+    <div class="p-6 rounded-xl bg-surface border border-border space-y-4 shadow-xl lg:col-span-2">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[16px] text-brand-500">speed</span>
+        <h3 class="font-headline text-sm font-bold text-text-main">System Status</h3>
+        <span class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border">
+          cached
+        </span>
+      </div>
+      <SystemStatusPanel />
     </div>
   </div>
 </div>
