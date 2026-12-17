@@ -133,6 +133,10 @@ func mountOAuthRoutes(r interface {
 	r.Post("/api/oauth/xiaomi-mimo/exchange", oauthH.HandleMimoExchange)
 	r.Get("/api/oauth/commandcode-go/authorize", oauthH.HandleCommandCodeGoAuthorize)
 	r.Post("/api/oauth/commandcode-go/exchange", oauthH.HandleCommandCodeGoExchange)
+	// Google AI Ultra plan: authorization code + PKCE with a DPoP-bound
+	// refresh token (see internal/handlers/oauth/google_ai_plan.go).
+	r.Get("/api/oauth/google-ai-plan/authorize", oauthH.HandleGoogleAiPlanAuthorize)
+	r.Post("/api/oauth/google-ai-plan/exchange", oauthH.HandleGoogleAiPlanExchange)
 }
 
 // SetupServerRouter mounts public endpoints (/health, /api/hello) and

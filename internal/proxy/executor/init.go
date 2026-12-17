@@ -159,5 +159,9 @@ func RegisterAll() {
 	// control key at amr-api.open-design.ai). Its own executor so 401/403/429
 	// reach the client as real statuses instead of being written as 200.
 	Register("opendesign", func() Executor { return ForwardOpenDesign })
+	// Google AI Ultra plan: the per-user-quota Interactions endpoint. It is
+	// gemini-native in (the shared OpenAI→Gemini translation runs first) and
+	// speaks the Interactions wire, so the passthrough cannot serve it.
+	Register("google-ai-plan", func() Executor { return ForwardGoogleAiPlan })
 	Register("openadapter", func() Executor { return ForwardOpenAI })
 }
