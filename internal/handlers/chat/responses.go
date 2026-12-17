@@ -132,6 +132,9 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	// The parsed provider preferences ride ctx so the combo fallback loop
 	// can reapply the client's order after the operator's strategy ranked.
 	ctx = withProviderPreferences(ctx, prefs)
+	// Request-level routing tags (issue #2677): metadata.tags narrows the
+	// connection pool; they ride ctx like the provider steer.
+	ctx = withRoutingTags(ctx, resolveRequestRoutingTags(body))
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver; the flag travels on ctx to applyTokenSavers.
 	if isTokenSaverBypassValue(r.Header.Get("X-9Router-Token-Saver")) {

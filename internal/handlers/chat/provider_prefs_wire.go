@@ -150,18 +150,23 @@ func spliceWithoutProvider(body []byte) []byte {
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
 }
 
-// providerMemberValue scans a body's top-level members and returns the raw
-// bytes of the provider member's value, or nil when the body has no such
+// providerMemberValue reads the client-only provider steer member.
+func providerMemberValue(body []byte) (jsontext.Value, error) {
+	return topLevelMemberValue(body, providerPreferencesKey)
+}
+
+// topLevelMemberValue scans a body's top-level members and returns the raw
+// bytes of the named member's value, or nil when the body has no such
 // member. The scan writes nothing, so it is the cheap presence gate the
 // splice and the parse both run before doing any work. Name tokens compare
 // unescaped, which is what lets an escaped key spelling ("prov\u0069der")
 // be recognised as the member.
-func providerMemberValue(body []byte) (jsontext.Value, error) {
+func topLevelMemberValue(body []byte, key string) (jsontext.Value, error) {
 	// Fast path: a body with neither the literal key nor an escape sequence
-	// cannot name the member. Every escaped spelling of "provider" contains
-	// a \u escape ("prov\u0069der"), so this gate never has a false negative,
-	// and the common steer-less body returns without a token walk.
-	if !bytes.Contains(body, []byte(`"`+providerPreferencesKey+`"`)) && !bytes.Contains(body, []byte(`\u`)) {
+	// cannot name the member. Every escaped spelling of a key contains a \u
+	// escape ("prov\u0069der"), so this gate never has a false negative, and
+	// a body without the member returns without a token walk.
+	if !bytes.Contains(body, []byte(`"`+key+`"`)) && !bytes.Contains(body, []byte(`\u`)) {
 		return nil, nil
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(body))
@@ -183,7 +188,7 @@ func providerMemberValue(body []byte) (jsontext.Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		if name == providerPreferencesKey {
+		if name == key {
 			// The decoder owns ReadValue's buffer and reuses it on the next
 			// call, so the captured value must be copied out — an aliased
 			// slice decodes as garbage once the loop continues.
