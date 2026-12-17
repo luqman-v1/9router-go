@@ -174,7 +174,7 @@ func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.Response
 
 	if translateResp {
 		// OpenAI → Claude (Anthropic) format
-		claudeResp, claudeUsage, tErr := translator.TranslateOpenAIToClaude(openaiResp)
+		claudeResp, claudeUsage, tErr := translator.TranslateOpenAIToClaude(openaiResp, translator.PricingSeedFromContext(ctx))
 		if tErr == nil && claudeUsage != nil {
 			translator.SetUsage(ctx, claudeUsage)
 		}

@@ -121,6 +121,11 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 	if est := translator.PromptEstimateFromContext(ctx); est > 0 {
 		translator.SeedStreamPromptEstimate(sessionKey, est)
 	}
+	// The pair the ledger prices the request with, so the terminal usage
+	// block stamps the same cost the usageHistory row records.
+	if seed := translator.PricingSeedFromContext(ctx); seed.Provider != "" && seed.Model != "" {
+		translator.SeedStreamPricing(sessionKey, seed.Provider, seed.Model)
+	}
 	defer func() {
 		if endChunk := translator.EnsureStreamClosed(sessionKey); len(endChunk) > 0 {
 			_, _ = hw.Write(endChunk)
@@ -422,7 +427,7 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 		return nil
 	}
 
-	translated, usage, err := translator.TranslateOpenAIToClaude(body)
+	translated, usage, err := translator.TranslateOpenAIToClaude(body, translator.PricingSeedFromContext(ctx))
 	if err == nil && usage != nil {
 		translator.SetUsage(ctx, usage)
 	}

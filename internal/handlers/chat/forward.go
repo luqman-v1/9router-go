@@ -30,6 +30,18 @@ func forwardUpstream(ctx context.Context, httpClient *http.Client, cfg *provider
 	return internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
 }
 
+// wireModelFromBody reads the resolved model the wire body carries — the id
+// the usageHistory row will name. An unparseable body prices nothing.
+func wireModelFromBody(body []byte) string {
+	var m struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(body, &m) != nil {
+		return ""
+	}
+	return m.Model
+}
+
 // forwardRequest sends the request to the upstream provider and streams/pipes the response.
 // upstreamClaude marks an upstream that answers in Claude Messages format (an
 // anthropic-compatible node, minimax-code); clientClaude marks a client whose
@@ -69,6 +81,15 @@ func (h *ChatHandler) forwardRequest(
 	if cfg.IsGeminiOpenAICompat() {
 		if sanitized, serr := translator.SanitizeOpenAITools(body); serr == nil && sanitized != nil {
 			body = sanitized
+		}
+	}
+	// The response write-back prices the turn with the same pair the ledger
+	// will: the body's model is the resolved id the usageHistory row names.
+	// The bytes.Contains gate keeps the decode off content chunks that cannot
+	// carry a model field.
+	if bytes.Contains(body, []byte(`"model"`)) {
+		if wireModel := wireModelFromBody(body); wireModel != "" {
+			ctx = translator.WithPricingSeed(ctx, provider, wireModel)
 		}
 	}
 	// Strict pattern validation: strip regex lookarounds and malformed patterns

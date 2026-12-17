@@ -67,6 +67,9 @@ func claudeFinalUsage(state *StreamState) map[string]any {
 		if input < 0 {
 			input = 0
 		}
+		// Stamp the cost the ledger will record, then carry it on the wire
+		// beside the counts it was computed from (issue #2688).
+		state.Usage.StampCost(state.PricingProvider, state.PricingModel)
 	}
 	if input == 0 && state.PromptEstimate > 0 {
 		input = state.PromptEstimate
@@ -80,6 +83,10 @@ func claudeFinalUsage(state *StreamState) map[string]any {
 	}
 	if cacheCreation > 0 {
 		finalUsage["cache_creation_input_tokens"] = cacheCreation
+	}
+	if state.Usage != nil && state.Usage.CostDetails != nil {
+		finalUsage["cost"] = state.Usage.Cost
+		finalUsage["cost_details"] = state.Usage.CostDetails
 	}
 	return finalUsage
 }

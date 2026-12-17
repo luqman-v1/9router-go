@@ -192,7 +192,7 @@ func TestTranslateOpenAIToClaudeDSMLNonStream(t *testing.T) {
 		}],
 		"usage": {"prompt_tokens": 10, "completion_tokens": 20}
 	}`)
-	out, _, err := TranslateOpenAIToClaude(body)
+	out, _, err := TranslateOpenAIToClaude(body, PricingSeed{})
 	if err != nil {
 		t.Fatalf("TranslateOpenAIToClaude: %v", err)
 	}
