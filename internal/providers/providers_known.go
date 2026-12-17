@@ -1308,6 +1308,12 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Hopscotch - OpenAI-compatible LLM router (https://hopscotchlabs.ai).
+	"hopscotch": {
+		BaseURL:    "https://api.hopscotchlabs.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"trae": {
 		BaseURL:    "https://core-normal.trae.ai/api/remote/v1",
 		AuthHeader: "Authorization",

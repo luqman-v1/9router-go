@@ -34,6 +34,8 @@ var modelsListURL = map[string]string{
 	"nodecode": "https://api.nodecode.ai/v1/models",
 	// Atlara serves its model list at /v1/models; the list requires the key.
 	"atlara": "https://api.atlara.ai/v1/models",
+	// Hopscotch serves provider/model ids at /v1/models; the list requires the key.
+	"hopscotch": "https://api.hopscotchlabs.ai/v1/models",
 	// OrcaRouter serves the whole upstream catalog under provider-prefixed
 	// ids, and its /v1/models requires the key (same contract as sumopod).
 	"orcarouter": "https://api.orcarouter.ai/v1/models",

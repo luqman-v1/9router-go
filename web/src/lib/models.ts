@@ -25,6 +25,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "totu-ai": "totu-ai",
   "nodecode": "nodecode",
   "atlara": "atlara",
+  "hopscotch": "hopscotch",
   "tokenharbor": "tokenharbor",
   "alicode": "alicode",
   "alicode-intl": "alicode-intl",
@@ -1796,6 +1797,16 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "GLM-5.3",
       "name": "GLM 5.3"
+    }
+  ],
+  "hopscotch": [
+    {
+      "id": "z-ai/glm-5.3",
+      "name": "GLM-5.3"
+    },
+    {
+      "id": "google-aistudio/gemini-4-neon",
+      "name": "Gemini 4 Neon"
     }
   ],
   "totu-ai": [
