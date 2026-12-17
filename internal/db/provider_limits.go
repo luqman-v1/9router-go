@@ -210,6 +210,9 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 		}
 		expiresAt = parsed.UTC().Format(time.RFC3339)
 	}
+	// costHardCutoff is an INTEGER column on both engines (the apiKeys.hardCutoff
+	// convention), so the Go bool binds as 0/1: a raw bool fails PG's binary int4
+	// encode, which TestProviderBudgetSpendOnBothEngines caught.
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE providerNodes
 		   SET rpmLimit = ?, tpmLimit = ?, concurrencyLimit = ?, tokenQuota = ?,
@@ -217,7 +220,11 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 	       costLimitMicros = ?, costPeriod = ?, costAlertPct = ?, costHardCutoff = ?
 	 WHERE id = ?`,
 		limits.RPM, limits.TPM, limits.Concurrency, limits.TokenQuota,
+<<<<<<< HEAD
 		limits.QueueTimeoutMs, limits.UpstreamTimeoutMs, expiresAt,
+=======
+		limits.QueueTimeoutMs, expiresAt,
+>>>>>>> 6be50a6 (fix(budget): bind costHardCutoff as 0/1 for the PG int4 encode)
 		limits.CostLimitMicros, limits.CostPeriod, limits.CostAlertPct, boolToInt(limits.CostHardCutoff),
 		nodeID,
 	)

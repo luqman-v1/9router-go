@@ -110,8 +110,8 @@ export function hasAnyNodeLimit(draft: NodeLimitsDraft): boolean {
     countOf(draft.tokenQuota) > 0 ||
     countOf(draft.queueTimeoutMs) > 0 ||
     countOf(draft.upstreamTimeoutMs) > 0 ||
-    draft.contractExpiresAt !== ''
     draft.contractExpiresAt !== '' ||
+    usdToMicros(draft.costLimitUsd) > 0 ||
     usdToMicros(draft.costLimitUsd) > 0 ||
     countOf(draft.costAlertPct) > 0
   )
