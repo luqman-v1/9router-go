@@ -183,6 +183,72 @@ func TestOpenAppLogFileRotatesAndReopens(t *testing.T) {
 	}
 }
 
+func TestOpenAppLogFileAppendsAcrossRotations(t *testing.T) {
+	defer SetLevel(GetLevel())
+	SetLevel(LevelInfo)
+	t.Setenv("APP_LOG_MAX_FILE_SIZE", "1MB")
+	t.Setenv("APP_LOG_ROTATION_CHECK_INTERVAL_MS", "60000")
+	path := filepath.Join(t.TempDir(), "app.log")
+	writeFile(t, path, "existing line\n")
+	if err := OpenAppLogFile(path); err != nil {
+		t.Fatal(err)
+	}
+	defer CloseAppLogFile()
+
+	// A directory at the archive path forces a failed rename without relying on permissions.
+	now := time.Now()
+	if err := os.Mkdir(rotatedPath(path, now), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	appLogFile.rotateOnce(1, 7, 3, now)
+	for i, msg := range []string{"after failed rename", "after successful rename"} {
+		Info("rotation", msg)
+		now = now.Add(time.Second)
+		appLogFile.rotateOnce(1, 7, 3, now)
+		data, err := os.ReadFile(rotatedPath(path, now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), msg) || (i == 0 && !strings.HasPrefix(string(data), "existing line\n")) {
+			t.Fatalf("unexpected archive after %q: %q", msg, data)
+		}
+	}
+}
+
+func TestAppLogFileKeepsArchiveOnReopenFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	archive := rotatedPath(path, time.Now())
+	f, err := openAppLogWriter(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a successful rename with the active path blocked by a directory.
+	w := &appLogWriter{file: f, path: path, reopen: true}
+	defer func() { _ = w.file.Close() }()
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if w.rotate(1, time.Now()) {
+		t.Fatal("retention could prune the only writable archive")
+	}
+	if _, err := w.Write([]byte("fallback")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(archive); err != nil || string(data) != "fallback" {
+		t.Fatalf("archive = %q, err = %v", data, err)
+	}
+	if err := os.Rename(path, filepath.Join(dir, "unblocked")); err != nil {
+		t.Fatal(err)
+	}
+	if !w.rotate(1, time.Now()) {
+		t.Fatal("failed to reopen after the obstruction cleared")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTailFileLines(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")

@@ -24,8 +24,7 @@ import (
 )
 
 // SetOutput points the process logger at w. The structured logger emits through
-// the standard library logger, so that is where the file sink is installed —
-// and swapping it is how a reopened writer takes over after a rotation.
+// the standard library logger, so that is where the file sink is installed.
 func SetOutput(w io.Writer) { stdlog.SetOutput(w) }
 
 const (
@@ -41,16 +40,25 @@ const (
 // name and the extension (app.2026-12-15_120000.log).
 const rotatedStampFormat = "2006-01-02_150405"
 
-// appLogFile is the sink OpenAppLogFile installed. The rotation loop needs it
-// to reopen the current path after a rename, so it is package state guarded by
-// fileMu — one sink per process, which is all main ever opens.
 var (
-	fileMu       sync.Mutex
-	appLogFile   *os.File
-	appLogPath   string
-	rotationStop chan struct{}
-	rotationOnce sync.Once
+	fileMu     sync.Mutex // guards the process-wide sink's lifetime
+	appLogFile *appLogWriter
 )
+
+// Keep writes out of the gap between the rename and the new file opening.
+type appLogWriter struct {
+	mu     sync.Mutex
+	file   *os.File
+	path   string
+	stop   chan struct{}
+	reopen bool
+}
+
+func (w *appLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.file.Write(p)
+}
 
 // parseAppLogFileSize reads APP_LOG_MAX_FILE_SIZE. A unit suffix (k/m/g,
 // with or without the b) scales the number; a bare number is bytes. Anything
@@ -131,7 +139,8 @@ func rotateIfNeeded(path string, maxSize int64, now time.Time) string {
 		return ""
 	}
 	rotated := rotatedPath(path, now)
-	if err := os.Rename(path, rotated); err != nil {
+	// Sub-second checks can reuse the same timestamp. Leave the active file for the next check.
+	if !renameAppLog(path, rotated) {
 		return ""
 	}
 	return rotated
@@ -193,6 +202,11 @@ func cleanupOverflowRotatedFiles(path string, maxFiles int) {
 // starts the periodic re-check that catches growth during runtime. It fails
 // only when the file cannot be opened; rotation itself never fails the boot.
 func OpenAppLogFile(path string) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	if appLogFile != nil {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -208,91 +222,74 @@ func OpenAppLogFile(path string) error {
 	cleanupOldRotatedFiles(path, retentionDays, now)
 	cleanupOverflowRotatedFiles(path, maxFiles)
 
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := openAppLogWriter(path)
 	if err != nil {
 		return err
 	}
 
-	fileMu.Lock()
-	if appLogFile != nil {
-		fileMu.Unlock()
-		_ = f.Close()
-		return nil
-	}
-	appLogFile = f
-	appLogPath = path
-	stop := make(chan struct{})
-	rotationStop = stop
-	fileMu.Unlock()
+	w := &appLogWriter{file: f, path: path, stop: make(chan struct{})}
+	appLogFile = w
+	SetOutput(w)
 
-	SetOutput(f)
-
-	rotationOnce.Do(func() {
-		go func() {
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-shutdown.Done():
-					return
-				case <-ticker.C:
-					rotateOnce(path, maxSize, retentionDays, maxFiles, time.Now())
-				}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-w.stop:
+				return
+			case <-shutdown.Done():
+				return
+			case <-ticker.C:
+				w.rotateOnce(maxSize, retentionDays, maxFiles, time.Now())
 			}
-		}()
-	})
+		}
+	}()
 	return nil
 }
 
 // rotateOnce runs one periodic pass: rotate when oversize (reopening the
 // writer), then bound the directory by age and by count.
-func rotateOnce(path string, maxSize int64, retentionDays, maxFiles int, now time.Time) {
-	rotated := rotateIfNeeded(path, maxSize, now)
-	if rotated != "" {
-		reopenAfterRotation(path)
-	}
-	cleanupOldRotatedFiles(path, retentionDays, now)
-	cleanupOverflowRotatedFiles(path, maxFiles)
-}
-
-// reopenAfterRotation points the logger at the recreated current path. A
-// failure leaves the old writer in place, which keeps logging (into the
-// renamed file) rather than dropping lines — the same policy the reference
-// documents for a failed rotation.
-func reopenAfterRotation(path string) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
+func (w *appLogWriter) rotateOnce(maxSize int64, retentionDays, maxFiles int, now time.Time) {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	if appLogFile != w || !w.rotate(maxSize, now) {
 		return
 	}
-	fileMu.Lock()
-	prev := appLogFile
-	appLogFile = f
-	fileMu.Unlock()
-	SetOutput(f)
-	if prev != nil {
-		_ = prev.Close()
+	cleanupOldRotatedFiles(w.path, retentionDays, now)
+	cleanupOverflowRotatedFiles(w.path, maxFiles)
+}
+
+// If reopening fails, keep appending to the archive. Skip pruning it until
+// a later tick successfully reopens the active path.
+func (w *appLogWriter) rotate(maxSize int64, now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.reopen && rotateIfNeeded(w.path, maxSize, now) == "" {
+		return true
 	}
+	f, err := openAppLogWriter(w.path)
+	w.reopen = err != nil
+	if err != nil {
+		return false
+	}
+	_ = w.file.Close()
+	w.file = f
+	return true
 }
 
 // CloseAppLogFile stops the rotation loop and restores the standard error
 // output. Idempotent.
 func CloseAppLogFile() {
 	fileMu.Lock()
-	stop := rotationStop
-	rotationStop = nil
-	f := appLogFile
+	defer fileMu.Unlock()
+	if appLogFile == nil {
+		return
+	}
+	close(appLogFile.stop)
+	SetOutput(os.Stderr)
+	_ = appLogFile.file.Close()
 	appLogFile = nil
-	appLogPath = ""
-	fileMu.Unlock()
-	if stop != nil {
-		close(stop)
-	}
-	if f != nil {
-		_ = f.Close()
-		SetOutput(os.Stderr)
-	}
 }
 
 // AppLogFilePath reports the configured app log file: the path the sink holds,
@@ -301,8 +298,8 @@ func CloseAppLogFile() {
 func AppLogFilePath() string {
 	fileMu.Lock()
 	defer fileMu.Unlock()
-	if appLogPath != "" {
-		return appLogPath
+	if appLogFile != nil {
+		return appLogFile.path
 	}
 	return os.Getenv("LOG_FILE")
 }
