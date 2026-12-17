@@ -52,6 +52,7 @@ var ProviderAliasMap = map[string]string{
 	"ch":                "chutes",
 	"cl":                "cline",
 	"cmc":               "commandcode",
+	"cmc-go":            "commandcode-go",
 	"cmc-goat":          "commandcode-goat",
 	"cp":                "clinepass",
 	"cu":                "cursor",

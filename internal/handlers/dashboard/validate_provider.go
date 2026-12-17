@@ -154,7 +154,7 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		return validateV1M(ctx, apiKey)
 	case "nace":
 		return validateSystemOneLane(ctx, apiKey, naceProbeURL, naceProbeModel)
-	case "commandcode", "commandcode-goat":
+	case "commandcode", "commandcode-go", "commandcode-goat":
 		// Command Code uses the same user_... key across the CLI (/alpha/generate)
 		// and the documented Provider API. whoami validates the key without
 		// spending credits on either lane.

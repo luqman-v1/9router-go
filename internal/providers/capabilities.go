@@ -110,6 +110,13 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	// model is declared on. It must not inherit the /alpha/generate block below,
 	// whose single-lane assumptions (1M window for everything, the CLI thinking
 	// writer) are exactly what this provider exists to correct.
+	if isCommandCodeGoProvider(provider) {
+		res := commandCodeGoCapabilities(model)
+		capsCacheMu.Lock()
+		capsCache[key] = res
+		capsCacheMu.Unlock()
+		return res
+	}
 	if isCommandCodeGoatProvider(provider) {
 		res := commandCodeGoatCapabilities(model)
 		capsCacheMu.Lock()

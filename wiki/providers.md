@@ -13,9 +13,9 @@ another.
 
 ## The provider catalog
 
-### OAuth & CLI sessions (33)
+### OAuth & CLI sessions (34)
 
-Antigravity (`antigravity`), Antigravity CLI (ACP) (`agy-acp`), ChatGPT (plan) (`chatgpt`), Claude Code (`claude`), Cline (`cline`), ClinePass (`clinepass`), CodeBuddy (`codebuddy-intl`), CodeBuddy CN (`codebuddy-cn`), Cursor IDE (`cursor`), Free Pi (`free-pi`), Freebuff (`freebuff`), GitHub Copilot (`github`), Google AI Ultra (`google-ai-plan`), Grok CLI (Grok Build) (`grok-cli`), Kilo Code (`kilocode`), Kimi (`kimi`), kimi-coding (`kimi-coding`), MiniMax Code (`minimax-code`), MiniMax Code (Global) (`minimax-code-global`), Muse (Meta Model API) (`muse`), OpenAI Codex (`codex`), OpenCode CLI (ACP) (`opencode-acp`), Qoder (`qoder`), Qoder CN (`qoder-cn`), Qoder Teams (`qoder-team`), trae (`trae`), windsurf (`windsurf`), WorkBuddy (`workbuddy`), xAI (Grok) (`xai`), Xiaomi MiMo (`xiaomi-mimo`), Zai GLM Coding (`glm`), ZCode (Z.ai) (`zcode`), Zed (`zed`)
+Antigravity (`antigravity`), Antigravity CLI (ACP) (`agy-acp`), ChatGPT (plan) (`chatgpt`), Claude Code (`claude`), Cline (`cline`), ClinePass (`clinepass`), CodeBuddy (`codebuddy-intl`), CodeBuddy CN (`codebuddy-cn`), Command Code Go (`commandcode-go`), Cursor IDE (`cursor`), Free Pi (`free-pi`), Freebuff (`freebuff`), GitHub Copilot (`github`), Google AI Ultra (`google-ai-plan`), Grok CLI (Grok Build) (`grok-cli`), Kilo Code (`kilocode`), Kimi (`kimi`), kimi-coding (`kimi-coding`), MiniMax Code (`minimax-code`), MiniMax Code (Global) (`minimax-code-global`), Muse (Meta Model API) (`muse`), OpenAI Codex (`codex`), OpenCode CLI (ACP) (`opencode-acp`), Qoder (`qoder`), Qoder CN (`qoder-cn`), Qoder Teams (`qoder-team`), trae (`trae`), windsurf (`windsurf`), WorkBuddy (`workbuddy`), xAI (Grok) (`xai`), Xiaomi MiMo (`xiaomi-mimo`), Zai GLM Coding (`glm`), ZCode (Z.ai) (`zcode`), Zed (`zed`)
 
 
 ### Free tier (26)
