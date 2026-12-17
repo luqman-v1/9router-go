@@ -113,6 +113,23 @@ var KnownOAuthConfigs = map[string]OAuthClientConfig{
 		ClientSecret: envOr("CLINE_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://api.cline.bot/api/v1/auth/refresh",
 	},
+	// Google AI Ultra plan (per-user quota) — the client Google's own
+	// plan-enabled clients register. The grant is DPoP-bound, so its
+	// refresher lives in internal/proxy/oauth/google_ai_plan.go and is
+	// registered there before RegisterAll walks this map.
+	//
+	// Both credentials default empty and come from the environment, the way
+	// kimi-coding, qoder, codebuddy-* and cline do: GitHub push protection
+	// rejects the public client id and the client secret as new literals
+	// (upstream ships both in its JS registry file), so an operator sets
+	// GOOGLE_AI_PLAN_OAUTH_CLIENT_ID / _SECRET from that file. The sign-in
+	// handler names both when they are missing rather than building a
+	// consent URL Google would refuse.
+	"google-ai-plan": {
+		ClientID:     envOr("GOOGLE_AI_PLAN_OAUTH_CLIENT_ID", ""),
+		ClientSecret: envOr("GOOGLE_AI_PLAN_OAUTH_CLIENT_SECRET", ""),
+		TokenURL:     "https://oauth2.googleapis.com/token",
+	},
 	"clinepass": {
 		ClientID:     envOr("CLINE_OAUTH_CLIENT_ID", ""),
 		ClientSecret: envOr("CLINE_OAUTH_CLIENT_SECRET", ""),

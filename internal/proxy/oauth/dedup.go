@@ -72,7 +72,7 @@ func CopyTokenResult(result *TokenResult) *TokenResult {
 	if result == nil {
 		return nil
 	}
-	return &TokenResult{
+	copied := &TokenResult{
 		AccessToken:  result.AccessToken,
 		RefreshToken: result.RefreshToken,
 		ExpiresIn:    result.ExpiresIn,
@@ -80,6 +80,18 @@ func CopyTokenResult(result *TokenResult) *TokenResult {
 		ProjectID:    result.ProjectID,
 		APIKey:       result.APIKey,
 	}
+	// ProviderSpecificData rides along: the background refresher merges it into
+	// the stored row (refreshBackgroundConnection), so dropping it here
+	// silently discarded a provider's rotated material — ChatGPT SIWC's
+	// earliestRefreshAt, and google-ai-plan's dpop-nonce, without which the
+	// next redeem is refused once.
+	if len(result.ProviderSpecificData) > 0 {
+		copied.ProviderSpecificData = make(map[string]any, len(result.ProviderSpecificData))
+		for k, v := range result.ProviderSpecificData {
+			copied.ProviderSpecificData[k] = v
+		}
+	}
+	return copied
 }
 
 func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn func(ctx context.Context) (*TokenResult, error)) (*TokenResult, error) {
