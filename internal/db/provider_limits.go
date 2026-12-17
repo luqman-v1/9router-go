@@ -65,17 +65,41 @@ type ProviderLimits struct {
 	QuotaResetID int
 	// ContractExpiresAt is an RFC3339 UTC timestamp, or "" for no expiry.
 	ContractExpiresAt string
+	// CostLimitMicros is the per-period spend ceiling in USD micros
+	// (issue #2689), the same integer convention apiKeys.limitMicros uses.
+	// 0 = no ceiling. It is a different axis from TokenQuota: the quota counts
+	// tokens over the node's whole life, the budget counts dollars inside a
+	// rolling window.
+	CostLimitMicros int64
+	// CostPeriod is the budget window: daily, weekly, monthly or total. ""
+	// reads as monthly (the engine's documented default), so a ceiling set
+	// without a window is a calendar-month one.
+	CostPeriod string
+	// CostAlertPct is the percentage of the ceiling at which the node reads as
+	// "approaching". 0 = no alert threshold.
+	CostAlertPct int
+	// CostHardCutoff refuses with 402 once the window's spend reaches the
+	// ceiling; false only warns. The same semantics the per-key budget uses.
+	CostHardCutoff bool
 }
 
 // providerLimitColumns is the shared column list for every provider limit read.
-const providerLimitColumns = `rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, upstreamTimeoutMs, quotaResetId, COALESCE(contractExpiresAt, '')`
+const providerLimitColumns = `rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, upstreamTimeoutMs, quotaResetId, COALESCE(contractExpiresAt, ''), COALESCE(costLimitMicros, 0), COALESCE(costPeriod, ''), COALESCE(costAlertPct, 0), COALESCE(costHardCutoff, 0)`
+
+// providerLimitScanTargets is the destination list for providerLimitColumns,
+// shared by the single-row and list readers so a new column lands in both or
+// neither.
+func providerLimitScanTargets(limits *ProviderLimits) []any {
+	return []any{
+		&limits.RPM, &limits.TPM, &limits.Concurrency, &limits.TokenQuota,
+		&limits.QueueTimeoutMs, &limits.UpstreamTimeoutMs, &limits.QuotaResetID, &limits.ContractExpiresAt,
+		&limits.CostLimitMicros, &limits.CostPeriod, &limits.CostAlertPct, &limits.CostHardCutoff,
+	}
+}
 
 // scanProviderLimits fills limits from a row shaped like providerLimitColumns.
 func scanProviderLimits(scan func(dest ...any) error, limits *ProviderLimits) error {
-	return scan(
-		&limits.RPM, &limits.TPM, &limits.Concurrency, &limits.TokenQuota,
-		&limits.QueueTimeoutMs, &limits.UpstreamTimeoutMs, &limits.QuotaResetID, &limits.ContractExpiresAt,
-	)
+	return scan(providerLimitScanTargets(limits)...)
 }
 
 // Expired reports whether the node's contract had run out by now. An empty
@@ -133,10 +157,7 @@ func (r *Repo) ListProviderLimits(ctx context.Context) (map[string]ProviderLimit
 	for rows.Next() {
 		var id string
 		var limits ProviderLimits
-		if err := rows.Scan(&id,
-			&limits.RPM, &limits.TPM, &limits.Concurrency, &limits.TokenQuota,
-			&limits.QueueTimeoutMs, &limits.UpstreamTimeoutMs, &limits.QuotaResetID, &limits.ContractExpiresAt,
-		); err != nil {
+		if err := rows.Scan(append([]any{&id}, providerLimitScanTargets(&limits)...)...); err != nil {
 			return nil, fmt.Errorf("scan provider limits: %w", err)
 		}
 		out[id] = limits
@@ -172,6 +193,15 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 		limits.TokenQuota < 0 || limits.QueueTimeoutMs < 0 || limits.UpstreamTimeoutMs < 0 {
 		return fmt.Errorf("set provider limits %s: limits are counts and cannot be negative", nodeID)
 	}
+	if limits.CostLimitMicros < 0 {
+		return fmt.Errorf("set provider limits %s: costLimitMicros cannot be negative", nodeID)
+	}
+	if limits.CostPeriod != "" && !IsValidPlanPeriod(limits.CostPeriod) {
+		return fmt.Errorf("set provider limits %s: costPeriod must be daily, weekly, monthly or total", nodeID)
+	}
+	if limits.CostAlertPct < 0 || limits.CostAlertPct > 100 {
+		return fmt.Errorf("set provider limits %s: costAlertPct is a percentage (0-100)", nodeID)
+	}
 	expiresAt := strings.TrimSpace(limits.ContractExpiresAt)
 	if expiresAt != "" {
 		parsed, err := time.Parse(time.RFC3339, expiresAt)
@@ -183,10 +213,13 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE providerNodes
 		   SET rpmLimit = ?, tpmLimit = ?, concurrencyLimit = ?, tokenQuota = ?,
-		       queueTimeoutMs = ?, upstreamTimeoutMs = ?, contractExpiresAt = ?
-		 WHERE id = ?`,
+	       queueTimeoutMs = ?, upstreamTimeoutMs = ?, contractExpiresAt = ?,
+	       costLimitMicros = ?, costPeriod = ?, costAlertPct = ?, costHardCutoff = ?
+	 WHERE id = ?`,
 		limits.RPM, limits.TPM, limits.Concurrency, limits.TokenQuota,
-		limits.QueueTimeoutMs, limits.UpstreamTimeoutMs, expiresAt, nodeID,
+		limits.QueueTimeoutMs, limits.UpstreamTimeoutMs, expiresAt,
+		limits.CostLimitMicros, limits.CostPeriod, limits.CostAlertPct, boolToInt(limits.CostHardCutoff),
+		nodeID,
 	)
 	if err != nil {
 		return fmt.Errorf("set provider limits %s: %w", nodeID, err)

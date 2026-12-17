@@ -24,6 +24,11 @@ export interface NodeLimitsDraft {
   queueTimeoutMs: string | number
   upstreamTimeoutMs: string | number
   contractExpiresAt: string
+  /** The spend budget as USD the operator types; stored as micros (#2689). */
+  costLimitUsd: string | number
+  costPeriod: string
+  costAlertPct: string | number
+  costHardCutoff: boolean
 }
 
 /** Every field empty: a node that has never been limited. */
@@ -35,6 +40,10 @@ export const EMPTY_NODE_LIMITS: NodeLimitsDraft = {
   queueTimeoutMs: '',
   upstreamTimeoutMs: '',
   contractExpiresAt: '',
+  costLimitUsd: '',
+  costPeriod: 'monthly',
+  costAlertPct: '',
+  costHardCutoff: false,
 }
 
 /** The stored policy as a draft, or the empty draft when nothing was read. */
@@ -54,6 +63,10 @@ export function nodeLimitsDraftOf(limits?: ProviderNodeLimits | null): NodeLimit
     queueTimeoutMs: count(limits.queueTimeoutMs),
     upstreamTimeoutMs: count(limits.upstreamTimeoutMs),
     contractExpiresAt: expires,
+    costLimitUsd: microsToUsd(limits.costLimitMicros),
+    costPeriod: limits.costPeriod || 'monthly',
+    costAlertPct: count(limits.costAlertPct),
+    costHardCutoff: limits.costHardCutoff,
   }
 }
 
@@ -77,6 +90,10 @@ export function nodeLimitsPatchOf(draft: NodeLimitsDraft): ProviderNodeLimitsPat
     queueTimeoutMs: countOf(draft.queueTimeoutMs),
     upstreamTimeoutMs: countOf(draft.upstreamTimeoutMs),
     contractExpiresAt: draft.contractExpiresAt ? `${draft.contractExpiresAt}T23:59:59Z` : '',
+    costLimitMicros: usdToMicros(draft.costLimitUsd),
+    costPeriod: draft.costPeriod,
+    costAlertPct: countOf(draft.costAlertPct),
+    costHardCutoff: draft.costHardCutoff,
   }
 }
 
@@ -94,6 +111,9 @@ export function hasAnyNodeLimit(draft: NodeLimitsDraft): boolean {
     countOf(draft.queueTimeoutMs) > 0 ||
     countOf(draft.upstreamTimeoutMs) > 0 ||
     draft.contractExpiresAt !== ''
+    draft.contractExpiresAt !== '' ||
+    usdToMicros(draft.costLimitUsd) > 0 ||
+    countOf(draft.costAlertPct) > 0
   )
 }
 
@@ -111,10 +131,13 @@ export function hasAnyNodeLimitPatch(patch: ProviderNodeLimitsPatch): boolean {
     (patch.queueTimeoutMs ?? 0) > 0 ||
     (patch.upstreamTimeoutMs ?? 0) > 0 ||
     (patch.contractExpiresAt ?? '') !== ''
+    (patch.contractExpiresAt ?? '') !== '' ||
+    (patch.costLimitMicros ?? 0) > 0 ||
+    (patch.costAlertPct ?? 0) > 0
   )
 }
 
-/** `60 rpm · 4 conc · 5M tok · ends 31 Jan 2027`, or `Unlimited`. */
+/** `60 rpm · 4 conc · 5M tok · $5 /day · alert 80% · ends 31 Jan 2027`, or `Unlimited`. */
 export function nodeLimitsSummary(draft: NodeLimitsDraft): string {
   if (!hasAnyNodeLimit(draft)) return 'Unlimited'
   const parts: string[] = []
@@ -124,14 +147,32 @@ export function nodeLimitsSummary(draft: NodeLimitsDraft): string {
   const queueTimeoutMs = countOf(draft.queueTimeoutMs)
   const upstreamTimeoutMs = countOf(draft.upstreamTimeoutMs)
   const tokenQuota = countOf(draft.tokenQuota)
+  const costLimitMicros = usdToMicros(draft.costLimitUsd)
+  const costAlertPct = countOf(draft.costAlertPct)
   if (rpm > 0) parts.push(`${rpm} rpm`)
   if (tpm > 0) parts.push(`${compactCount(tpm)} tpm`)
   if (concurrency > 0) parts.push(`${concurrency} conc`)
   if (queueTimeoutMs > 0) parts.push(`${queueTimeoutMs} ms queue`)
   if (upstreamTimeoutMs > 0) parts.push(`${upstreamTimeoutMs} ms upstream`)
   if (tokenQuota > 0) parts.push(`${compactCount(tokenQuota)} tok`)
+  if (costLimitMicros > 0) parts.push(`$${compactCount(costLimitMicros / 1_000_000)} ${periodWord(draft.costPeriod)}`)
+  if (costAlertPct > 0) parts.push(`alert ${costAlertPct}%`)
   if (draft.contractExpiresAt) parts.push(`ends ${shortDate(draft.contractExpiresAt)}`)
   return parts.join(' · ')
+}
+
+/** `/day`, `/wk`, `/mo` or `total` — how the budget window reads in a summary. */
+function periodWord(period: string): string {
+  switch (period) {
+    case 'daily':
+      return '/day'
+    case 'weekly':
+      return '/wk'
+    case 'total':
+      return 'total'
+    default:
+      return '/mo'
+  }
 }
 
 /** `620k / 5M tok · 3/60 this minute · 1/4 in flight`. */
@@ -145,7 +186,12 @@ export function nodeLimitsUsageSummary(limits: ProviderNodeLimits): string {
     limits.concurrency > 0
       ? `${limits.activeConcurrency}/${limits.concurrency} in flight`
       : `${limits.activeConcurrency} in flight`
-  return `${tokens} · ${minute} · ${flight}`
+  let out = `${tokens} · ${minute} · ${flight}`
+  if (limits.costLimitMicros > 0) {
+    out += ` · $${compactCount(limits.budgetSpendMicros / 1_000_000)} / $${compactCount(limits.costLimitMicros / 1_000_000)} spent`
+    if (limits.budgetStatus) out += ` (${limits.budgetStatus})`
+  }
+  return out
 }
 // A count field as a number: anything that is not a whole positive number means
 // unlimited. Number() rather than parseInt(), because parseInt('1.5.2') reads 1 —
@@ -157,6 +203,22 @@ export function nodeLimitsUsageSummary(limits: ProviderNodeLimits): string {
 function countOf(field: string | number): number {
   const value = typeof field === 'number' ? field : Number(field.trim())
   return Number.isInteger(value) && value > 0 ? value : 0
+}
+
+// The spend budget in reverse: USD the operator types, USD micros the API
+// stores, rounded so `$0.0000005` cannot truncate to a free budget. Anything
+// that is not a positive number clears the budget (0 = unlimited), the same
+// meaning the counts above give an unusable field.
+function usdToMicros(field: string | number): number {
+  const value = typeof field === 'number' ? field : Number(field.trim())
+  return Number.isFinite(value) && value > 0 ? Math.round(value * 1_000_000) : 0
+}
+
+// The stored ceiling back as the shortest decimal the input shows. String()
+// round-trips: parsing `$5` back yields the same 5_000_000 micros the operator
+// saved, so re-saving an untouched policy does not move the ceiling.
+function microsToUsd(micros: number): string {
+  return micros > 0 ? String(micros / 1_000_000) : ''
 }
 
 function compactCount(value: number): string {
