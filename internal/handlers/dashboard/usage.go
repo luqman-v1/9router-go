@@ -143,7 +143,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 	// of an upstream request and a 250ms gate slot. Only a fresh, complete
 	// reading qualifies; anything else falls through to the fetcher below.
 	if snap, ok := headerquota.SnapshotFor(connID); ok && snap.Fresh(time.Now().UTC()) {
-		handlerutil.WriteJSON(w, http.StatusOK, headerQuotaResponse(conn.Provider, snap))
+		writeConnectionUsage(w, connID, headerQuotaResponse(conn.Provider, snap))
 		return
 	}
 
@@ -189,7 +189,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 				h.recoverClaudeUsageLocks(r.Context(), conn, retried)
 				h.releaseRateLimitLocksOnUsage(r.Context(), connID, retried, readStartedAt)
 				h.releaseBillingHoldoutOnUsage(r.Context(), connID, retried, readStartedAt)
-				handlerutil.WriteJSON(w, http.StatusOK, retried.toResponse())
+				writeConnectionUsage(w, connID, retried.toResponse())
 				return
 			}
 		}
@@ -199,7 +199,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 		h.recoverClaudeUsageLocks(r.Context(), conn, res)
 		h.releaseRateLimitLocksOnUsage(r.Context(), connID, res, readStartedAt)
 		h.releaseBillingHoldoutOnUsage(r.Context(), connID, res, readStartedAt)
-		handlerutil.WriteJSON(w, http.StatusOK, res.toResponse())
+		writeConnectionUsage(w, connID, res.toResponse())
 		return
 	}
 
@@ -223,7 +223,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 			res := fetchAntigravityDashboardUsage(ctx, accessToken, projectID)
 			h.releaseRateLimitLocksOnUsage(r.Context(), connID, res, readStartedAt)
 			h.releaseBillingHoldoutOnUsage(r.Context(), connID, res, readStartedAt)
-			handlerutil.WriteJSON(w, http.StatusOK, res.toResponse())
+			writeConnectionUsage(w, connID, res.toResponse())
 			return
 		}
 	}
@@ -252,7 +252,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 		}
 	}
 
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+	writeConnectionUsage(w, connID, map[string]any{
 		"plan":   conn.Provider,
 		"quotas": respQuotas,
 	})

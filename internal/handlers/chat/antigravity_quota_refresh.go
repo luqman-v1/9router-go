@@ -4,6 +4,7 @@ import (
 	json "9router/proxy/internal/fastjson"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/quota"
 	"bytes"
 	"context"
 	"fmt"
@@ -145,6 +146,14 @@ func RefreshAntigravityQuota(ctx context.Context, client *http.Client, connectio
 				}
 			}
 		}
+	}
+
+	// Burn-rate observations ride the parse (issue #2680): the remaining
+	// percentages are already in hand, so the estimator costs one map update
+	// per model. The synthetic strike blocks re-asserted below are not
+	// telemetry and must not read as a burn spike.
+	for modelKey, q := range quotas {
+		quota.Observe(connectionID+"/"+modelKey, q.RemainingPercentage, q.ResetAt, now)
 	}
 
 	// Re-assert active strike blocks so optimistic quota cannot resurrect blocked pair

@@ -6,6 +6,7 @@
     getRemainingPercentage,
     type NormalizedQuota,
   } from './types'
+  import { burnForecastLabel } from './burn'
 
   interface Props {
     quotas?: NormalizedQuota[]
@@ -151,6 +152,7 @@
           : colorClassesFor((quota.colorPercentage as number | undefined) ?? quota.remainingPct)}
         {@const countdown = formatResetTime(quota.resetAt)}
         {@const resetDisplay = (quota.emptyMessage as string | undefined) || formatResetTimeDisplay(quota.resetAt)}
+        {@const burnLabel = burnForecastLabel(quota)}
         {@const recurring = quota.recurring !== false}
         {@const countdownLabel = recurring ? `in ${countdown}` : `expires in ${countdown}`}
 
@@ -210,6 +212,10 @@
                 {isUnlimited ? 'Unlimited' : isCreditBalance ? '' : isUnknown ? '—' : `${quota.remainingPct}%`}
               </span>
             </div>
+            {#if !compact && burnLabel}
+              <!-- Burn-rate forecast (issue #2680): drains at the observed rate -->
+              <div class="text-[10px] text-text-muted truncate" title={burnLabel}>{burnLabel}</div>
+            {/if}
           </div>
 
           <!-- Reset time -->

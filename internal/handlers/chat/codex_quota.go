@@ -13,6 +13,7 @@ import (
 	"9router/proxy/internal/codexquota"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
+	"9router/proxy/internal/quota"
 
 	"github.com/samber/lo"
 )
@@ -271,6 +272,15 @@ func RefreshCodexQuota(ctx context.Context, client *http.Client, connectionID, a
 	}
 
 	fresh := codexQuotaFromUsage(usage)
+
+	// Burn-rate observations (issue #2680): real wham telemetry only — the
+	// synthetic 429 block re-asserted below is not a reading.
+	if fresh.HasSession {
+		quota.Observe(connectionID+"/session", fresh.Session.RemainingPercentage, fresh.Session.ResetAt, now)
+	}
+	if fresh.HasWeekly {
+		quota.Observe(connectionID+"/weekly", fresh.Weekly.RemainingPercentage, fresh.Weekly.ResetAt, now)
+	}
 
 	codexQuotaMu.Lock()
 	// A block synthesized from a 429 body must survive a fresh, optimistic
