@@ -1,7 +1,0 @@
-### feat(apikeys): surface and edit a key note from the dashboard
-
-- The server already stored and served a key's note, but the web client had no `note` field, the keys table showed no note and offered no edit, and the database export/import dropped it — so a note could only be written through the policy API and was lost on every backup restore.
-- `GET /api/keys` now feeds a note the dashboard renders under the key it annotates, and a new "Edit API Key" dialog edits the name and note (with a character counter) through the existing `PUT /api/keys/{id}` policy path — no new route.
-- `POST /api/keys/import` accepts a `note` and the database export/restore round-trips it, so a key moved between instances keeps its annotation. An oversized note on import is a 400 like the name.
-- The key bounds are aligned with upstream (name ≤ 100, note ≤ 500) on both the update and import paths; over-long input is still rejected with 400 rather than truncated.
-- Verified red on base (three lines: the import response, the list and a replay all reporting an empty note, plus an oversized import answering 201) and green on branch; gofmt, go build, the internal/db and internal/handlers/dashboard suites, `bun test src scripts` (1222 pass), the svelte-check ratchet and `bun run build` all pass.

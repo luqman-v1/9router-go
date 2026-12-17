@@ -1,5 +1,0 @@
-### fix(codex): keep queued requests failover-safe until the overload arrives
-
-- Upstream parity decolua/9router@2ea6de0d: a Codex request waiting in the provider queue no longer commits its stream on the first `keepalive` heartbeat, so a `server_is_overloaded` that arrives after the queue wait fails over to the next account as a clean 503 instead of reaching the client as an empty 200.
-- `keepalive` is held as a queue heartbeat that never spends one of the 16 bootstrap frames (a ~6s comment cadence exhausted them after a ~79s wait), `response.metadata` joins the handshake set, and the hold is bounded by a 4-minute wait; past either bound the stream is still released untouched.
-- Verified with unit tests replaying the captured wire order (keep-alive comments, `keepalive`, `response.metadata`, in-stream overload) and a 25-heartbeat queue, plus `go test ./internal/proxy/executor/`, `go test ./internal/handlers/chat/` and the integration suite.

@@ -1,6 +1,0 @@
-### fix(pricing): bill the Claude mythos rows, corrected cached rates and the Haiku long-context tier
-
-- Upstream parity decolua/9router@f87e3d0b2 (open-sse/providers/pricing.js, rates synced from models.dev): `claude-mythos-5-2` / `claude-mythos-5-1` / `claude-mythos-5` now have their own rows instead of falling through to the generic `claude-*` pattern row, so the mythos family bills at its published rates.
-- Cache-read prices corrected in the canonical table: the `claude-sonnet-5-5` family bills cache reads at $0.10 (was $0.20) and `claude-fable-5-1` at $0.25 (was $1.00); `claude-sonnet-5` keeps its own $0.20 row.
-- The Claude Haiku 5.5 long-context tier (>100K prompt bills every rate at 5x) landed with #2575; this change pins it with `TestClaudeHaikuLongContextTierFiveX`.
-- Verified: red on a pristine origin/main worktree (mythos rows resolved to the pattern rates, cached rates stale), then green — `go test ./internal/pricing/ ./internal/providers/`, `go test ./internal/handlers/chat/` and `gofmt -l internal/pricing/` all clean.
