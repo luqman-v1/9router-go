@@ -63,6 +63,13 @@ const (
 	// plain bearer call there: a 401/403 is the only invalid answer.
 	miniMaxCodeCatalogURL       = "https://agent.minimax.cn/mavis/api/v1/models?region=cn&buildEnv=prod"
 	miniMaxCodeGlobalCatalogURL = "https://agent.minimax.io/mavis/api/v1/models?region=en&buildEnv=prod"
+	// OpenCode Console member endpoint (upstream decolua/9router 3fd1242,
+	// src/app/api/providers/[id]/test/testUtils.js OAUTH_TEST_CONFIG): the
+	// Console device-grant bearer proves the sign-in is live without
+	// spending inference quota, which is exactly what the CLI's own account
+	// check does. Go and Zen share one Console account.
+	opencodeConsoleUserURL = "https://opencode.ai/console/api/user"
+	opencodeConsoleProbeUA = "opencode/1.18.31"
 )
 
 // AnthropicValidationModel is the model an Anthropic-compatible endpoint is
@@ -227,6 +234,29 @@ var oauthProbeConfigs = map[string]oauthProbeConfig{
 			"Accept":        "application/json",
 			"x-api-version": "1.0.0",
 		},
+	},
+	// OpenCode Go / Zen share one Console device grant (upstream decolua/9router
+	// 3fd1242): the Console member endpoint proves the device-grant token is
+	// live the way the CLI's own account check does, and a rejected bearer
+	// renews through the shared refresher before the connection is called
+	// invalid.
+	"opencode-go": {
+		url: opencodeConsoleUserURL, method: http.MethodGet,
+		authHeader: "Authorization", authPrefix: "Bearer ",
+		extraHeaders: map[string]string{
+			"Accept":     "application/json",
+			"User-Agent": opencodeConsoleProbeUA,
+		},
+		refreshable: true,
+	},
+	"opencode-zen": {
+		url: opencodeConsoleUserURL, method: http.MethodGet,
+		authHeader: "Authorization", authPrefix: "Bearer ",
+		extraHeaders: map[string]string{
+			"Accept":     "application/json",
+			"User-Agent": opencodeConsoleProbeUA,
+		},
+		refreshable: true,
 	},
 	"nous": {
 		url:          providers.NousChatCompletionsURL,

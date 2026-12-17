@@ -1,0 +1,7 @@
+### feat(opencode): add OpenCode Console device-code sign-in
+
+- Upstream parity decolua/9router@3fd1242: OpenCode Go and Zen now share one OpenCode Console device-code sign-in. Both providers keep API-key auth and gain an OAuth auth mode, so the dashboard offers the Console sign-in beside the API-key form and the notice text says so.
+- The device grant runs against `https://opencode.ai/console/auth/device/code` and `/auth/device/token` as JSON with the CLI's user agent and `supports_org_scope`; the approved answer stores the token pair, the member email/id and the resolved org scope on the connection.
+- The dashboard connection test proves a Console sign-in against the Console member endpoint, so it costs no inference quota.
+- Console refresh is the shared JSON refresh grant (the same token URL, `grant_type: refresh_token`); a `400 invalid_grant` answer reads as grant-dead through the existing classifier, so a rejected sign-in stops being re-spent. Upstream deletes the credential outright; this gateway parks it through the shared lane, the same treatment minimax-code and xAI grants get.
+- Verified red on base (`deviceSupported("opencode-go") = false`, the registry modes absent, and a probe that never reaches the Console) and green on branch.
