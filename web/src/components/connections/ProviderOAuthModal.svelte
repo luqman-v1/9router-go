@@ -79,7 +79,7 @@
     providerId === 'opencode-go' || providerId === 'opencode-zen'
   )
   let isSpecialOAuth = $derived(
-    providerId === 'cursor' || providerId === 'kimchi' || providerId === 'xiaomi-mimo'
+    providerId === 'cursor' || providerId === 'kimchi' || providerId === 'xiaomi-mimo' || providerId === 'commandcode-go'
   )
 
   let oauthAuthUrl = $state('')
@@ -104,6 +104,9 @@
   let customState = $state('')
   let customVerifier = $state('')
   let customSystemId = $state('')
+  // Command Code Go remembers the CSRF state it minted at authorize time; the
+  // exchange echoes it so a callback from another flow cannot land here.
+  let commandCodeGoState = $state('')
   let deviceUserCode = $state('')
   let deviceCode = $state('')
   let deviceSession: Record<string, unknown> = $state({})
@@ -175,6 +178,11 @@
       else if (isPKCEOAuth) pkceCodeVerifier = pending.verifier
       else customVerifier = pending.verifier
     }
+    // Command Code Go echoes the CSRF state back on exchange. The callback tab
+    // hands the value over through localStorage, so it has to come back out of
+    // the pending entry here — a fresh modal never ran openSpecialAuthorize and
+    // would otherwise submit without it.
+    if (providerId === 'commandcode-go' && pending.state) commandCodeGoState = pending.state
     if (pending.redirectUri) {
       if (isClineOAuth) clineRedirectUri = pending.redirectUri
       else pkceRedirectUri = pending.redirectUri
@@ -823,7 +831,7 @@
     specialBaseUrl = ''
     customVerifier = ''
     oauthAuthUrl = ''
-    if (providerId === 'kimchi' || providerId === 'xiaomi-mimo') {
+    if (providerId === 'kimchi' || providerId === 'xiaomi-mimo' || providerId === 'commandcode-go') {
       openSpecialAuthorize()
       return
     }
@@ -835,9 +843,12 @@
       const cb = dashboardCallback()
       const res = providerId === 'kimchi'
         ? await api.kimchiAuthorize(cb)
-        : await api.mimoAuthorize(cb)
+        : providerId === 'commandcode-go'
+          ? await api.commandCodeGoAuthorize(cb)
+          : await api.mimoAuthorize(cb)
       oauthAuthUrl = res.url || res.authUrl
       customVerifier = (res as { codeVerifier?: string }).codeVerifier || ''
+      if (providerId === 'commandcode-go') commandCodeGoState = (res as { state?: string }).state || ''
       rememberPending({
         state: (res as { state?: string }).state || '',
         verifier: customVerifier || undefined,
@@ -1139,6 +1150,11 @@
             res = await api.cursorImport(tok, specialExtra.trim())
           } else if (providerId === 'kimchi') {
             res = await api.kimchiExchange(tok)
+          } else if (providerId === 'commandcode-go') {
+            res = await api.commandCodeGoExchange({
+              code: tok,
+              state: commandCodeGoState || undefined,
+            })
           } else if (providerId === 'xiaomi-mimo') {
             if (!customVerifier) {
               oauthError = 'The authorization session has not been started yet. Close this modal and click Log in again.'
@@ -1425,7 +1441,9 @@
             bind:value={callbackInput}
             placeholder={providerId === 'freebuff'
               ? 'https://freebuff.com/onboard?auth_code=... or paste authToken'
-              : `${dashboardCallback()}?code=...&state=...`}
+              : providerId === 'commandcode-go'
+                ? 'http://localhost:20130/callback?apiKey=...&state=...&userId=...'
+                : `${dashboardCallback()}?code=...&state=...`}
             class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
           />
           <p class="text-[11px] text-text-muted mt-1">

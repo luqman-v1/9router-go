@@ -633,6 +633,21 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 		Format:     "openai-responses",
 	},
+	"commandcode-go": {
+		// The CLI's own generate lane, reached with the API key the OAuth
+		// sign-in at commandcode.ai/studio issues (user_...). Headers follow
+		// command-code@1.96.2 (cmdcode2api reference, verified on
+		// /v1/generate); the executor adds the per-conversation
+		// x-session-id and x-project-slug/x-taste-learning.
+		BaseURL:    "https://api.commandcode.ai/v1/generate",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		StaticHeaders: map[string]string{
+			"User-Agent":             "cli",
+			"x-command-code-version": "1.96.2",
+			"x-cli-environment":      "production",
+		},
+	},
 	"commandcode": {
 		BaseURL:    "https://api.commandcode.ai/alpha/generate",
 		AuthHeader: "Authorization",

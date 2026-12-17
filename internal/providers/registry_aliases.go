@@ -33,6 +33,7 @@ var RegistryAliases = map[string]string{
 	"chatgpt":           "cgt",
 	"codex":             "cx",
 	"commandcode":       "cmc",
+	"commandcode-go":    "cmc-go",
 	"commandcode-goat":  "cmc-goat",
 	"cursor":            "cu",
 	"deepgram":          "dg",

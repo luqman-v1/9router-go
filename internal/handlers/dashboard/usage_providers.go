@@ -76,7 +76,7 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchDeepRelayUsage(ctx, apiKey), true
 	case "groq":
 		return fetchGroqUsage(ctx, apiKey), true
-	case "commandcode", "commandcode-goat", "cmc-goat":
+	case "commandcode", "commandcode-go", "commandcode-goat", "cmc-go", "cmc-goat":
 		return fetchCommandCodeUsage(ctx, apiKey), true
 	case "ollama":
 		return fetchOllamaUsage(ctx, apiKey), true

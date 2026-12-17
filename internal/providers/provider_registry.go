@@ -1145,6 +1145,28 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"image"},
 		Website:      "https://github.com/comfyanonymous/ComfyUI",
 	},
+	// Command Code Go is the OAuth login for the Command Code CLI:
+	// commandcode.ai's studio hands the CLI an API key (user_...) after a
+	// browser sign-in, and that key dials the CLI's own /v1/generate lane.
+	// It is its own provider entry, separate from `commandcode` (API key on
+	// the /alpha/generate envelope) and `commandcode-goat` (the documented
+	// Provider API), because each product surface has its own wire contract
+	// and none may be aliased onto another (AGENTS.md §3).
+	"commandcode-go": {
+		ID:            "commandcode-go",
+		Name:          "Command Code Go",
+		Alias:         "cmc-go",
+		Category:      CategoryOAuth,
+		AuthType:      "oauth",
+		Color:         "#000000",
+		Icon:          "smart_toy",
+		Priority:      85,
+		AuthModes:     []string{"oauth"},
+		ServiceKinds:  []string{"llm"},
+		Website:       "https://commandcode.ai",
+		Notice:        &Notice{SignupURL: "https://commandcode.ai", APIKeyURL: "https://commandcode.ai/studio"},
+		ModelsFetcher: &Fetcher{URL: "https://api.commandcode.ai/provider/v1/models", Type: "commandcode-all"},
+	},
 	"commandcode": {
 		ID:            "commandcode",
 		Name:          "Command Code",
