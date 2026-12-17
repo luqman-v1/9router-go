@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"9router/proxy/internal/db"
 )
 
 // heads schedules a strategy n times and returns the member that led each
@@ -150,6 +152,51 @@ func TestComboOrderStrategies_PruneDropsIdleState(t *testing.T) {
 	}
 	if len(h.strategyState) == 0 {
 		t.Fatal("prune evicted everything, including live entries")
+	}
+}
+
+// TestComboOrderStrategies_UsageBasedRanksByMeasuredConsumption pins the
+// usage-based strategy (#2714): LiteLLM's usage-based-routing adapted to a
+// gateway with no per-member TPM/RPM limits — rank by measured consumption
+// from the usageHistory ledger, tokens first, cost as the tiebreak, and
+// zero-usage members keeping the stored order ahead of used ones.
+func TestComboOrderStrategies_UsageBasedRanksByMeasuredConsumption(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	h := NewChatHandler(repo)
+
+	seedUsageRow := func(provider, model string, prompt, completion int, cost float64) {
+		t.Helper()
+		if err := repo.InsertUsageHistory(provider, model, "", "", "/v1/chat/completions", prompt, completion, cost, "success", prompt+completion, "{}", "{}"); err != nil {
+			t.Fatalf("seed usage row %s/%s: %v", provider, model, err)
+		}
+	}
+
+	// p/b burned the most tokens, p/a the least, p/c nothing in the window.
+	seedUsageRow("p", "b", 400, 100, 0.9)
+	seedUsageRow("p", "a", 80, 20, 0.1)
+	seedUsageRow("p", "a", 80, 20, 0.1)
+
+	models := []string{"p/a", "p/b", "p/c"}
+	got := h.ApplyComboStrategy(context.Background(), "usage-based", models, "ub-combo", 1)
+	want := []string{"p/c", "p/a", "p/b"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("usage-based order: got %v, want %v (zero-usage keeps stored order, then least consumed)", got, want)
+	}
+
+	// An equal token spend is broken by cost, not by luck.
+	seedUsageRow("p", "x", 100, 0, 0.50)
+	seedUsageRow("p", "y", 100, 0, 0.01)
+	two := h.ApplyComboStrategy(context.Background(), "usage-based", []string{"p/x", "p/y"}, "ub-tie", 1)
+	if !slices.Equal(two, []string{"p/y", "p/x"}) {
+		t.Fatalf("usage-based cost tiebreak: got %v, want p/y first (same tokens, cheaper)", two)
+	}
+
+	// A handler without a repo has no ledger to read; the stored order stands.
+	bare := NewChatHandler(nil).ApplyComboStrategy(context.Background(), "usage-based", models, "ub-bare", 1)
+	if !slices.Equal(bare, models) {
+		t.Fatalf("usage-based without a repo: got %v, want the stored order %v", bare, models)
 	}
 }
 

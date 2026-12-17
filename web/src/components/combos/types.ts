@@ -80,6 +80,7 @@ export const COMBO_STRATEGIES = [
   { value: 'cascade', label: 'Cascade — cheapest first' },
   { value: 'lkgp', label: 'Last Known Good — last served first' },
   { value: 'least-used', label: 'Least Used — spread requests' },
+  { value: 'usage-based', label: 'Usage Based — least consumed first' },
   { value: 'random', label: 'Random — shuffle per request' },
   { value: 'strict-random', label: 'Strict Random — shuffle deck' }
 ] as const

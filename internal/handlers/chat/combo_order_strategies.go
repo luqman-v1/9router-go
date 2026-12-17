@@ -1,11 +1,14 @@
 package chat
 
 import (
+	"context"
 	"math/rand/v2"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/db"
 )
 
 // Order-only combo strategies.
@@ -142,6 +145,50 @@ func (h *ChatHandler) orderLeastUsed(key string, models []string) []string {
 	count := s.Uses
 	sort.SliceStable(out, func(i, j int) bool { return count[out[i]] < count[out[j]] })
 	count[out[0]]++
+	return out
+}
+
+// usageRoutingWindow is the rolling window the usage-based strategy reads:
+// long enough to smooth a single request's spike, short enough that a member
+// left idle recovers its rank within the hour.
+const usageRoutingWindow = time.Hour
+
+// orderUsageBased ranks members by measured consumption — tokens, cost as the
+// tiebreak — inside usageRoutingWindow: the LiteLLM usage-based-routing
+// adaptation for a gateway with no per-member TPM/RPM limits to compute
+// headroom against. Zero-usage members keep the stored order first, so a
+// fresh member leads, and sort.SliceStable keeps ties in the operator's
+// arrangement. The read is the ledger as it stands at ordering time: usage
+// rows land on a background writer (usage_writer.go), so the request that
+// just finished is not in the window yet — an approximation stated here
+// rather than pretended away, like the schedule-count approximation
+// orderLeastUsed makes. A read failure falls back to the stored order: a
+// ranking read must not fail the request it was meant to order.
+func (h *ChatHandler) orderUsageBased(ctx context.Context, models []string) []string {
+	out := slices.Clone(models)
+	if h.Repo == nil {
+		return out
+	}
+	// Node-prefixed members resolve to the node id they dispatch through,
+	// which is the provider the usage row names; the map lookup errors are
+	// swallowed deliberately — a nil map only degrades registry-alias
+	// matching, which entryProviderID still answers.
+	prefixToNode, _ := h.nodePrefixToIDMap()
+	usage, err := h.Repo.UsageByModelSince(ctx, time.Now().Add(-usageRoutingWindow).UTC().Format(time.RFC3339))
+	if err != nil || len(usage) == 0 {
+		return out
+	}
+	rank := func(entry string) db.UsageRank {
+		_, model := splitProviderModel(entry)
+		return usage[entryProviderID(entry, prefixToNode)+"\x00"+model]
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := rank(out[i]), rank(out[j])
+		if a.Tokens != b.Tokens {
+			return a.Tokens < b.Tokens
+		}
+		return a.Cost < b.Cost
+	})
 	return out
 }
 

@@ -487,6 +487,10 @@ func (h *ChatHandler) applyComboStrategyForConversation(ctx context.Context, str
 	case "least-used":
 		// Spread the chain: the least scheduled member leads.
 		return h.orderLeastUsed(orderStateKey(comboName, convKey), models)
+	case "usage-based":
+		// Least consumed, not least scheduled: rank by the usage the
+		// ledger actually recorded. See orderUsageBased.
+		return h.orderUsageBased(ctx, models)
 	case "random":
 		return orderRandom(models)
 	case "strict-random":
