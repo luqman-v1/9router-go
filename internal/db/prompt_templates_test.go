@@ -247,5 +247,3 @@ func TestPromptTemplatesRunOnBothEngines(t *testing.T) {
 		exercise(t, repo, slug)
 	})
 }
-
-func strPtr(s string) *string { return &s }
