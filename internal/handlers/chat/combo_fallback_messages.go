@@ -63,6 +63,10 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 	// provider-injected in-band error frame. The chain must stop: no failover
 	// to subsequent models, no retry pass.
 	var inbandError bool
+	// triggers is this combo's effective fallback trigger set: the per-combo
+	// override (Portkey's on_status_codes) when the combo row carries one,
+	// else the global providers.RetryableStatusCodes map.
+	triggers := h.comboFallbackTriggerSet(ctx, comboName)
 	var retry passRetry
 	// flakyRetries counts the anti-flaky guard's retries this pass: a
 	// degenerate 200 re-dispatched to another account of the same model.
@@ -366,7 +370,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 							}
 						}
 						h.recordModelCooldown(ctx, modelInfo.Provider, modelInfo.Model, connID, ue)
-						if providers.RetryableStatusCodes[ue.StatusCode] {
+						if triggers[ue.StatusCode] {
 							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
 						}
 						retry.note(ue)
@@ -475,8 +479,8 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 						// combo member and keep the first such refusal as the
 						// terminal error — it is the only one that names what
 						// to change (#5057).
-						if isRequestScopedComboError(ue) {
-							noteRequestScoped(&firstRequestScoped, ue)
+						if isRequestScopedComboError(ue, triggers) {
+							noteRequestScoped(&firstRequestScoped, ue, triggers)
 							log.Info("combo", "request-scoped rejection, next member",
 								"status", ue.StatusCode, "provider", modelInfo.Provider, "model", modelInfo.Model)
 							retry.note(ue)
@@ -490,7 +494,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 							lastErr = ue
 							break
 						}
-						if providers.RetryableStatusCodes[ue.StatusCode] {
+						if triggers[ue.StatusCode] {
 							if isComboGatewayFault(ue) {
 								// recordModelCooldown above already parked this
 								// model on this connection. Keep the account in

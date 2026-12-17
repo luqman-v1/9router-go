@@ -94,6 +94,11 @@ var goOnlyColumns = [][3]string{
 	// Custom system prompt per combo, with fallback to the global custom
 	// prompt when unset. Added additively; upstream ignores unknown columns.
 	{"combos", "customPrompt", "TEXT DEFAULT ''"},
+	// Per-combo fallback trigger status codes (issue #2690): a JSON array of
+	// ints replacing the global RetryableStatusCodes set for this combo's
+	// member walk. '' means no override, which is every combo written before
+	// the feature; upstream ignores the column.
+	{"combos", "fallbackStatusCodes", "TEXT DEFAULT ''"},
 	// Per-filter RTK savings persisted beside the run they came from, as a
 	// JSON object (filter id -> {count, tokensSaved, outputs}). Kept as text so
 	// both engines read and write one shape; "" means the run carried none.
