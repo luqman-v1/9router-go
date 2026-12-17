@@ -184,6 +184,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		PromptTokens: usagePrompt, CompletionTkns: usageCompletion,
 		Cost: cost, Status: "success", TotalTokens: usageTotal,
 		Meta: metaJSON, TokensJSON: tokensJSON, ClientKey: clientKey,
+		// #2716: the tags the budget gate measured this request under, so the
+		// next one reads its spend from the rows its own turns wrote.
+		Tags: tagLedgerAttribution(ctx),
 	}
 
 	// Prometheus mirrors the row that was just inserted: a request is counted

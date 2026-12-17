@@ -28,7 +28,11 @@ type UsageBundleWrite struct {
 	Meta           string
 	TokensJSON     string
 	ClientKey      string
-	DetailID       string
+	// Tags is the comma-joined normalized tag set the request was answered
+	// under (#2716): the tag-dimension half of the budget read matches on it.
+	// Empty for a request with no tags, which every pre-feature row carries.
+	Tags     string
+	DetailID string
 	// DetailData is the marshaled row as bytes, not a string: the caller's
 	// json.Marshal returns a buffer nobody else touches, and converting it to a
 	// string copied the whole row — 4.51MB of the request path in the measured
@@ -58,10 +62,10 @@ func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
 
 	timestamp := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.Exec(
-		`INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKey, clientKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKey, clientKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, tags)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		timestamp, b.Provider, b.Model, b.ConnectionID, b.APIKey, b.ClientKey, b.Endpoint,
-		b.PromptTokens, b.CompletionTkns, b.Cost, b.Status, b.TokensJSON, b.Meta,
+		b.PromptTokens, b.CompletionTkns, b.Cost, b.Status, b.TokensJSON, b.Meta, b.Tags,
 	); err != nil {
 		return fmt.Errorf("insert usage history: %w", err)
 	}

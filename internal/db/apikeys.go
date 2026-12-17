@@ -40,7 +40,7 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	keyHash, lookupHash, keyDisplay,
 	expiresAt, lastUsedAt, usedCount, metadata, planId,
 	limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff,
-	rateLimitRPH, rateLimitRPD, note`
+	rateLimitRPH, rateLimitRPD, note, defaultTag`
 
 // apiKeyColumnsLegacy is the pre-F-2 read: everything above except the five
 // budget columns.
@@ -151,6 +151,7 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 	var expiresAt, lastUsedAt, metadata sql.NullString
 	var usedCount sql.NullInt64
 	var planID sql.NullString
+	var defaultTag sql.NullString
 	// F-2 per-period budget. limitMicros and limitTokens are plain int64 on
 	// the model rather than pointers: 0 is the meaningful "not set" value, so
 	// there is no NULL to preserve.
@@ -175,6 +176,8 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 		dest = append(dest, &rateRPH, &rateRPD)
 		// The note column is added by the same pass (issue #2318).
 		dest = append(dest, &noteVal)
+		// The per-key default tag rides the same additive pass (#2716).
+		dest = append(dest, &defaultTag)
 	}
 	apply = func() {
 		switch v := isActive.(type) {
@@ -210,6 +213,9 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 			k.BudgetPeriod = budgetPeriod
 			k.AlertPct = alertPct
 			k.HardCutoff = hardCutoff != 0
+			if defaultTag.Valid {
+				k.DefaultTag = defaultTag.String
+			}
 		}
 	}
 	return dest, apply

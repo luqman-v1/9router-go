@@ -180,22 +180,28 @@ const TotalRequestTimeoutSetting = "totalRequestTimeoutMs"
 
 // SettingsData represents token saver, combo routing, and general settings stored in the settings table.
 type SettingsData struct {
-	RTKEnabled              bool            `json:"rtkEnabled"`
-	RTKMode                 string          `json:"rtkMode,omitempty"`
-	RTKIntensity            string          `json:"rtkIntensity,omitempty"`
-	RTKMaxLines             int             `json:"rtkMaxLines,omitempty"`
-	RTKMaxChars             int             `json:"rtkMaxChars,omitempty"`
-	RTKDeduplicate          bool            `json:"rtkDeduplicate,omitempty"`
-	RTKCategories           map[string]bool `json:"rtkCategories,omitempty"`
-	RTKFilters              map[string]bool `json:"rtkFilters,omitempty"`
-	RTKRawRetention         string          `json:"rtkRawRetention,omitempty"`
-	CavemanEnabled          bool            `json:"cavemanEnabled"`
-	CavemanMode             string          `json:"cavemanMode,omitempty"`
-	CavemanLevel            string          `json:"cavemanLevel"`
-	CavemanAutoClarity      bool            `json:"cavemanAutoClarity,omitempty"`
-	CavemanLanguage         string          `json:"cavemanLanguage,omitempty"`
-	CavemanInputMode        bool            `json:"cavemanInputMode,omitempty"`
-	CavemanPreserveKeywords string          `json:"cavemanPreserveKeywords,omitempty"`
+	RTKEnabled      bool            `json:"rtkEnabled"`
+	RTKMode         string          `json:"rtkMode,omitempty"`
+	RTKIntensity    string          `json:"rtkIntensity,omitempty"`
+	RTKMaxLines     int             `json:"rtkMaxLines,omitempty"`
+	RTKMaxChars     int             `json:"rtkMaxChars,omitempty"`
+	RTKDeduplicate  bool            `json:"rtkDeduplicate,omitempty"`
+	RTKCategories   map[string]bool `json:"rtkCategories,omitempty"`
+	RTKFilters      map[string]bool `json:"rtkFilters,omitempty"`
+	RTKRawRetention string          `json:"rtkRawRetention,omitempty"`
+	// TagBudgets caps spend per tag (issue #2716): a request's metadata.tags
+	// (plus the key's defaultTag) are matched against these normalized tag
+	// keys, and a tag whose measured spend has reached its ceiling refuses
+	// the request with the key budget's 402. Nil means no tag budget is
+	// configured, which is the default and leaves every request untouched.
+	TagBudgets              map[string]TagBudgetConfig `json:"tagBudgets,omitempty"`
+	CavemanEnabled          bool                       `json:"cavemanEnabled"`
+	CavemanMode             string                     `json:"cavemanMode,omitempty"`
+	CavemanLevel            string                     `json:"cavemanLevel"`
+	CavemanAutoClarity      bool                       `json:"cavemanAutoClarity,omitempty"`
+	CavemanLanguage         string                     `json:"cavemanLanguage,omitempty"`
+	CavemanInputMode        bool                       `json:"cavemanInputMode,omitempty"`
+	CavemanPreserveKeywords string                     `json:"cavemanPreserveKeywords,omitempty"`
 	// CavemanScopes scopes the Caveman switch and level to one API key or one
 	// model. Keys "key:<api key id>" and plain model ids (with an optional
 	// trailing "*") read as their own Caveman setting; an unset field falls
@@ -457,6 +463,7 @@ func cloneSettings(s *SettingsData) *SettingsData {
 	out := *s
 	out.RTKCategories = cloneBoolMap(s.RTKCategories)
 	out.RTKFilters = cloneBoolMap(s.RTKFilters)
+	out.TagBudgets = cloneTagBudgets(s.TagBudgets)
 	out.ComboStrategies = cloneComboStrategies(s.ComboStrategies)
 	out.ProviderStrategies = cloneProviderStrategies(s.ProviderStrategies)
 	out.CapacityAdapter = cloneCapacityAdapters(s.CapacityAdapter)
@@ -569,6 +576,26 @@ func cloneBoolMap(m map[string]bool) map[string]bool {
 		return nil
 	}
 	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// TagBudgetConfig is one tag's spend ceiling (#2716). LimitMicros is USD
+// micros in the budgetPeriod window; Period uses the same daily|weekly|
+// monthly|total vocabulary the key budget's budgetPeriod column does, and an
+// empty or unknown period resolves to monthly the same way.
+type TagBudgetConfig struct {
+	LimitMicros int64  `json:"limitMicros,omitempty"`
+	Period      string `json:"period,omitempty"`
+}
+
+func cloneTagBudgets(m map[string]TagBudgetConfig) map[string]TagBudgetConfig {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]TagBudgetConfig, len(m))
 	for k, v := range m {
 		out[k] = v
 	}
