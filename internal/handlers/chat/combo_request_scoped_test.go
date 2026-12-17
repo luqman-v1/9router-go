@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/providers"
 )
 
 // A combo whose every member refuses answers with the first refusal that named
@@ -166,7 +168,7 @@ func TestFreePiConcurrentSessionIsNotRequestScoped(t *testing.T) {
 		StatusCode: http.StatusConflict,
 		Body:       []byte(`{"code":"concurrent_session","message":"You've already got 4 free-pi CLI sessions running."}`),
 	}
-	if isRequestScopedComboError(concurrent) {
+	if isRequestScopedComboError(concurrent, providers.RetryableStatusCodes) {
 		t.Error("concurrent_session was treated as request-scoped; the next account is never tried")
 	}
 	if !isRetryableComboError(concurrent) {
@@ -180,7 +182,7 @@ func TestFreePiConcurrentSessionIsNotRequestScoped(t *testing.T) {
 		StatusCode: http.StatusConflict,
 		Body:       []byte(`{"code":"some_other_conflict"}`),
 	}
-	if !isRequestScopedComboError(other) {
+	if !isRequestScopedComboError(other, providers.RetryableStatusCodes) {
 		t.Error("an unrelated 409 became retryable; failover would mask a real conflict")
 	}
 }

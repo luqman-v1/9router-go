@@ -76,6 +76,9 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 		Strategy     string `json:"strategy"`
 		MatchRules   any    `json:"matchRules"`
 		CustomPrompt string `json:"customPrompt"`
+		// Per-combo fallback trigger status codes (issue #2690). nil (absent)
+		// means none; a list is validated before anything is written.
+		FallbackCodes []int `json:"fallbackStatusCodes,omitempty"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -124,6 +127,14 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 		writeSmartRuleError(w, code, msg)
 		return
 	}
+	// The trigger codes are validated before anything is written too: a stored
+	// code no upstream can answer (say 0 or 999) would look saved and then
+	// never match a failure.
+	codesJSON, _, codeErr := encodeComboFallbackCodes(req.FallbackCodes)
+	if codeErr != "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, codeErr)
+		return
+	}
 	// A combo name is addressed bare, so it must not be shadowed by a model
 	// alias (consulted first) or read as a custom model id in /v1/models.
 	if h.guardNameCollision(w, nsCombo, req.Name) {
@@ -135,6 +146,12 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 	}
 	if rulesJSON != "" {
 		if err := h.Repo.SetComboRules(r.Context(), req.ID, rulesJSON); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if codesJSON != "" {
+		if err := h.Repo.SetComboFallbackCodes(r.Context(), req.ID, codesJSON); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -169,6 +186,10 @@ func (h *DashboardHandler) HandleUpdateCombo(w http.ResponseWriter, r *http.Requ
 		Strategy     string `json:"strategy"`
 		MatchRules   any    `json:"matchRules"`
 		CustomPrompt string `json:"customPrompt"`
+		// Per-combo fallback trigger status codes (issue #2690). nil (absent)
+		// leaves the stored override alone; a present list — empty included —
+		// replaces it.
+		FallbackCodes []int `json:"fallbackStatusCodes,omitempty"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -218,6 +239,14 @@ func (h *DashboardHandler) HandleUpdateCombo(w http.ResponseWriter, r *http.Requ
 	rulesJSON, hasRules, code, msg := decodeComboRules(req.MatchRules)
 	if code != "" {
 		writeSmartRuleError(w, code, msg)
+		return
+	}
+	// The trigger codes are validated before anything is written. An absent
+	// field leaves the stored override alone; a present list — empty included
+	// — replaces it.
+	codesJSON, hasCodes, codeErr := encodeComboFallbackCodes(req.FallbackCodes)
+	if codeErr != "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, codeErr)
 		return
 	}
 	if hasRules && req.Models == nil {
@@ -275,11 +304,41 @@ func (h *DashboardHandler) HandleUpdateCombo(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	if hasCodes {
+		if err := h.Repo.SetComboFallbackCodes(r.Context(), id, codesJSON); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	// An edited rule list is applied immediately, so the card shows the members
 	// the new patterns select instead of waiting for the next model write.
 	h.reconcileSmartCombosBestEffort(r.Context(), "combo updated")
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
+}
+
+// encodeComboFallbackCodes validates the request's per-combo fallback trigger
+// codes (issue #2690) and encodes them for storage. supplied is false when the
+// field was absent (nil), so an update can leave the stored override alone; a
+// supplied empty list encodes as "" and clears it. A non-empty err names the
+// first invalid code.
+func encodeComboFallbackCodes(codes []int) (encoded string, supplied bool, err string) {
+	if codes == nil {
+		return "", false, ""
+	}
+	for _, c := range codes {
+		if c < 100 || c > 599 {
+			return "", true, fmt.Sprintf("fallbackStatusCodes must be HTTP status codes, got %d", c)
+		}
+	}
+	if len(codes) == 0 {
+		return "", true, ""
+	}
+	b, mErr := json.Marshal(codes)
+	if mErr != nil {
+		return "", true, "fallbackStatusCodes could not be encoded"
+	}
+	return string(b), true, ""
 }
 
 // autoFreeComboKind marks a combo that the dashboard auto-generates from the

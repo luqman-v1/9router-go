@@ -1,6 +1,7 @@
 package providers
 
 import (
+	json "encoding/json/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -15,6 +16,32 @@ var RetryableStatusCodes = map[int]bool{
 	http.StatusBadGateway:         true, // 502
 	http.StatusServiceUnavailable: true, // 503
 	http.StatusGatewayTimeout:     true, // 504
+}
+
+// FallbackTriggerSet resolves one combo's effective fallback trigger set
+// (issue #2690, Portkey's per-target on_status_codes). The combo's stored
+// override is a full replacement: the listed codes are the whole trigger set
+// for that combo's member walk, widening or narrowing the global map. An
+// empty, absent or unparseable override falls back to the global
+// RetryableStatusCodes map, so every combo written before the feature keeps
+// today's behaviour. This only moves the status-code trigger set — typed
+// error classification (internal/errclass) stays authoritative outside it,
+// and the same-credential retry contract (internal/proxy/retry.go) never
+// consults this set.
+func FallbackTriggerSet(overrideJSON string) map[int]bool {
+	trimmed := strings.TrimSpace(overrideJSON)
+	if trimmed == "" || trimmed == "[]" || trimmed == "null" {
+		return RetryableStatusCodes
+	}
+	var codes []int
+	if err := json.Unmarshal([]byte(trimmed), &codes); err != nil || len(codes) == 0 {
+		return RetryableStatusCodes
+	}
+	set := make(map[int]bool, len(codes))
+	for _, code := range codes {
+		set[code] = true
+	}
+	return set
 }
 
 // RetryModelScopedError reports whether a failure outside

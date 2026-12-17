@@ -32,12 +32,14 @@ func isRetryableComboError(ue *upstreamError) bool {
 // client what to change, so it is the one to return.
 //
 // The carve-outs are the statuses whose verdict is about the credential or the
-// quota, not the request: 401/402/403 and 429 are in
-// providers.RetryableStatusCodes, so the remaining connections of that account
-// must still be tried, and a later member's 5xx must stay the answer when none
-// of them can serve. Re-sending a true request-scoped 4xx to those connections
-// cannot help: the request is what was rejected.
-func isRequestScopedComboError(ue *upstreamError) bool {
+// quota, not the request: the combo's effective trigger set lists them (the
+// global default is providers.RetryableStatusCodes), so the remaining
+// connections of that account must still be tried, and a later member's 5xx
+// must stay the answer when none of them can serve. Re-sending a true
+// request-scoped 4xx to those connections cannot help: the request is what
+// was rejected. triggers is the combo's resolved set (comboFallbackTriggerSet);
+// a nil map reads every 4xx as request-scoped.
+func isRequestScopedComboError(ue *upstreamError, triggers map[int]bool) bool {
 	if ue == nil || ue.StatusCode < 400 || ue.StatusCode >= 500 {
 		return false
 	}
@@ -52,17 +54,33 @@ func isRequestScopedComboError(ue *upstreamError) bool {
 	if ue.StatusCode == http.StatusConflict && providers.FreePiIsConcurrentSessionCode(ue.Body) {
 		return false
 	}
-	return !providers.RetryableStatusCodes[ue.StatusCode]
+	return !triggers[ue.StatusCode]
 }
 
 // noteRequestScoped records the pass's first request-scoped refusal when ue is
 // one and none was recorded yet. The first wins: later members are a different
 // provider's opinion about the same request, and a 5xx from one of them says
 // nothing a client could act on.
-func noteRequestScoped(slot **upstreamError, ue *upstreamError) {
-	if *slot == nil && isRequestScopedComboError(ue) {
+func noteRequestScoped(slot **upstreamError, ue *upstreamError, triggers map[int]bool) {
+	if *slot == nil && isRequestScopedComboError(ue, triggers) {
 		*slot = ue
 	}
+}
+
+// comboFallbackTriggerSet resolves the effective fallback trigger set for the
+// combo a request addresses by name: the combo's stored per-combo status
+// codes when it carries one, else the global providers.RetryableStatusCodes
+// map. A read failure fails open to the global map — the override is an
+// operator steer, not a gate.
+func (h *ChatHandler) comboFallbackTriggerSet(ctx context.Context, comboName string) map[int]bool {
+	if h.Repo == nil || comboName == "" {
+		return providers.RetryableStatusCodes
+	}
+	raw, err := h.Repo.ComboFallbackStatusCodesByName(ctx, comboName)
+	if err != nil {
+		return providers.RetryableStatusCodes
+	}
+	return providers.FallbackTriggerSet(raw)
 }
 
 func (h *ChatHandler) comboFallbackCombos(ctx context.Context, comboName string) []string {

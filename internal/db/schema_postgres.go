@@ -69,6 +69,9 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	// customprompt of relation combos does not exist" (caught by
 	// TestAdditiveColumnParityBetweenEngines).
 	{"combos", "customPrompt", "TEXT DEFAULT ''"},
+	// Per-combo fallback trigger status codes (issue #2690); mirrors SQLite's
+	// goOnlyColumns entry.
+	{"combos", "fallbackStatusCodes", "TEXT DEFAULT ''"},
 	// Credential expiration registry on a connection (issue #2679); mirrors
 	// SQLite's goOnlyColumns entries.
 	{"providerConnections", "expiresAt", "TEXT DEFAULT ''"},
