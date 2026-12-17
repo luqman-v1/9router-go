@@ -173,6 +173,20 @@ type PerModelRateLimitOverride struct {
 	WindowMs int   `json:"windowMs,omitempty"`
 }
 
+// HookConfig is one operator-defined HTTP hook — the LiteLLM custom-callback
+// surface adapted to a single Go binary: instead of embedded Python callbacks,
+// the gateway POSTs the request (or response) JSON to a settings-defined URL.
+// Ordering is list order. A hook fails open by default: a timeout, a refused
+// connection or a 5xx is logged and the request proceeds. Blocking turns that
+// failure into a refusal the client sees. A hook's own 4xx on a pre-call
+// stage is a rejection regardless of this flag — it is the hook's verdict,
+// not an infrastructure failure.
+type HookConfig struct {
+	URL       string `json:"url"`
+	TimeoutMs int    `json:"timeoutMs,omitempty"`
+	Blocking  bool   `json:"blocking,omitempty"`
+}
+
 // TotalRequestTimeoutSetting is the settings key for the end-to-end request
 // bound. It lives beside the parser that reads it, so the key is named once
 // instead of in a literal the parser and a caller could drift apart on.
@@ -351,6 +365,13 @@ type SettingsData struct {
 	// first. Entries outside codexplan.KnownTiers are dropped on write, so the
 	// stored list can only hold tiers the resolver knows how to rank.
 	CodexPlanOrderTiers []string `json:"codexPlanOrderTiers,omitempty"`
+	// PreCallHooks and PostCallHooks are the operator's HTTP hooks around the
+	// request/response lifecycle (issue #2715, LiteLLM async_pre_call_hook /
+	// async_post_call_success_hook adapted to HTTP callouts). Both nil is the
+	// default: zero hooks configured makes zero network calls and the
+	// request path is byte-identical to the pre-hook behaviour.
+	PreCallHooks  []HookConfig `json:"preCallHooks,omitempty"`
+	PostCallHooks []HookConfig `json:"postCallHooks,omitempty"`
 }
 
 // ProviderThinking is one provider's operator reasoning override, mirroring
@@ -472,6 +493,8 @@ func cloneSettings(s *SettingsData) *SettingsData {
 	out.PerModelRateLimit = clonePerModelRateLimit(s.PerModelRateLimit)
 	out.CavemanScopes = maps.Clone(s.CavemanScopes)
 	out.CodexPlanOrderTiers = slices.Clone(s.CodexPlanOrderTiers)
+	out.PreCallHooks = slices.Clone(s.PreCallHooks)
+	out.PostCallHooks = slices.Clone(s.PostCallHooks)
 	return &out
 }
 

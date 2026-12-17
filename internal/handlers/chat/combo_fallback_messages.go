@@ -406,7 +406,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 						lastErr = &upstreamError{StatusCode: StatusClientClosedRequest, Body: []byte(clientClosedBody)}
 						break
 					}
-					if isGuardrailBlock(fwdErr) {
+					if isGuardrailBlock(fwdErr) || isHookRejection(fwdErr) {
 						// See the chat branch above: a policy refusal stops the
 						// turn instead of being replayed against the next model.
 						log.Warn("combo", "guardrail block, stopping turn", "provider", modelInfo.Provider, "conn", connID)
@@ -542,12 +542,12 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			if entrySuccess || ctx.Err() != nil {
 				return
 			}
-			if noReplay || isGuardrailBlock(lastErr) {
+			if noReplay || isGuardrailBlock(lastErr) || isHookRejection(lastErr) {
 				// See handleComboFallback: a policy refusal ends the turn.
 				break
 			}
 		}
-		if noReplay || isGuardrailBlock(lastErr) {
+		if noReplay || isGuardrailBlock(lastErr) || isHookRejection(lastErr) {
 			break
 		}
 

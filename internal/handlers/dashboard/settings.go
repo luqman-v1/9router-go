@@ -147,6 +147,11 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	}
 	normalizeProviderThinking(updates)
 
+	if err := validateHookSettings(updates); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	if err := validateNumericSettings(updates); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -363,6 +368,44 @@ func validateProviderThinking(v any) error {
 		mode, _ := vm["mode"].(string)
 		if _, valid := thinking.NormalizeProviderThinkingMode(mode); !valid {
 			return fmt.Errorf("providerThinking[%s].mode must be one of %s", provider, strings.Join(thinking.ProviderThinkingModes, ", "))
+		}
+	}
+	return nil
+}
+
+// validateHookSettings refuses an operator hook list the runner cannot
+// honour (issue #2715). A hook without a URL could only ever fail its dial,
+// and a timeout stored as a string would silently read as the default while
+// the settings page showed what was typed — so both are refused here, before
+// anything is stored.
+func validateHookSettings(updates map[string]any) error {
+	for _, key := range []string{"preCallHooks", "postCallHooks"} {
+		v, ok := updates[key]
+		if !ok || v == nil {
+			continue
+		}
+		items, ok := v.([]any)
+		if !ok {
+			return fmt.Errorf("setting %s must be an array", key)
+		}
+		for i, item := range items {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s[%d] must be an object", key, i)
+			}
+			if url, _ := entry["url"].(string); strings.TrimSpace(url) == "" {
+				return fmt.Errorf("%s[%d].url is required", key, i)
+			}
+			switch entry["timeoutMs"].(type) {
+			case nil, float64:
+			default:
+				return fmt.Errorf("%s[%d].timeoutMs must be a number", key, i)
+			}
+			switch entry["blocking"].(type) {
+			case nil, bool:
+			default:
+				return fmt.Errorf("%s[%d].blocking must be a boolean", key, i)
+			}
 		}
 	}
 	return nil

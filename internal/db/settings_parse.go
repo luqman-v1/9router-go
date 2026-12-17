@@ -42,7 +42,49 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyCodexPlanOrder(s, raw)
 	applyUserModelPricing(s, raw)
 	applyAutoBackup(s, raw)
+	applyHooks(s, raw)
 	return s, true
+}
+
+// applyHooks reads the operator's pre-call and post-call hook lists
+// (issue #2715). A stored entry without a URL is dropped: it could only ever
+// fail its dial, and a hook that does nothing while sitting on the settings
+// page is a silent lie.
+func applyHooks(s *SettingsData, raw map[string]any) {
+	s.PreCallHooks = readHookList(raw["preCallHooks"])
+	s.PostCallHooks = readHookList(raw["postCallHooks"])
+}
+
+func readHookList(v any) []HookConfig {
+	items, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]HookConfig, 0, len(items))
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		url, _ := entry["url"].(string)
+		if url == "" {
+			continue
+		}
+		hook := HookConfig{URL: url}
+		// json/v2 decodes every JSON number as float64 here, so the numeric
+		// reads are float64 assertions, not int.
+		if ms, ok := entry["timeoutMs"].(float64); ok && ms > 0 {
+			hook.TimeoutMs = int(ms)
+		}
+		if blocking, ok := entry["blocking"].(bool); ok {
+			hook.Blocking = blocking
+		}
+		out = append(out, hook)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // applySystemPromptPresets reads the named custom-prompt presets (upstream

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/guardrails"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/headerquota"
 	"9router/proxy/internal/log"
@@ -272,6 +273,21 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	compressDurMs := int(time.Since(compressStart).Milliseconds())
 	if compressDurMs <= 0 {
 		compressDurMs = 1
+	}
+	// Operator hooks (issue #2715): resolved once per attempt from the
+	// request's settings row. The pre-call stage runs here — the last look at
+	// the body before anything is dialed, per deployment attempt the way
+	// LiteLLM scopes its per-deployment pre-call hooks; a hook verdict (4xx)
+	// or a blocking failure ends the turn with the upstream never exercised.
+	// The stage also rides the context so the executor runs the post-call
+	// stage where it writes the answer.
+	if hookStage := h.hookStageForRequest(ctx, model); hookStage != nil {
+		ctx = guardrails.WithHookStage(ctx, hookStage)
+		var hookErr error
+		pipedBody, hookErr = hookStage.RunPre(ctx, pipedBody)
+		if hookErr != nil {
+			return hookErr
+		}
 	}
 	// The mirror of the conversion below. A /v1/messages combo converts the
 	// client's body once, for its FIRST member: when that member speaks Claude

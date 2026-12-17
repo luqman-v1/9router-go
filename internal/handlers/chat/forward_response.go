@@ -385,6 +385,20 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 		return guardrailBlockedError()
 	}
 	body = filtered
+	// Operator post-call hooks (issue #2715): observe or rewrite the answer
+	// after the guardrail pass and before any client dialect is rendered, so
+	// a hook sees the model's own words and its mutation reaches both write
+	// paths. A blocking hook failure withholds the answer. The stage rides
+	// the context from the dispatch site; no stage means no hooks configured.
+	if hookStage := guardrails.HookStageFromContext(ctx); hookStage != nil {
+		var hooked []byte
+		var herr error
+		hooked, herr = hookStage.RunPost(ctx, body)
+		if herr != nil {
+			return herr
+		}
+		body = hooked
+	}
 	// A model asked for machine-readable JSON may still answer with a ```json
 	// fence. Unwrap it here — after the guardrail has seen the model's own
 	// words, before either write path hands bytes to the client — so the

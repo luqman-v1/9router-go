@@ -510,7 +510,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						lastErr = &upstreamError{StatusCode: StatusClientClosedRequest, Body: []byte(clientClosedBody)}
 						break
 					}
-					if isGuardrailBlock(fwdErr) {
+					if isGuardrailBlock(fwdErr) || isHookRejection(fwdErr) {
 						// A policy refusal is final: every other connection and
 						// model in the combo would receive the same prompt and
 						// answer with the same refused content, so continuing
@@ -665,14 +665,14 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			if entrySuccess || ctx.Err() != nil {
 				return
 			}
-			if noReplay || isGuardrailBlock(lastErr) {
+			if noReplay || isGuardrailBlock(lastErr) || isHookRejection(lastErr) {
 				// A policy refusal ends the whole turn, not just this entry: the
 				// next model would be sent the same prompt and answer with the
 				// same refused content.
 				break
 			}
 		}
-		if noReplay || isGuardrailBlock(lastErr) {
+		if noReplay || isGuardrailBlock(lastErr) || isHookRejection(lastErr) {
 			break
 		}
 
