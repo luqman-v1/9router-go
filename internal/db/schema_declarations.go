@@ -340,27 +340,54 @@ var jobRegistryTables = []tableDef{
 	},
 }
 
-// supersededIndexes are dropped on every boot: each was replaced by an index
-// whose shape a measured query plan chose, and keeping the old ones would leave
-// SQLite with candidates it never picks while every write still updates them.
-//
-// idx_ca_ts_prov and idx_ca_ts_model are timestamp-led composites built for the
-// analytics breakdowns before those breakdowns carried their group key first.
-// Against a 300k-run ledger neither appeared in a single plan — SQLite reached
-// for the single-column index instead — while the breakdown they were named
-// for was still reading the table once per matching row.
-//
-// idx_uh_provider is the single-column (provider) index, replaced by
-// idx_uh_prov_tok. The composite answers the same equality search and
-// carries the token columns with it, so the narrow one is a candidate SQLite
-// no longer picks and a second index every ledger insert has to maintain.
-//
-// idx_uh_apikey and idx_uh_clientkey are the same story one step further:
-// each was created as the bare equality index the per-key token quota's
-// multi-index OR needed, then replaced by the (column, id, tokens) composite
-// that also answers the sum from the index alone. An install upgraded in
-// place would otherwise keep both shapes under CREATE IF NOT EXISTS and pay
-// a second index maintenance per ledger insert for nothing.
+// teamTables are the Go-only tables backing the OmniRoute teams port (issue
+// #2676): the team row and the per-key billing-team history. Membership is
+// the open binding (valid_to IS NULL) — there is deliberately no team_id
+// column on apiKeys to fall out of step with the history rows, which is what
+// keeps spend attribution correct across reassignments. Column names and
+// shapes mirror upstream migration 215 (teams.name is NOCASE-unique, one
+// active binding per key is a partial unique index).
+var teamTables = []tableDef{
+	{
+		name: "teams",
+		columns: [][2]string{
+			{"id", "TEXT PRIMARY KEY"},
+			{"name", "TEXT NOT NULL COLLATE NOCASE UNIQUE"},
+			{"description", "TEXT DEFAULT ''"},
+			{"status", "TEXT NOT NULL DEFAULT 'active'"},
+			{"max_budget_usd", "REAL"},
+			{"budget_duration", "TEXT"},
+			{"budget_reset_at", "TEXT"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+			{"archived_at", "TEXT"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_teams_status ON teams(status)",
+		},
+	},
+	{
+		name: "api_key_billing_team_history",
+		columns: [][2]string{
+			{"id", "TEXT PRIMARY KEY"},
+			{"api_key_id", "TEXT NOT NULL"},
+			{"team_id", "TEXT NOT NULL"},
+			{"valid_from", "TEXT NOT NULL"},
+			{"valid_to", "TEXT"},
+			{"created_at", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			// One open binding per key. Two concurrent assignments of the
+			// same key collide here; the assignment path reads that collision
+			// as the retryable conflict it reports as 409, not as a silent
+			// overwrite of the loser's history.
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_api_key_one_active_billing_team ON api_key_billing_team_history(api_key_id) WHERE valid_to IS NULL",
+			"CREATE INDEX IF NOT EXISTS idx_billing_team_active_members ON api_key_billing_team_history(team_id, api_key_id) WHERE valid_to IS NULL",
+			"CREATE INDEX IF NOT EXISTS idx_billing_team_history_lookup ON api_key_billing_team_history(api_key_id, valid_from, valid_to)",
+		},
+	},
+}
+
 var supersededIndexes = []string{
 	"DROP INDEX IF EXISTS idx_ca_ts_prov",
 	"DROP INDEX IF EXISTS idx_ca_ts_model",

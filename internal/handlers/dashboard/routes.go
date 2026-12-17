@@ -248,6 +248,20 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Delete("/plans/{id}", h.HandleDeletePlan)
 		r.Get("/plans/{id}/keys", h.HandlePlanKeys)
 
+		// Teams: shared spend budgets over member keys, with per-key billing
+		// history (issue #2676). Members and the assignment write ride under the
+		// team; the billing-history read rides under the key it belongs to.
+		r.Get("/teams", h.HandleListTeams)
+		r.Post("/teams", h.HandleCreateTeam)
+		r.Get("/teams/{id}", h.HandleGetTeam)
+		r.Patch("/teams/{id}", h.HandleUpdateTeam)
+		r.Delete("/teams/{id}", h.HandleArchiveTeam)
+		r.Get("/teams/{id}/members", h.HandleListTeamMembers)
+		r.Put("/teams/{id}/members", h.HandleAssignTeamMember)
+		r.Delete("/teams/{id}/members", h.HandleUnassignTeamMember)
+		r.Get("/teams/{id}/budget", h.HandleGetTeamBudget)
+		r.Get("/keys/{id}/billing-history", h.HandleGetApiKeyBillingHistory)
+
 		// F-5 Credential vault: status and master-key rotation.
 		r.Get("/vault/status", h.HandleGetVaultStatus)
 		r.Post("/vault/rotate", h.HandleRotateVault)
