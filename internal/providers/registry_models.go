@@ -74,7 +74,7 @@ var ProviderModels = map[string][]string{
 	// imported from the codex list, so a codex-side removal never strands a
 	// plan connection. WorkBuddy publishes no static catalogue: its roster is
 	// discovered per account from /v3/config, so it carries no seed entry.
-	"chatgpt": {"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"},
+	"chatgpt": {"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"},
 	// gpt-5.5 / gpt-5.5-review / gpt-5.4 / gpt-5.4-mini / gpt-5.3-codex-spark, gpt-daybreak-blue-latest, and image variants removed:
 	// absent from backend-api/codex/models for ChatGPT accounts, so they answer HTTP 400 (#4202, #4848).
 	// The [1m] ids are the extended-context variants; they map to their base id upstream via `upstreamModelId`.
