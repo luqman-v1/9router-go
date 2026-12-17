@@ -318,6 +318,12 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// only, 5s snapshot).
 		r.Get("/monitoring", h.HandleGetMonitoring)
 
+		// Background job registry (issue #2708): the registered periodic jobs
+		// and each one's last run. Registered in SetupDashboardRoutes too —
+		// this table is mounted by tests only; a route added here alone 404s
+		// on the real server.
+		r.Get("/jobs", h.HandleGetJobs)
+
 		// Settings
 		r.Get("/settings", h.HandleGetSettings)
 		r.Put("/settings", h.HandleUpdateSettings)

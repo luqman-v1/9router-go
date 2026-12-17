@@ -146,6 +146,12 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// Compression Analytics
 	r.Get("/api/analytics/compression", dashH.HandleGetCompressionAnalytics)
 
+	// Background job registry (issue #2708): the registered periodic jobs and
+	// each one's last run. Registered here (the real server's dashboard
+	// group, under RequireDashboardAuth) as well as in dashboard.RegisterRoutes
+	// (a tests-only table); a route added there alone 404s on a production boot.
+	r.Get("/api/jobs", dashH.HandleGetJobs)
+
 	// Per-model circuit breaker (one provider/model pair, distinct from the
 	// provider breaker). Registered here and in dashboard.RegisterRoutes (a
 	// tests-only table); a route added there alone 404s on the real server.
