@@ -1,0 +1,34 @@
+{
+  "id": "build-ninja",
+  "label": "Ninja Build",
+  "description": "Collapse ninja/cmake --build [N/M] progress floods, keeping each run's first and last line; FAILED blocks, error diagnostics and the build-stopped summary stay verbatim.",
+  "category": "build",
+  "priority": 85,
+  "match": {
+    "outputTypes": ["build-ninja"],
+    "commands": ["^(?:ninja|cmake\\s+--build)\\b"],
+    "patterns": []
+  },
+  "rules": {
+    "stripAnsi": true,
+    "includePatterns": [],
+    "dropPatterns": [],
+    "collapsePatterns": [],
+    "deduplicate": false,
+    "maxLines": 0,
+    "headLines": 0,
+    "tailLines": 0
+  },
+  "preserve": {
+    "errorPatterns": ["FAILED:", "error:", "warning:", "ninja: build stopped"],
+    "summaryPatterns": ["ninja: build stopped"]
+  },
+  "tests": [
+    {
+      "name": "inline sample: 21-line progress run keeps first and last line around the counter",
+      "command": "ninja -C build",
+      "input": "[1/4821] Building CXX object CMakeFiles/foo.dir/src/a.cpp.o\n[2/4821] Building CXX object CMakeFiles/foo.dir/src/b.cpp.o\n[3/4821] Building CXX object CMakeFiles/foo.dir/src/c.cpp.o\n[4/4821] Building CXX object CMakeFiles/foo.dir/src/d.cpp.o\n[5/4821] Building CXX object CMakeFiles/foo.dir/src/e.cpp.o\n[6/4821] Building CXX object CMakeFiles/foo.dir/src/f.cpp.o\n[7/4821] Building CXX object CMakeFiles/foo.dir/src/g.cpp.o\n[8/4821] Building CXX object CMakeFiles/foo.dir/src/h.cpp.o\n[9/4821] Building CXX object CMakeFiles/foo.dir/src/i.cpp.o\n[10/4821] Building CXX object CMakeFiles/foo.dir/src/j.cpp.o\n[11/4821] Building CXX object CMakeFiles/foo.dir/src/k.cpp.o\n[12/4821] Building CXX object CMakeFiles/foo.dir/src/l.cpp.o\n[13/4821] Building CXX object CMakeFiles/foo.dir/src/m.cpp.o\n[14/4821] Building CXX object CMakeFiles/foo.dir/src/n.cpp.o\n[15/4821] Building CXX object CMakeFiles/foo.dir/src/o.cpp.o\n[16/4821] Building CXX object CMakeFiles/foo.dir/src/p.cpp.o\n[17/4821] Building CXX object CMakeFiles/foo.dir/src/q.cpp.o\n[18/4821] Building CXX object CMakeFiles/foo.dir/src/r.cpp.o\n[19/4821] Building CXX object CMakeFiles/foo.dir/src/s.cpp.o\n[20/4821] Building CXX object CMakeFiles/foo.dir/src/t.cpp.o\n[21/4821] Building CXX object CMakeFiles/foo.dir/src/u.cpp.o",
+      "expected": "[1/4821] Building CXX object CMakeFiles/foo.dir/src/a.cpp.o\n... (progress: 1 → 21 of 4821 steps)\n[21/4821] Building CXX object CMakeFiles/foo.dir/src/u.cpp.o"
+    }
+  ]
+}

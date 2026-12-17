@@ -1384,3 +1384,119 @@ func BenchmarkInjectSystemPrompt(b *testing.B) {
 		_, _ = InjectSystemPrompt(data, prompt)
 	}
 }
+
+// ============================================================
+// Build filter integration cases (issues #2666 #2667 #2668)
+// ============================================================
+
+// buildLaneIntegrationBody marshals the request the chat handler sees: an
+// assistant bash tool call carrying the command, and the tool result it
+// produced.
+func buildLaneIntegrationBody(t *testing.T, command, content string) []byte {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"messages": []any{
+			map[string]any{
+				"role": "assistant",
+				"tool_calls": []any{
+					map[string]any{
+						"id":   "call_1",
+						"type": "function",
+						"function": map[string]any{
+							"name":      "bash",
+							"arguments": fmt.Sprintf(`{"command":%q}`, command),
+						},
+					},
+				},
+			},
+			map[string]any{
+				"role":         "tool",
+				"tool_call_id": "call_1",
+				"name":         "bash",
+				"content":      content,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+	return body
+}
+
+func TestCompressMessages_BuildGoDownloadRunCollapsed(t *testing.T) {
+	body := buildLaneIntegrationBody(t, "go mod download", goDownloadFlood(60))
+	out, ok := CompressMessagesWithConfig(body, DefaultRTKConfig())
+	if !ok {
+		t.Fatal("expected the build-go lane to compress the body")
+	}
+	var res map[string]any
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal("invalid JSON output:", err)
+	}
+	val := res["messages"].([]any)[1].(map[string]any)["content"].(string)
+	assertContains(t, val, "... (60 modules downloaded; last: go: downloading github.com/pkg/pkg59 v1.59.0)")
+}
+
+// Saver-off control: with the build-go filter disabled the body must come
+// back byte-identical.
+func TestCompressMessages_BuildGoDisabledKeepsBody(t *testing.T) {
+	body := buildLaneIntegrationBody(t, "go mod download", goDownloadFlood(60))
+	cfg := DefaultRTKConfig()
+	cfg.Filters = map[string]bool{"build-go": false}
+	out, _ := CompressMessagesWithConfig(body, cfg)
+	if string(out) != string(body) {
+		t.Fatalf("the disabled build-go filter still rewrote the body.\ninput len: %d\noutput len: %d", len(body), len(out))
+	}
+}
+
+func TestCompressMessages_BuildCppWarningSignaturesFolded(t *testing.T) {
+	body := buildLaneIntegrationBody(t, "gcc -O2 -c src/net/conn.c", cppWarningFlood(20))
+	out, ok := CompressMessagesWithConfig(body, DefaultRTKConfig())
+	if !ok {
+		t.Fatal("expected the build-cpp lane to compress the body")
+	}
+	var res map[string]any
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal("invalid JSON output:", err)
+	}
+	val := res["messages"].([]any)[1].(map[string]any)["content"].(string)
+	assertContains(t, val, "... (warning ×19: "+cppSignCompare+")")
+}
+
+// Saver-off control: with the build-cpp filter disabled the body must come
+// back byte-identical.
+func TestCompressMessages_BuildCppDisabledKeepsBody(t *testing.T) {
+	body := buildLaneIntegrationBody(t, "gcc -O2 -c src/net/conn.c", cppWarningFlood(20))
+	cfg := DefaultRTKConfig()
+	cfg.Filters = map[string]bool{"build-cpp": false}
+	out, _ := CompressMessagesWithConfig(body, cfg)
+	if string(out) != string(body) {
+		t.Fatalf("the disabled build-cpp filter still rewrote the body.\ninput len: %d\noutput len: %d", len(body), len(out))
+	}
+}
+
+func TestCompressMessages_BuildNinjaProgressCollapsed(t *testing.T) {
+	body := buildLaneIntegrationBody(t, "ninja -C build", ninjaProgressRun(1, 30, 4821))
+	out, ok := CompressMessagesWithConfig(body, DefaultRTKConfig())
+	if !ok {
+		t.Fatal("expected the build-ninja lane to compress the body")
+	}
+	var res map[string]any
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal("invalid JSON output:", err)
+	}
+	val := res["messages"].([]any)[1].(map[string]any)["content"].(string)
+	assertContains(t, val, "... (progress: 1 → 30 of 4821 steps)")
+}
+
+// Saver-off control: with the build-ninja filter disabled the body must come
+// back byte-identical.
+func TestCompressMessages_BuildNinjaDisabledKeepsBody(t *testing.T) {
+	body := buildLaneIntegrationBody(t, "ninja -C build", ninjaProgressRun(1, 30, 4821))
+	cfg := DefaultRTKConfig()
+	cfg.Filters = map[string]bool{"build-ninja": false}
+	out, _ := CompressMessagesWithConfig(body, cfg)
+	if string(out) != string(body) {
+		t.Fatalf("the disabled build-ninja filter still rewrote the body.\ninput len: %d\noutput len: %d", len(body), len(out))
+	}
+}
