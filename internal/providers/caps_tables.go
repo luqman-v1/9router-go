@@ -411,6 +411,7 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// measurements for this family); the [1m] codex variants do not exist on
 	// the plan lane, so the plan table carries only base ids.
 	"chatgpt": {
+		"gpt-6.3-astra": codexGpt56Caps(272000),
 		"gpt-6.2-sol":   codexGpt56Caps(272000),
 		"gpt-6.2-astra": codexGpt56Caps(272000),
 		"gpt-6.1-sol":   codexGpt56Caps(272000),
