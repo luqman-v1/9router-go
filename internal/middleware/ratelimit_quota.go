@@ -71,12 +71,14 @@ func budgetCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, 
 	d := budget.Check(r.Context(), reader.budgetReader(), apiKey.Key, limits.Budget, time.Now())
 	if d.Alerting && !d.Refuse {
 		w.Header().Set("X-Budget-Status", "approaching")
+		notifyBudgetWebhook(apiKey, limits, "budget_approaching", d)
 	}
 	if !d.Refuse {
 		return false
 	}
 	log.Warn("rate limit", "budget exhausted", "key", apiKey.ID, "axis", d.Axis,
 		"spendMicros", d.Spend.Micros, "spendTokens", d.Spend.Tokens)
+	notifyBudgetWebhook(apiKey, limits, "budget_exhausted", d)
 	observ.IncRateLimitReject("budget_"+d.Axis, apiKey.ID)
 	rejectBudgetExhausted(w, d)
 	return true

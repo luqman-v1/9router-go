@@ -18,6 +18,7 @@ import (
 	"9router/proxy/internal/observ"
 	"9router/proxy/internal/translator"
 	"9router/proxy/internal/usagetracker"
+	"9router/proxy/internal/webhook"
 )
 
 const maxPersistedErrorLen = 512
@@ -216,6 +217,22 @@ func (h *ChatHandler) LogFailure(
 
 	observ.RecordRequest(info.Provider, info.Model, info.Endpoint, statusCode)
 	observ.RecordDuration(info.Provider, info.Model, time.Duration(latencyMs)*time.Millisecond)
+
+	// Provider-error webhook (issue #2665): the failure terminal mirrors the
+	// success one, carrying the status the client saw and the sanitized,
+	// bounded diagnostic message. Aggregates only, fire-and-forget.
+	if s := h.settingsForRequest(ctx); s != nil && s.WebhookEnabled && s.WebhookEvents.Error {
+		webhook.Notify("error", map[string]any{
+			"event":      "error",
+			"name":       "request_failed",
+			"provider":   info.Provider,
+			"model":      info.Model,
+			"endpoint":   info.Endpoint,
+			"statusCode": statusCode,
+			"status":     status,
+			"message":    message,
+		})
+	}
 }
 
 func metricsTTFT(metrics *streamMetrics) int64 {

@@ -385,6 +385,8 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Settings
 		r.Get("/settings", h.HandleGetSettings)
 		r.Put("/settings", h.HandleUpdateSettings)
+		r.Get("/settings/webhook-events", h.HandleGetWebhookEvents)
+		r.Post("/settings/webhook-events", h.HandleUpdateWebhookEvents)
 		r.Get("/settings/database", h.HandleExportDatabase)
 		r.Post("/settings/database", h.HandleImportDatabase)
 		r.Get("/settings/database/stats", h.HandleGetDatabaseStats)
