@@ -98,6 +98,16 @@ var goOnlyColumns = [][3]string{
 	// JSON object (filter id -> {count, tokensSaved, outputs}). Kept as text so
 	// both engines read and write one shape; "" means the run carried none.
 	{"compressionAnalytics", "rtkCategoryCounts", "TEXT DEFAULT ''"},
+	// Credential expiration registry on a connection (issue #2679): what kind
+	// of credential expires and when, how far ahead the dashboard alerts, when
+	// the credential was last verified, and an operator note. expiresAt is
+	// ""/NULL when nothing is tracked, which reads as the unknown status —
+	// never a faked date.
+	{"providerConnections", "expiresAt", "TEXT DEFAULT ''"},
+	{"providerConnections", "expiryType", "TEXT DEFAULT ''"},
+	{"providerConnections", "alertDays", "INTEGER DEFAULT 7"},
+	{"providerConnections", "lastChecked", "TEXT DEFAULT ''"},
+	{"providerConnections", "note", "TEXT DEFAULT ''"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.
