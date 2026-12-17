@@ -139,6 +139,10 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	if isTokenSaverBypassValue(r.Header.Get("X-9Router-Token-Saver")) {
 		ctx = WithTokenSaverBypass(ctx)
 	}
+	// Helicone-Omit-Request/Omit-Response (#2691): the caller can stop this
+	// request's bodies from being stored; the flags travel on ctx to
+	// logUsage/LogFailure.
+	ctx = withLogOmission(ctx, r)
 	// Provider-scope limit state travels with the request: what one attempt
 	// learns (this provider is full) must steer the next one, and must not
 	// outlive the request (docs/provider-limits-plan.md D7).

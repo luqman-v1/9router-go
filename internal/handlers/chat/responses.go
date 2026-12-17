@@ -257,6 +257,8 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 	ctx = withProviderLimitState(ctx)
 	ctx = translator.WithClientFormat(ctx, translator.ClientFormatResponses)
 	ctx = translator.WithRequestedModel(ctx, stripModelContextMarker(requestedModel))
+	// Same per-request log-omission headers as the chat and messages lanes.
+	ctx = withLogOmission(ctx, r)
 	// The dispatching key decides which guardrail policy governs the response.
 	ctx = withGuardrailKey(ctx, requestKeyID(r))
 	// A Responses client can ask for structured output too; the flag has to be
