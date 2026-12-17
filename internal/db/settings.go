@@ -272,7 +272,13 @@ type SettingsData struct {
 	// made the safest cache layer hostage to the riskiest one; every reference
 	// router (OpenRouter, Cloudflare AI Gateway, LiteLLM) ships exact matching
 	// as its own setting. Off by default, like the semantic cache.
-	PromptCacheEnabled      bool `json:"promptCacheEnabled"`
+	PromptCacheEnabled bool `json:"promptCacheEnabled"`
+	// PromptTemplatesEnabled turns on the template://<slug> message expansion
+	// (issue #2706). Off by default: like every stage that rewrites request
+	// content, the operator turns it on. The 9ROUTER_PROMPT_TEMPLATES (or
+	// upstream-compatible OMNIROUTE_PROMPT_TEMPLATES) environment variable
+	// overrides this flag in both directions when it is set.
+	PromptTemplatesEnabled  bool `json:"promptTemplatesEnabled"`
 	SemanticCacheEnabled    bool `json:"semanticCacheEnabled"`
 	SemanticCacheTTL        int  `json:"semanticCacheTTL,omitempty"`
 	SemanticCacheMaxEntries int  `json:"semanticCacheMaxEntries,omitempty"`
@@ -428,6 +434,7 @@ func DefaultSettings() *SettingsData {
 		SemanticCacheMaxEntries: 1000,
 		CompactEnabled:          false,
 		PromptCacheEnabled:      false,
+		PromptTemplatesEnabled:  false,
 		AutoUpdate:              false,
 		AutoBackupEnabled:       true,
 		AutoBackupKeep:          7,

@@ -48,6 +48,14 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// parsed and stripped before translation so the client-only field never
 	// rides the translated body upstream.
 	prefs, body := takeProviderPreferences(body)
+	// Opt-in prompt templates (issue #2706), same seam as the chat lane: the
+	// expansion runs before translation so a template:// string content never
+	// reaches an upstream.
+	expanded, ok := h.expandChatTemplatesOr400(w, body)
+	if !ok {
+		return
+	}
+	body = expanded
 
 	// A "(level)" suffix is a request override, not part of the model id: it
 	// comes off the name before the name is resolved against the aliases and

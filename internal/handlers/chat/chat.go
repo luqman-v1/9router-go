@@ -65,6 +65,14 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// keys, resolution, translation, upstream dispatch — sees one body that
 	// no longer carries the client-only field.
 	prefs, body := takeProviderPreferences(body)
+	// Opt-in prompt templates (issue #2706): a message whose whole content is
+	// template://<slug> expands here, before anything keys on the body — the
+	// caches and resolution must see the expanded content, not the ref.
+	expanded, ok := h.expandChatTemplatesOr400(w, body)
+	if !ok {
+		return
+	}
+	body = expanded
 	// The steer's canonical bytes: both cache keys fold them in, so a
 	// request steered away from a provider can never be answered by an
 	// entry that provider produced.

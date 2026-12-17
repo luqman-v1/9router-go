@@ -120,6 +120,26 @@ var postgresTables = []pgTableDef{
 		},
 	},
 	{
+		name: "prompt_templates",
+		columns: []pgColumn{
+			{"id", "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"},
+			{"slug", "TEXT NOT NULL"},
+			{"version", "INTEGER NOT NULL DEFAULT 1"},
+			{"content", "TEXT NOT NULL"},
+			{"contentHash", "TEXT NOT NULL"},
+			{"variables", "TEXT"},
+			{"description", "TEXT"},
+			{"isActive", "BOOLEAN NOT NULL DEFAULT TRUE"},
+			{"createdAt", "TEXT NOT NULL"},
+		},
+		primaryKey: "UNIQUE (slug, version)",
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_pt_slug ON prompt_templates(slug)",
+			"CREATE INDEX IF NOT EXISTS idx_pt_active ON prompt_templates(slug, isActive)",
+			"CREATE INDEX IF NOT EXISTS idx_pt_hash ON prompt_templates(contentHash)",
+		},
+	},
+	{
 		name: "kv",
 		columns: []pgColumn{
 			{"scope", "TEXT NOT NULL"},
