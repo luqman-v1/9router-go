@@ -274,6 +274,12 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Get("/model-groups", h.HandleListModelGroups)
 		r.Put("/model-groups/{name}", h.HandleSetModelGroup)
 		r.Delete("/model-groups/{name}", h.HandleDeleteModelGroup)
+		// Key Templates (#2707): named snapshots of one key's policy, taken
+		// from a live key or a submitted policy body. Static /preview before
+		// any parameterised sibling, same rule as /keys/import.
+		r.Get("/key-templates", h.HandleListKeyTemplates)
+		r.Post("/key-templates", h.HandleCreateKeyTemplate)
+		r.Post("/key-templates/preview", h.HandlePreviewKeyTemplate)
 
 		// F-5 Credential vault: status and master-key rotation.
 		r.Get("/vault/status", h.HandleGetVaultStatus)

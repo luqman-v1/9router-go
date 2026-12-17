@@ -541,6 +541,24 @@ var postgresTables = []pgTableDef{
 			"CREATE INDEX IF NOT EXISTS idx_billing_team_history_lookup ON api_key_billing_team_history(api_key_id, valid_from, valid_to)",
 		},
 	},
+	{
+		// Mirror of keiRouterTables' key_templates (issue #2707). Names are
+		// unique case-insensitively: SQLite expresses that with COLLATE
+		// NOCASE, PostgreSQL with an expression index over LOWER(name).
+		name: "key_templates",
+		columns: []pgColumn{
+			{"id", "TEXT PRIMARY KEY"},
+			{"name", "TEXT NOT NULL"},
+			{"description", "TEXT DEFAULT ''"},
+			{"policy", "TEXT NOT NULL"},
+			{"source_key_id", "TEXT DEFAULT ''"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_key_templates_name ON key_templates(LOWER(name))",
+		},
+	},
 }
 
 // Teams port (issue #2676): the team row and the per-key billing
