@@ -2,9 +2,10 @@
 // one trigger, so the rules the table depends on are stated once here rather
 // than re-derived in the markup.
 //
-// Batch actions run one request per key on purpose: there is no bulk endpoint, and
-// a single failing key must not roll back the keys that already succeeded. The
-// outcome is therefore a tally, not a yes/no.
+// Delete runs one bulk request (#2659) and tallies the server's per-key
+// results; the toggle actions have no bulk endpoint and stay one request per
+// key here. Either way, a single failing key must not roll back the keys that
+// already succeeded, so the outcome is a tally, not a yes/no.
 
 export interface KeyOutcome {
   ok: number

@@ -21,6 +21,16 @@ const keysEndpoints = {
     request<{ success: boolean }>(`/api/keys/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  /**
+   * One request for the whole selection (#2659). The answer is per-key —
+   * successes in `deleted`, refusals in `failed` — so one bad id never aborts
+   * the rest and the caller can name exactly what landed.
+   */
+  bulkDeleteApiKeys: (ids: string[]) =>
+    request<{ deleted: string[]; failed: { id: string; error: string }[] }>('/api/keys/bulk', {
+      method: 'DELETE',
+      body: JSON.stringify({ ids }),
+    }),
   toggleApiKey: (id: string) =>
     request<{ success: boolean; isActive: boolean }>(`/api/keys/${encodeURIComponent(id)}/toggle`, {
       method: 'PUT',

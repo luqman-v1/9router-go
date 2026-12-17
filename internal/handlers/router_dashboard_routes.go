@@ -277,6 +277,9 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/keys", dashH.HandleCreateApiKey)
 	// Static segment before /api/keys/{id}, which would read "import" as an id.
 	r.Post("/api/keys/import", dashH.HandleImportApiKey)
+	// Bulk delete (#2659): the static segment precedes /api/keys/{id}, which
+	// would otherwise read "bulk" as an id and delete nothing while answering ok.
+	r.Delete("/api/keys/bulk", dashH.HandleBulkDeleteApiKeys)
 	r.Delete("/api/keys/{id}", dashH.HandleDeleteApiKey)
 	r.Put("/api/keys/{id}/toggle", dashH.HandleToggleApiKey)
 	r.Post("/api/keys/{id}/rotate", dashH.HandleRotateApiKey)

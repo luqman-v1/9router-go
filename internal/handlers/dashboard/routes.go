@@ -213,6 +213,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// before the parameterised /keys/{id} routes below, which would
 		// otherwise read "import" as an id.
 		r.Post("/keys/import", h.HandleImportApiKey)
+		// Bulk delete (#2659). Registered with the other static segment before
+		// the parameterised /keys/{id} below, which would otherwise read
+		// "bulk" as an id and delete nothing while answering ok.
+		r.Delete("/keys/bulk", h.HandleBulkDeleteApiKeys)
 		r.Delete("/keys/{id}", h.HandleDeleteApiKey)
 		r.Put("/keys/{id}/toggle", h.HandleToggleApiKey)
 		r.Post("/keys/{id}/rotate", h.HandleRotateApiKey)
