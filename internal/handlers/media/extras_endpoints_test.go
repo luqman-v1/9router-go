@@ -342,17 +342,18 @@ func TestHandleAudioVoices_unknownProvider(t *testing.T) {
 }
 
 func TestHandleAudioVoices_elevenlabs(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"voices":[{"voice_id":"21m00Tcm4TlvDq8ikWAM","name":"Rachel"}]}`))
-	}))
-	defer upstream.Close()
-
 	handler := chat.NewChatHandler(nil)
 	req := httptest.NewRequest("GET", "/v1/audio/voices?provider=elevenlabs", nil)
 	rec := httptest.NewRecorder()
-	handler.Client = upstream.Client()
+	handler.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.String() != "https://api.elevenlabs.io/v1/voices" {
+			t.Errorf("unexpected voices request: %s %s", r.Method, r.URL)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"voices":[{"voice_id":"21m00Tcm4TlvDq8ikWAM","name":"Rachel"}]}`)),
+		}, nil
+	})}
 	handler.HandleAudioVoices(rec, req)
 
 	if rec.Code != http.StatusOK {

@@ -31,9 +31,7 @@ func TestComboSeatAttemptBudgetAdvancesToNextMember(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 
-	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-ds', 'conn-gq')`); err != nil {
-		t.Fatal(err)
-	}
+	clearSeededConns(t, database)
 
 	dsData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": stalled.URL})
 	gqData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": healthy.URL})
@@ -94,9 +92,7 @@ func TestComboSeatAttemptBudgetUnsetAllowsRetries(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 
-	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-ds', 'conn-gq')`); err != nil {
-		t.Fatal(err)
-	}
+	clearSeededConns(t, database)
 
 	dsData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": stalled.URL})
 	gqData, _ := json.Marshal(map[string]any{"apiKey": "sk-test", "baseUrl": healthy.URL})
