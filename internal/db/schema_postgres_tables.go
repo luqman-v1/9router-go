@@ -559,6 +559,63 @@ var postgresTables = []pgTableDef{
 			"CREATE UNIQUE INDEX IF NOT EXISTS idx_key_templates_name ON key_templates(LOWER(name))",
 		},
 	},
+	{
+		// Eval runner (issue #2682): mirror of keiRouterTables' eval_suites.
+		name: "eval_suites",
+		columns: []pgColumn{
+			{"id", "TEXT PRIMARY KEY"},
+			{"name", "TEXT NOT NULL"},
+			{"description", "TEXT DEFAULT ''"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_eval_suites_updated ON eval_suites(updated_at)",
+		},
+	},
+	{
+		// Mirror of keiRouterTables' eval_cases.
+		name: "eval_cases",
+		columns: []pgColumn{
+			{"id", "TEXT PRIMARY KEY"},
+			{"suite_id", "TEXT NOT NULL"},
+			{"sort_order", "INTEGER NOT NULL DEFAULT 0"},
+			{"name", "TEXT NOT NULL"},
+			{"model", "TEXT DEFAULT ''"},
+			{"input_json", "TEXT NOT NULL DEFAULT '{}'"},
+			{"expected_strategy", "TEXT NOT NULL DEFAULT 'contains'"},
+			{"expected_value", "TEXT DEFAULT ''"},
+			{"tags_json", "TEXT DEFAULT ''"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_eval_cases_suite ON eval_cases(suite_id, sort_order)",
+		},
+	},
+	{
+		// Mirror of keiRouterTables' eval_runs.
+		name: "eval_runs",
+		columns: []pgColumn{
+			{"id", "TEXT PRIMARY KEY"},
+			{"suite_id", "TEXT NOT NULL"},
+			{"suite_name", "TEXT NOT NULL DEFAULT ''"},
+			{"target_type", "TEXT NOT NULL DEFAULT 'suite-default'"},
+			{"target_id", "TEXT DEFAULT ''"},
+			{"target_label", "TEXT NOT NULL DEFAULT ''"},
+			{"api_key_id", "TEXT DEFAULT ''"},
+			{"pass_rate", "INTEGER NOT NULL DEFAULT 0"},
+			{"total", "INTEGER NOT NULL DEFAULT 0"},
+			{"passed", "INTEGER NOT NULL DEFAULT 0"},
+			{"failed", "INTEGER NOT NULL DEFAULT 0"},
+			{"avg_latency_ms", "INTEGER NOT NULL DEFAULT 0"},
+			{"results_json", "TEXT NOT NULL DEFAULT '[]'"},
+			{"created_at", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_eval_runs_suite ON eval_runs(suite_id, created_at)",
+		},
+	},
 }
 
 // Teams port (issue #2676): the team row and the per-key billing
