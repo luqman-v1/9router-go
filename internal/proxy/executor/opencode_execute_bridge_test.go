@@ -1,10 +1,13 @@
 package executor
 
 import (
+	stdjson "encoding/json"
 	json "encoding/json/v2"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/proxy"
 )
 
 // chunkLine serializes one SSE data frame from a decoded value.
@@ -164,5 +167,51 @@ func TestBridgeJSON(t *testing.T) {
 	call := obj.Choices[0].Message.ToolCalls[0].Function
 	if call.Name != "get_weather" || call.Arguments != `{"city":"Jakarta"}` {
 		t.Fatalf("rewrite wrong: %+v", call)
+	}
+}
+
+func TestBridgePreservesExecuteAndFinishEvents(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     string
+		wantName string
+	}{
+		{"replay", `{"code":"print(1)"}`, "execute"},
+		{"rewrite", fullCallToolArgs(), "get_weather"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := NewOpenCodeExecuteBridgeWriter(rec)
+			mid := len(tc.args) / 2
+			start := chunkLine(t, choiceWrap(callDelta(map[string]any{"index": 0, "id": "c", "function": map[string]any{"name": "execute", "arguments": tc.args[:mid]}})))
+			end := chunkLine(t, choiceWrap(callDelta(map[string]any{"index": 0, "function": map[string]any{"arguments": tc.args[mid:]}})))
+			finish := chunkLine(t, choiceWrap(map[string]any{"index": 0, "finish_reason": "tool_calls", "delta": map[string]any{}}))
+			input := start + end + finish + "data: [DONE]\n\n"
+			if err := proxy.SSECopy(w, strings.NewReader(input), w.(interface{ Flush() }), nil); err != nil {
+				t.Fatal(err)
+			}
+			var payloads []string
+			for _, event := range strings.Split(rec.Body.String(), "\n\n") {
+				event = strings.TrimSpace(event)
+				if event == "" {
+					continue
+				}
+				if !strings.HasPrefix(event, "data: ") {
+					t.Fatalf("unexpected event: %q", event)
+				}
+				payload := strings.TrimPrefix(event, "data: ")
+				if payload != "[DONE]" && !stdjson.Valid([]byte(payload)) {
+					t.Fatalf("invalid SSE event: %q; output: %q", event, rec.Body.String())
+				}
+				payloads = append(payloads, payload)
+			}
+			wantCount := 3
+			if tc.name == "replay" {
+				wantCount = 4
+			}
+			if len(payloads) != wantCount || !strings.Contains(payloads[0], `"name":"`+tc.wantName+`"`) || !strings.Contains(payloads[len(payloads)-2], `"finish_reason":"tool_calls"`) || payloads[len(payloads)-1] != "[DONE]" {
+				t.Fatalf("unexpected events: %#v", payloads)
+			}
+		})
 	}
 }

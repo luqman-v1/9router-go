@@ -418,7 +418,9 @@ func (c *sseCopier) finish() error {
 			return c.writeDoneLine()
 		}
 		if !c.swallowInbandError(frag) {
-			_ = c.writeRaw(frag)
+			if err := c.writeRaw(frag); err != nil {
+				return err
+			}
 		}
 	}
 	if c.seenSSE {
@@ -432,11 +434,17 @@ func (c *sseCopier) finish() error {
 			}
 			return c.writeErrorClose()
 		}
-		_ = c.ensureBlank()
-		if !c.hasTerminal {
-			_ = c.writeRaw([]byte(sseTruncatedTerminal))
+		if err := c.ensureBlank(); err != nil {
+			return err
 		}
-		_ = c.writeRaw([]byte(sseDoneFrame))
+		if !c.hasTerminal {
+			if err := c.writeRaw([]byte(sseTruncatedTerminal)); err != nil {
+				return err
+			}
+		}
+		if err := c.writeRaw([]byte(sseDoneFrame)); err != nil {
+			return err
+		}
 		c.hasDone = true
 	}
 	return c.inbandFailure()
