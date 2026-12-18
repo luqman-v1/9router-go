@@ -81,18 +81,32 @@ func fetchZcodeUsage(ctx context.Context, jwt, deviceID string) usageResult {
 			}
 		}
 	}
-	if len(plans) == 0 && len(balances) == 0 {
-		return usageResult{plan: "ZCode", message: "ZCode connected. No plan grants reported for this account.", bare: true}
-	}
 
 	quotas := zcodeQuotaRows(plans, balances)
+	// The claimable campaign (e.g. Weekend Build) lives on a separate
+	// endpoint, and its preview is the ONLY place an unclaimed campaign
+	// appears: an account that has never claimed has no balance rows at
+	// all, so the preview must ride along even when quotas is empty —
+	// otherwise the tracker reports "No plan grants" and hides the very
+	// campaign the operator could claim. Its failure still must not hide
+	// the quota rows (or the empty-state message) below.
+	var claimable []zcodeClaimablePlan
+	if c, err := zcodeClaimable(ctx, jwt, deviceID); err == nil {
+		claimable = c
+	}
 	if len(quotas) == 0 {
-		return usageResult{plan: "ZCode", message: "ZCode connected. No usage rows reported.", bare: true}
+		res := usageResult{
+			plan:    "ZCode",
+			message: "ZCode connected. No plan grants reported for this account.",
+			bare:    true,
+		}
+		if len(claimable) > 0 {
+			res.extra = map[string]any{"claimable": claimable}
+		}
+		return res
 	}
 	res := usageResult{plan: "ZCode", quotas: quotas}
-	// The claimable campaign (e.g. Weekend Build) lives on a separate
-	// endpoint; a failure there must not hide the quota rows above.
-	if claimable, err := zcodeClaimable(ctx, jwt, deviceID); err == nil && len(claimable) > 0 {
+	if len(claimable) > 0 {
 		res.extra = map[string]any{"claimable": claimable}
 	}
 	return res
