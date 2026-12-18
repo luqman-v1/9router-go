@@ -116,6 +116,16 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/usage/{connectionId}/claude-reset-credits", dashH.HandleListClaudeResetCredits)
 	r.Post("/api/usage/{connectionId}/claude-reset-credits/consume", dashH.HandleConsumeClaudeResetCredit)
 
+	// Chaos Mode (OmniRoute parity, issue #2681): fan one task out to the
+	// selected providers and compare the answers. A dashboard action, so it
+	// rides the RequireDashboardAuth group this function is mounted under —
+	// the engine-key surface would lock the SPA's session cookie out.
+	chaosH := NewChaosHandler(repo, chatH)
+	r.Get("/api/chaos/config", chaosH.HandleGetChaosConfig)
+	r.Put("/api/chaos/config", chaosH.HandlePutChaosConfig)
+	r.Delete("/api/chaos/config", chaosH.HandleDeleteChaosConfig)
+	r.Post("/api/chaos/run", chaosH.HandleChaosRun)
+
 	// Free-pi ad surface. The creative is served to the dashboard, and the
 	// impression is reported only from the client's render event — an
 	// impression for an ad nobody saw is a false report to the advertiser whose

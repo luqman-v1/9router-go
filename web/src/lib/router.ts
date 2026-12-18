@@ -2,6 +2,7 @@ export type ActiveTab =
   | 'login'
   | 'endpoint'
   | 'playground'
+  | 'chaos'
   | 'connections'
   | 'models'
   | 'combos'
@@ -36,6 +37,7 @@ export const TAB_ROUTES: Record<ActiveTab, string> = {
   login: '/login',
   endpoint: '/dashboard/endpoint',
   playground: '/dashboard/playground',
+  chaos: '/dashboard/chaos',
   connections: '/dashboard/providers',
   models: '/dashboard/models',
   combos: '/dashboard/combos',
@@ -75,6 +77,8 @@ const ROUTE_TO_TAB: Record<string, ActiveTab> = {
   '/dashboard/endpoint': 'endpoint',
   '/dashboard/playground': 'playground',
   '/playground': 'playground',
+  '/dashboard/chaos': 'chaos',
+  '/chaos': 'chaos',
   '/endpoint': 'endpoint',
 
   // connections / providers
