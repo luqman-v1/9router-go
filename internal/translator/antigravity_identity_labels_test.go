@@ -7,8 +7,9 @@ import (
 	json "encoding/json/v2"
 )
 
-// Upstream 2ed59a16: the antigravity wrapper carries the native trajectory
-// labels beside the requestId.
+// Upstream 2ed59a16: the antigravity labels belong inside request, beside
+// sessionId. The v1internal envelope proto has no labels field, so a
+// wrapper-level labels is rejected with HTTP 400 "Unknown name labels".
 func TestAntigravityWrapperLabels(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -25,31 +26,36 @@ func TestAntigravityWrapperLabels(t *testing.T) {
 			if err != nil {
 				t.Fatalf("envelope: %v", err)
 			}
-			var wrapper struct {
-				RequestID string            `json:"requestId"`
-				Labels    map[string]string `json:"labels"`
-			}
+			var wrapper map[string]any
 			if err := json.Unmarshal(body, &wrapper); err != nil {
 				t.Fatalf("unmarshal: %v", err)
 			}
-			if len(wrapper.Labels) == 0 {
-				t.Fatalf("no labels in %s", body)
+			if _, ok := wrapper["labels"]; ok {
+				t.Fatalf("wrapper must not carry labels: %s", body)
 			}
-			if got := wrapper.Labels["used_claude"]; got != tc.wantUsed {
+			requestID, _ := wrapper["requestId"].(string)
+			inner, ok := wrapper["request"].(map[string]any)
+			if !ok {
+				t.Fatalf("inner request missing: %s", body)
+			}
+			labels, ok := inner["labels"].(map[string]any)
+			if !ok || len(labels) == 0 {
+				t.Fatalf("no labels in inner request: %s", body)
+			}
+			if got := labels["used_claude"]; got != tc.wantUsed {
 				t.Errorf("used_claude = %q, want %q", got, tc.wantUsed)
 			}
-			if got := wrapper.Labels["used_claude_conservative"]; got != tc.wantUsed {
+			if got := labels["used_claude_conservative"]; got != tc.wantUsed {
 				t.Errorf("used_claude_conservative = %q, want %q", got, tc.wantUsed)
 			}
-			// The labels describe the id's own trajectory and step.
-			parts := strings.Split(wrapper.RequestID, "/")
+			parts := strings.Split(requestID, "/")
 			if len(parts) != 5 {
-				t.Fatalf("requestId = %q", wrapper.RequestID)
+				t.Fatalf("requestId = %q", requestID)
 			}
-			if got := wrapper.Labels["trajectory_id"]; got != parts[3] {
+			if got := labels["trajectory_id"]; got != parts[3] {
 				t.Errorf("trajectory_id = %q, want the id's %q", got, parts[3])
 			}
-			if got := wrapper.Labels["last_step_index"]; got != "2" {
+			if got := labels["last_step_index"]; got != "2" {
 				t.Errorf("last_step_index = %q, want 2 (step is contents*2-1)", got)
 			}
 		})

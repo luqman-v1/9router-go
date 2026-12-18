@@ -462,9 +462,10 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 	}
 
 	// One identity per call: the wrapper's requestId and the labels riding
-	// inside the request beside sessionId are derived from the same
-	// trajectory and step, so the two can never contradict each other
-	// (upstream 2ed59a16).
+	// inside the request are derived from the same trajectory and step, so
+	// the two can never contradict each other (upstream 2ed59a16). Labels
+	// stay inside the request: the v1internal envelope proto has no labels
+	// field, so a wrapper-level labels gets HTTP 400 "Unknown name labels".
 	requestID := antigravityBuildRequestID(sess, modelName, "agent", contentCount)
 	var identityLabels map[string]string
 	if labels, ok := antigravityIdentityForID(requestID, modelName); ok {
@@ -495,11 +496,6 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 		// keeps its existing agent/<...>/<...>/<...>/<step> shape.
 		RequestID: requestID,
 		Request:   geminiBody,
-	}
-	// Native trajectory labels beside the id: the same labels the inner
-	// request carries.
-	if identityLabels != nil {
-		wrapper.Labels = identityLabels
 	}
 	out, err := json.Marshal(wrapper, json.Deterministic(true))
 	if err != nil {
