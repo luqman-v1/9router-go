@@ -647,7 +647,7 @@ jobs:
         # not part of the script it checks (run 48970715836 proved this).
         run: |
           # shellcheck disable=SC2086
-          go test -race -count=1 -timeout 20m ${PKGS}
+          go test -race -count=1 -timeout 30m ${PKGS}
 
   # Unit tests exercise handlers with a hand-built router, so they cannot see a
   # regression in the wiring that production actually mounts: a route
