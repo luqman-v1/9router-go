@@ -262,6 +262,11 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	if h.enforceTagBudget(w, r, ctx) {
 		return
 	}
+	// Per-session budget and iteration caps (#2721): the same ceilings on the
+	// Messages lane, whose runaway loops are Claude Code agent sessions.
+	if h.enforceSessionCaps(w, r, ctx) {
+		return
+	}
 	// Body-size input estimate for streams whose upstream ignores
 	// include_usage: the translator falls back to it in the terminal usage
 	// block so the client's meter still moves. Inline base64 media makes the

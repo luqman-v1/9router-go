@@ -92,6 +92,12 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	// #2716 Tag-based spend budgets; mirrors SQLite's goOnlyColumns entries.
 	{"usageHistory", "tags", "TEXT DEFAULT ''"},
 	{"apiKeys", "defaultTag", "TEXT DEFAULT ''"},
+	// #2721 Per-session budget and iteration caps (LiteLLM's
+	// max_budget_per_session / max_iterations); mirrors SQLite's goOnlyColumns
+	// entries.
+	{"apiKeys", "maxBudgetPerSession", "INTEGER DEFAULT 0"},
+	{"apiKeys", "maxIterations", "INTEGER DEFAULT 0"},
+	{"apiKeys", "requireSessionID", "INTEGER DEFAULT 0"},
 }
 
 type pgColumn struct {

@@ -94,6 +94,13 @@ func claudeSessionIDFromBody(body []byte) string {
 	if meta == nil {
 		return ""
 	}
+	// LiteLLM's metadata.session_id (#2721): a client-named session id rides
+	// the same metadata object the Claude Code user_id does, and this one
+	// decode serves both. An explicit session_id wins over the parsed
+	// user_id shape.
+	if sid, _ := meta["session_id"].(string); sid != "" {
+		return sid
+	}
 	userID, _ := meta["user_id"].(string)
 	return extractClaudeSessionIdFromUserId(userID)
 }

@@ -184,6 +184,43 @@ func RejectModelBudgetExhausted(w http.ResponseWriter, d budget.Decision, model 
 			model, budget.FormatMicros(d.Spend.Micros), budget.FormatMicros(d.Limits.LimitMicros), d.Limits.Period))
 }
 
+// RejectSessionBudgetExhausted answers a request whose session has spent its
+// per-session ceiling (issue #2721). The shape is the key budget's 402 — the
+// spend headers and the billing error envelope — because a client already
+// parsing one budget refusal reads both; the message names the session so a
+// runaway agent's operator can tell which loop was stopped. A session window
+// has no reset time: it ends when the agent ends it, so there is no
+// Retry-After to send.
+func RejectSessionBudgetExhausted(w http.ResponseWriter, sessionID string, spentMicros, limitMicros int64) {
+	w.Header().Set("X-Budget-Limit", budget.FormatMicros(limitMicros))
+	w.Header().Set("X-Budget-Spent", budget.FormatMicros(spentMicros))
+	handlerutil.WriteJSONError(w, http.StatusPaymentRequired,
+		fmt.Sprintf("Budget exhausted for session %q ($%s of $%s).",
+			sessionID, budget.FormatMicros(spentMicros), budget.FormatMicros(limitMicros)))
+}
+
+// RejectSessionIterationsExhausted answers a request whose session has spent
+// its iteration ceiling (issue #2721). The status is 429 with the
+// insufficient_quota type — the session's allowance is spent, the same
+// semantic the lifetime token quota's refusal carries — and errclass
+// classifies that type as request-scoped, so a combo failover reading the
+// refusal never cools a provider for the session's own cap.
+func RejectSessionIterationsExhausted(w http.ResponseWriter, sessionID string, used, limit int) {
+	w.Header().Set("X-Session-Iteration-Limit", strconv.Itoa(limit))
+	w.Header().Set("X-Session-Iteration-Used", strconv.Itoa(used))
+	handlerutil.WriteJSONErrorType(w, http.StatusTooManyRequests, "insufficient_quota", "insufficient_quota",
+		fmt.Sprintf("Iteration budget exhausted for session %q (%d/%d calls).", sessionID, used, limit))
+}
+
+// RejectSessionIDRequired answers a request whose key demands a session id
+// (issue #2721, LiteLLM's require_trace_id). 400: the request is missing a
+// required attribution field, not out of budget — the caps cannot be measured
+// on a call that names no session.
+func RejectSessionIDRequired(w http.ResponseWriter) {
+	handlerutil.WriteJSONError(w, http.StatusBadRequest,
+		"session id required: send metadata.session_id in the body or a session header (x-session-id)")
+}
+
 // rejectQuotaExhausted answers a key that has spent its lifetime token budget.
 //
 // The status is 429: the request is refused because the caller is over its
