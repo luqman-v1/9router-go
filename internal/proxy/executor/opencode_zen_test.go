@@ -252,6 +252,21 @@ func TestForwardOpencodeZen_ChatLaneFromResponsesClient(t *testing.T) {
 	}
 }
 
+func TestServesMessagesEndpoint_MultiLane(t *testing.T) {
+	if !ServesMessagesEndpoint("commandcode-goat", "deepseek/deepseek-v4.1-flash") {
+		t.Fatal("commandcode-goat deepseek/deepseek-v4.1-flash should serve /messages")
+	}
+	if ServesMessagesEndpoint("commandcode-goat", "openai/gpt-6.2-sol") {
+		t.Fatal("commandcode-goat openai/gpt-6.2-sol should not serve /messages")
+	}
+	if ServesMessagesEndpoint("opencode-zen", "deepseek-v4-pro") {
+		t.Fatal("curated opencode-zen deepseek-v4-pro should stay chat-only")
+	}
+	if ServesMessagesEndpoint("opencode-go", "deepseek-v4.1-flash") {
+		t.Fatal("opencode-go deepseek-v4.1-flash should not bypass OpenAI translation")
+	}
+}
+
 // Prior-turn reasoning items cannot be validated across rotated accounts.
 func TestNormalizeZenResponsesBody_StripsReasoningContinuity(t *testing.T) {
 	in := `{"model":"muse-spark-1.3","input":[

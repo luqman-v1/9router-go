@@ -68,7 +68,17 @@ func isRelayConfig(cfg *providers.ProviderConfig) bool {
 // format instead of being translated to OpenAI first.
 func ServesMessagesEndpoint(provider, model string) bool {
 	formats, declared := providers.GetModelFormats(provider, model)
-	return declared && formats.TargetFormat == providers.FormatClaude
+	if !declared {
+		return false
+	}
+	switch provider {
+	case "commandcode-goat", "cmc-goat":
+		// Command Code's /models feed declares supported_endpoints per model and
+		// ForwardCommandcodeGoat routes every FormatClaude-capable model to /messages.
+		return formats.SupportsFormat(providers.FormatClaude)
+	default:
+		return formats.TargetFormat == providers.FormatClaude
+	}
 }
 
 // zenTargetFormat reports which of the three lanes a request must travel on.

@@ -51,7 +51,15 @@ func ForwardCommandcodeGoat(w http.ResponseWriter, req *Request) error {
 		return fmt.Errorf("ForwardCommandcodeGoat: missing model")
 	}
 	target := providers.CommandcodeGoatTarget(cleanModel)
-	if translator.IsResponsesClient(reqCtx(req)) {
+	switch {
+	case req.ClaudeClient && !translator.IsResponsesClient(reqCtx(req)):
+		// ClaudeClient is only Anthropic-shaped when the handler kept it in Claude
+		// format (ServesMessagesEndpoint). Route multi-lane models only if they
+		// actually declare /messages support; otherwise stay on target.
+		if mf, ok := providers.GetModelFormats("commandcode-goat", cleanModel); ok && mf.SupportsFormat(providers.FormatClaude) {
+			target = providers.FormatClaude
+		}
+	case translator.IsResponsesClient(reqCtx(req)):
 		if mf, ok := providers.GetModelFormats("commandcode-goat", cleanModel); ok && mf.SupportsFormat(providers.FormatOpenAIResponses) {
 			target = providers.FormatOpenAIResponses
 		}
@@ -162,7 +170,10 @@ func forwardCommandcodeGoatChat(w http.ResponseWriter, req *Request, cleanModel 
 		return err
 	}
 	if req.IsStream {
-		return execSSEStream(w, resp.Body, req)
+		stallReader := proxy.NewStallReaderWithContext(reqCtx(req), resp.Body,
+			req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "commandcode-goat-chat")
+		defer func() { _ = stallReader.Close() }()
+		return execSSEStream(w, stallReader, req)
 	}
 	return jsonResponse(req.Ctx, w, resp.Body, req.TranslateResp, req.ResponseBuf)
 }
@@ -207,7 +218,7 @@ func forwardCommandcodeGoatResponses(w http.ResponseWriter, req *Request, cleanM
 func forwardCommandcodeGoatMessages(w http.ResponseWriter, req *Request, cleanModel string) error {
 	body := req.Body
 	switch {
-	case req.ClaudeClient && !translator.IsResponsesClient(reqCtx(req)):
+	case req.ClaudeClient && !translator.IsResponsesClient(reqCtx(req)) && ServesMessagesEndpoint("commandcode-goat", cleanModel):
 		// The client already speaks the Messages wire format.
 	case translator.IsResponsesClient(reqCtx(req)):
 		converted, err := zenChatLaneBody(req.Body)
@@ -230,9 +241,23 @@ func forwardCommandcodeGoatMessages(w http.ResponseWriter, req *Request, cleanMo
 		return err
 	}
 	if req.IsStream {
-		return handleClaudeMessagesStream(w, req, resp.Body)
+		stallReader := proxy.NewStallReaderWithContext(reqCtx(req), resp.Body,
+			req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "commandcode-goat-messages")
+		defer func() { _ = stallReader.Close() }()
+		return handleClaudeMessagesStream(w, req, stallReader)
 	}
 	return handleClaudeMessagesNonStream(w, req, resp.Body)
+}
+
+// validCommandcodeSessionID reports whether id satisfies Command Code's
+// CommandCode-Session-Id contract (1..256 printable ASCII, not "null"/"undefined").
+func validCommandcodeSessionID(id string) bool {
+	if id == "" || id == "null" || id == "undefined" || len(id) > 256 {
+		return false
+	}
+	return strings.IndexFunc(id, func(r rune) bool {
+		return r < ' ' || r > '~'
+	}) < 0
 }
 
 // commandcodeGoatDial posts one already-shaped body to one lane.
@@ -243,6 +268,31 @@ func commandcodeGoatDial(ctx context.Context, req *Request, url string, body []b
 	}
 	for k, v := range commandcodeGoatHeaders(req) {
 		httpReq.Header.Set(k, v)
+	}
+	// Preserve client anthropic-version on /messages, defaulting to 2023-06-01 when unset.
+	if strings.HasSuffix(url, commandcodeGoatMessagesPath) {
+		if ver := handlerutil.GetClientAnthropicVersion(reqCtx(req)); ver != "" {
+			httpReq.Header.Set("anthropic-version", ver)
+		} else if httpReq.Header.Get("anthropic-version") == "" {
+			httpReq.Header.Set("anthropic-version", "2023-06-01")
+		}
+		if beta := handlerutil.GetClientAnthropicBeta(reqCtx(req)); beta != "" && httpReq.Header.Get("anthropic-beta") == "" {
+			httpReq.Header.Set("anthropic-beta", beta)
+		}
+	}
+	// Use the conversation ID, not an account-wide or per-request ID.
+	id := req.SessionID
+	if !validCommandcodeSessionID(id) {
+		if rawKey := commandcodeSessionKey(body, "", req.ConnectionID); rawKey != "" {
+			// Normalize body-derived keys (which may contain NUL bytes or exceed 256 chars)
+			// into a deterministic UUID so CommandCode-Session-Id is always valid ASCII.
+			id = commandcodeSessionUUID(rawKey)
+		} else {
+			id = ""
+		}
+	}
+	if validCommandcodeSessionID(id) {
+		httpReq.Header.Set("CommandCode-Session-Id", id)
 	}
 	if httpReq.Header.Get("Accept") == "" {
 		httpReq.Header.Set("Accept", "application/json")
