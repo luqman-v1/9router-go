@@ -25,6 +25,7 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	s := DefaultSettings()
 	applyRTKSettings(s, raw)
 	applyTagBudgetSettings(s, raw)
+	applyModelBudgetSettings(s, raw)
 	applyPromptSettings(s, raw)
 	applyHeadroomSettings(s, raw)
 	applyCacheSettings(s, raw)
@@ -426,6 +427,43 @@ func applyTagBudgetSettings(s *SettingsData, raw map[string]any) {
 	}
 	if len(out) > 0 {
 		s.TagBudgets = out
+	}
+}
+
+// applyModelBudgetSettings parses the per-model spend ceilings (issue #2718).
+// An entry key names a model exactly or as a glob in the same spelling the
+// operator wrote — matching is case-insensitive at the gate, so the key is
+// only trimmed here. An entry that arms no ceiling is dropped so a typo reads
+// as absent rather than as a budget that never fires.
+func applyModelBudgetSettings(s *SettingsData, raw map[string]any) {
+	m, ok := raw["modelBudgets"].(map[string]any)
+	if !ok || len(m) == 0 {
+		return
+	}
+	out := make(map[string]TagBudgetConfig, len(m))
+	for k, v := range m {
+		model := strings.TrimSpace(k)
+		if model == "" {
+			continue
+		}
+		entry, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		cfg := TagBudgetConfig{}
+		if n, ok := entry["limitMicros"].(float64); ok && n > 0 {
+			cfg.LimitMicros = int64(n)
+		}
+		if p, ok := entry["period"].(string); ok {
+			cfg.Period = strings.ToLower(strings.TrimSpace(p))
+		}
+		if cfg.LimitMicros <= 0 {
+			continue
+		}
+		out[model] = cfg
+	}
+	if len(out) > 0 {
+		s.ModelBudgets = out
 	}
 }
 

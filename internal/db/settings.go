@@ -208,7 +208,13 @@ type SettingsData struct {
 	// keys, and a tag whose measured spend has reached its ceiling refuses
 	// the request with the key budget's 402. Nil means no tag budget is
 	// configured, which is the default and leaves every request untouched.
-	TagBudgets              map[string]TagBudgetConfig `json:"tagBudgets,omitempty"`
+	TagBudgets map[string]TagBudgetConfig `json:"tagBudgets,omitempty"`
+	// ModelBudgets caps spend per model (issue #2718), the same shape the tag
+	// budget's entry carries: one USD-micros ceiling over one budgetPeriod
+	// window per entry, whose key names a model exactly or as a glob. Nil
+	// means no model budget is configured, which is the default and leaves
+	// every request untouched.
+	ModelBudgets            map[string]TagBudgetConfig `json:"modelBudgets,omitempty"`
 	CavemanEnabled          bool                       `json:"cavemanEnabled"`
 	CavemanMode             string                     `json:"cavemanMode,omitempty"`
 	CavemanLevel            string                     `json:"cavemanLevel"`
@@ -512,6 +518,7 @@ func cloneSettings(s *SettingsData) *SettingsData {
 	out.RTKCategories = cloneBoolMap(s.RTKCategories)
 	out.RTKFilters = cloneBoolMap(s.RTKFilters)
 	out.TagBudgets = cloneTagBudgets(s.TagBudgets)
+	out.ModelBudgets = cloneTagBudgets(s.ModelBudgets)
 	out.ComboStrategies = cloneComboStrategies(s.ComboStrategies)
 	out.ProviderStrategies = cloneProviderStrategies(s.ProviderStrategies)
 	out.CapacityAdapter = cloneCapacityAdapters(s.CapacityAdapter)
