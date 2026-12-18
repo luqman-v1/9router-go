@@ -23,6 +23,8 @@ func ForwardWorkBuddy(w http.ResponseWriter, req *Request) error {
 		return fmt.Errorf("transform workbuddy body: %w", err)
 	}
 	repaired := repairWorkbuddyHistory(sanitizeWorkbuddyBody(envelope))
+	// ForwardOpenAI only selects Accept; the body is sent unchanged.
+	repaired["stream"] = true
 	body, err := marshalStable(repaired)
 	if err != nil {
 		return fmt.Errorf("marshal workbuddy body: %w", err)

@@ -363,6 +363,17 @@ func codebuddyHeaders(req *Request, cfg *providers.ProviderConfig, body []byte) 
 		"X-Agent-Intent":              "craft",
 		"X-Agent-Purpose":             "conversation",
 	}
+	// Experimental intl parity from CodeBuddyIDE 4.12.2; keep CN and ck_ lanes unchanged.
+	if req.Provider == "codebuddy-intl" && !strings.HasPrefix(req.APIKey, "ck_") {
+		h["X-Request-ID"] = convReqID
+		h["X-Trace-ID"] = convReqID
+		var payload struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(body, &payload) == nil && payload.Model != "" {
+			h["X-Model-ID"] = payload.Model
+		}
+	}
 	if req != nil && strings.HasPrefix(req.APIKey, "ck_") {
 		h["Authorization"] = "Bearer " + req.APIKey
 		h["X-API-Key"] = req.APIKey
