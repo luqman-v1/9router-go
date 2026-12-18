@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -33,6 +34,62 @@ func zcodeOAuthOrigin() string {
 		return v
 	}
 	return "https://zcode.z.ai"
+}
+
+// zcodeLoginAppVersion is the shipped client's package version, mirrored
+// from buildCliZCodeSourceHeaders in the ZCode 4.2.1 bundle. The executor
+// lane pins the same version (zcodeAppVersion in internal/proxy/executor);
+// keep the two in step when recapturing.
+const zcodeLoginAppVersion = "4.2.1"
+
+// zcodeLoginHeaders mirrors the shipped client's source headers for the
+// device-flow init/poll calls. The account's device registration is
+// fingerprinted at login, so a plain Go-http-client login is what ties the
+// account to a non-official client thereafter.
+func zcodeLoginHeaders() map[string]string {
+	return map[string]string{
+		"User-Agent":          "ZCode/" + zcodeLoginAppVersion,
+		"X-ZCode-App-Version": zcodeLoginAppVersion,
+		"X-Title":             "Z Code@electron",
+		"HTTP-Referer":        zcodeOAuthOrigin(),
+		"X-Release-Channel":   "production",
+		"X-Platform":          zcodeLoginPlatform(),
+		"X-Os-Category":       zcodeLoginOSCategory(),
+	}
+}
+
+func zcodeLoginPlatform() string {
+	platform := runtime.GOOS
+	if platform == "windows" {
+		platform = "win32"
+	}
+	arch := runtime.GOARCH
+	switch arch {
+	case "amd64":
+		arch = "x64"
+	case "386":
+		arch = "ia32"
+	}
+	return platform + "-" + arch
+}
+
+func zcodeLoginOSCategory() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "macos"
+	case "windows":
+		return "windows"
+	default:
+		return "linux"
+	}
+}
+
+func applyZcodeLoginHeaders(req *http.Request) {
+	// Direct map assignment keeps the client's header casing on the wire;
+	// Header.Set would canonicalize to Go's MIME form.
+	for k, v := range zcodeLoginHeaders() {
+		req.Header[k] = []string{v}
+	}
 }
 
 // zcodeStart begins a ZCode device-code (CLI) OAuth flow.
@@ -65,6 +122,7 @@ func zcodeStartContext(ctx context.Context, provider string) (map[string]any, er
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+pollToken)
+	applyZcodeLoginHeaders(req)
 
 	resp, err := deviceClient.Do(req)
 	if err != nil {
@@ -144,6 +202,7 @@ func zcodePollContext(ctx context.Context, provider, flowID string, session map[
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+pollToken)
+	applyZcodeLoginHeaders(req)
 
 	resp, err := deviceClient.Do(req)
 	if err != nil {

@@ -479,7 +479,7 @@ func ForwardZcode(w http.ResponseWriter, req *Request) error {
 }
 
 // zcodeDoRequest sends one shaped Anthropic-format request to the plan endpoint.
-func zcodeDoRequest(ctx context.Context, client *http.Client, baseURL, jwt string, body []byte, isStream bool, sessionID, requestID, deviceMid string) (*http.Response, error) {
+func zcodeDoRequest(ctx context.Context, client *http.Client, baseURL, jwt string, body []byte, isStream bool, sessionID, requestID, deviceMid string, stealth bool) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -501,6 +501,9 @@ func zcodeDoRequest(ctx context.Context, client *http.Client, baseURL, jwt strin
 	} else {
 		headers["accept"] = "application/json"
 	}
+	if stealth {
+		return forwardStealthZcode(ctx, client, headers, body, baseURL)
+	}
 	return proxy.DoRequest(ctx, client, "POST", baseURL, headers, body)
 }
 
@@ -515,9 +518,10 @@ func (e *zcodeNoJWTError) Error() string {
 // short backoff. Any other status is returned untouched so the caller's
 // account rotation and error classification keep working.
 func zcodePostWithRetry(req *Request, jwt string, body []byte, sessionID, requestID, deviceMid string) (*http.Response, error) {
+	useStealth := zcodeUsesStealth(req.Config)
 	var lastResp *http.Response
 	for attempt := 0; attempt < zcodeConcurrencyRetries; attempt++ {
-		resp, err := zcodeDoRequest(req.Ctx, req.Client, req.Config.BaseURL, jwt, body, req.IsStream, sessionID, requestID, deviceMid)
+		resp, err := zcodeDoRequest(req.Ctx, req.Client, req.Config.BaseURL, jwt, body, req.IsStream, sessionID, requestID, deviceMid, useStealth)
 		if err != nil {
 			return nil, err
 		}
