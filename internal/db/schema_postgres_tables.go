@@ -645,6 +645,38 @@ var postgresTables = []pgTableDef{
 			{"updated_at", "TEXT NOT NULL"},
 		},
 	},
+
+	// Agent-session usage aggregation (issue #2710, mirror of agentSessionTables /
+	// OmniRoute migration 229). One aggregate row per coding-agent session, keyed
+	// by an opaque fingerprint of the client key and the client's session id.
+	{
+		name: "agent_sessions",
+		columns: []pgColumn{
+			{"id", "TEXT PRIMARY KEY"},
+			// The masked CLIENT key the usageHistory row attributes the request
+			// to (#365); '' for unattributed requests.
+			{"client_key", "TEXT NOT NULL DEFAULT ''"},
+			// NULL for sessions created by the idle-window join.
+			{"client_session_id", "TEXT"},
+			{"first_seen_at", "TEXT NOT NULL"},
+			{"last_seen_at", "TEXT NOT NULL"},
+			{"request_count", "BIGINT NOT NULL DEFAULT 0"},
+			{"error_count", "BIGINT NOT NULL DEFAULT 0"},
+			// input is cache-inclusive; output includes reasoning.
+			{"tokens_input", "BIGINT NOT NULL DEFAULT 0"},
+			{"tokens_output", "BIGINT NOT NULL DEFAULT 0"},
+			{"tokens_cache_read", "BIGINT NOT NULL DEFAULT 0"},
+			{"tokens_cache_creation", "BIGINT NOT NULL DEFAULT 0"},
+			{"tokens_reasoning", "BIGINT NOT NULL DEFAULT 0"},
+			{"cost", "DOUBLE PRECISION NOT NULL DEFAULT 0"},
+			{"last_provider", "TEXT"},
+			{"last_model", "TEXT"},
+			{"last_connection_id", "TEXT"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_agent_sessions_key_last_seen ON agent_sessions(client_key, last_seen_at DESC)",
+		},
+	},
 }
 
 // Teams port (issue #2676): the team row and the per-key billing

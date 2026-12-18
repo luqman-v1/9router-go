@@ -375,6 +375,12 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// on the real server.
 		r.Get("/jobs", h.HandleGetJobs)
 
+		// Agent-session usage aggregation (issue #2710): the per-session
+		// usage listing behind the usage dashboard's drill-down. Registered
+		// in SetupDashboardRoutes too — this table is mounted by tests only;
+		// a route added here alone 404s on the real server.
+		r.Get("/agent-sessions", h.HandleGetAgentSessions)
+
 		// Connection assessment engine (issue #2683): POST runs one
 		// probe/categorize/self-heal sweep, GET reads the stored verdicts.
 		// Registered in SetupDashboardRoutes too — this table is mounted by

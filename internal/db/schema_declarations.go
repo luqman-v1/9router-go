@@ -526,6 +526,52 @@ var assessmentTables = []tableDef{
 	},
 }
 
+// agentSessionTables is the Go-only table backing per-agent-session usage
+// aggregation (issue #2710, mirror of OmniRoute migration 229 /
+// lib/db/agentSessions.ts): one aggregate row per coding-agent session, keyed
+// by an opaque fingerprint of the client key and the client's session id.
+// Requests without an explicit client session id join the key's most recent
+// anonymous session (client_session_id IS NULL) seen within the idle window.
+// Written from inside WriteUsageBundle's transaction, so a usage row and its
+// session counters always move together. Column names and shapes follow the
+// upstream migration so a Go database stays readable by a future upstream
+// port of the same feature.
+var agentSessionTables = []tableDef{
+	{
+		name: "agent_sessions",
+		columns: [][2]string{
+			{"id", "TEXT PRIMARY KEY"},
+			// The masked CLIENT key the usageHistory row attributes the
+			// request to (#365); '' for unattributed requests. Scoping by
+			// key is what keeps one key from writing into another's session.
+			{"client_key", "TEXT NOT NULL DEFAULT ''"},
+			// The client's own session id; NULL for sessions created by the
+			// idle-window join, which is what the join looks up.
+			{"client_session_id", "TEXT"},
+			{"first_seen_at", "TEXT NOT NULL"},
+			{"last_seen_at", "TEXT NOT NULL"},
+			{"request_count", "INTEGER NOT NULL DEFAULT 0"},
+			{"error_count", "INTEGER NOT NULL DEFAULT 0"},
+			// input is cache-inclusive (the way the usage extractors report
+			// prompt tokens); output includes reasoning.
+			{"tokens_input", "INTEGER NOT NULL DEFAULT 0"},
+			{"tokens_output", "INTEGER NOT NULL DEFAULT 0"},
+			{"tokens_cache_read", "INTEGER NOT NULL DEFAULT 0"},
+			{"tokens_cache_creation", "INTEGER NOT NULL DEFAULT 0"},
+			{"tokens_reasoning", "INTEGER NOT NULL DEFAULT 0"},
+			{"cost", "REAL NOT NULL DEFAULT 0"},
+			{"last_provider", "TEXT"},
+			{"last_model", "TEXT"},
+			{"last_connection_id", "TEXT"},
+		},
+		indexes: []string{
+			// Serves both the idle-window lookup and the dashboard's
+			// per-key listing.
+			"CREATE INDEX IF NOT EXISTS idx_agent_sessions_key_last_seen ON agent_sessions(client_key, last_seen_at DESC)",
+		},
+	},
+}
+
 var supersededIndexes = []string{
 	"DROP INDEX IF EXISTS idx_ca_ts_prov",
 	"DROP INDEX IF EXISTS idx_ca_ts_model",

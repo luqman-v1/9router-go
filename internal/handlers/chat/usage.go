@@ -11,6 +11,7 @@ import (
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/detection"
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/observ"
@@ -188,6 +189,25 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		// #2716: the tags the budget gate measured this request under, so the
 		// next one reads its spend from the rows its own turns wrote.
 		Tags: tagLedgerAttribution(ctx),
+	}
+	// The agent-session aggregate (#2710): the session identity rides the ctx
+	// the chat handlers built, and the counters upsert inside the bundle's
+	// transaction, so they always move with the usage row.
+	bundle.Session = &db.AgentSessionUpsert{
+		ClientKey:       clientKey,
+		ClientSessionID: handlerutil.GetSessionID(ctx),
+		Provider:        info.Provider,
+		Model:           info.Model,
+		ConnectionID:    info.ConnectionID,
+		Cost:            cost,
+		Success:         true,
+		Tokens: db.AgentSessionTokens{
+			Input:         int64(usage.PromptTokens),
+			Output:        int64(usage.CompletionTokens),
+			CacheRead:     int64(cachedTokens),
+			CacheCreation: int64(cacheCreationTokens),
+			Reasoning:     int64(usage.ReasoningTokens()),
+		},
 	}
 
 	// Prometheus mirrors the row that was just inserted: a request is counted

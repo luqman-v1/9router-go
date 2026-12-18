@@ -167,6 +167,11 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// (a tests-only table); a route added there alone 404s on a production boot.
 	r.Get("/api/jobs", dashH.HandleGetJobs)
 
+	// Agent-session usage aggregation (issue #2710): the per-session usage
+	// listing. Registered here (the real server's dashboard group, under
+	// RequireDashboardAuth) as well as in dashboard.RegisterRoutes.
+	r.Get("/api/agent-sessions", dashH.HandleGetAgentSessions)
+
 	// Connection assessment engine (issue #2683): POST runs one
 	// probe/categorize/self-heal sweep over a scope, GET reads the stored
 	// verdicts. Registered here and in dashboard.RegisterRoutes (a tests-only
