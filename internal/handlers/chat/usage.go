@@ -189,6 +189,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		// #2716: the tags the budget gate measured this request under, so the
 		// next one reads its spend from the rows its own turns wrote.
 		Tags: tagLedgerAttribution(ctx),
+		// #2712: the client's per-run cost tag, stored verbatim on the row
+		// so GET /api/usage/by-run returns this call under its run.
+		SessionTag: handlerutil.GetRunTag(ctx),
 	}
 	// The agent-session aggregate (#2710): the session identity rides the ctx
 	// the chat handlers built, and the counters upsert inside the bundle's

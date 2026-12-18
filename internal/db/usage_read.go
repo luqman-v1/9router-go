@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 )
 
 // usageHistoryColumns is the projection every usageHistory reader shares.
@@ -234,6 +235,93 @@ func (r *Repo) GetRecentUsageHistory(limit int) ([]UsageHistoryRow, error) {
 		return nil, fmt.Errorf("iterate recent usageHistory: %w", err)
 	}
 	return res, nil
+}
+
+// UsageByRunRow is one usageHistory call tagged with the queried run id
+// (#2712). The token splits come off the row's tokens JSON, the same payload
+// the dashboard bills from; RequestID is the ledger row's own id, the
+// per-request correlation key this fork's single ledger carries.
+type UsageByRunRow struct {
+	Timestamp           string
+	Provider            string
+	Model               string
+	TokensInput         int
+	TokensOutput        int
+	TokensCacheRead     int
+	TokensCacheCreation int
+	TokensReasoning     int
+	AmountUSD           float64
+	RequestID           string
+}
+
+// usageByRunQuery is the by-run exact-match read. The order is the contract
+// (newest first), and id DESC breaks same-second ties by insert order —
+// usageHistory.timestamp is second-precision, so a run's burst of calls share
+// one timestamp and only the row id knows which came later. The equality seeks
+// idx_uh_session_tag.
+const usageByRunQuery = `SELECT id, timestamp, COALESCE(provider, ''), COALESCE(model, ''),
+       COALESCE(promptTokens, 0), COALESCE(completionTokens, 0), COALESCE(cost, 0.0), COALESCE(tokens, '{}')
+	FROM usageHistory
+	WHERE sessionTag = ?
+	ORDER BY timestamp DESC, id DESC`
+
+// GetUsageByRunTag returns the per-call rows one tagged run spent, newest
+// first. An empty run tag returns nothing rather than the untagged rows: an
+// absent header is not a run, and no caller may read the untagged traffic as
+// one.
+func (r *Repo) GetUsageByRunTag(runTag string) ([]UsageByRunRow, error) {
+	if runTag == "" {
+		return nil, nil
+	}
+	rows, err := r.db.Query(usageByRunQuery, runTag) //nolint:noctx
+	if err != nil {
+		return nil, fmt.Errorf("query usageHistory by run tag: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var res []UsageByRunRow
+	for rows.Next() {
+		var (
+			row      UsageByRunRow
+			id       int64
+			tokensJS string
+		)
+		if err := rows.Scan(&id, &row.Timestamp, &row.Provider, &row.Model,
+			&row.TokensInput, &row.TokensOutput, &row.AmountUSD, &tokensJS); err != nil {
+			return nil, fmt.Errorf("scan usageHistory by run tag: %w", err)
+		}
+		row.RequestID = strconv.FormatInt(id, 10)
+		row.TokensCacheRead = extractCachedTokens(tokensJS)
+		row.TokensCacheCreation, row.TokensReasoning = tokenSplitExtras(tokensJS)
+		res = append(res, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate usageHistory by run tag: %w", err)
+	}
+	return res, nil
+}
+
+// tokenSplitExtras reads the cache-creation and reasoning buckets off the
+// tokens JSON the chat lane writes. The decoder yields float64 for every
+// number here, so the reads are pointer-guarded like extractCachedTokens.
+func tokenSplitExtras(raw string) (cacheCreation, reasoning int) {
+	if raw == "" {
+		return 0, 0
+	}
+	var tokens struct {
+		CacheCreation *float64 `json:"cache_creation_input_tokens"`
+		Reasoning     *float64 `json:"reasoning_tokens"`
+	}
+	if json.Unmarshal([]byte(raw), &tokens) != nil {
+		return 0, 0
+	}
+	if tokens.CacheCreation != nil && *tokens.CacheCreation > 0 {
+		cacheCreation = int(*tokens.CacheCreation)
+	}
+	if tokens.Reasoning != nil && *tokens.Reasoning > 0 {
+		reasoning = int(*tokens.Reasoning)
+	}
+	return cacheCreation, reasoning
 }
 
 // extractCachedTokens reads cached prompt tokens from the raw tokens JSON payload,

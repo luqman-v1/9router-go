@@ -115,6 +115,9 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		sessionID = claudeSessionIDFromBody(body)
 	}
 	ctx := handlerutil.WithSessionID(r.Context(), sessionID)
+	// #2712: the run tag rides the same context the session id does, so the
+	// usage bundle below persists it with the request's row.
+	ctx = handlerutil.WithRunTag(ctx, r.Header.Get(handlerutil.RunTagHeader))
 	// One settings read, one model resolution, one jailbreak lookup per
 	// request: every later helper that needs any of them takes it from these
 	// holders instead of querying SQLite again.

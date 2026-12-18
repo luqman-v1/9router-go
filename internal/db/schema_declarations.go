@@ -133,6 +133,10 @@ var goOnlyColumns = [][3]string{
 	// itself wrote. An empty column reads as "no tags", which every row
 	// written before the feature carries.
 	{"usageHistory", "tags", "TEXT DEFAULT ''"},
+	// #2712 Per-run cost allocation: the client's x-omniroute-session-id run
+	// tag, stored verbatim so GET /api/usage/by-run returns the exact
+	// per-call cost rows one tagged run spent. Empty for untagged requests.
+	{"usageHistory", "sessionTag", "TEXT DEFAULT ''"},
 	// #2716 The tag a key's requests inherit when the request names none of
 	// its own (LiteLLM's virtual-key tags): one normalized tag, empty for no
 	// inheritance. Stored normalized so the ledger write needs no re-normalize.

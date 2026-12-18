@@ -168,6 +168,9 @@ var postgresTables = []pgTableDef{
 			{"tokens", "TEXT"},
 			{"meta", "TEXT"},
 			{"clientKey", "TEXT DEFAULT ''"},
+			// #2712 Per-run cost allocation: mirror of the SQLite column;
+			// indexed below for the by-run exact-match read.
+			{"sessionTag", "TEXT DEFAULT ''"},
 		},
 		indexes: []string{
 			"CREATE INDEX IF NOT EXISTS idx_uh_ts ON usageHistory(timestamp DESC)",
@@ -183,6 +186,8 @@ var postgresTables = []pgTableDef{
 			// columns. The superseded drops below remove the narrow pair.
 			"CREATE INDEX IF NOT EXISTS idx_uh_apikey_tok ON usageHistory(apiKey, id, promptTokens, completionTokens)",
 			"CREATE INDEX IF NOT EXISTS idx_uh_clientkey_tok ON usageHistory(clientKey, id, promptTokens, completionTokens)",
+			// #2712: the by-run exact-match read (WHERE sessionTag = ?).
+			"CREATE INDEX IF NOT EXISTS idx_uh_session_tag ON usageHistory(sessionTag)",
 			"CREATE INDEX IF NOT EXISTS idx_uh_prov_tok ON usageHistory(provider, id, promptTokens, completionTokens)",
 			"CREATE INDEX IF NOT EXISTS idx_uh_analytics ON usageHistory(timestamp, provider, model, status, promptTokens, completionTokens, cost)",
 			// The per-key lifetime token quota sums prompt+completion tokens
