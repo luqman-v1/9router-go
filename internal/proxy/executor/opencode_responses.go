@@ -207,6 +207,13 @@ func opencodeResponsesBody(req *Request, requestedModel, cleanModel string) ([]b
 	transformedBody, toolNameMap := shapeOpenCodeFreeBody(transformedBody, true, cleanModel)
 	injected := openCodeInjectedWebToolNames(preShapeBody, transformedBody)
 	transformedBody = translator.ApplyFingerprintSystemPrompt(transformedBody)
+	// The CLI carries prompt_cache_key=<root session> on every Responses
+	// request (captured from opencode v2.6.4); the gate fingerprints that
+	// field set, so the free lane sets it from the same session hint the
+	// headers below travel on.
+	if hint := opencodeSessionHint(req, true); hint != "" {
+		transformedBody = withJSONFields(transformedBody, map[string]any{"prompt_cache_key": hint})
+	}
 	req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
 	return transformedBody, injected, nil
 }

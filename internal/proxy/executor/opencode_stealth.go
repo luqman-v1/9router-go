@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -392,11 +393,24 @@ func generateOpenCodeTraceHeaders() (traceparent, b3 string) {
 // forward issues a POST request through the stealth client and converts the
 // response to *http.Response so callers can consume it with standard interfaces.
 func (s *opencodeStealthClient) forward(ctx context.Context, targetURL string, headers map[string]string, body []byte) (*http.Response, error) {
+	wireHeaders := headers
+	if len(body) > 0 && opencodeStealthGzipForURL(targetURL) && !hasHeaderFold(headers, "content-encoding") {
+		compressed, err := gzipOpenCodeBody(body)
+		if err != nil {
+			return nil, err
+		}
+		body = compressed
+		wireHeaders = make(map[string]string, len(headers)+1)
+		for k, v := range headers {
+			wireHeaders[k] = v
+		}
+		wireHeaders["Content-Encoding"] = "gzip"
+	}
 	fReq, err := fhttp.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	for k, v := range headers {
+	for k, v := range wireHeaders {
 		fReq.Header[bunWireHeaderName(k)] = []string{v}
 	}
 	if _, ok := fReq.Header["traceparent"]; !ok {
@@ -424,6 +438,41 @@ func (s *opencodeStealthClient) forward(ctx context.Context, targetURL string, h
 		httpResp.Header[ck] = append(httpResp.Header[ck], v...)
 	}
 	return httpResp, nil
+}
+
+// opencodeStealthGzipForURL reports whether the CLI's fetch layer would gzip
+// this request body. The shipped CLI compresses only for the opencode and
+// opencode-go providers against an opencode.ai host (its request options set
+// encoding "gzip" keyed off exactly that provider set and host). This client
+// serves only those lanes, so the host test is the remaining condition.
+func opencodeStealthGzipForURL(targetURL string) bool {
+	u, err := url.Parse(targetURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "opencode.ai" || strings.HasSuffix(host, ".opencode.ai")
+}
+
+func hasHeaderFold(headers map[string]string, name string) bool {
+	for k := range headers {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func gzipOpenCodeBody(body []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(body); err != nil {
+		return nil, fmt.Errorf("gzip opencode body: %w", err)
+	}
+	if err := zw.Close(); err != nil {
+		return nil, fmt.Errorf("close opencode gzip body: %w", err)
+	}
+	return buf.Bytes(), nil
 }
 
 // pinBunRuntimeHeaders pre-seeds the HTTP/1.1 runtime headers Bun's fetch

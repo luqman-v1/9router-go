@@ -351,7 +351,7 @@ func TestE2E_Opencode_SpaceBunny_ChatCompletions_Shape(t *testing.T) {
 		// exactly the genuine built-ins the inference gate accepts — any
 		// caller-named or edited declaration is rejected (measured live
 		// 2026-10-25, internal/translator/opencode_free_harness.go). The set is
-		// the 12 the shipped CLI v2.5.1 declares.
+		// the 12 the shipped CLI v2.6.4 declares.
 		tools, ok := parsed["tools"].([]any)
 		if !ok || len(tools) != 12 {
 			t.Fatalf("expected the 12 genuine built-in tools, got %d", len(tools))

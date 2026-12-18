@@ -141,6 +141,11 @@ func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, source
 		body, toolNameMap = shapeOpenCodeFreeBody(body, true, cleanModel)
 		webPlan = injectedWebPlan(webPlan, openCodeInjectedWebToolNames(preShapeBody, body))
 		body = translator.ApplyFingerprintSystemPrompt(body)
+		// The CLI carries prompt_cache_key=<root session> on every Responses
+		// request (captured from opencode v2.6.4); see opencodeResponsesBody.
+		if hint := opencodeSessionHint(req, true); hint != "" {
+			body = withJSONFields(body, map[string]any{"prompt_cache_key": hint})
+		}
 	} else {
 		body, toolNameMap = translator.ConcealFingerprintTools(body)
 	}
