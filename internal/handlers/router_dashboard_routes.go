@@ -323,6 +323,11 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Put("/api/plans/{id}", dashH.HandleUpdatePlan)
 	r.Delete("/api/plans/{id}", dashH.HandleDeletePlan)
 	r.Get("/api/plans/{id}/keys", dashH.HandlePlanKeys)
+	// Key Templates (#2707): named policy snapshots. Static /preview segment
+	// before any parameterised sibling, same rule as /api/keys/import.
+	r.Get("/api/key-templates", dashH.HandleListKeyTemplates)
+	r.Post("/api/key-templates", dashH.HandleCreateKeyTemplate)
+	r.Post("/api/key-templates/preview", dashH.HandlePreviewKeyTemplate)
 	r.Get("/api/metrics", observ.Handler().ServeHTTP)
 	r.Get("/api/vault/status", dashH.HandleGetVaultStatus)
 	r.Get("/api/guardrails/policies", dashH.HandleGetGuardrailPolicies)

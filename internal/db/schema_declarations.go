@@ -275,6 +275,26 @@ var keiRouterTables = []tableDef{
 		},
 		primaryKey: "PRIMARY KEY (provider, model)",
 	},
+	{
+		// Named API-key policy templates (issue #2707): one operator-named
+		// snapshot of a key's governance columns, stored as a single JSON
+		// document so the policy shape can grow without a migration.
+		// source_key_id records the key a snapshot was taken from ("": a
+		// hand-written template). Names are unique case-insensitively.
+		name: "key_templates",
+		columns: [][2]string{
+			{"id", "TEXT PRIMARY KEY"},
+			{"name", "TEXT NOT NULL"},
+			{"description", "TEXT DEFAULT ''"},
+			{"policy", "TEXT NOT NULL"},
+			{"source_key_id", "TEXT DEFAULT ''"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+		indexes: []string{
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_key_templates_name ON key_templates(name COLLATE NOCASE)",
+		},
+	},
 }
 
 // usageLedgerTables are Go-only tables backing the ledger retention in
