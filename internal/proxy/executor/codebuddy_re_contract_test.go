@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// CodeBuddyIDE 4.12.2 ensureChatCompletionTraceHeaders and buildModelRequestHeaders.
-// This verifies the extracted contract, not standalone WorkBuddy or ban prevention.
+// CodeBuddy Code CLI 2.190.0 model HTTP preparation uses one message/request ID.
+// The turn ID is independent. This is not a ban-prevention assertion.
 func TestCodebuddyIntlREHeaders(t *testing.T) {
 	body := []byte(`{"model":"glm-5.2","messages":[{"role":"user","content":"hi"}]}`)
 	req := &Request{Provider: "codebuddy-intl", Body: body}
@@ -17,11 +17,11 @@ func TestCodebuddyIntlREHeaders(t *testing.T) {
 	if !hex32RE.MatchString(h["X-Trace-ID"]) {
 		t.Errorf("trace header=%q", h["X-Trace-ID"])
 	}
-	if h["X-Request-ID"] != h["X-Conversation-Request-ID"] {
-		t.Error("request ID must identify turn")
+	if h["X-Request-ID"] != h["X-Conversation-Message-ID"] {
+		t.Error("request ID must identify the message, as in CLI 2.190.0")
 	}
-	if h["X-Request-ID"] == h["X-Conversation-Message-ID"] {
-		t.Error("message must have independent ID")
+	if h["X-Request-ID"] == h["X-Conversation-Request-ID"] {
+		t.Error("turn must have an independent ID")
 	}
 }
 

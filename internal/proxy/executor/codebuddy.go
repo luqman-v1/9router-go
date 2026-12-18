@@ -363,10 +363,9 @@ func codebuddyHeaders(req *Request, cfg *providers.ProviderConfig, body []byte) 
 		"X-Agent-Intent":              "craft",
 		"X-Agent-Purpose":             "conversation",
 	}
-	// Experimental intl parity from CodeBuddyIDE 4.12.2; keep CN and ck_ lanes unchanged.
+	// CLI 2.190.0 keeps request/message IDs equal and the turn ID independent.
 	if req.Provider == "codebuddy-intl" && !strings.HasPrefix(req.APIKey, "ck_") {
-		h["X-Request-ID"] = convReqID
-		h["X-Trace-ID"] = convReqID
+		h["X-Trace-ID"] = strings.ReplaceAll(uuid.NewString(), "-", "")
 		var payload struct {
 			Model string `json:"model"`
 		}

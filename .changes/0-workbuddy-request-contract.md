@@ -1,24 +1,27 @@
-# Experimental CodeBuddy intl RE contract alignment
+# Experimental CodeBuddy request contract alignment
 
-Operator-requested experiment on `fix/workbuddy-request-parity`, deliberately diverging
-from the merged-only upstream baseline. Reference: extracted official CodeBuddyIDE
-4.12.2 bundle, ensureChatCompletionTraceHeaders and buildModelRequestHeaders.
-This is not evidence of the current standalone WorkBuddy or CLI contract.
+Operator-requested experiment on `fix/workbuddy-request-parity`, deliberately
+outside the merged-only upstream baseline. References: CodeBuddyIDE 4.12.2 and
+installed @tencent-ai/codebuddy-code 2.190.0, dist/codebuddy.js SHA256
+f388d9bc8c1b091bf930bb3857eb549f67759668394fe57a9f1aa02ed51cfe91.
 
 Changes:
-- CodeBuddy intl (non-ck_): send X-Trace-ID and X-Model-ID from the request;
-  align X-Request-ID with X-Conversation-Request-ID, retaining an independent message ID.
+- CodeBuddy intl (non-ck_): attach X-Model-ID from the request and a fresh trace ID.
+- Correct the earlier IDE-derived experiment: CLI 2.190.0 actual model HTTP
+  preparation (character offset 10384898) sets X-Request-ID equal to
+  X-Conversation-Message-ID, independently of X-Conversation-Request-ID.
 - WorkBuddy: enforce stream=true in JSON, not only the Accept header.
-- Preserve existing CN, ck_ and WorkBuddy attribution semantics. An earlier experimental
-  WorkBuddy ID change was reverted because this sample does not justify it.
+- Preserve CN, ck_ and WorkBuddy attribution semantics.
 
-Tests cover the extracted header invariants and actual HTTP request body at a local
-httptest endpoint. No live provider credentials are embedded in fixtures.
+Regression tests exercise header invariants and an httptest HTTP endpoint.
+The CLI evidence corrects the previous assumption; this is not full CLI parity.
 
-Deferred: queue protocol, body/reasoning normalization, desktop device tokens,
-IDE-only parent/root metadata, and desktop identity changes. These need active-path
-and product-specific evidence before modifying a currently working CLI channel.
+Deferred: SDK/platform identity changes, account UID propagation, device tokens,
+queue/body/reasoning normalization, and agent parent/root metadata. These require
+product-specific integration evidence; no credentials or device signals are invented.
+The CLI classifies HTTP 403/11140 as risk control rather than ordinary expired auth.
+That does not disclose the server's detection logic or prove a request-field cause.
 
-Live baseline: deployed unmodified codebuddy-intl/glm-5.2 probe returned
-ok=true, status=200, blocked=false, latencyMs=3355. No 11140 reproduction or
-live official-client capture is available. No ban-prevention claim is made.
+Live unmodified baseline: codebuddy-intl/glm-5.2 returned ok=true, status=200,
+blocked=false, latencyMs=3355. No live 11140 reproduction or official-client
+capture has been obtained. No claim of ban prevention. No deployment included.
