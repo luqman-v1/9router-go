@@ -259,6 +259,13 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 			w.Write([]byte(`{"status":"ok","message":"hello"}`))
 		}
 	})
+	// Video modality bridge broker (issue #2711, OmniRoute
+	// src/app/api/modality-bridge/video/extract/route.ts). Public here, but
+	// the handler itself admits only a loopback peer carrying the process
+	// broker token — an engine key would be the wrong gate for a broker the
+	// gateway's own media lane calls, and a session cookie one a local
+	// pipeline calls.
+	r.Post(media.VideoBridgeExtractPath, media.NewVideoBridgeHandler().HandleVideoExtract)
 	// Dashboard login session. status/login/logout/require-login are public so
 	// the login page can load before a cookie exists (upstream PUBLIC_API_PATHS).
 	dashH := dashboard.NewDashboardHandler(repo, ts)
