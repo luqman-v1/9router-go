@@ -4,10 +4,12 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
 
+	"9router/proxy/internal/budget"
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/detection"
@@ -222,6 +224,17 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		usage.PromptTokens, usage.CompletionTokens,
 		cost*1_000_000, ttftMs,
 	)
+
+	// Session budget attribution (#2721): the served turn's settled cost
+	// lands on the session's process-local counter — the measured number the
+	// gate read — while the hold released at turn end kept the in-flight
+	// window honest. A turn the pricing table cannot price contributes
+	// nothing, the same zero the ledger row records.
+	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil && caller.MaxBudgetPerSession > 0 {
+		if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" {
+			budget.ChargeSession(caller.Key, sessionID, int64(math.Round(cost*1_000_000)))
+		}
+	}
 
 	// Request-completion webhook (issue #2665): aggregates only, fired
 	// fire-and-forget. The caller key travels in its masked form and the

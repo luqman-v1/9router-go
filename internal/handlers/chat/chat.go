@@ -217,6 +217,12 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	if h.enforceTagBudget(w, r, ctx) {
 		return
 	}
+	// Per-session budget and iteration caps (#2721): a key's per-session
+	// ceilings refuse here too, before any dispatch or cache answer is
+	// written — the same position the tag budget holds.
+	if h.enforceSessionCaps(w, r, ctx) {
+		return
+	}
 	if !reqBody.Stream && h.SemanticCache != nil && h.SemanticCache.Enabled() {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {

@@ -74,9 +74,16 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 		// ContextLimit caps the context window one request from this key may
 		// use, in tokens. It is a separate axis from the token quota, which
 		// bounds what the key may spend over its whole life.
-		ContextLimit *int    `json:"contextLimit"`
-		ExpiresAt    *string `json:"expiresAt"`
-		Metadata     *string `json:"metadata"`
+		ContextLimit *int `json:"contextLimit"`
+		// #2721 per-session caps. Pointers so an omitted field leaves the
+		// stored value alone; an explicit 0/false is a deliberate disable,
+		// which is what the dashboard sends when the operator blanks the
+		// field.
+		MaxBudgetPerSession *int64  `json:"maxBudgetPerSession"`
+		MaxIterations       *int    `json:"maxIterations"`
+		RequireSessionID    *bool   `json:"requireSessionID"`
+		ExpiresAt           *string `json:"expiresAt"`
+		Metadata            *string `json:"metadata"`
 		// F-3: the reusable policy template this key inherits from. Pointer so
 		// an omitted field leaves the assignment alone; an empty string is a
 		// deliberate "detach from the plan".
@@ -199,6 +206,28 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "contextLimit: "+err.Error())
 		return
 	}
+	// Per-session caps (#2721). The same merge rule as the period budget: an
+	// omitted field keeps what is stored, an explicit zero clears the axis.
+	sessBudget := existing.MaxBudgetPerSession
+	if req.MaxBudgetPerSession != nil {
+		if *req.MaxBudgetPerSession < 0 {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "maxBudgetPerSession: must be zero or a positive amount")
+			return
+		}
+		sessBudget = *req.MaxBudgetPerSession
+	}
+	sessIters := existing.MaxIterations
+	if req.MaxIterations != nil {
+		if *req.MaxIterations < 0 {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "maxIterations: must be zero or a positive count")
+			return
+		}
+		sessIters = *req.MaxIterations
+	}
+	sessRequire := existing.RequireSessionID
+	if req.RequireSessionID != nil {
+		sessRequire = *req.RequireSessionID
+	}
 
 	// Every field is validated before the first write, so a refused request
 	// leaves the row exactly as it was instead of applying the fields that
@@ -288,6 +317,12 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 	// In production, EnsureAdditiveColumns on boot guarantees the column
 	// exists before any policy write arrives.
 	if err := h.Repo.SetApiKeyContextLimit(r.Context(), id, contextLimit); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// The per-session caps are written unconditionally for the same reason:
+	// the merged values are in hand and an explicit zero clears the axis.
+	if err := h.Repo.SetApiKeySessionCaps(id, sessBudget, sessIters, sessRequire); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

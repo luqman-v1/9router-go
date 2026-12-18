@@ -40,7 +40,8 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	keyHash, lookupHash, keyDisplay,
 	expiresAt, lastUsedAt, usedCount, metadata, planId,
 	limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff,
-	rateLimitRPH, rateLimitRPD, note, defaultTag`
+	rateLimitRPH, rateLimitRPD, note, defaultTag,
+	maxBudgetPerSession, maxIterations, requireSessionID`
 
 // apiKeyColumnsLegacy is the pre-F-2 read: everything above except the five
 // budget columns.
@@ -152,6 +153,11 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 	var usedCount sql.NullInt64
 	var planID sql.NullString
 	var defaultTag sql.NullString
+	// #2721 per-session caps. maxBudgetPerSession is plain int64 like
+	// limitMicros (0 is the meaningful "not set"); the other two are INTEGER
+	// 0/1-style columns read as counts/flags.
+	var sessBudgetMicros int64
+	var sessMaxIters, sessRequireID int
 	// F-2 per-period budget. limitMicros and limitTokens are plain int64 on
 	// the model rather than pointers: 0 is the meaningful "not set" value, so
 	// there is no NULL to preserve.
@@ -178,6 +184,8 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 		dest = append(dest, &noteVal)
 		// The per-key default tag rides the same additive pass (#2716).
 		dest = append(dest, &defaultTag)
+		// The per-session caps ride the same additive pass (#2721).
+		dest = append(dest, &sessBudgetMicros, &sessMaxIters, &sessRequireID)
 	}
 	apply = func() {
 		switch v := isActive.(type) {
@@ -216,6 +224,9 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 			if defaultTag.Valid {
 				k.DefaultTag = defaultTag.String
 			}
+			k.MaxBudgetPerSession = sessBudgetMicros
+			k.MaxIterations = sessMaxIters
+			k.RequireSessionID = sessRequireID != 0
 		}
 	}
 	return dest, apply

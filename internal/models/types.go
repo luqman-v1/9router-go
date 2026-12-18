@@ -250,6 +250,15 @@ type APIKey struct {
 	// inherits when the request names none of its own (LiteLLM's virtual-key
 	// tags). Empty means no inheritance; the tag budget gate reads it.
 	DefaultTag string `json:"defaultTag,omitempty"`
+	// #2721 Per-session budget and iteration caps (LiteLLM's
+	// max_budget_per_session / max_iterations): what one agent session on
+	// this key may spend (USD micros) and how many calls it may make, so a
+	// runaway agent loop stops at the gateway. RequireSessionID refuses a
+	// request that carries no session id (LiteLLM's require_trace_id).
+	// 0/false mean off, which is every key written before the feature.
+	MaxBudgetPerSession int64 `json:"maxBudgetPerSession,omitempty"`
+	MaxIterations       int   `json:"maxIterations,omitempty"`
+	RequireSessionID    bool  `json:"requireSessionID,omitempty"`
 }
 
 // Combo represents a multi-model routing combinated alias.

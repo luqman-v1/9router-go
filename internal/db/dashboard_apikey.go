@@ -307,6 +307,25 @@ func (r *Repo) SetApiKeyDefaultTag(keyID, tag string) error {
 	return nil
 }
 
+// SetApiKeySessionCaps sets the per-session budget and iteration caps for an
+// API key (issue #2721): what one agent session on this key may spend (USD
+// micros), how many LLM calls it may make, and whether a request that
+// carries no session id is refused outright (LiteLLM's require_trace_id).
+//
+// 0/false mean "not set", the same convention the period budget uses, so a
+// dashboard dialog that blanks a field disables that axis rather than
+// setting it to zero.
+func (r *Repo) SetApiKeySessionCaps(keyID string, maxBudgetPerSession int64, maxIterations int, requireSessionID bool) error {
+	_, err := r.db.ExecContext(context.Background(),
+		`UPDATE apiKeys SET maxBudgetPerSession = ?, maxIterations = ?, requireSessionID = ? WHERE id = ?`,
+		maxBudgetPerSession, maxIterations, boolToInt(requireSessionID), keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key session caps %s: %w", keyID, err)
+	}
+	return nil
+}
+
 // SetApiKeyContextLimit sets the largest context window one request from an
 // API key may use, in tokens.
 //

@@ -118,6 +118,12 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 			// policy modal uses it to decide the spend read is worth paying,
 			// and the read endpoint then reports the plan-resolved ceiling.
 			"planId": stringOrEmpty(k.PlanID),
+			// The per-session caps (#2721) travel with the row for the same
+			// reason the period budget does: a capped session has to be
+			// distinguishable from an uncapped one at a glance.
+			"maxBudgetPerSession": k.MaxBudgetPerSession,
+			"maxIterations":       k.MaxIterations,
+			"requireSessionID":    k.RequireSessionID,
 			// The context ceiling of one request. 0 means the model's own
 			// window applies.
 			"contextLimit": intOrZero(k.ContextLimit),

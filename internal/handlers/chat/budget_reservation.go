@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/budget"
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/policy"
@@ -145,6 +146,30 @@ func (h *ChatHandler) reserveBudget(ctx context.Context, w http.ResponseWriter, 
 				dim:    budget.ModelDim(key.Key, modelBudgetLedgerSpellings(info)),
 				limits: limits, spend: d.Spend, dec: d, hard: true,
 				refuse: func(d budget.Decision) { middleware.RejectModelBudgetExhausted(w, d, info.Model) },
+			})
+		}
+	}
+
+	// Session budget (#2721): the key's per-session ceiling holds the same
+	// estimate, so concurrent requests of one agent loop see each other's
+	// cost before the settled counter (charged from logUsage) moves. The
+	// settled side was measured by the session gate beside the tag budget;
+	// this re-check is the same second read the key budget runs.
+	if key.MaxBudgetPerSession > 0 {
+		if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" {
+			dim := budget.SessionDim(key.Key, sessionID)
+			limits := budget.Limits{LimitMicros: key.MaxBudgetPerSession, HardCutoff: true}
+			u := budget.SessionUsageFor(key.Key, sessionID)
+			d := budget.Decision{Spend: budget.Spend{Micros: u.Micros}, Limits: limits}
+			if u.Micros+budget.HeldMicros(dim) >= key.MaxBudgetPerSession {
+				middleware.RejectSessionBudgetExhausted(w, sessionID, u.Micros, key.MaxBudgetPerSession)
+				return nil, true
+			}
+			dims = append(dims, armedDim{
+				dim: dim, limits: limits, spend: d.Spend, dec: d, hard: true,
+				refuse: func(d budget.Decision) {
+					middleware.RejectSessionBudgetExhausted(w, sessionID, u.Micros, key.MaxBudgetPerSession)
+				},
 			})
 		}
 	}

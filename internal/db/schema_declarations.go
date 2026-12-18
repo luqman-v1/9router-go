@@ -141,6 +141,15 @@ var goOnlyColumns = [][3]string{
 	// its own (LiteLLM's virtual-key tags): one normalized tag, empty for no
 	// inheritance. Stored normalized so the ledger write needs no re-normalize.
 	{"apiKeys", "defaultTag", "TEXT DEFAULT ''"},
+	// #2721 Per-session budget and iteration caps (LiteLLM's
+	// max_budget_per_session / max_iterations): what one agent session on the
+	// key may spend (USD micros) and how many calls it may make, so a runaway
+	// agent loop stops at the gateway. requireSessionID refuses a request
+	// that carries no session id (LiteLLM's require_trace_id). 0 means off,
+	// which is every key written before the feature.
+	{"apiKeys", "maxBudgetPerSession", "INTEGER DEFAULT 0"},
+	{"apiKeys", "maxIterations", "INTEGER DEFAULT 0"},
+	{"apiKeys", "requireSessionID", "INTEGER DEFAULT 0"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.
