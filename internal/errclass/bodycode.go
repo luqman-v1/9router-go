@@ -127,8 +127,9 @@ func LooksLikeRateLimitWrapped(body []byte) bool {
 // credit/quota budget rather than a transient throttle: OpenAI
 // "insufficient_quota", Anthropic "credit balance is too low", new-api family
 // gateways "insufficient_user_quota", DeepSeek "insufficient balance", a
-// command-code/bai "insufficient credits". The vocabulary matches the quota
-// rules the connection-rotation classifier already parks on.
+// command-code/bai "insufficient credits", AutoClaw "insufficient points".
+// The vocabulary matches the quota rules the connection-rotation classifier
+// already parks on.
 func LooksLikeCreditsExhausted(body string) bool {
 	return containsAny(strings.ToLower(body), creditsExhaustedPhrases)
 }
@@ -152,6 +153,8 @@ var creditsExhaustedPhrases = []string{
 	"insufficient_balance",
 	"insufficient credit",
 	"insufficient credit balance",
+	"insufficient points",
+	"insufficient_points",
 	"no remaining credits",
 	"payment required",
 	"quota exceeded",
@@ -218,7 +221,8 @@ func isCreditErrorCode(v any) bool {
 func LooksLikeCreditErrorCodeString(code string) bool {
 	switch strings.ToLower(strings.TrimSpace(code)) {
 	case "insufficient_user_quota", "insufficient_quota", "insufficient_balance",
-		"billing_hard_limit_reached", "credit_balance_too_low", "credit_balance_exhausted":
+		"billing_hard_limit_reached", "credit_balance_too_low", "credit_balance_exhausted",
+		"insufficient_points":
 		return true
 	}
 	return false

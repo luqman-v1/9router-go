@@ -35,6 +35,16 @@ func TestGenericRulesCoverQuotaWording(t *testing.T) {
 			body:         `{"error":{"message":"You exceeded your current quota, please check your plan and billing details."}}`,
 			wantFallback: true, wantCooldown: QuotaExhaustedCooldownMs,
 		},
+		{
+			name: "insufficient points parks for the quota cooldown", status: 403,
+			body:         `{"error":{"message":"Insufficient points"}}`,
+			wantFallback: true, wantCooldown: QuotaExhaustedCooldownMs,
+		},
+		{
+			name: "insufficient_points code parks for the quota cooldown", status: 402,
+			body:         `{"error":{"code":"insufficient_points","message":"Insufficient points"}}`,
+			wantFallback: true, wantCooldown: QuotaExhaustedCooldownMs,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cls := ClassifyError(tc.status, tc.body, 0)

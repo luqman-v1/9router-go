@@ -61,6 +61,8 @@ func TestProviderErrorRulesAreReachable(t *testing.T) {
 		{provider: "cbai", text: "11158", wantCool: cooldownLong},
 		{provider: "deepseek-web", text: "refused this account", wantCool: cooldownBannedAccount},
 		{provider: "antigravity", text: "disabled in this account for violation", wantCool: cooldownBannedAccount},
+		{provider: "autoclaw", text: "810000", wantCool: QuotaExhaustedCooldownMs},
+		{provider: "au", text: "810000", wantCool: QuotaExhaustedCooldownMs},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider+"/"+tt.text, func(t *testing.T) {
