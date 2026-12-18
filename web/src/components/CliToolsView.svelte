@@ -758,6 +758,20 @@
           <span class="text-[10px] font-mono text-text-subtle">
             {tool.configType === 'env' ? 'Environment' : tool.configType === 'mitm' ? 'Transparent' : 'Settings UI'}
           </span>
+          {#if tool.url}
+            <a
+              href={tool.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="{tool.name} repository"
+              onclick={(e) => e.stopPropagation()}
+              onkeydown={(e) => e.stopPropagation()}
+              class="inline-flex items-center gap-1 rounded text-[11px] font-semibold text-brand-500 hover:text-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+            >
+              GitHub
+              <ExternalLink class="w-3 h-3" />
+            </a>
+          {/if}
         </div>
       </div>
     {/each}

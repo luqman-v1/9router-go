@@ -47,6 +47,10 @@ describe('Raphael Agent CLI connection', () => {
       'Open-source autonomous AI agent for CLI, desktop, editors, and messaging',
     )
 
+    const repoLink = card('Raphael Agent').getByRole('link', { name: 'Raphael Agent repository' })
+    await expect(repoLink.getAttribute('href')).resolves.toBe('https://github.com/lw-xiong/raphael-agent')
+    expect(await repoLink.isVisible()).toBe(true)
+
     const statuses = await page.evaluate(async () => {
       const res = await fetch('/api/cli-tools/all-statuses', { credentials: 'include' })
       return (await res.json()) as Record<string, { installed?: boolean } | null>
@@ -70,7 +74,7 @@ describe('Raphael Agent CLI connection', () => {
       mkdirSync(SHOTS, { recursive: true })
       await page.screenshot({ path: join(SHOTS, 'cli-tools-raphael-after.png') })
     }
-  })
+  }, 15_000)
 
   test('links the project and shows a pasteable custom-endpoint setup', async () => {
     if (BASE) return
