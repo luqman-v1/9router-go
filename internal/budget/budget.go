@@ -299,6 +299,44 @@ func CheckTag(ctx context.Context, r TagReader, rawKey, tag string, limits Limit
 	return decide(spend, limits, w.ResetAt)
 }
 
+// ModelReader is the model-dimension ledger read (#2718). *db.Repo satisfies
+// it. It is its own interface rather than a Reader method so a Reader
+// implementer that predates the model dimension keeps compiling unchanged.
+// models carries the ledger spellings one request's model is known by (the
+// bare id and its provider-prefixed form), pooled into one sum.
+type ModelReader interface {
+	SpendForModelSince(ctx context.Context, rawKey string, models []string, since string) (Spend, error)
+}
+
+// SpendForModel measures one key's consumption of one model inside its period
+// window. The same shape SpendForTag reads for a tag: one attribution term
+// narrower, one SQL predicate more. Empty spellings measure nothing rather
+// than matching every row, and a nil reader or key is zero spend, so a wiring
+// gap reads as "no budget" instead of inventing spend.
+func SpendForModel(ctx context.Context, r ModelReader, rawKey string, models []string, w Window) (Spend, error) {
+	if r == nil || rawKey == "" || len(models) == 0 {
+		return Spend{}, nil
+	}
+	return r.SpendForModelSince(ctx, rawKey, models, w.Since)
+}
+
+// CheckModel measures one model's spend and decides whether the request may
+// proceed. It is Check with a model dimension: the same window resolution,
+// the same thresholds, the same fail-open on a read error — a model budget is
+// the same ceiling one level down, and it must not behave differently from
+// the key budget it sits beside.
+func CheckModel(ctx context.Context, r ModelReader, rawKey string, models []string, limits Limits, now time.Time) Decision {
+	if !limits.Armed() || rawKey == "" || len(models) == 0 {
+		return Decision{}
+	}
+	w := ResolveWindow(limits.Period, now)
+	spend, err := SpendForModel(ctx, r, rawKey, models, w)
+	if err != nil {
+		return Decision{}
+	}
+	return decide(spend, limits, w.ResetAt)
+}
+
 // FormatMicros renders USD micros as a decimal string for a refusal body.
 func FormatMicros(micros int64) string {
 	return fmt.Sprintf("%.2f", float64(micros)/1_000_000)

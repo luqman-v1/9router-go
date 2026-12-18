@@ -61,6 +61,18 @@ const providerBudgetSpendQuery = `SELECT
 FROM usageHistory
 WHERE provider = ?`
 
+// budgetModelSpendQuery is the model dimension of the key sum (issue #2718):
+// the identical attribution predicate, narrowed to the rows whose model is
+// one of the spellings the request's model is known by. The ledger writes the
+// bare resolved model id, while rows written before resolution — or by a
+// caller spelling the provider prefix — carry the prefixed form, so both
+// spellings pool into one sum and a budget cannot be dodged by respelling.
+const budgetModelSpendQuery = `SELECT
+  COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0),
+  COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+FROM usageHistory
+WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)`
+
 // SpendForKeySince returns the key's cost and token spend since the given
 // timestamp floor. An empty since reads the whole ledger.
 //
@@ -125,6 +137,39 @@ func (r *Repo) SpendForKeyTagSince(ctx context.Context, rawKey, tag, since strin
 	var s budget.Spend
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
 		return budget.Spend{}, fmt.Errorf("budget spend for key tag: %w", err)
+	}
+	return s, nil
+}
+
+// SpendForModelSince returns the key's cost and token spend for one model
+// since the given timestamp floor (#2718). models names the ledger spellings
+// the request's model is known by; each adds one IN placeholder, so an empty
+// slice measures nothing instead of matching every row. No normalization is
+// applied here: the caller resolves the entry and hands over the exact
+// spellings, so a budget and its ledger read cannot disagree about what they
+// measure.
+func (r *Repo) SpendForModelSince(ctx context.Context, rawKey string, models []string, since string) (budget.Spend, error) {
+	if r == nil || r.db == nil || rawKey == "" || len(models) == 0 {
+		return budget.Spend{}, nil
+	}
+	masked := handlerutil.MaskAPIKey(rawKey)
+	query := budgetModelSpendQuery + ` AND model IN (`
+	args := []any{masked, rawKey, masked}
+	for i, m := range models {
+		if i > 0 {
+			query += `, `
+		}
+		query += `?`
+		args = append(args, m)
+	}
+	query += `)`
+	if since != "" {
+		query += ` AND timestamp >= ?`
+		args = append(args, since)
+	}
+	var s budget.Spend
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
+		return budget.Spend{}, fmt.Errorf("budget spend for key model: %w", err)
 	}
 	return s, nil
 }

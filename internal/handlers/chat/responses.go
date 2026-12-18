@@ -122,6 +122,11 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Model-based spend budget (#2718): the resolved model's ceiling refuses
+	// here, after model resolution and before any dispatch.
+	if h.enforceModelBudget(w, r, r.Context(), modelInfo, modelName) {
+		return
+	}
 
 	ctx, convErr := h.newResponsesContext(r, modelName, modelInfo, &body)
 	if convErr != nil {

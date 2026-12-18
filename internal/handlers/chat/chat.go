@@ -285,6 +285,12 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Model-based spend budget (#2718): the resolved model's ceiling refuses
+	// here, after model resolution and before any dispatch or cache answer
+	// carries the request to a provider.
+	if h.enforceModelBudget(w, r, ctx, modelInfo, modelName) {
+		return
+	}
 	// Same session-slot lift as the Messages lane: a conversation-bound
 	// target pins its opening account even when the client sent no session
 	// identity at all. See withConversationSession.

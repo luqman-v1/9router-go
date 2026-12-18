@@ -289,6 +289,31 @@ func (c compiled) matches(cand Candidate) bool {
 // must never diverge — a pattern an operator writes here has to mean what the
 // same pattern means in a per-key allowlist — so once providers ships the
 // allowlist matcher this body becomes a delegation to it.
+//
+// MatchGlob is the exported face of matchGlob: the same pattern semantics
+// for callers outside this package that must read the same patterns the same
+// way — a per-model budget entry and a combo rule naming the same model must
+// agree on whether it matches (issue #2718).
+func MatchGlob(pattern, modelID string) bool {
+	return matchGlob(pattern, modelID)
+}
+
+// matchGlob reports whether modelID matches pattern. A literal pattern is a
+// case-insensitive equality; `*` splits the pattern into segments that must
+// all appear in order, and a segment opening with `!` negates — it must NOT
+// appear in the target. The negation tests the pattern rather than replacing
+// it: a pattern that is nothing but
+// negations matches nothing, because there is no positive term left to select
+// with.
+//
+// This is the semantics of providers.MatchAllowPattern (upstream parity with
+// decolua/9router keyAccess.js, #365). It lives here rather than there because
+// the commit this branch was cut from predates that function: the providers
+// package only ships the segment-local MatchModelPattern, whose single `*`
+// cannot cross a `/` and therefore cannot express "kenari/deepseek*". The two
+// must never diverge — a pattern an operator writes here has to mean what the
+// same pattern means in a per-key allowlist — so once providers ships the
+// allowlist matcher this body becomes a delegation to it.
 func matchGlob(pattern, modelID string) bool {
 	pattern = strings.TrimSpace(pattern)
 	target := strings.TrimSpace(modelID)

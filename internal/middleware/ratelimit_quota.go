@@ -155,6 +155,27 @@ func RejectTagBudgetExhausted(w http.ResponseWriter, d budget.Decision, tag stri
 			tag, budget.FormatMicros(d.Spend.Micros), budget.FormatMicros(d.Limits.LimitMicros), d.Limits.Period))
 }
 
+// RejectModelBudgetExhausted answers a request whose model has spent its
+// ceiling (issue #2718). The shape is the tag budget's 402 — Retry-After from
+// the window reset, the spend headers, the billing error envelope — because a
+// client already parsing one budget refusal reads both; the message names the
+// model so a caller knows which ceiling stopped the request. Models carry a
+// cost ceiling only, so there is no token-axis branch here.
+func RejectModelBudgetExhausted(w http.ResponseWriter, d budget.Decision, model string) {
+	if !d.ResetAt.IsZero() {
+		secs := int(time.Until(d.ResetAt).Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
+	w.Header().Set("X-Budget-Limit", budget.FormatMicros(d.Limits.LimitMicros))
+	w.Header().Set("X-Budget-Spent", budget.FormatMicros(d.Spend.Micros))
+	handlerutil.WriteJSONError(w, http.StatusPaymentRequired,
+		fmt.Sprintf("Budget exhausted for model %q ($%s of $%s this %s period).",
+			model, budget.FormatMicros(d.Spend.Micros), budget.FormatMicros(d.Limits.LimitMicros), d.Limits.Period))
+}
+
 // rejectQuotaExhausted answers a key that has spent its lifetime token budget.
 //
 // The status is 429: the request is refused because the caller is over its
