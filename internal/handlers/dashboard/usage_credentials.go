@@ -229,13 +229,26 @@ func (h *DashboardHandler) runUsageRefresh(ctx context.Context, conn *models.Pro
 			}
 		}
 	}
-	creds = h.adoptStoredUsageCredentials(ctx, conn, creds)
-	result, err := h.refreshUsageCredentials(ctx, conn, creds, nil)
-	if err != nil {
-		h.markDeadGrant(conn, err)
-		return usageRefreshOutcome{attempted: true, err: err}
-	}
-	return usageRefreshOutcome{attempted: true, refreshed: result != nil}
+	// Hold the same per-connection lock the chat, background and probe
+	// refresh paths hold, and adopt the stored token only inside it.
+	// adoptStoredUsageCredentials re-reads the row, but without the lock a
+	// concurrent rotation can land between that re-read and the exchange:
+	// the usage path then spends an already-rotated single-use refresh
+	// token, and providers that revoke on reuse (Nous: "This refresh
+	// token was already rejected") brick the account permanently.
+	var outcome usageRefreshOutcome
+	_ = oauth.WithRefreshLock(conn.ID, func() error {
+		creds = h.adoptStoredUsageCredentials(ctx, conn, creds)
+		result, err := h.refreshUsageCredentials(ctx, conn, creds, nil)
+		if err != nil {
+			h.markDeadGrant(conn, err)
+			outcome = usageRefreshOutcome{attempted: true, err: err}
+			return nil
+		}
+		outcome = usageRefreshOutcome{attempted: true, refreshed: result != nil}
+		return nil
+	})
+	return outcome
 }
 
 // refresh exchanges the refresh token and persists the rotated credentials.
@@ -273,22 +286,49 @@ func (h *DashboardHandler) persistUsageTokens(ctx context.Context, conn *models.
 	// accessToken would leave the stale copy in place for every reader that takes
 	// apiKey. An api_key connection whose key differs from the OAuth token keeps
 	// its own key — that one is not ours to overwrite.
-	stored, _ := raw["accessToken"].(string)
-	oauth.SyncMirroredAPIKey(raw, conn.Provider, stored, result.AccessToken)
-	if result.AccessToken != "" {
-		raw["accessToken"] = result.AccessToken
+	//
+	// The write is based on the row as it stands now, not the caller's
+	// snapshot: runUsageRefresh holds the refresh lock, so any rotation a
+	// sibling path persisted is already in this read, and serialising the
+	// whole blob from the snapshot would resurrect the spent refresh token
+	// it just replaced. The snapshot stays the fallback for a row that can
+	// no longer be read back. The same updates are applied to the caller's
+	// map as well: the usage handler reads the refreshed token from it
+	// after runUsageRefresh returns, and that read must not keep sending
+	// the stale snapshot the refresh just replaced.
+	base := raw
+	loadedFresh := false
+	if h.Repo != nil {
+		if latest, err := h.Repo.GetProviderConnectionByID(conn.ID); err == nil && latest != nil && latest.Data != "" {
+			var fresh map[string]any
+			if err := json.Unmarshal([]byte(latest.Data), &fresh); err == nil && fresh != nil {
+				base = fresh
+				loadedFresh = true
+			}
+		}
 	}
-	if result.RefreshToken != "" {
-		raw["refreshToken"] = result.RefreshToken
+	apply := func(m map[string]any) {
+		stored, _ := m["accessToken"].(string)
+		oauth.SyncMirroredAPIKey(m, conn.Provider, stored, result.AccessToken)
+		if result.AccessToken != "" {
+			m["accessToken"] = result.AccessToken
+		}
+		if result.RefreshToken != "" {
+			m["refreshToken"] = result.RefreshToken
+		}
+		if result.ExpiresIn > 0 {
+			m["expiresIn"] = result.ExpiresIn
+			m["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
+		}
+		if result.ProjectID != "" {
+			m["projectId"] = result.ProjectID
+		}
 	}
-	if result.ExpiresIn > 0 {
-		raw["expiresIn"] = result.ExpiresIn
-		raw["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
+	apply(base)
+	if loadedFresh {
+		apply(raw)
 	}
-	if result.ProjectID != "" {
-		raw["projectId"] = result.ProjectID
-	}
-	if encoded, err := json.Marshal(raw); err == nil {
+	if encoded, err := json.Marshal(base); err == nil && h.Repo != nil {
 		_ = h.Repo.UpdateConnectionData(ctx, conn.ID, string(encoded))
 	}
 }
