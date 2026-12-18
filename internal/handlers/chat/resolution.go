@@ -348,6 +348,12 @@ func (h *ChatHandler) resolveModel(ctx context.Context, modelStr string) (*Model
 			}
 		}
 	}
+	// 5. Wildcard combo members ("provider/*" or "*"): after every registered
+	// resolution has missed, an unregistered id may still be forwarded
+	// literally to a provider whose connection advertises it (issue #2722).
+	if info := h.resolveWildcardModel(ctx, modelStr); info != nil {
+		return info, nil
+	}
 	return nil, fmt.Errorf("could not resolve model: %s", modelStr)
 }
 
