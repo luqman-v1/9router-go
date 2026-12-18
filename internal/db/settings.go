@@ -324,8 +324,19 @@ type SettingsData struct {
 	UserModelPricing    map[string]map[string]pricing.ModelPricing `json:"userModelPricing,omitempty"`
 	EnableObservability bool                                       `json:"enableObservability"`
 	ObservabilityMode   string                                     `json:"observabilityMode,omitempty"`
-	RetentionDays       int                                        `json:"retentionDays,omitempty"`
-	MaxRequestRecords   int                                        `json:"maxRequestRecords,omitempty"`
+	// Tail sampling for requestDetails traces (Langfuse-style): when enabled,
+	// an ERROR trace is always kept, a SUCCESS trace slower than
+	// TraceTailSlowMs is always kept, and every other success trace survives
+	// with probability TraceTailSampleRate. Off by default: an operator who
+	// never asked for sampling keeps every row the observability mode wrote
+	// before it.
+	TraceTailSamplingEnabled bool `json:"traceTailSamplingEnabled,omitempty"`
+	// Pointer, not value: an explicit 0% rate ("drop every fast trace") must
+	// stay distinct from an unset one, which reads as the default 10%.
+	TraceTailSampleRate *float64 `json:"traceTailSampleRate,omitempty"`
+	TraceTailSlowMs     int      `json:"traceTailSlowMs,omitempty"`
+	RetentionDays       int      `json:"retentionDays,omitempty"`
+	MaxRequestRecords   int      `json:"maxRequestRecords,omitempty"`
 	// UsageHistoryRetentionDays bounds how far back the usage ledger is kept.
 	// It is a separate knob from RetentionDays on purpose: that one governs
 	// requestDetails, which is diagnostics nothing bills from, while this one
