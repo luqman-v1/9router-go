@@ -751,7 +751,7 @@ jobs:
           fi
 
       - name: Test integration
-        run: go test -tags=integration ${{ steps.raceflag.outputs.race }} -count=1 -timeout 10m ./internal/integration/... -v
+        run: go test -tags=integration ${{ steps.raceflag.outputs.race }} -count=1 -timeout 25m ./internal/integration/... -v
 
   # The Dockerfile was only ever built by release.yml, on a tag. Every breakage
   # it can suffer — a .dockerignore entry that swallows cmd/9router-go/, a

@@ -128,3 +128,12 @@ type ConnectionData = shared.ConnectionData
 type UsageLogInfo = shared.UsageLogInfo
 type streamMetrics = shared.StreamMetrics
 type upstreamError = proxy.UpstreamError
+
+// StartCacheJanitor starts the semantic cache's periodic sweep for this
+// handler's store. Only the long-lived boot wires this; transient
+// constructions (dashboard sub-handlers) must not — one janitor per
+// construction leaked until the integration suite spent its budget parked on
+// their tickers.
+func (h *ChatHandler) StartCacheJanitor() {
+	h.SemanticCache.StartJanitor()
+}

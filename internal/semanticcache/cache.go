@@ -23,6 +23,19 @@ type Cache struct {
 	tokensSaved atomic.Int64
 }
 
+// StartJanitor starts the backing store's periodic sweep when that store
+// supports one (the persistent SQLite store). Construction deliberately does
+// not start it: see PersistentLRUStore.StartJanitor. The long-lived boot calls
+// this exactly once; transient ChatHandler constructions never do.
+func (c *Cache) StartJanitor() {
+	if c == nil || c.store == nil {
+		return
+	}
+	if st, ok := c.store.(interface{ StartJanitor() }); ok {
+		st.StartJanitor()
+	}
+}
+
 // New creates a Cache instance with default config and optional enabled predicate.
 func New(cfg Config, store Store, enabledFn ...func() bool) *Cache {
 	if cfg.MaxEntries <= 0 {
