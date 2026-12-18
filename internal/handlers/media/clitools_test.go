@@ -49,7 +49,7 @@ func TestCLIDetectors_HasAllToolIDs(t *testing.T) {
 	// The tool ID set is load-bearing: it must match what the dashboard's
 	// status card renders. A missing or renamed ID silently drops a card.
 	want := []string{
-		"claude", "codex", "opencode", "droid", "openclaw", "hermes",
+		"raphael", "claude", "codex", "opencode", "droid", "openclaw", "hermes",
 		"cowork", "copilot", "cline", "kilo", "deepseek-tui", "jcode",
 		"grok-build", "devin", "pi", "omp",
 		"crush", "forge", "smelt", "codewhale",
@@ -62,6 +62,62 @@ func TestCLIDetectors_HasAllToolIDs(t *testing.T) {
 	}
 	if len(m) != len(want) {
 		t.Errorf("got %d detectors, want %d", len(m), len(want))
+	}
+}
+
+func TestCLIDetectors_RaphaelHas9Router(t *testing.T) {
+	detector := cliDetectors()["raphael"]
+	if detector == nil {
+		t.Fatal("missing Raphael detector")
+	}
+
+	tests := []struct {
+		name       string
+		configPath string
+		config     string
+		want       bool
+	}{
+		{
+			name:       "default profile uses a local custom endpoint",
+			configPath: "config.yaml",
+			config:     "model:\n  default: combo/coding\n  provider: custom\n  base_url: http://127.0.0.1:20130/v1\n",
+			want:       true,
+		},
+		{
+			name:       "named profile uses a local custom endpoint",
+			configPath: "profiles/work/config.yaml",
+			config:     "model:\n  default: combo/coding\n  provider: custom\n  base_url: http://localhost:20130/v1\n",
+			want:       true,
+		},
+		{
+			name:       "foreign custom endpoint is not 9router",
+			configPath: "config.yaml",
+			config:     "model:\n  default: model\n  provider: custom\n  base_url: https://llm.example.com/v1\n",
+			want:       false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("RAPHAEL_HOME", root)
+			t.Setenv("PATH", t.TempDir())
+			path := filepath.Join(root, tt.configPath)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tt.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			status, err := detector(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status == nil || status.Has9Router != tt.want {
+				t.Fatalf("status = %+v, want has9Router %v", status, tt.want)
+			}
+		})
 	}
 }
 

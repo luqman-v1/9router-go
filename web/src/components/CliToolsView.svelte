@@ -87,9 +87,29 @@
     envVars?: Record<string, string>
     instructions?: string[]
     defaultKey?: string
+    url?: string
   }
 
   let toolsCatalog = $derived.by((): ToolItem[] => [
+    {
+      id: 'raphael',
+      name: 'Raphael Agent',
+      category: 'cli',
+      image: '/providers/raphael.png',
+      description: 'Open-source autonomous AI agent for CLI, desktop, editors, and messaging',
+      color: '#B8860B',
+      configType: 'guide',
+      url: 'https://github.com/lw-xiong/raphael-agent',
+      instructions: [
+        `Run 'raphael model' and choose "Custom endpoint (self-hosted / VLLM / etc.)".`,
+        `Enter base URL: ${localOrigin}/v1`,
+        noApiKey
+          ? 'Create a 9router-go API key first; Raphael needs it for the custom endpoint.'
+          : `Enter API key: ${snippetApiKey}`,
+        `Enter any model or combo id exposed by ${localOrigin}/v1/models, then run 'raphael'.`,
+        `Manual setup: set model.provider: custom, model.default, model.base_url: ${localOrigin}/v1, and model.key_env: OPENAI_API_KEY in ~/.raphael/config.yaml; store OPENAI_API_KEY in ~/.raphael/.env.`,
+      ],
+    },
     {
       id: 'claude',
       name: 'Claude Code',
@@ -738,6 +758,20 @@
           <span class="text-[10px] font-mono text-text-subtle">
             {tool.configType === 'env' ? 'Environment' : tool.configType === 'mitm' ? 'Transparent' : 'Settings UI'}
           </span>
+          {#if tool.url}
+            <a
+              href={tool.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="{tool.name} repository"
+              onclick={(e) => e.stopPropagation()}
+              onkeydown={(e) => e.stopPropagation()}
+              class="inline-flex items-center gap-1 rounded text-[11px] font-semibold text-brand-500 hover:text-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+            >
+              GitHub
+              <ExternalLink class="w-3 h-3" />
+            </a>
+          {/if}
         </div>
       </div>
     {/each}
@@ -799,6 +833,17 @@
               </span>
             </h3>
             <p class="text-xs text-text-muted">{selectedTool.description}</p>
+            {#if selectedTool.url}
+              <a
+                href={selectedTool.url}
+                target="_blank"
+                rel="noreferrer"
+                class="mt-1 inline-flex items-center gap-1 rounded text-xs font-semibold text-brand-500 hover:text-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+              >
+                {selectedTool.name} repository
+                <ExternalLink class="w-3 h-3" />
+              </a>
+            {/if}
           </div>
         </div>
 
