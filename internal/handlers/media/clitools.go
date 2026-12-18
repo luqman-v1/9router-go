@@ -45,6 +45,7 @@ type toolDef struct {
 }
 
 var cliTools = []toolDef{
+	{id: "raphael", bin: "raphael", hasVer: true, has9Router: raphaelHas9Router},
 	{id: "claude", bin: "claude", has9Router: claudeHas9Router},
 	{id: "codex", bin: "codex", has9Router: codexHas9Router},
 	{id: "opencode", bin: "opencode", has9Router: opencodeHas9Router},
@@ -213,6 +214,32 @@ func ToolHas9Router(id string) bool {
 				return t.has9Router()
 			}
 			return false
+		}
+	}
+	return false
+}
+
+// raphaelHas9Router checks the default and named profile configs. Raphael
+// retains the Hermes model YAML and profile-directory contracts.
+func raphaelHas9Router() bool {
+	root := strings.TrimSpace(os.Getenv("RAPHAEL_HOME"))
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		root = filepath.Join(home, ".raphael")
+	}
+	paths := []string{filepath.Join(root, "config.yaml")}
+	if names, err := profileDirNames(filepath.Join(root, "profiles")); err == nil {
+		for _, name := range names {
+			paths = append(paths, filepath.Join(root, "profiles", name, "config.yaml"))
+		}
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err == nil && parseHermesSettings(string(raw)).has9RouterConfig() {
+			return true
 		}
 	}
 	return false
