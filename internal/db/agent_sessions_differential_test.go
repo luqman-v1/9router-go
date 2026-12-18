@@ -18,12 +18,12 @@ func assertAgentSessionsRun(t *testing.T, repo *Repo) {
 
 	first := UsageBundleWrite{
 		Provider: "pgprobe-openai", Model: "pgprobe-model", ConnectionID: "pgprobe-conn",
-		APIKey: "sk-****pgpr", Endpoint: "/v1/chat/completions",
+		APIKey: "pgprobe-agent-key", Endpoint: "/v1/chat/completions",
 		PromptTokens: 100, CompletionTkns: 50, Cost: 0.01, Status: "success",
 		TotalTokens: 150, Meta: `{"provider":"pgprobe-openai"}`, TokensJSON: `{"prompt_tokens":100}`,
-		ClientKey: "sk-****pgpr",
+		ClientKey: "pgprobe-agent-key",
 		Session: &AgentSessionUpsert{
-			ClientKey: "sk-****pgpr", ClientSessionID: "pgprobe-sess",
+			ClientKey: "pgprobe-agent-key", ClientSessionID: "pgprobe-agent-sess",
 			Provider: "pgprobe-openai", Model: "pgprobe-model", ConnectionID: "pgprobe-conn",
 			Cost: 0.01, Success: true,
 			Tokens: AgentSessionTokens{Input: 100, Output: 50, CacheRead: 10, Reasoning: 8},
@@ -49,7 +49,7 @@ func assertAgentSessionsRun(t *testing.T, repo *Repo) {
 	if err := repo.db.QueryRow(
 		`SELECT request_count, tokens_input, tokens_output, cost, last_model
 		 FROM agent_sessions WHERE id = ?`,
-		AgentSessionRowID("sk-****pgpr", "pgprobe-sess"),
+		AgentSessionRowID("pgprobe-agent-key", "pgprobe-agent-sess"),
 	).Scan(&requestCount, &input, &out, &cost, &lastModel); err != nil {
 		t.Fatalf("read session row: %v", err)
 	}
@@ -66,13 +66,13 @@ func assertAgentSessionsRun(t *testing.T, repo *Repo) {
 	// The anonymous (idle-window) path writes too: a no-id request joins the
 	// key's most recent anonymous session within the window.
 	anon := first
-	anon.Session = &AgentSessionUpsert{ClientKey: "sk-****pgpr", Success: true}
+	anon.Session = &AgentSessionUpsert{ClientKey: "pgprobe-agent-key", Success: true}
 	if err := repo.WriteUsageBundle(anon); err != nil {
 		t.Fatalf("anonymous bundle: %v", err)
 	}
 	var clientSessionID any
 	if err := repo.db.QueryRow(
-		`SELECT client_session_id FROM agent_sessions WHERE client_key = 'sk-****pgpr' AND client_session_id IS NULL`,
+		`SELECT client_session_id FROM agent_sessions WHERE client_key = 'pgprobe-agent-key' AND client_session_id IS NULL`,
 	).Scan(&clientSessionID); err != nil {
 		t.Fatalf("read anonymous session: %v", err)
 	}
@@ -88,8 +88,18 @@ func TestAgentSessionsRunOnBothEngines(t *testing.T) {
 	assertAgentSessionsRun(t, repo)
 }
 
-// TestAgentSessionsRunOnPostgres is the PG-only leg.
+// TestAgentSessionsRunOnPostgres is the PG-only leg. The differential tests
+// share one live PG server, so this leg removes every row it wrote: the
+// bundles land usageHistory rows too, and the later counting subtests
+// (TestPortableScalarSQLDifferential's usage-group and prompt-cache legs) read
+// unfiltered totals that a leftover row would inflate.
 func TestAgentSessionsRunOnPostgres(t *testing.T) {
 	repo := pgProbeRepo(t)
+	t.Cleanup(func() {
+		pgProbeCleanup(t, repo,
+			`DELETE FROM agent_sessions WHERE client_key = 'pgprobe-agent-key'`,
+			`DELETE FROM usageHistory WHERE clientKey = 'pgprobe-agent-key'`,
+		)
+	})
 	assertAgentSessionsRun(t, repo)
 }
