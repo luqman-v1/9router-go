@@ -10,6 +10,7 @@
   // stored policy can, because that is what the operator is being shown.
   import Input from '../../lib/ui/Input.svelte'
   import Button from '../../lib/ui/Button.svelte'
+  import Toggle from '../../lib/ui/Toggle.svelte'
   import {
     hasAnyNodeLimit,
     nodeLimitsDraftOf,
@@ -137,6 +138,49 @@
           bind:value={draft.contractExpiresAt}
           hint="Last day the subscription is valid. Empty means no expiry."
         />
+        <Input
+          id="node-limits-cost"
+          label="Spend budget (USD)"
+          type="number"
+          min="0"
+          step="0.01"
+          bind:value={draft.costLimitUsd}
+          placeholder="0"
+          hint="Dollars this node may spend per period. 0 means unlimited."
+        />
+        <label class="flex flex-col gap-1.5 text-sm">
+          <span class="font-medium text-text-main">Budget period</span>
+          <select
+            id="node-limits-cost-period"
+            bind:value={draft.costPeriod}
+            class="w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all duration-150 ease-out text-[16px] sm:text-sm"
+          >
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+            <option value="total">Total (never resets)</option>
+          </select>
+        </label>
+        <Input
+          id="node-limits-alert"
+          label="Alert at (% of budget)"
+          type="number"
+          min="0"
+          max="100"
+          bind:value={draft.costAlertPct}
+          placeholder="0"
+          hint="Responses carry X-Budget-Status: approaching past this share of the budget."
+        />
+      </div>
+
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-col">
+          <span class="text-sm font-medium text-text-main">Hard cutoff</span>
+          <span class="text-xs text-text-muted">
+            Refuse this node with 402 once the period budget is spent; off, requests still go through with a warning.
+          </span>
+        </div>
+        <Toggle label="Hard cutoff" checked={draft.costHardCutoff} onchange={(v) => (draft.costHardCutoff = v)} />
       </div>
 
       <p class="text-xs text-text-muted">
@@ -178,6 +222,14 @@
           <p class="text-xs text-red-500">The contract has ended, so this node is skipped until the date is moved forward.</p>
         {:else if usage.tokenQuota > 0 && usage.usedTokens >= usage.tokenQuota}
           <p class="text-xs text-red-500">The lifetime quota is spent; requests to this node answer 403.</p>
+        {/if}
+        {#if usage.budgetStatus === 'exhausted'}
+          <p class="text-xs text-red-500">
+            The period spend budget is spent{usage.costHardCutoff ? '' : ' (soft ceiling: served with a warning)'}; it resets
+            {usage.budgetResetAt ? ` at ${new Date(usage.budgetResetAt).toLocaleString()}` : ' never'}.
+          </p>
+        {:else if usage.budgetStatus === 'approaching'}
+          <p class="text-xs text-amber-500">This node is past its budget's alert threshold; responses carry a warning header.</p>
         {/if}
       {/if}
 

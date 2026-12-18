@@ -2,9 +2,11 @@ package chat
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"time"
 
+	"9router/proxy/internal/budget"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
@@ -39,12 +41,20 @@ const providerLimitScope = "provider"
 // providers were tried and why each was skipped.
 type providerLimitAttempt struct {
 	Provider string `json:"provider"`
-	// Axis is the limit that refused: "rpm", "tpm" or "concurrency".
+	// Axis is the limit that refused: "rpm", "tpm", "concurrency", "contract",
+	// "token_quota" or "budget".
 	Axis string `json:"reason"`
-	// Limit is the configured value that refused.
+	// Limit is the configured value that refused. It carries counts; the
+	// budget axis reports its numbers in LimitMicros below.
 	Limit int `json:"limit"`
 	// RetryAfter is how many seconds to wait before retrying that provider.
 	RetryAfter int `json:"retryAfter"`
+	// SpentMicros and LimitMicros are the budget axis's numbers in USD micros,
+	// and Period the window it was measured in. They are absent on every other
+	// axis's wire shape.
+	SpentMicros int64  `json:"spentMicros,omitempty"`
+	LimitMicros int64  `json:"limitMicros,omitempty"`
+	Period      string `json:"period,omitempty"`
 }
 
 // providerLimitState is what one request learns about provider limits.
@@ -64,10 +74,15 @@ type providerLimitState struct {
 	refused  map[string]providerLimitAttempt
 	attempts []providerLimitAttempt
 	// verdicts caches each node's state (contract still valid, lifetime quota
-	// unspent) for the life of the request. A nil entry means usable; the map is
-	// separate from refused because a verdict is a fact about the node, not about
-	// a refusal this request has already suffered.
+	// unspent, spend budget unexhausted) for the life of the request. A nil entry
+	// means usable; the map is separate from refused because a verdict is a fact
+	// about the node, not about a refusal this request has already suffered.
 	verdicts map[string]*providerLimitAttempt
+	// budgetAlerts marks the nodes whose spend budget is past its alert
+	// threshold but still serving (#2689), so the response the node serves can
+	// carry the same warning header the per-key budget sets. A hard cutoff
+	// refuses instead and never lands here.
+	budgetAlerts map[string]bool
 }
 
 type providerLimitStateKey struct{}
@@ -86,9 +101,10 @@ func withProviderLimitState(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, providerLimitStateKey{}, &providerLimitState{
-		limits:   map[string]db.ProviderLimits{},
-		refused:  map[string]providerLimitAttempt{},
-		verdicts: map[string]*providerLimitAttempt{},
+		limits:       map[string]db.ProviderLimits{},
+		refused:      map[string]providerLimitAttempt{},
+		verdicts:     map[string]*providerLimitAttempt{},
+		budgetAlerts: map[string]bool{},
 	})
 }
 
@@ -167,6 +183,38 @@ func (s *providerLimitState) cacheVerdict(provider string, verdict *providerLimi
 	s.verdicts[provider] = verdict
 }
 
+// markBudgetAlert remembers that this node is serving while past its budget's
+// alert threshold, and budgetAlerting reports it back. Both no-op without a
+// state, the way every other accessor here does.
+func (s *providerLimitState) markBudgetAlert(provider string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.budgetAlerts[provider] = true
+}
+
+func (s *providerLimitState) budgetAlerting(provider string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.budgetAlerts[provider]
+}
+
+// writeProviderBudgetAlert sets the warning header on the response the node is
+// about to serve, when that node's spend budget is past its alert threshold
+// (#2689). It is the provider-side counterpart of the key budget's
+// X-Budget-Status: a soft ceiling never refuses, it only warns. Called once
+// the attempt is admitted, before any byte of the response is written.
+func writeProviderBudgetAlert(w http.ResponseWriter, ctx context.Context, provider string) {
+	if providerLimitStateFrom(ctx).budgetAlerting(provider) {
+		w.Header().Set("X-Budget-Status", "approaching")
+	}
+}
+
 // providerLimitsFor reads a provider's policy, memoised for the request.
 //
 // A failed read answers "unlimited" rather than refusing: a storage blip must not
@@ -192,8 +240,8 @@ func (h *ChatHandler) providerLimitsFor(ctx context.Context, state *providerLimi
 }
 
 // providerNodeBlocked decides whether a node is unusable for this whole request
-// from its own state rather than from its congestion: an expired contract, or a
-// lifetime token quota that is spent.
+// from its own state rather than from its congestion: an expired contract, a
+// lifetime token quota that is spent, or a spend budget at a hard cutoff.
 //
 // It is the ONE place that decides this, and both the candidate selection
 // (connections.go) and the dispatch path (acquireProviderAttempt) ask it, so a node
@@ -209,33 +257,60 @@ func (h *ChatHandler) providerNodeBlocked(ctx context.Context, state *providerLi
 		}
 		return *cached, true
 	}
-	if verdict := h.providerNodeVerdict(ctx, provider, limits); verdict != nil {
+	if verdict, alerting := h.providerNodeVerdict(ctx, provider, limits); verdict != nil {
 		state.cacheVerdict(provider, verdict)
 		return *verdict, true
+	} else if alerting {
+		state.markBudgetAlert(provider)
 	}
 	state.cacheVerdict(provider, nil)
 	return providerLimitAttempt{}, false
 }
 
-// providerNodeVerdict reads the two node-state facts, or nil when the node is
-// usable.
-func (h *ChatHandler) providerNodeVerdict(ctx context.Context, provider string, limits db.ProviderLimits) *providerLimitAttempt {
+// providerNodeVerdict reads the three node-state facts — the contract expiry,
+// the lifetime token quota and the per-period spend budget (#2689) — or returns
+// nil when the node is usable. The second return reports that the node's
+// budget is alerting: the request still goes through, and the response it is
+// served with carries the warning header.
+func (h *ChatHandler) providerNodeVerdict(ctx context.Context, provider string, limits db.ProviderLimits) (*providerLimitAttempt, bool) {
 	if limits.Expired(time.Now()) {
-		return &providerLimitAttempt{Provider: provider, Axis: axisContract}
+		return &providerLimitAttempt{Provider: provider, Axis: axisContract}, false
 	}
-	if limits.TokenQuota <= 0 || h.Repo == nil {
-		return nil
+	if h.Repo == nil {
+		return nil, false
 	}
-	used, err := h.Repo.ProviderTokenUsage(ctx, provider)
-	if err != nil {
-		log.Warn("providerlimit", "provider usage read failed, treating the quota as unspent",
-			"provider", provider, "error", err)
-		return nil
+	if limits.TokenQuota > 0 {
+		used, err := h.Repo.ProviderTokenUsage(ctx, provider)
+		if err != nil {
+			log.Warn("providerlimit", "provider usage read failed, treating the quota as unspent",
+				"provider", provider, "error", err)
+		} else if used >= limits.TokenQuota {
+			return &providerLimitAttempt{Provider: provider, Axis: axisTokenQuota, Limit: limits.TokenQuota}, false
+		}
 	}
-	if used < limits.TokenQuota {
-		return nil
+	if limits.CostLimitMicros > 0 {
+		d := budget.CheckProvider(ctx, h.Repo, provider, budget.Limits{
+			LimitMicros: limits.CostLimitMicros,
+			Period:      limits.CostPeriod,
+			AlertPct:    limits.CostAlertPct,
+			HardCutoff:  limits.CostHardCutoff,
+		}, time.Now())
+		if d.Refuse {
+			attempt := &providerLimitAttempt{
+				Provider:    provider,
+				Axis:        axisBudget,
+				LimitMicros: limits.CostLimitMicros,
+				SpentMicros: d.Spend.Micros,
+				Period:      limits.CostPeriod,
+			}
+			if !d.ResetAt.IsZero() {
+				attempt.RetryAfter = max(int(time.Until(d.ResetAt).Seconds()), 1)
+			}
+			return attempt, false
+		}
+		return nil, d.Alerting
 	}
-	return &providerLimitAttempt{Provider: provider, Axis: axisTokenQuota, Limit: limits.TokenQuota}
+	return nil, false
 }
 
 // middlewareLimits maps the stored policy onto the limiter's own type.
