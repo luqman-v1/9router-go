@@ -72,8 +72,9 @@ func InbandErrorFailure(line []byte) error {
 // preOutputQuotaCodes are the structured billing codes that make a 200
 // stream's first frame credential-scoped: the account's budget is spent,
 // which is no verdict on the model or the request, so the combo can
-// rotate to the next account (issue #1774).
-var preOutputQuotaCodes = []string{"insufficient_quota", "credit_balance_exhausted"}
+// rotate to the next account (issue #1774). "insufficient_points" is
+// AutoClaw's spelling of the same verdict (its points buckets).
+var preOutputQuotaCodes = []string{"insufficient_quota", "credit_balance_exhausted", "insufficient_points"}
 
 // ErrStreamingPreOutputQuota reports a 200 stream whose first frame was a
 // structured billing-quota error before any output was committed. The frame

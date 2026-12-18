@@ -97,6 +97,11 @@ var ErrorRules = []ErrorRule{
 	{Text: "no remaining credits", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "quota exceeded", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "insufficient quota", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
+	// AutoClaw bills in points buckets and says so in those words; without
+	// them the spent bucket read as a plain 403 and the account came back
+	// after the short status cooldown instead of the quota park.
+	{Text: "insufficient points", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
+	{Text: "insufficient_points", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "monthly limit", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "frequency limit", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	{Text: "payment required", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
@@ -192,6 +197,13 @@ var ProviderErrorRules = map[string][]ErrorRule{
 	"deepseek-web": {
 		{Text: "refused this account", CooldownMs: cooldownBannedAccount},
 		{Text: "refused this address", CooldownMs: cooldownAddressRefused},
+	},
+	// AutoClaw's spent-points verdict also arrives as a bare business code
+	// (810000, "Insufficient points") on a 402/403 body. A bare number says
+	// nothing about billing for any other vendor, so it stays scoped here;
+	// the prose forms above carry the generic reading.
+	"autoclaw": {
+		{Text: "810000", CooldownMs: QuotaExhaustedCooldownMs, Quota: true},
 	},
 	// Google permanently disables Antigravity OAuth accounts for ToS
 	// violations; nothing clears until the operator wins an appeal.

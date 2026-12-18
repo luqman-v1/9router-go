@@ -110,6 +110,11 @@ func TestInbandBillingQuotaCode(t *testing.T) {
 			want: "credit_balance_exhausted",
 		},
 		{
+			name: "autoclaw points code",
+			line: `data: {"choices":[],"error":{"code":"insufficient_points","message":"Insufficient points"}}`,
+			want: "insufficient_points",
+		},
+		{
 			name: "numeric code is a rate window, not a budget",
 			line: `data: {"error":{"code":429,"message":"rate limited"}}`,
 			want: "",
