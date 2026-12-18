@@ -1,7 +1,0 @@
-### fix(opencode): CLI 2.6.4 fingerprint capture for the free lane
-
-- Recaptured the free-tier harness prompt and built-in tool definitions from the shipped OpenCode CLI v2.6.4 binary (clean-HOME run recorded through its `http.request` plugin hook; `testdata/opencode-v264/capture.json`). The v2.5.1 capture drifts (prompt 11,006 → 17,413 chars, Code Mode catalog restructured, shell/question/subagent/execute definitions reworded). This follows the repo's own capture precedent; upstream `decolua/9router` master still ships the v2.0.26 read/shell definitions, so this is not an upstream-parity port.
-- Bumped the free-lane v2 User-Agent to `opencode/latest/2.6.4/cli` (executor default, registry static headers, dashboard validate probe).
-- The stealth transport now gzips request bodies to `opencode.ai` hosts, matching the CLI fetch layer's `content-encoding: gzip`.
-- Free-lane Responses bodies now carry `prompt_cache_key` set to the session hint, matching every Responses request the shipped CLI sends.
-- Verified live on both client lanes against the real gate (`oc/muse-ember-1.1-free` via `/v1/chat/completions` and via `/v1/messages` with content blocks + `metadata.user_id`): HTTP 200 with the new fingerprint. Note the free-tier quota is accounted per egress × prompt fingerprint × session upstream, so this keeps the gateway's fingerprint current; it does not enlarge the shared free allowance.
