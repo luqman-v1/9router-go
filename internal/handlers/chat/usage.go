@@ -17,6 +17,7 @@ import (
 	"9router/proxy/internal/pricing"
 	"9router/proxy/internal/translator"
 	"9router/proxy/internal/usagetracker"
+	"9router/proxy/internal/webhook"
 )
 
 // shouldLogRequestDetail reports whether a request detail row may be written.
@@ -198,6 +199,33 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		usage.PromptTokens, usage.CompletionTokens,
 		cost*1_000_000, ttftMs,
 	)
+
+	// Request-completion webhook (issue #2665): aggregates only, fired
+	// fire-and-forget. The caller key travels in its masked form and the
+	// emitter's masker may replace it with "[masked]" unless the operator
+	// opted out. The settings row is this request's own holder, so the gate
+	// costs no read of its own.
+	if s := h.settingsForRequest(ctx); s != nil && s.WebhookEnabled && s.WebhookEvents.Usage {
+		callerID := ""
+		if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
+			callerID = caller.ID
+		}
+		webhook.Notify("usage", map[string]any{
+			"event":            "usage",
+			"name":             "request_completed",
+			"provider":         info.Provider,
+			"model":            info.Model,
+			"endpoint":         info.Endpoint,
+			"apiKeyId":         callerID,
+			"apiKey":           clientKey,
+			"promptTokens":     usage.PromptTokens,
+			"completionTokens": usage.CompletionTokens,
+			"totalTokens":      totalTokens,
+			"costMicros":       cost * 1_000_000,
+			"latencyMs":        latencyMs,
+			"status":           "success",
+		})
+	}
 
 	now := time.Now().UTC()
 	reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), info.Model)

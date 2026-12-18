@@ -355,6 +355,15 @@ type SettingsData struct {
 	UptimeKumaEnabled  bool   `json:"uptimeKumaEnabled,omitempty"`
 	UptimeKumaPushURL  string `json:"uptimeKumaPushUrl,omitempty"`
 	UptimeKumaInterval int    `json:"uptimeKumaInterval,omitempty"`
+	// Operator-configured outbound webhook notifications (issues #2665,
+	// #2684): one generic URL plus per-event flags, everything off by
+	// default. The secret rides secretSettingKeys, so GET /api/settings and
+	// backups never carry it; the flags-only endpoints live in
+	// internal/handlers/dashboard/settings_webhook.go.
+	WebhookEnabled bool                `json:"webhookEnabled,omitempty"`
+	WebhookUrl     string              `json:"webhookUrl,omitempty"`
+	WebhookSecret  string              `json:"webhookSecret,omitempty"`
+	WebhookEvents  WebhookEventsConfig `json:"webhookEvents,omitempty"`
 	// White-label branding (Settings > White-label branding card). Empty means
 	// the project default: the sidebar and login screen fall back to the
 	// built-in name and favicon. LoginLogo and TrayIcon stay separate from
@@ -630,6 +639,24 @@ func cloneBoolMap(m map[string]bool) map[string]bool {
 type TagBudgetConfig struct {
 	LimitMicros int64  `json:"limitMicros,omitempty"`
 	Period      string `json:"period,omitempty"`
+}
+
+// WebhookEventsConfig selects which events fire to the operator webhook.
+// Every event defaults off. MaskCredentials defaults ON: the field is a
+// pointer so a stored row that never named it reads as "mask", not "send
+// everything" — a payload must not start disclosing credentials because a
+// newer build added the field.
+type WebhookEventsConfig struct {
+	Usage           bool  `json:"usage,omitempty"`
+	Quota           bool  `json:"quota,omitempty"`
+	Error           bool  `json:"error,omitempty"`
+	MaskCredentials *bool `json:"maskCredentials,omitempty"`
+}
+
+// MaskingEnabled reports whether credential masking is on; the zero value
+// (no stored maskCredentials member) means ON.
+func (e WebhookEventsConfig) MaskingEnabled() bool {
+	return e.MaskCredentials == nil || *e.MaskCredentials
 }
 
 func cloneTagBudgets(m map[string]TagBudgetConfig) map[string]TagBudgetConfig {

@@ -397,6 +397,8 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Patch("/api/settings", dashH.HandleUpdateSettings)
 	r.Put("/settings", dashH.HandleUpdateSettings)
 	r.Patch("/settings", dashH.HandleUpdateSettings)
+	r.Get("/api/settings/webhook-events", dashH.HandleGetWebhookEvents)
+	r.Post("/api/settings/webhook-events", dashH.HandleUpdateWebhookEvents)
 
 	// TOTP second factor for dashboard login (issue #2663). Operator control +
 	// credential material (the setup response carries the pending secret), so

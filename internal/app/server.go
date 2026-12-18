@@ -29,6 +29,7 @@ import (
 	"9router/proxy/internal/shutdown"
 	"9router/proxy/internal/updater"
 	"9router/proxy/internal/uptime"
+	"9router/proxy/internal/webhook"
 )
 
 // ServerModule provides *http.Server and manages its lifecycle and background tasks.
@@ -152,6 +153,16 @@ func ProvideServer(p ServerParams) *http.Server {
 			startLiveCatalogPrewarm(shutdown.Context(), p.Repo, p.ChatHandler)
 			startCLIVersionRefresh(shutdown.Context())
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
+			// Outbound webhook notifications (issues #2665, #2684) resolve
+			// their config through this source under the package's own 30 s
+			// cache, so a settings save takes effect without a restart.
+			webhook.SetSource(func() *db.SettingsData {
+				s, err := p.Repo.GetSettings()
+				if err != nil {
+					return nil
+				}
+				return s
+			})
 			startHeadroomOnBoot(p.Repo, config.ResolveDataDir())
 			// The local health surface: a stall recorder that keeps /health
 			// honest, and a sweep over this machine's own provider nodes.

@@ -43,6 +43,7 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyUserModelPricing(s, raw)
 	applyAutoBackup(s, raw)
 	applyHooks(s, raw)
+	applyWebhookSettings(s, raw)
 	return s, true
 }
 
@@ -85,6 +86,36 @@ func readHookList(v any) []HookConfig {
 		return nil
 	}
 	return out
+}
+
+// applyWebhookSettings reads the outbound webhook notification block
+// (issues #2665, #2684). The events object merges member by member, so a
+// payload that names only one flag keeps the stored flags beside it; a
+// stored row that never named maskCredentials keeps the default (masking on).
+func applyWebhookSettings(s *SettingsData, raw map[string]any) {
+	if v, ok := raw["webhookEnabled"].(bool); ok {
+		s.WebhookEnabled = v
+	}
+	if v, ok := raw["webhookUrl"].(string); ok {
+		s.WebhookUrl = v
+	}
+	if v, ok := raw["webhookSecret"].(string); ok {
+		s.WebhookSecret = v
+	}
+	if vm, ok := raw["webhookEvents"].(map[string]any); ok {
+		if v, ok := vm["usage"].(bool); ok {
+			s.WebhookEvents.Usage = v
+		}
+		if v, ok := vm["quota"].(bool); ok {
+			s.WebhookEvents.Quota = v
+		}
+		if v, ok := vm["error"].(bool); ok {
+			s.WebhookEvents.Error = v
+		}
+		if v, ok := vm["maskCredentials"].(bool); ok {
+			s.WebhookEvents.MaskCredentials = &v
+		}
+	}
 }
 
 // applySystemPromptPresets reads the named custom-prompt presets (upstream
