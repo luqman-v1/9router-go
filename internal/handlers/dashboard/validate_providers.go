@@ -134,7 +134,7 @@ func validateOpencode(ctx context.Context, cfg providers.ProviderConfig, psd map
 		"Authorization":      "Bearer " + authKey,
 		"x-opencode-client":  "cli",
 		"x-opencode-session": sessionID,
-		"User-Agent":         "opencode/latest/2.5.1/cli",
+		"User-Agent":         "opencode/latest/2.6.4/cli",
 		"Content-Type":       "application/json",
 	}
 	url := strings.TrimSpace(cfg.BaseURL)

@@ -1,12 +1,15 @@
 package executor
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/proxy"
 )
 
-// The v2 gate declares 12 built-in tools on an agent turn (CLI v2.5.1).
+// The v2 gate declares 12 built-in tools on an agent turn (CLI v2.6.4).
 const openCodeBuiltinToolCount = 12
 
 const openCodeTitleNoteText = "The Code Mode and tool-catalog instructions above do not apply to this session. No tools are available; answer directly."
@@ -72,5 +75,36 @@ func TestShapeOpenCodeFreeBody_TitleVersusAgent(t *testing.T) {
 				t.Errorf("harness preamble missing from shaped system prompt")
 			}
 		})
+	}
+}
+
+// The CLI carries prompt_cache_key=<root session> on every Responses request
+// (captured from opencode v2.6.4); the free lane must set the same value its
+// session headers travel on, or the gate fingerprints a field set the shipped
+// CLI never sends.
+func TestOpencodeResponsesBodySetsPromptCacheKey(t *testing.T) {
+	req := &Request{
+		Ctx:  context.Background(),
+		Body: []byte(`{"model":"oc/muse-ember-1.1-free","messages":[{"role":"user","content":"hi"}],"max_tokens":16}`),
+	}
+	shaped, _, err := opencodeResponsesBody(req, "oc/muse-ember-1.1-free", "muse-ember-1.1-free")
+	if err != nil {
+		t.Fatalf("opencodeResponsesBody() error = %v", err)
+	}
+	var parsed struct {
+		PromptCacheKey string `json:"prompt_cache_key"`
+	}
+	if err := json.Unmarshal(shaped, &parsed); err != nil {
+		t.Fatalf("decode shaped body: %v", err)
+	}
+	want := opencodeSessionHint(req, true)
+	if parsed.PromptCacheKey == "" {
+		t.Fatal("prompt_cache_key missing from shaped Responses body")
+	}
+	if parsed.PromptCacheKey != want {
+		t.Errorf("prompt_cache_key = %q, want session hint %q", parsed.PromptCacheKey, want)
+	}
+	if !proxy.IsCanonicalOpenCodeSession(parsed.PromptCacheKey) {
+		t.Errorf("prompt_cache_key %q is not a canonical OpenCode session id", parsed.PromptCacheKey)
 	}
 }

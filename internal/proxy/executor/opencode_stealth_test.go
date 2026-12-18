@@ -179,3 +179,25 @@ func TestForwardOpencode_EndToEndStream(t *testing.T) {
 		t.Errorf("expected response to contain 'test chunk', got %q", body)
 	}
 }
+
+func TestOpencodeStealthGzipForURL(t *testing.T) {
+	tests := []struct {
+		name string
+		url  string
+		want bool
+	}{
+		{"inference gate", "https://opencode.ai/inference/openai/v1/responses", true},
+		{"subdomain", "https://api.opencode.ai/zen/v1/chat/completions", true},
+		{"other host", "https://example.com/v1/chat/completions", false},
+		{"lookalike host", "https://notopencode.ai/v1", false},
+		{"local mock", "http://127.0.0.1:43122/v1/chat/completions", false},
+		{"unparseable", "://missing-scheme", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := opencodeStealthGzipForURL(tt.url); got != tt.want {
+				t.Errorf("opencodeStealthGzipForURL(%q) = %v, want %v", tt.url, got, tt.want)
+			}
+		})
+	}
+}
