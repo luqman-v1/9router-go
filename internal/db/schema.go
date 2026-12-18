@@ -116,6 +116,9 @@ func ensureSchemaSQLite(db *sql.DB) error {
 	if err := EnsurePromptTemplateTables(db); err != nil {
 		return err
 	}
+	if err := EnsureAssessmentTables(db); err != nil {
+		return err
+	}
 	if err := EnsureAdditiveColumns(db); err != nil {
 		return err
 	}
@@ -220,6 +223,22 @@ func EnsureJobRegistryTables(db *sql.DB) error {
 		return fmt.Errorf("job registry tables: nil db")
 	}
 	for _, t := range jobRegistryTables {
+		if err := ensureTable(db, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EnsureAssessmentTables creates the Go-only table backing the connection
+// assessment engine (issue #2683). Exported for the same reason as
+// EnsureJobRegistryTables: a test fixture that builds only the upstream core
+// schema still gets the shape the runtime queries.
+func EnsureAssessmentTables(db *sql.DB) error {
+	if db == nil {
+		return fmt.Errorf("assessment tables: nil db")
+	}
+	for _, t := range assessmentTables {
 		if err := ensureTable(db, t); err != nil {
 			return err
 		}

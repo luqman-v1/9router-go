@@ -42,7 +42,7 @@ var importOrder = []string{
 	"apikeys", "api_key_budgets", "teams", "api_key_billing_team_history", "rate_limits",
 	"settings", "vault",
 	"usage_history", "usage_windows", "requestdetails",
-	"cache_analytics", "schema_migrations",
+	"cache_analytics", "model_assessments", "schema_migrations",
 }
 
 // Export dumps every user table of the SQLite database at sqlitePath into

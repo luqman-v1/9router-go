@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"9router/proxy/internal/assessment"
 	"9router/proxy/internal/auth"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/chat"
@@ -69,6 +70,10 @@ type DashboardHandler struct {
 	// instead of a parallel one. Nil when the handler was built outside a
 	// boot — the playground endpoint then answers 503 rather than panicking.
 	ChatH *chat.ChatHandler
+	// assessDispatch is the assessment probe transport (dashboard/assess.go).
+	// Production builds one from ChatH on the fly; a test installs a canned
+	// transport here so no upstream is dialled.
+	assessDispatch assessment.ProbeDispatch
 
 	// monitoringMu guards the short-TTL snapshot behind GET /api/monitoring.
 	// Per-handler, not global: a test builds its own handler and inherits a
@@ -365,6 +370,13 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// this table is mounted by tests only; a route added here alone 404s
 		// on the real server.
 		r.Get("/jobs", h.HandleGetJobs)
+
+		// Connection assessment engine (issue #2683): POST runs one
+		// probe/categorize/self-heal sweep, GET reads the stored verdicts.
+		// Registered in SetupDashboardRoutes too — this table is mounted by
+		// tests only; a route added here alone 404s on the real server.
+		r.Post("/assess", h.HandleAssess)
+		r.Get("/assess", h.HandleGetAssessments)
 
 		// Settings
 		r.Get("/settings", h.HandleGetSettings)

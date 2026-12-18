@@ -487,6 +487,36 @@ var teamTables = []tableDef{
 	},
 }
 
+var assessmentTables = []tableDef{
+	{
+		name: "model_assessments",
+		columns: [][2]string{
+			{"id", "TEXT PRIMARY KEY"},
+			{"model_id", "TEXT NOT NULL"},
+			{"provider_id", "TEXT NOT NULL"},
+			{"status", "TEXT NOT NULL DEFAULT 'unknown'"},
+			{"latency_p50", "INTEGER"},
+			{"latency_p95", "INTEGER"},
+			{"success_rate", "REAL DEFAULT 0"},
+			{"supports_vision", "INTEGER DEFAULT 0"},
+			{"supports_tool_call", "INTEGER DEFAULT 0"},
+			{"supports_streaming", "INTEGER DEFAULT 0"},
+			{"supports_structured_output", "INTEGER DEFAULT 0"},
+			{"max_context_window", "INTEGER"},
+			{"max_output_tokens", "INTEGER"},
+			{"categories", "TEXT DEFAULT '[]'"},
+			{"fitness_scores", "TEXT DEFAULT '{}'"},
+			{"tier", "TEXT DEFAULT 'balanced'"},
+			{"last_tested", "TEXT"},
+			{"last_error", "TEXT"},
+			{"consecutive_fails", "INTEGER DEFAULT 0"},
+			{"probe_count", "INTEGER DEFAULT 0"},
+			{"created_at", "TEXT NOT NULL"},
+			{"updated_at", "TEXT NOT NULL"},
+		},
+	},
+}
+
 var supersededIndexes = []string{
 	"DROP INDEX IF EXISTS idx_ca_ts_prov",
 	"DROP INDEX IF EXISTS idx_ca_ts_model",
