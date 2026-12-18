@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"9router/proxy/internal/log"
@@ -75,6 +76,9 @@ type PersistentLRUStore struct {
 	ttl         time.Duration
 	stopJanitor chan struct{}
 	closeOnce   sync.Once
+	janitorOnce sync.Once
+
+	janitorStartedFlag atomic.Bool
 }
 
 // NewPersistentStore creates an LRUStore backed by SQLite disk persistence.
@@ -100,10 +104,33 @@ func NewPersistentStore(db *sql.DB, maxEntries int, ttl time.Duration) *Persiste
 	if err := store.Hydrate(context.Background()); err != nil && cacheTablePresent(context.Background(), db) {
 		log.Warn("semantic-cache", "hydrate from disk failed; starting cold", "error", err)
 	}
-	if ttl > 0 {
-		store.startJanitor(1 * time.Hour)
-	}
 	return store
+}
+
+// StartJanitor launches the periodic InvalidateOlderThan sweep (1h cadence).
+// Construction deliberately does NOT start it: ChatHandler is also built for
+// short-lived dashboard sub-handlers, and one goroutine per construction leaked
+// until the integration suite spent its whole budget parked on their tickers.
+// The long-lived boot (router_routes.go / router.go) starts exactly one.
+func (p *PersistentLRUStore) StartJanitor() {
+	p.janitorOnce.Do(func() {
+		if p.ttl > 0 {
+			p.janitorStartedFlag.Store(true)
+			p.startJanitor(1 * time.Hour)
+		}
+	})
+}
+
+// janitorStarted reports whether the sweep goroutine is running.
+func (p *PersistentLRUStore) janitorStarted() bool { return p.janitorStartedFlag.Load() }
+
+// janitorCount is 1 once the sweep runs, 0 before; the Once makes a second
+// StartJanitor a no-op.
+func (p *PersistentLRUStore) janitorCount() int {
+	if p.janitorStartedFlag.Load() {
+		return 1
+	}
+	return 0
 }
 
 func (p *PersistentLRUStore) startJanitor(interval time.Duration) {
