@@ -16,6 +16,7 @@ import (
 	"9router/proxy/internal/providers"
 	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
+	"9router/proxy/internal/resilience"
 	"9router/proxy/internal/translator"
 )
 
@@ -180,19 +181,61 @@ func (h *ChatHandler) forwardRequest(
 		}
 		// Wrap with SSE stall detection
 		stallReader := internalproxy.NewStallReaderWithContext(ctx, resp.Body, cfg.ResolveStallTimeout(internalproxy.ResolveDefaultStallTimeout()), "upstream")
-		bodyCloser = stallReader
+		// The explicit interface type carries the recovery/continuation
+		// wrappers reassigned below.
+		var relay io.ReadCloser
+		relay = stallReader
+		bodyCloser = relay
+		// #2713: transparent recovery of a truncation that happens before
+		// any byte reaches the client (opt-in). The retry re-opens the same
+		// request on the same connection; once the holdback commits, every
+		// failure propagates exactly as before.
+		if resilience.StreamRecoveryEnabled() {
+			wireBody := body
+			relay = internalproxy.NewRecoverableStream(ctx, relay, func() (io.ReadCloser, error) {
+				retry, err := forwardUpstream(ctx, httpClient, cfg, provider, apiKey, wireBody, true)
+				if err != nil {
+					return nil, err
+				}
+				if retry.StatusCode != http.StatusOK {
+					_ = retry.Body.Close()
+					return nil, fmt.Errorf("stream recovery reopen status %d", retry.StatusCode)
+				}
+				return retry.Body, nil
+			})
+			bodyCloser = relay
+		}
 		if upstreamClaude && clientClaude {
 			// Claude client on a Claude upstream: the frames are already the
 			// client's format, so the passthrough lane relays them untouched.
-			return h.handleStreamResponse(ctx, w, stallReader, false, start, metrics)
+			return h.handleStreamResponse(ctx, w, relay, false, start, metrics)
 		}
 		if upstreamClaude {
 			// OpenAI client on a Messages upstream: translate every Claude
 			// event to an OpenAI chunk instead of relaying SSE the client
 			// cannot read.
-			return h.handleClaudeUpstreamStream(ctx, w, stallReader, start, metrics)
+			return h.handleClaudeUpstreamStream(ctx, w, relay, start, metrics)
 		}
-		return h.handleStreamResponse(ctx, w, stallReader, translateResponse, start, metrics)
+		// #2713: a genuine finish_reason "length" on the chat passthrough is
+		// extended with ONE bounded continuation on the same connection
+		// (opt-in); translated and Claude-wire lanes keep their own shape.
+		if !clientClaude && !translateResponse && resilience.LengthContinuationEnabled() {
+			if limit, eligible := internalproxy.LengthContinuationEligible(body); eligible {
+				relay = internalproxy.NewLengthContinuationStream(ctx, relay, func(rctx context.Context, contBody []byte) (io.ReadCloser, error) {
+					cont, err := forwardUpstream(rctx, httpClient, cfg, provider, apiKey, contBody, true)
+					if err != nil {
+						return nil, err
+					}
+					if cont.StatusCode != http.StatusOK {
+						_ = cont.Body.Close()
+						return nil, fmt.Errorf("length continuation status %d", cont.StatusCode)
+					}
+					return cont.Body, nil
+				}, body, limit)
+				bodyCloser = relay
+			}
+		}
+		return h.handleStreamResponse(ctx, w, relay, translateResponse, start, metrics)
 	}
 	if upstreamClaude && !clientClaude {
 		return h.handleClaudeUpstreamJSON(ctx, w, bufferedNonStreamBody(ctx, cfg, resp, &bodyCloser), metrics)

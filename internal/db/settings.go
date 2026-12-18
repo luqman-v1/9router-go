@@ -370,6 +370,20 @@ type SettingsData struct {
 	WebhookUrl     string              `json:"webhookUrl,omitempty"`
 	WebhookSecret  string              `json:"webhookSecret,omitempty"`
 	WebhookEvents  WebhookEventsConfig `json:"webhookEvents,omitempty"`
+	// StreamRecoveryEnabled opts into the transparent holdback retry of
+	// truncated upstream streams (issue #2713): the opening SSE window is
+	// held briefly, so an upstream truncation that happens before any byte
+	// reaches the client is retried invisibly. Off by default — holding the
+	// opening window costs time-to-first-token on every streaming request.
+	// STREAM_RECOVERY_ENABLED wins over this field in either direction.
+	StreamRecoveryEnabled bool `json:"streamRecoveryEnabled,omitempty"`
+	// StreamLengthContinuationEnabled opts into the bounded continuation
+	// after a genuine upstream finish_reason "length" (issue #2713): the
+	// terminal frames are held back and ONE extra request goes to the same
+	// connection, prefilled with the delivered text, under token, deadline
+	// and held-byte caps. A limit the client set itself is never extended.
+	// STREAM_LENGTH_CONTINUATION_ENABLED wins over this field.
+	StreamLengthContinuationEnabled bool `json:"streamLengthContinuationEnabled,omitempty"`
 	// White-label branding (Settings > White-label branding card). Empty means
 	// the project default: the sidebar and login screen fall back to the
 	// built-in name and favicon. LoginLogo and TrayIcon stay separate from
@@ -458,12 +472,16 @@ func DefaultSettings() *SettingsData {
 		SemanticCacheEnabled:    false,
 		SemanticCacheTTL:        1440,
 		SemanticCacheMaxEntries: 1000,
-		CompactEnabled:          false,
-		PromptCacheEnabled:      false,
-		PromptTemplatesEnabled:  false,
-		AutoUpdate:              false,
-		AutoBackupEnabled:       true,
-		AutoBackupKeep:          7,
+		// Stream recovery rides opt-in flags (issue #2713): the holdback
+		// costs TTFT, so both default off.
+		StreamRecoveryEnabled:           false,
+		StreamLengthContinuationEnabled: false,
+		CompactEnabled:                  false,
+		PromptCacheEnabled:              false,
+		PromptTemplatesEnabled:          false,
+		AutoUpdate:                      false,
+		AutoBackupEnabled:               true,
+		AutoBackupKeep:                  7,
 		CapacityAdapter: map[string]CapacityAdapterEntry{
 			"vision":     {Enabled: true, RoundRobin: false, Models: []string{}},
 			"pdf":        {Enabled: false, RoundRobin: false, Models: []string{}},

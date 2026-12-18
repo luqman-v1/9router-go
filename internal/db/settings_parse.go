@@ -45,6 +45,7 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyAutoBackup(s, raw)
 	applyHooks(s, raw)
 	applyWebhookSettings(s, raw)
+	applyStreamRecoverySettings(s, raw)
 	return s, true
 }
 
@@ -87,6 +88,18 @@ func readHookList(v any) []HookConfig {
 		return nil
 	}
 	return out
+}
+
+// applyStreamRecoverySettings reads the transparent stream-recovery switches
+// (issue #2713). Both are opt-in: the holdback costs TTFT, so a settings row
+// that never named them keeps them off.
+func applyStreamRecoverySettings(s *SettingsData, raw map[string]any) {
+	if v, ok := raw["streamRecoveryEnabled"].(bool); ok {
+		s.StreamRecoveryEnabled = v
+	}
+	if v, ok := raw["streamLengthContinuationEnabled"].(bool); ok {
+		s.StreamLengthContinuationEnabled = v
+	}
 }
 
 // applyWebhookSettings reads the outbound webhook notification block
