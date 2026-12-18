@@ -1,5 +1,30 @@
 # Changelog
 
+## [v1.9.20-exp.5] - 2026-12-19
+
+### fix(zcode): refresh plan-lane identity to ZCode 4.2.1 so glm-5.4 dispatches
+
+- Recaptured the identity asset from the shipped ZCode 4.2.1 bundle (`buildCliPrefixSection` yields "You are ZCode, an interactive agent" — the word "coding" is gone; `buildIdentitySection`/`buildHarnessBlock` yield a new identity line and harness bullets with leading spaces; the Desktop Context section moved out of the stable system block into a meta-user attachment). The previous capture was ZCode 3.16.3 (2026-10-30).
+- Headers now mirror `buildZCodeSourceHeadersFromContext`: pinned app version `4.2.1` with `User-Agent: ZCode/4.2.1` (was "unknown"), Node-style platform (`win32-x64`, was Go-style `windows-amd64`), `macos` OS category on darwin (was "mac"), local timezone instead of literal UTC, `x-os-version` only when the client context carries one (was literal "unknown"), and `x-device-mid` from the connection's stable device id.
+- Why: glm-5.4 answers 405 / code 3012 ("Unsupported client. Please use the official ZCode client") for the 3.16.3 identity while glm-5.3 still dispatches. Live bisect 2026-12-19: new system blocks + old headers → 3012; old blocks + new headers → 3012; both halves at 4.2.1 → real completion. Contract change: `TestZcodePlanRequestHeadersAreNotPinned` asserted the default must stay "unknown" (pinned older versions were silently ACK'd); it is replaced by `TestZcodePlanRequestHeadersArePinnedToCurrentClient` pinning 4.2.1 because the glm-5.4 gate requires the current client's recognized version, source of truth being the shipped 4.2.1 bundle builders.
+- Verified live with the rebuilt binary on both client lanes for `zcode/glm-5.4` (HTTP 200 real completions via `/v1/chat/completions` and `/v1/messages`); `zcode/glm-5.3` still reaches its quota envelope unchanged.
+
+### feat(routing): wildcard model routing for unregistered model ids
+
+- A combo member spelled `provider/*` (or the bare `*`) is a routing wildcard: when no registered route resolves a requested id, it is forwarded literally to a provider whose connection advertises it — new upstream models work with zero re-registration (LiteLLM `model_name: "*"` parity).
+- The id is never blind-forwarded: it is accepted only from the operator's pinned `enabledModels`, the connection's live catalog, or the static registry — the same precedence `/v1/models` publishes — so an id the upstream cannot serve still fails with the existing resolution error.
+- Precedence is unchanged: exact registered members (combos, aliases, nodes, the bare-provider fallback) always win; the wildcard is consulted only at the final resolution miss. The per-key allowlist (including the `!*` deny-all) gates the wildcard-resolved id exactly as it gates registered ids, and smart-rule membership semantics are untouched.
+
+### fix(antigravity): drop inner-request labels; keep wrapper labels only
+
+Chat lane: `WrapForAntigravity` stopped injecting native trajectory `labels` into
+the inner Gemini `generateContent` body (labels the wrapper already carries
+beside `requestId`). Google rejects the unknown root field "labels" on
+generateContent, surfacing as INVALID_ARGUMENT on the Gemini/Antigravity lane.
+The wrapper keeps `labels`, `RequestID`, `SessionID` unchanged; the inner
+request carries none. Image lane untouched (it puts labels only on the inner
+image payload, no wrapper labels).
+
 ## [v1.9.20-exp.4] - 2026-12-18
 
 ### fix(opencode): CLI 2.6.4 fingerprint capture for the free lane
