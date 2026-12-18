@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"sync/atomic"
 	"time"
 )
@@ -85,6 +86,15 @@ func (t connectBudgetTransport) RoundTrip(req *http.Request) (*http.Response, er
 		exceeded.Store(true)
 		cancel()
 	})
+	// Stop the connect budget once the TCP/proxy/TLS handshake yields a
+	// connection; waiting for upstream response headers is governed by
+	// Transport.ResponseHeaderTimeout.
+	trace := &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) {
+			timer.Stop()
+		},
+	}
+	ctx = httptrace.WithClientTrace(ctx, trace)
 	resp, err := t.base.RoundTrip(req.WithContext(ctx))
 	timer.Stop()
 	switch {

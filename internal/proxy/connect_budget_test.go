@@ -102,6 +102,33 @@ func TestWithConnectBudget_HealthyPathUnchanged(t *testing.T) {
 	}
 }
 
+// TestWithConnectBudget_SlowHeadersNotCutByConnectBudget pins the boundary
+// between connect budget and ResponseHeaderTimeout: once the TCP/TLS connection
+// is in hand (GotConn), waiting longer than the connect budget for slow
+// non-stream or prefill headers must succeed as long as ResponseHeaderTimeout
+// allows it.
+func TestWithConnectBudget_SlowHeadersNotCutByConnectBudget(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(250 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.ResponseHeaderTimeout = time.Second
+	client := &http.Client{Transport: WithConnectBudget(base, 80*time.Millisecond), Timeout: 0}
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("slow response headers cut by connect budget: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || string(body) != "ok" {
+		t.Fatalf("body = %q (err %v), want \"ok\"", body, err)
+	}
+}
+
 // TestWithConnectBudget_KeepsChainWiring guards the registries: the chat
 // transport chain is walked by name in unwrapHTTPTransport (proxy discovery)
 // and transportWithResponseHeaderTimeout (per-region lanes), and a wrapper
