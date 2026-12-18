@@ -377,6 +377,12 @@ type SettingsData struct {
 	// opening window costs time-to-first-token on every streaming request.
 	// STREAM_RECOVERY_ENABLED wins over this field in either direction.
 	StreamRecoveryEnabled bool `json:"streamRecoveryEnabled,omitempty"`
+	// BudgetReservationDisabled turns the in-flight reservation hold off
+	// (issue #2720, the analog of LiteLLM's disable_budget_reservation).
+	// Default on: the hold is what keeps concurrent requests from jointly
+	// overshooting a budget ceiling between two ledger reads. The flag is
+	// read fresh per request, so flipping it takes effect without a restart.
+	BudgetReservationDisabled bool `json:"budgetReservationDisabled,omitempty"`
 	// StreamLengthContinuationEnabled opts into the bounded continuation
 	// after a genuine upstream finish_reason "length" (issue #2713): the
 	// terminal frames are held back and ONE extra request goes to the same
@@ -476,12 +482,16 @@ func DefaultSettings() *SettingsData {
 		// costs TTFT, so both default off.
 		StreamRecoveryEnabled:           false,
 		StreamLengthContinuationEnabled: false,
-		CompactEnabled:                  false,
-		PromptCacheEnabled:              false,
-		PromptTemplatesEnabled:          false,
-		AutoUpdate:                      false,
-		AutoBackupEnabled:               true,
-		AutoBackupKeep:                  7,
+		// The reservation hold defaults on (issue #2720): it costs one map
+		// entry per in-flight request and closes the window two concurrent
+		// requests otherwise both slip through.
+		BudgetReservationDisabled: false,
+		CompactEnabled:            false,
+		PromptCacheEnabled:        false,
+		PromptTemplatesEnabled:    false,
+		AutoUpdate:                false,
+		AutoBackupEnabled:         true,
+		AutoBackupKeep:            7,
 		CapacityAdapter: map[string]CapacityAdapterEntry{
 			"vision":     {Enabled: true, RoundRobin: false, Models: []string{}},
 			"pdf":        {Enabled: false, RoundRobin: false, Models: []string{}},

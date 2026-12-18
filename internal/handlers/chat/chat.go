@@ -317,6 +317,17 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// for itself when they differ.
 	ctx = withChatBodyDecode(ctx, body)
 
+	// In-flight budget reservation (#2720): the estimated cost is held
+	// against every armed budget dimension before dispatch, so a concurrent
+	// request's check sees this request before the ledger settles it.
+	releaseBudgetHold, stop := h.reserveBudget(ctx, w, peekChatBodyDecode(ctx, body), modelInfo, modelName)
+	if stop {
+		return
+	}
+	if releaseBudgetHold != nil {
+		defer releaseBudgetHold()
+	}
+
 	var requiredCaps map[string]bool
 	if m := peekChatBodyDecode(ctx, body); m != nil {
 		requiredCaps = DetectRequiredCapabilitiesMap(m)

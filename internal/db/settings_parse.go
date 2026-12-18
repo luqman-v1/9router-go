@@ -26,6 +26,7 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyRTKSettings(s, raw)
 	applyTagBudgetSettings(s, raw)
 	applyModelBudgetSettings(s, raw)
+	applyBudgetReservationSettings(s, raw)
 	applyPromptSettings(s, raw)
 	applyHeadroomSettings(s, raw)
 	applyCacheSettings(s, raw)
@@ -404,6 +405,15 @@ func applyRTKSettings(s *SettingsData, raw map[string]any) {
 	}
 	if v := handlerutil.GetString(raw, "rtkRawRetention"); v != "" {
 		s.RTKRawRetention = v
+	}
+}
+
+// applyBudgetReservationSettings reads the in-flight reservation toggle
+// (issue #2720). Default on, so only a stored true disables it; the read is
+// per request, which is what makes an operator's flip take effect live.
+func applyBudgetReservationSettings(s *SettingsData, raw map[string]any) {
+	if v, ok := raw["budgetReservationDisabled"].(bool); ok {
+		s.BudgetReservationDisabled = v
 	}
 }
 

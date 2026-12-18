@@ -84,6 +84,14 @@ func budgetCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, 
 	return true
 }
 
+// RejectKeyBudgetExhausted answers a key that has spent its period budget.
+// The unexported shape serves the middleware's own gate; the export exists so
+// the reservation hold's re-check (#2720) can write the identical refusal
+// when a hold consumed the room the middleware's earlier read saw.
+func RejectKeyBudgetExhausted(w http.ResponseWriter, d budget.Decision) {
+	rejectBudgetExhausted(w, d)
+}
+
 // rlFromRequest recovers the limiter that is running this middleware. The
 // closure in RequireRateLimit holds it, but the helper is called from a
 // sibling function rather than from inside that closure, so it travels on the

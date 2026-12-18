@@ -12,6 +12,11 @@
 // cost and its client attribution. The trade-off is that the ceiling is
 // enforced at request start rather than continuously, so a key can overshoot
 // by the cost of the requests already in flight when the ceiling is crossed.
+// The reservation hold (#2720, reservation.go) closes most of that window: a
+// request holds its estimated cost against the same dimensions before
+// dispatch, so a concurrent request's Check measures ledger plus holds. The
+// ledger read stays the source of truth; the hold is an estimate that
+// releases when the turn ends.
 // For a personal gateway that is the right trade: the alternative spends a
 // write per request on the hot path to close a window measured in cents.
 //
@@ -198,6 +203,10 @@ func Check(ctx context.Context, r Reader, rawKey string, limits Limits, now time
 	if err != nil {
 		return Decision{}
 	}
+	// In-flight holds (#2720) count toward the cost axis: the other requests
+	// still in flight are spend the ledger has not settled yet, and the
+	// ceiling is meant to bound them too.
+	spend.Micros += HeldMicros(KeyDim(rawKey))
 	return decide(spend, limits, w.ResetAt)
 }
 
@@ -296,6 +305,9 @@ func CheckTag(ctx context.Context, r TagReader, rawKey, tag string, limits Limit
 	if err != nil {
 		return Decision{}
 	}
+	// The same in-flight accounting Check runs: this tag's holds are spend
+	// the ledger has not settled yet.
+	spend.Micros += HeldMicros(TagDim(rawKey, tag))
 	return decide(spend, limits, w.ResetAt)
 }
 
@@ -334,6 +346,11 @@ func CheckModel(ctx context.Context, r ModelReader, rawKey string, models []stri
 	if err != nil {
 		return Decision{}
 	}
+	// The same in-flight accounting Check runs: this model's holds are spend
+	// the ledger has not settled yet. The dimension is canonical over the
+	// spelling list, so the hold the dispatch point recorded under one order
+	// is found from any other.
+	spend.Micros += HeldMicros(ModelDim(rawKey, models))
 	return decide(spend, limits, w.ResetAt)
 }
 
