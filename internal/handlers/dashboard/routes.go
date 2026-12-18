@@ -213,6 +213,15 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Playground: one chat turn from the dashboard through the engine's own
 		// dispatch (dashboard/playground.go).
 		r.Post("/playground/chat", h.HandlePlaygroundChat)
+		// Eval runner: golden-set suites (issue #2682). Builtin suites ship
+		// with the binary; custom suites persist in eval_suites/eval_cases and
+		// a run's verdicts in eval_runs. Each case is one chat turn through the
+		// engine's own dispatch (dashboard/evals.go).
+		r.Get("/evals", h.HandleGetEvals)
+		r.Post("/evals/run", h.HandleRunEvalSuite)
+		r.Get("/evals/suites/{id}", h.HandleGetEvalSuite)
+		r.Post("/evals/suites", h.HandleSaveEvalSuite)
+		r.Delete("/evals/suites/{id}", h.HandleDeleteEvalSuite)
 		r.Delete("/combos/{id}", h.HandleDeleteCombo)
 
 		// Proxy Pools

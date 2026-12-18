@@ -271,6 +271,15 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// dispatch. Registered here as well as in dashboard.RegisterRoutes, because
 	// that table is mounted by tests only (see the note on models/meta above).
 	r.Post("/api/playground/chat", dashH.HandlePlaygroundChat)
+	// Eval runner: golden-set suites (issue #2682). Each case is one chat turn
+	// through the engine's own dispatch (dashboard/evals.go). Registered here
+	// as well as in dashboard.RegisterRoutes because that table is mounted by
+	// tests only.
+	r.Get("/api/evals", dashH.HandleGetEvals)
+	r.Post("/api/evals/run", dashH.HandleRunEvalSuite)
+	r.Get("/api/evals/suites/{id}", dashH.HandleGetEvalSuite)
+	r.Post("/api/evals/suites", dashH.HandleSaveEvalSuite)
+	r.Delete("/api/evals/suites/{id}", dashH.HandleDeleteEvalSuite)
 	r.Delete("/api/combos/{id}", dashH.HandleDeleteCombo)
 
 	r.Get("/api/proxy-pools", dashH.HandleGetProxyPools)
