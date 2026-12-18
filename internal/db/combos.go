@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	json "encoding/json/v2"
+	"fmt"
+	"sort"
 	"strings"
 
 	"9router/proxy/internal/models"
@@ -169,4 +171,64 @@ func (r *Repo) GetComboModels(name string) ([]models.ComboModel, error) {
 		return nil, err
 	}
 	return ParseComboModels(combo.Models)
+}
+
+// SplitWildcardMember reports whether a combo member is spelled as a routing
+// wildcard (issue #2722): "*" catches any provider, "provider/*" catches any
+// model of one provider. It returns the provider id, empty for the bare "*".
+// A deeper slash ("a/b/*") or an empty model half stays a literal entry.
+func SplitWildcardMember(entry string) (provider string, wildcard bool) {
+	e := strings.TrimSpace(entry)
+	if e == "*" {
+		return "", true
+	}
+	prefix, model, ok := strings.Cut(e, "/")
+	if !ok || model != "*" || prefix == "" || strings.Contains(prefix, "/") {
+		return "", false
+	}
+	return prefix, true
+}
+
+// ComboWildcardMembers returns the distinct routing-wildcard members across
+// every combo, provider-scoped entries first (sorted) and the bare "*" last.
+// It backs request-time wildcard routing: after every registered resolution
+// has missed, these members name the providers an unregistered id may still
+// be forwarded to. The read only runs on the resolution-miss path and the
+// combos table is small, so no cache is built around it; a row whose models
+// column fails to parse is skipped rather than failing the miss path.
+func (r *Repo) ComboWildcardMembers(ctx context.Context) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT models FROM combos`)
+	if err != nil {
+		return nil, fmt.Errorf("combo wildcard members: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	seen := map[string]bool{}
+	var scoped, bare []string
+	for rows.Next() {
+		var modelsJSON string
+		if err := rows.Scan(&modelsJSON); err != nil {
+			return nil, fmt.Errorf("scan combo models: %w", err)
+		}
+		names, perr := ParseComboModelNames(modelsJSON)
+		if perr != nil {
+			continue
+		}
+		for _, name := range names {
+			provider, wildcard := SplitWildcardMember(name)
+			if !wildcard || seen[name] {
+				continue
+			}
+			seen[name] = true
+			if provider == "" {
+				bare = append(bare, name)
+				continue
+			}
+			scoped = append(scoped, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("combo wildcard members: %w", err)
+	}
+	sort.Strings(scoped)
+	return append(scoped, bare...), nil
 }
