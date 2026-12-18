@@ -295,7 +295,7 @@ func TestWrapForAntigravity_WrapperLabelsOnly(t *testing.T) {
 		t.Fatalf("unmarshal wrapper: %v", err)
 	}
 	// Wrapper keeps the labels metadata beside the requestId.
-	if req.Labels == nil || len(req.Labels) == 0 {
+	if len(req.Labels) == 0 {
 		t.Fatalf("expected wrapper labels (trajectory metadata), got %v", req.Labels)
 	}
 	for _, k := range []string{"last_step_index", "trajectory_id", "used_claude", "used_claude_conservative"} {
