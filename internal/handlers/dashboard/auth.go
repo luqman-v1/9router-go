@@ -40,6 +40,7 @@ func (h *DashboardHandler) HandleAuthLogin(w http.ResponseWriter, r *http.Reques
 	var payload struct {
 		Password    string `json:"password"`
 		NewPassword string `json:"newPassword"`
+		TotpCode    string `json:"totpCode"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		writePlainError(w, http.StatusBadRequest, "invalid JSON")
@@ -76,6 +77,20 @@ func (h *DashboardHandler) HandleAuthLogin(w http.ResponseWriter, r *http.Reques
 				"error": "Default password must be changed before remote access. " +
 					"Change it from the local machine (or set INITIAL_PASSWORD).",
 				"mustChangePassword": true,
+			})
+			return
+		}
+		// TOTP second factor (Pro v0.5.109-pro.38 login parity): no session
+		// cookie is issued until the code passes. A backup code (XXXX-XXXX)
+		// works in place of an authenticator code and is consumed on use.
+		if auth.TotpEnabled(h.Repo) && !auth.TotpVerifyLogin(h.Repo, payload.TotpCode) {
+			remaining := auth.RecordLoginFail(ip)
+			h.RecordLogin(r, http.StatusUnauthorized, "")
+			noStore(w)
+			handlerutil.WriteJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":               "Invalid authenticator code. " + strconv.Itoa(remaining) + " attempt(s) left before lockout.",
+				"remainingBeforeLock": remaining,
+				"totpRequired":        true,
 			})
 			return
 		}
