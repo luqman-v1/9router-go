@@ -123,23 +123,61 @@ func TestZcodeIsBareAck_excludesRealResponses(t *testing.T) {
 }
 
 // The plan gateway silently acknowledges model requests carrying a pinned
-// x-zcode-app-version. A default pinned to "3.16.3" therefore turns every
-// completion into an empty envelope, so the default must stay unrecognised.
-func TestZcodePlanRequestHeadersAreNotPinned(t *testing.T) {
-	if zcodeAppVersion != "unknown" {
-		t.Fatalf("zcodeAppVersion = %q, want unknown", zcodeAppVersion)
+// x-zcode-app-version from an older client (a default pinned to "3.16.3"
+// turned every completion into an empty envelope), so the version sent must
+// be the current shipped client's. ZCode 4.2.1's bundle builds
+// X-ZCode-App-Version from its package version and "User-Agent: ZCode/<v>"
+// (buildZCodeSourceHeadersFromContext); that pair dispatches normally
+// including on glm-5.4, while "unknown" is refused 405 / code 3012 for
+// glm-5.4 (measured live 2026-12-19: either half of the 4.2.1 identity —
+// system blocks or headers — alone still 3012s).
+func TestZcodePlanRequestHeadersArePinnedToCurrentClient(t *testing.T) {
+	t.Setenv("ZCODE_IDENTITY_OS_VERSION", "")
+	if zcodeAppVersion != "4.2.1" {
+		t.Fatalf("zcodeAppVersion = %q, want 4.2.1", zcodeAppVersion)
 	}
-	if got := zcodeAppVer(); got != "unknown" {
-		t.Fatalf("zcodeAppVer() = %q, want unknown", got)
+	if got := zcodeAppVer(); got != "4.2.1" {
+		t.Fatalf("zcodeAppVer() = %q, want 4.2.1", got)
 	}
-	if got := zcodeSDKUserAgent(); got != "ZCode/unknown" {
-		t.Fatalf("zcodeSDKUserAgent() = %q, want ZCode/unknown", got)
+	if got := zcodeSDKUserAgent(); got != "ZCode/4.2.1" {
+		t.Fatalf("zcodeSDKUserAgent() = %q, want ZCode/4.2.1", got)
 	}
-	h := zcodeLLMHeaders("s", "r", "tr", "q")
-	if got := h["x-zcode-app-version"]; got != "unknown" {
-		t.Fatalf("x-zcode-app-version = %q, want unknown", got)
+	h := zcodeLLMHeaders("s", "r", "tr", "q", "dev-mid-1")
+	if got := h["x-zcode-app-version"]; got != "4.2.1" {
+		t.Fatalf("x-zcode-app-version = %q, want 4.2.1", got)
 	}
-	if got := h["user-agent"]; got != "ZCode/unknown" {
-		t.Fatalf("user-agent = %q, want ZCode/unknown", got)
+	if got := h["user-agent"]; got != "ZCode/4.2.1" {
+		t.Fatalf("user-agent = %q, want ZCode/4.2.1", got)
+	}
+	if got := h["x-device-mid"]; got != "dev-mid-1" {
+		t.Fatalf("x-device-mid = %q, want dev-mid-1", got)
+	}
+	// The shipped client sends X-Os-Version only when its context carries
+	// one; a literal "unknown" is a value no client emits.
+	if _, ok := h["x-os-version"]; ok {
+		t.Fatalf("x-os-version = %q, want absent without an env override", h["x-os-version"])
+	}
+}
+
+func TestZcodePlatformAndOSCategoryMapping(t *testing.T) {
+	tests := []struct {
+		goos     string
+		goarch   string
+		platform string
+		category string
+	}{
+		{"windows", "amd64", "win32-x64", "windows"},
+		{"windows", "386", "win32-ia32", "windows"},
+		{"darwin", "arm64", "darwin-arm64", "macos"},
+		{"darwin", "amd64", "darwin-x64", "macos"},
+		{"linux", "amd64", "linux-x64", "linux"},
+	}
+	for _, tt := range tests {
+		if got := zcodePlatformFor(tt.goos, tt.goarch); got != tt.platform {
+			t.Errorf("zcodePlatformFor(%q, %q) = %q, want %q", tt.goos, tt.goarch, got, tt.platform)
+		}
+		if got := zcodeOSCategoryFor(tt.goos); got != tt.category {
+			t.Errorf("zcodeOSCategoryFor(%q) = %q, want %q", tt.goos, got, tt.category)
+		}
 	}
 }
