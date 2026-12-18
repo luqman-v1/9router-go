@@ -286,6 +286,16 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// In-flight budget reservation (#2720): same hold the Chat Completions
+	// lane takes, against the working body the trim already shaped.
+	releaseBudgetHold, stop := h.reserveBudget(ctx, w, workingBody, modelInfo, modelName)
+	if stop {
+		return
+	}
+	if releaseBudgetHold != nil {
+		defer releaseBudgetHold()
+	}
+
 	requiredCaps := DetectRequiredCapabilities(body)
 
 	if len(modelInfo.ComboModels) > 0 {
