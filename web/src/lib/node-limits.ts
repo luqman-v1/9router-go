@@ -130,7 +130,6 @@ export function hasAnyNodeLimitPatch(patch: ProviderNodeLimitsPatch): boolean {
     (patch.tokenQuota ?? 0) > 0 ||
     (patch.queueTimeoutMs ?? 0) > 0 ||
     (patch.upstreamTimeoutMs ?? 0) > 0 ||
-    (patch.contractExpiresAt ?? '') !== ''
     (patch.contractExpiresAt ?? '') !== '' ||
     (patch.costLimitMicros ?? 0) > 0 ||
     (patch.costAlertPct ?? 0) > 0

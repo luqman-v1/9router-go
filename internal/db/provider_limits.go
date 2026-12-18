@@ -220,11 +220,7 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 	       costLimitMicros = ?, costPeriod = ?, costAlertPct = ?, costHardCutoff = ?
 	 WHERE id = ?`,
 		limits.RPM, limits.TPM, limits.Concurrency, limits.TokenQuota,
-<<<<<<< HEAD
 		limits.QueueTimeoutMs, limits.UpstreamTimeoutMs, expiresAt,
-=======
-		limits.QueueTimeoutMs, expiresAt,
->>>>>>> 6be50a6 (fix(budget): bind costHardCutoff as 0/1 for the PG int4 encode)
 		limits.CostLimitMicros, limits.CostPeriod, limits.CostAlertPct, boolToInt(limits.CostHardCutoff),
 		nodeID,
 	)
