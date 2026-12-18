@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/proxy"
+	"9router/proxy/internal/resilience"
 	"9router/proxy/internal/translator"
 )
 
@@ -229,13 +231,55 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 			}
 		}
 		stallReader := proxy.NewStallReaderWithContext(req.Ctx, streamBody, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "openai")
-		bodyCloser = stallReader
+		// The explicit interface type carries the recovery/continuation
+		// wrappers reassigned below.
+		var relay io.ReadCloser
+		relay = stallReader
+		bodyCloser = relay
+		// #2713: transparent recovery of a truncation that happens before
+		// any byte reaches the client (opt-in). The retry re-opens the same
+		// request on the same connection; once the holdback commits, every
+		// failure propagates exactly as before.
+		if resilience.StreamRecoveryEnabled() {
+			wireBody := body
+			relay = proxy.NewRecoverableStream(req.Ctx, relay, func() (io.ReadCloser, error) {
+				resp, err := proxy.ForwardOpenAI(req.Ctx, req.Client, req.Config, req.APIKey, wireBody, true)
+				if err != nil {
+					return nil, err
+				}
+				if resp.StatusCode != http.StatusOK {
+					_ = resp.Body.Close()
+					return nil, fmt.Errorf("stream recovery reopen status %d", resp.StatusCode)
+				}
+				return resp.Body, nil
+			})
+			bodyCloser = relay
+		}
 		if req.UpstreamClaude {
 			// Upstream is Claude Messages, client is OpenAI (/v1/chat/completions):
 			// translate the response instead of passing Claude SSE through.
-			return handleClaudeMessagesStream(w, req, stallReader)
+			return handleClaudeMessagesStream(w, req, relay)
 		}
-		return execSSEStream(w, stallReader, req)
+		// #2713: a genuine finish_reason "length" on the chat passthrough is
+		// extended with ONE bounded continuation on the same connection
+		// (opt-in); every other lane keeps its own wire shape.
+		if resilience.LengthContinuationEnabled() && !req.TranslateResp {
+			if limit, eligible := proxy.LengthContinuationEligible(body); eligible {
+				relay = proxy.NewLengthContinuationStream(req.Ctx, relay, func(ctx context.Context, contBody []byte) (io.ReadCloser, error) {
+					resp, err := proxy.ForwardOpenAI(ctx, req.Client, req.Config, req.APIKey, contBody, true)
+					if err != nil {
+						return nil, err
+					}
+					if resp.StatusCode != http.StatusOK {
+						_ = resp.Body.Close()
+						return nil, fmt.Errorf("length continuation status %d", resp.StatusCode)
+					}
+					return resp.Body, nil
+				}, body, limit)
+				bodyCloser = relay
+			}
+		}
+		return execSSEStream(w, relay, req)
 	}
 	if req.UpstreamClaude {
 		return handleClaudeMessagesNonStream(w, req, resp.Body)

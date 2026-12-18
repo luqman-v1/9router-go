@@ -19,6 +19,7 @@ import (
 	"9router/proxy/internal/handlers/sso"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/pricing"
+	"9router/proxy/internal/resilience"
 	"9router/proxy/internal/thinking"
 )
 
@@ -248,6 +249,11 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		if s, err := h.Repo.GetSettings(); err == nil && s != nil {
 			h.TokenSaver.UpdateFromSettings(s)
 		}
+	}
+	// The stream-recovery switches ride the same settings row (issue #2713):
+	// applied live so the next request honours the toggle without a restart.
+	if s, err := h.Repo.GetSettings(); err == nil && s != nil {
+		resilience.UpdateStreamRecoverySettings(s.StreamRecoveryEnabled, s.StreamLengthContinuationEnabled)
 	}
 	// The operator price overlay rides the settings row, so a pricing write
 	// replaces the layer cost accounting and /v1/models resolve against.
