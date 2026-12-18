@@ -13,6 +13,12 @@ import (
 // this value, so it must stay family-shaped. Only AntigravityUpstreamModel
 // applies the effort suffix the backend actually needs.
 var AntigravityModelSynonyms = map[string]string{
+	// Gemini Helium serves one backend id per tier; the bare catalog id is high tier.
+	"gemini-helium":        "gemini-helium-high",
+	"gemini-helium-xhigh":  "gemini-helium-xhigh",
+	"gemini-helium-high":   "gemini-helium-high",
+	"gemini-helium-medium": "gemini-helium-medium",
+	"gemini-helium-low":    "gemini-helium-low",
 	// Gemini 4 Carbon serves one backend id per tier; the bare catalog id is medium tier.
 	"gemini-4-carbon":        "gemini-4-carbon-medium",
 	"gemini-4-carbon-high":   "gemini-4-carbon-high",
@@ -108,6 +114,12 @@ func NormalizeAntigravityModel(model string) string {
 // decolua/9router#a07ed95b, refreshed by #24034f69). Every value was probed
 // live against daily-cloudcode-pa.googleapis.com on 2026-10-09.
 var antigravityUpstreamModelIDs = map[string]string{
+	// Gemini Helium serves one backend id per tier; the bare catalog id is high tier.
+	"gemini-helium":        "gemini-helium-high",
+	"gemini-helium-xhigh":  "gemini-helium-xhigh",
+	"gemini-helium-high":   "gemini-helium-high",
+	"gemini-helium-medium": "gemini-helium-medium",
+	"gemini-helium-low":    "gemini-helium-low",
 	// Gemini 4 Carbon serves one backend id per tier; the bare catalog id is medium tier.
 	"gemini-4-carbon":        "gemini-4-carbon-high",
 	"gemini-4-carbon-high":   "gemini-4-carbon-high",

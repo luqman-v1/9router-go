@@ -66,6 +66,9 @@ var patternCapabilities = []patternCapability{
 	// publishes the bare id "gemini-argon" as well as the "gemini-4-argon"
 	// alias, so both spellings have to hit this row.
 	{pattern: "*gemini*argon*", caps: Capabilities{Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},
+	// Gemini Helium: LOW/MEDIUM/HIGH/XHIGH on the Gemini 4 wire shape, 1M
+	// context / 65536 output, thinking cannot be disabled.
+	{pattern: "*gemini*helium*", caps: Capabilities{Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 65536}},
 	// Gemini 4 Hydrogen: LOW/MEDIUM/HIGH/XHIGH — adds an xhigh tier above Argon,
 	// thinking cannot be disabled. Same wire shape as Argon, higher ceiling.
 	{pattern: "*gemini*hydrogen*", caps: Capabilities{Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}},

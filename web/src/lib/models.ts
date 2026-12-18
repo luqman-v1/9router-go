@@ -226,6 +226,11 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   // sync with internal/providers/registry_models.go. Models an account cannot
   // select still list here and fail clearly at session/new.
   "agy-acp": [
+    { "id": "gemini-helium-xhigh", "name": "Gemini Helium Xhigh" },
+    { "id": "gemini-helium-high", "name": "Gemini Helium High" },
+    { "id": "gemini-helium-medium", "name": "Gemini Helium Medium" },
+    { "id": "gemini-helium-low", "name": "Gemini Helium Low" },
+    { "id": "gemini-helium", "name": "Gemini Helium" },
     { "id": "gemini-4-carbon-high", "name": "Gemini 4 Carbon High" },
     { "id": "gemini-4-carbon-medium", "name": "Gemini 4 Carbon Medium" },
     { "id": "gemini-4-carbon-low", "name": "Gemini 4 Carbon Low" },
@@ -272,6 +277,11 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     { "id": "claude-opus", "name": "Claude Opus" },
   ],
   "agcpy": [
+    { "id": "gemini-helium-xhigh", "name": "Gemini Helium Xhigh" },
+    { "id": "gemini-helium-high", "name": "Gemini Helium High" },
+    { "id": "gemini-helium-medium", "name": "Gemini Helium Medium" },
+    { "id": "gemini-helium-low", "name": "Gemini Helium Low" },
+    { "id": "gemini-helium", "name": "Gemini Helium" },
     { "id": "gemini-4-carbon-high", "name": "Gemini 4 Carbon High" },
     { "id": "gemini-4-carbon-medium", "name": "Gemini 4 Carbon Medium" },
     { "id": "gemini-4-carbon-low", "name": "Gemini 4 Carbon Low" },
@@ -482,6 +492,31 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "gemini-3.5-flash-lite",
       "name": "Gemini 3.5 Flash Lite"
+    },
+    {
+      "id": "gemini-helium-xhigh",
+      "name": "Gemini Helium (XHigh)",
+      "upstreamModelId": "gemini-helium-xhigh(xhigh)"
+    },
+    {
+      "id": "gemini-helium-high",
+      "name": "Gemini Helium (High)",
+      "upstreamModelId": "gemini-helium-high(high)"
+    },
+    {
+      "id": "gemini-helium-medium",
+      "name": "Gemini Helium (Medium)",
+      "upstreamModelId": "gemini-helium-medium(medium)"
+    },
+    {
+      "id": "gemini-helium-low",
+      "name": "Gemini Helium (Low)",
+      "upstreamModelId": "gemini-helium-low(low)"
+    },
+    {
+      "id": "gemini-helium",
+      "name": "Gemini Helium",
+      "upstreamModelId": "gemini-helium-high(high)"
     },
     {
       "id": "gemini-4-carbon-high",
@@ -2996,6 +3031,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     }
   ],
   "gemini": [
+    {
+      "id": "gemini-helium",
+      "name": "Gemini Helium"
+    },
     {
       "id": "gemini-4-argon",
       "name": "Gemini 4 Argon"
