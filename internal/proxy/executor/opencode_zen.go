@@ -68,7 +68,17 @@ func isRelayConfig(cfg *providers.ProviderConfig) bool {
 // format instead of being translated to OpenAI first.
 func ServesMessagesEndpoint(provider, model string) bool {
 	formats, declared := providers.GetModelFormats(provider, model)
-	return declared && formats.SupportsFormat(providers.FormatClaude)
+	if !declared {
+		return false
+	}
+	switch provider {
+	case "commandcode-goat", "cmc-goat":
+		// Command Code's /models feed declares supported_endpoints per model and
+		// ForwardCommandcodeGoat routes every FormatClaude-capable model to /messages.
+		return formats.SupportsFormat(providers.FormatClaude)
+	default:
+		return formats.TargetFormat == providers.FormatClaude
+	}
 }
 
 // zenTargetFormat reports which of the three lanes a request must travel on.
@@ -85,13 +95,13 @@ func zenTargetFormat(ctx context.Context, model string) string {
 	return formats.TargetFormat
 }
 
-// clientFormatFor reports the wire format the caller is speaking.
+// clientFormatFor reports the wire format the caller is speaking. A /v1/messages
+// caller is already Claude-shaped by the time it reaches an executor — the
+// handler converts it to OpenAI for providers that do not speak Claude upstream
+// — so the conversation endpoint only needs the Chat/Responses distinction.
 func clientFormatFor(ctx context.Context) string {
 	if translator.IsResponsesClient(ctx) {
 		return providers.FormatOpenAIResponses
-	}
-	if translator.ClientFormatFrom(ctx) == translator.ClientFormatClaude {
-		return providers.FormatClaude
 	}
 	return providers.FormatOpenAI
 }

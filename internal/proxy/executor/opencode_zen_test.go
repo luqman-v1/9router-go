@@ -262,18 +262,8 @@ func TestServesMessagesEndpoint_MultiLane(t *testing.T) {
 	if ServesMessagesEndpoint("opencode-zen", "deepseek-v4-pro") {
 		t.Fatal("curated opencode-zen deepseek-v4-pro should stay chat-only")
 	}
-}
-
-func TestZenTargetFormat_MultiLaneClaudeClient(t *testing.T) {
-	claudeCtx := translator.WithClientFormat(context.Background(), translator.ClientFormatClaude)
-	if got := zenTargetFormat(claudeCtx, "deepseek-v4-flash-xlarge"); got != providers.FormatClaude {
-		t.Fatalf("zenTargetFormat(claude, deepseek-v4-flash-xlarge) = %q, want %q", got, providers.FormatClaude)
-	}
-	if got := zenTargetFormat(claudeCtx, "deepseek-v4-pro"); got != providers.FormatOpenAI {
-		t.Fatalf("zenTargetFormat(claude, deepseek-v4-pro) = %q, want %q", got, providers.FormatOpenAI)
-	}
-	if got := goTargetFormat(claudeCtx, "deepseek-v4.1-flash"); got != providers.FormatClaude {
-		t.Fatalf("goTargetFormat(claude, deepseek-v4.1-flash) = %q, want %q", got, providers.FormatClaude)
+	if ServesMessagesEndpoint("opencode-go", "deepseek-v4.1-flash") {
+		t.Fatal("opencode-go deepseek-v4.1-flash should not bypass OpenAI translation")
 	}
 }
 
