@@ -101,6 +101,10 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// AutoClaw credits. A static segment registered before the {connectionId}
 	// route for the same reason as api-keys above.
 	r.Get("/api/usage/autoclaw-credits", dashH.HandleGetAutoClawCredits)
+	// Per-run cost rows (#2712): the exact per-call cost rows a client run
+	// tag spent. A static segment registered before the {connectionId} route
+	// for the same reason as api-keys above.
+	r.Get("/api/usage/by-run", dashH.HandleUsageByRun)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)

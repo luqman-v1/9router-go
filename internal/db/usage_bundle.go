@@ -33,6 +33,10 @@ type UsageBundleWrite struct {
 	// under (#2716): the tag-dimension half of the budget read matches on it.
 	// Empty for a request with no tags, which every pre-feature row carries.
 	Tags string
+	// SessionTag is the client's per-run cost tag (#2712), the verbatim value
+	// of the x-omniroute-session-id header. Empty for an untagged request,
+	// which every pre-feature row carries.
+	SessionTag string
 	// Session is the request's agent-session contribution (#2710). When set,
 	// the counters upsert inside THIS transaction, so a usage row and its
 	// session aggregates always move together. Nil for callers that have no
@@ -68,10 +72,10 @@ func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
 
 	timestamp := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.Exec(
-		`INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKey, clientKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, tags)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKey, clientKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, tags, sessionTag)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		timestamp, b.Provider, b.Model, b.ConnectionID, b.APIKey, b.ClientKey, b.Endpoint,
-		b.PromptTokens, b.CompletionTkns, b.Cost, b.Status, b.TokensJSON, b.Meta, b.Tags,
+		b.PromptTokens, b.CompletionTkns, b.Cost, b.Status, b.TokensJSON, b.Meta, b.Tags, b.SessionTag,
 	); err != nil {
 		return fmt.Errorf("insert usage history: %w", err)
 	}

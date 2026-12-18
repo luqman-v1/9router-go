@@ -439,6 +439,11 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// AutoClaw credits. A static segment registered before the
 		// {connectionId} route for the same reason as api-keys above.
 		r.Get("/usage/autoclaw-credits", h.HandleGetAutoClawCredits)
+		// Per-run cost rows (#2712): the exact per-call cost rows a client
+		// run tag spent. Registered in SetupDashboardRoutes too — this table
+		// is mounted by tests only; a route added here alone 404s on the
+		// real server.
+		r.Get("/usage/by-run", h.HandleUsageByRun)
 		r.Get("/usage/{connectionId}", h.HandleGetConnectionUsage)
 		// Codex reset credits. These sit one segment deeper than the
 		// per-connection usage route, so chi matches them without the static

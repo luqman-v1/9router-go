@@ -51,6 +51,8 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	{"apiKeys", "contextLimit", "INTEGER DEFAULT 0"},
 	{"apiKeys", "quotaResetId", "INTEGER DEFAULT 0"},
 	{"usageHistory", "clientKey", "TEXT DEFAULT ''"},
+	// #2712 Per-run cost allocation: mirror of the SQLite goOnlyColumns entry.
+	{"usageHistory", "sessionTag", "TEXT DEFAULT ''"},
 	{"apiKeys", "planId", "TEXT DEFAULT ''"},
 	{"apiKeys", "limitMicros", "INTEGER DEFAULT 0"},
 	{"apiKeys", "limitTokens", "INTEGER DEFAULT 0"},

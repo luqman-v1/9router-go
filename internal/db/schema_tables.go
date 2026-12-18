@@ -138,6 +138,9 @@ func coreSchema() []tableDef {
 				{"tokens", "TEXT"},
 				{"meta", "TEXT"},
 				{"clientKey", "TEXT DEFAULT ''"},
+				// #2712 Per-run cost allocation: the client's run tag, stored
+				// verbatim; indexed below for the by-run exact-match read.
+				{"sessionTag", "TEXT DEFAULT ''"},
 			},
 			indexes: []string{
 				"CREATE INDEX IF NOT EXISTS idx_uh_ts ON usageHistory(timestamp DESC)",
@@ -167,6 +170,9 @@ func coreSchema() []tableDef {
 				// answered from the index alone.
 				"CREATE INDEX IF NOT EXISTS idx_uh_apikey_tok ON usageHistory(apiKey, id, promptTokens, completionTokens)",
 				"CREATE INDEX IF NOT EXISTS idx_uh_clientkey_tok ON usageHistory(clientKey, id, promptTokens, completionTokens)",
+				// #2712: the by-run exact-match read (WHERE sessionTag = ?)
+				// seeks here instead of scanning the ledger per query.
+				"CREATE INDEX IF NOT EXISTS idx_uh_session_tag ON usageHistory(sessionTag)",
 				// A custom provider node's lifetime token quota is the sum of
 				// prompt+completion over the rows whose provider is that node,
 				// counted from the node's own reset mark. The upstream index on
