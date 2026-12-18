@@ -106,20 +106,34 @@ func eventEnabled(s *db.SettingsData, event string) bool {
 // A delivery failure is logged and retried once; it never reaches the
 // request that produced the event.
 func Notify(event string, payload map[string]any) {
-	s := current()
-	if s == nil || !s.WebhookEnabled || s.WebhookUrl == "" || !eventEnabled(s, event) {
+	if event != "usage" && event != "quota" && event != "error" {
 		return
 	}
-	if event == "quota" && !claimDedupe(quotaScope(payload)) {
-		return
-	}
-	body, err := json.Marshal(maskPayload(payload, s.WebhookEvents.MaskingEnabled()))
-	if err != nil {
-		log.Warn("webhook", "marshal payload failed", "event", event, "error", err)
-		return
-	}
-	url, secret := s.WebhookUrl, s.WebhookSecret
-	go deliver(url, secret, event, body)
+	// Fully async: even the settings read and the dedupe claim run off the
+	// caller's goroutine, so a budget-decision call site never waits on a
+	// DB read or a locked mutex (the integration suite runs the whole chat
+	// path in-process; any caller-visible stall compounds there).
+	body := payload
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Warn("webhook", "notify panicked", "event", event, "panic", r)
+			}
+		}()
+		s := current()
+		if s == nil || !s.WebhookEnabled || s.WebhookUrl == "" || !eventEnabled(s, event) {
+			return
+		}
+		if event == "quota" && !claimDedupe(quotaScope(body)) {
+			return
+		}
+		marshaled, err := json.Marshal(maskPayload(body, s.WebhookEvents.MaskingEnabled()))
+		if err != nil {
+			log.Warn("webhook", "marshal payload failed", "event", event, "error", err)
+			return
+		}
+		deliver(s.WebhookUrl, s.WebhookSecret, event, marshaled)
+	}()
 }
 
 // quotaScope names the dedupe scope of a budget event: one key's ID plus the
