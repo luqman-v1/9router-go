@@ -113,6 +113,9 @@ func ensureSchemaSQLite(db *sql.DB) error {
 	if err := EnsureJobRegistryTables(db); err != nil {
 		return err
 	}
+	if err := EnsureAgentSessionTables(db); err != nil {
+		return err
+	}
 	if err := EnsurePromptTemplateTables(db); err != nil {
 		return err
 	}
@@ -239,6 +242,22 @@ func EnsureAssessmentTables(db *sql.DB) error {
 		return fmt.Errorf("assessment tables: nil db")
 	}
 	for _, t := range assessmentTables {
+		if err := ensureTable(db, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EnsureAgentSessionTables creates the Go-only table backing per-agent-session
+// usage aggregation (issue #2710). Exported for the same reason as
+// EnsureJobRegistryTables: a test fixture that builds only the upstream core
+// schema still gets the shape the runtime queries.
+func EnsureAgentSessionTables(db *sql.DB) error {
+	if db == nil {
+		return fmt.Errorf("agent session tables: nil db")
+	}
+	for _, t := range agentSessionTables {
 		if err := ensureTable(db, t); err != nil {
 			return err
 		}

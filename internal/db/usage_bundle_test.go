@@ -122,6 +122,10 @@ func newUsageBundleRepo(t *testing.T) *Repo {
 			t.Fatalf("create table: %v", err)
 		}
 	}
+	// The agent-session aggregate (#2710) is the bundle's third write target.
+	if err := EnsureAgentSessionTables(db); err != nil {
+		t.Fatalf("agent session tables: %v", err)
+	}
 	return NewRepo(db)
 }
 

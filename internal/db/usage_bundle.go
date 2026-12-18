@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"fmt"
 	"time"
 )
@@ -31,7 +32,12 @@ type UsageBundleWrite struct {
 	// Tags is the comma-joined normalized tag set the request was answered
 	// under (#2716): the tag-dimension half of the budget read matches on it.
 	// Empty for a request with no tags, which every pre-feature row carries.
-	Tags     string
+	Tags string
+	// Session is the request's agent-session contribution (#2710). When set,
+	// the counters upsert inside THIS transaction, so a usage row and its
+	// session aggregates always move together. Nil for callers that have no
+	// session attribution (migrations, fixtures).
+	Session  *AgentSessionUpsert
 	DetailID string
 	// DetailData is the marshaled row as bytes, not a string: the caller's
 	// json.Marshal returns a buffer nobody else touches, and converting it to a
@@ -68,6 +74,12 @@ func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
 		b.PromptTokens, b.CompletionTkns, b.Cost, b.Status, b.TokensJSON, b.Meta, b.Tags,
 	); err != nil {
 		return fmt.Errorf("insert usage history: %w", err)
+	}
+
+	if b.Session != nil {
+		if err := recordAgentSessionTx(context.Background(), tx, *b.Session); err != nil {
+			return fmt.Errorf("insert agent session: %w", err)
+		}
 	}
 
 	if b.DetailID != "" {
