@@ -322,6 +322,51 @@ func TestFetchZcodeUsage(t *testing.T) {
 	}
 }
 
+// TestFetchZcodeUsageClaimableWithNoGrants pins the unclaimed-campaign case
+// (ZCode WEEKEND BUILD before any claim): balance/current report no plans,
+// so there are no quota rows — but the preview still lists the campaign,
+// and the usage answer must carry it in extra.claimable so the tracker
+// badge and claim chooser can show it. Before the fix the fetcher returned
+// the empty-state message before ever asking the preview.
+func TestFetchZcodeUsageClaimableWithNoGrants(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case zcodeBalancePath:
+			_, _ = w.Write([]byte(`{"code":0,"data":{"plans":[],"balances":[]}}`))
+		case zcodeCurrentPath:
+			_, _ = w.Write([]byte(`{"code":0,"data":{"plans":[]}}`))
+		case zcodePreviewPath:
+			_, _ = w.Write([]byte(`{"code":0,"data":{"plans":[{"plan_id":"plan-weekend","name":"ZCODE WEEKEND BUILD","description":"GLM-5.4 quota","priority":10,"entitlements":[{"grant_units":100000000,"capabilities":["model:glm-5.4"],"period":"one_time"}]}]}}`))
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	prev := zcodeBillingOrigin
+	zcodeBillingOrigin = srv.URL
+	t.Cleanup(func() { zcodeBillingOrigin = prev })
+
+	res := fetchZcodeUsage(context.Background(), "plan.jwt", "")
+	if len(res.quotas) != 0 {
+		t.Fatalf("quotas = %v, want none for an unclaimed account", res.quotas)
+	}
+	claimable, ok := res.extra["claimable"].([]zcodeClaimablePlan)
+	if !ok || len(claimable) != 1 {
+		t.Fatalf("extra.claimable = %v, want the Weekend Build campaign", res.extra)
+	}
+	if claimable[0].Name != "Weekend Build" || claimable[0].TotalTokens != 100000000 {
+		t.Errorf("claimable[0] = %+v, want Weekend Build / 1e8 tokens", claimable[0])
+	}
+	// The serialized answer is what the tracker badge reads: claimable must
+	// survive toResponse() on the empty-quotas path too.
+	out := res.toResponse()
+	plans, ok := out["claimable"].([]zcodeClaimablePlan)
+	if !ok || len(plans) != 1 {
+		t.Fatalf("toResponse claimable = %v, want 1 plan", out["claimable"])
+	}
+}
+
 // TestZcodePlanRowsSplitsDefinitionsFromBalances keeps the two payload halves
 // honest: a balance row must never be read as a plan definition, because the
 // quota merge keys plans by entitlement_id and would drop a mistyped half.

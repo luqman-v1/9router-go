@@ -1,0 +1,4 @@
+### fix(zcode): claimable campaigns survive an empty balance
+
+- `fetchZcodeUsage` now asks the billing preview (the only place an unclaimed campaign such as ZCODE WEEKEND BUILD appears) before the empty-state return, and attaches `claimable` to the usage answer even when there are no quota rows. Previously the preview was only read when `zcodeQuotaRows` produced at least one row, so an account that had never claimed anything got "No plan grants reported" and the tracker never showed the claim badge or chooser for the campaign it could claim. A preview failure still must not hide quota rows or the empty-state message.
+- Regression test `TestFetchZcodeUsageClaimableWithNoGrants`: balance/current report no plans while preview lists Weekend Build (100M tokens); asserts `extra.claimable` is populated and survives `toResponse()` on the empty-quotas path (the shape the quota tracker badge reads).
