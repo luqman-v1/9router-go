@@ -65,9 +65,13 @@ func zcodeIdentityError() error {
 
 const (
 	// The plan gateway silently acknowledges model requests that carry a
-	// pinned x-zcode-app-version; an unrecognised value dispatches normally.
-	// Verified live 2026-11-28.
-	zcodeAppVersion       = "unknown"
+	// pinned x-zcode-app-version from an older client; the current client's
+	// version (ZCode 4.2.1 — buildZCodeSourceHeadersFromContext in the
+	// shipped bundle) dispatches normally on every model, while an
+	// unrecognised value ("unknown") is refused 405 / code 3012 for
+	// glm-5.4. Verified live 2026-12-19 (new system blocks + 4.2.1 headers:
+	// real completion; either half alone: 3012).
+	zcodeAppVersion       = "4.2.1"
 	zcodeReleaseChannel   = "production"
 	zcodeSessionPrefix    = "session_"
 	zcodeDefaultMaxTokens = 8192
@@ -85,9 +89,15 @@ func zcodeAppVer() string {
 }
 
 func zcodeOSCategory() string {
-	switch runtime.GOOS {
+	return zcodeOSCategoryFor(runtime.GOOS)
+}
+
+// zcodeOSCategoryFor mirrors the client's normalizeOsCategory: Node's
+// process.platform values, not Go's GOOS spellings.
+func zcodeOSCategoryFor(goos string) string {
+	switch goos {
 	case "darwin":
-		return "mac"
+		return "macos"
 	case "windows":
 		return "windows"
 	default:
@@ -96,7 +106,43 @@ func zcodeOSCategory() string {
 }
 
 func zcodePlatform() string {
-	return zcodeEnvOr("ZCODE_IDENTITY_PLATFORM", runtime.GOOS+"-"+runtime.GOARCH)
+	if v := strings.TrimSpace(os.Getenv("ZCODE_IDENTITY_PLATFORM")); v != "" {
+		return v
+	}
+	return zcodePlatformFor(runtime.GOOS, runtime.GOARCH)
+}
+
+// zcodePlatformFor renders the client's `${platform}-${arch}` pair from
+// Node's process.platform/process.arch values (win32-x64, darwin-arm64, ...),
+// not Go's GOOS/GOARCH spellings (windows-amd64) the previous capture sent.
+func zcodePlatformFor(goos, goarch string) string {
+	platform := goos
+	switch goos {
+	case "windows":
+		platform = "win32"
+	}
+	arch := goarch
+	switch goarch {
+	case "amd64":
+		arch = "x64"
+	case "386":
+		arch = "ia32"
+	}
+	return platform + "-" + arch
+}
+
+// zcodeTimezone resolves the client timezone the way the shipped client
+// reports it (an IANA name from its runtime locale). Go's time.Local carries
+// no IANA name on Windows ("Local"), so an unhelpful value falls back to UTC
+// rather than sending a name no client emits.
+func zcodeTimezone() string {
+	if v := strings.TrimSpace(os.Getenv("ZCODE_IDENTITY_TIMEZONE")); v != "" {
+		return v
+	}
+	if loc := time.Local.String(); strings.Contains(loc, "/") {
+		return loc
+	}
+	return "UTC"
 }
 
 func zcodeSDKUserAgent() string {
@@ -148,7 +194,7 @@ func zcodeSessionID(conversationKey, seed string) string {
 
 // zcodeLLMHeaders builds the full identity header bundle the start-plan gateway
 // inspects. Mirrors identity.js:buildLlmHeaders (g6n face).
-func zcodeLLMHeaders(sessionID, requestID, traceID, queryID string) map[string]string {
+func zcodeLLMHeaders(sessionID, requestID, traceID, queryID, deviceMid string) map[string]string {
 	asset := zcodeIdentityValues()
 	h := map[string]string{
 		"http-referer":         "https://zcode.z.ai",
@@ -156,16 +202,23 @@ func zcodeLLMHeaders(sessionID, requestID, traceID, queryID string) map[string]s
 		"x-title":              "Z Code@electron",
 		"x-release-channel":    zcodeEnvOr("ZCODE_IDENTITY_RELEASE_CHANNEL", zcodeReleaseChannel),
 		"x-client-language":    zcodeEnvOr("ZCODE_IDENTITY_LANGUAGE", "en"),
-		"x-client-timezone":    zcodeEnvOr("ZCODE_IDENTITY_TIMEZONE", "UTC"),
+		"x-client-timezone":    zcodeTimezone(),
 		"x-zcode-agent":        "glm",
 		"x-platform":           zcodePlatform(),
 		"x-os-category":        zcodeOSCategory(),
-		"x-os-version":         zcodeEnvOr("ZCODE_IDENTITY_OS_VERSION", "unknown"),
 		"x-zcode-app-version":  zcodeAppVer(),
 		"anthropic-version":    asset.AnthropicVersion,
 		"anthropic-beta":       asset.AnthropicBeta,
 		"x-zcode-session-type": "main",
 		"x-zcode-query-source": "main_turn",
+	}
+	// The shipped client sends X-Os-Version only when its context carries an
+	// OS version; a literal "unknown" is a value no client emits.
+	if v := strings.TrimSpace(os.Getenv("ZCODE_IDENTITY_OS_VERSION")); v != "" {
+		h["x-os-version"] = v
+	}
+	if deviceMid != "" {
+		h["x-device-mid"] = deviceMid
 	}
 	if sessionID != "" {
 		h["x-session-id"] = sessionID
@@ -359,6 +412,12 @@ func ForwardZcode(w http.ResponseWriter, req *Request) error {
 		return &zcodeNoJWTError{}
 	}
 	deviceID := zcodeDeviceID(req.ConnData)
+	// The shipped client carries a device-mid header; the connection's stable
+	// device id is the closest per-account value this gateway holds.
+	deviceMid := zcodeConnString(req.ConnData, "deviceMid")
+	if deviceMid == "" {
+		deviceMid = deviceID
+	}
 	accountUUID := zcodeAccountUUID(req.ConnData)
 	sessionID := zcodeSessionID(req.SessionID, zcodeConnString(req.ConnData, "sessionSeed"))
 	requestID := zcodeUUID()
@@ -368,7 +427,7 @@ func ForwardZcode(w http.ResponseWriter, req *Request) error {
 		return fmt.Errorf("zcode: %w", err)
 	}
 
-	resp, err := zcodePostWithRetry(req, jwt, shapedBody, sessionID, requestID)
+	resp, err := zcodePostWithRetry(req, jwt, shapedBody, sessionID, requestID, deviceMid)
 	if err != nil {
 		return fmt.Errorf("zcode: upstream: %w", err)
 	}
@@ -420,7 +479,7 @@ func ForwardZcode(w http.ResponseWriter, req *Request) error {
 }
 
 // zcodeDoRequest sends one shaped Anthropic-format request to the plan endpoint.
-func zcodeDoRequest(ctx context.Context, client *http.Client, baseURL, jwt string, body []byte, isStream bool, sessionID, requestID string) (*http.Response, error) {
+func zcodeDoRequest(ctx context.Context, client *http.Client, baseURL, jwt string, body []byte, isStream bool, sessionID, requestID, deviceMid string) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -434,7 +493,7 @@ func zcodeDoRequest(ctx context.Context, client *http.Client, baseURL, jwt strin
 	// checks; the value itself is opaque.
 	queryID := "01a1" + requestID[4:]
 
-	headers := zcodeLLMHeaders(sessionID, requestID, traceID, queryID)
+	headers := zcodeLLMHeaders(sessionID, requestID, traceID, queryID, deviceMid)
 	headers["authorization"] = "Bearer " + jwt
 	headers["content-type"] = "application/json"
 	if isStream {
@@ -455,10 +514,10 @@ func (e *zcodeNoJWTError) Error() string {
 // zcodePostWithRetry sends the shaped request, retrying 3009 in place with a
 // short backoff. Any other status is returned untouched so the caller's
 // account rotation and error classification keep working.
-func zcodePostWithRetry(req *Request, jwt string, body []byte, sessionID, requestID string) (*http.Response, error) {
+func zcodePostWithRetry(req *Request, jwt string, body []byte, sessionID, requestID, deviceMid string) (*http.Response, error) {
 	var lastResp *http.Response
 	for attempt := 0; attempt < zcodeConcurrencyRetries; attempt++ {
-		resp, err := zcodeDoRequest(req.Ctx, req.Client, req.Config.BaseURL, jwt, body, req.IsStream, sessionID, requestID)
+		resp, err := zcodeDoRequest(req.Ctx, req.Client, req.Config.BaseURL, jwt, body, req.IsStream, sessionID, requestID, deviceMid)
 		if err != nil {
 			return nil, err
 		}
