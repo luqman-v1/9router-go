@@ -122,6 +122,9 @@ func ensureSchemaSQLite(db *sql.DB) error {
 	if err := EnsureAssessmentTables(db); err != nil {
 		return err
 	}
+	if err := EnsureTrustEventTables(db); err != nil {
+		return err
+	}
 	if err := EnsureAdditiveColumns(db); err != nil {
 		return err
 	}
@@ -258,6 +261,22 @@ func EnsureAgentSessionTables(db *sql.DB) error {
 		return fmt.Errorf("agent session tables: nil db")
 	}
 	for _, t := range agentSessionTables {
+		if err := ensureTable(db, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EnsureTrustEventTables creates the Go-only table backing the trust inbox
+// (issue #2664). Exported for the same reason as EnsureJobRegistryTables: a
+// test fixture that builds only the upstream core schema still gets the shape
+// the runtime queries.
+func EnsureTrustEventTables(db *sql.DB) error {
+	if db == nil {
+		return fmt.Errorf("trust event tables: nil db")
+	}
+	for _, t := range trustEventTables {
 		if err := ensureTable(db, t); err != nil {
 			return err
 		}

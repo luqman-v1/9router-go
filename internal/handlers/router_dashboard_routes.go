@@ -162,6 +162,14 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/security/lockouts", dashH.HandleListLoginLockouts)
 	r.Post("/api/security/lockouts", dashH.HandleUnlockLoginLockout)
 
+	// Trust inbox (issue #2664): the durable notification list the dashboard
+	// bell reads. Registered here and in dashboard.RegisterRoutes (a
+	// tests-only table); a route added there alone 404s on a production boot.
+	// Static segment before any parameterised sibling, same rule as the
+	// usage routes above.
+	r.Get("/api/notifications", dashH.HandleGetNotifications)
+	r.Post("/api/notifications", dashH.HandleNotificationActions)
+
 	// Compression Analytics
 	r.Get("/api/analytics/compression", dashH.HandleGetCompressionAnalytics)
 

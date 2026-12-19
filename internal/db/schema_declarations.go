@@ -152,6 +152,37 @@ var goOnlyColumns = [][3]string{
 	{"apiKeys", "requireSessionID", "INTEGER DEFAULT 0"},
 }
 
+// trustEventTables is the Go-only table backing the trust inbox (issue #2664,
+// 9router-pro v0.5.109-pro.38 trustEvents): one durable operator-visible event
+// per condition (quota pressure, repeated failed sign-ins), deduplicated while
+// unread and re-armed by clearing. Declared apart from keiRouterTables because
+// it is a ported Pro feature with its own producer set; the column shape
+// mirrors Pro's CREATE TABLE so a future Pro-facing tool reads it unchanged.
+var trustEventTables = []tableDef{
+	{
+		name: "trustEvents",
+		columns: [][2]string{
+			{"id", "INTEGER PRIMARY KEY AUTOINCREMENT"},
+			{"kind", "TEXT NOT NULL"},
+			{"level", "TEXT NOT NULL DEFAULT 'info'"},
+			// The condition the event is about (a key id, an IP); NULL for
+			// subject-less events. Dedupe matches COALESCE(subject, '').
+			{"subject", "TEXT"},
+			{"title", "TEXT NOT NULL"},
+			{"detail", "TEXT"},
+			{"createdAt", "TEXT NOT NULL"},
+			{"read", "INTEGER DEFAULT 0"},
+		},
+		indexes: []string{
+			// The dedupe read (kind + subject + level while unread) runs on
+			// every budget-armed request, so it must be an index seek.
+			"CREATE INDEX IF NOT EXISTS idx_te_dedupe ON trustEvents(kind, subject, level, read)",
+			// The bell's unread poll filters on read and orders newest-first.
+			"CREATE INDEX IF NOT EXISTS idx_te_unread ON trustEvents(read, createdAt, id)",
+		},
+	},
+}
+
 // keiRouterTables are Go-only tables for KeiRouter port features.
 var keiRouterTables = []tableDef{
 	{

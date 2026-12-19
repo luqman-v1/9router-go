@@ -69,6 +69,10 @@ func budgetCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, 
 		return false
 	}
 	d := budget.Check(r.Context(), reader.budgetReader(), apiKey.Key, limits.Budget, time.Now())
+	// Trust-inbox producer (issue #2664): the bell needs the pressure state
+	// whatever the gate does with this request, so it mirrors the decision
+	// before the refuse short-circuit below.
+	recordQuotaTrustEvents(reader.budgetReader(), apiKey, d)
 	if d.Alerting && !d.Refuse {
 		w.Header().Set("X-Budget-Status", "approaching")
 		notifyBudgetWebhook(apiKey, limits, "budget_approaching", d)

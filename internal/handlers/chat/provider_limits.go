@@ -295,6 +295,12 @@ func (h *ChatHandler) providerNodeVerdict(ctx context.Context, provider string, 
 			AlertPct:    limits.CostAlertPct,
 			HardCutoff:  limits.CostHardCutoff,
 		}, time.Now())
+		// Trust-inbox producer (issue #2664): the node's spend budget mirrors
+		// into the bell the same way the key budget does — best-effort, level
+		// computed by the repo wrapper. Provider budgets are micros-only, so
+		// the dominant axis is always the cost one. The request context
+		// bounds the write; the wrapper swallows any error.
+		h.Repo.RecordQuotaPressure(ctx, provider, d.Spend.Micros, limits.CostLimitMicros, "usd")
 		if d.Refuse {
 			attempt := &providerLimitAttempt{
 				Provider:    provider,

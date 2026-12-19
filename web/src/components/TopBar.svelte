@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../api/client'
+  import type { TrustEvent } from '../api/client'
   import ProviderIcon from './connections/ProviderIcon.svelte'
   import ChangelogModal from './ChangelogModal.svelte'
   import Menu from '../lib/ui/Menu.svelte'
@@ -41,6 +42,58 @@
   let isLogoutNoticeOpen = $state(false)
   let logoutNoticeButton: HTMLButtonElement | undefined = $state()
   let canInstall = $state(false)
+
+  // Trust inbox (issue #2664): the bell polls the durable notification list;
+  // unread events badge the icon and the panel lists them. 30s cadence: the
+  // producers emit on condition changes, not per event, so faster polling
+  // only burns the small box the gateway runs on.
+  let notifOpen = $state(false)
+  let notifEvents = $state<TrustEvent[]>([])
+  let notifUnread = $state(0)
+
+  async function refreshNotifications() {
+    try {
+      const res = await api.getNotifications()
+      notifEvents = res.events
+      notifUnread = res.unread
+    } catch {
+      // The badge keeps its last known count; a poll failure is not a state
+      // change worth surfacing over the page the operator is reading.
+    }
+  }
+
+  async function toggleNotifications() {
+    notifOpen = !notifOpen
+    await refreshNotifications()
+  }
+
+  async function markEventRead(id: number) {
+    try {
+      await api.notificationAction({ action: 'read', id })
+      await refreshNotifications()
+    } catch {}
+  }
+
+  async function markAllNotificationsRead() {
+    try {
+      await api.notificationAction({ action: 'read-all' })
+      await refreshNotifications()
+    } catch {}
+  }
+
+  async function clearNotificationSubject(ev: TrustEvent) {
+    if (!ev.subject) return
+    try {
+      await api.notificationAction({ action: 'clear-subject', kind: ev.kind, subject: ev.subject })
+      await refreshNotifications()
+    } catch {}
+  }
+
+  $effect(() => {
+    refreshNotifications()
+    const timer = setInterval(refreshNotifications, 30_000)
+    return () => clearInterval(timer)
+  })
 
   $effect(() => {
     return subscribeInstallPrompt((available) => {
@@ -334,6 +387,74 @@
 
       <MenuItem label="Logout" icon="logout" danger onSelect={handleLogout} />
     </Menu>
+    <div class="relative">
+      <button
+        type="button"
+        onclick={toggleNotifications}
+        title="Notifications"
+        aria-label="Notifications"
+        aria-expanded={notifOpen}
+        class="relative p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
+      >
+        <span class="material-symbols-outlined text-[20px]">notifications</span>
+        {#if notifUnread > 0}
+          <span
+            data-testid="notif-unread-badge"
+            class="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-brand-500 text-white text-[10px] leading-4 text-center font-medium"
+          >
+            {notifUnread > 9 ? '9+' : notifUnread}
+          </span>
+        {/if}
+      </button>
+      {#if notifOpen}
+        <!-- The inbox panel: newest first, level-tinted. An unread event marks
+             read on click; a subject-bearing event can also clear its subject,
+             which re-arms that producer condition (issue #2664). -->
+        <div class="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-[14px] border border-border bg-surface shadow-[var(--shadow-elev)] z-50 overflow-hidden">
+          <div class="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
+            <p class="text-sm font-medium text-text-main">Notifications</p>
+            {#if notifUnread > 0}
+              <button
+                type="button"
+                onclick={markAllNotificationsRead}
+                class="text-xs text-text-muted hover:text-primary transition-colors cursor-pointer"
+              >
+                Mark all read
+              </button>
+            {/if}
+          </div>
+          <div class="max-h-80 overflow-y-auto">
+            {#each notifEvents as ev (ev.id)}
+              <div class="px-3 py-2.5 border-b border-border-subtle last:border-0">
+                <button
+                  type="button"
+                  onclick={() => (ev.read ? clearNotificationSubject(ev) : markEventRead(ev.id))}
+                  class="w-full text-left cursor-pointer"
+                >
+                  <div class="flex items-center gap-2">
+                    <span
+                      class="w-1.5 h-1.5 rounded-full flex-shrink-0 {ev.level === 'critical'
+                        ? 'bg-red-500'
+                        : ev.level === 'warn'
+                          ? 'bg-amber-500'
+                          : 'bg-border'}"
+                    ></span>
+                    <p class="text-sm text-text-main leading-snug truncate {ev.read ? 'opacity-60' : ''}">
+                      {ev.title}
+                    </p>
+                  </div>
+                  {#if ev.detail}
+                    <p class="text-xs text-text-muted mt-1 leading-snug">{ev.detail}</p>
+                  {/if}
+                </button>
+              </div>
+            {:else}
+              <p class="px-3 py-6 text-sm text-text-muted text-center">You're all caught up</p>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
   </div>
 </header>
 
@@ -345,6 +466,7 @@
     if (e.key !== 'Escape') return
     isDonateOpen = false
     isLogoutNoticeOpen = false
+    notifOpen = false
   }}
 />
 
