@@ -1,5 +1,85 @@
 # Changelog
 
+## [v1.9.20-exp.7] - 2026-12-19
+
+### 🐛 FIX: Combo streams keep `message_start` (#2787)
+- The combo stream peeker dropped every content-free frame of a non-last member, so the client's Claude stream opened at `content_block_start`. Claude Code rejected it (`Message not found`), aborted it (logged as `499 client canceled request`) and replayed the turn non-streaming, so every such turn ran twice. Content-free frames (`message_start`, `ping`) are now relayed ahead of the first content frame; a stream that never carries content still fails over.
+
+### ✨ FEATURES
+
+- Model intelligence sync (parity(omniroute) #2678, port of diegosouzapw/OmniRoute `src/lib/arenaEloSync.ts`, `src/lib/arenaEloHfSource.ts`, `src/lib/db/modelIntelligence.ts` + `migrations/097_model_intelligence.sql`, matching rule from `open-sse/services/autoCombo/scoresAs.ts` / `findMatchingIntelligence`): the new `model_intelligence` table (SQLite + PostgreSQL in one schema, §4.H) stores per-model task-fit rows synced from the Arena AI leaderboard (`api.wulong.dev`, Hugging Face `lmarena-ai/leaderboard-dataset` as the fallback source when the primary answers empty or fails — sources never blended), normalized to OmniRoute's `[0.4, 0.98]` band with a 7-day TTL and an atomic upsert+prune refresh.
+- Resolution order preserved: user overrides > synced arena ELO > built-in defaults (a model with no row keeps the routing the gateway already produces). Overrides ride `POST/DELETE /api/intelligence/overrides` (plus an additive `GET` list), and the sync trigger/status/clear ride `GET/POST/DELETE /api/intelligence/sync` — all under the dashboard auth gate, registered in both route tables.
+- The periodic sync is a background job registry entry (`model_intelligence_sync`, visible under `GET /api/jobs`) gated by the registry's env mechanism: `ARENA_ELO_SYNC_ENABLED` (default on, set false to opt out) and `ARENA_ELO_SYNC_INTERVAL` (default 86400 s). The kill switch only stops sync writes — the table stays read-only, and reads at ordering time never consult the flag, so requests are never blocked. A failed or empty fetch never drains stored rows; failures back off for interval/4 via kv.
+- Routing consumption, smallest contract-shaped seam: `provider.sort` ties (latency/throughput/price, including two unmeasured candidates) break by the synced score behind the requested metric, and smart-combo auto-picked member order ranks by score (unscored candidates keep the alphabetical order behind scored ones, and the MaxMembers cut prefers the higher-scored members). Model-name matching follows OmniRoute's bridge — exact, version-suffix strip (`kimi-k2.6` ↔ `kimi-k2`), prefix at a `-`/`.` boundary — model-keyed, never provider-keyed (§3: a score qualifies a model, it never re-homes a request to another provider).
+- Divergences from OmniRoute recorded per §1: scores are consumed as ordering tie-breaks behind the gateway's existing combo/health/order signals (OmniRoute feeds a 16-factor auto-combo scorer this fork does not have); the SQLite-only `json_each` membership prune became an engine-neutral `synced_at`-cutoff prune inside the same transaction (§4.H); the leaderboard columns follow the issue's field list (`vendor`/`rank`/`ci`/`votes`/`license` persisted, OmniRoute's `elo_raw`/`confidence` pair collapsed into `ci`/`votes`); the `models_dev_tier` third source and the dashboard UI for these endpoints are deferred follow-ups; the overrides list endpoint is additive over OmniRoute's POST/DELETE-only route.
+
+### ✨ FEATURE: Spam ranking with per-request IP capture (#2661)
+
+- New `GET /api/spam-ranking?period=24h|7d|30d|all&limit=N` (dashboard-auth) returns `{period, byIp, byKey, totals, recent, blocked}`: client IPs ranked by request volume then error/429 rate, the 50 newest per-request rows, and the blocklist in one read. Default period `7d`, default limit `50`, limit capped at `200`. Sourced from **9router-pro tag v0.5.109-pro.29** (`src/app/api/spam-ranking/route.js`) — an operator-facing behaviour port, **not an upstream-parity claim**: `decolua/9router` has no such endpoint, and Pro's React page was rebuilt as the Svelte 5 Security-panel section here.
+- Per-request capture: a new `CaptureClientIP` middleware stamps the client attribution once per request, and every logged request (success and failure) writes one `spam_requests` row — client IP, display-only country, **masked client key only**, status, HTTP code. A full API key never enters the table, so no reader of the ranking, the recent log or the database can leak one. Pro masks `usageHistory.apiKey` (the upstream credential); this port deliberately keys on the masked **client** key (this repo's #365 convention), so the ranking answers "which caller is abusive" — recorded here as a divergence, not parity.
+- Tunnel fix carried over from Pro's "Spam IP capture fix": the IP comes from the same derivation the blocklist enforces (`auth.LoginClientIP`) — a trusted tunnel/reverse-proxy hop resolves the real client via `TRUSTED_PROXIES`/peer-stamped `x-9r-real-ip`, and a client-supplied `X-Forwarded-For` or `CF-IPCountry` is only honored through a trusted hop, so a spoofed header can never mint a bucket under someone else's IP.
+- Hot path unchanged: the capture row rides `WriteUsageBundle`'s existing transaction on the success path and the off-path usage writer on failures — no synchronous per-request INSERT, no new query on the response goroutine. Capture is always on (no settings gate): the ranking is the data that tells the operator who to block, and defaults to blocking nothing.
+- `spam_requests` retention: the 6-hour retention loop prunes rows past 35 days (the longest selectable window is 30d, so nothing readable is lost).
+- Enforcement reuses the existing blocklist: `internal/middleware/blocked_ip.go` already rejects blacklisted IPs with 403 before any provider call, dashboard access stays exempt, and the new view's Block/Unblock buttons call the existing `POST`/`DELETE /api/blocked-ips` handlers. Nothing was rebuilt.
+- `web/src/components/security/SecurityPanel.svelte` gains the Spam ranking section: window selector, totals chips, ranked table (flag, requests, errors, 429s, keys, last seen, Block), recent log (masked keys only), and the blocklist with Unblock. Svelte 5 runes + design tokens throughout.
+- Verified: Go tests for capture trust rules (spoofed headers ignored, trusted proxy resolves), windowed aggregation, limit cap, retention, bundle-tx coupling and the endpoint contract; `TestSetupDashboardRoutes_SpamRankingIsLive` drives the real dashboard mount (404 on pristine base — behavioral red); `web/e2e/spamRanking.test.ts` drives the built SPA (fails on base, passes with the feature); `golangci-lint --new-from-rev` clean on touched packages; `bun run build`, `bun run check:svelte` (0 errors) and `bun test src scripts` (1270 pass) green.
+
+### feat(budget): temporary budget top-ups with expiry
+
+- Ports LiteLLM's temporary budget increase (docs/proxy/temporary_budget_increase): an apiKeys key can carry `tempBudgetIncreaseMicros` (USD micros) and `tempBudgetExpiry` (RFC3339), raising its period cap to base + raise while now < expiry. The base `limitMicros` is stored untouched, a re-send replaces the previous raise (never stacks), and after the expiry the cap reverts at read time — no reset job, matching the ledger-window design; spend made during the raise still counts afterwards because only the ceiling moves, never the ledger.
+- The raise is folded into the one policy resolution every budget gate reads (the limiter's gate, the chat reservation re-check, the dashboard's budget view), so the chat lane needs no change — the existing budget gate simply sees a bigger limit inside the window, and the 402 path's `X-Budget-Limit`/`X-Budget-Spent` headers report the cap actually in force.
+- The expiry is validated as a point in time on the key form: a bare duration (`30d`) is refused 422 (LiteLLM parity). 0/"" mean no raise, which is every key written before the feature.
+
+### Trust inbox: durable operator notifications behind a dashboard bell
+
+Added the trust inbox (issue #2664): a durable, per-condition notification store the dashboard TopBar bell reads, replacing one-shot visibility for operator-relevant conditions with persistent events.
+
+- New `trustEvents` table (SQLite + PostgreSQL in the same PR) and `internal/db/trust_events.go` repo: record with dedupe (a `kind`+`subject`+`level` event is skipped while unread), list (`unreadOnly`, limit clamp), mark-read by id, read-all, and clear-subject — which marks the subject's unread events read and re-arms its producer condition.
+- Quota-pressure producer: the budget gates (per-key budget in the limiter, provider-node spend budget) mirror every decision into the inbox — `warn` from 80% of the cap, `critical` at the cap, for any budget kind; usage dropping back below the threshold clears and re-arms. Recording is best-effort: a bounded context and an error-swallowing wrapper, so the request path can never fail or hang on it.
+- Failed sign-in producer: the 5th failed dashboard sign-in from one IP inside the login fail window records a `security`/`critical` event (`Repeated failed sign-ins from <ip>`) via a best-effort sink wired from the dashboard handler.
+- `GET /api/notifications?unread=1` → `{events, unread}`; `POST /api/notifications` with `action` ∈ `read | read-all | clear-subject | event` (generic intake restricted to the known inbox kinds, title truncated to 200 chars like Pro's route). Registered in both route tables.
+- TopBar bell: unread badge, inbox panel with mark-read / mark-all-read / clear-subject, 30s poll.
+
+Source: 9router-pro tag v0.5.109-pro.38 (`src/lib/trustEvents.js`, `src/app/api/notifications/route.js`), ported as operator-facing behaviour only — this is NOT an upstream-parity claim; decolua/9router has no trust inbox. The warn threshold is 80% per the issue contract (Pro's source file pins 0.9).
+
+Verified: new repo/producer/handler tests fail on the pristine base worktree (GET /api/notifications 404) and pass after; e2e `web/e2e/notificationBell.test.ts` drives the real binary and fails on the base bundle (no bell); `go test ./...`, `golangci-lint --new-from-rev`, `bun run build`, `bun run check:svelte` (0 errors, baseline 0) and `oxlint --deny-warnings` all green.
+
+### feat(keys): default budget applied to newly created keys
+
+- Ports LiteLLM's default budgets (`default_key_generate_params.max_budget` / `budget_duration`): a new `defaultKeyBudgetMicros` / `defaultKeyBudgetPeriod` settings pair is copied onto every key created with no budget in its request, so a forgotten cap is no longer an unbounded key. Empty micros (the default state) changes nothing — fully backward compatible.
+- Copy-on-create semantics: editing the default later never touches existing keys, and an explicit create-request budget always wins — including an explicit `0`, which means the operator chose "no budget" and the default must not override it. The period uses the same daily|weekly|monthly|total vocabulary as plans/apiKeys `budgetPeriod`, enforced where the pair is parsed, so a typo reads as absent instead of silently falling back to monthly.
+- Both creation lanes get the treatment: the dashboard create path (`POST /api/keys`, which now also accepts `limitMicros`/`budgetPeriod` validated by the same rules the policy editor uses) and the import path, so an import is not a bypass. `internal/budget` needs no change — resolved `Limits` simply stop being zero.
+- Verified by a behavioural red on the pristine base (`limitMicros = 0, want 25000000` on create, import, and the HTTP lane), with copy-not-linked, explicit-wins/explicit-0, and no-default backward-compatibility cases pinned at both the db and handler layers.
+
+## Quota tracker: render offline quota snapshot for off-connection cards
+
+Fixed an off-connection card rendering from empty `quotaData` instead of the cached `quotaCache.quotaEntry.quotas`. The card now shows cached quota rows (`5h`, `daily`) plus the "Off · last checked" age text without triggering `GET /api/usage/{id}` for the inactive connection.
+
+E2E coverage added: `web/e2e/offlineQuotaCache.test.ts` seeds `localStorage.quotaCacheData`, creates a claude-oauth connection, toggles it off (`PUT /api/connections/{id}` with `isActive: false`), intercepts `**/api/usage/{id}`, and asserts cached quota rows + reset-time text render with `offUsageHits === 0`.
+
+Files:
+- `web/src/components/QuotaTrackerView.svelte` — off-branch card reads from `offlineQuota.quotaEntry.quotas`
+- `web/src/components/quota/connections.ts` — `isStale` semantics + `quotaCache` mount hydration/write sync
+- `web/e2e/offlineQuotaCache.test.ts` — E2E test
+
+### fix(chat): route each combo member on its own Messages lane
+- A `/v1/messages` combo converts the body once for its first member, so a later multi-lane member (commandcode-goat) received a Chat-shaped body with `role:"tool"` on `/messages` and answered 400. Each member now decides its lane from provider+model and converts the body accordingly.
+- A Claude Code body also carries two things only Anthropic accepts: a mid-history `role:"system"` turn stamped with `output_config`, and `caller` on `tool_use`. A non-Anthropic Messages member (commandcode-goat) rejected them with `Expected 'user' | 'assistant' at messages.1.role` and `Invalid input at messages.16.content`. Only the Anthropic lane keeps them now, and each such member re-sanitizes the body it receives.
+- Claude Code's ToolSearch result puts `tool_reference` blocks inside `tool_result.content`; commandcode-goat rejected those too (`Invalid input at messages.<n>.content`). A non-Anthropic lane now gets a text block naming the tool.
+
+### feat(providers): add Gemini Helium to gemini, antigravity, and agy-acp
+
+- `gemini` exposes the native bare id `gemini-helium`; the native API rejects effort-suffixed tier ids.
+- `antigravity`, `agy-acp`, and `ag` expose `gemini-helium` plus `gemini-helium-xhigh`, `gemini-helium-high`, `gemini-helium-medium`, and `gemini-helium-low`; bare `gemini-helium` maps to the `high` backend tier.
+- Added capabilities, thinking levels, token limits, pricing, Antigravity quota tracker rows, `agy` session roster entries, and dashboard provider catalogs for the new family.
+- Verified with provider/translator/pricing/ACP/dashboard/chat Go tests and the frontend model/quota suites.
+
+### feat(budget): per-session budget and iteration caps
+
+- Ports LiteLLM's agent iteration budgets (docs/a2a_iteration_budgets): an apiKeys key can carry `maxBudgetPerSession` (USD micros) and `maxIterations` (calls), so a runaway agent loop stops at the gateway instead of on the invoice, plus `requireSessionID` (LiteLLM's `require_trace_id`) which refuses a request that names no session with 400. All three default 0/off — every existing key behaves exactly as before.
+- The session id is the one the gateway already threads: a session header, Claude Code's `metadata.user_id`, or — new — LiteLLM's `metadata.session_id` in the body, parsed in the same decode. The gate runs on both the chat and messages lanes beside the tag budget gate, before any dispatch or cache answer.
+- Iterations are admitted atomically with the check (a refused check never charges, and two concurrent requests of one loop cannot both take the last slot) and refuse 429 `insufficient_quota`; a spent budget refuses 402 with the key budget's header vocabulary. Measured spend is a process-local counter on the comboBudget precedent (charged from the served turn's priced cost in logUsage, in-flight requests hold their estimate against a session reservation dim), with durable attribution remaining in the `agent_sessions` aggregate; a restart opens a fresh window.
+
 ## [v1.9.20-exp.6] - 2026-12-19
 
 ### fix(dashboard): hold the per-connection refresh lock on the usage refresh path
