@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -110,6 +111,29 @@ func TestStreamWriterAndWriteChunk(t *testing.T) {
 	}
 	if !flusher2.flushed {
 		t.Errorf("expected flusher to be called")
+	}
+}
+
+type failSSEFragmentWriter struct {
+	*httptest.ResponseRecorder
+	fragment string
+	err      error
+}
+
+func (w *failSSEFragmentWriter) Write(p []byte) (int, error) {
+	if string(p) == w.fragment {
+		return 0, w.err
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestSSECopyReturnsFinalFragmentWriteError(t *testing.T) {
+	fragment := `data: {"choices":[{"delta":{"content":"final"}}]}`
+	writeErr := errors.New("final fragment write failed")
+	w := &failSSEFragmentWriter{ResponseRecorder: httptest.NewRecorder(), fragment: fragment, err: writeErr}
+	input := "data: {\"choices\":[]}\n\n" + fragment
+	if err := SSECopy(w, strings.NewReader(input), nil, nil); !errors.Is(err, writeErr) {
+		t.Fatalf("SSECopy error = %v, want %v", err, writeErr)
 	}
 }
 
