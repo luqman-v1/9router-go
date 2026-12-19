@@ -359,28 +359,49 @@ func (r *Repo) GetConnectionAccountBanFailures(connID string) int {
 // unlike OAuth rejections (where one dead grant can be re-discovered several
 // times in one request), an account ban is a fresh verdict each time it is
 // observed.
-func (r *Repo) RecordConnectionAccountBanFailure(connID string) (time.Time, int, error) {
+func (r *Repo) RecordConnectionAccountBanFailure(ctx context.Context, connID string) (time.Time, int, error) {
 	if connID == "" {
 		return time.Time{}, 0, nil
 	}
-	now := time.Now().UTC()
-	_, failures := r.connectionAccountBanState(connID)
-	failures++
-	until := now.Add(providers.GetEscalatingLockoutCooldown(failures))
-	stamp := now.Format(time.RFC3339)
-	_, err := r.db.ExecContext(context.Background(),
-		`UPDATE providerConnections
-		SET data = json_set(data,
-			'$.accountLockedUntil', ?,
-			'$.accountBanFailureCount', ?),
-			updatedAt = ?
-		WHERE id = ?`,
-		until.UTC().Format(time.RFC3339), failures, stamp, connID,
-	)
-	if err != nil {
-		return time.Time{}, 0, fmt.Errorf("lock connection account ban %s: %w", connID, err)
+	// Retry when another writer changes the JSON between the read and update.
+	// This update never replaces unrelated fields.
+	const maxAttempts = 128
+	for range maxAttempts {
+		var data string
+		err := r.db.QueryRowContext(ctx, `SELECT data FROM providerConnections WHERE id = ?`, connID).Scan(&data)
+		if err != nil {
+			return time.Time{}, 0, fmt.Errorf("read connection account ban %s: %w", connID, err)
+		}
+		failures := 0
+		if raw, ok := parseConnData(data); ok {
+			if count, ok := raw["accountBanFailureCount"].(float64); ok && count >= 0 {
+				failures = int(count)
+			}
+		}
+		failures++
+		now := time.Now().UTC()
+		until := now.Add(providers.GetEscalatingLockoutCooldown(failures))
+		result, err := r.db.ExecContext(ctx,
+			`UPDATE providerConnections
+			SET data = json_set(data,
+				'$.accountLockedUntil', ?,
+				'$.accountBanFailureCount', ?),
+				updatedAt = ?
+			WHERE id = ? AND data = ?`,
+			until.Format(time.RFC3339), failures, now.Format(time.RFC3339), connID, data,
+		)
+		if err != nil {
+			return time.Time{}, 0, fmt.Errorf("lock connection account ban %s: %w", connID, err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return time.Time{}, 0, fmt.Errorf("count account ban updates %s: %w", connID, err)
+		}
+		if rows == 1 {
+			return until, failures, nil
+		}
 	}
-	return until, failures, nil
+	return time.Time{}, 0, fmt.Errorf("lock connection account ban %s: contention exceeded %d attempts", connID, maxAttempts)
 }
 
 // ClearConnectionAccountBanLock releases the account-ban park and resets the

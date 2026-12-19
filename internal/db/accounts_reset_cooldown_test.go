@@ -45,7 +45,7 @@ func TestResetProviderHealth_KeepsAccountBanPark(t *testing.T) {
 	insertTestConn(t, repo)
 
 	ctx := context.Background()
-	if _, _, err := repo.RecordConnectionAccountBanFailure("conn-1"); err != nil {
+	if _, _, err := repo.RecordConnectionAccountBanFailure(t.Context(), "conn-1"); err != nil {
 		t.Fatalf("RecordConnectionAccountBanFailure: %v", err)
 	}
 	if err := repo.ResetProviderHealth(ctx, "openai", ""); err != nil {
