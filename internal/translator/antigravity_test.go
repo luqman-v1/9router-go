@@ -277,40 +277,41 @@ func TestWrapForAntigravity_AntigravityIdentity(t *testing.T) {
 	}
 }
 
-// TestWrapForAntigravity_WrapperLabelsOnly pins the inner/wrapper split:
-// the Antigravity envelope carries the native trajectory labels beside the
-// requestId (wrapper metadata the IDE client sends), but the inner Gemini
-// request must NOT carry a "labels" field. Google generateContent rejects an
-// unknown field at the request root ("Unknown name labels"), which surfaced
-// as INVALID_ARGUMENT on the Gemini/Antigravity lane.
-func TestWrapForAntigravity_WrapperLabelsOnly(t *testing.T) {
+// TestWrapForAntigravity_InnerRequestLabels pins the labels placement:
+// the native trajectory labels ride inside the inner generateContent request
+// beside sessionId. The Cloud Code envelope has no top-level "labels" field
+// and rejects it with 400 "Unknown name labels".
+func TestWrapForAntigravity_InnerRequestLabels(t *testing.T) {
 	geminiBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"hola"}]}]}`)
 	wrapped, err := translator.WrapForAntigravity(geminiBody, "proj-1", "gemini-3.8-flash-high")
 	if err != nil {
 		t.Fatalf("WrapForAntigravity failed: %v", err)
 	}
 
+	var envelope map[string]any
+	if err := json.Unmarshal(wrapped, &envelope); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	if _, ok := envelope["labels"]; ok {
+		t.Errorf("wrapper must not carry top-level labels, got %v", envelope["labels"])
+	}
 	var req translator.AntigravityRequest
 	if err := json.Unmarshal(wrapped, &req); err != nil {
 		t.Fatalf("unmarshal wrapper: %v", err)
-	}
-	// Wrapper keeps the labels metadata beside the requestId.
-	if len(req.Labels) == 0 {
-		t.Fatalf("expected wrapper labels (trajectory metadata), got %v", req.Labels)
-	}
-	for _, k := range []string{"last_step_index", "trajectory_id", "used_claude", "used_claude_conservative"} {
-		if _, ok := req.Labels[k]; !ok {
-			t.Errorf("wrapper labels missing %q: %v", k, req.Labels)
-		}
 	}
 	if req.RequestID == "" {
 		t.Error("wrapper requestId empty")
 	}
 
-	// Inner request must not carry labels.
 	inner := unwrapInnerRequest(t, wrapped)
-	if _, ok := inner["labels"]; ok {
-		t.Errorf("inner Gemini request must not carry labels, got %v", inner["labels"])
+	labels, ok := inner["labels"].(map[string]any)
+	if !ok {
+		t.Fatalf("inner Gemini request must carry labels, got %v", inner)
+	}
+	for _, k := range []string{"last_step_index", "trajectory_id", "used_claude", "used_claude_conservative"} {
+		if _, ok := labels[k]; !ok {
+			t.Errorf("inner labels missing %q: %v", k, labels)
+		}
 	}
 }
 
