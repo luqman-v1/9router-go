@@ -75,6 +75,11 @@
     runQuotaFetchCycle,
     type QuotaFetchTarget,
   } from './quota/fetch'
+  import {
+    describeOffQuota,
+    getOfflineQuotaView,
+    isQuotaReadAllowed,
+  } from './quota/connections'
 
   const CONNECTIONS_PAGE_SIZE = 20
 
@@ -101,6 +106,14 @@
   // ─── State ─────────────────────────────────────────────────────────────────
   let connections = $state<ProviderConnection[]>([])
   let quotaData = $state<Record<string, QuotaEntry>>({})
+  let quotaCache = $state<Record<string, QuotaEntry>>({})
+  function readQuotaCache(): Record<string, QuotaEntry> {
+    try {
+      return getQuotaCache()
+    } catch {
+      return {}
+    }
+  }
   let quotaLoading = $state<Record<string, boolean>>({})
   let quotaErrors = $state<Record<string, string>>({})
   // MiniMax Code daily check-in: last outcome per account + per-row busy flag.
@@ -211,12 +224,13 @@
     force: boolean,
     signal: AbortSignal,
   ): Promise<void> {
+    const targetsToFetch = targets.filter((t) => isQuotaReadAllowed(t))
     quotaErrors = filterQuotaStateByConnections(quotaErrors, visible)
     quotaData = filterQuotaStateByConnections(quotaData, visible)
-    quotaLoading = buildLoadingState(targets)
+    quotaLoading = buildLoadingState(targetsToFetch)
 
     await runQuotaFetchCycle<ConnectionUsageResponse>({
-      targets,
+      targets: targetsToFetch,
       signal,
       concurrency: QUOTA_FETCH_CONCURRENCY,
       force,
@@ -233,6 +247,7 @@
         quotaErrors = { ...quotaErrors, [target.id]: '' }
         quotaLoading = { ...quotaLoading, [target.id]: false }
         setQuotaCache(target.id, quotaEntry)
+        quotaCache = readQuotaCache()
       },
       onError: (target, error) => {
         quotaLoading = { ...quotaLoading, [target.id]: false }
@@ -240,6 +255,9 @@
         // 404-style: the connection was deleted underneath the page, which is
         // not a failure worth showing on a row that is about to disappear.
         if (message.toLowerCase().includes('not found')) return
+        // A turned-off connection is refused by the backend (PR #2538); that
+        // is operator state, not a quota failure. Keep the retained reading.
+        if (/turned off/i.test(message)) return
         quotaErrors = { ...quotaErrors, [target.id]: message || 'Failed to fetch quota' }
       },
     })
@@ -430,12 +448,18 @@
     provider: string,
     { force = false }: { force?: boolean } = {},
   ): Promise<void> {
+    const target = { id: connectionId, provider }
+    const conn = connections.find((c) => c.id === connectionId)
+    if (!conn || !isQuotaReadAllowed(conn)) {
+      quotaLoading = { ...quotaLoading, [connectionId]: false }
+      return
+    }
     quotaLoading = { ...quotaLoading, [connectionId]: true }
     quotaErrors = { ...quotaErrors, [connectionId]: '' }
     const controller = new AbortController()
 
     await runQuotaFetchCycle<ConnectionUsageResponse>({
-      targets: [{ id: connectionId, provider }],
+      targets: [target],
       signal: controller.signal,
       force,
       fetch: (target, isForced) =>
@@ -451,13 +475,13 @@
         quotaErrors = { ...quotaErrors, [target.id]: '' }
         quotaLoading = { ...quotaLoading, [target.id]: false }
         setQuotaCache(target.id, quotaEntry)
+        quotaCache = readQuotaCache()
       },
       onError: (target, error) => {
         quotaLoading = { ...quotaLoading, [target.id]: false }
         const message = error instanceof Error ? error.message : String(error)
-        // 404-style: the connection is gone, which is not a failure worth
-        // showing on a row that is about to disappear.
         if (message.toLowerCase().includes('not found')) return
+        if (/turned off/i.test(message)) return
         quotaErrors = { ...quotaErrors, [target.id]: message || 'Failed to fetch quota' }
       },
     })
@@ -607,8 +631,9 @@
       // has no reading yet, and a disabled one stops spending. Refetch this
       // row now instead of leaving it empty or stale until auto-refresh
       // (9router-pro v0.5.109-pro.16).
-      const toggled = connections.find((c) => c.id === id)
-      if (toggled) await fetchQuota(toggled.id, toggled.provider, { force: true })
+      // Turned-off connections keep their last cached reading; nothing to
+      // fetch. Turning back on: refetch immediately (force).
+      if (nextActive) await fetchQuota(id, connections.find((c) => c.id === id)?.provider || '', { force: true })
     } catch (error) {
       console.error('Error updating connection status:', error)
     } finally {
@@ -629,14 +654,15 @@
           }),
         ),
       )
-      // Refetch every toggled row now: newly enabled rows used to stay
-      // quota-empty until the auto-refresh tick (9router-pro
-      // v0.5.109-pro.16).
+      // Refetch only connections that are active after the toggle; off rows
+      // keep their retained reading and are never read while disabled.
+      const activeIds = targetIds.filter(
+        (id) => connections.find((c) => c.id === id)?.isActive === 1,
+      )
       await Promise.all(
-        targetIds.map(async (id) => {
-          const conn = connections.find((c) => c.id === id)
-          if (conn) await fetchQuota(conn.id, conn.provider, { force: true })
-        }),
+        activeIds.map((id) =>
+          fetchQuota(id, connections.find((c) => c.id === id)?.provider || '', { force: true }),
+        ),
       )
     } catch (error) {
       console.error('Error bulk toggling connections:', error)
@@ -901,6 +927,10 @@
     providerFilter = 'all'
   })
 
+  // Hydrate quota cache so turned-off cards show the last known reading
+  // instead of a stale empty state until the next fetch rewrites localStorage.
+  quotaCache = readQuotaCache()
+
   onMount(() => {
     // Seed from props to avoid a flash of empty state
     if (initialConns.length > 0 && connections.length === 0) {
@@ -1141,6 +1171,11 @@
         {@const isLoading = quotaLoading[conn.id]}
         {@const error = quotaErrors[conn.id]}
         {@const rowBusy = deletingId === conn.id || togglingId === conn.id}
+        {@const offlineQuota = !isActive ? getOfflineQuotaView(conn, quotaCache, Date.now()) : null}
+        {@const offDescription = offlineQuota ? describeOffQuota(offlineQuota, Date.now()) : null}
+        {@const cachedRawQuotas = offlineQuota?.quotaEntry?.quotas || []}
+        {@const cachedVisibleQuotas = filterQuotasByVisibility(conn.provider, cachedRawQuotas, quotaVisibility)}
+        {@const cachedHiddenQuotaRows = getHiddenQuotaRows(conn.provider, cachedRawQuotas, quotaVisibility)}
         {@const rawQuotas = quota?.quotas || []}
         {@const visibleQuotas = filterQuotasByVisibility(conn.provider, rawQuotas, quotaVisibility)}
         {@const hiddenQuotaRows = getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility)}
@@ -1469,37 +1504,57 @@
 
           <!-- Card body: quota rows -->
           <div class="px-2 py-1.5">
-            {#if isLoading}
-              <div class="py-5 text-center text-text-muted">
-                <span class="material-symbols-outlined text-[28px] animate-spin">
-                  progress_activity
-                </span>
+            {#if !isActive && offlineQuota && offDescription}
+              <div class="flex items-center gap-2 mb-1">
+                <span class="material-symbols-outlined shrink-0 text-[14px] text-text-muted/60">pause</span>
+                <span class="text-xs font-medium text-text-muted">{offDescription.status}</span>
               </div>
-            {:else if error}
-              <div class="py-5 text-center">
-                <p class="text-xs text-text-muted">{error}</p>
-              </div>
-            {:else if quota?.message}
-              <div class="py-5 text-center">
-                <p class="text-xs text-text-muted">{quota.message}</p>
-              </div>
+              <p class="text-[10px] text-text-muted/70 leading-tight">{offDescription.detail}</p>
+              {#if offlineQuota.quotaEntry}
+                <QuotaTable
+                  quotas={cachedVisibleQuotas}
+                  compact
+                  sortMode={conn.provider === 'codex' && quotaSortMode !== 'default'
+                    ? (quotaSortMode as 'remaining-asc' | 'remaining-desc')
+                    : 'default'}
+                  showSortLabel={conn.provider === 'codex' && quotaSortMode !== 'default'}
+                  onHideQuota={(quotaRow) => handleHideQuota(conn.provider, quotaRow)}
+                />
+                {#if offDescription.staleReset}
+                  <p class="text-[10px] text-text-warning/80 leading-tight mt-1">This reading is stale — the account is turned off, so it can't be refreshed until turned back on.</p>
+                {/if}
+              {/if}
             {:else}
-              <QuotaTable
-                quotas={visibleQuotas}
-                compact
-                sortMode={conn.provider === 'codex' && quotaSortMode !== 'default'
-                  ? (quotaSortMode as 'remaining-asc' | 'remaining-desc')
-                  : 'default'}
-                showSortLabel={conn.provider === 'codex' && quotaSortMode !== 'default'}
-                onHideQuota={(quotaRow) => handleHideQuota(conn.provider, quotaRow)}
-              />
-              {#if visibleQuotas.length === 0 && rawQuotas.length === 0}
-                <div class="py-3 text-center text-xs text-text-muted">
-                  Account active. No quota limits tracked.
+              {#if isLoading}
+                <div class="py-5 text-center text-text-muted">
+                  <span class="material-symbols-outlined text-[28px] animate-spin">progress_activity</span>
                 </div>
+              {:else if error}
+                <div class="py-5 text-center">
+                  <p class="text-xs text-text-muted">{error}</p>
+                </div>
+              {:else if quota?.message}
+                <div class="py-5 text-center">
+                  <p class="text-xs text-text-muted">{quota.message}</p>
+                </div>
+              {:else}
+                <QuotaTable
+                  quotas={visibleQuotas}
+                  compact
+                  sortMode={conn.provider === 'codex' && quotaSortMode !== 'default'
+                    ? (quotaSortMode as 'remaining-asc' | 'remaining-desc')
+                    : 'default'}
+                  showSortLabel={conn.provider === 'codex' && quotaSortMode !== 'default'}
+                  onHideQuota={(quotaRow) => handleHideQuota(conn.provider, quotaRow)}
+                />
+                {#if visibleQuotas.length === 0 && rawQuotas.length === 0}
+                  <div class="py-3 text-center text-xs text-text-muted">
+                    Account active. No quota limits tracked.
+                  </div>
+                {/if}
               {/if}
             {/if}
-            {#if hiddenQuotaRows.length > 0}
+            {#if (offlineQuota?.quotaEntry ? cachedHiddenQuotaRows : hiddenQuotaRows).length > 0}
               <div
                 class="mt-2 flex min-w-0 items-center gap-1 border-t border-border-subtle/60 pt-2 text-[10px] text-text-muted"
               >

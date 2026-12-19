@@ -18,7 +18,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { chromium, type Browser, type Page } from '@playwright/test'
+import { chromium, type Page } from '@playwright/test'
 
 /** Dashboard password for the throwaway instance. */
 export const PASSWORD = 'e2e-password'
@@ -76,7 +76,7 @@ export async function startDashboard(port: number): Promise<Dashboard> {
   const baseURL = `http://127.0.0.1:${port}`
   await waitForServer(baseURL, server)
 
-  const browser: Browser = await chromium.launch()
+  const browser = await chromium.launch()
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 
   await page.goto(`${baseURL}/login`)
