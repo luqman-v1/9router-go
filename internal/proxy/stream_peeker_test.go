@@ -7,6 +7,26 @@ import (
 	"testing"
 )
 
+// Claude Code drops a stream whose first event is not message_start ("Message
+// not found") and replays it non-streaming, so the preamble must survive the
+// peek and reach the client ahead of the first content frame.
+func TestStreamContentPeeker_RelaysClaudePreambleOnCommit(t *testing.T) {
+	rec := httptest.NewRecorder()
+	peeker := NewStreamContentPeeker(rec)
+	start := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n"
+	ping := "event: ping\ndata: {\"type\":\"ping\"}\n\n"
+	block := "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"
+	for _, c := range []string{start, ping, block} {
+		_, _ = peeker.Write([]byte(c))
+	}
+	if err := peeker.Finish(); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	if got, want := rec.Body.String(), start+ping+block; got != want {
+		t.Fatalf("client body:\n%q\nwant:\n%q", got, want)
+	}
+}
+
 func TestStreamContentPeeker_EmitsContentAndCommits(t *testing.T) {
 	rec := httptest.NewRecorder()
 	peeker := NewStreamContentPeeker(rec)
