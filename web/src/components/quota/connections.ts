@@ -279,3 +279,193 @@ export function setQuotaCache(connectionId: string, quotaEntry: QuotaEntry): voi
 }
 
 // ─── Formatting ──────────────────────────────────────────────────────────────
+
+// ─── Offline quota snapshot ──────────────────────────────────────────────────
+// The quota tracker fetches every visible connection on load and on every
+// auto-refresh tick. After PR #2538 the server answers a turned-off
+// connection with 400 "Connection is turned off." instead of spending a
+// refresh or an upstream call on it, so the tracker must not send those
+// requests at all: a 400 would also be indistinguishable from a real outage
+// on a row the operator can still see, and it would overwrite the last good
+// reading with an error.
+export interface OfflineQuotaSnapshot {
+  /** The quota reading the page last showed for this connection. */
+  quotaEntry: QuotaEntry | null
+  /** When that reading was captured, when the cache said so. */
+  capturedAt: string | null
+}
+
+export interface OfflineQuotaView {
+  connection: ProviderConnectionLike
+  /** The retained reading, or null when the page never saw a good one. */
+  quotaEntry: QuotaEntry | null
+  /** When that reading was captured, or null when the cache did not say. */
+  capturedAt: string | null
+  /** Age of the retained reading in seconds, or null without a timestamp. */
+  ageSeconds: number | null
+  /** False when the reading has no usable timestamp and cannot be aged. */
+  isStale: boolean
+  /** True when the gateway read the connection as turned off. */
+  isDisabled: boolean
+}
+
+// readQuotaCache is getQuotaCache with a shape guard: a malformed or wrong-
+// typed entry must not make the whole page throw, and one poisoned id must
+// not be shown as quota.
+function isQuotaEntry(value: unknown): value is QuotaEntry {
+  if (!value || typeof value !== 'object') return false
+  const entry = value as Record<string, unknown>
+  return Array.isArray(entry.quotas)
+}
+
+function parseTimestamp(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? value : null
+}
+
+/**
+ * Resolve what the tracker should show for one connection that the server
+ * refuses to read because it is turned off.
+ *
+ * It never invents a reading: without a cache entry (or one whose quota list
+ * is malformed) the caller renders a truthful "no quota recorded" empty state
+ * rather than an error, because an error from a disabled connection is not
+ * quota at all.
+ */
+export function getOfflineQuotaSnapshot(
+  connection: ProviderConnectionLike,
+  cache: Record<string, QuotaEntry>,
+): OfflineQuotaSnapshot {
+  const entry = cache[connection.id]
+  if (!isQuotaEntry(entry)) return { quotaEntry: null, capturedAt: null }
+  // The cache is the last known reading: its capture time is kept as written,
+  // and an unusable one stays null so the caller can say "unknown" rather
+  // than guess.
+  return {
+    quotaEntry: entry,
+    capturedAt: parseTimestamp(entry.cachedAt),
+  }
+}
+
+export function getOfflineQuotaView(
+  connection: ProviderConnectionLike,
+  cache: Record<string, QuotaEntry>,
+  now: number = Date.now(),
+): OfflineQuotaView {
+  const snapshot = getOfflineQuotaSnapshot(connection, cache)
+  if (!snapshot.quotaEntry) {
+    return {
+      connection,
+      quotaEntry: null,
+      capturedAt: null,
+      ageSeconds: null,
+      isStale: false,
+      isDisabled: !isActiveConnection(connection),
+    }
+  }
+  // A capturedAt that parses but sits in the future is not "just checked":
+  // it is a broken clock or a hand-edited cache, and the honest reading is
+  // that the page cannot prove this entry is fresh.
+  const capturedTime = snapshot.capturedAt === null ? null : Date.parse(snapshot.capturedAt)
+  const rawAgeSeconds =
+    capturedTime === null ? null : Math.floor((now - capturedTime) / 1000)
+  return {
+    connection,
+    quotaEntry: snapshot.quotaEntry,
+    capturedAt: snapshot.capturedAt,
+    ageSeconds: rawAgeSeconds === null ? null : Math.max(0, rawAgeSeconds),
+    // A reading with no usable timestamp cannot be proven fresh, so it is
+    // stale. A future timestamp (broken clock / hand-edited cache) is also
+    // stale: age 0 does not mean freshly checked. A usable past timestamp is
+    // not itself stale; the UI applies its own staleness thresholds.
+    isStale: rawAgeSeconds === null || rawAgeSeconds < 0,
+    isDisabled: !isActiveConnection(connection),
+  }
+}
+
+/**
+ * The connections a quota fetch may read: the visible ones that are turned on.
+ *
+ * Turning a connection off must stop every read that mentions it — initial
+ * load, the auto-refresh interval, a manual refresh, and the off half of a
+ * toggle. The caller passes the full visible list and this does the filter,
+ * so a future fetch path cannot quietly re-add the off rows.
+ */
+/**
+ * The exact active flag, tolerating the boolean shape the API client exposes
+ * alongside the server's 0/1. Anything that is not literally on is off: the
+ * server's rule is "isActive == 1", and a provider that answers `false` must
+ * not be fetched either.
+ */
+export function isActiveConnection(connection: ProviderConnectionLike): boolean {
+  return connection.isActive === 1 || connection.isActive === true
+}
+
+export function getActiveFetchTargets(
+  connections: ProviderConnectionLike[],
+): ProviderConnectionLike[] {
+  return connections.filter((connection) => isActiveConnection(connection))
+}
+
+export function isQuotaReadAllowed(connection: ProviderConnectionLike): boolean {
+  return isActiveConnection(connection)
+}
+
+/** Format the "last checked" age for the off-row status line. */
+export function formatQuotaCheckedAgo(
+  capturedAt: string | null,
+  now: number = Date.now(),
+): string | null {
+  if (capturedAt === null) return null
+  const capturedTime = Date.parse(capturedAt)
+  if (!Number.isFinite(capturedTime)) return null
+  const ageSeconds = Math.max(0, Math.floor((now - capturedTime) / 1000))
+
+  if (ageSeconds < 60) return 'just now'
+  const minutes = Math.floor(ageSeconds / 60)
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  return `${days}d ago`
+}
+
+/**
+ * Render a turn-off's status. "Off" is the operator's own state, not a
+ * failure: the reading is the last one captured, and the reset time belongs
+ * to that reading, so it must be labelled as stale rather than presented as
+ * current.
+ */
+export function describeOffQuota(
+  view: OfflineQuotaView,
+  now: number = Date.now(),
+): { status: string; detail: string; staleReset: boolean } {
+  if (!view.quotaEntry) {
+    return {
+      status: 'Off · no quota recorded',
+      detail:
+        'This account is turned off, so its quota was not read and no previous reading is cached. Turn it on to fetch its quota.',
+      staleReset: false,
+    }
+  }
+  const checked = formatQuotaCheckedAgo(view.capturedAt, now)
+  if (!checked) {
+    return {
+      status: 'Off · last checked at an unknown time',
+      detail:
+        'This account is turned off. The cached quota has no usable capture time, so it cannot be said how old it is.',
+      staleReset: true,
+    }
+  }
+  return {
+    status: `Off · last checked ${checked}`,
+    detail:
+      view.ageSeconds === null || view.ageSeconds > 5 * 60
+        ? `This account is turned off. The quota shown is the last one read ${checked}; it is not being refreshed while the account is off.`
+        : `This account is turned off. The quota shown was read ${checked}; it is not being refreshed while the account is off.`,
+    // A reset time from an hour-old reading is not the reset the account is
+    // about to see, so it is annotated as stale instead of left looking live.
+    staleReset: view.ageSeconds === null || view.ageSeconds > 60 * 60,
+  }
+}
