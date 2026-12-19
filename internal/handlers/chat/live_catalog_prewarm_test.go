@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	json "encoding/json/v2"
+
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/models"
@@ -17,7 +19,10 @@ import (
 // populates the live catalog cache for an active connection without any
 // /v1/models request. A later request must hit the cache, not the upstream.
 func TestPrewarmLiveCatalogs_WarmsActiveConnections(t *testing.T) {
+	// DIVERGENCE (this build): resolveLiveCatalog is cache-only, so a prewarm
+	// pass hydrates from the persisted KV copy rather than fetching upstream.
 	resetLiveCatalog(t)
+	liveCatalogKVSnapshotReset()
 
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -40,6 +45,18 @@ func TestPrewarmLiveCatalogs_WarmsActiveConnections(t *testing.T) {
 
 	h := NewChatHandler(db.NewRepo(database))
 	h.Client = srv.Client()
+
+	// Discover once via the refresh path, then wipe the memory cache — the
+	// restart case — so prewarm must hydrate from the persisted KV copy.
+	conns, _ := h.Repo.GetProviderConnections("nous", true)
+	var kvcd shared.ConnectionData
+	_ = json.Unmarshal([]byte(conns[0].Data), &kvcd)
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conns[0], &kvcd, "nous"); len(discovered) == 0 {
+		t.Fatal("refresh produced nothing")
+	}
+	liveCatalogStore.mu.Lock()
+	liveCatalogStore.entries = make(map[string]liveCatalogEntry)
+	liveCatalogStore.mu.Unlock()
 
 	h.PrewarmLiveCatalogs(context.Background())
 

@@ -17,12 +17,13 @@ import (
 const liveCatalogPrewarmInterval = 4 * time.Minute
 
 // startLiveCatalogPrewarm warms each active connection's live catalog before
-// the first /v1/models request and keeps it warm afterwards.
+// the first /v1/models request and keeps it warm afterwards. In this build
+// prewarm hydrates from the persisted KV copy (cache-only request path); the
+// refresh sweep does the upstream fetching.
 //
-// It is deliberately bounded: one worker, one pass per interval, each fetch
-// with resolveLiveCatalog's own per-fetch timeout. It is a no-op without a
-// repository or chat handler, and it is bound to the shutdown context, so it
-// stops with the other background loops.
+// It is deliberately bounded: one worker, one pass per interval. It is a
+// no-op without a repository or chat handler, and it is bound to the shutdown
+// context, so it stops with the other background loops.
 func startLiveCatalogPrewarm(ctx context.Context, repo *db.Repo, chatH *chat.ChatHandler) {
 	if repo == nil || chatH == nil {
 		return

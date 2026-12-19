@@ -308,8 +308,9 @@ func inventoryDisabledIDs(disabled map[string]map[string]bool, names ...string) 
 
 // cachedLiveModelIDs returns the ids in the live catalog cache for a
 // connection, without triggering a fetch. The dashboard must stay a read; a
-// cold or expired entry falls back to the static catalog, and the boot prewarm
-// (and any /v1/models call) fills it in.
+// cold or expired entry falls back to the static catalog. Discovery is
+// refill-only via the refresh sweep (POST /api/models/live-catalog/refresh
+// and the daily background pass), never on this read path.
 func (h *ChatHandler) cachedLiveModelIDs(conn *models.ProviderConnection, providerID string) []string {
 	if conn == nil || conn.Data == "" {
 		return nil

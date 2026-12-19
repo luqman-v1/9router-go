@@ -9,8 +9,7 @@ import (
 
 	json "encoding/json/v2"
 
-	"golang.org/x/sync/singleflight"
-
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
@@ -27,7 +26,6 @@ import (
 
 const (
 	liveCatalogTTL       = 5 * time.Minute
-	liveCatalogNegTTL    = 60 * time.Second
 	liveCatalogFastHTTP  = 10 * time.Second
 	kiroCatalogHTTP      = 30 * time.Second
 	kiroDefaultRegion    = "us-east-1"
@@ -94,21 +92,12 @@ type liveCatalogEntry struct {
 }
 
 var liveCatalogStore = struct {
-	mu         sync.RWMutex
-	entries    map[string]liveCatalogEntry
-	refreshing map[string]bool
-}{entries: make(map[string]liveCatalogEntry), refreshing: make(map[string]bool)}
+	mu      sync.RWMutex
+	entries map[string]liveCatalogEntry
+}{entries: make(map[string]liveCatalogEntry)}
 
-// liveCatalogFlight collapses concurrent discoveries for the same credential
-// into one upstream call. Without it, N clients hitting /v1/models while the
-// cache is cold would each fan out to the provider API (kiro, grok-cli, custom
-// node) before the first result populates the cache.
-var liveCatalogFlight singleflight.Group
-
-// pinnedEnabledModels reports whether the operator pinned a model list on the
-// connection. Such a connection already publishes exactly that list, so a live
-// catalog cannot add anything — and fetching it once per combo leaf is what made
-// /v1/models take minutes at thousands of connections.
+// pinnedEnabledModels adopts upstream #782: a connection with a pinned model
+// list already publishes exactly that list, so a live catalog adds nothing.
 func pinnedEnabledModels(cd *shared.ConnectionData) bool {
 	if cd == nil || cd.ProviderSpecificData == nil {
 		return false
@@ -124,13 +113,10 @@ func pinnedEnabledModels(cd *shared.ConnectionData) bool {
 
 // PrewarmLiveCatalogs warms the live catalog cache for every active connection
 // before the first client asks /v1/models. It is exported so the app startup
-// hook can run it in the background: a cold cache on a slow upstream would
-// otherwise put the full feed latency on that first request.
+// hook can run it in the background.
 //
-// The work is bounded by resolveLiveCatalog's own per-fetch timeout and the
-// caller's context; errors are swallowed because a cold cache simply falls
-// back to the static registry, and logging one per connection at boot would
-// be noise on installs with many dead credentials.
+// In this build resolveLiveCatalog is cache-only (see below), so prewarming
+// hydrates the in-memory map from the persisted KV copy — no provider fetch.
 func (h *ChatHandler) PrewarmLiveCatalogs(ctx context.Context) {
 	if h == nil || h.Repo == nil || ctx == nil {
 		return
@@ -151,14 +137,31 @@ func (h *ChatHandler) PrewarmLiveCatalogs(ctx context.Context) {
 	}
 }
 
-// resolveLiveCatalog returns the live catalog for a provider connection, or nil
-// when the provider has no live resolver or discovery failed. Callers fall back
-// to the static registry, exactly like upstream's `live?.models?.length` guard.
+// resolveLiveCatalog returns the live catalog for a provider connection from
+// the cache layers ONLY — the in-memory store, then the KV copy written by the
+// last refresh (dashboard sync or the daily background job). It NEVER fetches:
+// a slow or dead provider must not stall /v1/models, which previously waited
+// out the full 30s kiro timeout on every request after the 5-minute cache
+// expired. A provider whose catalog has never been refreshed falls back to
+// the static registry in the caller.
+//
+// Deliberate divergence from upstream (LIVE_MODEL_RESOLVERS in
+// src/app/api/v1/models/route.js), which fetches in the request path: this
+// build moves discovery to POST /api/models/live-catalog/refresh and
+// StartBackgroundLiveCatalogRefresh.
+//
+// pinnedEnabledModels reports whether the operator pinned a model list on the
+// connection. Pinned connections (upstream d329f9f4) already publish exactly
+// that list, so a live catalog cannot add anything — the read path skips them
+// here and the refresh sweep never calls their upstream.
 func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, providerID string) []LiveModel {
 	if conn == nil || connData == nil {
 		return nil
 	}
 	if pinnedEnabledModels(connData) {
+		return nil
+	}
+	if !hasLiveCatalogResolver(providerID) {
 		return nil
 	}
 	accessToken := connData.AccessToken
@@ -169,139 +172,20 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 		return nil
 	}
 
-	var fetch func(context.Context, string) []LiveModel
-	switch {
-	case providerID == "kiro":
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchKiroLiveCatalog(ctx, conn, connData, token)
-		}
-	case providerID == "grok-cli":
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchGrokCLILiveCatalog(ctx, conn, connData, token)
-		}
-	case providerID == "zed":
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchZedLiveCatalog(ctx, conn, connData, token)
-		}
-	case providerID == "codex":
-		// The Codex CLI's own model list: what this account may run, with
-		// the windows and reasoning levels the backend states. It replaces
-		// the static registry for the connection, so a model released after
-		// the last gateway build appears without a new release (#2255).
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchCodexLiveCatalog(ctx, conn, connData, token)
-		}
-	case providers.ResolveAlias(providerID) == commandcodeCatalogProvider:
-		// The CLI feed, not the public /v1/models list: only it carries the
-		// per-model `hidden` flag and the windows the provider enforces.
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchCommandcodeLiveCatalog(ctx, conn, token)
-		}
-	case isCompatibleProviderID(providerID):
-		// Upstream fetchCompatibleModelIds: custom nodes publish whatever their
-		// own /models endpoint reports.
-		fetch = func(ctx context.Context, _ string) []LiveModel {
-			return h.fetchCompatibleNodeModels(ctx, conn, connData, providerID)
-		}
-	case providerID == "opencode" || providerID == "oc":
-		fetch = func(ctx context.Context, _ string) []LiveModel {
-			return h.fetchOpenCodeLiveCatalog(ctx, conn, connData)
-		}
-	case providerID == "minimax":
-		// The direct API-key lane resolves its catalogue live from both
-		// authenticated MiniMax feeds (upstream bf0ad380a). minimax-cn keeps
-		// the static catalogue, mirroring upstream's resolver table.
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchMiniMaxLiveCatalog(ctx, conn, connData, token)
-		}
-	case providerID == "anthropic":
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchAnthropicLiveCatalog(ctx, conn, connData, token)
-		}
-	case providerID == "claude":
-		// The Claude Code OAuth connection lists models with the OAuth
-		// bearer and the oauth-2025-04-20 beta header, not the x-api-key
-		// lane the "anthropic" case uses (upstream decolua/9router@43bc940e:
-		// its separate `claude` entry). The token the caller resolved is
-		// the OAuth access token first, so a newly released Claude model
-		// appears without waiting for a release.
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchClaudeLiveCatalog(ctx, conn, connData, token)
-		}
-	case providerID == "qoder" || providerID == "qoder-cn" || providerID == "qoder-team":
-		// Qoder signs its model list per account (COSY), so there is no
-		// anonymous /v1/models feed. Fetch the account's own list the same way
-		// the dashboard does, then publish every key — including enable:false
-		// ones that the IDE hides but /v1/chat/completions still routes.
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchQoderLiveCatalog(ctx, conn, connData, token)
-		}
-	case providers.ModelsListURL(providerID) != "" || providerHasModelsFetcher(providerID):
-		// Providers that publish an OpenAI-style models feed with per-model
-		// limits (nous, openrouter, tokenharbor, opencode zen/go, …). The feed
-		// is the provider's own declaration of each window, so it outranks the
-		// static tables.
-		fetch = func(ctx context.Context, token string) []LiveModel {
-			return h.fetchModelsFeedLiveCatalog(ctx, conn, connData, providerID, token)
-		}
-	default:
-		return nil
-	}
-
 	cacheKey := liveCatalogKey(providerID, conn, connData)
 	if cached, ok := liveCatalogCached(cacheKey); ok {
 		return cached
 	}
-	// A feed whose upstream takes several seconds must not put that latency on
-	// every /v1/models request when its 5-minute cache expires. Serve the last
-	// good catalog immediately and refresh once in the background; only a
-	// cold cache blocks the caller.
-	if stale, ok := liveCatalogStale(cacheKey); ok && liveCatalogStartRefresh(cacheKey) {
-		go h.refreshLiveCatalog(context.WithoutCancel(ctx), cacheKey, providerID, fetch, accessToken, conn)
-		return stale
-	}
-
-	// One upstream call per credential even when many requests race a cold
-	// cache: the losers wait for the winner's result instead of each fanning
-	// out to the provider API.
-	result, err, _ := liveCatalogFlight.Do(cacheKey, func() (any, error) {
-		if cached, ok := liveCatalogCached(cacheKey); ok {
-			return cached, nil
-		}
-		// The flight is shared across callers, so the work inside it must not
-		// inherit the leader's cancellation: one client disconnecting would
-		// otherwise cancel the fetch for every waiter, and an empty result
-		// caches nothing, so the next dashboard poll repeats the whole call.
-		// Detaching leaves each fetch's own liveCatalogFastHTTP timeout as the
-		// only bound on the request.
-		flightCtx := context.WithoutCancel(ctx)
-		discovered := fetch(flightCtx, accessToken)
-		if len(discovered) == 0 && liveCatalogRefreshToken(conn) != "" {
-			// Upstream refreshes the credential on 401/403 and retries once.
-			if refreshed, _, rErr := h.forceRefreshOAuthToken(conn.ID); rErr == nil && refreshed != "" {
-				discovered = fetch(flightCtx, refreshed)
-			} else if rErr != nil {
-				log.Warn("models", "live catalog token refresh failed", "provider", providerID, "conn", conn.ID, "error", rErr)
-			}
-		}
-		if len(discovered) == 0 {
-			// Negative cache: a provider whose catalog endpoint times out used to be
-			// re-fetched by every combo leaf (liveCapabilityLeaf) because nothing was
-			// stored for a failure. At thousands of connections that turned
-			// /v1/models into minutes of sequential 10s timeouts.
-			liveCatalogStoreNegative(cacheKey)
-			return nil, nil
-		}
-		liveCatalogStoreModels(cacheKey, discovered)
-		publishLiveModelFormats(providerID, discovered)
-		publishLiveTokenLimits(providerID, discovered)
-		return discovered, nil
-	})
-	if err != nil || result == nil {
+	persisted := h.loadPersistedLiveCatalog(providerID, conn.ID, conn, connData)
+	if len(persisted) == 0 {
 		return nil
 	}
-	discovered, _ := result.([]LiveModel)
-	return discovered
+	liveCatalogStoreModels(cacheKey, persisted)
+	// Upstream publishes formats/token limits from live discovery at store
+	// time; keep that feature under the cache-only divergence.
+	publishLiveModelFormats(providerID, persisted)
+	publishLiveTokenLimits(providerID, persisted)
+	return persisted
 }
 
 func liveCatalogKey(providerID string, conn *models.ProviderConnection, connData *shared.ConnectionData) string {
@@ -349,12 +233,6 @@ func liveCatalogStoreModels(key string, discovered []LiveModel) {
 	liveCatalogStore.entries[key] = liveCatalogEntry{expiresAt: time.Now().Add(liveCatalogTTL), models: discovered}
 }
 
-func liveCatalogStoreNegative(key string) {
-	liveCatalogStore.mu.Lock()
-	defer liveCatalogStore.mu.Unlock()
-	liveCatalogStore.entries[key] = liveCatalogEntry{expiresAt: time.Now().Add(liveCatalogNegTTL)}
-}
-
 // liveCatalogStale returns the last good catalog whose TTL has passed. Unlike
 // liveCatalogCached it ignores the negative cache, so a failed refresh never
 // replaces a catalog we already served.
@@ -366,36 +244,6 @@ func liveCatalogStale(key string) ([]LiveModel, bool) {
 		return nil, false
 	}
 	return entry.models, true
-}
-
-// liveCatalogStartRefresh claims a single background refresh per cache key.
-// It returns false when another refresh is already in flight.
-func liveCatalogStartRefresh(key string) bool {
-	liveCatalogStore.mu.Lock()
-	defer liveCatalogStore.mu.Unlock()
-	if liveCatalogStore.refreshing[key] {
-		return false
-	}
-	liveCatalogStore.refreshing[key] = true
-	return true
-}
-
-func (h *ChatHandler) refreshLiveCatalog(ctx context.Context, key, providerID string, fetch func(context.Context, string) []LiveModel, token string, conn *models.ProviderConnection) {
-	defer func() {
-		liveCatalogStore.mu.Lock()
-		delete(liveCatalogStore.refreshing, key)
-		liveCatalogStore.mu.Unlock()
-	}()
-	discovered := fetch(ctx, token)
-	if len(discovered) == 0 && liveCatalogRefreshToken(conn) != "" {
-		if refreshed, _, err := h.forceRefreshOAuthToken(conn.ID); err == nil && refreshed != "" {
-			discovered = fetch(ctx, refreshed)
-		}
-	}
-	if len(discovered) > 0 {
-		liveCatalogStoreModels(key, discovered)
-		publishLiveModelFormats(providerID, discovered)
-	}
 }
 
 // publishLiveModelFormats registers every lane contract a feed declared for
@@ -500,20 +348,40 @@ func laneFormat(name string) (string, bool) {
 }
 
 // InvalidateLiveCatalog purges cached live catalog entries for a provider.
-// If providerID is empty, it purges all cached entries.
+// If providerID is empty, it purges all cached entries. Memory-only: the
+// persisted KV copy is not touched here — use InvalidateLiveCatalogPersisted
+// when the operator's delete must also stop the KV rehydration.
 func InvalidateLiveCatalog(providerID string) {
 	liveCatalogStore.mu.Lock()
 	defer liveCatalogStore.mu.Unlock()
 	if providerID == "" {
 		liveCatalogStore.entries = make(map[string]liveCatalogEntry)
-		liveCatalogStore.refreshing = make(map[string]bool)
 		return
 	}
 	prefix := providerID + "|"
 	for k := range liveCatalogStore.entries {
 		if k == providerID || strings.HasPrefix(k, prefix) {
 			delete(liveCatalogStore.entries, k)
-			delete(liveCatalogStore.refreshing, k)
 		}
 	}
+}
+
+// InvalidateLiveCatalogPersisted additionally deletes the persisted KV
+// records so a later resolveLiveCatalog cannot rehydrate the purged catalog
+// from disk. providerID filters nothing in KV (records are keyed by
+// connection id); empty purges every record — matching the memory purge.
+func InvalidateLiveCatalogPersisted(repo *db.Repo, providerID string) {
+	if repo == nil {
+		return
+	}
+	kv, err := repo.GetKVScope(liveCatalogKVScope)
+	if err != nil {
+		return
+	}
+	for connID := range kv {
+		if err := repo.DeleteKV(liveCatalogKVScope, connID); err != nil {
+			log.Warn("live-catalog", "kv invalidate failed", "conn", connID, "error", err)
+		}
+	}
+	liveCatalogKVSnapshotReset()
 }
