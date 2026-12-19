@@ -519,6 +519,11 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// own 1M-token session window; models an account cannot select still list
 	// here and fail with a clear error at session/new, not silently.
 	"agy-acp": {
+		"gemini-helium-xhigh":      {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
+		"gemini-helium-high":       {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
+		"gemini-helium-medium":     {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
+		"gemini-helium-low":        {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
+		"gemini-helium":            {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
 		"gemini-4-carbon-high":     {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
 		"gemini-4-carbon-medium":   {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
 		"gemini-4-carbon-low":      {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},

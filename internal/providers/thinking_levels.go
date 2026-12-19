@@ -104,6 +104,9 @@ var patternThinking = []thinkingPattern{
 	// thinking cannot be disabled. Upstream carries the same override
 	// (thinkingLevels.js:44).
 	{Pattern: "*gemini*argon*", Levels: []string{"low", "medium", "high"}},
+	// Gemini Helium: LOW/MEDIUM/HIGH/XHIGH — successor to Hydrogen and on the
+	// same gemini-level wire. Thinking cannot be disabled.
+	{Pattern: "*gemini*helium*", Levels: []string{"low", "medium", "high", "xhigh"}},
 	// Gemini 4 Hydrogen: LOW/MEDIUM/HIGH/XHIGH — adds an xhigh tier above Argon.
 	// Thinking cannot be disabled, so "none" is stripped by CanDisableThinking.
 	{Pattern: "*gemini*hydrogen*", Levels: []string{"low", "medium", "high", "xhigh"}},

@@ -7,6 +7,11 @@ import "strings"
 // model ids callers use with the agy-acp provider; values are the ids the
 // local agy 1.5.9 binary advertises in session/new.
 var agyModelIDs = map[string]bool{
+	"gemini-helium-xhigh":      true,
+	"gemini-helium-high":       true,
+	"gemini-helium-medium":     true,
+	"gemini-helium-low":        true,
+	"gemini-helium":            true,
 	"gemini-4-carbon-high":     true,
 	"gemini-4-carbon-medium":   true,
 	"gemini-4-carbon-low":      true,
@@ -75,6 +80,11 @@ func ResolveModel(model string) (string, bool) {
 // account cannot select still list here and fail clearly at session/new.
 func AvailableModels() []string {
 	return []string{
+		"gemini-helium-xhigh",
+		"gemini-helium-high",
+		"gemini-helium-medium",
+		"gemini-helium-low",
+		"gemini-helium",
 		"gemini-4-carbon-high",
 		"gemini-4-carbon-medium",
 		"gemini-4-carbon-low",

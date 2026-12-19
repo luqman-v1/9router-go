@@ -41,7 +41,11 @@ const antigravityDashboardUA = providers.AntigravityCLIUserAgent
 
 var antigravityImportantModels = map[string]bool{
 	// Upstream open-sse/services/usage/google.js curates the paid-tier rows;
-	// Hydrogen is the newest Gemini 4 family and must appear in the tracker.
+	// Helium is the newest Gemini family and must appear in the tracker.
+	"gemini-helium-xhigh": true, "gemini-helium-high": true,
+	"gemini-helium-medium": true, "gemini-helium-low": true,
+	"gemini-helium": true,
+	// Hydrogen is the previous Gemini 4 family and must appear in the tracker.
 	"gemini-4-hydrogen-xhigh": true, "gemini-4-hydrogen-high": true,
 	"gemini-4-hydrogen-medium": true, "gemini-4-hydrogen-low": true,
 	"gemini-4-carbon-high": true, "gemini-4-carbon-medium": true, "gemini-4-carbon-low": true,

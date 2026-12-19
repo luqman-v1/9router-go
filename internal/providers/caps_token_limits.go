@@ -210,7 +210,7 @@ func lookupModelTokenLimits(model string) [2]int {
 		return [2]int{1050000, 128000}
 	case strings.Contains(m, "deepseek-v4.1-flash") || strings.Contains(m, "deepseek-v4-flash"):
 		return [2]int{1000000, 128000}
-	case strings.Contains(m, "gemini-1.5") || strings.Contains(m, "gemini-2.0") || strings.Contains(m, "gemini-2.5") || strings.Contains(m, "gemini-3") || strings.Contains(m, "gemini-4") || strings.Contains(m, "gemini-argon") || strings.Contains(m, "glm-5.3-flash"):
+	case strings.Contains(m, "gemini-1.5") || strings.Contains(m, "gemini-2.0") || strings.Contains(m, "gemini-2.5") || strings.Contains(m, "gemini-3") || strings.Contains(m, "gemini-4") || strings.Contains(m, "gemini-argon") || strings.Contains(m, "gemini-helium") || strings.Contains(m, "glm-5.3-flash"):
 		return [2]int{1048576, 65536}
 	case strings.Contains(m, "grok-4.7"):
 		return [2]int{500000, 500000}
