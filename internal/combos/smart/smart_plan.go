@@ -134,11 +134,14 @@ func buildPlan(models []string, rules []Rule, candidates []Candidate) (*plan, er
 		}
 		// The cap keeps the models that already occupy the combo first, then
 		// fills the remaining slots in the order the gateway would try them.
-		// Sorting alphabetically instead made the cut arbitrary: a member the
-		// operator had deliberately ordered could be dropped in favour of a
-		// later one, and which one survived depended on the spelling of the id
-		// rather than on the fallback order the combo exists to express.
-		sort.Strings(desired)
+		// The auto-picked order ranks by the synced model-intelligence score
+		// (issue #2678) when any candidate carries one — the chain leads with
+		// the models the leaderboard measured best — and falls back to the
+		// alphabetical order (which made the cut arbitrary but at least
+		// stable) when no score exists. Unscored candidates rank after
+		// scored ones rather than as zero, so an empty intelligence table
+		// reads exactly as the alphabetical behavior did.
+		sortAutoPicked(desired, candidates)
 		capped := false
 		if r.MaxMembers > 0 && len(desired) > r.MaxMembers {
 			kept := make([]string, 0, r.MaxMembers)
@@ -220,6 +223,43 @@ func buildPlan(models []string, rules []Rule, candidates []Candidate) (*plan, er
 type compiled struct {
 	rule Rule
 	re   *regexp.Regexp
+}
+
+// sortAutoPicked orders the members a rule matched. With any scored
+// candidate present the order is: scored members by score descending, then
+// unscored members alphabetically; with none, plain alphabetical — the
+// pre-intelligence behavior, byte for byte. Ties inside a group keep the
+// alphabetical order, so the cut under MaxMembers stays deterministic.
+func sortAutoPicked(ids []string, candidates []Candidate) {
+	scored := false
+	scores := make(map[string]float64, len(candidates))
+	for _, cand := range candidates {
+		if cand.Scored {
+			scores[cand.ID] = cand.Score
+			scored = true
+		}
+	}
+	if !scored {
+		sort.Strings(ids)
+		return
+	}
+	slices.SortStableFunc(ids, func(a, b string) int {
+		sa, aOk := scores[a]
+		sb, bOk := scores[b]
+		if aOk != bOk {
+			if aOk {
+				return -1
+			}
+			return 1
+		}
+		if aOk && sa != sb {
+			if sa > sb {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
 }
 
 func compileAll(rules []Rule) ([]compiled, error) {

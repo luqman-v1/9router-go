@@ -3,14 +3,20 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/modelintel"
 	"9router/proxy/internal/schedule"
 )
+
+// ModelIntelSyncJobID is the background job registry id of the Arena ELO
+// model intelligence sync (issue #2678).
+const ModelIntelSyncJobID = "model_intelligence_sync"
 
 // Background job registry (issue #2708, OmniRoute src/app/api/jobs/route.ts):
 // the registry runs every registered periodic job on one tick and records
@@ -152,6 +158,28 @@ func StartJobRegistry(ctx context.Context, repo *db.Repo) {
 	}); err != nil {
 		log.Warn("dashboard", "job registration failed", "job", AutoBackupJobID, "error", err)
 		return
+	}
+	// Model intelligence sync (issue #2678, OmniRoute arenaEloSync): daily
+	// Arena ELO leaderboard refresh into model_intelligence. The env flag is
+	// the existing registry gate — ARENA_ELO_SYNC_ENABLED reads at run time,
+	// default on, set false to opt out; a disabled sync writes nothing, and
+	// reads at ordering time never consult the flag, so the kill switch
+	// never blocks a request.
+	if err := reg.Register(ctx, schedule.JobDef{
+		ID:         ModelIntelSyncJobID,
+		Type:       schedule.JobTypeInterval,
+		IntervalMs: modelintel.SyncIntervalMs(),
+		EnvFlag:    "ARENA_ELO_SYNC_ENABLED",
+		Config:     `{"envDefault":true}`,
+		Handler: func(ctx context.Context) (int, error) {
+			result := modelintel.Sync(ctx, repo, false)
+			if !result.Success {
+				return 0, fmt.Errorf("model intelligence sync: %s", result.Error)
+			}
+			return result.ModelCount, nil
+		},
+	}); err != nil {
+		log.Warn("dashboard", "job registration failed", "job", ModelIntelSyncJobID, "error", err)
 	}
 	go reg.Run(ctx)
 }

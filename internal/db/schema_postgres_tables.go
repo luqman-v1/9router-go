@@ -723,6 +723,33 @@ var postgresTables = []pgTableDef{
 			"CREATE INDEX IF NOT EXISTS idx_spam_requests_ip ON spam_requests(client_ip, ts DESC)",
 		},
 	},
+	// Model intelligence scores (issue #2678, OmniRoute migration 097):
+	// per-model task-fit rows from the synced Arena ELO leaderboards and from
+	// operator overrides. Mapping per the header rules: INTEGER counts stay
+	// BIGINT, REAL becomes DOUBLE PRECISION, timestamps stay TEXT.
+	{
+		name: "model_intelligence",
+		columns: []pgColumn{
+			{"model", "TEXT NOT NULL"},
+			{"vendor", "TEXT NOT NULL DEFAULT ''"},
+			{"category", "TEXT NOT NULL"},
+			{"rank", "BIGINT"},
+			{"score", "DOUBLE PRECISION NOT NULL"},
+			{"ci", "DOUBLE PRECISION"},
+			{"votes", "BIGINT"},
+			{"license", "TEXT NOT NULL DEFAULT ''"},
+			{"source", "TEXT NOT NULL"},
+			{"synced_at", "TEXT NOT NULL"},
+			// TTL for synced data; NULL = never expires (overrides).
+			{"expires_at", "TEXT"},
+		},
+		primaryKey: "PRIMARY KEY (model, source, category)",
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_mi_model_category ON model_intelligence (model, category)",
+			"CREATE INDEX IF NOT EXISTS idx_mi_source ON model_intelligence (source)",
+			"CREATE INDEX IF NOT EXISTS idx_mi_expires ON model_intelligence (expires_at) WHERE expires_at IS NOT NULL",
+		},
+	},
 }
 
 // Teams port (issue #2676): the team row and the per-key billing

@@ -13,8 +13,10 @@ import (
 type fakeSortSource struct {
 	latencyCalls int
 	tpsCalls     int
+	intelCalls   int
 	latency      []db.ModelLatencyAgg
 	tps          map[string]float64
+	intel        map[string]float64
 }
 
 func (f *fakeSortSource) GetModelLatency() ([]db.ModelLatencyAgg, error) {
@@ -25,6 +27,14 @@ func (f *fakeSortSource) GetModelLatency() ([]db.ModelLatencyAgg, error) {
 func (f *fakeSortSource) GetModelTPSSince(_ context.Context, _ string) (map[string]float64, error) {
 	f.tpsCalls++
 	return f.tps, nil
+}
+
+// GetIntelligenceScores carries the synced model-intelligence index into
+// the snapshot (issue #2678); the cache test reads it as part of the same
+// fold. intelCalls lets a test observe the read like the other two.
+func (f *fakeSortSource) GetIntelligenceScores(_ context.Context, _ string) (map[string]float64, error) {
+	f.intelCalls++
+	return f.intel, nil
 }
 
 func TestNormalizeSort(t *testing.T) {
