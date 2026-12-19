@@ -137,6 +137,13 @@ export interface ModelInventoryProvider {
   models: ModelInventoryEntry[]
 }
 
+/** Pre-flight verdict from GET /api/models/route-check. */
+export interface ModelRouteCheck {
+  routable: boolean
+  provider?: string
+  reason?: 'no_active_connection' | 'unresolved' | string
+}
+
 /**
  * A model the gateway has confirmed is gone upstream.
  *

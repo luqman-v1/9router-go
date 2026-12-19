@@ -433,3 +433,7 @@ func (h *ChatHandler) BuildModelsListResult(ctx context.Context, mode ModelsList
 // ListModeCatalog is the mode that forces the full static catalog dump plus
 // custom models, regardless of how many connections are configured.
 const ListModeCatalog = modeListCatalog
+
+// ListModeConnected is the mode that publishes only what a client can call
+// right now: combos plus models of usable providers.
+const ListModeConnected = modeListConnected

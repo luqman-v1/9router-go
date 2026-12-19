@@ -1,4 +1,10 @@
-import type { CustomModelBatchEntry, ModelCaps, ModelDeprecationMap, ModelInventoryProvider } from '../types'
+import type {
+  CustomModelBatchEntry,
+  ModelCaps,
+  ModelDeprecationMap,
+  ModelInventoryProvider,
+  ModelRouteCheck,
+} from '../types'
 import { request } from '../runtime'
 
 const modelsEndpoints = {
@@ -24,6 +30,15 @@ const modelsEndpoints = {
    */
   getModelInventory: () =>
     request<{ providers: ModelInventoryProvider[] }>('/api/models/inventory'),
+  /**
+   * The ids GET /v1/models?connected=1 publishes right now: combos plus models
+   * of providers with an active connection or no-auth lane. The CLI tools form
+   * suggests these so operators do not pick an id dispatch cannot route.
+   */
+  getRoutableModels: () => request<{ models: string[] }>('/api/models/routable'),
+  /** Advisory pre-flight verdict for one model id. */
+  checkModelRoute: (id: string) =>
+    request<ModelRouteCheck>(`/api/models/route-check?id=${encodeURIComponent(id)}`),
   saveCustomModel: (key: string, value: unknown) =>
     request<{ success: boolean }>('/api/models/custom', {
       method: 'POST',
