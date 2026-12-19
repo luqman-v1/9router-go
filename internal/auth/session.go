@@ -425,7 +425,6 @@ const maxLoginBuckets = 5000
 // hit, and returns attempts left before the next lockout.
 func RecordLoginFail(ip string) int {
 	loginMu.Lock()
-	defer loginMu.Unlock()
 	e := loginEntryLocked(ip)
 	if e == nil {
 		if len(loginAttempts) >= maxLoginBuckets {
@@ -441,13 +440,22 @@ func RecordLoginFail(ip string) int {
 	}
 	e.fails++
 	e.lastFail = time.Now()
+	// The pre-reset count is the failed-sign-ins-in-this-window figure the
+	// trust-inbox producer keys on: the lockout branch below zeroes the
+	// bucket, and a post-reset read would never reach the threshold.
+	failsInWindow := e.fails
 	if e.fails >= maxLoginFailsBeforeLock {
 		step := loginLockSteps[min(e.lockLevel, len(loginLockSteps)-1)]
 		e.lockUntil = time.Now().Add(step)
 		e.lockLevel++
 		e.fails = 0
 	}
-	return max(maxLoginFailsBeforeLock-e.fails, 0)
+	remaining := max(maxLoginFailsBeforeLock-e.fails, 0)
+	loginMu.Unlock()
+	if failsInWindow >= maxLoginFailsBeforeLock {
+		fireLoginFailSink(ip, failsInWindow)
+	}
+	return remaining
 }
 
 // RecordLoginSuccess clears the client bucket after a good login.
@@ -455,6 +463,31 @@ func RecordLoginSuccess(ip string) {
 	loginMu.Lock()
 	defer loginMu.Unlock()
 	delete(loginAttempts, ip)
+}
+
+// loginFailSink is the best-effort trust-inbox producer hook (issue #2664):
+// fired when one IP's failure bucket reaches the lockout threshold inside the
+// fail window, which is the 5+-failed-sign-ins-in-the-last-hour condition.
+// Atomic so a late wiring call cannot race a failing login.
+var loginFailSink atomic.Pointer[func(ip string, fails int)]
+
+// SetLoginFailSink wires the repeated-failed-signins producer. The receiver
+// runs outside the login mutex with its own bounded context, so a slow or
+// broken store must not hold the login path.
+func SetLoginFailSink(fn func(ip string, fails int)) {
+	if fn == nil {
+		return
+	}
+	loginFailSink.Store(&fn)
+}
+
+// fireLoginFailSink invokes the wired producer. Best-effort by contract: a
+// panic or error inside the sink never reaches the login response.
+func fireLoginFailSink(ip string, fails int) {
+	defer func() { _ = recover() }() // best-effort: never break the login path
+	if fn := loginFailSink.Load(); fn != nil {
+		(*fn)(ip, fails)
+	}
 }
 
 // ResetLoginLimiter drops every login bucket. Tests only.

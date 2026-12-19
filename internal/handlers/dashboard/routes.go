@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -17,6 +18,11 @@ import (
 	"9router/proxy/internal/semanticcache"
 	"github.com/go-chi/chi/v5"
 )
+
+// trustEventSinkTimeout bounds the best-effort login-fail event write: it
+// runs without a request context, so a wedged store delays the login response
+// by at most this.
+const trustEventSinkTimeout = 2 * time.Second
 
 // Default probe URLs for proxy pool health checks.
 const (
@@ -94,6 +100,18 @@ func NewDashboardHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *Dashboa
 	}
 	if len(ts) > 0 && ts[0] != nil {
 		h.TokenSaver = ts[0]
+	}
+	// Trust-inbox producer wiring (issue #2664): the dashboard login handler
+	// owns the only production RecordLoginFail call sites, so the sink is
+	// wired to this handler's repo here. Best-effort by contract: the repo
+	// wrapper swallows errors, and the bounded context caps a wedged store
+	// at trustEventSinkTimeout instead of stalling the login response.
+	if repo != nil {
+		auth.SetLoginFailSink(func(ip string, fails int) {
+			ctx, cancel := context.WithTimeout(context.Background(), trustEventSinkTimeout)
+			defer cancel()
+			repo.RecordRepeatedFailedSignins(ctx, ip, fails)
+		})
 	}
 	// The preset auto-sync worker is resolved per request rather than stored
 	// (see syncStore): the loop is started once for the process by
@@ -347,6 +365,12 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Security: live login lockouts and the per-IP unlock.
 		r.Get("/security/lockouts", h.HandleListLoginLockouts)
 		r.Post("/security/lockouts", h.HandleUnlockLoginLockout)
+
+		// Trust inbox (issue #2664): the durable notification list the
+		// dashboard bell reads. Static /notifications, registered before any
+		// parameterised sibling for the usual chi reason.
+		r.Get("/notifications", h.HandleGetNotifications)
+		r.Post("/notifications", h.HandleNotificationActions)
 
 		// TOTP second factor for dashboard login (issue #2663).
 		r.Get("/auth/totp", h.HandleAuthTotpGet)
