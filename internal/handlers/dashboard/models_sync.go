@@ -29,6 +29,16 @@ import (
 // list models.
 func (h *DashboardHandler) HandleSyncProviderModels(w http.ResponseWriter, r *http.Request) {
 	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
+	// Under the cache-only live-catalog build the Sync Models button is also
+	// the operator's discovery trigger: refresh the provider's live catalog
+	// first so the deprecation reconcile below reads a fresh catalogue. Best
+	// effort — a resolver-less provider (or a nil ChatH in tests) skips it.
+	if h.ChatH != nil {
+		_, _, _, refreshErr := h.ChatH.RefreshLiveCatalogs(r.Context(), provider)
+		if refreshErr != nil {
+			log.Warn("models-sync", "live catalog refresh failed", "provider", provider, "error", refreshErr)
+		}
+	}
 	conns, err := h.Repo.GetProviderConnections(provider, true)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())

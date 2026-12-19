@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/models"
 )
 
@@ -100,6 +101,13 @@ func TestAPILaneKeepsMistralCatalogUnchanged(t *testing.T) {
 	}
 	conn := &models.ProviderConnection{ID: "api-catalog", Provider: "mistral", Data: string(dataJSON)}
 	h := &ChatHandler{Client: srv.Client()}
+	// Divergence from upstream (cache-only catalog): discovery moved to the
+	// refresh path, so populate the cache before building the list.
+	var connData shared.ConnectionData
+	_ = json.Unmarshal([]byte(conn.Data), &connData)
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conn, &connData, "mistral"); len(discovered) == 0 {
+		t.Fatal("refresh discovered no models")
+	}
 	got := h.appendConnectionModels(context.Background(), nil, map[string]bool{}, conn, "mistral",
 		nil, nil, map[string]string{}, func(string, string) bool { return false })
 	for _, model := range got {

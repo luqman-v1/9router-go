@@ -47,6 +47,11 @@ func TestResolveLiveCatalog_PublishesTheProvidersOwnWindow(t *testing.T) {
 	conn := &models.ProviderConnection{ID: "conn-nous-live", Provider: "nous", IsActive: 1}
 	connData := &shared.ConnectionData{APIKey: "sk-nous", BaseURL: srv.URL + "/v1/chat/completions"}
 
+	// Cache-only divergence: discovery moved to the refresh path; seed the
+	// cache there (publishing happens at store time) before resolving.
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conn, connData, "nous"); len(discovered) == 0 {
+		t.Fatal("refresh discovered no models")
+	}
 	got := h.resolveLiveCatalog(context.Background(), conn, connData, "nous")
 	if len(got) != 1 || got[0].ContextLength != 1000000 {
 		t.Fatalf("resolved %v, want the feed's 1000000 declaration", idsOf(got))
@@ -88,15 +93,23 @@ func TestResolveLiveCatalog_DropsAWindowTheFeedStoppedStating(t *testing.T) {
 		defer srv.Close()
 		// The cache key is per credential, not per feed URL, so the second pass
 		// would otherwise be answered from the first pass's cached catalog.
+		// Cache-only divergence: also drop the KV persistence layer the
+		// cache-only resolve falls back to.
 		liveCatalogStore.mu.Lock()
 		liveCatalogStore.entries = make(map[string]liveCatalogEntry)
 		liveCatalogStore.mu.Unlock()
 		database, cleanup := setupChatTestDB(t)
 		defer cleanup()
+		if _, err := database.Exec(`DELETE FROM kv WHERE scope='liveCatalogs'`); err != nil {
+			t.Fatalf("clear persisted catalogs: %v", err)
+		}
 		h := NewChatHandler(db.NewRepo(database))
 		h.Client = srv.Client()
 		conn := &models.ProviderConnection{ID: "conn-nous-live", Provider: "nous", IsActive: 1}
 		connData := &shared.ConnectionData{APIKey: "sk-nous", BaseURL: srv.URL + "/v1/chat/completions"}
+		if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conn, connData, "nous"); len(discovered) == 0 {
+			t.Fatal("refresh discovered no models")
+		}
 		h.resolveLiveCatalog(context.Background(), conn, connData, "nous")
 	}
 
@@ -139,6 +152,11 @@ func TestResolveLiveCatalog_DoesNotPublishAnEntryWithoutLimits(t *testing.T) {
 
 	conn := &models.ProviderConnection{ID: "conn-nous-live", Provider: "nous", IsActive: 1}
 	connData := &shared.ConnectionData{APIKey: "sk-nous", BaseURL: srv.URL + "/v1/chat/completions"}
+	// Cache-only divergence: discovery moved to the refresh path; seed the
+	// cache there (publishing happens at store time) before resolving.
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conn, connData, "nous"); len(discovered) == 0 {
+		t.Fatal("refresh discovered no models")
+	}
 	got := h.resolveLiveCatalog(context.Background(), conn, connData, "nous")
 	if len(got) != 2 {
 		t.Fatalf("resolved %v, want both feed entries", idsOf(got))
