@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -195,5 +196,39 @@ func TestEnsureClaudeMessages_DropsTopK(t *testing.T) {
 	}
 	if !strings.Contains(out, `"top_p":0.9`) {
 		t.Errorf("top_p must survive: %s", out)
+	}
+}
+
+func TestSSEStream_ClaudeDecloakingTerminal(t *testing.T) {
+	start := "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":500}}}\n\n"
+	delta := "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n"
+	for _, tc := range []struct {
+		name, tail        string
+		cancel, wantError bool
+	}{
+		{"disconnect after message_stop", delta + "data: {\"type\":\"message_stop\"}\n\n", true, false},
+		{"EOF before message_stop", delta, false, true},
+		{"nested tool input is not terminal", "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Read\",\"input\":{\"marker\":\"message_stop\"}}}\n\n", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(translator.WithUsageCapture(context.Background()))
+			defer cancel()
+			sse := start + tc.tail
+			var upstream io.Reader = strings.NewReader(sse)
+			if tc.cancel {
+				upstream = &cancelAfterBytesReader{data: []byte(sse), cancel: cancel}
+			}
+			rec := httptest.NewRecorder()
+			err := sseStream(sseStreamOpts{W: rec, Upstream: upstream, StartTime: time.Now(), Ctx: ctx, ToolNameMap: map[string]string{"Read": "Read"}})
+			if !tc.wantError && err != nil {
+				t.Errorf("complete stream returned %v", err)
+			}
+			if got := strings.Contains(rec.Body.String(), "event: error\n"); got != tc.wantError {
+				t.Errorf("in-band error = %v, want %v; stream: %s", got, tc.wantError, rec.Body.String())
+			}
+			if usage := translator.GetAndClearUsage(ctx); usage == nil || usage.GetCachedTokens() != 500 {
+				t.Errorf("expected 500 cached tokens, got %+v", usage)
+			}
+		})
 	}
 }

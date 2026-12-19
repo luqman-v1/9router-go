@@ -636,6 +636,32 @@ func TestClaudeCodeWireForward_DecodesANegotiatedEncoding(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeWireForward_DecodesGzipDespiteIdentity(t *testing.T) {
+	awaitClaudeWireReady(t)
+	const frame = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept-Encoding"); got != "identity" {
+			t.Errorf("Accept-Encoding = %q, want identity", got)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Encoding", "gzip")
+		zw := gzip.NewWriter(w)
+		_, _ = io.WriteString(zw, frame)
+		_ = zw.Close()
+	}))
+	defer server.Close()
+	cfg := claudeWireTestConfig(claudeWireMessagesURL(server.URL))
+	resp, err := ClaudeCodeWireForward(context.Background(), plainHTTPClient(), cfg, "sk-ant-oat-test", []byte(`{"stream":true}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || string(got) != frame {
+		t.Fatalf("read SSE: got %q, err %v, want %q", got, err, frame)
+	}
+}
+
 // A TLS-inspecting proxy that re-signs the chain fails verification on the wire
 // client, which must retire itself and replay the request on the shared
 // transport — the one path in this codebase that owns the insecure retry.

@@ -100,10 +100,11 @@ func sseStream(o sseStreamOpts) error {
 			decloaker := NewClaudeStreamDecloaker(toolNameMap)
 			var writeErr error
 			doneSent := false
-			sawTerminal := false // saw message_delta (with stop_reason) or message_stop
+			sawTerminal := false
+			claudeStopped := false
 			var streamUsage *translator.OpenAIUsage
 			err := proxy.ScanStream(upstream, func(chunk []byte) {
-				if writeErr != nil || doneSent {
+				if writeErr != nil || doneSent || claudeStopped {
 					return
 				}
 				events := decloaker.Events(chunk)
@@ -113,13 +114,6 @@ func sseStream(o sseStreamOpts) error {
 					}
 					if liftAliases {
 						ev.Payload = liftReasoningAliasesPayload(ev.Payload)
-					}
-					if bytes.Contains(ev.Payload, []byte(`"message_delta"`)) ||
-						bytes.Contains(ev.Payload, []byte(`"message_stop"`)) ||
-						bytes.Contains(ev.Payload, []byte(`"response.completed"`)) ||
-						bytes.Contains(ev.Payload, []byte(`"response.incomplete"`)) ||
-						bytes.Contains(ev.Payload, []byte(`"response.done"`)) {
-						sawTerminal = true
 					}
 					if bytes.Equal(bytes.TrimSpace(ev.Payload), []byte("[DONE]")) {
 						line := fmt.Appendf(nil, "data: [DONE]\n\n")
@@ -152,8 +146,18 @@ func sseStream(o sseStreamOpts) error {
 					if flusher != nil {
 						flusher.Flush()
 					}
+					switch ev.Type {
+					case "message_stop":
+						claudeStopped = true
+						return
+					case "response.completed", "response.incomplete", "response.done":
+						sawTerminal = true
+					}
 				}
 			})
+			if claudeStopped {
+				return nil
+			}
 			if writeErr != nil {
 				return fmt.Errorf("write to client: %w", writeErr)
 			}

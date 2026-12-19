@@ -453,6 +453,7 @@ func claudeWireSend(ctx context.Context, targetURL string, headers map[string]st
 		return nil, err
 	}
 	resp := claudeWireResponse(response)
+	proxy.UnwrapIdentityGzip(&http.Request{Header: http.Header(request.Header)}, resp)
 	if resp.StatusCode == http.StatusOK {
 		return resp, nil
 	}
