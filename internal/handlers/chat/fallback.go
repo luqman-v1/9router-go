@@ -568,7 +568,7 @@ func (h *ChatHandler) handleAccountFallback(
 				// escalating lockout ladder keyed on the connection's consecutive
 				// failure streak instead of a flat 24h cooldown.
 				if providers.LooksLikeAccountDeactivated(errorText) {
-					if until, _, lockErr := h.Repo.RecordConnectionAccountBanFailure(connObj.ID); lockErr != nil {
+					if until, _, lockErr := h.Repo.RecordConnectionAccountBanFailure(ctx, connObj.ID); lockErr != nil {
 						log.Warn("fallback", "account ban lock failed", "conn", connObj.ID, "error", lockErr)
 					} else {
 						cooldownSec = int(until.Sub(time.Now().UTC()).Seconds())
