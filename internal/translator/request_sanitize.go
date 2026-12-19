@@ -93,21 +93,21 @@ func sanitizeClaudeToolIDs(messages []any) bool {
 // answers "messages.<n>.content.<m>.text.caller: Extra inputs are not
 // permitted" and refuses the whole request, so the turn poisons every later
 // one. tool_use keeps it — the field is valid there.
-func dropForeignBlockKeys(messages []any) int {
+func dropForeignBlockKeys(messages []any, anthropicLane bool) int {
 	removed := 0
 	for _, mRaw := range messages {
 		msg, ok := mRaw.(map[string]any)
 		if !ok {
 			continue
 		}
-		removed += scrubBlockCallers(msg["content"])
+		removed += scrubBlockCallers(msg["content"], anthropicLane)
 	}
 	return removed
 }
 
 // scrubBlockCallers walks one message's content array, including the blocks
 // nested in a tool_result, and reports how many callers were removed.
-func scrubBlockCallers(content any) int {
+func scrubBlockCallers(content any, anthropicLane bool) int {
 	blocks, ok := content.([]any)
 	if !ok {
 		return 0
@@ -118,13 +118,16 @@ func scrubBlockCallers(content any) int {
 		if !ok {
 			continue
 		}
-		if bType, _ := block["type"].(string); bType != "tool_use" {
+		// tool_use keeps it only on Anthropic's own lane; a Messages-compatible
+		// provider (commandcode-goat) answers "Invalid input at
+		// messages.<n>.content" for the unknown key.
+		if bType, _ := block["type"].(string); bType != "tool_use" || !anthropicLane {
 			if _, has := block["caller"]; has {
 				delete(block, "caller")
 				removed++
 			}
 		}
-		removed += scrubBlockCallers(block["content"])
+		removed += scrubBlockCallers(block["content"], anthropicLane)
 	}
 	return removed
 }
@@ -260,6 +263,7 @@ func sanitizeClaudePassthrough(body []byte, intentionalPrefill bool, provider, m
 	// Folding them would change an operator-level directive into user text, so
 	// the fold skips those bodies (upstream shouldUseMidConversationSystem,
 	// decolua/9router 85e9243f).
+	anthropicLane := provider == "" || provider == "claude" || provider == "anthropic"
 	keepSystemRole := provider == "claude" && shouldUseMidConversationSystem(req, model)
 
 	// A system turn is only valid at the head, or as the directive form (empty
@@ -268,7 +272,7 @@ func sanitizeClaudePassthrough(body []byte, intentionalPrefill bool, provider, m
 	// whole request — "role 'system' must precede an 'assistant' message" — so
 	// fold that text into the top-level system field instead.
 	if !keepSystemRole {
-		if kept, moved := liftMidArraySystemTurns(req, messagesRaw); moved {
+		if kept, moved := liftMidArraySystemTurns(req, messagesRaw, anthropicLane); moved {
 			messagesRaw = kept
 			changed = true
 		}
@@ -384,7 +388,7 @@ func sanitizeClaudePassthrough(body []byte, intentionalPrefill bool, provider, m
 	if sanitizeClaudeToolIDs(messagesRaw) {
 		changed = true
 	}
-	if dropForeignBlockKeys(messagesRaw) > 0 {
+	if dropForeignBlockKeys(messagesRaw, anthropicLane) > 0 {
 		drops.add("key:caller")
 		changed = true
 	}

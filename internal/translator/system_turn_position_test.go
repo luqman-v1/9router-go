@@ -160,3 +160,43 @@ func TestSanitizeClaudePassthrough_StripsOutputConfigFromContentTurn(t *testing.
 		t.Errorf("content must survive, got %#v", first["content"])
 	}
 }
+
+// Claude Code sends a system turn that carries text AND output_config. Only
+// Anthropic accepts a system role mid-history, so every other lane must fold it
+// into a user turn; the directive exemption belongs to Anthropic alone.
+func TestSanitizeClaudePassthroughFor_FoldsDirectiveSystemTurnForForeignLane(t *testing.T) {
+	body := []byte(`{"model":"m","max_tokens":16,"messages":[
+		{"role":"user","content":"hi"},
+		{"role":"system","content":[{"type":"text","text":"reminder"}],"output_config":{"effort":"high"}},
+		{"role":"assistant","content":"ok"},
+		{"role":"user","content":"next"}
+	]}`)
+	for _, provider := range []string{"commandcode-goat", "minimax-code"} {
+		out := SanitizeClaudePassthroughFor(body, false, provider, "m")
+		if strings.Contains(string(out), `"role":"system"`) {
+			t.Errorf("%s: system turn survived:\n%s", provider, out)
+		}
+		if !strings.Contains(string(out), "reminder") {
+			t.Errorf("%s: reminder text lost:\n%s", provider, out)
+		}
+	}
+	if out := SanitizeClaudePassthroughFor(body, false, "claude", "m"); !strings.Contains(string(out), `"role":"system"`) {
+		t.Errorf("claude: directive turn must stay:\n%s", out)
+	}
+}
+
+// caller is Anthropic's agent attribution; another lane's validator rejects it
+// on tool_use too ("Invalid input at messages.<n>.content").
+func TestSanitizeClaudePassthroughFor_DropsToolUseCallerForForeignLane(t *testing.T) {
+	body := []byte(`{"model":"m","max_tokens":16,"messages":[
+		{"role":"user","content":"hi"},
+		{"role":"assistant","content":[{"type":"tool_use","id":"toolu_a","name":"Bash","input":{"c":"ls"},"caller":{"type":"direct"}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_a","content":"ok"}]}
+	]}`)
+	if out := SanitizeClaudePassthroughFor(body, false, "commandcode-goat", "m"); strings.Contains(string(out), `"caller"`) {
+		t.Errorf("caller reached a foreign lane:\n%s", out)
+	}
+	if out := SanitizeClaudePassthroughFor(body, false, "claude", "m"); !strings.Contains(string(out), `"caller"`) {
+		t.Errorf("caller must stay on claude:\n%s", out)
+	}
+}

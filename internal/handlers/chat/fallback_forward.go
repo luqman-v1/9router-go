@@ -342,6 +342,12 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		// A prefill is the client's own choice, so it is detected on the
 		// pre-conversion body (upstream ensureTrailingUserTurn, claude.js:345-349).
 		prefill := translator.ClaudeIntentionalPrefill(body)
+		// HandleMessages sanitized the body for the combo's FIRST member. A later
+		// non-Anthropic Messages member (commandcode-goat) must not inherit what
+		// only Anthropic accepts: tool_use.caller and directive system turns.
+		if claudeNative && !isAnthropic && provider != "claude" && provider != "anthropic" {
+			pipedBody = translator.SanitizeClaudePassthroughFor(pipedBody, prefill, provider, model)
+		}
 		pipedBody = translator.EnsureTrailingUserTurnBody(pipedBody, prefill)
 
 		// OAuth connections (or sk-ant-oat tokens) require Claude-Code-shaped requests:
