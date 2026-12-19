@@ -15,6 +15,7 @@ import (
 	"9router/proxy/internal/detection"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/observ"
 	"9router/proxy/internal/translator"
 	"9router/proxy/internal/usagetracker"
@@ -176,6 +177,17 @@ func (h *ChatHandler) LogFailure(
 
 	isProxyBlocked := upstreamErr != nil && strings.Contains(string(upstreamErr.Body), `"proxy_error"`)
 
+	// Per-request spam capture (#2661): a failed request is the one the abuse
+	// view exists to rank, so the failure terminal writes its row beside the
+	// detail insert — same off-path writer, same masked client key the
+	// success path stores. No capture middleware stamp (internal callers,
+	// fixtures) means no row.
+	clientKey := ""
+	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
+		clientKey = maskAPIKey(caller.Key)
+	}
+	spamRow := spamCaptureFromContext(ctx, clientKey, status, statusCode)
+
 	failureRepo := h.Repo
 	failureID, failureProvider := reqID, info.Provider
 	failureModel, failureConn := info.Model, info.ConnectionID
@@ -197,6 +209,11 @@ func (h *ChatHandler) LogFailure(
 		}
 		if !isProxyBlocked {
 			h.upsertDailyUsageError(failureProvider, failureModel, failureEndpoint, failureConn, failureAPIKey, status)
+		}
+		if spamRow != nil {
+			if insertErr := failureRepo.InsertSpamRequest(*spamRow); insertErr != nil {
+				log.Error("usage", "insert spam request failed", "error", insertErr)
+			}
 		}
 	})
 

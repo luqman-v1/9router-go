@@ -166,6 +166,10 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
 		clientKey = maskAPIKey(caller.Key)
 	}
+	// Per-request spam capture (#2661): the capture middleware stamped the
+	// real client IP on the request; the row rides the bundle's transaction,
+	// so the ledger and the ranking always agree.
+	bundleSpam := spamCaptureFromContext(ctx, clientKey, "success", http.StatusOK)
 	// The three persistence units below leave the response goroutine: the row,
 	// the detail payload and the daily aggregate are booked by the usage
 	// writer in the order they are enqueued here. Everything the client or the
@@ -194,6 +198,8 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		// #2712: the client's per-run cost tag, stored verbatim on the row
 		// so GET /api/usage/by-run returns this call under its run.
 		SessionTag: handlerutil.GetRunTag(ctx),
+		// #2661: the capture row built above, written inside the same tx.
+		Spam: bundleSpam,
 	}
 	// The agent-session aggregate (#2710): the session identity rides the ctx
 	// the chat handlers built, and the counters upsert inside the bundle's

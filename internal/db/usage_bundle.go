@@ -41,7 +41,12 @@ type UsageBundleWrite struct {
 	// the counters upsert inside THIS transaction, so a usage row and its
 	// session aggregates always move together. Nil for callers that have no
 	// session attribution (migrations, fixtures).
-	Session  *AgentSessionUpsert
+	Session *AgentSessionUpsert
+	// Spam is the request's per-request spam capture row (issue #2661). When
+	// set, it inserts INSIDE this transaction, so a usage row and its capture
+	// row always move together. Nil for callers with no client attribution
+	// (migrations, fixtures, requests that bypassed the capture middleware).
+	Spam     *SpamRequestInsert
 	DetailID string
 	// DetailData is the marshaled row as bytes, not a string: the caller's
 	// json.Marshal returns a buffer nobody else touches, and converting it to a
@@ -83,6 +88,12 @@ func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
 	if b.Session != nil {
 		if err := recordAgentSessionTx(context.Background(), tx, *b.Session); err != nil {
 			return fmt.Errorf("insert agent session: %w", err)
+		}
+	}
+
+	if b.Spam != nil {
+		if err := InsertSpamRequestTx(context.Background(), tx, *b.Spam); err != nil {
+			return fmt.Errorf("insert spam request: %w", err)
 		}
 	}
 

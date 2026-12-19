@@ -97,6 +97,7 @@ func runRetentionPass(ctx context.Context, repo *Repo, defaultRetention time.Dur
 
 	pruned := pruneRequestDetailRows(passCtx, ctx, repo, retention, maxRows)
 	pruned = pruneUsageLedgerRows(passCtx, ctx, repo, ledgerDays) || pruned
+	pruned = pruneSpamRequests(passCtx, ctx, repo) || pruned
 	if !pruned {
 		return
 	}
@@ -160,4 +161,24 @@ func pruneUsageLedgerRows(passCtx, ctx context.Context, repo *Repo, days int) bo
 	log.Printf("[RETENTION] pruned %d usageHistory rows before %s (%d tokens carried into per-key budgets)",
 		result.Rows, cutoff, result.CarriedTokens)
 	return result.Rows > 0
+}
+
+// pruneSpamRequests prunes the per-request spam capture (issue #2661). Always
+// on: the table exists to serve the ranking's windows, the longest of which is
+// 30 days, so rows past DefaultSpamRequestRetention can never serve a read and
+// would only grow the database on the small box this targets.
+func pruneSpamRequests(passCtx, ctx context.Context, repo *Repo) bool {
+	cutoff := time.Now().Add(-DefaultSpamRequestRetention)
+	removed, err := repo.PruneSpamRequests(passCtx, cutoff)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("[RETENTION] spam capture prune failed: %v", err)
+		}
+		return false
+	}
+	if removed == 0 {
+		return false
+	}
+	log.Printf("[RETENTION] pruned %d spam_requests rows before %s", removed, cutoff.Format(time.RFC3339))
+	return true
 }
