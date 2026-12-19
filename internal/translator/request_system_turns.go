@@ -24,7 +24,12 @@ import (
 // messages, so growing the system field with every reminder re-bills the whole
 // history each turn. An adjacent user turn keeps the earlier prefix byte-stable.
 // Only a turn with no neighbouring user turn falls back to the system field.
-func liftMidArraySystemTurns(req map[string]any, messages []any) ([]any, bool) {
+//
+// anthropicLane gates the directive exemption: only Anthropic places a
+// directive turn mid-history. Claude Code also stamps output_config on turns
+// that carry text, and any other Messages provider rejects those at the
+// discriminator ("Expected 'user' | 'assistant' at messages.<n>.role").
+func liftMidArraySystemTurns(req map[string]any, messages []any, anthropicLane bool) ([]any, bool) {
 	var kept []any
 	var moved, pending []string
 	changed := false
@@ -47,7 +52,7 @@ func liftMidArraySystemTurns(req map[string]any, messages []any) ([]any, bool) {
 			kept = append(kept, mRaw)
 			continue
 		}
-		if _, directive := msg["output_config"]; directive {
+		if _, directive := msg["output_config"]; directive && anthropicLane {
 			kept = append(kept, mRaw)
 			continue
 		}

@@ -9,6 +9,7 @@ import (
 
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy/executor"
 )
 
 // opencodeClosureError turns a free-tier refusal that survived the executor's
@@ -203,6 +204,17 @@ func isAnthropicUpstream(provider string, cfg *providers.ProviderConfig) bool {
 // the same field the /v1/models metadata publishes.
 func servesClaudeMessages(provider string, cfg *providers.ProviderConfig) bool {
 	return cfg != nil && cfg.Format == providers.FormatClaude
+}
+
+// memberSpeaksMessages reports whether a combo member answers a /v1/messages
+// client in Claude Messages format. Every seat decides it per provider+model,
+// never from the combo's first member: the body is converted once for that
+// first member, so later seats must re-derive it.
+func memberSpeaksMessages(provider, model string, cfg *providers.ProviderConfig) bool {
+	return provider == "claude" || provider == "anthropic" ||
+		executor.ServesMessagesEndpoint(provider, model) ||
+		servesClaudeMessages(provider, cfg) ||
+		(cfg != nil && cfg.ClaudeMessagesURL != "")
 }
 
 func appendBetaQuery(u string) string {

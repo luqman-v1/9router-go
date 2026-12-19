@@ -296,9 +296,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				if cfg, err := h.getProviderConfigCtx(candidateCtx, modelInfo.Provider, nil); err == nil {
 					providerCfg = cfg
 				}
-				upstreamClaude := modelInfo.Provider == "claude" || modelInfo.Provider == "anthropic" ||
-					servesClaudeMessages(modelInfo.Provider, providerCfg) ||
-					(providerCfg != nil && providerCfg.ClaudeMessagesURL != "")
+				upstreamClaude := memberSpeaksMessages(modelInfo.Provider, modelInfo.Model, providerCfg)
 				translateResp := !upstreamClaude && !translator.IsResponsesClient(ctx)
 
 				attemptStart := time.Now()
