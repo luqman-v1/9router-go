@@ -15,6 +15,7 @@ import (
 	"9router/proxy/internal/combos/smart"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/modelintel"
 	"9router/proxy/internal/providers"
 )
 
@@ -464,6 +465,26 @@ func (h *DashboardHandler) smartComboCandidates(ctx context.Context) ([]smart.Ca
 			Addable: live && aliasReachable(alias, active, prefixToNode),
 			Live:    live,
 		})
+	}
+	// The synced model-intelligence scores (issue #2678) ride the
+	// candidates so the auto-picked order can rank by them; one batched
+	// read per reconcile pass. A failed or empty read leaves every
+	// candidate unscored and the ordering unchanged.
+	if scores, err := h.Repo.GetIntelligenceScores(ctx, modelintel.CategoryDefault); err != nil {
+		log.Warn("smart", "intelligence scores unavailable, auto-picked order stays alphabetical", "error", err.Error())
+	} else if len(scores) > 0 {
+		index := modelintel.ScoreIndex(scores)
+		for i := range out {
+			if score, ok := modelintel.MatchScore(index, out[i].Bare); ok {
+				out[i].Score, out[i].Scored = score, true
+				continue
+			}
+			// A bare id that matched nothing may still match under its
+			// qualified spelling (custom rows key on node ids).
+			if score, ok := modelintel.MatchScore(index, out[i].ID); ok {
+				out[i].Score, out[i].Scored = score, true
+			}
+		}
 	}
 	return out, nil
 }

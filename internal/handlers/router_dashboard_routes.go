@@ -184,6 +184,18 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// (a tests-only table); a route added there alone 404s on a production boot.
 	r.Get("/api/jobs", dashH.HandleGetJobs)
 
+	// Model intelligence (issue #2678): sync status/trigger/clear and the
+	// operator override CRUD. Registered here (the real server's dashboard
+	// group, under RequireDashboardAuth) as well as in
+	// dashboard.RegisterRoutes (a tests-only table); a route added there
+	// alone 404s on a production boot.
+	r.Get("/api/intelligence/sync", dashH.HandleGetIntelligenceSync)
+	r.Post("/api/intelligence/sync", dashH.HandlePostIntelligenceSync)
+	r.Delete("/api/intelligence/sync", dashH.HandleDeleteIntelligenceSync)
+	r.Get("/api/intelligence/overrides", dashH.HandleListIntelligenceOverrides)
+	r.Post("/api/intelligence/overrides", dashH.HandleSetIntelligenceOverride)
+	r.Delete("/api/intelligence/overrides", dashH.HandleDeleteIntelligenceOverride)
+
 	// Agent-session usage aggregation (issue #2710): the per-session usage
 	// listing. Registered here (the real server's dashboard group, under
 	// RequireDashboardAuth) as well as in dashboard.RegisterRoutes.

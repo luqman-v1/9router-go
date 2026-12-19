@@ -651,6 +651,43 @@ var agentSessionTables = []tableDef{
 	},
 }
 
+// modelIntelligenceTables is the Go-only table backing model intelligence
+// scores (issue #2678, port of OmniRoute migration 097_model_intelligence.sql):
+// per-model task-fit rows from the synced Arena ELO leaderboards
+// (source='arena_elo') and from operator overrides (source='user_override').
+// Resolution order is user_override > arena_elo; a model with no row keeps
+// whatever ordering the gateway already produces. Column names follow the
+// issue's field list (model, vendor, category, rank, score, ci, votes,
+// license, source, synced_at) — OmniRoute's elo_raw/confidence pair is carried
+// as ci/votes instead, so a synced row keeps the leaderboard's own numbers.
+var modelIntelligenceTables = []tableDef{
+	{
+		name: "model_intelligence",
+		columns: [][2]string{
+			{"model", "TEXT NOT NULL"},
+			{"vendor", "TEXT NOT NULL DEFAULT ''"},
+			{"category", "TEXT NOT NULL"},
+			{"rank", "INTEGER"},
+			{"score", "REAL NOT NULL"},
+			{"ci", "REAL"},
+			{"votes", "INTEGER"},
+			{"license", "TEXT NOT NULL DEFAULT ''"},
+			{"source", "TEXT NOT NULL"},
+			{"synced_at", "TEXT NOT NULL"},
+			// TTL for synced data; NULL = never expires (overrides).
+			{"expires_at", "TEXT"},
+		},
+		primaryKey: "PRIMARY KEY (model, source, category)",
+		indexes: []string{
+			// Serves the consumption lookup (one batched read per ordering
+			// window) and the per-source health/clear queries.
+			"CREATE INDEX IF NOT EXISTS idx_mi_model_category ON model_intelligence (model, category)",
+			"CREATE INDEX IF NOT EXISTS idx_mi_source ON model_intelligence (source)",
+			"CREATE INDEX IF NOT EXISTS idx_mi_expires ON model_intelligence (expires_at) WHERE expires_at IS NOT NULL",
+		},
+	},
+}
+
 var supersededIndexes = []string{
 	"DROP INDEX IF EXISTS idx_ca_ts_prov",
 	"DROP INDEX IF EXISTS idx_ca_ts_model",

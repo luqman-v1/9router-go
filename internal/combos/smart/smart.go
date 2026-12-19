@@ -79,6 +79,12 @@ type Candidate struct {
 	// Live reports whether the model still exists. A member that is not live
 	// is pruned whatever the pattern says.
 	Live bool
+	// Score is the synced model-intelligence score for this model (issue
+	// #2678), carried by the caller so this package stays database-free.
+	// Scored reports whether a score exists: unscored candidates keep the
+	// alphabetical order behind scored ones instead of ranking as zero.
+	Score  float64
+	Scored bool
 }
 
 // RulePreview reports what one rule contributes on a dry run.

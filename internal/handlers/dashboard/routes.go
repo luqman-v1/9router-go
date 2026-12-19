@@ -403,6 +403,17 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// on the real server.
 		r.Get("/jobs", h.HandleGetJobs)
 
+		// Model intelligence (issue #2678): sync status/trigger/clear and
+		// the operator override CRUD. Registered in SetupDashboardRoutes
+		// too — this table is mounted by tests only; a route added here
+		// alone 404s on the real server.
+		r.Get("/intelligence/sync", h.HandleGetIntelligenceSync)
+		r.Post("/intelligence/sync", h.HandlePostIntelligenceSync)
+		r.Delete("/intelligence/sync", h.HandleDeleteIntelligenceSync)
+		r.Get("/intelligence/overrides", h.HandleListIntelligenceOverrides)
+		r.Post("/intelligence/overrides", h.HandleSetIntelligenceOverride)
+		r.Delete("/intelligence/overrides", h.HandleDeleteIntelligenceOverride)
+
 		// Agent-session usage aggregation (issue #2710): the per-session
 		// usage listing behind the usage dashboard's drill-down. Registered
 		// in SetupDashboardRoutes too — this table is mounted by tests only;

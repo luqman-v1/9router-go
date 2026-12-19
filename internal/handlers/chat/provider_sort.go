@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/modelintel"
 	"9router/proxy/internal/pricing"
 )
 
@@ -44,7 +45,14 @@ func normalizeSort(sort string) string {
 type sortMetricSource interface {
 	GetModelLatency() ([]db.ModelLatencyAgg, error)
 	GetModelTPSSince(ctx context.Context, since string) (map[string]float64, error)
+	// GetIntelligenceScores resolves the synced model-intelligence scores
+	// (issue #2678) under the stored precedence, one batched read per fold.
+	GetIntelligenceScores(ctx context.Context, category string) (map[string]float64, error)
 }
+
+// sortIntelligenceCategory is the task category ordering-time reads use:
+// the text leaderboard's general fit, absent any per-request task type.
+const sortIntelligenceCategory = "default"
 
 // sortMetrics is one ranked snapshot of the two database-backed metrics.
 // Price is absent on purpose: it reads the in-memory pricing table at
@@ -55,6 +63,11 @@ type sortMetricSource interface {
 type sortMetrics struct {
 	latency map[string]float64 // "provider|model" → mean latency.total ms
 	tps     map[string]float64 // "provider|model" → tokens per second
+	// intel is the synced model-intelligence index (model → score, higher
+	// is better). It never ranks on its own: it breaks exact ties of the
+	// metric above, behind every signal the client or the operator asked
+	// for first.
+	intel modelintel.ScoreIndex
 }
 
 // providerSortMetricsTTL bounds how long one snapshot is served. The
@@ -94,6 +107,12 @@ func (m *sortMetrics) load(src sortMetricSource) {
 				m.tps[provider+"|"+model] = v
 			}
 		}
+	}
+	// The intelligence index rides the same fold. A failed read leaves it
+	// nil: every candidate then ties unknown and the sort degrades to the
+	// metric alone (ranking is a preference, not a gate).
+	if scores, err := src.GetIntelligenceScores(context.Background(), sortIntelligenceCategory); err == nil && len(scores) > 0 {
+		m.intel = modelintel.ScoreIndex(scores)
 	}
 }
 
@@ -190,6 +209,12 @@ func sortTailByMetric(entries, order []string, prefixToNode map[string]string, m
 // measured one and keep their relative order among themselves — the
 // request degrades to the strategy's order for them, it is never
 // dropped. Ranking is a reordering only: sortMetrics never filters.
+//
+// Exact ties of the metric — including two unmeasured candidates — break
+// by the synced model-intelligence score (issue #2678), higher first. The
+// intelligence signal sits strictly BEHIND the requested metric: it never
+// outranks a measured difference, and an unscored candidate keeps the
+// stored order against another unscored one.
 func sortEntriesByMetric(entries []string, prefixToNode map[string]string, metric string, m sortMetrics) []string {
 	if len(entries) < 2 || metric == "" {
 		return entries
@@ -212,9 +237,33 @@ func sortEntriesByMetric(entries []string, prefixToNode map[string]string, metri
 		if oki != okj {
 			return oki // measured before unmeasured
 		}
-		return vi < vj
+		if vi != vj {
+			return vi < vj
+		}
+		// Metric tie: the synced intelligence score breaks it.
+		si, siOk := m.scoreFor(out[i])
+		sj, sjOk := m.scoreFor(out[j])
+		if siOk != sjOk {
+			return siOk // scored before unscored
+		}
+		return si > sj
 	})
 	return out
+}
+
+// scoreFor resolves one candidate's intelligence score through the
+// bridging rule, on the model part of the "provider/model" entry. The
+// score is model-keyed (OmniRoute §8): it qualifies the model, never the
+// provider, so no candidate is ever re-homed to another provider.
+func (m sortMetrics) scoreFor(entry string) (float64, bool) {
+	if len(m.intel) == 0 {
+		return 0, false
+	}
+	_, model := splitProviderModel(entry)
+	if model == "" {
+		model = entry
+	}
+	return modelintel.MatchScore(m.intel, model)
 }
 
 // providerSortMetrics returns the TTL-cached snapshot a steered request
