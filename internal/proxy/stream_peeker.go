@@ -132,9 +132,13 @@ type StreamContentPeeker struct {
 	// than preamble (role, finish_reason, [DONE]). Only the former is relayed
 	// on Finish: preamble alone is a zero-content turn.
 	heldContent bool
-	buf         bytes.Buffer
-	header      http.Header
-	statusCode  int
+	// preamble holds complete frames that carry no content (message_start,
+	// ping, role-only). They are relayed ahead of the first content frame:
+	// Claude clients reject a stream that does not open with message_start.
+	preamble   bytes.Buffer
+	buf        bytes.Buffer
+	header     http.Header
+	statusCode int
 }
 
 func NewStreamContentPeeker(w http.ResponseWriter) *StreamContentPeeker {
@@ -227,6 +231,9 @@ func (p *StreamContentPeeker) Write(b []byte) (int, error) {
 	// role-only or finish-only frame is the zero-content turn the caller
 	// retries, and committing it would answer 200 with nothing.
 	if !HasSSEContent(b) {
+		if p.preamble.Len()+len(b) <= bannerHoldLimit {
+			p.preamble.Write(b)
+		}
 		return len(b), nil
 	}
 	p.sawContent = true
@@ -344,6 +351,10 @@ func (p *StreamContentPeeker) commitLocked() {
 		}
 	}
 	p.ResponseWriter.WriteHeader(p.statusCode)
+	if p.preamble.Len() > 0 {
+		_, _ = p.ResponseWriter.Write(p.preamble.Bytes())
+		p.preamble.Reset()
+	}
 	if p.buf.Len() > 0 {
 		_, _ = p.ResponseWriter.Write(p.buf.Bytes())
 		p.buf.Reset()
