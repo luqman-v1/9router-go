@@ -19,7 +19,9 @@ package policy
 
 import (
 	"strings"
+	"time"
 
+	"9router/proxy/internal/budget"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/models"
 )
@@ -154,6 +156,13 @@ func applyKeyOverrides(out *EffectivePolicy, key *models.APIKey) {
 	if key.HardCutoff {
 		out.HardCutoff = true
 	}
+	// #2723 Temporary budget top-up: while the RFC3339 expiry is in the
+	// future the effective cap is base + raise; after it the base reverts at
+	// read time. Folded here — the ONE resolution every budget gate reads
+	// (the limiter's limitsFor, the reservation re-check in the chat
+	// handler, the dashboard's budget view) — so a raise can never be seen
+	// by one gate and missed by another, and the chat lane needs no change.
+	out.LimitMicros = budget.ApplyTempRaise(out.LimitMicros, key.TempBudgetIncreaseMicros, key.TempBudgetExpiry, time.Now())
 }
 
 // derefInt reads a nullable int column, treating nil as 0 ("not set").

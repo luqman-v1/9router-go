@@ -124,6 +124,10 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 			"maxBudgetPerSession": k.MaxBudgetPerSession,
 			"maxIterations":       k.MaxIterations,
 			"requireSessionID":    k.RequireSessionID,
+			// The temporary top-up (#2723) travels with the row so the operator
+			// can see the raise in force and when it expires, and clear it.
+			"tempBudgetIncreaseMicros": k.TempBudgetIncreaseMicros,
+			"tempBudgetExpiry":         k.TempBudgetExpiry,
 			// The context ceiling of one request. 0 means the model's own
 			// window applies.
 			"contextLimit": intOrZero(k.ContextLimit),

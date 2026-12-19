@@ -98,6 +98,10 @@ var postgresAdditiveColumns = []pgAdditiveColumn{
 	{"apiKeys", "maxBudgetPerSession", "INTEGER DEFAULT 0"},
 	{"apiKeys", "maxIterations", "INTEGER DEFAULT 0"},
 	{"apiKeys", "requireSessionID", "INTEGER DEFAULT 0"},
+	// #2723 Temporary budget top-up (LiteLLM's temp_budget_increase /
+	// temp_budget_expiry); mirrors SQLite's goOnlyColumns entries.
+	{"apiKeys", "tempBudgetIncreaseMicros", "INTEGER DEFAULT 0"},
+	{"apiKeys", "tempBudgetExpiry", "TEXT DEFAULT ''"},
 }
 
 type pgColumn struct {

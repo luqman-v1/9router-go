@@ -41,7 +41,8 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	expiresAt, lastUsedAt, usedCount, metadata, planId,
 	limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff,
 	rateLimitRPH, rateLimitRPD, note, defaultTag,
-	maxBudgetPerSession, maxIterations, requireSessionID`
+	maxBudgetPerSession, maxIterations, requireSessionID,
+	tempBudgetIncreaseMicros, tempBudgetExpiry`
 
 // apiKeyColumnsLegacy is the pre-F-2 read: everything above except the five
 // budget columns.
@@ -158,6 +159,10 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 	// 0/1-style columns read as counts/flags.
 	var sessBudgetMicros int64
 	var sessMaxIters, sessRequireID int
+	// #2723 temporary top-up: the same "0 is not set" convention as the
+	// session budget, with the expiry stored verbatim RFC3339 ('' = none).
+	var tempRaiseMicros int64
+	var tempExpiry string
 	// F-2 per-period budget. limitMicros and limitTokens are plain int64 on
 	// the model rather than pointers: 0 is the meaningful "not set" value, so
 	// there is no NULL to preserve.
@@ -186,6 +191,8 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 		dest = append(dest, &defaultTag)
 		// The per-session caps ride the same additive pass (#2721).
 		dest = append(dest, &sessBudgetMicros, &sessMaxIters, &sessRequireID)
+		// The temporary top-up rides the same additive pass (#2723).
+		dest = append(dest, &tempRaiseMicros, &tempExpiry)
 	}
 	apply = func() {
 		switch v := isActive.(type) {
@@ -227,6 +234,8 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 			k.MaxBudgetPerSession = sessBudgetMicros
 			k.MaxIterations = sessMaxIters
 			k.RequireSessionID = sessRequireID != 0
+			k.TempBudgetIncreaseMicros = tempRaiseMicros
+			k.TempBudgetExpiry = tempExpiry
 		}
 	}
 	return dest, apply

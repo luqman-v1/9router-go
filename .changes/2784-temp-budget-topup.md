@@ -1,0 +1,5 @@
+### feat(budget): temporary budget top-ups with expiry
+
+- Ports LiteLLM's temporary budget increase (docs/proxy/temporary_budget_increase): an apiKeys key can carry `tempBudgetIncreaseMicros` (USD micros) and `tempBudgetExpiry` (RFC3339), raising its period cap to base + raise while now < expiry. The base `limitMicros` is stored untouched, a re-send replaces the previous raise (never stacks), and after the expiry the cap reverts at read time — no reset job, matching the ledger-window design; spend made during the raise still counts afterwards because only the ceiling moves, never the ledger.
+- The raise is folded into the one policy resolution every budget gate reads (the limiter's gate, the chat reservation re-check, the dashboard's budget view), so the chat lane needs no change — the existing budget gate simply sees a bigger limit inside the window, and the 402 path's `X-Budget-Limit`/`X-Budget-Spent` headers report the cap actually in force.
+- The expiry is validated as a point in time on the key form: a bare duration (`30d`) is refused 422 (LiteLLM parity). 0/"" mean no raise, which is every key written before the feature.

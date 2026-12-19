@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
@@ -79,11 +80,18 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 		// stored value alone; an explicit 0/false is a deliberate disable,
 		// which is what the dashboard sends when the operator blanks the
 		// field.
-		MaxBudgetPerSession *int64  `json:"maxBudgetPerSession"`
-		MaxIterations       *int    `json:"maxIterations"`
-		RequireSessionID    *bool   `json:"requireSessionID"`
-		ExpiresAt           *string `json:"expiresAt"`
-		Metadata            *string `json:"metadata"`
+		MaxBudgetPerSession *int64 `json:"maxBudgetPerSession"`
+		MaxIterations       *int   `json:"maxIterations"`
+		RequireSessionID    *bool  `json:"requireSessionID"`
+		// #2723 temporary budget top-up. Pointers so an omitted field leaves
+		// the stored raise alone; an explicit 0/"" clears it. A re-send
+		// REPLACES the previous raise (the write below is unconditional) —
+		// increases never stack, and the base limitMicros is never edited by
+		// this form.
+		TempBudgetIncreaseMicros *int64  `json:"tempBudgetIncreaseMicros"`
+		TempBudgetExpiry         *string `json:"tempBudgetExpiry"`
+		ExpiresAt                *string `json:"expiresAt"`
+		Metadata                 *string `json:"metadata"`
 		// F-3: the reusable policy template this key inherits from. Pointer so
 		// an omitted field leaves the assignment alone; an empty string is a
 		// deliberate "detach from the plan".
@@ -228,6 +236,31 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 	if req.RequireSessionID != nil {
 		sessRequire = *req.RequireSessionID
 	}
+	// The temporary top-up (#2723). The same merge rule as the other
+	// amounts: an omitted field keeps what is stored, an explicit value
+	// replaces the previous raise wholesale.
+	tempRaise := existing.TempBudgetIncreaseMicros
+	if req.TempBudgetIncreaseMicros != nil {
+		if *req.TempBudgetIncreaseMicros < 0 {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "tempBudgetIncreaseMicros: must be zero or a positive amount")
+			return
+		}
+		tempRaise = *req.TempBudgetIncreaseMicros
+	}
+	tempExpiry := existing.TempBudgetExpiry
+	if req.TempBudgetExpiry != nil {
+		tempExpiry = strings.TrimSpace(*req.TempBudgetExpiry)
+		if tempExpiry != "" {
+			// The expiry is a point in time, not a length: 422 (LiteLLM
+			// parity) on a bare duration like "30d". A duration would
+			// otherwise store unparseable and silently raise nothing.
+			if _, err := time.Parse(time.RFC3339, tempExpiry); err != nil {
+				handlerutil.WriteJSONError(w, http.StatusUnprocessableEntity,
+					"tempBudgetExpiry: must be an RFC3339 timestamp (e.g. 2026-12-31T23:59:59Z), not a duration like 30d")
+				return
+			}
+		}
+	}
 
 	// Every field is validated before the first write, so a refused request
 	// leaves the row exactly as it was instead of applying the fields that
@@ -323,6 +356,13 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 	// The per-session caps are written unconditionally for the same reason:
 	// the merged values are in hand and an explicit zero clears the axis.
 	if err := h.Repo.SetApiKeySessionCaps(id, sessBudget, sessIters, sessRequire); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// The top-up is written unconditionally for the same reason: the merged
+	// values are in hand, an explicit zero clears the axis, and a re-send
+	// must REPLACE the stored raise rather than add to it.
+	if err := h.Repo.SetApiKeyTempBudget(id, tempRaise, tempExpiry); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

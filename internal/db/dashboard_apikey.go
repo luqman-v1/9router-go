@@ -326,6 +326,27 @@ func (r *Repo) SetApiKeySessionCaps(keyID string, maxBudgetPerSession int64, max
 	return nil
 }
 
+// SetApiKeyTempBudget sets the temporary budget top-up for an API key
+// (issue #2723, LiteLLM's temp_budget_increase / temp_budget_expiry): a
+// bounded one-off raise to the period cap while now < expiry. The base
+// limitMicros is never touched by this write.
+//
+// The write is a REPLACE, not an increment: re-sending a raise substitutes
+// the previous one, and 0/"" clears it — an increase can never stack. expiry
+// is stored verbatim RFC3339 (” = none); the RFC3339 shape is validated at
+// the dashboard boundary, so an unparseable value here means a hand-edited
+// database, and the budget engine treats an unparseable expiry as no raise.
+func (r *Repo) SetApiKeyTempBudget(keyID string, raiseMicros int64, expiry string) error {
+	_, err := r.db.ExecContext(context.Background(),
+		`UPDATE apiKeys SET tempBudgetIncreaseMicros = ?, tempBudgetExpiry = ? WHERE id = ?`,
+		raiseMicros, expiry, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key temp budget %s: %w", keyID, err)
+	}
+	return nil
+}
+
 // SetApiKeyContextLimit sets the largest context window one request from an
 // API key may use, in tokens.
 //
