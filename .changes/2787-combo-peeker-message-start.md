@@ -1,0 +1,2 @@
+### 🐛 FIX: Combo streams keep `message_start` (#2787)
+- The combo stream peeker dropped every content-free frame of a non-last member, so the client's Claude stream opened at `content_block_start`. Claude Code rejected it (`Message not found`), aborted it (logged as `499 client canceled request`) and replayed the turn non-streaming, so every such turn ran twice. Content-free frames (`message_start`, `ping`) are now relayed ahead of the first content frame; a stream that never carries content still fails over.
