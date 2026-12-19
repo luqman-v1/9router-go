@@ -215,6 +215,7 @@ func GetString(m map[string]any, key string) string {
 
 // SessionHeaderKeys defines the client request header keys that carry session IDs in priority order.
 var SessionHeaderKeys = []string{
+	"commandcode-session-id",
 	"x-claude-code-session-id",
 	"x-session-id",
 	"session-id",
@@ -223,6 +224,8 @@ var SessionHeaderKeys = []string{
 	"x-opencode-session",
 	"x-opencode-session-id",
 	"x-session-affinity",
+	"x-deepseek-harness-session-id",
+	"agent-session-id",
 }
 
 // ExtractSessionID extracts the session identifier from incoming HTTP request headers.
