@@ -175,3 +175,35 @@ func LoginClientIP(r *http.Request) string {
 	}
 	return ip
 }
+
+// ClientCountry returns the two-letter country code the request claims, for
+// the spam ranking's display-only flag (issue #2661, Pro's countryFromHeaders
+// behaviour). cf-ipcountry is just as forgeable as cf-connecting-ip, so it is
+// read only through the same trust gate that lets a cf-connecting-ip override
+// the socket address — TRUST_CLOUDFLARE/TRUST_PROXY plus a remote address
+// inside the Cloudflare ranges. Anything else returns "": the capture records
+// no country rather than a client-chosen one.
+func ClientCountry(r *http.Request) string {
+	trustCF := strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_CLOUDFLARE")), "true") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true")
+	if !trustCF {
+		return ""
+	}
+	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		remoteHost = r.RemoteAddr
+	}
+	remoteIP, err := netip.ParseAddr(strings.TrimSpace(remoteHost))
+	if err != nil || !IsIPInPrefixes(remoteIP.Unmap(), DefaultCloudflareCIDRs()) {
+		return ""
+	}
+	raw := strings.TrimSpace(r.Header.Get("CF-IPCountry"))
+	if len(raw) != 2 {
+		return ""
+	}
+	code := strings.ToUpper(raw)
+	if code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
+		return ""
+	}
+	return code
+}

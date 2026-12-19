@@ -2,12 +2,15 @@ import type {
   APIKey,
   APIKeyPolicy,
   ApiKeyBudget,
+  BlockedIPEntry,
   GuardrailLog,
   GuardrailPolicy,
   GuardrailStats,
   LoginLockout,
   Plan,
   PlanInput,
+  SpamPeriod,
+  SpamRankingResponse,
   VaultStatus
 } from '../types'
 import { request } from '../runtime'
@@ -164,6 +167,23 @@ const keysEndpoints = {
   getGuardrailStats: (days = 14) =>
     request<GuardrailStats>(`/api/guardrails/stats?days=${encodeURIComponent(String(days))}`),
   getMetrics: () => request<string>('/api/metrics'),
+
+  // Spam ranking (issue #2661): windowed per-IP ranking, recent capture log
+  // and the blocklist in one read. Masked keys only in the payload.
+  getSpamRanking: (period: SpamPeriod = '7d', limit = 50) =>
+    request<SpamRankingResponse>(
+      `/api/spam-ranking?period=${encodeURIComponent(period)}&limit=${encodeURIComponent(String(limit))}`
+    ),
+  getBlockedIPs: () => request<{ blocked: BlockedIPEntry[] }>('/api/blocked-ips'),
+  blockIP: (ip: string, country = '', reason = '') =>
+    request<BlockedIPEntry>('/api/blocked-ips', {
+      method: 'POST',
+      body: JSON.stringify({ ip, country, reason }),
+    }),
+  unblockIP: (ip: string) =>
+    request<{ unblocked: string }>(`/api/blocked-ips?ip=${encodeURIComponent(ip)}`, {
+      method: 'DELETE',
+    }),
 }
 
 export default keysEndpoints

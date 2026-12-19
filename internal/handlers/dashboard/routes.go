@@ -362,6 +362,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/blocked-ips", h.HandleBlockIP)
 		r.Delete("/blocked-ips", h.HandleUnblockIP)
 
+		// Spam ranking (issue #2661): windowed per-IP ranking, the recent
+		// per-request capture log, and the blocklist in one read.
+		r.Get("/spam-ranking", h.HandleGetSpamRanking)
+
 		// Security: live login lockouts and the per-IP unlock.
 		r.Get("/security/lockouts", h.HandleListLoginLockouts)
 		r.Post("/security/lockouts", h.HandleUnlockLoginLockout)

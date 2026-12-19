@@ -105,6 +105,11 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// tag spent. A static segment registered before the {connectionId} route
 	// for the same reason as api-keys above.
 	r.Get("/api/usage/by-run", dashH.HandleUsageByRun)
+	// Spam ranking (issue #2661): windowed per-IP ranking, the recent
+	// per-request capture log, and the blocklist in one read. Static path,
+	// registered before the parameterized /api/usage/{connectionId} routes
+	// below so chi can never read "spam-ranking" as a connection id.
+	r.Get("/api/spam-ranking", dashH.HandleGetSpamRanking)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)

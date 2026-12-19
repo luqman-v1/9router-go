@@ -193,8 +193,33 @@ var trustEventTables = []tableDef{
 	},
 }
 
+// spamTableDef is the per-request spam capture (issue #2661, behaviour from
+// 9router-pro v0.5.109-pro.29). One row per served /v1 request naming the
+// caller, so the ranking can tell the operator who to block — the piece this
+// fork's blocklist always lacked. ts is a unix-micros integer, the audit_log
+// convention, so the windowed aggregation compares integers on both engines.
+// Lives in keiRouterTables so it is created wherever the other Go-only
+// feature tables are.
+var spamTableDef = tableDef{
+	name: "spam_requests",
+	columns: [][2]string{
+		{"id", "INTEGER PRIMARY KEY AUTOINCREMENT"},
+		{"ts", "INTEGER NOT NULL DEFAULT 0"},
+		{"client_ip", "TEXT NOT NULL DEFAULT ''"},
+		{"country", "TEXT NOT NULL DEFAULT ''"},
+		{"masked_key", "TEXT NOT NULL DEFAULT ''"},
+		{"status", "TEXT NOT NULL DEFAULT ''"},
+		{"status_code", "INTEGER NOT NULL DEFAULT 0"},
+	},
+	indexes: []string{
+		"CREATE INDEX IF NOT EXISTS idx_spam_requests_ts ON spam_requests(ts DESC)",
+		"CREATE INDEX IF NOT EXISTS idx_spam_requests_ip ON spam_requests(client_ip, ts DESC)",
+	},
+}
+
 // keiRouterTables are Go-only tables for KeiRouter port features.
 var keiRouterTables = []tableDef{
+	spamTableDef,
 	{
 		name: "plans",
 		columns: [][2]string{

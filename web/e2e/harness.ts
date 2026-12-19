@@ -35,6 +35,12 @@ const BINARY = join(REPO_ROOT, process.platform === 'win32' ? '9router-go.exe' :
 export interface Dashboard {
   page: Page
   baseURL: string
+  /**
+   * The throwaway data directory. Exposed for suites that seed engine state
+   * there is no API for yet (e.g. the spam capture's per-request rows) — the
+   * gateway's SQLite file lives at <dataDir>/db/data.sqlite.
+   */
+  dataDir: string
   /** Closes the browser and deletes the throwaway SQLite database. */
   stop: () => Promise<void>
 }
@@ -89,6 +95,7 @@ export async function startDashboard(port: number): Promise<Dashboard> {
   return {
     page,
     baseURL,
+    dataDir,
     stop: async () => {
       await browser.close()
       server.kill()
