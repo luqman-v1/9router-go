@@ -200,3 +200,21 @@ func TestSanitizeClaudePassthroughFor_DropsToolUseCallerForForeignLane(t *testin
 		t.Errorf("caller must stay on claude:\n%s", out)
 	}
 }
+
+// Claude Code's ToolSearch answers with tool_reference blocks inside the
+// tool_result; commandcode-goat rejects them ("Invalid input at
+// messages.<n>.content"), so a foreign lane gets text naming the tool instead.
+func TestSanitizeClaudePassthroughFor_FlattensToolReferenceForForeignLane(t *testing.T) {
+	body := []byte(`{"model":"m","max_tokens":16,"messages":[
+		{"role":"user","content":"hi"},
+		{"role":"assistant","content":[{"type":"tool_use","id":"toolu_a","name":"ToolSearch","input":{"q":"web"}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_a","content":[{"type":"tool_reference","tool_name":"WebSearch"}]}]}
+	]}`)
+	out := string(SanitizeClaudePassthroughFor(body, false, "commandcode-goat", "m"))
+	if strings.Contains(out, `"tool_reference"`) || !strings.Contains(out, "WebSearch") {
+		t.Errorf("tool_reference must become text on a foreign lane:\n%s", out)
+	}
+	if out := SanitizeClaudePassthroughFor(body, false, "claude", "m"); !strings.Contains(string(out), `"tool_reference"`) {
+		t.Errorf("tool_reference must stay on claude:\n%s", out)
+	}
+}

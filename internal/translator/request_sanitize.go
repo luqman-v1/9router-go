@@ -127,6 +127,16 @@ func scrubBlockCallers(content any, anthropicLane bool) int {
 				removed++
 			}
 		}
+		// tool_reference (Claude Code ToolSearch result) is Anthropic-only; the
+		// same validator rejects it, so keep the tool name as plain text.
+		if block["type"] == "tool_reference" && !anthropicLane {
+			name, _ := block["tool_name"].(string)
+			for k := range block {
+				delete(block, k)
+			}
+			block["type"], block["text"] = "text", "[tool "+name+" loaded]"
+			removed++
+		}
 		removed += scrubBlockCallers(block["content"], anthropicLane)
 	}
 	return removed
