@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import {
     AlertCircle,
+    AlertTriangle,
     Check,
     Copy,
     Cpu,
@@ -19,7 +20,9 @@
     api,
     type APIKey,
     type CliToolSettingsApplyPayload,
+    type ModelRouteCheck,
   } from '../../api/client'
+  import { isClaudeCodeModelAlias, modelRouteWarning } from '../../lib/cliModelRoute'
 
   interface Props {
     toolId: string
@@ -72,6 +75,12 @@
   let targetFiles = $state<Array<{ path: string; format: string; purpose: string }>>([])
   let availableModels = $state<string[]>([])
 
+  // Advisory route checks for the model fields: the suggestion list comes from
+  // the connected listing, and a typed id the gateway cannot route right now
+  // gets a warning next to the field instead of failing after Apply.
+  let routeVerdicts = $state<Record<string, ModelRouteCheck>>({})
+  const routeChecks = new Map<string, Promise<ModelRouteCheck>>()
+
   // SSR origin fallback
   let localOrigin = $state(typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130')
 
@@ -99,6 +108,60 @@
     return ''
   })
 
+  let routeFields = $derived.by(() => {
+    const fields =
+      toolId === 'claude'
+        ? [
+            { key: 'model', value: model },
+            { key: 'tierSonnet', value: tierSonnet },
+            { key: 'tierOpus', value: tierOpus },
+            { key: 'tierHaiku', value: tierHaiku },
+            { key: 'compactModel', value: compactModel },
+          ]
+        : [{ key: 'model', value: model }]
+    const out: Record<string, string> = {}
+    for (const field of fields) {
+      const value = field.value.trim()
+      if (value === '' || isClaudeCodeModelAlias(toolId, value)) continue
+      if (field.key === 'compactModel' && compactModelError !== '') continue
+      out[field.key] = value
+    }
+    return out
+  })
+
+  let routeWarnings = $derived.by(() => {
+    const out: Record<string, string> = {}
+    for (const [key, value] of Object.entries(routeFields)) {
+      const warning = modelRouteWarning(routeVerdicts[value])
+      if (warning) out[key] = warning
+    }
+    return out
+  })
+
+  $effect(() => {
+    const missing: string[] = []
+    for (const value of Object.values(routeFields)) {
+      if (routeVerdicts[value] === undefined && !routeChecks.has(value)) missing.push(value)
+    }
+    if (missing.length === 0) return
+    const timer = setTimeout(() => {
+      for (const value of missing) void loadRouteVerdict(value)
+    }, 250)
+    return () => clearTimeout(timer)
+  })
+
+  async function loadRouteVerdict(value: string) {
+    let pending = routeChecks.get(value)
+    if (!pending) {
+      // A failed check fails open: an unreachable endpoint must not warn on a
+      // field the gateway may still route.
+      pending = api.checkModelRoute(value).catch(() => ({ routable: true }) as ModelRouteCheck)
+      routeChecks.set(value, pending)
+    }
+    const verdict = await pending
+    routeVerdicts = { ...routeVerdicts, [value]: verdict }
+  }
+
   let manualApiKey = $derived(
     effectiveApiKey || (hasStoredApiKey ? 'stored-token' : apiKeys[0]?.key || 'your-9router-api-key')
   )
@@ -107,23 +170,17 @@
     loading = true
     message = null
     try {
-      // 1. Fetch available combos and custom models for auto-suggest
-      const [combosRes, modelsRes, settingsRes] = await Promise.allSettled([
-        api.getCombos(),
-        api.getCustomModels(),
+      // 1. Fetch the ids the gateway can route right now for auto-suggest, so
+      // an operator cannot pick a model whose provider has no active connection.
+      const [routableRes, settingsRes] = await Promise.allSettled([
+        api.getRoutableModels(),
         api.getCliToolSettings(toolId),
       ])
 
       const modelList = new Set<string>()
-      if (combosRes.status === 'fulfilled' && Array.isArray(combosRes.value)) {
-        for (const c of combosRes.value) {
-          if (c.name) modelList.add(c.name)
-          if (c.id && c.id !== c.name) modelList.add(c.id)
-        }
-      }
-      if (modelsRes.status === 'fulfilled' && modelsRes.value?.models) {
-        for (const m of modelsRes.value.models) {
-          if (m.id) modelList.add(m.id)
+      if (routableRes.status === 'fulfilled' && Array.isArray(routableRes.value?.models)) {
+        for (const id of routableRes.value.models) {
+          if (id) modelList.add(id)
         }
       }
       // Add common default aliases
@@ -317,6 +374,13 @@
   {/each}
 </datalist>
 
+{#snippet routeWarning(text: string)}
+  <p class="flex items-start gap-1.5 text-[11px] text-warning" role="status">
+    <AlertTriangle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
+    <span>{text}</span>
+  </p>
+{/snippet}
+
 <div class="space-y-4">
   <!-- Tabs: Direct Config vs Manual -->
   <div class="flex items-center justify-between border-b border-border/80 pb-2">
@@ -490,6 +554,9 @@
               placeholder="e.g. sonnet, opus, or custom combo/model ID"
               class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
+            {#if routeWarnings.model}
+              {@render routeWarning(routeWarnings.model)}
+            {/if}
           </div>
 
           <!-- Sonnet Tier -->
@@ -508,6 +575,9 @@
               placeholder="e.g. claude-sonnet-5-5[1m], sonnet, or oc/deepseek-v4.1-flash-free"
               class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
+            {#if routeWarnings.tierSonnet}
+              {@render routeWarning(routeWarnings.tierSonnet)}
+            {/if}
           </div>
 
           <!-- Opus Tier -->
@@ -526,6 +596,9 @@
               placeholder="e.g. claude-opus-5-5[1m], opus, or combo-opus"
               class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
+            {#if routeWarnings.tierOpus}
+              {@render routeWarning(routeWarnings.tierOpus)}
+            {/if}
           </div>
 
           <!-- Haiku Tier -->
@@ -544,6 +617,9 @@
               placeholder="e.g. claude-haiku-5-5, haiku, or oc/deepseek-v4.1-flash-free"
               class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
+            {#if routeWarnings.tierHaiku}
+              {@render routeWarning(routeWarnings.tierHaiku)}
+            {/if}
           </div>
 
           <!-- Compact Model (Claude Code's compaction turns) -->
@@ -570,6 +646,9 @@
               <p class="text-[11px] text-text-muted">
                 Claude Code sends conversation compaction to this model. Pick a trusted model with enough context; background precomputation is disabled while it is set.
               </p>
+            {/if}
+            {#if routeWarnings.compactModel}
+              {@render routeWarning(routeWarnings.compactModel)}
             {/if}
           </div>
 
@@ -637,8 +716,11 @@
             placeholder="e.g. codex-combo, gemini-2.5-pro, or gpt-4.5"
             class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
           />
+          {#if routeWarnings.model}
+            {@render routeWarning(routeWarnings.model)}
+          {/if}
           <p class="text-[11px] text-text-muted">
-            Select a combo or model ID configured in 9Router. Writes to the client's official config file.
+            Suggestions are the model IDs the gateway can route right now. Writes to the client's official config file.
           </p>
         </div>
 
