@@ -150,6 +150,16 @@ var goOnlyColumns = [][3]string{
 	{"apiKeys", "maxBudgetPerSession", "INTEGER DEFAULT 0"},
 	{"apiKeys", "maxIterations", "INTEGER DEFAULT 0"},
 	{"apiKeys", "requireSessionID", "INTEGER DEFAULT 0"},
+	// #2723 Temporary budget top-up (LiteLLM's temp_budget_increase /
+	// temp_budget_expiry): a bounded one-off raise to the key's period cap
+	// while now < expiry. The base limitMicros is never edited — the raise
+	// lives in its own column, replaces (never stacks) on a re-send, and
+	// reverts at read time once the RFC3339 expiry passes, so no reset job
+	// is needed and spend made during the raise still counts (the ledger
+	// rows are the same ones the base budget sums). 0/"" mean no raise,
+	// which is every key written before the feature.
+	{"apiKeys", "tempBudgetIncreaseMicros", "INTEGER DEFAULT 0"},
+	{"apiKeys", "tempBudgetExpiry", "TEXT DEFAULT ''"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.

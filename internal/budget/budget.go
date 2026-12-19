@@ -267,6 +267,30 @@ func pctReached(spent, limit int64, pct int) bool {
 	return spent*100 >= limit*int64(pct)
 }
 
+// ApplyTempRaise folds a temporary budget top-up (#2723, LiteLLM's
+// temp_budget_increase) onto a base period cap: while the RFC3339 expiry is
+// in the future the effective cap is base + raise; once it has passed (or the
+// raise is unset, or the expiry is not a point in time) the base is returned
+// untouched.
+//
+// The comparison is instant-based (now before expiry), computed in UTC so a
+// zone-offset expiry behaves identically. Reversion happens at read time —
+// there is no reset job, matching the ledger-window design — and spend made
+// during the raise still counts afterwards, because the raise changes only
+// the ceiling, never the ledger it is measured from. An unparseable expiry
+// raises nothing: the value is validated at the dashboard boundary, so one
+// here means a hand-edited database, and refusing to raise is the safe read.
+func ApplyTempRaise(baseMicros, raiseMicros int64, expiryRFC3339 string, now time.Time) int64 {
+	if raiseMicros <= 0 || expiryRFC3339 == "" {
+		return baseMicros
+	}
+	expiry, err := time.Parse(time.RFC3339, expiryRFC3339)
+	if err != nil || !now.UTC().Before(expiry.UTC()) {
+		return baseMicros
+	}
+	return baseMicros + raiseMicros
+}
+
 // ErrNoReader is returned by helpers that need a ledger reader and were given
 // none. It exists so a wiring mistake fails at the call site rather than as a
 // nil dereference inside a request.

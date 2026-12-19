@@ -259,6 +259,14 @@ type APIKey struct {
 	MaxBudgetPerSession int64 `json:"maxBudgetPerSession,omitempty"`
 	MaxIterations       int   `json:"maxIterations,omitempty"`
 	RequireSessionID    bool  `json:"requireSessionID,omitempty"`
+	// #2723 Temporary budget top-up (LiteLLM's temp_budget_increase /
+	// temp_budget_expiry): a bounded one-off raise to the period cap while
+	// now < TempBudgetExpiry (RFC3339). The base LimitMicros is never
+	// edited; the raise replaces (never stacks) on a re-send and reverts at
+	// read time after the expiry, so no reset job runs. 0/"" mean no raise,
+	// which is every key written before the feature.
+	TempBudgetIncreaseMicros int64  `json:"tempBudgetIncreaseMicros,omitempty"`
+	TempBudgetExpiry         string `json:"tempBudgetExpiry,omitempty"`
 }
 
 // Combo represents a multi-model routing combinated alias.
