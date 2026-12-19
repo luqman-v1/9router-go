@@ -47,6 +47,7 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyHooks(s, raw)
 	applyWebhookSettings(s, raw)
 	applyStreamRecoverySettings(s, raw)
+	applyDefaultKeyBudgetSettings(s, raw)
 	return s, true
 }
 
@@ -100,6 +101,24 @@ func applyStreamRecoverySettings(s *SettingsData, raw map[string]any) {
 	}
 	if v, ok := raw["streamLengthContinuationEnabled"].(bool); ok {
 		s.StreamLengthContinuationEnabled = v
+	}
+}
+
+// applyDefaultKeyBudgetSettings reads the copy-on-create budget pair
+// (issue #2724). The parse is the pair's only read path — the settings API
+// writes the raw JSON and a backup import can too — so the period vocabulary
+// is enforced here: a stored value outside daily|weekly|monthly|total reads as
+// absent, and the engine's monthly fallback never has to guess what a typo
+// meant.
+func applyDefaultKeyBudgetSettings(s *SettingsData, raw map[string]any) {
+	if n, ok := raw["defaultKeyBudgetMicros"].(float64); ok && n > 0 {
+		s.DefaultKeyBudgetMicros = int64(n)
+	}
+	if p, ok := raw["defaultKeyBudgetPeriod"].(string); ok {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if IsValidPlanPeriod(p) {
+			s.DefaultKeyBudgetPeriod = p
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -47,6 +48,13 @@ type CreateApiKeyParams struct {
 	KeyDisplay   string
 	TokenQuota   int
 	ContextLimit int
+	// LimitMicros and BudgetPeriod are the key's initial per-period budget
+	// (issue #2724). Pointers so "the request set none" stays distinct from
+	// an explicit 0: nil copies the configured default budget, while a
+	// non-nil value — including 0, "no budget" — is the operator's explicit
+	// choice and always wins.
+	LimitMicros  *int64
+	BudgetPeriod *string
 }
 
 // CreateApiKeyWithLimits inserts a new client API key and writes its initial
@@ -108,8 +116,67 @@ func (r *Repo) CreateApiKeyWithLimits(ctx context.Context, p CreateApiKeyParams)
 		}
 	}
 
+	// Copy-on-create budget (issue #2724). Written inside the same
+	// transaction as everything above, so a failure leaves no unbounded key.
+	micros, period := r.resolveCreateKeyBudget(p)
+	if err := applyCreateKeyBudget(ctx, tx, p.ID, micros, period); err != nil {
+		return err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit create api key %s: %w", p.ID, err)
+	}
+	return nil
+}
+
+// resolveCreateKeyBudget returns the limitMicros/budgetPeriod pair a new key
+// is created with (issue #2724). An explicit create-request budget wins —
+// including explicit 0, the operator choosing "no budget" — and a request
+// that sets none copies the configured default, LiteLLM's
+// default_key_generate_params semantics: copy-on-create, so a later edit to
+// the default never touches keys that already exist.
+func (r *Repo) resolveCreateKeyBudget(p CreateApiKeyParams) (int64, string) {
+	if p.LimitMicros != nil {
+		return *p.LimitMicros, normalizeBudgetPeriod(p.BudgetPeriod)
+	}
+	return r.defaultKeyBudget()
+}
+
+// defaultKeyBudget reads the copy-on-create budget pair (issue #2724). An
+// unreadable settings row yields no default: a failed settings read must not
+// block key creation, and "no default" is the pre-feature behaviour.
+func (r *Repo) defaultKeyBudget() (int64, string) {
+	s, err := r.GetSettings()
+	if err != nil || s == nil {
+		log.Warn("db", "default key budget: settings read failed", "error", err)
+		return 0, ""
+	}
+	return s.DefaultKeyBudgetMicros, s.DefaultKeyBudgetPeriod
+}
+
+// normalizeBudgetPeriod unwraps the optional period, trimmed and lowercased so
+// the column carries one canonical spelling, the way SetApiKeyDefaultTag
+// normalizes its value.
+func normalizeBudgetPeriod(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(*p))
+}
+
+// applyCreateKeyBudget writes the copy-on-create budget inside the caller's
+// transaction (issue #2724): the ceiling and its window land with the key or
+// not at all. A zero micros writes nothing — 0 means "no budget", and the
+// columns' own defaults are exactly that.
+func applyCreateKeyBudget(ctx context.Context, tx *sql.Tx, id string, micros int64, period string) error {
+	if micros <= 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE apiKeys SET limitMicros = ?, budgetPeriod = ? WHERE id = ?`,
+		micros, period, id,
+	); err != nil {
+		return fmt.Errorf("set api key default budget %s: %w", id, err)
 	}
 	return nil
 }

@@ -424,6 +424,16 @@ type SettingsData struct {
 	// request path is byte-identical to the pre-hook behaviour.
 	PreCallHooks  []HookConfig `json:"preCallHooks,omitempty"`
 	PostCallHooks []HookConfig `json:"postCallHooks,omitempty"`
+	// DefaultKeyBudgetMicros and DefaultKeyBudgetPeriod are the copy-on-create
+	// budget pair (issue #2724, LiteLLM's default_key_generate_params): a key
+	// whose create request sets no budget is stored with this ceiling, while an
+	// explicit create-request budget — including an explicit 0, "no budget" —
+	// always wins. Editing the pair later never touches existing keys. Period
+	// uses the same daily|weekly|monthly|total vocabulary the apiKeys
+	// budgetPeriod column does; zero micros means no default, which is the
+	// default state and fully backward compatible.
+	DefaultKeyBudgetMicros int64  `json:"defaultKeyBudgetMicros,omitempty"`
+	DefaultKeyBudgetPeriod string `json:"defaultKeyBudgetPeriod,omitempty"`
 }
 
 // ProviderThinking is one provider's operator reasoning override, mirroring

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -394,6 +395,25 @@ func mergeLimit(patch, existing *int) (int, error) {
 		return 0, errNegativeLimit
 	}
 	return *patch, nil
+}
+
+// validateCreateKeyBudget validates the optional budget fields POST /api/keys
+// accepts (issue #2724), the same rules and messages the policy editor
+// (HandleUpdateApiKey) enforces, so a key can be bounded the moment it is
+// created and the two key forms cannot drift apart on what a budget may be.
+// An explicit 0 is a valid "no budget" — the copy-on-create default must not
+// override it — and an omitted period leaves the engine's monthly fallback.
+func validateCreateKeyBudget(limitMicros *int64, budgetPeriod *string) error {
+	if limitMicros != nil && *limitMicros < 0 {
+		return errors.New("limitMicros: must be zero or a positive amount")
+	}
+	if budgetPeriod != nil {
+		period := strings.TrimSpace(*budgetPeriod)
+		if period != "" && !db.IsValidPlanPeriod(period) {
+			return errors.New("budgetPeriod: must be daily, weekly, monthly or total")
+		}
+	}
+	return nil
 }
 
 var errNegativeLimit = errNegative("must be zero (unlimited) or a positive count")
