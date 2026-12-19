@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/proxy/executor"
 )
 
 // ---------- qoder: GET openapi quota/usage ----------
@@ -18,12 +20,32 @@ func fetchQoderUsage(ctx context.Context, accessToken string) usageResult {
 
 // fetchQoderUsageAt hits the provider's own openapi host, so Qoder and
 // Qoder CN each read their own quota instead of sharing one endpoint.
+// qoderQuotaJobTokenURL returns the PAT exchange endpoint matching the quota host.
+var qoderQuotaJobTokenURL = func(usageURL string) string {
+	if strings.Contains(usageURL, "qoder.com.cn") {
+		return executor.QoderEndpointsFor("qoder-cn").JobTokenExchangeURL
+	}
+	return executor.QoderEndpointsFor("qoder").JobTokenExchangeURL
+}
+
 func fetchQoderUsageAt(ctx context.Context, accessToken, usageURL string) usageResult {
-	if strings.TrimSpace(accessToken) == "" {
+	token := strings.TrimSpace(accessToken)
+	if token == "" {
 		return usageResult{message: "Qoder usage unavailable: no access token", bare: true}
 	}
+	if executor.IsQoderPAT(token) {
+		do := func(innerCtx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
+			status, _, out, err := usageDo(innerCtx, method, rawURL, headers, body)
+			return status, out, err
+		}
+		jobToken, err := executor.ExchangeQoderJobToken(ctx, do, qoderQuotaJobTokenURL(usageURL), token)
+		if err != nil {
+			return usageResult{message: fmt.Sprintf("Qoder connected. Unable to fetch usage: %v", err), bare: true}
+		}
+		token = jobToken
+	}
 	status, _, out, err := usageGet(ctx, usageURL, map[string]string{
-		"Authorization": "Bearer " + strings.TrimSpace(accessToken),
+		"Authorization": "Bearer " + token,
 		"Accept":        "application/json",
 	})
 	if err != nil {
