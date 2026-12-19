@@ -267,7 +267,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// Messages endpoint both answer in Claude, so both take the caller's
 	// anthropic-beta merge below; only Anthropic's own wants the beta query and
 	// the OAuth cloaking, which stay on isAnthropic alone.
-	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg) || providerCfg.ClaudeMessagesURL != ""
+	// claudeNative already covers a model served on a Messages lane; without it
+	// here a Chat-shaped body from an earlier combo member skipped the
+	// Claude conversion below and reached /messages with role "tool".
+	upstreamClaude := claudeNative || isAnthropic || servesClaudeMessages(provider, providerCfg) || providerCfg.ClaudeMessagesURL != ""
 	compressStart := time.Now()
 	pipedBody, origTokens, savedTokens, savedPct, rtkCategoryCounts := h.applyTokenSavers(ctx, body, claudeNative, provider, model, guardrailKeyIDFromContext(ctx))
 	compressDurMs := int(time.Since(compressStart).Milliseconds())
