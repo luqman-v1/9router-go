@@ -226,6 +226,15 @@ func (r *Repo) importInsertRow(ctx context.Context, tx *sql.Tx, id string, p Imp
 	if err := importInsertAllowlist(ctx, tx, id, p.AllowedModels, now); err != nil {
 		return nil, err
 	}
+	// Copy-on-create default budget (issue #2724): an import carries no
+	// budget fields, so it takes the configured default exactly like a
+	// dashboard-created key — an import must not be the bypass around it.
+	// The idempotent-retry path above returns the stored row untouched, so a
+	// re-import never rewrites a budget the operator has since changed.
+	micros, period := r.defaultKeyBudget()
+	if err := applyCreateKeyBudget(ctx, tx, id, micros, period); err != nil {
+		return nil, err
+	}
 	return r.importReadBack(ctx, tx, id)
 }
 
