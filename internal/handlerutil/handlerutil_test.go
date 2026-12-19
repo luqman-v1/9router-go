@@ -281,6 +281,23 @@ func TestSetAuthHeader_defaultScheme(t *testing.T) {
 }
 
 func TestExtractSessionID(t *testing.T) {
+	t.Run("Command Code header takes priority over agent headers", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.Header.Set("commandcode-session-id", "explicit-session")
+		req.Header.Set("x-claude-code-session-id", "agent-session")
+		if got := ExtractSessionID(req); got != "explicit-session" {
+			t.Errorf("session ID = %q, want explicit-session", got)
+		}
+	})
+	for _, header := range []string{"x-deepseek-harness-session-id", "agent-session-id"} {
+		t.Run(header, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req.Header.Set(header, "agent-session")
+			if got := ExtractSessionID(req); got != "agent-session" {
+				t.Errorf("session ID = %q, want agent-session", got)
+			}
+		})
+	}
 	t.Run("extracts x-claude-code-session-id with priority", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/", nil)
 		req.Header.Set("x-claude-code-session-id", "cc-session-123")
