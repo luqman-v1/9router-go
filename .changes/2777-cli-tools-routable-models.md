@@ -1,5 +1,0 @@
-### fix(cli-tools): suggest only routable models and warn on disconnected providers
-- The CLI tools config form now fills its model suggestions from `/api/models/routable`, the ids `/v1/models?connected=1` publishes: combos plus models of providers with an active connection or no-auth lane. It previously suggested every combo and custom model regardless of provider state, so an operator could save `deepseek/deepseek-v4.1-flash-1214` while only a custom-node connection existed and later get 502 "no active connections".
-- A model field requests `GET /api/models/route-check?id=...` and shows an inline warning when the id resolves to a provider with no active connection, or is unrecognized. Claude Code's built-in `sonnet`/`opus`/`haiku` aliases (with optional `[1m]` or level suffix) are exempt because the CLI expands them itself.
-- `CheckModelRoute` resolves ids through the same aliases, combos and provider-node prefixes dispatch uses, and treats registry `NoAuth`/default-key lanes as routable.
-- Verified with Go handler tests, the `svelte-check` ratchet, web unit tests, and the new `web/e2e/cliToolsModelRoutes.test.ts` browser test against a real gateway binary.

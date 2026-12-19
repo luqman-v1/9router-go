@@ -1,5 +1,36 @@
 # Changelog
 
+## [v1.9.20-exp.8] - 2026-12-20
+
+### fix(antigravity): carry native trajectory labels inside the generateContent request
+
+- The native trajectory labels (`trajectory_id`, `last_step_index`, `used_claude`, `used_claude_conservative`) now ride inside the inner Gemini request beside `sessionId`, and the Cloud Code envelope no longer sends a top-level `labels` field. Google rejects that top-level field with `400 INVALID_ARGUMENT: Unknown name "labels": Cannot find field`, which broke Antigravity chat on 1.9.20-exp.7; the inner `GenerateContentRequest.labels` field is the schema upstream `2ed59a16` addresses.
+- Caller labels are kept inside the request, with the identity labels winning on collision.
+- Restores the inner-request placement from #2532 that #2705 reversed; image-generation requests already carried labels only inside the request and are unchanged.
+- Verified live against Antigravity: the pre-fix build returned `400 Unknown name "labels"`, while the fixed build returned `200 OK` for both `gemini-4-hydrogen-medium` and `gemini-helium-medium`.
+
+### fix(cli-tools): suggest only routable models and warn on disconnected providers
+- The CLI tools config form now fills its model suggestions from `/api/models/routable`, the ids `/v1/models?connected=1` publishes: combos plus models of providers with an active connection or no-auth lane. It previously suggested every combo and custom model regardless of provider state, so an operator could save `deepseek/deepseek-v4.1-flash-1214` while only a custom-node connection existed and later get 502 "no active connections".
+- A model field requests `GET /api/models/route-check?id=...` and shows an inline warning when the id resolves to a provider with no active connection, or is unrecognized. Claude Code's built-in `sonnet`/`opus`/`haiku` aliases (with optional `[1m]` or level suffix) are exempt because the CLI expands them itself.
+- `CheckModelRoute` resolves ids through the same aliases, combos and provider-node prefixes dispatch uses, and treats registry `NoAuth`/default-key lanes as routable.
+- Verified with Go handler tests, the `svelte-check` ratchet, web unit tests, and the new `web/e2e/cliToolsModelRoutes.test.ts` browser test against a real gateway binary.
+
+### Fixed
+
+- **Claude** — Decode gzip SSE on the OAuth transport when the upstream ignores `Accept-Encoding: identity`. On the tool-name restoration path, treat a delivered `message_stop` as success and report truncated streams that never delivered it.
+
+### 🐛 FIX: Command Code session headers (#2752)
+- `ExtractSessionID` now also reads `commandcode-session-id` (ahead of `x-claude-code-session-id`), `x-deepseek-harness-session-id` and `agent-session-id`, so a client that sends an explicit conversation ID in those headers reaches the `CommandCode-Session-Id` forwarding already shipped on main. The executor half of this PR is superseded by main's `46c5de78` and was dropped on rebase.
+
+### Fixed
+
+- Prevent simultaneous account-ban failures from losing escalation by retrying a guarded update against the observed connection data. The existing cooldown ladder and distinct-failure semantics are unchanged.
+
+### Streaming
+- Preserve SSE event boundaries when the OpenCode execute bridge replays held tool-call and finish chunks, so clients receive separate JSON events.
+- Pass through named, multiline, and oversized SSE events rather than trying to rewrite them. This does not repair generic packed SSE.
+- Propagate client write errors from bridge replay and SSE end-of-stream handling.
+
 ## [v1.9.20-exp.7] - 2026-12-19
 
 ### 🐛 FIX: Combo streams keep `message_start` (#2787)

@@ -1,2 +1,0 @@
-### 🐛 FIX: Command Code session headers (#2752)
-- `ExtractSessionID` now also reads `commandcode-session-id` (ahead of `x-claude-code-session-id`), `x-deepseek-harness-session-id` and `agent-session-id`, so a client that sends an explicit conversation ID in those headers reaches the `CommandCode-Session-Id` forwarding already shipped on main. The executor half of this PR is superseded by main's `46c5de78` and was dropped on rebase.
