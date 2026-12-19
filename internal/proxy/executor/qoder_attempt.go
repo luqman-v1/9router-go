@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 )
 
@@ -98,6 +99,26 @@ func qoderRejectMissingIdentity(creds QoderCosyCreds) error {
 	return nil
 }
 
+// qoderPrepareCredential resolves a PAT first because the job-token exchange
+// carries the userId lookup for connections saved without providerSpecificData.
+// Non-PAT credentials must already carry userId; every credential is validated
+// after resolution so the exchange can supply a missing identity.
+func qoderPrepareCredential(ctx context.Context, creds QoderCosyCreds, do QoderDoer, region QoderRegion) (QoderCosyCreds, error) {
+	if !IsQoderPAT(creds.AuthToken) {
+		if err := qoderRejectMissingIdentity(creds); err != nil {
+			return creds, err
+		}
+	}
+	creds, err := qoderResolveCredential(ctx, do, creds, region)
+	if err != nil {
+		return creds, err
+	}
+	if err := qoderRejectMissingIdentity(creds); err != nil {
+		return creds, err
+	}
+	return creds, nil
+}
+
 // qoderResolveCredential trades a Personal Access Token for a short-lived job
 // token. A PAT cannot sign COSY requests, so chat must exchange it before
 // either the model list or the POST will work. Device (dt-…) and job (jt-…)
@@ -179,7 +200,7 @@ func qoderApplyChatHeaders(headers map[string]string, built qoderBuiltChat) {
 	headers["Content-Type"] = "application/json"
 	headers["Accept"] = "text/event-stream"
 	headers["Cache-Control"] = "no-cache"
-	headers["User-Agent"] = "qodercli/1.0.0"
+	headers["User-Agent"] = providers.QoderUserAgent()
 	headers["X-Model-Key"] = built.QoderKey
 	headers["X-Model-Source"] = qoderModelSource(built)
 	headers["Accept-Encoding"] = "identity"

@@ -45,12 +45,8 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 	}
 	region := qoderRegionForEndpoint(qoderEndpoint(req))
 	creds := qoderCosyCreds(req.ConnData, req.APIKey)
-	if err := qoderRejectMissingIdentity(creds); err != nil {
-		return err
-	}
-
 	do := qoderHTTPDoer(req.Client)
-	creds, err := qoderResolveCredential(ctx, do, creds, region)
+	creds, err := qoderPrepareCredential(ctx, creds, do, region)
 	if err != nil {
 		return err
 	}

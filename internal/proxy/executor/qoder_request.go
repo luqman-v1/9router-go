@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/providers"
 )
 
 // Qoder chat payload — port of open-sse/executors/qoder.js: extractText,
@@ -139,7 +140,7 @@ func buildQoderChatRequestWithAttachments(ctx context.Context, body []byte, mode
 		"model_config": qoderChatModelConfig(modelConfig),
 		"business": map[string]any{
 			"product":  "cli",
-			"version":  "1.0.0",
+			"version":  providers.QoderCLIVersion(),
 			"type":     "agent",
 			"stage":    "start",
 			"id":       uuid.NewString(),
