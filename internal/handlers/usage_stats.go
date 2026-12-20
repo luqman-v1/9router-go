@@ -473,6 +473,13 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 					}
 				}
 			}
+
+			// Daily windows count errors the way the raw branch does: the fold
+			// above put each day's per-provider errors into the buckets, so the
+			// total is their sum.
+			for _, p := range resp.ByProvider {
+				resp.TotalErrors += p.Errors
+			}
 		} else {
 			// Sub-day windows read raw history: a daily rollup cannot express
 			// "since 14:00 yesterday".
