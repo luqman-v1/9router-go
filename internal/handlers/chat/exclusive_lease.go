@@ -225,8 +225,10 @@ func (t *exclusiveLeaseTracker) claim(ownerID, apiKeyID, connID, reason string) 
 	return leaseClaimAcquired, l
 }
 
-// end closes an owner's live lease when its generation still matches, so a
-// request that already lost its lease can never close the newer one.
+// end closes an owner's live lease only when its generation still matches, so
+// a request that already lost or never held the lease can never close the
+// newer one. Minted generations start at 1, so a release that captured no
+// generation (the request never claimed) matches nothing.
 func (t *exclusiveLeaseTracker) end(ownerID string, generation int, reason string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -234,7 +236,7 @@ func (t *exclusiveLeaseTracker) end(ownerID string, generation int, reason strin
 	if active == nil {
 		return false
 	}
-	if generation > 0 && active.generation != generation {
+	if active.generation != generation {
 		return false
 	}
 	active.endReason = reason
@@ -543,11 +545,16 @@ func claimForRequest(lease *exclusiveLeaseCtx, connID string) *upstreamError {
 		return leaseRefusal(http.StatusForbidden, leaseReasonNotAllowed,
 			"leased connection is outside this key's allowed connections")
 	}
-	kind, _ := exclusiveLeases.claim(lease.ownerID, lease.apiKeyID, connID, leaseReasonIneligible)
+	kind, held := exclusiveLeases.claim(lease.ownerID, lease.apiKeyID, connID, leaseReasonIneligible)
 	if kind == leaseClaimBusy {
 		return leaseErrorWithRetry(leaseRefusal(http.StatusTooManyRequests, leaseReasonCapUnavail,
 			"exclusive managed session capacity is temporarily unavailable"),
 			exclusiveLeases.retryAfter())
+	}
+	if held != nil {
+		// The acquire-mode request now holds this generation: its deferred
+		// release must fence on it instead of bypassing with 0.
+		lease.generation = held.generation
 	}
 	return nil
 }
