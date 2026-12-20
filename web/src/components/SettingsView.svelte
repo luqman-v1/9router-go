@@ -195,15 +195,15 @@
           <Shield class="w-4 h-4 text-info" />
           <h3 class="font-headline text-sm font-bold text-text-main">Security & Master Access</h3>
         </div>
-        <div class="flex items-center gap-2 font-code text-xs">
-          <span class="text-text-muted">Require Login:</span>
+        <label class="flex items-center gap-2 font-code text-xs cursor-pointer">
+          <span class="text-text-muted">Require API Key:</span>
           <input
             type="checkbox"
             checked={!!formData.requireApiKey}
             onchange={(e) => (formData.requireApiKey = e.currentTarget.checked)}
             class="w-4 h-4 accent-brand-500 cursor-pointer"
           />
-        </div>
+        </label>
       </div>
 
       <p class="font-body text-xs text-text-muted">
