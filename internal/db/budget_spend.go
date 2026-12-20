@@ -38,6 +38,29 @@ const budgetSpendQuery = `SELECT
 FROM usageHistory
 WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)`
 
+// budgetSpendCarryoverQuery is the no-floor ("total" period) shape of the same
+// sum with the ledger-prune carryover terms added (issue #2805): a prune
+// deletes usageHistory rows older than retention and banks their spend in
+// usageLedgerCarryover, so a total-period budget that read only live rows
+// would be refunded by every prune. The carryover is keyed the way
+// tokenUsageSince resolves it — by the key secret's own apiKeys row — and the
+// micros travel as integers, so no float reaches the decision.
+//
+// Windowed floors do not take the carryover term. A carryover row is a lump
+// covering everything older than the prune's cutoff; a window whose floor sits
+// inside that range cannot be served exactly from it, and adding the whole
+// lump would bill a daily/weekly/monthly budget for spend older than the
+// window. The no-floor read is the one the lump answers exactly.
+const budgetSpendCarryoverQuery = `SELECT
+  (SELECT COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0)
+     FROM usageHistory WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?))
+  + COALESCE((SELECT costMicros FROM usageLedgerCarryover
+               WHERE keyId = (SELECT id FROM apiKeys WHERE key = ? LIMIT 1)), 0),
+  (SELECT COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+     FROM usageHistory WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?))
+  + COALESCE((SELECT tokens FROM usageLedgerCarryover
+               WHERE keyId = (SELECT id FROM apiKeys WHERE key = ? LIMIT 1)), 0)`
+
 // budgetTagSpendQuery is the tag dimension of the same sum: the identical
 // attribution predicate, narrowed to the rows that name the tag in the
 // comma-joined normalized tags column. instr matches the exact ,tag, member
@@ -61,6 +84,19 @@ const providerBudgetSpendQuery = `SELECT
 FROM usageHistory
 WHERE provider = ?`
 
+// providerBudgetSpendCarryoverQuery is the no-floor shape of the provider sum
+// with the prune carryover added, mirroring budgetSpendCarryoverQuery for the
+// node dimension: providerLedgerCarryover is keyed by the providerNodes id the
+// ledger's provider column already holds, so the term is one primary-key hit.
+// Windowed floors stay carryover-free for the lump reason recorded above.
+const providerBudgetSpendCarryoverQuery = `SELECT
+  (SELECT COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0)
+     FROM usageHistory WHERE provider = ?)
+  + COALESCE((SELECT costMicros FROM providerLedgerCarryover WHERE providerId = ?), 0),
+  (SELECT COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+     FROM usageHistory WHERE provider = ?)
+  + COALESCE((SELECT tokens FROM providerLedgerCarryover WHERE providerId = ?), 0)`
+
 // budgetModelSpendQuery is the model dimension of the key sum (issue #2718):
 // the identical attribution predicate, narrowed to the rows whose model is
 // one of the spellings the request's model is known by. The ledger writes the
@@ -74,7 +110,9 @@ FROM usageHistory
 WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)`
 
 // SpendForKeySince returns the key's cost and token spend since the given
-// timestamp floor. An empty since reads the whole ledger.
+// timestamp floor. An empty since reads the whole ledger, plus whatever a
+// ledger prune carried over for the key — a total-period budget must not be
+// refunded by the rows a prune deleted.
 //
 // A key with no history is zero spend, not an error — that is a fresh key.
 func (r *Repo) SpendForKeySince(ctx context.Context, rawKey, since string) (budget.Spend, error) {
@@ -87,6 +125,9 @@ func (r *Repo) SpendForKeySince(ctx context.Context, rawKey, since string) (budg
 	if since != "" {
 		query += ` AND timestamp >= ?`
 		args = append(args, since)
+	} else {
+		query = budgetSpendCarryoverQuery
+		args = []any{masked, rawKey, masked, rawKey, masked, rawKey, masked, rawKey}
 	}
 	var s budget.Spend
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
@@ -96,7 +137,8 @@ func (r *Repo) SpendForKeySince(ctx context.Context, rawKey, since string) (budg
 }
 
 // SpendForProviderSince returns the node's cost and token spend since the
-// given timestamp floor. An empty since reads the whole ledger.
+// given timestamp floor. An empty since reads the whole ledger plus the node's
+// prune carryover, mirroring SpendForKeySince.
 //
 // A node with no history is zero spend, not an error — that is a fresh node.
 // There is no OR across spellings here, unlike the key reader: a node has
@@ -110,6 +152,9 @@ func (r *Repo) SpendForProviderSince(ctx context.Context, provider, since string
 	if since != "" {
 		query += ` AND timestamp >= ?`
 		args = append(args, since)
+	} else {
+		query = providerBudgetSpendCarryoverQuery
+		args = []any{provider, provider, provider, provider}
 	}
 	var s budget.Spend
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&s.Micros, &s.Tokens); err != nil {
