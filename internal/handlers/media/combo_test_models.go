@@ -105,9 +105,12 @@ func (h *MediaHandler) HandleComboTestModels(w http.ResponseWriter, r *http.Requ
 		// A combo can be stored as "llm" while its seats serve only embeddings:
 		// that kind is also what keeps the card visible under Combo and Routing,
 		// so embedding combos are commonly saved that way. When the chat probe
-		// comes back saying the model is an embedding model, probe the lane it
-		// actually serves instead of reporting a healthy seat dead.
-		if !probeRes.OK && kind != "embedding" && isEmbeddingOnlyError(probeRes.Error) {
+		// fails, probe the lane the seat may actually serve instead of reporting
+		// a healthy seat dead — providers word their refusal differently (and
+		// some, like Voyage or Workers AI, not at all), so the lane retry cannot
+		// hinge on matching an error phrase. A seat that is truly dead fails the
+		// embedding probe too and keeps its original chat error.
+		if !probeRes.OK && kind != "embedding" {
 			if alt := h.probeModel(r, cleanModel, "embedding"); alt.OK {
 				probeRes = alt
 			}
@@ -141,29 +144,4 @@ func (h *MediaHandler) HandleComboTestModels(w http.ResponseWriter, r *http.Requ
 	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
-}
-
-// isEmbeddingOnlyError reports whether an upstream refused a chat probe because
-// the model serves embeddings only. Providers word it differently ("… is an
-// embedding model and cannot be used with the chat/completions endpoint",
-// "This model supports embeddings, not chat completions", Google's "… is not
-// found for API version v1main, or is not supported for generateContent"), so
-// match the phrases instead of the status code: a bare 400 for an unknown model
-// must stay dead.
-func isEmbeddingOnlyError(msg string) bool {
-	if msg == "" {
-		return false
-	}
-	lower := strings.ToLower(msg)
-	for _, marker := range []string{
-		"is an embedding model",
-		"supports embeddings",
-		"use the /embeddings endpoint",
-		"not supported for generatecontent",
-	} {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
 }

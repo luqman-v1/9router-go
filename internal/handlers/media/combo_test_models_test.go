@@ -246,21 +246,63 @@ func TestHandleComboTestModels_EmbeddingSeatInLLMComboProbesEmbeddingLane(t *tes
 	}
 }
 
-func TestIsEmbeddingOnlyError(t *testing.T) {
-	tests := []struct {
-		msg  string
-		want bool
-	}{
-		{"openai/text-embedding-3-large is an embedding model and cannot be used with the chat/completions endpoint", true},
-		{"This model supports embeddings, not chat completions.", true},
-		{"models/gemini-embedding-001 is not found for API version v1main, or is not supported for generateContent.", true},
-		{"404 page not found", false},
-		{"", false},
-	}
-	for _, tc := range tests {
-		if got := isEmbeddingOnlyError(tc.msg); got != tc.want {
-			t.Errorf("isEmbeddingOnlyError(%q) = %v, want %v", tc.msg, got, tc.want)
+func TestHandleComboTestModels_LaneRetryIgnoresRefusalWording(t *testing.T) {
+	// Voyage and Workers AI reject a chat probe without ever saying the word
+	// "embedding", so the retry must not depend on the refusal text.
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"The request body is not valid JSON, or some arguments were not specified."}}`))
+			return
 		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"embedding":[0.1,0.2,0.3]}]}`))
+	}))
+	defer srv.Close()
+
+	database, cleanup := setupMediaTestDB(t)
+	defer cleanup()
+
+	priority := 1
+	if err := database.CreateProviderConnectionFull(context.Background(), "conn-quiet-emb", "quietprov", "apikey", "quietconn", &priority,
+		`{"apiKey":"sk-1","baseUrl":"`+srv.URL+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateCombo("llm-quiet-combo", "llm-quiet-combo", "llm", `["quietprov/text-embedding-3-large"]`, "fallback", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	chatH := chat.NewChatHandler(database)
+	handler := NewMediaHandler(database, nil, chatH)
+	r := chi.NewRouter()
+	r.Post("/api/combos/{id}/test-models", handler.HandleComboTestModels)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/combos/llm-quiet-combo/test-models", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp comboTestModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if resp.Summary.Alive != 1 || resp.Summary.Dead != 0 {
+		t.Errorf("expected the embedding seat to report alive, got %+v", resp.Summary)
+	}
+	sawEmbeddings := false
+	for _, path := range paths {
+		if strings.HasSuffix(path, "/embeddings") {
+			sawEmbeddings = true
+		}
+	}
+	if !sawEmbeddings {
+		t.Errorf("expected a retry on the embeddings lane, dialled: %v", paths)
 	}
 }
 
