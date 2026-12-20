@@ -16,6 +16,7 @@ import (
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
+	"9router/proxy/internal/proxy/oauth"
 	"9router/proxy/internal/translator"
 )
 
@@ -250,6 +251,10 @@ func (h *ChatHandler) StoreAntigravityProjectID(connectionID, pid string) {
 	h.storeAntigravityProjectID(connectionID, pid)
 }
 
+// storeProjectIDAfterGet, when non-nil, runs between the row read and the
+// merge write; tests hold the read-modify-write window open with it.
+var storeProjectIDAfterGet func()
+
 func (h *ChatHandler) storeAntigravityProjectID(connectionID, pid string) {
 	if connectionID == "" || pid == "" || h.Repo == nil {
 		return
@@ -259,20 +264,29 @@ func (h *ChatHandler) storeAntigravityProjectID(connectionID, pid string) {
 			return
 		}
 		ctx := context.Background()
-		existing, _ := h.Repo.GetProviderConnectionByID(connectionID)
-		if existing == nil {
-			return
-		}
-		dataMap := map[string]any{}
-		if jerr := json.Unmarshal([]byte(existing.Data), &dataMap); jerr != nil {
-			dataMap = map[string]any{}
-		}
-		dataMap["projectId"] = pid
-		raw, _ := json.Marshal(dataMap)
-		name := ""
-		if existing.Name != nil {
-			name = *existing.Name
-		}
-		_ = h.Repo.ReplaceProviderConnectionPayload(ctx, connectionID, name, string(raw))
+		// Merge under the per-connection refresh lock: this replaces the whole
+		// Data blob, so a refresh landing between the read and the write would
+		// be reverted to the pre-rotation token.
+		_ = oauth.WithRefreshLock(connectionID, func() error {
+			existing, _ := h.Repo.GetProviderConnectionByID(connectionID)
+			if storeProjectIDAfterGet != nil {
+				storeProjectIDAfterGet()
+			}
+			if existing == nil {
+				return nil
+			}
+			dataMap := map[string]any{}
+			if jerr := json.Unmarshal([]byte(existing.Data), &dataMap); jerr != nil {
+				dataMap = map[string]any{}
+			}
+			dataMap["projectId"] = pid
+			raw, _ := json.Marshal(dataMap)
+			name := ""
+			if existing.Name != nil {
+				name = *existing.Name
+			}
+			_ = h.Repo.ReplaceProviderConnectionPayload(ctx, connectionID, name, string(raw))
+			return nil
+		})
 	}()
 }
