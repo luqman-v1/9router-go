@@ -289,6 +289,12 @@ func (p *PersistentLRUStore) Entries() []Entry {
 	return p.lru.Entries()
 }
 
+// EntryMetas returns active entries from the in-memory LRU without cloning
+// response bodies (see LRUStore.EntryMetas).
+func (p *PersistentLRUStore) EntryMetas() []Entry {
+	return p.lru.EntryMetas()
+}
+
 // InvalidateByModel deletes matching entries in both memory and SQLite.
 func (p *PersistentLRUStore) InvalidateByModel(ctx context.Context, model string) int {
 	count := p.lru.InvalidateByModel(ctx, model)
