@@ -256,7 +256,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// whole, and hashing it would mean buffering the response this layer exists
 	// to avoid.
 	if !reqBody.Stream && h.PromptCache != nil && h.TokenSaver != nil && h.TokenSaver.PromptCacheEnabled() {
-		if key, ok := promptcache.HashRequest(reqBody.Model, body, steer); ok {
+		if key, ok := promptcache.HashRequest(reqBody.Model, body, steer, cacheCtl.Namespace); ok {
 			// A bypass or force-refresh request skips the exact layer's
 			// lookup too — the capture below still stores the fresh answer.
 			if !cacheCtl.Bypass && !cacheCtl.ForceRefresh {
