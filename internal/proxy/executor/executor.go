@@ -87,18 +87,16 @@ type Request struct {
 // Every streaming executor must call it before flushing the first
 // client-visible frame — the semantic first token, not the first byte or an
 // empty role-only delta. startTime comes from req.StartTime so the value
-// matches what the chat handler measures.
-func markTTFT(req *Request, startTime time.Time) {
-	if req == nil || req.TTFT == nil || *req.TTFT != 0 {
+// matches what the chat handler measures. Taking the ttft pointer directly
+// lets per-chunk call sites skip building a throwaway Request.
+func markTTFT(ttft *int64, startTime time.Time) {
+	if ttft == nil || *ttft != 0 {
 		return
-	}
-	if startTime.IsZero() {
-		startTime = req.StartTime
 	}
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	*req.TTFT = time.Since(startTime).Milliseconds()
+	*ttft = time.Since(startTime).Milliseconds()
 }
 
 // Executor forwards a request upstream and writes the response.
