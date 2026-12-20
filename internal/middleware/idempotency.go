@@ -167,6 +167,17 @@ func Idempotency(window func() time.Duration) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
+			// The layer runs behind RequireApiKey, and the store key carries
+			// the caller's key id: a raw client-supplied value is shared by
+			// every caller, so a low-entropy id from one could replay
+			// another's stored response (#2835). A request with no key in
+			// context has no identity to scope with and skips the layer.
+			apiKeyObj := GetAuthenticatedApiKey(r)
+			if apiKeyObj == nil || apiKeyObj.ID == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			key = apiKeyObj.ID + ":" + key
 			if window == nil {
 				next.ServeHTTP(w, r)
 				return

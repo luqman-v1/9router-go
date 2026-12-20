@@ -1,15 +1,79 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"9router/proxy/internal/models"
 )
 
 func idempotencyWindow() time.Duration { return DefaultIdempotencyWindow }
+
+// withCaller stamps an authenticated API key into the request — the same value
+// RequireApiKey installs and the store-key scoping reads.
+func withCaller(r *http.Request, id string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), ApiKeyContextKey, &models.APIKey{ID: id}))
+}
+
+// TestIdempotencyKeyScopedByCaller pins the tenant boundary: the store key is
+// the caller's key id plus the client's idempotency key, so the same client
+// key K from two callers never exchanges a stored response.
+func TestIdempotencyKeyScopedByCaller(t *testing.T) {
+	var calls atomic.Int64
+	h := Idempotency(idempotencyWindow)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte("caller-a-body"))
+	}))
+
+	post := func(caller, key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
+		req.Header.Set("Idempotency-Key", key)
+		if caller != "" {
+			req = withCaller(req, caller)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	first := post("key-A", "K")
+	if first.Code != http.StatusOK {
+		t.Fatalf("first write code = %d, want 200", first.Code)
+	}
+
+	t.Run("a different caller's same key runs fresh", func(t *testing.T) {
+		second := post("key-B", "K")
+		if second.Header().Get("Idempotent-Replay") == "true" {
+			t.Fatal("key B's request replayed key A's stored response")
+		}
+	})
+
+	t.Run("the same caller's retry replays", func(t *testing.T) {
+		third := post("key-A", "K")
+		if third.Header().Get("Idempotent-Replay") != "true" {
+			t.Fatalf("same-caller retry did not replay: marker %q",
+				third.Header().Get("Idempotent-Replay"))
+		}
+		// Key A's write plus key B's fresh run; the replay answers no call.
+		if got := calls.Load(); got != 2 {
+			t.Fatalf("handler runs = %d, want 2", got)
+		}
+	})
+
+	t.Run("an unauthenticated caller skips the layer", func(t *testing.T) {
+		before := calls.Load()
+		post("", "K")
+		post("", "K")
+		if got := calls.Load(); got != before+2 {
+			t.Fatalf("handler runs = %d, want %d: unauthenticated requests must not deduplicate", got, before+2)
+		}
+	})
+}
 
 // TestIdempotencyKeyDeduplicatesWrites is the contract the red proof pinning:
 // two writes carrying the same key inside the window are answered by one
@@ -31,6 +95,7 @@ func TestIdempotencyKeyDeduplicatesWrites(t *testing.T) {
 		if reqID != "" {
 			req.Header.Set("X-Request-Id", reqID)
 		}
+		req = withCaller(req, "key-a")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
@@ -116,6 +181,7 @@ func TestIdempotencyWindowExpiry(t *testing.T) {
 	post := func() {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
 		req.Header.Set("Idempotency-Key", "expiry")
+		req = withCaller(req, "key-a")
 		h.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	post()
@@ -140,6 +206,7 @@ func TestIdempotencyStreamNotStored(t *testing.T) {
 	post := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"stream":true}`))
 		req.Header.Set("Idempotency-Key", "stream-key")
+		req = withCaller(req, "key-a")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
@@ -170,6 +237,7 @@ func TestIdempotencyOversizeNotStored(t *testing.T) {
 	post := func() {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
 		req.Header.Set("Idempotency-Key", "big")
+		req = withCaller(req, "key-a")
 		h.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	post()
@@ -191,6 +259,7 @@ func TestIdempotencyZeroWindowDisables(t *testing.T) {
 	post := func() {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
 		req.Header.Set("Idempotency-Key", "off")
+		req = withCaller(req, "key-a")
 		h.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	post()
@@ -214,6 +283,7 @@ func TestIdempotencyFailureStatusReplayed(t *testing.T) {
 	post := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
 		req.Header.Set("Idempotency-Key", "fail")
+		req = withCaller(req, "key-a")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
@@ -248,7 +318,7 @@ func TestIdempotencyPanicReleasesTheGate(t *testing.T) {
 	req := func() *http.Request {
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
 		r.Header.Set("Idempotency-Key", "crash")
-		return r
+		return withCaller(r, "key-a")
 	}
 	done := make(chan struct{})
 	go func() {
@@ -294,6 +364,7 @@ func TestIdempotencyInFlightDuplicateWaits(t *testing.T) {
 	post := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
 		req.Header.Set("Idempotency-Key", "inflight")
+		req = withCaller(req, "key-a")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
