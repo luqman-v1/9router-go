@@ -259,10 +259,13 @@ func TestHandleStreamResponse_NonTranslate(t *testing.T) {
 	if rec.Header().Get(constants.HeaderContentType) != constants.ContentTypeEventStream {
 		t.Errorf("expected event-stream content type, got %q", rec.Header().Get(constants.HeaderContentType))
 	}
-	if rec.Body.String() != "data: chunk1\n\ndata: chunk2\n\n" {
-		t.Errorf("expected raw passthrough, got %q", rec.Body.String())
+	// The relayed chunks pass through byte for byte; the closing frames the
+	// upstream never sent (no [DONE] here) are synthesized by the relay
+	// itself (issue #2914).
+	if rec.Body.String() != "data: chunk1\n\ndata: chunk2\n\n"+`data: {"choices":[{"index":0,"delta":{},"finish_reason":"network_error"}]}`+"\n\ndata: [DONE]\n\n" {
+		t.Errorf("expected raw passthrough closed by the truncated terminal, got %q", rec.Body.String())
 	}
-	if metrics.ResponseBuf.String() != "data: chunk1\n\ndata: chunk2\n\n" {
+	if metrics.ResponseBuf.String() != rec.Body.String() {
 		t.Errorf("expected accumulated response buffer, got %q", metrics.ResponseBuf.String())
 	}
 	if metrics.TTFT < 0 {

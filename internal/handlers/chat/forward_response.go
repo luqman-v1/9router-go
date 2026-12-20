@@ -13,6 +13,7 @@ import (
 	"9router/proxy/internal/constants"
 	json "9router/proxy/internal/fastjson"
 	"9router/proxy/internal/guardrails"
+	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/jsonfence"
 	"9router/proxy/internal/log"
@@ -73,7 +74,21 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 		// OpenAI-compatible clients mid-turn (upstream 95c9d03e).
 		toolFill := internalproxy.NewStreamToolCallIDFill()
 		var streamUsage *translator.OpenAIUsage
+		// Terminal tracking mirrors sseCopier: a stream whose upstream ends
+		// without its closing frames must not present truncated text as a
+		// complete answer (issue #2914). claudeShaped marks the Claude-native
+		// passthrough lane, whose client needs an Anthropic-shaped close.
+		hasTerminal, hasDone, claudeShaped, relayed := false, false, false, false
 		err := internalproxy.ScanStream(upstream, func(payload []byte) {
+			relayed = true
+			if bytes.Contains(payload, []byte(`"message_start"`)) {
+				claudeShaped = true
+			}
+			if bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
+				hasDone = true
+			} else if internalproxy.SSEPayloadHasTerminalToken(payload) {
+				hasTerminal = true
+			}
 			if patched, changed := toolFill.Fill(payload); changed {
 				payload = patched
 			}
@@ -103,6 +118,9 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 				}
 			}
 		})
+		if relayed && !hasDone {
+			closePassthroughStream(hw, flusher, &metrics.ResponseBuf, claudeShaped, hasTerminal, err)
+		}
 		if err != nil {
 			return err
 		}
@@ -177,6 +195,43 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 		translator.SetUsage(ctx, usage)
 	}
 	return err
+}
+
+// claudeMessageStopTerminal closes a Claude-native passthrough stream whose
+// upstream ended without one: a strict Anthropic client reports a malformed
+// stream unless message_stop arrives (issue #2914).
+const claudeMessageStopTerminal = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+
+// closePassthroughStream writes the closing frames a passthrough relay's
+// upstream ended without, so a strict client never reads truncated text as a
+// complete answer (issue #2914, mirroring sseCopier.finish/abort). The relay's
+// own frames are always blank-line terminated, so no separator is needed.
+func closePassthroughStream(hw *internalproxy.HeartbeatWriter, flusher http.Flusher, buf *shared.ResponseBuf, claudeShaped, hasTerminal bool, cause error) {
+	var frames []byte
+	switch {
+	case claudeShaped:
+		if hasTerminal {
+			return
+		}
+		code, message := internalproxy.ClassifyStreamAbort(cause)
+		frames = internalproxy.BuildStreamErrorBytes(code, message, internalproxy.SSEFormatClaude)
+		frames = append(frames, claudeMessageStopTerminal...)
+	case cause != nil:
+		// The OpenAI error frame already carries the closing [DONE].
+		code, message := internalproxy.ClassifyStreamAbort(cause)
+		frames = internalproxy.BuildStreamErrorBytes(code, message, internalproxy.SSEFormatOpenAI)
+	case hasTerminal:
+		frames = []byte(internalproxy.SSEDoneFrame)
+	default:
+		frames = []byte(internalproxy.SSETruncatedTerminal + internalproxy.SSEDoneFrame)
+	}
+	if buf != nil {
+		_, _ = buf.Write(frames)
+	}
+	_, _ = hw.Write(frames)
+	if flusher != nil {
+		flusher.Flush()
+	}
 }
 
 // sseToClaudeJSON aggregates OpenAI SSE chunks into a single chat.completion JSON for forced-SSE handling.
