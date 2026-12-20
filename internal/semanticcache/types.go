@@ -16,8 +16,9 @@ type Entry struct {
 	// TTL is a per-entry lifetime override stamped from the storing
 	// request's cache control (#2687). Zero means the store's global TTL.
 	// shortcut: enforced at Lookup, not store eviction; the janitor and LRU
-	// expiry reclaim the entry at the global TTL. Not persisted, so entries
-	// rehydrated from disk fall back to the global TTL.
+	// expiry reclaim the entry at the global TTL. Persisted as the nullable
+	// ttlMs column; NULL (rows written before it existed) reads back as zero,
+	// so rehydrated legacy entries fall back to the global TTL.
 	TTL time.Duration
 }
 
