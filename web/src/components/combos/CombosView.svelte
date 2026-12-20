@@ -176,9 +176,11 @@
     selectedIds = next
   }
 
-  let selectedCombos = $derived(llmCombos.filter((c) => selectedIds.has(c.id)))
-  // Select-all follows the search: with a query active it must only reach the
-  // rows on screen, otherwise a bulk Delete would take out hidden combos.
+  // The selection the batch controls act on follows the search: with a query
+  // active it must only reach the rows on screen, otherwise a bulk Delete would
+  // take out hidden combos (#2938). `selectedIds` itself is kept, so clearing
+  // the search restores the selection.
+  let selectedCombos = $derived(filteredCombos.filter((c) => selectedIds.has(c.id)))
   let allSelected = $derived(
     filteredCombos.length > 0 && filteredCombos.every((c) => selectedIds.has(c.id))
   )

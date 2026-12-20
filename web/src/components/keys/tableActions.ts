@@ -91,3 +91,15 @@ export function toggleOne(selectedIds: string[], id: string): string[] {
     ? selectedIds.filter((current) => current !== id)
     : [...selectedIds, id]
 }
+
+/**
+ * A selection can outlive the filter that was active when it was made, and a
+ * batch action must never reach a row the operator cannot see (#2938). The raw
+ * selection is kept so clearing the filter restores it; the batch targets are
+ * the selection ordered by, and limited to, the visible list. Same contract as
+ * getVisibleProxyPoolSelection (components/proxypools/helpers.ts).
+ */
+export function visibleSelection(allIds: string[], selectedIds: string[]): string[] {
+  const selected = new Set(selectedIds)
+  return allIds.filter((id) => selected.has(id))
+}
