@@ -151,7 +151,15 @@ func ForwardTrae(w http.ResponseWriter, req *Request) error {
 		if errEvent != nil {
 			chunk := base(nil)
 			chunk["error"] = map[string]any{"message": "trae " + errEvent.Code + ": " + errEvent.Message, "type": "api_error"}
-			return emit(chunk)
+			_ = emit(chunk)
+			// The stream must always terminate with [DONE]: an openai-style
+			// client reading a stream that stops after the error chunk fails
+			// with an unexpected end of stream.
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return nil
 		}
 		if err := emit(base([]map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}})); err != nil {
 			return err
