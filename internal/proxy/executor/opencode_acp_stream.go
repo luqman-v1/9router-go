@@ -45,7 +45,7 @@ func (s *opencodeACPStream) open() {
 // emit writes one OpenAI chunk, translating it for a Claude client and
 // feeding the Responses bridge when the client speaks that shape.
 func (s *opencodeACPStream) emit(chunk map[string]any) error {
-	markTTFT(s.req, s.req.StartTime)
+	markTTFT(s.req.TTFT, s.req.StartTime)
 	b, err := json.Marshal(chunk)
 	if err != nil {
 		return err
@@ -102,7 +102,7 @@ func (s *opencodeACPStream) onEvent(ev opencode.TurnEvent, first *bool) {
 		s.text += ev.Text
 		if ev.Text != "" {
 			if *first {
-				markTTFT(s.req, s.req.StartTime)
+				markTTFT(s.req.TTFT, s.req.StartTime)
 			}
 			*first = false
 			_ = s.emit(s.base([]map[string]any{{"index": 0, "delta": map[string]any{"content": ev.Text}, "finish_reason": nil}}))
