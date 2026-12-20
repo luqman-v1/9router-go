@@ -29,11 +29,12 @@ import (
 // disappear — and exactly one reader learns about it, instead of every ledger
 // consumer having to filter synthetic rows out of the ledger itself.
 //
-// Only tokens are carried, not cost. Nothing bills from `cost` today (it is
-// telemetry; see the budget notes in docs/keirouter-port-plan.md), so there is
-// nothing to keep exact yet. The day a per-period USD budget is measured from
-// this table, the carryover has to grow a cost column or that budget moves when
-// an operator prunes.
+// Only tokens used to be carried, not cost. Nothing billed from `cost` when
+// this file was written (it was telemetry; see the budget notes in
+// docs/keirouter-port-plan.md), but the per-period USD budgets now read cost
+// out of this table (budget_spend.go), so the carryover grew a cost column:
+// deleting a row's cost without carrying it would refund an exhausted
+// hardCutoff key or node.
 
 // LedgerPruneResult reports what one ledger prune removed.
 type LedgerPruneResult struct {
@@ -49,11 +50,12 @@ type LedgerPruneResult struct {
 
 // ledgerRow is one doomed usageHistory row, reduced to what the carryover needs.
 type ledgerRow struct {
-	rowid     int64
-	clientKey string
-	apiKey    string
-	provider  string
-	tokens    int64
+	rowid      int64
+	clientKey  string
+	apiKey     string
+	provider   string
+	tokens     int64
+	costMicros int64
 }
 
 // ledgerWatchedKey is one apiKeys row a carryover can be attributed to.
@@ -359,11 +361,19 @@ func (w *ledgerWatchIndex) refreshProviderMarks(ctx context.Context, tx *sql.Tx)
 }
 
 // ledgerCarry is what one folded chunk contributes to the two carryover tables:
-// tokens per client key for usageLedgerCarryover, and tokens per custom provider
-// node for providerLedgerCarryover.
+// tokens and cost micros per client key for usageLedgerCarryover, and the same
+// per custom provider node for providerLedgerCarryover.
 type ledgerCarry struct {
-	keys      map[string]int64
-	providers map[string]int64
+	keys      map[string]ledgerCarryAmount
+	providers map[string]ledgerCarryAmount
+}
+
+// ledgerCarryAmount is one dimension's carried spend: the prompt+completion
+// tokens the per-key and per-provider token budgets read, and the integer
+// micros the per-period USD budgets read (budget_spend.go).
+type ledgerCarryAmount struct {
+	tokens     int64
+	costMicros int64
 }
 
 // total is every token this chunk carried, summed over both dimensions: the
@@ -375,11 +385,11 @@ type ledgerCarry struct {
 // deletion figure.
 func (c ledgerCarry) total() int64 {
 	var sum int64
-	for _, tokens := range c.keys {
-		sum += tokens
+	for _, amount := range c.keys {
+		sum += amount.tokens
 	}
-	for _, tokens := range c.providers {
-		sum += tokens
+	for _, amount := range c.providers {
+		sum += amount.tokens
 	}
 	return sum
 }
@@ -412,14 +422,14 @@ func (w *ledgerWatchIndex) fold(chunk []ledgerRow) ledgerCarry {
 }
 
 // foldKeys is the client-key half of fold.
-func (w *ledgerWatchIndex) foldKeys(chunk []ledgerRow) map[string]int64 {
+func (w *ledgerWatchIndex) foldKeys(chunk []ledgerRow) map[string]ledgerCarryAmount {
 	if len(w.keys) == 0 {
 		return nil
 	}
-	carried := make(map[string]int64)
+	carried := make(map[string]ledgerCarryAmount)
 	var candidates []int
 	for _, row := range chunk {
-		if row.tokens == 0 {
+		if row.tokens == 0 && row.costMicros == 0 {
 			continue
 		}
 		candidates = append(candidates[:0], w.byMask[row.clientKey]...)
@@ -433,7 +443,10 @@ func (w *ledgerWatchIndex) foldKeys(chunk []ledgerRow) map[string]int64 {
 			if row.rowid <= key.mark {
 				continue
 			}
-			carried[key.id] += row.tokens
+			carried[key.id] = ledgerCarryAmount{
+				tokens:     carried[key.id].tokens + row.tokens,
+				costMicros: carried[key.id].costMicros + row.costMicros,
+			}
 		}
 	}
 	if len(carried) == 0 {
@@ -447,20 +460,23 @@ func (w *ledgerWatchIndex) foldKeys(chunk []ledgerRow) map[string]int64 {
 // The match is exact: usageHistory.provider carries the providerNodes id the
 // request resolved to, so a row belongs to at most one node and a node's spend
 // survives a prune only if its own mark says the rows still counted.
-func (w *ledgerWatchIndex) foldProviders(chunk []ledgerRow) map[string]int64 {
+func (w *ledgerWatchIndex) foldProviders(chunk []ledgerRow) map[string]ledgerCarryAmount {
 	if len(w.providers) == 0 {
 		return nil
 	}
-	carried := make(map[string]int64)
+	carried := make(map[string]ledgerCarryAmount)
 	for _, row := range chunk {
-		if row.tokens == 0 || row.provider == "" {
+		if (row.tokens == 0 && row.costMicros == 0) || row.provider == "" {
 			continue
 		}
 		mark, watched := w.providers[row.provider]
 		if !watched || row.rowid <= mark {
 			continue
 		}
-		carried[row.provider] += row.tokens
+		carried[row.provider] = ledgerCarryAmount{
+			tokens:     carried[row.provider].tokens + row.tokens,
+			costMicros: carried[row.provider].costMicros + row.costMicros,
+		}
 	}
 	if len(carried) == 0 {
 		return nil
@@ -474,11 +490,14 @@ func (w *ledgerWatchIndex) foldProviders(chunk []ledgerRow) map[string]int64 {
 // and the whole prune is one sequential pass, however many chunks it takes. The
 // token columns are CAST because a row whose INTEGER-affinity column holds
 // non-numeric text (an import, or a hand-edited database) would otherwise fail
-// the scan and block retention forever on every pass.
+// the scan and block retention forever on every pass. Cost folds into integer
+// micros with the same CAST(ROUND(...)) shape the budget reader sums
+// (budget_spend.go), so the carryover and the live rows convert identically.
 func (r *Repo) readLedgerChunk(ctx context.Context, cursor int64, cutoff string) ([]ledgerRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, COALESCE(clientKey, ''), COALESCE(apiKey, ''), COALESCE(provider, ''),
-		       CAST(COALESCE(promptTokens, 0) AS INTEGER) + CAST(COALESCE(completionTokens, 0) AS INTEGER)
+		       CAST(COALESCE(promptTokens, 0) AS INTEGER) + CAST(COALESCE(completionTokens, 0) AS INTEGER),
+		       CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)
 		  FROM usageHistory
 		 WHERE id > ? AND timestamp < ?
 		 ORDER BY id
@@ -491,7 +510,7 @@ func (r *Repo) readLedgerChunk(ctx context.Context, cursor int64, cutoff string)
 	var chunk []ledgerRow
 	for rows.Next() {
 		var row ledgerRow
-		if err := rows.Scan(&row.rowid, &row.clientKey, &row.apiKey, &row.provider, &row.tokens); err != nil {
+		if err := rows.Scan(&row.rowid, &row.clientKey, &row.apiKey, &row.provider, &row.tokens, &row.costMicros); err != nil {
 			return nil, fmt.Errorf("scan usageHistory chunk: %w", err)
 		}
 		chunk = append(chunk, row)
@@ -550,18 +569,18 @@ func (r *Repo) deleteLedgerChunk(ctx context.Context, chunk []ledgerRow, watched
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, keyID := range sortedKeyIDs(carried.keys) {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO usageLedgerCarryover (keyId, tokens, updatedAt) VALUES (?, ?, ?)
-			ON CONFLICT(keyId) DO UPDATE SET tokens = usageLedgerCarryover.tokens + excluded.tokens, updatedAt = excluded.updatedAt`,
-			keyID, carried.keys[keyID], now,
+			INSERT INTO usageLedgerCarryover (keyId, tokens, costMicros, updatedAt) VALUES (?, ?, ?, ?)
+			ON CONFLICT(keyId) DO UPDATE SET tokens = usageLedgerCarryover.tokens + excluded.tokens, costMicros = usageLedgerCarryover.costMicros + excluded.costMicros, updatedAt = excluded.updatedAt`,
+			keyID, carried.keys[keyID].tokens, carried.keys[keyID].costMicros, now,
 		); err != nil {
 			return ledgerCarry{}, fmt.Errorf("carry usage tokens for key %s: %w", keyID, err)
 		}
 	}
 	for _, nodeID := range sortedKeyIDs(carried.providers) {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO providerLedgerCarryover (providerId, tokens, updatedAt) VALUES (?, ?, ?)
-			ON CONFLICT(providerId) DO UPDATE SET tokens = providerLedgerCarryover.tokens + excluded.tokens, updatedAt = excluded.updatedAt`,
-			nodeID, carried.providers[nodeID], now,
+			INSERT INTO providerLedgerCarryover (providerId, tokens, costMicros, updatedAt) VALUES (?, ?, ?, ?)
+			ON CONFLICT(providerId) DO UPDATE SET tokens = providerLedgerCarryover.tokens + excluded.tokens, costMicros = providerLedgerCarryover.costMicros + excluded.costMicros, updatedAt = excluded.updatedAt`,
+			nodeID, carried.providers[nodeID].tokens, carried.providers[nodeID].costMicros, now,
 		); err != nil {
 			return ledgerCarry{}, fmt.Errorf("carry usage tokens for provider %s: %w", nodeID, err)
 		}
@@ -579,8 +598,8 @@ func (r *Repo) deleteLedgerChunk(ctx context.Context, chunk []ledgerRow, watched
 
 // sortedKeyIDs orders the carryover writes so a prune produces the same
 // statement sequence every run. It serves both tables: the key and the provider
-// dimension are each a map from row id to carried tokens.
-func sortedKeyIDs(carried map[string]int64) []string {
+// dimension are each a map from row id to the amount that row carried.
+func sortedKeyIDs(carried map[string]ledgerCarryAmount) []string {
 	ids := make([]string, 0, len(carried))
 	for id := range carried {
 		ids = append(ids, id)
