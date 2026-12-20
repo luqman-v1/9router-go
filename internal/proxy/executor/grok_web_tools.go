@@ -87,7 +87,7 @@ func grokSemanticToolKey(name string, args map[string]any) string {
 
 func grokNormalizeLike(value any) string {
 	if s, ok := value.(string); ok {
-		lower := regexp.MustCompile(`\s+`).ReplaceAllString(s, " ")
+		lower := grokWhitespaceRunRE.ReplaceAllString(s, " ")
 		lower = strings.NewReplacer("\"", "", "'", "", "`", "").Replace(lower)
 		return strings.ToLower(lower)
 	}
@@ -234,6 +234,20 @@ var (
 	grokSearchFileRE  = regexp.MustCompile(`\b(glob|grep|search files?|file search|content search)\b`)
 	grokEditWriteRE   = regexp.MustCompile(`\b(edit|write|patch|modify|apply)\b`)
 	grokAgentTaskRE   = regexp.MustCompile(`\b(task|agent|delegate|subagent)\b`)
+
+	// The per-intent scorer patterns (grokToolScore) and the normalizer's
+	// whitespace run used to be compiled inline on every call, once per
+	// declared tool per request (issue #2823).
+	grokBashIntentText      = regexp.MustCompile(`bash|shell|terminal|command|execute|run`)
+	grokBashIntentName      = regexp.MustCompile(`read|search|grep|web|http|browser|context|note|memory`)
+	grokFileReadIntentText  = regexp.MustCompile(`read.*file|file.*read|filesystem`)
+	grokFileReadAntiText    = regexp.MustCompile(`write|edit|delete|remove|bash|shell|command`)
+	grokUrlFetchIntentName  = regexp.MustCompile(`webfetch|web_fetch|fetch|browse|browse_page|read_url|url_fetch|page`)
+	grokUrlFetchIntentText  = regexp.MustCompile(`fetch|browse|url|web page|page content|extract.*url|read.*url`)
+	grokSearchIntentName    = regexp.MustCompile(`websearch|web_search|search`)
+	grokWebSearchIntentText = regexp.MustCompile(`web.*search|search.*web|internet|browse`)
+	grokWebSearchAntiText   = regexp.MustCompile(`file|bash|shell|command|write|edit`)
+	grokWhitespaceRunRE     = regexp.MustCompile(`\s+`)
 )
 
 func grokIsMetaOrInfrastructureTool(tool grokClientTool) bool {
@@ -262,8 +276,11 @@ func grokIsFileReadTool(tool grokClientTool) bool {
 		!grokFileNotReadRE.MatchString(text)
 }
 
+// grokWantsURLFetch reports whether the user text carries a URL to fetch.
+// strings.Contains on the two schemes matches exactly what the `https?://`
+// pattern did, without compiling it per call.
 func grokWantsURLFetch(text string) bool {
-	return regexp.MustCompile(`https?://`).MatchString(text)
+	return strings.Contains(text, "https://") || strings.Contains(text, "http://")
 }
 
 func grokIsUrlFetchTool(tool grokClientTool) bool {
