@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, getAuthHeaders, normalizeLastError, type ProviderConnection, type ProviderNode } from '../../api/client'
   import { PROVIDER_CATALOG } from '../../lib/providers'
+  import { createStaleGuard } from '../../lib/staleGuard'
   import {
     USAGE_SECTION_BY_TAB,
     USAGE_SECTION_BY_VALUE,
@@ -149,10 +150,17 @@
    * replace: replacing would blank the table for four seconds out of every
    * five.
    */
+  // A period switch or a poll can overtake an in-flight read, and the older
+  // response resolving last would merge a previous window's totals under the
+  // new period's heading. Each loader takes a ticket and discards its writes
+  // once a newer read has started.
+  const statsGuard = createStaleGuard()
   async function loadStats(targetPeriod: Period, views?: string) {
+    const seq = statsGuard.next()
     isFetching = true
     try {
       const res = await api.getUsageStats(targetPeriod, views)
+      if (!statsGuard.isCurrent(seq)) return
       if (res) {
         statsError = ''
         // A totals-only poll carries empty breakdown maps, so only the fields
@@ -191,6 +199,7 @@
         }
       }
     } catch (err) {
+      if (!statsGuard.isCurrent(seq)) return
       // A broken read used to arrive as a zeroed 200 and land on screen as
       // "no traffic this period". The server now answers 500, so the failure
       // has to be named here or it vanishes into the console while the
@@ -198,27 +207,33 @@
       statsError = normalizeLastError(err) || 'Usage could not be loaded.'
       console.error('Failed to load usage stats:', err)
     } finally {
-      isFetching = false
+      if (statsGuard.isCurrent(seq)) isFetching = false
     }
   }
 
+  // Same guard for the paged table: two quick page clicks resolve out of
+  // order, and the older response would flip the pager back to its page.
+  const detailsGuard = createStaleGuard()
   async function loadDetails(page = 1, window: Period = period) {
+    const seq = detailsGuard.next()
     detailsLoading = true
     detailsError = ''
     try {
       const limit = 20
       const offset = (page - 1) * limit
       const res = await api.getRequestDetails(limit, offset, window)
+      if (!detailsGuard.isCurrent(seq)) return
       if (res && Array.isArray(res.details)) {
         details = res.details
         detailsTotal = res.total || 0
         detailsPage = page
       }
     } catch (err) {
+      if (!detailsGuard.isCurrent(seq)) return
       detailsError = normalizeLastError(err) || 'Request details could not be loaded.'
       console.error('Failed to load request details:', err)
     } finally {
-      detailsLoading = false
+      if (detailsGuard.isCurrent(seq)) detailsLoading = false
     }
   }
 
