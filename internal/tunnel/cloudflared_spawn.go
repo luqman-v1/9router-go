@@ -75,6 +75,16 @@ func spawnCloudflared(bin string, opts SpawnOptions) (*SpawnResult, error) {
 		return nil, fmt.Errorf("tunnel.spawnCloudflared: record pid: %w", err)
 	}
 
+	// Reap the child so it does not linger as a zombie once it exits.
+	//
+	// This must run concurrently with the quick-tunnel await below, not after
+	// it: cmd.ProcessState is only set by Wait, and the poll inside
+	// awaitQuickTunnelURL reads it to fail fast on a connector that died
+	// before assigning a URL. A reaper started after the await let every dead
+	// connector block the full 90s budget. The pipes keep draining — Wait
+	// closes them at exit, ending the scan goroutines.
+	go func() { _ = cmd.Wait() }()
+
 	res := &SpawnResult{Cmd: cmd}
 
 	if opts.QuickTunnel {
@@ -99,8 +109,6 @@ func spawnCloudflared(bin string, opts SpawnOptions) (*SpawnResult, error) {
 		go drainToLog(io.TeeReader(stderr, outputTail))
 	}
 
-	// Reap the child so it does not linger as a zombie once it exits.
-	go func() { _ = cmd.Wait() }()
 	return res, nil
 }
 
