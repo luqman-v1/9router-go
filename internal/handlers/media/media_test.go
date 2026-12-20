@@ -32,6 +32,16 @@ func TestBuildEmbeddingsURL(t *testing.T) {
 			baseURL: "https://api.openai.com",
 			want:    "https://api.openai.com/embeddings",
 		},
+		{
+			name:    "base URL already names the embeddings lane (voyage)",
+			baseURL: "https://api.voyageai.com/v1/embeddings",
+			want:    "https://api.voyageai.com/v1/embeddings",
+		},
+		{
+			name:    "already-suffixed base URL with trailing slash",
+			baseURL: "https://api.jina.ai/v1/embeddings/",
+			want:    "https://api.jina.ai/v1/embeddings",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

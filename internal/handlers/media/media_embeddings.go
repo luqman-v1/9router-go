@@ -153,7 +153,15 @@ func buildEmbeddingsURL(baseURL string) string {
 	if strings.Contains(baseURL, "/chat/completions") {
 		return strings.Replace(baseURL, "/chat/completions", "/embeddings", 1)
 	}
-	return strings.TrimRight(baseURL, "/") + "/embeddings"
+	base := strings.TrimRight(baseURL, "/")
+	// Voyage and Jina connections store the full embeddings endpoint as their
+	// base URL (https://api.voyageai.com/v1/embeddings, …jina.ai/v1/embeddings).
+	// Appending another /embeddings dialled …/v1/embeddings/embeddings, which
+	// both providers answer with a 404.
+	if strings.HasSuffix(base, "/embeddings") {
+		return base
+	}
+	return base + "/embeddings"
 }
 
 // buildOllamaEmbeddingsURL resolves a local Ollama daemon's /v1/embeddings
