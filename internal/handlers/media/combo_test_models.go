@@ -63,6 +63,13 @@ func (h *MediaHandler) HandleComboTestModels(w http.ResponseWriter, r *http.Requ
 	if kind == "" {
 		kind = "llm"
 	}
+	// An explicit kind in the request is the caller naming the lane it wants
+	// probed; the stored combo kind is only a default, so it must not override
+	// it. The dashboard's embedding pages send kind=embedding for a combo whose
+	// stored kind is "llm", and losing that spelling probed chat against an
+	// embedding model — a 400 that reads as "0/2 Alive" for a perfectly healthy
+	// combo.
+	explicitKind := req.Kind != ""
 
 	models := req.Models
 	if len(models) == 0 && comboID != "" && comboID != "draft" {
@@ -78,7 +85,7 @@ func (h *MediaHandler) HandleComboTestModels(w http.ResponseWriter, r *http.Requ
 		if combo.Models != "" {
 			_ = json.Unmarshal([]byte(combo.Models), &models)
 		}
-		if combo.Kind != nil && *combo.Kind != "" {
+		if !explicitKind && combo.Kind != nil && *combo.Kind != "" {
 			kind = *combo.Kind
 		}
 	}
