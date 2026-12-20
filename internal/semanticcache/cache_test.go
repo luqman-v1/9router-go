@@ -2,6 +2,7 @@ package semanticcache
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"fmt"
 	"sync"
 	"testing"
@@ -352,5 +353,33 @@ func TestSemanticCache_InvalidateByModelAndPrefix(t *testing.T) {
 	// Both filters with nothing left to match.
 	if got := cache.InvalidateByModelAndPrefix(ctx, "gpt-4o", "abc"); got != 0 {
 		t.Fatalf("both-filters invalidate = %d, want 0", got)
+	}
+}
+
+// response_format shapes the completion without touching the prompt, so a
+// cached plain-text body must never be served to a json_object request. The
+// request is decoded from a real body because the field rides the wire JSON.
+func TestSemanticCache_ResponseFormatMustMiss(t *testing.T) {
+	cache := New(Config{
+		Enabled:    true,
+		TTL:        time.Hour,
+		MaxEntries: 10,
+	}, nil)
+	ctx := context.Background()
+
+	plain := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+	}
+	if err := cache.Store(ctx, plain, []byte(`{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"Hi"}}]}`), "application/json"); err != nil {
+		t.Fatalf("Store: %v", err)
+	}
+
+	var withFormat translator.OpenAIRequest
+	if err := json.Unmarshal([]byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"response_format":{"type":"json_object"}}`), &withFormat); err != nil {
+		t.Fatalf("decode response_format request: %v", err)
+	}
+	if _, _, hit := cache.Lookup(ctx, &withFormat); hit {
+		t.Fatal("a response_format request was served the plain request's cached body")
 	}
 }
