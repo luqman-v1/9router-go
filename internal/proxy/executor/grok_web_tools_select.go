@@ -2,7 +2,6 @@ package executor
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	json "encoding/json/v2"
@@ -262,10 +261,10 @@ func grokToolScore(tool grokClientTool, intent, lastUserText string) int {
 		if propNames["command"] || propNames["cmd"] {
 			score += 60
 		}
-		if regexp.MustCompile(`bash|shell|terminal|command|execute|run`).MatchString(text) {
+		if grokBashIntentText.MatchString(text) {
 			score += 25
 		}
-		if regexp.MustCompile(`read|search|grep|web|http|browser|context|note|memory`).MatchString(name) {
+		if grokBashIntentName.MatchString(name) {
 			score -= 50
 		}
 	case "readFile":
@@ -279,10 +278,10 @@ func grokToolScore(tool grokClientTool, intent, lastUserText string) int {
 		if propNames["filepath"] || propNames["file_path"] || propNames["path"] {
 			score += 50
 		}
-		if regexp.MustCompile(`read.*file|file.*read|filesystem`).MatchString(text) {
+		if grokFileReadIntentText.MatchString(text) {
 			score += 25
 		}
-		if regexp.MustCompile(`write|edit|delete|remove|bash|shell|command`).MatchString(text) {
+		if grokFileReadAntiText.MatchString(text) {
 			score -= 50
 		}
 	case "webSearch", "browsePage":
@@ -293,16 +292,16 @@ func grokToolScore(tool grokClientTool, intent, lastUserText string) int {
 			if !grokIsUrlFetchTool(tool) {
 				score -= 60
 			}
-			if regexp.MustCompile(`webfetch|web_fetch|fetch|browse|browse_page|read_url|url_fetch|page`).MatchString(name) {
+			if grokUrlFetchIntentName.MatchString(name) {
 				score += 140
 			}
 			if propNames["url"] || propNames["uri"] {
 				score += 90
 			}
-			if regexp.MustCompile(`fetch|browse|url|web page|page content|extract.*url|read.*url`).MatchString(text) {
+			if grokUrlFetchIntentText.MatchString(text) {
 				score += 55
 			}
-			if regexp.MustCompile(`websearch|web_search|search`).MatchString(name) && !propNames["url"] && !propNames["uri"] {
+			if grokSearchIntentName.MatchString(name) && !propNames["url"] && !propNames["uri"] {
 				score -= 80
 			}
 		}
@@ -316,10 +315,10 @@ func grokToolScore(tool grokClientTool, intent, lastUserText string) int {
 		if propNames["query"] || propNames["search"] {
 			score += 50
 		}
-		if regexp.MustCompile(`web.*search|search.*web|internet|browse`).MatchString(text) {
+		if grokWebSearchIntentText.MatchString(text) {
 			score += 25
 		}
-		if regexp.MustCompile(`file|bash|shell|command|write|edit`).MatchString(text) {
+		if grokWebSearchAntiText.MatchString(text) {
 			score -= 50
 		}
 	}
