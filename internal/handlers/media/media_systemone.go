@@ -258,12 +258,14 @@ func (h *MediaHandler) trySystemoneConn(
 		return &mediaForwardAttemptErr{status: http.StatusBadGateway, jsonMsg: clientErr.Error(), retryable: true}
 	}
 	resp, err := client.Do(req)
-	if err != nil && r.Context().Err() == nil {
+	if err != nil && r.Context().Err() == nil && shouldRetryDirect(connData) {
 		// Transport-level failure only (proxy block, DNS, reset): retry once
 		// direct before failing. A real upstream status (e.g. 403 account
 		// verification) must surface — retrying direct against the same
 		// target would mask it. A canceled request is neither: the caller is
-		// gone, so the retry would make a fresh connection for nobody.
+		// gone, so the retry would make a fresh connection for nobody. A
+		// connection that carries an egress override is never retried direct:
+		// the same credentials would leave from the host's real IP.
 		directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody))
 		if err2 == nil {
 			directReq.Header = req.Header.Clone()

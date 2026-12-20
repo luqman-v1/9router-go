@@ -224,7 +224,7 @@ func TestDoDirectOrClient_RewindsPostBodyAndHonorsCancel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("new request: %v", err)
 		}
-		resp, err := doDirectOrClient(context.Background(), failingClient, req)
+		resp, err := doDirectOrClient(context.Background(), failingClient, req, true)
 		if err != nil {
 			t.Fatalf("doDirectOrClient unexpected error: %v", err)
 		}
@@ -258,7 +258,7 @@ func TestDoDirectOrClient_RewindsPostBodyAndHonorsCancel(t *testing.T) {
 		}
 
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, strings.NewReader("payload"))
-		resp, err := doDirectOrClient(ctx, failingClient, req)
+		resp, err := doDirectOrClient(ctx, failingClient, req, true)
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
@@ -282,7 +282,7 @@ func TestDoDirectOrClient_RewindsPostBodyAndHonorsCancel(t *testing.T) {
 		t.Cleanup(func() { directHTTPClient = origDirect })
 
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://example.invalid", nil)
-		resp, err := doDirectOrClient(context.Background(), nil, req)
+		resp, err := doDirectOrClient(context.Background(), nil, req, true)
 		if resp != nil {
 			_ = resp.Body.Close()
 		}

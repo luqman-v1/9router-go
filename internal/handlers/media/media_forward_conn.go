@@ -328,7 +328,7 @@ func (h *MediaHandler) tryMediaForwardConn(
 		}
 	}
 	start := time.Now()
-	resp, err := doDirectOrClient(r.Context(), client, req)
+	resp, err := doDirectOrClient(r.Context(), client, req, shouldRetryDirect(connData))
 	if err != nil {
 		log.Error("media", "upstream request failed", "endpoint", endpoint, "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connIDStr, "error", err)
 		return &mediaForwardAttemptErr{
