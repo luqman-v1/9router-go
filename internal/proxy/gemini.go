@@ -110,15 +110,6 @@ func geminiNativeRequestBody(ctx context.Context, cfg *providers.ProviderConfig,
 	return sendBody, isStream, nil
 }
 
-// geminiErrorLogBody trims an upstream error body for logging. A structured
-// Antigravity ToS verdict is replaced so an appeal token cannot reach logs.
-func geminiErrorLogBody(status int, body []byte, limit int) string {
-	if providers.IsAntigravityStructuredTOS(status, body) {
-		return "Antigravity account unavailable due to a terms of service violation"
-	}
-	return string(body[:min(limit, len(body))])
-}
-
 // sendGeminiNative posts an already-translated Gemini-native body (the plain
 // request, the Cloud Code envelope or the Antigravity envelope) and runs the
 // lane's error handling: the bare-429 re-send, the thought-signature fallbacks
@@ -271,12 +262,6 @@ func sendGeminiNative(
 									if respRetry.StatusCode == http.StatusTooManyRequests && isBareResourceExhausted(errBodyRetry) {
 										antigravityRememberBare429Refusal(ctx, rewrapped, respRetry)
 									}
-									if providers.IsAntigravityStructuredTOS(respRetry.StatusCode, errBodyRetry) {
-										// The retry produced an account verdict, not another quota error.
-										// Never log its body: an appeal link can contain a token.
-										log.Warn("gemini", "retry returned account ToS verdict", "status", respRetry.StatusCode)
-										return nil, &UpstreamError{StatusCode: respRetry.StatusCode, Body: errBodyRetry, Header: respRetry.Header}
-									}
 									log.Warn("gemini", "retry with moved systemInstruction also failed", "status", respRetry.StatusCode, "body", string(errBodyRetry[:min(500, len(errBodyRetry))]))
 									// Return the original 429 so the combo loop can rotate.
 									return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header}
@@ -308,12 +293,7 @@ func sendGeminiNative(
 			log.Warn("gemini", "upstream 400 request", "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(500, len(errBody))]), "preview", string(preview))
 		}
 		if bytes.Contains(errBody, []byte("thought signature")) || bytes.Contains(errBody, []byte("Thought signature")) {
-			if providers.IsAntigravityStructuredTOS(resp.StatusCode, errBody) {
-				// The original answer was already an account verdict; signature
-				// recovery must not replace it.
-				return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header}
-			}
-			log.Warn("gemini", "thought-signature request", "model", modelName, "bytes", len(sendBody), "error", geminiErrorLogBody(resp.StatusCode, errBody, 200))
+			log.Warn("gemini", "thought-signature request", "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(200, len(errBody))]))
 			preview := sendBody
 			if len(preview) > 4000 {
 				preview = preview[:4000]
@@ -342,7 +322,7 @@ func sendGeminiNative(
 						}
 						errBody2, _ := io.ReadAll(io.LimitReader(resp2.Body, constants.UpstreamErrLimit))
 						_ = resp2.Body.Close()
-						log.Warn("gemini", "retry with default thoughtSignature also failed", "status", resp2.StatusCode, "body", geminiErrorLogBody(resp2.StatusCode, errBody2, 500))
+						log.Warn("gemini", "retry with default thoughtSignature also failed", "status", resp2.StatusCode, "body", string(errBody2[:min(500, len(errBody2))]))
 						// Fall through to try stripping as last resort
 						if bytes.Contains(errBody2, []byte("thought signature")) || bytes.Contains(errBody2, []byte("Thought signature")) {
 							stripped := translator.StripThoughtSignatures(replaced)
@@ -363,7 +343,7 @@ func sendGeminiNative(
 										}
 										errBody3, _ := io.ReadAll(io.LimitReader(resp3.Body, constants.UpstreamErrLimit))
 										_ = resp3.Body.Close()
-										log.Warn("gemini", "retry without thoughtSignature also failed", "status", resp3.StatusCode, "body", geminiErrorLogBody(resp3.StatusCode, errBody3, 500))
+										log.Warn("gemini", "retry without thoughtSignature also failed", "status", resp3.StatusCode, "body", string(errBody3[:min(500, len(errBody3))]))
 										return nil, &UpstreamError{StatusCode: resp3.StatusCode, Body: errBody3, Header: resp3.Header}
 									}
 								}

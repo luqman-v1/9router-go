@@ -426,7 +426,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						}
 					}
 				}
-				RecordAttemptFromContext(ctx, connID, connObjName(picked), modelInfo.Provider, modelInfo.Model, 0, redactStructuredTOSError(modelInfo.Provider, fwdErr), time.Since(attemptStart).Milliseconds())
+				RecordAttemptFromContext(ctx, connID, connObjName(picked), modelInfo.Provider, modelInfo.Model, 0, fwdErr, time.Since(attemptStart).Milliseconds())
 				if fwdErr != nil && connID != "" {
 					tried = append(tried, connID)
 				}
@@ -550,14 +550,6 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) {
-						// A structured Antigravity ToS verdict applies to the account,
-						// not to this request: park it even when this combo's fallback
-						// triggers exclude 403.
-						if h.quarantineAntigravityTOS(ctx, modelInfo.Provider, connID, ue) {
-							retry.note(ue)
-							lastErr = ue
-							continue
-						}
 						// A 410 naming a dead model is a routing fact, not an account
 						// fault: every connection to this provider answers the same
 						// way. Record it, then leave this entry for the next combo

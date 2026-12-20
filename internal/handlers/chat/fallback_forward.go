@@ -98,23 +98,6 @@ func resolveExecutor(
 	return nil
 }
 
-// antigravityTOSSafeBody is the fixed replacement for a structured Antigravity
-// ToS verdict body, so an appeal token cannot reach logs, traces, or stored
-// attempt diagnostics.
-const antigravityTOSSafeBody = `{"error":{"code":403,"status":"PERMISSION_DENIED","message":"Antigravity account unavailable due to a terms of service violation","details":[{"reason":"TOS_VIOLATION"}]}}`
-
-// redactStructuredTOSError returns err unchanged unless it is a structured
-// Antigravity ToS verdict, in which case it returns a copy with a fixed body.
-func redactStructuredTOSError(provider string, err error) error {
-	var ue *upstreamError
-	if provider != "antigravity" || !errors.As(err, &ue) || !providers.IsAntigravityStructuredTOS(ue.StatusCode, ue.Body) {
-		return err
-	}
-	safe := *ue
-	safe.Body = []byte(antigravityTOSSafeBody)
-	return &safe
-}
-
 func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	ctx, w := f.Ctx, f.W
 	provider, model := f.Provider, f.Model
@@ -1041,12 +1024,6 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 	}
 
-	// Keep the verdict, but discard untrusted fields before diagnostics.
-	// Probes still receive the original body for their existing appeal flow.
-	logErr := redactStructuredTOSError(provider, fwdErr)
-	if !handlerutil.IsProbeContext(ctx) {
-		fwdErr = logErr
-	}
 	latencyMs := time.Since(start).Milliseconds()
 
 	// Lightweight request trace for /debug/traces (provider/model latency).
@@ -1228,7 +1205,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			RTKCategoryCounts:     rtkCategoryCounts,
 		},
 		usage,
-		logErr,
+		fwdErr,
 		latencyMs,
 		body,
 		metrics,
@@ -1240,7 +1217,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}, identity...)...)
 	} else if projectProbeCached(connectionID) {
 		log.Debug("fallback", "upstream skipped (cached no-project)", append([]any{
-			"provider", provider, "model", model, "error", logErr,
+			"provider", provider, "model", model, "error", fwdErr,
 		}, identity...)...)
 	} else if errors.As(fwdErr, &zc) {
 		log.Warn("fallback", "upstream returned zero usable content", append([]any{
@@ -1250,7 +1227,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	} else {
 		log.Warn("fallback", "upstream failed", append([]any{
 			"provider", provider, "model", model,
-			"status", statusCode, "error", logErr,
+			"status", statusCode, "error", fwdErr,
 		}, identity...)...)
 	}
 

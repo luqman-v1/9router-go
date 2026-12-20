@@ -43,30 +43,6 @@ var appealURLRegexp = regexp.MustCompile(`(?i)https:(?:\\/\\/|//)(?:accounts\.go
 // boundary.
 var redactURLRegexp = regexp.MustCompile(`(?i)https:(?:\\/\\/|//)(?:accounts\.google\.com|forms\.gle|docs\.google\.com(?:/|\\/)forms)(?:/|\\/)[^\s"<>]*`)
 
-// IsAntigravityStructuredTOS identifies only an explicit structured ToS verdict.
-// The broader probe classifier below intentionally retains its own heuristics.
-func IsAntigravityStructuredTOS(status int, body []byte) bool {
-	if status != http.StatusForbidden {
-		return false
-	}
-	var response struct {
-		Error struct {
-			Details []struct {
-				Reason string `json:"reason"`
-			} `json:"details"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(body, &response) != nil {
-		return false
-	}
-	for _, detail := range response.Error.Details {
-		if detail.Reason == "TOS_VIOLATION" {
-			return true
-		}
-	}
-	return false
-}
-
 // IsAntigravityTOSViolation reports whether an upstream answer is Google's
 // permanent Antigravity TOS ban: status 403 and a body that either names
 // reason TOS_VIOLATION, pairs cloudcode-pa.googleapis.com with
