@@ -76,6 +76,65 @@ func TestBlockedIPsCRUD(t *testing.T) {
 	}
 }
 
+// TestIsIPBlocked_WarmCacheServesWithinTTL pins the in-process set the
+// blocked-IP gate reads from: once a lookup has warmed the cache, a write that
+// reaches the kv scope from outside this process is not served until the TTL
+// re-read — that is the trade that keeps the per-request gate off SQLite.
+// BlockIP and UnblockIP invalidate in-process (TestBlockedIPsCRUD); the
+// foreign-write path here is what a second gateway instance produces.
+func TestIsIPBlocked_WarmCacheServesWithinTTL(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+
+	// Warm the cache.
+	if _, err := repo.IsIPBlocked("203.0.113.7"); err != nil {
+		t.Fatalf("warm IsIPBlocked: %v", err)
+	}
+
+	// A write from outside this process: straight to the kv scope, with no
+	// in-process invalidation.
+	if err := repo.SetKV(ScopeBlockedIPs, "203.0.113.7", `{"ip":"203.0.113.7"}`); err != nil {
+		t.Fatalf("SetKV: %v", err)
+	}
+
+	blocked, err := repo.IsIPBlocked("203.0.113.7")
+	if err != nil {
+		t.Fatalf("IsIPBlocked with warm cache: %v", err)
+	}
+	if blocked {
+		t.Fatal("a warm cache served a write from outside the process")
+	}
+}
+
+// TestIsIPBlocked_ExpiredCacheReReads pins the TTL half: once the cache is
+// stale the next lookup re-reads the scope, which is how a second process on
+// the same database converges on the first one's writes.
+func TestIsIPBlocked_ExpiredCacheReReads(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+
+	if _, err := repo.IsIPBlocked("203.0.113.7"); err != nil {
+		t.Fatalf("warm IsIPBlocked: %v", err)
+	}
+	if err := repo.SetKV(ScopeBlockedIPs, "203.0.113.7", `{"ip":"203.0.113.7"}`); err != nil {
+		t.Fatalf("SetKV: %v", err)
+	}
+
+	old := blockedIPCacheTTL
+	blockedIPCacheTTL = 0
+	t.Cleanup(func() { blockedIPCacheTTL = old })
+
+	blocked, err := repo.IsIPBlocked("203.0.113.7")
+	if err != nil {
+		t.Fatalf("IsIPBlocked after TTL: %v", err)
+	}
+	if !blocked {
+		t.Fatal("an expired cache did not re-read the scope")
+	}
+}
+
 func TestListBlockedIPsDeterministicOrder(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()
