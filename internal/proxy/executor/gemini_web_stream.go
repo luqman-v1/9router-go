@@ -219,7 +219,7 @@ func (e *geminiWebEmitter) writeResponsesFrame(frame []byte) error {
 
 // markTTFT records the first byte the client will see, once.
 func (e *geminiWebEmitter) markTTFT() {
-	markTTFT(e.req, e.req.StartTime)
+	markTTFT(e.req.TTFT, e.req.StartTime)
 }
 
 // finish closes a stream that was written as it went.

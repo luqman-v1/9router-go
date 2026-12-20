@@ -68,7 +68,7 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 
 				out := ProcessCodexEvent(data, state, responseID, created)
 				for _, chunk := range out {
-					markTTFT(req, req.StartTime)
+					markTTFT(req.TTFT, req.StartTime)
 					if req.ResponseBuf != nil {
 						_, _ = req.ResponseBuf.Write([]byte(chunk))
 					}
@@ -138,7 +138,7 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 				if translated == nil {
 					continue
 				}
-				markTTFT(req, req.StartTime)
+				markTTFT(req.TTFT, req.StartTime)
 				if req.ResponseBuf != nil {
 					_, _ = req.ResponseBuf.Write(translated)
 				}

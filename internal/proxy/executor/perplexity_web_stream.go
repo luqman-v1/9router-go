@@ -237,9 +237,9 @@ func streamPplxAsOpenAI(ctx context.Context, w http.ResponseWriter, body io.Read
 		// TTFT is the first semantic token: skip the role-only delta above
 		// and stamp this chunk when a thinking or content delta is emitted.
 		if _, hasContent := delta["content"]; hasContent {
-			markTTFT(req, req.StartTime)
+			markTTFT(req.TTFT, req.StartTime)
 		} else if _, hasReasoning := delta["reasoning_content"]; hasReasoning {
-			markTTFT(req, req.StartTime)
+			markTTFT(req.TTFT, req.StartTime)
 		}
 		frame := append(append([]byte("data: "), raw...), []byte("\n\n")...)
 		if req != nil && req.ResponseBuf != nil {
