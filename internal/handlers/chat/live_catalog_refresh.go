@@ -456,11 +456,3 @@ func StartBackgroundLiveCatalogRefresh(ctx context.Context, repo *db.Repo) {
 		}
 	}()
 }
-
-// errLiveCatalogUnavailable marks a connection whose discovery produced
-// nothing; the refresh endpoint reports the last such error.
-var errLiveCatalogUnavailable = &liveCatalogError{"live catalog unavailable"}
-
-type liveCatalogError struct{ msg string }
-
-func (e *liveCatalogError) Error() string { return e.msg }
