@@ -273,6 +273,45 @@ func TestBuildCacheKeySeparatesNamespace(t *testing.T) {
 	}
 }
 
+// Content is free text that routinely contains newlines, so bare separators
+// let one message read as two: [system "a", user "b"] hashed to the same
+// stream as [system "a\nuser:b"] and served one conversation's body to the
+// other. Length framing must make every segment self-delimiting.
+func TestBuildCacheKey_FramesVariableLengthSegments(t *testing.T) {
+	two := &translator.OpenAIRequest{
+		Model: "gpt-4o",
+		Messages: []translator.OpenAIMessage{
+			{Role: "system", Content: "a"},
+			{Role: "user", Content: "b"},
+		},
+	}
+	one := &translator.OpenAIRequest{
+		Model: "gpt-4o",
+		Messages: []translator.OpenAIMessage{
+			{Role: "system", Content: "a\nuser:b"},
+		},
+	}
+	if BuildCacheKey("", two, nil, "") == BuildCacheKey("", one, nil, "") {
+		t.Error("a single message embedding role prefixes shares the key with the two-message conversation it mimics")
+	}
+
+	withReasoning := &translator.OpenAIRequest{
+		Model: "gpt-4o",
+		Messages: []translator.OpenAIMessage{
+			{Role: "user", ReasoningContent: "r", Content: "b"},
+		},
+	}
+	embedded := &translator.OpenAIRequest{
+		Model: "gpt-4o",
+		Messages: []translator.OpenAIMessage{
+			{Role: "user", Content: "reasoning:r\nb"},
+		},
+	}
+	if BuildCacheKey("", withReasoning, nil, "") == BuildCacheKey("", embedded, nil, "") {
+		t.Error("an embedded reasoning: sub-label shares the key with a real reasoning field")
+	}
+}
+
 // response_format and n shape the completion while leaving the prompt bytes
 // identical, so the key must fold them: a json_object request must not be
 // served the plain-text body cached for its field-less twin. Both ride real
