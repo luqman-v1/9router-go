@@ -53,17 +53,41 @@ func (r *Repo) UpdateConnectionLastUsed(connectionID string) error {
 }
 
 // stampConnection writes a rotation stamp strictly greater than every stamp
-// already stored, reading the current maximum and writing the new value under a
-// single SQLite write lock.
+// already stored, reading the current maximum and writing the new value under
+// a single write lock.
 //
-// The lock is taken up front by BEGIN IMMEDIATE. A deferred transaction would
-// only acquire it at the UPDATE — after MAX had been read — so two processes
-// sharing one database could both read the same maximum and mint the same stamp
-// for two different rows, reintroducing the tie the selector cannot break. Under
-// this the guarantee also survives a restart, because the stamps live in the rows
-// and not in process memory.
+// The lock is taken up front — BEGIN IMMEDIATE on SQLite, a transaction-wide
+// SHARE ROW EXCLUSIVE table lock on PostgreSQL — before the maximum is read. A
+// deferred transaction would only acquire it at the UPDATE — after MAX had
+// been read — so two processes sharing one database could both read the same
+// maximum and mint the same stamp for two different rows, reintroducing the
+// tie the selector cannot break. Under this the guarantee also survives a
+// restart, because the stamps live in the rows and not in process memory.
 func (r *Repo) stampConnection(connectionID string, consecutive int, increment bool) (string, error) {
 	ctx := context.Background()
+
+	if engineOf(r.db) == EnginePostgres {
+		tx, err := r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return "", fmt.Errorf("stamp connection %s: begin: %w", connectionID, err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		// FOR UPDATE cannot take the lock: aggregates are not allowed in FOR
+		// UPDATE, and a row lock on one arbitrary row would not serialise two
+		// stampers updating different rows. SHARE ROW EXCLUSIVE is BEGIN
+		// IMMEDIATE's twin: every other writer waits, plain readers pass.
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE providerConnections IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return "", fmt.Errorf("stamp connection %s: lock table: %w", connectionID, err)
+		}
+		stamp, err := writeRotationStamp(ctx, tx, connectionID, consecutive, increment)
+		if err != nil {
+			return "", err
+		}
+		if err := tx.Commit(); err != nil {
+			return "", fmt.Errorf("stamp connection %s: commit: %w", connectionID, err)
+		}
+		return stamp, nil
+	}
 
 	conn, err := r.db.Conn(ctx)
 	if err != nil {
@@ -81,8 +105,31 @@ func (r *Repo) stampConnection(connectionID string, consecutive int, increment b
 		}
 	}()
 
+	stamp, err := writeRotationStamp(ctx, conn, connectionID, consecutive, increment)
+	if err != nil {
+		return "", err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return "", fmt.Errorf("stamp connection %s: commit: %w", connectionID, err)
+	}
+	committed = true
+
+	return stamp, nil
+}
+
+// stampWrite is the executor one stamp transaction runs on: *sql.Conn on
+// SQLite, *sql.Tx on PostgreSQL.
+type stampWrite interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// writeRotationStamp is the engine-neutral body of stampConnection: read the
+// stored maximum, mint the next stamp, write the row. The caller owns the
+// transaction and the lock around it.
+func writeRotationStamp(ctx context.Context, w stampWrite, connectionID string, consecutive int, increment bool) (string, error) {
 	var previous sql.NullString
-	if err := conn.QueryRowContext(ctx, `SELECT MAX(lastUsedAt) FROM providerConnections`).Scan(&previous); err != nil {
+	if err := w.QueryRowContext(ctx, `SELECT MAX(lastUsedAt) FROM providerConnections`).Scan(&previous); err != nil {
 		return "", fmt.Errorf("stamp connection %s: read stored stamp: %w", connectionID, err)
 	}
 	stamp := nextRotationStamp(previous.String)
@@ -97,14 +144,9 @@ func (r *Repo) stampConnection(connectionID string, consecutive int, increment b
 		query = `UPDATE providerConnections SET lastUsedAt = ?, consecutiveUseCount = COALESCE(consecutiveUseCount, 0) + 1 WHERE id = ?`
 		args = []any{stamp, connectionID}
 	}
-	if _, err := conn.ExecContext(ctx, query, args...); err != nil {
+	if _, err := w.ExecContext(ctx, query, args...); err != nil {
 		return "", fmt.Errorf("stamp connection %s: write stamp: %w", connectionID, err)
 	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return "", fmt.Errorf("stamp connection %s: commit: %w", connectionID, err)
-	}
-	committed = true
-
 	return stamp, nil
 }
 

@@ -410,6 +410,7 @@ var usageLedgerTables = []tableDef{
 		columns: [][2]string{
 			{"keyId", "TEXT PRIMARY KEY"},
 			{"tokens", "INTEGER NOT NULL DEFAULT 0"},
+			{"costMicros", "INTEGER NOT NULL DEFAULT 0"},
 			{"updatedAt", "TEXT NOT NULL"},
 		},
 	},
@@ -418,6 +419,7 @@ var usageLedgerTables = []tableDef{
 		columns: [][2]string{
 			{"providerId", "TEXT PRIMARY KEY"},
 			{"tokens", "INTEGER NOT NULL DEFAULT 0"},
+			{"costMicros", "INTEGER NOT NULL DEFAULT 0"},
 			{"updatedAt", "TEXT NOT NULL"},
 		},
 	},
