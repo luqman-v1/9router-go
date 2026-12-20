@@ -127,7 +127,7 @@ func sseStream(o sseStreamOpts) error {
 						return
 					}
 					streamUsage = captureUsageFromSSEPayload(ctx, streamUsage, ev.Payload)
-					markTTFT(&Request{TTFT: ttft, StartTime: startTime}, startTime)
+					markTTFT(ttft, startTime)
 					if buf != nil {
 						_, _ = buf.Write(ev.Payload)
 					}
@@ -202,7 +202,7 @@ func sseStream(o sseStreamOpts) error {
 		patchers = append(patchers, o.ExtraPatchers...)
 		var usageAcc sseUsageAccumulator
 		err := proxy.SSECopy(hw, upstream, flusher, func(chunk []byte) {
-			markTTFT(&Request{TTFT: ttft, StartTime: startTime}, startTime)
+			markTTFT(ttft, startTime)
 			if buf != nil {
 				_, _ = buf.Write(chunk)
 			}
@@ -238,7 +238,7 @@ func sseStream(o sseStreamOpts) error {
 		if bytes.Contains(translated, []byte("[DONE]")) {
 			finished = true
 		}
-		markTTFT(&Request{TTFT: ttft, StartTime: startTime}, startTime)
+		markTTFT(ttft, startTime)
 		if buf != nil {
 			_, _ = buf.Write(translated)
 		}

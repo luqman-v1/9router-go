@@ -279,7 +279,7 @@ func StreamChatToResponses(ctx context.Context, w http.ResponseWriter, upstream 
 // step, and flush per event so the client sees them as they arrive.
 func responsesWriter(o sseStreamOpts, hw *proxy.HeartbeatWriter, flusher http.Flusher, startTime time.Time) func([]byte) error {
 	return func(frame []byte) error {
-		markTTFT(&Request{TTFT: o.TTFT, StartTime: startTime}, startTime)
+		markTTFT(o.TTFT, startTime)
 		if o.Buf != nil {
 			_, _ = o.Buf.Write(frame)
 		}

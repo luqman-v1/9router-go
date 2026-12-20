@@ -1,0 +1,6 @@
+### fix(db): return the trust event id without LastInsertId
+
+- Read the inserted trust event's id back through its own kind+subject+level triple (`SELECT id … ORDER BY id DESC LIMIT 1`) instead of `res.LastInsertId()`, which pgx does not answer: on PostgreSQL the INSERT committed and `RecordTrustEvent` then failed, the dashboard notifications intake turned that phantom error into an HTTP 500, and the best-effort quota-pressure / repeated-failed-signins producers swallowed a failure on every new event.
+- Bind the read-back's subject as `''` when the event carries none (the column stores NULL and `COALESCE(subject, '') = NULL` never matches), while the dedupe read keeps its NULL binding so a nil-subject event still records a fresh row instead of deduping — the 3-row contract `TestListTrustEventsFiltersAndOrders` pins.
+- Same pattern as `prompt_templates.go`: `last_insert_rowid` is SQLite-only, so the id must come back through the row itself to work on both engines.
+- Verified with `TestRecordTrustEventPGReturnsInsertedID` against PostgreSQL 16 (fails on base with `trust events: insert id: LastInsertId is not supported by this driver`), the pre-existing PG differential, and the unchanged SQLite dedupe/clear/re-arm tests.
