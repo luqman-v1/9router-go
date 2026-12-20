@@ -256,8 +256,11 @@ type OpenAIResponseChoice struct {
 
 // OpenAIRespMsg holds the message in a non-streaming OpenAI response choice.
 type OpenAIRespMsg struct {
-	Role             string                 `json:"role"`
-	Content          string                 `json:"content"`
+	Role string `json:"role"`
+	// Content is any, not string: Mistral non-stream and several gateways
+	// answer with array-shaped content parts, and a string field fails the
+	// whole Unmarshal (issue #2918). extractContentString handles both shapes.
+	Content          any                    `json:"content"`
 	ReasoningContent string                 `json:"reasoning_content"`
 	ReasonResult     string                 `json:"reason_result"`
 	Reasoning        string                 `json:"reasoning"`
