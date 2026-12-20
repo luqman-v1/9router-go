@@ -311,9 +311,15 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	// Bound the upstream body: a verbose_json reply for a long recording
+	// reaches tens of MB and a misconfigured endpoint can stream indefinitely.
+	const elevenLabsSTTMaxResponse = 32 << 20
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, elevenLabsSTTMaxResponse+1))
 	if err != nil {
 		return fmt.Errorf("read response: %w", err)
+	}
+	if len(respBody) > elevenLabsSTTMaxResponse {
+		return fmt.Errorf("elevenlabs stt response exceeded size limit")
 	}
 	if resp.StatusCode != http.StatusOK {
 		snippet := string(respBody[:min(300, len(respBody))])

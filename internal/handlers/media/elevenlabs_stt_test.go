@@ -487,3 +487,43 @@ func TestElevenLabsNumSpeakers(t *testing.T) {
 		}
 	}
 }
+
+// A verbose_json reply for a long recording reaches tens of MB and a
+// misconfigured endpoint can stream indefinitely: the read must cap the body
+// and fail with an explicit size-limit error instead of buffering whatever
+// arrives (mirrors readCodexSTTResponse's oversize handling).
+func TestHandleSTT_ElevenLabs_OversizeResponseRejected(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		chunk := make([]byte, 1<<20)
+		for i := 0; i < 40; i++ {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(up.Close)
+
+	overrideElevenLabsProvider(t, providers.ProviderConfig{
+		BaseURL:    "https://api.elevenlabs.io",
+		AuthHeader: "xi-api-key",
+		AuthScheme: "raw",
+		STTURL:     up.URL + "/v1/speech-to-text",
+	})
+	handler := newElevenLabsSTTHandler(t)
+
+	body, contentType := buildSTTMultipart(t, map[string]string{"model": "elevenlabs/scribe_v1"})
+	req := httptest.NewRequest("POST", "/v1/audio/transcriptions", body)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+
+	handler.HandleAudioTranscriptions(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "elevenlabs stt response exceeded size limit") {
+		t.Fatalf("expected explicit size-limit error, got: %s", rec.Body.String())
+	}
+}
