@@ -52,6 +52,36 @@ func TestIsAntigravityTOSViolation(t *testing.T) {
 	}
 }
 
+// TestIsAntigravityStructuredTOS pins the narrower classifier used before an
+// account is parked: only an explicit structured 403 verdict qualifies, so a
+// bare sentence in a body or a prose mention cannot quarantine an account.
+func TestIsAntigravityStructuredTOS(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{name: "exact google ban body", status: http.StatusForbidden, body: tosBanBody, want: true},
+		{name: "TOS_VIOLATION reason without metadata", status: http.StatusForbidden, body: `{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"reason":"TOS_VIOLATION"}]}}`, want: true},
+		{name: "ban sentence anywhere is not structured", status: http.StatusForbidden, body: `{"error":{"message":"this service has been disabled in this account for violation"}}`, want: false},
+		{name: "other detail reason", status: http.StatusForbidden, body: `{"error":{"details":[{"reason":"SERVICE_DISABLED"}]}}`, want: false},
+		{name: "reason in message only", status: http.StatusForbidden, body: `{"error":{"message":"TOS_VIOLATION"}}`, want: false},
+		{name: "unrelated 403", status: http.StatusForbidden, body: `{"error":{"message":"Access denied"}}`, want: false},
+		{name: "ban body with 429 status", status: http.StatusTooManyRequests, body: tosBanBody, want: false},
+		{name: "ban body with 200 status", status: http.StatusOK, body: tosBanBody, want: false},
+		{name: "malformed json", status: http.StatusForbidden, body: `not json`, want: false},
+		{name: "empty body", status: http.StatusForbidden, body: ``, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsAntigravityStructuredTOS(tt.status, []byte(tt.body)); got != tt.want {
+				t.Errorf("IsAntigravityStructuredTOS(%d, %q) = %v, want %v", tt.status, tt.body, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExtractAppealURL(t *testing.T) {
 	url, ok := ExtractAppealURL([]byte(tosBanBody))
 	if !ok {

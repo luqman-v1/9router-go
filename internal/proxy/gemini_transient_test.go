@@ -1,11 +1,13 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
+	stdlog "log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +18,7 @@ import (
 
 	json "encoding/json/v2"
 
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/translator"
 )
@@ -224,6 +227,93 @@ func TestForwardGemini_Bare429RetriesWithMovedSystemInstruction(t *testing.T) {
 	}
 }
 
+func TestForwardGemini_Bare429ThenTOS403(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		probe      bool
+		response   string
+		wantStatus int
+		secret     bool
+	}{
+		{"tos", false, `{"error":{"details":[{"reason":"TOS_VIOLATION","metadata":{"appeal_url":"https://forms.gle/private-token"}}]}}`, http.StatusForbidden, true},
+		{"probe", true, `{"error":{"details":[{"reason":"TOS_VIOLATION","metadata":{"appeal_url":"https://forms.gle/private-token"}}]}}`, http.StatusForbidden, true},
+		{"generic", false, `{"error":{"status":"PERMISSION_DENIED"}}`, http.StatusTooManyRequests, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			old := stdlog.Writer()
+			stdlog.SetOutput(&logs)
+			t.Cleanup(func() { stdlog.SetOutput(old) })
+			var hits atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if hits.Add(1) == 1 {
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = fmt.Fprint(w, `{"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED"}}`)
+					return
+				}
+				w.Header().Set("X-Verdict", "retry")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, tt.response)
+			}))
+			defer srv.Close()
+			ctx := context.Background()
+			if tt.probe {
+				ctx = handlerutil.WithProbeContext(ctx)
+			}
+			body := `{"model":"gemini-3-flash","messages":[{"role":"system","content":"sys-` + tt.name + `"},{"role":"user","content":"hello"}]}`
+			resp, err := ForwardGemini(ctx, srv.Client(), &providers.ProviderConfig{BaseURL: srv.URL}, "fake", body, false, "proj-1", "gemini-3-flash", "")
+			if resp != nil {
+				resp.Body.Close()
+				t.Fatal("expected error")
+			}
+			var ue *UpstreamError
+			if !errors.As(err, &ue) || ue.StatusCode != tt.wantStatus {
+				t.Fatalf("error = %v, want status %d", err, tt.wantStatus)
+			}
+			if hits.Load() != 2 {
+				t.Fatalf("hits = %d, want 2", hits.Load())
+			}
+			if tt.secret && (string(ue.Body) != tt.response || ue.Header.Get("X-Verdict") != "retry") {
+				t.Error("retry verdict or headers lost")
+			}
+			if strings.Contains(logs.String(), "private-token") {
+				t.Error("retry log leaked appeal token")
+			}
+		})
+	}
+}
+
+func TestForwardGemini_ThoughtSignatureTOS403IsNotRetried(t *testing.T) {
+	var logs bytes.Buffer
+	old := stdlog.Writer()
+	stdlog.SetOutput(&logs)
+	t.Cleanup(func() { stdlog.SetOutput(old) })
+	verdict := `{"error":{"message":"invalid thought signature; appeal https://forms.gle/private-token","details":[{"reason":"TOS_VIOLATION"}]}}`
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprint(w, verdict)
+	}))
+	defer srv.Close()
+	body := `{"model":"gemini-3-flash","messages":[{"role":"system","content":"sys"},{"role":"user","content":"hello"}]}`
+	resp, err := ForwardGemini(context.Background(), srv.Client(), &providers.ProviderConfig{BaseURL: srv.URL}, "fake", body, false, "proj-1", "gemini-3-flash", "")
+	if resp != nil {
+		resp.Body.Close()
+		t.Fatal("expected error")
+	}
+	var ue *UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != http.StatusForbidden || string(ue.Body) != verdict {
+		t.Fatalf("error = %v, want the original 403 TOS verdict", err)
+	}
+	if hits.Load() != 1 {
+		t.Errorf("hits = %d, want 1 (no signature retry replaces the verdict)", hits.Load())
+	}
+	if strings.Contains(logs.String(), "private-token") {
+		t.Error("log leaked appeal token")
+	}
+}
+
 // TestForwardGemini_ExplicitQuota429DoesNotRetry pins the gate: a 429 with
 // QUOTA_EXHAUSTED details is a real quota error, not a content rejection,
 // so ForwardGemini must NOT retry with the moved systemInstruction
@@ -404,5 +494,44 @@ func TestForwardGemini_GeminiCLIDoesNotTriggerAntigravity429Retry(t *testing.T) 
 	}
 	if hits.Load() != 1 {
 		t.Errorf("ForwardGemini() made %d requests, want 1 (no retry for gemini-cli)", hits.Load())
+	}
+}
+
+func TestGeminiErrorLogBodyRedactsStructuredTOS(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{
+			name:   "structured TOS verdict is replaced",
+			status: http.StatusForbidden,
+			body:   `{"error":{"details":[{"reason":"TOS_VIOLATION","metadata":{"appeal_url":"https://forms.gle/private-token"}}]}}`,
+			want:   "Antigravity account unavailable due to a terms of service violation",
+		},
+		{
+			name:   "TOS body with thought-signature phrase is still replaced",
+			status: http.StatusForbidden,
+			body:   `{"error":{"message":"invalid thought signature; appeal https://forms.gle/private-token","details":[{"reason":"TOS_VIOLATION"}]}}`,
+			want:   "Antigravity account unavailable due to a terms of service violation",
+		},
+		{
+			name:   "prose ban sentence keeps the upstream body",
+			status: http.StatusForbidden,
+			body:   `{"error":{"message":"this service has been disabled in this account for violation"}}`,
+			want:   `{"error":{"message":"this service has been disabled in this account for violation"}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := geminiErrorLogBody(tt.status, []byte(tt.body), 500)
+			if got != tt.want {
+				t.Errorf("geminiErrorLogBody(%d, %q) = %q, want %q", tt.status, tt.body, got, tt.want)
+			}
+			if strings.Contains(got, "private-token") {
+				t.Errorf("geminiErrorLogBody leaked token: %q", got)
+			}
+		})
 	}
 }
