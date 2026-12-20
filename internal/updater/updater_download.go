@@ -25,10 +25,39 @@ import (
 // the swap at a temp file instead of the live test binary.
 var selfExecutable = os.Executable
 
+// RecoverInterruptedSwap restores the active binary when a previous
+// self-update crashed between moving it aside and installing the new image:
+// that swap is rename, rename, rename, so a crash in the middle leaves the
+// exec path missing with the only good copy at exec path + ".old". Also drops
+// a stale ".new" staging image. Best-effort: a failed restore is surfaced by
+// the next update's "backup active binary" error instead.
+func RecoverInterruptedSwap() {
+	execPath, err := selfExecutable()
+	if err != nil {
+		return
+	}
+	// The exec path is the very file that may be missing, so EvalSymlinks can
+	// legitimately fail here; the raw path still carries the same ".old" suffix.
+	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
+		execPath = resolved
+	}
+	_ = os.Remove(execPath + ".new")
+	if _, err := os.Stat(execPath); err == nil {
+		return
+	}
+	if _, err := os.Stat(execPath + ".old"); err != nil {
+		return
+	}
+	if err := os.Rename(execPath+".old", execPath); err == nil {
+		log.Info("updater", "restored active binary after interrupted self-update", "binary", execPath)
+	}
+}
+
 // PerformSelfUpdate downloads, decompresses (tar.gz/zip if needed), verifies, and safely replaces the active binary.
 // The downloaded asset (after archive extraction) is verified against expectedSHA256 before the binary is written
 // to disk, and a mismatch aborts the update and keeps the running binary intact.
 func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
+	RecoverInterruptedSwap()
 	if downloadURL == "" {
 		return fmt.Errorf("missing download URL for platform %s_%s", runtime.GOOS, runtime.GOARCH)
 	}

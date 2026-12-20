@@ -123,6 +123,15 @@ type Tracker struct {
 	ringInitialized   bool
 	subscribers       map[chan []byte]struct{}
 	broadcastDebounce *time.Timer
+	// connNames* caches the connection-ID → display-name map (issue #2853):
+	// the provider-connections read is a full-table query that used to run
+	// under t.mu.RLock on every 50ms debounce tick. It now runs outside the
+	// tracker lock and is re-read at most once per connNamesTTL, mirroring
+	// webhook's settings cache.
+	connNamesMu     sync.Mutex
+	connNamesCached map[string]string
+	connNamesRepo   *db.Repo
+	connNamesReadAt time.Time
 	// breakerStatus is the hook that fills StreamPayload.Breakers. It is set
 	// by the wiring layer at boot, because the resilience package must not be
 	// imported here (see StreamPayload.Breakers). Nil means no resilience
@@ -314,29 +323,67 @@ func (t *Tracker) ensureRingInitialized(repo *db.Repo) {
 // GetActiveState computes the current active state for SSE streaming.
 func (t *Tracker) GetActiveState(repo *db.Repo) StreamPayload {
 	t.ensureRingInitialized(repo)
+	// The connections read runs BEFORE the lock: under RLock it stalled every
+	// counter writer for a full-table query per tick (issue #2853).
+	connMap := t.connNames(repo)
 
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
-	return t.buildPayloadLocked(repo)
+	return t.buildPayloadLocked(connMap)
 }
 
-func (t *Tracker) buildPayloadLocked(repo *db.Repo) StreamPayload {
-	// Build connection name map
-	connMap := make(map[string]string)
-	if repo != nil {
-		if conns, err := repo.GetProviderConnections("", true); err == nil {
-			for _, c := range conns {
-				name := c.ID
-				if c.Name != nil && *c.Name != "" {
-					name = *c.Name
-				} else if c.Email != nil && *c.Email != "" {
-					name = *c.Email
-				}
-				connMap[c.ID] = name
+// connNamesTTL bounds how often the connection-name map is re-read; webhook's
+// settings cache uses the same 30s window.
+var connNamesTTL = 30 * time.Second
+
+// connNamesRead is swappable so tests can inject a slow or fake source without
+// a real database handle (the webhook.SetSource seam).
+var connNamesRead = func(repo *db.Repo) map[string]string {
+	names := make(map[string]string)
+	if conns, err := repo.GetProviderConnections("", true); err == nil {
+		for _, c := range conns {
+			name := c.ID
+			if c.Name != nil && *c.Name != "" {
+				name = *c.Name
+			} else if c.Email != nil && *c.Email != "" {
+				name = *c.Email
 			}
+			names[c.ID] = name
 		}
 	}
+	return names
+}
+
+// connNames returns the connection-ID → display-name map, re-reading through
+// the repo at most once per connNamesTTL. Callers must invoke it BEFORE taking
+// t.mu: the read used to run under RLock on every debounce tick (issue #2853).
+// A failed read is remembered as an empty map for the window, matching
+// webhook's settings cache; a nil repo is served from whatever is cached.
+func (t *Tracker) connNames(repo *db.Repo) map[string]string {
+	t.connNamesMu.Lock()
+	defer t.connNamesMu.Unlock()
+	if repo == nil {
+		return t.connNamesCached
+	}
+	if t.connNamesCached == nil || t.connNamesRepo != repo || time.Since(t.connNamesReadAt) >= connNamesTTL {
+		t.connNamesCached = connNamesRead(repo)
+		t.connNamesRepo = repo
+		t.connNamesReadAt = time.Now()
+	}
+	return t.connNamesCached
+}
+
+// InvalidateConnNames drops the cached connection-name map so the next payload
+// build re-reads it. Called when a dashboard save changes connection names or
+// active flags.
+func (t *Tracker) InvalidateConnNames() {
+	t.connNamesMu.Lock()
+	t.connNamesCached = nil
+	t.connNamesMu.Unlock()
+}
+
+func (t *Tracker) buildPayloadLocked(connMap map[string]string) StreamPayload {
 	var active []ActiveRequest
 	accountCountedModels := make(map[string]int)
 	for connID, models := range t.byAccount {
@@ -493,10 +540,13 @@ func (t *Tracker) scheduleBroadcastLocked(repo *db.Repo) {
 
 	t.broadcastDebounce = time.AfterFunc(50*time.Millisecond, func() {
 		t.ensureRingInitialized(repo)
+		// Same rule as GetActiveState: the connections read stays outside the
+		// tracker lock (issue #2853).
+		connMap := t.connNames(repo)
 		t.mu.RLock()
 		defer t.mu.RUnlock()
 
-		payload := t.buildPayloadLocked(repo)
+		payload := t.buildPayloadLocked(connMap)
 		b, err := json.Marshal(payload)
 		if err != nil {
 			return

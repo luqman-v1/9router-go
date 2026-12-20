@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"9router/proxy/internal/log"
@@ -75,10 +76,26 @@ func spawnCloudflared(bin string, opts SpawnOptions) (*SpawnResult, error) {
 		return nil, fmt.Errorf("tunnel.spawnCloudflared: record pid: %w", err)
 	}
 
+	// Reap the child so it does not linger as a zombie once it exits.
+	//
+	// This must run concurrently with the quick-tunnel await below, not after
+	// it: ProcessState is only set by Wait, and the poll inside
+	// awaitQuickTunnelURL reads it to fail fast on a connector that died
+	// before assigning a URL. A reaper started after the await let every dead
+	// connector block the full 90s budget. The pipes keep draining — Wait
+	// closes them at exit, ending the scan goroutines. Wait is the only
+	// writer of cmd.ProcessState, so the reaper publishes the settled state
+	// through an atomic and the poll reads that instead of the field.
+	var reapedState atomic.Pointer[os.ProcessState]
+	go func() {
+		_ = cmd.Wait()
+		reapedState.Store(cmd.ProcessState)
+	}()
+
 	res := &SpawnResult{Cmd: cmd}
 
 	if opts.QuickTunnel {
-		url, err := awaitQuickTunnelURL(cmd, stdout, stderr, opts.OnURL)
+		url, err := awaitQuickTunnelURL(cmd, stdout, stderr, &reapedState, opts.OnURL)
 		if err != nil {
 			killProcess(cmd.Process.Pid)
 			_ = ClearPID(cmd.Process.Pid)
@@ -99,8 +116,6 @@ func spawnCloudflared(bin string, opts SpawnOptions) (*SpawnResult, error) {
 		go drainToLog(io.TeeReader(stderr, outputTail))
 	}
 
-	// Reap the child so it does not linger as a zombie once it exits.
-	go func() { _ = cmd.Wait() }()
 	return res, nil
 }
 
@@ -312,7 +327,10 @@ const quickTunnelTimeout = 90 * time.Second
 // and diagnostics to stderr and the URL line to stdout, and a pipe nobody
 // drains fills its buffer and blocks the child — which would deadlock the
 // spawn with no error to show for it.
-func awaitQuickTunnelURL(cmd *exec.Cmd, stdout, stderr io.Reader, onURL func(string)) (string, error) {
+//
+// reaped carries the ProcessState the concurrent reaper settled on; reading
+// the cmd.ProcessState field here would race with cmd.Wait.
+func awaitQuickTunnelURL(cmd *exec.Cmd, stdout, stderr io.Reader, reaped *atomic.Pointer[os.ProcessState], onURL func(string)) (string, error) {
 	urlCh := make(chan string, 1)
 
 	// logTail keeps the last of cloudflared's output so a timeout can report
@@ -378,7 +396,7 @@ func awaitQuickTunnelURL(cmd *exec.Cmd, stdout, stderr io.Reader, onURL func(str
 			log.Error("tunnel", "no tunnel URL assigned within budget", "budgetSec", int(quickTunnelTimeout.Seconds()), "lastOutput", tail())
 			return "", fmt.Errorf("tunnel.awaitQuickTunnelURL: no tunnel URL within %ds. Last output: %s", quickTunnelTimeout/time.Second, tail())
 		case <-time.After(50 * time.Millisecond):
-			if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+			if st := reaped.Load(); st != nil && st.Exited() {
 				log.Error("tunnel", "cloudflared exited before assigning a URL", "lastOutput", tail())
 				return "", fmt.Errorf("tunnel.awaitQuickTunnelURL: cloudflared exited before assigning a URL. Last output: %s", tail())
 			}

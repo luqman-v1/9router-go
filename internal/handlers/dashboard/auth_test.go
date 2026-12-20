@@ -278,29 +278,65 @@ func TestHandleAuthLogin_RemoteDefaultPassword_HostSpoofingFails(t *testing.T) {
 	}
 }
 
-func TestHandleAuthLogin_RemoteDefaultPasswordRotation(t *testing.T) {
+func TestHandleAuthLogin_RemoteFreshInstall_NewPasswordTakeoverRefused(t *testing.T) {
 	authTestEnv(t)
 	auth.ResetLoginLimiter()
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
 
-	// Remote request supplying newPassword alongside default password rotates and succeeds
-	body := `{"password":"123456","newPassword":"custom-new-password"}`
+	// Issue #2832: on a fresh install (no stored password, no INITIAL_PASSWORD)
+	// a remote caller must not own the dashboard by POSTing password and
+	// newPassword together — the mustChangeDefaultPassword guard applies to
+	// the rotation branch too (CVE-2026-56679 class).
+	body := `{"password":"123456","newPassword":"attacker-password"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
 	req.RemoteAddr = "203.0.113.10:1234"
 	req.Host = "203.0.113.10:20130"
 	rec := httptest.NewRecorder()
 	h.HandleAuthLogin(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for password rotation, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote fresh-install rotation, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var out map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if out["success"] != true || out["mustChangePassword"] != false {
-		t.Errorf("expected success=true and mustChangePassword=false, got %v", out)
+	if out["mustChangePassword"] != true {
+		t.Errorf("expected mustChangePassword=true, got %v", out["mustChangePassword"])
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.CookieName && c.Value != "" {
+			t.Error("remote fresh-install rotation must not issue a session cookie")
+		}
+	}
+	if hasStoredPassword(settingsOrEmpty(h)) {
+		t.Error("refused rotation must not store a password")
+	}
+}
+
+func TestHandleAuthLogin_LocalFreshInstall_NewPasswordRotationSucceeds(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+
+	// A local peer on a fresh install may still rotate the default password.
+	body := `{"password":"123456","newPassword":"operator-password"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:55555"
+	rec := httptest.NewRecorder()
+	h.HandleAuthLogin(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for local fresh-install rotation, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out["success"] != true {
+		t.Errorf("expected success=true, got %v", out["success"])
 	}
 	hasSessionCookie := false
 	for _, c := range rec.Result().Cookies() {
@@ -309,11 +345,11 @@ func TestHandleAuthLogin_RemoteDefaultPasswordRotation(t *testing.T) {
 		}
 	}
 	if !hasSessionCookie {
-		t.Error("successful rotation must issue a session cookie")
+		t.Error("successful local rotation must issue a session cookie")
 	}
 
 	// Verify that the new password is now stored and works
-	if !h.verifyDashboardPassword("custom-new-password") {
+	if !h.verifyDashboardPassword("operator-password") {
 		t.Error("new password must verify successfully")
 	}
 	if h.verifyDashboardPassword("123456") {

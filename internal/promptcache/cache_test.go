@@ -225,6 +225,46 @@ func TestTTLExpiresEntry(t *testing.T) {
 	}
 }
 
+// The sweep must reach an expired entry that a recent Get moved behind a live
+// one. Get refreshes recency but not ExpiresAt, so expiry order and LRU order
+// disagree; a tail-first walk that stops at the first live entry strands the
+// expired entry and its Body bytes until capacity eviction reaches it.
+func TestSweepReachesExpiredEntryBehindLiveTail(t *testing.T) {
+	c := New(10, time.Minute)
+	c.Set("k1", "m", "application/json", 200, []byte("body-one"), false)
+	c.Set("k2", "m", "application/json", 200, []byte("body-two"), false)
+	// The hit moves k1 to the LRU front without refreshing its expiry, so k1
+	// can expire while sitting ahead of the live k2 the sweep's walk hits
+	// first. Expire k1 by rewinding only its stamp so the fixture stays
+	// deterministic; k2 remains live however long the statements above take.
+	if _, hit := c.Get("k1"); !hit {
+		t.Fatal("Get(k1) missed before the TTL elapsed")
+	}
+	c.mu.Lock()
+	for elem := c.evict.Front(); elem != nil; elem = elem.Next() {
+		if e := elem.Value.(*Entry); e.Key == "k1" {
+			e.ExpiresAt = time.Now().Add(-time.Minute)
+		}
+	}
+	c.mu.Unlock()
+	// Force the once-per-minute sweep to run on the next write.
+	c.lastSweep = time.Now().Add(-sweepInterval)
+	c.Set("k3", "m", "application/json", 200, []byte("body-three"), false)
+	entries, bytes, _, _, _ := c.StatsDetail()
+	if entries != 2 {
+		t.Errorf("entries = %d, want 2 (k1 reclaimed, k2 and k3 live)", entries)
+	}
+	if bytes != int64(len("body-two")+len("body-three")) {
+		t.Errorf("bytes = %d, want %d (k1's body reclaimed)", bytes, len("body-two")+len("body-three"))
+	}
+	if _, hit := c.Get("k2"); !hit {
+		t.Error("Get(k2) missed after the sweep; a live entry was dropped")
+	}
+	if _, hit := c.Get("k1"); hit {
+		t.Error("Get(k1) hit after the sweep; the expired entry survived")
+	}
+}
+
 func TestClear(t *testing.T) {
 	c := New(10, time.Minute)
 	c.Set("a", "m", "application/json", 200, []byte("x"), false)

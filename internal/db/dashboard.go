@@ -14,14 +14,22 @@ import (
 // sort the row ahead of every other account (priority 0 beats every positive
 // rank) and silently promote it to the top of the rotation.
 func (r *Repo) UpdateProviderConnection(id string, name string, priority *int, isActive bool, data string) error {
+	// Seal before the full-row write like UpdateConnectionData does: the edit
+	// handler merges a rotated apiKey into data, and a verbatim write would
+	// leave the new plaintext in `data` while the sealed columns keep the old
+	// credential — the next hydrate then re-injects the old key (issue #2807).
+	sealed, err := r.sealOnWrite(context.Background(), id, data)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	var nameVal any
 	if name != "" {
 		nameVal = name
 	}
-	_, err := r.db.Exec(
+	_, err = r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections SET name = ?, priority = ?, isActive = ?, data = ?, updatedAt = ? WHERE id = ?`,
-		nameVal, priority, isActive, data, now, id,
+		nameVal, priority, isActive, sealed, now, id,
 	)
 	if err != nil {
 		return fmt.Errorf("update provider connection %s: %w", id, err)

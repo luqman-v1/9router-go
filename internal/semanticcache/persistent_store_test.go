@@ -7,6 +7,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"9router/proxy/internal/translator"
 )
 
 func setupTestSQLite(t *testing.T) (*sql.DB, func()) {
@@ -24,7 +26,8 @@ CREATE TABLE IF NOT EXISTS semanticCacheEntries (
 	contentType TEXT,
 	storedAt TEXT NOT NULL,
 	hitCount INTEGER DEFAULT 0,
-	tokensSaved INTEGER DEFAULT 0
+	tokensSaved INTEGER DEFAULT 0,
+	ttlMs INTEGER
 );`
 	if _, err := db.Exec(createSQL); err != nil {
 		db.Close()
@@ -298,5 +301,72 @@ func TestPersistentLRUStore_HydrateSurfacesScanError(t *testing.T) {
 	defer fresh.Close()
 	if err := fresh.Hydrate(ctx); err == nil {
 		t.Fatal("Hydrate() error = nil, want an error from the unreadable row; a nil error here means the cache silently dropped every entry after the corrupt one")
+	}
+}
+
+// A per-entry TTL override (#2687) exists to stop exactly this: a client that
+// narrowed its cache lifetime to 1m must not get the global 24h replay after
+// the gateway reboots. The override rides the entry into SQLite and back out
+// of Hydrate; the 2-minute age is baked into StoredAt so the test needs no
+// sleep.
+func TestPersistentLRUStore_PersistsEntryTTL(t *testing.T) {
+	db, cleanup := setupTestSQLite(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	req := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+	}
+	key := BuildCacheKey("", req, nil, "")
+
+	store1 := NewPersistentStore(db, 10, 24*time.Hour)
+	if err := store1.Put(ctx, key, Entry{
+		Key:          key,
+		Model:        "gpt-4o",
+		ResponseBody: []byte(`{"id":"chatcmpl-1"}`),
+		ContentType:  "application/json",
+		StoredAt:     time.Now().Add(-2 * time.Minute),
+		TTL:          1 * time.Minute,
+	}); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	store1.Close()
+
+	cache := New(Config{Enabled: true, TTL: 24 * time.Hour, MaxEntries: 10},
+		NewPersistentStore(db, 10, 24*time.Hour))
+	defer cache.Close()
+	if _, _, hit := cache.Lookup(ctx, req); hit {
+		t.Fatal("a 1-minute-TTL entry survived a restart and was served after 2 minutes; the persisted TTL never reached Lookup")
+	}
+}
+
+// Rows written before the ttlMs column existed carry NULL and must keep the
+// historical behaviour: rehydrated with a zero override, served until the
+// global TTL.
+func TestPersistentLRUStore_NullTTLHydratesAsGlobal(t *testing.T) {
+	db, cleanup := setupTestSQLite(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	req := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+	}
+	key := BuildCacheKey("", req, nil, "")
+
+	if _, err := db.Exec(`INSERT INTO semanticCacheEntries
+		(key, model, responseBody, contentType, storedAt, hitCount, tokensSaved)
+		VALUES (?, 'gpt-4o', x'7b7d', 'application/json', ?, 0, 0)`,
+		key, formatStoredAt(time.Now()),
+	); err != nil {
+		t.Fatalf("seed legacy row: %v", err)
+	}
+
+	cache := New(Config{Enabled: true, TTL: 24 * time.Hour, MaxEntries: 10},
+		NewPersistentStore(db, 10, 24*time.Hour))
+	defer cache.Close()
+	if _, _, hit := cache.Lookup(ctx, req); !hit {
+		t.Fatal("a legacy NULL-TTL row must hydrate as global-TTL and keep hitting")
 	}
 }

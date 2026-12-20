@@ -6,6 +6,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -999,6 +1000,12 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 		cutIdx := maxChars
 		if idx := strings.LastIndex(curr[:maxChars], "\n"); idx > maxChars/2 {
 			cutIdx = idx
+		}
+		// maxChars is a byte cap, so the cut can land inside a multi-byte UTF-8
+		// sequence (CJK logs are 3 bytes/char); back up to a rune boundary or
+		// json.Marshal substitutes U+FFFD into the tool output.
+		for cutIdx > 0 && !utf8.RuneStart(curr[cutIdx]) {
+			cutIdx--
 		}
 		curr = curr[:cutIdx] + fmt.Sprintf("\n... (output truncated at %d chars)", maxChars)
 		techniques = append(techniques, "char-truncation")

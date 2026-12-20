@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/url"
+	"time"
 
+	"9router/proxy/internal/errclass"
 	"9router/proxy/internal/providers"
 )
 
@@ -54,7 +56,29 @@ func (h *ChatHandler) resilienceAdmit(ctx context.Context, provider string, cfg 
 // the breaker for every healthy account sharing the provider — which is the
 // opposite of what the layer is for.
 func (h *ChatHandler) resilienceReport(provider string, cfg *providers.ProviderConfig, status int) {
+	h.resilienceReportWithRetryAfter(provider, cfg, status, "")
+}
+
+// resilienceReportWithRetryAfter is resilienceReport with the upstream's
+// Retry-After value, which only the 429 path reads. Callers that have the
+// response's header hand pass it here; the bare form is the header-less case.
+func (h *ChatHandler) resilienceReportWithRetryAfter(provider string, cfg *providers.ProviderConfig, status int, retryAfter string) {
 	if h.Resilience == nil {
+		return
+	}
+	if status == http.StatusTooManyRequests {
+		// A 429 throttles THIS account, so hold its gate instead of charging
+		// the provider breaker: queued and future requests for the account
+		// wait out the upstream's own hint rather than piling onto it. The
+		// wait is clamped to the shared Retry-After ceiling; a header that
+		// names no usable wait falls back to a short default so the account
+		// is not held open-endedly.
+		wait := 30 * time.Second
+		if d, ok := parseRetryAfterHeader(retryAfter); ok {
+			wait = errclass.CapRetryAfter(d)
+		}
+		h.Resilience.BlockAccount(providers.ResolveAlias(provider),
+			resilienceAccountKey(cfg, h.apiKeyForResilience(cfg)), resilienceProxyKey(cfg), wait)
 		return
 	}
 	if status == 0 {

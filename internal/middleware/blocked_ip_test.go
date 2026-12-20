@@ -71,16 +71,30 @@ func TestEnforceBlockedIP(t *testing.T) {
 		t.Errorf("unknown IP got %d, want 200", recUnknown.Code)
 	}
 
-	// Fail-open on repo lookup error (e.g. closed database)
+	// Fail-open on repo lookup error (e.g. closed database). The middleware
+	// fails open whenever IsIPBlockedContext errors, so a cold-cache repo over
+	// the closed handle still answers 200. Once the cache is warm a broken
+	// database no longer produces an error: the gate serves the cached set,
+	// which is why the blocked IP below still gets 403 after the close (#2836
+	// moved the reads onto the in-process set).
 	if err := database.Close(); err != nil {
 		t.Fatalf("close db: %v", err)
 	}
+	coldHandler := EnforceBlockedIP(db.NewRepo(database))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("ok"))
+	}))
 	reqLookupErr := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	reqLookupErr.RemoteAddr = "198.51.100.55:12345"
 	recLookupErr := httptest.NewRecorder()
-	handler.ServeHTTP(recLookupErr, reqLookupErr)
+	coldHandler.ServeHTTP(recLookupErr, reqLookupErr)
 	if recLookupErr.Code != http.StatusOK {
 		t.Errorf("lookup error fail-open got %d, want 200", recLookupErr.Code)
+	}
+	recWarm := httptest.NewRecorder()
+	handler.ServeHTTP(recWarm, reqLookupErr)
+	if recWarm.Code != http.StatusForbidden {
+		t.Errorf("warm-cache gate with closed db got %d, want 403", recWarm.Code)
 	}
 
 	// Fail-open on nil repo
