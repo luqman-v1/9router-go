@@ -1,5 +1,102 @@
 # Changelog
 
+## [v1.9.20-exp.9] - 2026-12-20
+
+### Fixed
+- Park Antigravity accounts on structured `TOS_VIOLATION` responses during local account fallback, without storing the response or appeal link. Generic 403 responses retain their existing handling.
+- The quarantine applies on both client lanes and in combos regardless of their configured fallback trigger codes; logs and stored attempt diagnostics receive only the redacted verdict, while a probe still gets the original body for its appeal flow.
+- Verified with focused fallback tests covering account-wide selection, both lanes, trigger overrides, probe diagnostics, and a generic 403 control.
+
+### fix(proxy): parse JSON SSE frames in HasSSEContent so spaced JSON tool calls and content commit
+
+- Add `hasSSEContentJSON` using `encoding/json/v2` and `handlerutil.UpstreamBody` at the top of `hasSSEContentLine` so SSE chunks serialized with JSON whitespace (`": "`, `", "`) or `input_json_delta` frames are classified accurately, while retaining existing substring checks as fallback for partial or non-JSON lines.
+- Add `stream_peeker_json_test.go` covering spaced JSON OpenAI `tool_calls` (with `null` and empty string `content`), text, `reasoning_content`, Anthropic `tool_use` / `text_delta` / `input_json_delta`, and spaced empty turns.
+
+### fix(deepseek): emit trailing citations after streaming content instead of slicing combined text
+
+- Slice only the monotonically append-only `accumulator.content.String()` buffer inside `deepSeekStreamToClient` with a bounds guard, instead of slicing `accumulator.contentText()[contentSent:]` while mutable search citations are still arriving or shrinking via `BATCH` patches.
+- Flush any remaining non-DSML trailing prose character when `scrubber.depth == 0` and emit `accumulator.citations()` once after scanning completes.
+- Add `deepseek_web_citations_stream_test.go` covering mid-stream citations arriving before/between prose fragments and shrinking `BATCH` citation updates.
+
+### fix(translator): check JSON object prefix before SSE data: substring in RestoreToolNamesInPayload
+
+- Check whether the trimmed payload starts with `{` before checking `bytes.Contains(chunk, []byte("data:"))` in `RestoreToolNamesInPayload`, so non-streaming JSON responses containing `data:` URIs or `data:` text are restored via `RestoreToolNames` instead of falling through `RestoreToolNamesInSSE` unchanged.
+- Add `fingerprint_payload_test.go` covering OpenAI JSON with `data:` URIs, pretty-printed Claude JSON with `data:` text, SSE frames, and non-JSON passthroughs.
+
+### fix(aws): deduplicate mixed-case SigV4 headers and redact credentials case-insensitively
+
+- Sort raw header names deterministically and deduplicate lowercased names in `canonicalHeaders` (joining duplicate values with `,` cleanly instead of emitting repeated entries in `SignedHeaders`).
+- Filter caller overrides for `host`, `x-amz-date`, `authorization`, and active `x-amz-security-token` case-insensitively in `signRequestAt`.
+- Update `RedactSignedHeaders` to match `Authorization` and `x-amz-security-token` via `strings.EqualFold` so mixed-case secret headers are never logged unredacted.
+
+### fix(web): break Svelte $effect loop when syncing rtkCategories
+
+- Stop spreading the reactive `$state` `rtkCategories` inside `$effect` (and `onMount`) in `TokenSaverRtk.svelte`, merging `DEFAULT_RTK_CATEGORIES` with `settings.rtkCategories` instead so writing `rtkCategories` no longer re-triggers `effect_update_depth_exceeded`.
+- Add a compiled-module regression test (`TokenSaverRtk.test.ts`) verifying the sync `$effect` does not read `rtkCategories` or `rtkFilters`.
+- Verified with `bun test src`, `bun run build`, and `bun run ratchet:svelte`.
+
+### fix(media): give the subtitle probe its full 10-second deadline
+
+- `videoBridgeSubtitleDeadlineMs` was passed directly as a `time.Duration`, so the subtitle probe deadline was 10 microseconds instead of 10 seconds and could return 504 under load.
+- Use a typed `videoBridgeSubtitleDeadline = 10 * time.Second` in the handler and the ffmpeg subtitle loop.
+- Verified with `go test -race -count=1 ./internal/handlers/media -run '^TestVideoBridge'`.
+
+### `/v1/models` answers from cache only; live catalog discovery moved to a refresh path
+
+- `/v1/models` no longer fetches provider feeds in the request path: a slow or
+  dead provider can no longer stall model discovery. With nothing fetched yet
+  the static registry answers, so a client always gets a usable catalog.
+- Discovery runs through `POST /api/models/live-catalog/refresh` and a daily
+  background pass. `provider` is optional ("" = every refreshable connection);
+  the dashboard Sync button re-reads the catalogue through its own reconcile
+  pass without a second upstream fetch per connection.
+- The refresh sweep skips pinned connections (upstream #782 parity): a pinned
+  connection makes zero upstream calls and keeps serving its pin.
+- Persisted records carry the provider and a credential/endpoint fingerprint;
+  an edited API key, token or baseUrl invalidates the stored catalog until the
+  next refresh. Keyless `opencode`/`oc` connections (NoAuth) can refresh again.
+- The refresh endpoint answers 502 only on a sweep-level error (database,
+  cancellation) or when every refreshable connection failed; partial success
+  reports 200 with per-connection counts.
+- Deleting one provider's custom/derived models purges only that provider's
+  persisted catalogs; sibling providers keep serving until their own next
+  refresh.
+- The OAuth token refresh on discovery retries only after an actual 401/403,
+  not on every empty result (outage 5xx, timeouts and parse failures no longer
+  burn the refresh token once per connection per sweep).
+- KV scope reads are served from a snapshot cache reset on write, so a cold
+  `/v1/models` no longer issues one full-scope SELECT per connection.
+- `commandcode`/`cmc` alias parity restored in the refresh resolver; dead
+  refresh-path helpers removed and skipped tests adapted to the refresh path.
+
+# Experimental CodeBuddy request contract alignment
+
+Operator-requested experiment on `fix/workbuddy-request-parity`, deliberately
+outside the merged-only upstream baseline. References: CodeBuddyIDE 4.12.2 and
+installed @tencent-ai/codebuddy-code 2.190.0, dist/codebuddy.js SHA256
+f388d9bc8c1b091bf930bb3857eb549f67759668394fe57a9f1aa02ed51cfe91.
+
+Changes:
+- CodeBuddy intl (non-ck_): attach X-Model-ID from the request and a fresh trace ID.
+- Correct the earlier IDE-derived experiment: CLI 2.190.0 actual model HTTP
+  preparation (character offset 10384898) sets X-Request-ID equal to
+  X-Conversation-Message-ID, independently of X-Conversation-Request-ID.
+- WorkBuddy: enforce stream=true in JSON, not only the Accept header.
+- Preserve CN, ck_ and WorkBuddy attribution semantics.
+
+Regression tests exercise header invariants and an httptest HTTP endpoint.
+The CLI evidence corrects the previous assumption; this is not full CLI parity.
+
+Deferred: SDK/platform identity changes, account UID propagation, device tokens,
+queue/body/reasoning normalization, and agent parent/root metadata. These require
+product-specific integration evidence; no credentials or device signals are invented.
+The CLI classifies HTTP 403/11140 as risk control rather than ordinary expired auth.
+That does not disclose the server's detection logic or prove a request-field cause.
+
+Live unmodified baseline: codebuddy-intl/glm-5.2 returned ok=true, status=200,
+blocked=false, latencyMs=3355. No live 11140 reproduction or official-client
+capture has been obtained. No claim of ban prevention. No deployment included.
+
 ## [v1.9.20-exp.8] - 2026-12-20
 
 ### fix(antigravity): carry native trajectory labels inside the generateContent request
