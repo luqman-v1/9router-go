@@ -44,18 +44,25 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 	}
 
 	direction := 0
-	switch strings.ToLower(strings.TrimSpace(body.Direction)) {
+	rawDirection := strings.ToLower(strings.TrimSpace(body.Direction))
+	switch rawDirection {
 	case "up":
 		direction = -1
 	case "down":
 		direction = 1
-	default:
-		// No direction: the caller named the peer to swap with (targetId),
-		// which is how the dashboard swaps inside a filtered status tab.
+	case "":
+		// Directionless call: only valid when the caller named the peer to
+		// swap with (targetId), which is how the dashboard swaps inside a
+		// filtered status tab.
 		if body.TargetID == "" {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, `direction must be "up" or "down"`)
 			return
 		}
+	default:
+		// An explicit direction must always be "up" or "down"; a garbage
+		// direction is a client error regardless of whether targetId is set.
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, `direction must be "up" or "down"`)
+		return
 	}
 
 	conn, err := h.Repo.GetProviderConnectionByID(id)
@@ -75,7 +82,9 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		reorderErr = h.Repo.ReorderProviderConnections(conn.Provider, id, direction)
 	}
 	if reorderErr != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		// Report reorderErr, not err: err is nil here (it was reassigned by
+		// the successful lookup above), so err.Error() would panic.
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, reorderErr.Error())
 		return
 	}
 
