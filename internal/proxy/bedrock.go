@@ -123,13 +123,32 @@ func ForwardBedrock(ctx context.Context, client *http.Client, cfg *providers.Pro
 	}
 
 	connectCtx, cancel := context.WithTimeout(ctx, bedrockConnectTimeout)
-	defer cancel()
 
 	resp, err := DoRequest(connectCtx, client, http.MethodPost, endpoint, headers, payload)
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("forward to %s: %w", endpoint, err)
 	}
+	// bedrockConnectTimeout bounds dialling, not the read: the executor only
+	// starts reading the body after this returns, and a deferred cancel would
+	// abort that read mid-stream. Hand the deadline to the body — closing it
+	// releases the context.
+	resp.Body = &cancelReadCloser{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
+}
+
+// cancelReadCloser releases the request deadline when the caller is done with
+// the body. ForwardBedrock returns a live response whose reads must outlive
+// the function, so the timeout's cancel cannot ride a defer: it belongs to
+// the last read, which is Close.
+type cancelReadCloser struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelReadCloser) Close() error {
+	c.cancel()
+	return c.ReadCloser.Close()
 }
 
 // bedrockRuntimeURL builds the signed request URL.
