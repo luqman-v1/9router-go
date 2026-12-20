@@ -147,7 +147,9 @@ func (h *ChatHandler) forwardRequest(
 	// The status is the provider's verdict, so report it before the error is
 	// translated — only provider-level failures may charge the breaker, and a
 	// 401 or 429 says something about the account rather than the provider.
-	h.resilienceReport(provider, cfg, resp.StatusCode)
+	// The Retry-After travels with the 429 so the account's gate can be held
+	// for the window the upstream itself asked for.
+	h.resilienceReportWithRetryAfter(provider, cfg, resp.StatusCode, resp.Header.Get("Retry-After"))
 	release()
 
 	var bodyCloser io.Closer = resp.Body
