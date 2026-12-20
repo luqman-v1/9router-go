@@ -121,7 +121,9 @@ func isApiKeyExpired(apiKey *models.APIKey, now time.Time) bool {
 		return false
 	}
 	expires, err := time.Parse(time.RFC3339, *apiKey.ExpiresAt)
-	return err == nil && now.After(expires)
+	// Fail closed: an unparseable ExpiresAt is a corrupted row, and expiry
+	// denies access rather than granting it.
+	return err != nil || now.After(expires)
 }
 
 // GetAuthenticatedApiKey retrieves the authenticated APIKey object from the request context.

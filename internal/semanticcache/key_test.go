@@ -1,6 +1,7 @@
 package semanticcache
 
 import (
+	json "encoding/json/v2"
 	"testing"
 	"time"
 
@@ -308,5 +309,33 @@ func TestBuildCacheKey_FramesVariableLengthSegments(t *testing.T) {
 	}
 	if BuildCacheKey("", withReasoning, nil, "") == BuildCacheKey("", embedded, nil, "") {
 		t.Error("an embedded reasoning: sub-label shares the key with a real reasoning field")
+	}
+}
+
+// response_format and n shape the completion while leaving the prompt bytes
+// identical, so the key must fold them: a json_object request must not be
+// served the plain-text body cached for its field-less twin. Both ride real
+// wire bodies — the vendor shape of response_format varies — so the requests
+// are decoded, not built by hand.
+func TestBuildCacheKey_SeparatesResponseFormatAndCount(t *testing.T) {
+	decode := func(body string) *translator.OpenAIRequest {
+		t.Helper()
+		var req translator.OpenAIRequest
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		return &req
+	}
+	const head = `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]`
+
+	plain := decode(head + "}")
+	withFormat := decode(head + `,"response_format":{"type":"json_object"}}`)
+	withN := decode(head + `,"n":3}`)
+
+	if BuildCacheKey("", plain, nil, "") == BuildCacheKey("", withFormat, nil, "") {
+		t.Error("a response_format request shares the cache key with a plain one")
+	}
+	if BuildCacheKey("", plain, nil, "") == BuildCacheKey("", withN, nil, "") {
+		t.Error("an n=3 request shares the cache key with a plain one")
 	}
 }

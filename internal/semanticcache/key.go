@@ -114,6 +114,18 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 		}
 	}
 
+	// response_format and n shape the completion like the parameters below do,
+	// so a key that omits them serves a stale body: a json_object request must
+	// not be answered with the plain-text body cached for its field-less twin.
+	// response_format is already raw JSON — write the client's exact bytes so
+	// any vendor shape discriminates.
+	if len(req.ResponseFormat) > 0 {
+		h.Write([]byte("response_format:"))
+		h.Write(req.ResponseFormat)
+		h.Write([]byte("\n"))
+	}
+	writeIntParam(h, "n", req.N)
+
 	// Parameters that shape the completion. Any of these can change the answer
 	// while leaving the prompt byte-identical, so a key that omits them serves
 	// a stale body: a request asking for max_tokens 16 must not be answered with

@@ -405,6 +405,18 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		r.Use(middleware.RequireApiKey(repo))
 		r.Use(middleware.RequireRateLimit(rateLimiter, defaults, repo))
 		r.Use(guardrails.Inbound(guardrailStore, guardrailAudit(repo), guardrailSwitch))
+		// Idempotency sits behind auth so the store key can carry the caller's
+		// key id (#2835), and behind the rate limiter and guardrails so a
+		// refused write is never captured as a response to replay. It stays
+		// inside the outer Recoverer, so a panicking write is released and the
+		// next attempt runs fresh instead of inheriting the crash.
+		r.Use(middleware.Idempotency(func() time.Duration {
+			s, err := repo.GetSettings()
+			if err != nil || s == nil || s.IdempotencyWindowMs <= 0 {
+				return middleware.DefaultIdempotencyWindow
+			}
+			return time.Duration(s.IdempotencyWindowMs) * time.Millisecond
+		}))
 		engineChatH = SetupRoutes(r, repo, ts)
 
 		fileH := batches.NewFileHandler(repo)

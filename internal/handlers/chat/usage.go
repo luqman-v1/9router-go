@@ -2,6 +2,8 @@ package chat
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	json "encoding/json/v2"
 	"fmt"
 	"math"
@@ -22,6 +24,15 @@ import (
 	"9router/proxy/internal/usagetracker"
 	"9router/proxy/internal/webhook"
 )
+
+// reqIDNonce returns 8 hex characters from crypto/rand. crypto/rand.Read never
+// fails on the platforms this binary targets (Go 1.24+ guarantee), and a call
+// that could not read would rather repeat a suffix than fail usage logging.
+func reqIDNonce() string {
+	var b [4]byte
+	_, _ = crand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
 
 // shouldLogRequestDetail reports whether a request detail row may be written.
 // The settings row is the request's own holder, so the check costs no read of
@@ -270,7 +281,11 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	}
 
 	now := time.Now().UTC()
-	reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), info.Model)
+	// The crypto/rand suffix keeps concurrent turns to one model (the normal
+	// agent-loop pattern) off the same id: UnixMilli+model collided, and the
+	// requestDetails insert is ON CONFLICT(id) DO NOTHING, so the loser's row
+	// was silently dropped (#2826).
+	reqID := fmt.Sprintf("%d-%s-%s", now.UnixMilli(), info.Model, reqIDNonce())
 
 	if h.Repo != nil && (info.SavedTokens > 0 || info.OriginalInputTokens > 0) {
 		mode := resolveCompressionMode(h.TokenSaver)

@@ -78,6 +78,14 @@ type Repo struct {
 	// dashboard bookkeeping, so a crash loses at most one interval of counts.
 	keyUsageMu sync.Mutex
 	keyUsage   map[string]*keyUsageDelta
+	// blockedIPs caches the blocked-IP set in-process. The gate that reads it
+	// runs on every request and the set changes only through BlockIP and
+	// UnblockIP, so reads are served from memory: a write in this process
+	// invalidates the set, and a TTL re-read keeps a second process on the
+	// same database converging (issue #2836).
+	blockedIPsMu sync.Mutex
+	blockedIPs   map[string]struct{}
+	blockedIPsAt time.Time
 }
 
 // keyUsageDelta is the not-yet-persisted usage of one API key.
