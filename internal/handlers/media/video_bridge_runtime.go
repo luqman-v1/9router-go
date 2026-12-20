@@ -396,7 +396,7 @@ func videoBridgeExtractSubtitles(ctx context.Context, input []byte) (*videoSubti
 		FormatName:      meta.FormatName,
 		Streams:         []videoSubtitleStream{},
 	}
-	deadlineAt := time.Now().Add(videoBridgeSubtitleDeadlineMs)
+	deadlineAt := time.Now().Add(videoBridgeSubtitleDeadline)
 	for _, stream := range probe.Streams {
 		if stream.CodecType != "subtitle" || !videoSubtitleCodecAllowlist[stream.CodecName] {
 			continue

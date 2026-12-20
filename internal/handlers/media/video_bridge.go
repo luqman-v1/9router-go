@@ -39,7 +39,7 @@ const (
 	videoBridgeMaxDurationSeconds  = 600
 	videoBridgeTimeoutMinMs        = 1_000
 	videoBridgeTimeoutMaxMs        = 120_000
-	videoBridgeSubtitleDeadlineMs  = 10_000
+	videoBridgeSubtitleDeadline    = 10 * time.Second
 	videoBridgeQueueConcurrency    = 1
 	videoBridgeQueueMaxPending     = 4
 	videoBridgeQueueMaxQueuedBytes = 100 << 20 // 100 MiB
@@ -280,7 +280,7 @@ func (h *VideoBridgeHandler) handleSubtitleProbe(w http.ResponseWriter, r *http.
 			return
 		}
 	}
-	h.runOperation(w, r, videoBridgeSubtitleDeadlineMs, func(ctx context.Context, input []byte) (any, error) {
+	h.runOperation(w, r, videoBridgeSubtitleDeadline, func(ctx context.Context, input []byte) (any, error) {
 		result, err := h.extractSubtitles(ctx, input)
 		if err != nil {
 			return nil, err
