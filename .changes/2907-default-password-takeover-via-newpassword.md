@@ -1,0 +1,4 @@
+### 🐛 Remote default-password takeover via `newPassword` refused
+
+- On a fresh install the login route accepted `{password:"123456", newPassword:…}` from a remote caller and issued a session cookie: the `mustChangeDefaultPassword` locality guard ran only when `newPassword` was empty, so the rotation branch verified against the well-known default with no locality check (CVE-2026-56679 class). The guard now runs before the rotation branch, for both branches — remote peers on the default get the 403 `mustChangePassword` response, while local peers and installs with a stored hash or `INITIAL_PASSWORD` keep rotating.
+- Verified with a handler test on a non-loopback `RemoteAddr` (403, no cookie, no stored password) and a local-peer test (200 + session cookie + rotation works); the remote case returned 200 `success:true` on the pre-fix build.
