@@ -145,6 +145,11 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	if h.enforceTagBudget(w, r, ctx) {
 		return
 	}
+	// Per-session budget and iteration caps (#2721): the same ceilings on the
+	// /v1/responses lane, whose runaway loops are Codex CLI agent sessions.
+	if h.enforceSessionCaps(w, r, ctx) {
+		return
+	}
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver; the flag travels on ctx to applyTokenSavers.
 	if isTokenSaverBypassValue(r.Header.Get("X-9Router-Token-Saver")) {
@@ -153,6 +158,10 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	// The operator's providerThinking overrides are read once here, not once
 	// per connection attempt.
 	ctx = h.withProviderThinkingModes(ctx)
+	// Same end-to-end bound as the Chat Completions and Messages paths: a
+	// request parked in a combo fallback or a slow upstream still expires.
+	ctx, cancelDeadline := WithTotalRequestDeadline(ctx, h.totalRequestTimeout(ctx))
+	defer cancelDeadline()
 	// Exclusive-lease headers: the owner identity and the generation fence
 	// ride the request, and the lease it claims is released when the request
 	// ends (spec: src/lib/exclusiveLeaseIsolation.ts).
