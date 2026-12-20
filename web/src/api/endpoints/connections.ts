@@ -108,12 +108,22 @@ const connectionsEndpoints = {
   // single SQLite transaction, so the pool can never end up with two rows
   // sharing a priority. Reordering client-side with two PUTs could not: a
   // partial failure left a tied pair that no later click could undo.
-  reorderConnection: (id: string, direction: 'up' | 'down') =>
+  // reorderConnection moves a connection one slot up or down inside the
+  // provider pool, or — when `targetId` is given — swaps it with that specific
+  // peer. The dashboard passes the visible tab neighbour (see reorder.ts) so a
+  // chevron on a filtered tab never swaps past an error/banned row. The swap
+  // plus the 1..N renumbering happens server-side in a single SQLite
+  // transaction, so the pool can never end up with two rows sharing a priority.
+  reorderConnection: (id: string, targetOrDirection: string | { direction: 'up' | 'down'; targetId?: string }) =>
     request<{ status: string; id: string; connections: ProviderConnection[] }>(
       `/api/connections/${encodeURIComponent(id)}/reorder`,
       {
         method: 'POST',
-        body: JSON.stringify({ direction }),
+        body: JSON.stringify(
+          typeof targetOrDirection === 'string'
+            ? { direction: targetOrDirection }
+            : targetOrDirection
+        ),
       }
     ),
   deleteConnection: (id: string) =>

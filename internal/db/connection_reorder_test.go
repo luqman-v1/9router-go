@@ -256,3 +256,73 @@ func TestUpdateConnectionData_LeavesOtherColumnsAlone(t *testing.T) {
 		t.Errorf("data = %q, want the refreshed payload", got.Data)
 	}
 }
+
+func TestReorderProviderConnectionsBetween_SwapsSpecificPeersAcrossHiddenRows(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+
+	// Full pool: active-1(1), error-1(2), active-2(3), active-3(4). On the
+	// Active tab the visible order is active-1, active-2, active-3 and
+	// active-2's visible predecessor is active-1 — error-1 is hidden between
+	// them in the pool. Swapping by direction would have moved active-2 past
+	// error-1; the target-id swap must move it past active-1 only.
+	seedOrderedConnections(t, repo, "p1", []string{"active-1", "error-1", "active-2", "active-3"}, nil)
+
+	// active-2 up past active-1 (its Active-tab neighbour), skipping error-1.
+	if err := repo.ReorderProviderConnectionsBetween("p1", "active-2", "active-1"); err != nil {
+		t.Fatalf("ReorderProviderConnectionsBetween() error = %v", err)
+	}
+	_, priorities := rankedPool(t, repo, "p1")
+	// The Active tab is the filtered subset in priority order. After the swap
+	// active-2 must rank above active-1, and error-1 must NOT have crossed
+	// active-2 (a direction-based swap would have given active-2 priority 2,
+	// below error-1's 2, i.e. active-2 would sit under error-1 in the pool and
+	// the tab would still show it moving the wrong way). Assert the tab
+	// order directly: [active-2, active-1, active-3].
+	tabOrder := activeTabOrder(priorities, []string{"active-1", "active-2", "active-3"})
+	want := []string{"active-2", "active-1", "active-3"}
+	if !slices.Equal(tabOrder, want) {
+		t.Errorf("Active tab order = %v, want %v (active-2 must swap past active-1, not error-1)", tabOrder, want)
+	}
+
+	// Now move active-3 down past active-2 (its Active-tab successor).
+	if err := repo.ReorderProviderConnectionsBetween("p1", "active-3", "active-2"); err != nil {
+		t.Fatalf("second ReorderProviderConnectionsBetween() error = %v", err)
+	}
+	_, priorities = rankedPool(t, repo, "p1")
+	tabOrder = activeTabOrder(priorities, []string{"active-1", "active-2", "active-3"})
+	// active-3 and active-2 swapped; active-1 keeps its relative slot and
+	// error-1 stays hidden between them in the pool.
+	want = []string{"active-3", "active-1", "active-2"}
+	if !slices.Equal(tabOrder, want) {
+		t.Errorf("Active tab order = %v, want %v", tabOrder, want)
+	}
+}
+
+func TestReorderProviderConnectionsBetween_UnknownPeer(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	seedOrderedConnections(t, repo, "p2", []string{"a", "b"}, nil)
+
+	if err := repo.ReorderProviderConnectionsBetween("p2", "a", "missing"); err == nil {
+		t.Error("expected error when target is not in the pool")
+	}
+	if err := repo.ReorderProviderConnectionsBetween("p2", "missing", "b"); err == nil {
+		t.Error("expected error when the moving connection is not in the pool")
+	}
+	// A failed swap must leave the pool untouched.
+	order, _ := rankedPool(t, repo, "p2")
+	if !slices.Equal(order, []string{"a", "b"}) {
+		t.Errorf("pool order = %v, want [a b] after failed swaps", order)
+	}
+}
+
+// activeTabOrder returns the active connections ordered by priority ASC,
+// ignoring error/banned rows — the order the Active tab displays.
+func activeTabOrder(priorities map[string]int, active []string) []string {
+	sorted := append([]string(nil), active...)
+	slices.SortFunc(sorted, func(a, b string) int { return priorities[a] - priorities[b] })
+	return sorted
+}

@@ -32,6 +32,11 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 	}
 	var body struct {
 		Direction string `json:"direction"`
+		// targetID, when set, swaps the connection with that specific peer
+		// instead of the full-pool neighbour on the given direction. The
+		// dashboard passes the visible tab neighbour so a chevron on the
+		// Active tab never swaps past a hidden error/banned row.
+		TargetID string `json:"targetId"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -45,8 +50,12 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 	case "down":
 		direction = 1
 	default:
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, `direction must be "up" or "down"`)
-		return
+		// No direction: the caller named the peer to swap with (targetId),
+		// which is how the dashboard swaps inside a filtered status tab.
+		if body.TargetID == "" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, `direction must be "up" or "down"`)
+			return
+		}
 	}
 
 	conn, err := h.Repo.GetProviderConnectionByID(id)
@@ -59,7 +68,13 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if err := h.Repo.ReorderProviderConnections(conn.Provider, id, direction); err != nil {
+	var reorderErr error
+	if body.TargetID != "" {
+		reorderErr = h.Repo.ReorderProviderConnectionsBetween(conn.Provider, id, body.TargetID)
+	} else {
+		reorderErr = h.Repo.ReorderProviderConnections(conn.Provider, id, direction)
+	}
+	if reorderErr != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

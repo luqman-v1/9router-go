@@ -12,10 +12,11 @@
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   import Menu from '../../lib/ui/Menu.svelte'
   import MenuItem from '../../lib/ui/MenuItem.svelte'
-  import { isConnectionError } from './types'
   import { isBannedConnection, appealUrl } from '../../lib/ban'
   import { planLabel } from '../../lib/planBadge'
   import { proxyBadgeInfo } from './proxyBadge'
+  import { neighbor } from './reorder'
+  import { isConnectionError } from './types'
   import {
     badgeFor,
     canProbeRow,
@@ -508,6 +509,10 @@ let supportsReconnect = $derived(
   }
 
   // Priority reordering.
+  // The arrows act on tabConnections, the rows on screen (current status tab),
+  // not providerConnections (every status). They differ whenever error/banned
+  // rows sit between active ones: indexing the pool swaps a different
+  // connection than the clicked row, and isLast below uses the tab length.
   // Single server-side transactional call instead of two independent PUTs:
   // a partial failure between those two writes left two rows sharing a
   // priority, and a stable sort over tied priorities made every later click a
@@ -515,14 +520,16 @@ let supportsReconnect = $derived(
   // The in-flight flag also stops a second click from firing a swap computed
   // from the same stale list (last-write-wins, so the list appeared frozen).
   async function swapPriority(idx: number, delta: -1 | 1) {
-    const conn = providerConnections[idx]
-    if (!conn || reorderingConnId) return
-    const target = providerConnections[idx + delta]
-    if (!target) return
+    const conn = tabConnections[idx]
+    const target = neighbor(tabConnections, idx, delta)
+    if (!conn || !target || reorderingConnId) return
 
     reorderingConnId = conn.id
     try {
-      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
+      // Swap with the visible tab neighbour by id, not by direction: the
+      // server swaps against the full pool otherwise, which would move the
+      // row past a hidden error/banned row on a filtered tab.
+      await api.reorderConnection(conn.id, { direction: delta < 0 ? 'up' : 'down', targetId: target.id })
       onRefresh()
     } catch (err) {
       alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -900,7 +907,7 @@ let supportsReconnect = $derived(
       <div class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
         {#each tabConnections as conn, idx (conn.id)}
           {@const isFirst = idx === 0}
-          {@const isLast = idx === providerConnections.length - 1}
+          {@const isLast = idx === tabConnections.length - 1}
           {@const isSelected = selectedConnIds.includes(conn.id)}
           {@const status = oneByOneStatuses[conn.id]}
           {@const specificData = conn.providerSpecificData as Record<string, unknown> | undefined}

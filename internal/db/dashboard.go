@@ -155,6 +155,67 @@ func (r *Repo) ReorderProviderConnections(provider, id string, direction int) er
 	return nil
 }
 
+// ReorderProviderConnectionsBetween atomically swaps two connections within a
+// provider's pool and renumbers the whole pool to a contiguous 1..N sequence.
+//
+// The dashboard's priority arrows act on one status tab (Active/Error/Banned),
+// but the pool a chevron swaps in holds every status. Swapping by "direction"
+// against the full-pool neighbour therefore moves a row past an error/banned
+// row that is hidden on that tab. Passing the visible neighbour's id instead
+// makes the swap operate on the two rows the user actually clicked, while the
+// same single-transaction renumber keeps the pool tied-priority-free.
+func (r *Repo) ReorderProviderConnectionsBetween(provider, id, targetID string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("reorder %s/%s: begin transaction: %w", provider, id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.Query(
+		`SELECT id FROM providerConnections WHERE provider = ?
+		 ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC, id ASC`,
+		provider,
+	)
+	if err != nil {
+		return fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
+	}
+	var order []string
+	for rows.Next() {
+		var rowID string
+		if scanErr := rows.Scan(&rowID); scanErr != nil {
+			_ = rows.Close()
+			return fmt.Errorf("reorder %s/%s: scan pool: %w", provider, id, scanErr)
+		}
+		order = append(order, rowID)
+	}
+	if err = rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
+	}
+	_ = rows.Close()
+
+	from := slices.Index(order, id)
+	to := slices.Index(order, targetID)
+	if from < 0 || to < 0 {
+		return fmt.Errorf("reorder %s/%s: connection not found in provider pool", provider, id)
+	}
+	order[from], order[to] = order[to], order[from]
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for i, rowID := range order {
+		if _, err = tx.Exec(
+			`UPDATE providerConnections SET priority = ?, updatedAt = ? WHERE id = ?`,
+			i+1, now, rowID,
+		); err != nil {
+			return fmt.Errorf("reorder %s/%s: write rank %d: %w", provider, id, i+1, err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("reorder %s/%s: commit: %w", provider, id, err)
+	}
+	return nil
+}
+
 // CreateCombo inserts a new combo routing configuration.
 func (r *Repo) CreateCombo(id, name, kind, modelsJSON, strategy, customPrompt string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
