@@ -165,10 +165,19 @@ func Start(ctx context.Context, cmd *exec.Cmd) (*Client, error) {
 			}
 		}
 	}()
-	go func() {
-		<-ctx.Done()
-		c.Close()
-	}()
+	// Watch for cancellation only when the context can fire: the agy warm
+	// pool spawns workers on context.Background(), whose Done() is nil and
+	// would block this goroutine forever. c.done also wakes the watcher so a
+	// client closed before cancellation does not linger.
+	if done := ctx.Done(); done != nil {
+		go func() {
+			select {
+			case <-done:
+				c.Close()
+			case <-c.done:
+			}
+		}()
+	}
 	return c, nil
 }
 
