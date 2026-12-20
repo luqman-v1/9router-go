@@ -445,6 +445,7 @@ var postgresTables = []pgTableDef{
 		columns: []pgColumn{
 			{"keyId", "TEXT PRIMARY KEY"},
 			{"tokens", "BIGINT NOT NULL DEFAULT 0"},
+			{"costMicros", "BIGINT NOT NULL DEFAULT 0"},
 			{"updatedAt", "TEXT NOT NULL"},
 		},
 	},
@@ -453,6 +454,7 @@ var postgresTables = []pgTableDef{
 		columns: []pgColumn{
 			{"providerId", "TEXT PRIMARY KEY"},
 			{"tokens", "BIGINT NOT NULL DEFAULT 0"},
+			{"costMicros", "BIGINT NOT NULL DEFAULT 0"},
 			{"updatedAt", "TEXT NOT NULL"},
 		},
 	},
