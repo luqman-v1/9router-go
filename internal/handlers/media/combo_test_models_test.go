@@ -246,6 +246,24 @@ func TestHandleComboTestModels_EmbeddingSeatInLLMComboProbesEmbeddingLane(t *tes
 	}
 }
 
+func TestIsEmbeddingOnlyError(t *testing.T) {
+	tests := []struct {
+		msg  string
+		want bool
+	}{
+		{"openai/text-embedding-3-large is an embedding model and cannot be used with the chat/completions endpoint", true},
+		{"This model supports embeddings, not chat completions.", true},
+		{"models/gemini-embedding-001 is not found for API version v1main, or is not supported for generateContent.", true},
+		{"404 page not found", false},
+		{"", false},
+	}
+	for _, tc := range tests {
+		if got := isEmbeddingOnlyError(tc.msg); got != tc.want {
+			t.Errorf("isEmbeddingOnlyError(%q) = %v, want %v", tc.msg, got, tc.want)
+		}
+	}
+}
+
 func setupMediaTestDB(t testing.TB) (*db.Repo, func()) {
 	database, cleanup := setupEmbeddingsTestDB(t.(*testing.T))
 	_, err := database.Exec(`CREATE TABLE IF NOT EXISTS combos (

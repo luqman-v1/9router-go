@@ -146,8 +146,10 @@ func (h *MediaHandler) HandleComboTestModels(w http.ResponseWriter, r *http.Requ
 // isEmbeddingOnlyError reports whether an upstream refused a chat probe because
 // the model serves embeddings only. Providers word it differently ("… is an
 // embedding model and cannot be used with the chat/completions endpoint",
-// "This model supports embeddings, not chat completions"), so match the phrases
-// instead of the status code: a bare 400 for an unknown model must stay dead.
+// "This model supports embeddings, not chat completions", Google's "… is not
+// found for API version v1main, or is not supported for generateContent"), so
+// match the phrases instead of the status code: a bare 400 for an unknown model
+// must stay dead.
 func isEmbeddingOnlyError(msg string) bool {
 	if msg == "" {
 		return false
@@ -157,6 +159,7 @@ func isEmbeddingOnlyError(msg string) bool {
 		"is an embedding model",
 		"supports embeddings",
 		"use the /embeddings endpoint",
+		"not supported for generatecontent",
 	} {
 		if strings.Contains(lower, marker) {
 			return true
