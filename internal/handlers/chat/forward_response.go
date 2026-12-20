@@ -18,7 +18,6 @@ import (
 	"9router/proxy/internal/log"
 	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
-	"9router/proxy/internal/semanticcache"
 	"9router/proxy/internal/shutdown"
 	"9router/proxy/internal/translator"
 )
@@ -430,11 +429,6 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 			// under `usage`, so ParseResponseUsage finds nothing there.
 			translator.SetUsage(ctx, usage)
 		}
-		if h.SemanticCache != nil && h.SemanticCache.Enabled() {
-			if cachedReq := semanticcache.CachedRequestFromContext(ctx); cachedReq != nil {
-				_ = h.SemanticCache.Store(ctx, cachedReq, body, "application/json")
-			}
-		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(body)
@@ -453,11 +447,6 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 		log.Error("json", "translate error", "msg", errMsg)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, errMsg)
 		return errors.New(errMsg)
-	}
-	if h.SemanticCache != nil && h.SemanticCache.Enabled() {
-		if cachedReq := semanticcache.CachedRequestFromContext(ctx); cachedReq != nil {
-			_ = h.SemanticCache.Store(ctx, cachedReq, translated, "application/json")
-		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
