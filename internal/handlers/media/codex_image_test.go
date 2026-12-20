@@ -1145,3 +1145,46 @@ func TestCodexNativeEditURL(t *testing.T) {
 		})
 	}
 }
+
+// A hi-res base64 result (a 1536x1024 PNG is 4-6MB base64) rides one data:
+// line, so the scan cap must hold it, and a stream that dies mid-read must
+// surface an explicit error instead of falling through to the caller's
+// generic entitlement message.
+func TestParseCodexImageStream_OversizeFrameSurvives(t *testing.T) {
+	big := strings.Repeat("QUJD", 1_600_000) // 6.4MB of base64 payload
+	stream := "event: response.output_item.done\n" +
+		`data: {"item":{"type":"image_generation_call","result":"` + big + `"}}` + "\n\n"
+	image, _, streamErr := parseCodexImageStream(strings.NewReader(stream))
+	if image != big {
+		t.Fatalf("image len = %d, want the full %d-byte result (streamErr=%q)", len(image), len(big), streamErr)
+	}
+	if streamErr != "" {
+		t.Errorf("streamErr = %q, want none", streamErr)
+	}
+}
+
+type codexFailReader struct {
+	data []byte
+	pos  int
+}
+
+func (r *codexFailReader) Read(p []byte) (int, error) {
+	if r.pos >= len(r.data) {
+		return 0, fmt.Errorf("connection reset")
+	}
+	n := copy(p, r.data[r.pos:])
+	r.pos += n
+	return n, nil
+}
+
+func TestParseCodexImageStream_ReadFailureSurfaces(t *testing.T) {
+	stream := "event: response.output_item.done\n" +
+		`data: {"item":{"type":"image_generation_call","result":"aW1n"`
+	image, _, streamErr := parseCodexImageStream(&codexFailReader{data: []byte(stream)})
+	if image != "" {
+		t.Errorf("image = %q, want none", image)
+	}
+	if streamErr != "codex image stream read failed" {
+		t.Errorf("streamErr = %q, want codex image stream read failed", streamErr)
+	}
+}

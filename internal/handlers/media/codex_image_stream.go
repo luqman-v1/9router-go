@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"math"
 	"strconv"
@@ -20,7 +21,7 @@ import (
 // generic entitlement message.
 func parseCodexImageStream(r io.Reader) (imageB64 string, usage *codexImageUsage, streamErr string) {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), 32<<20)
 
 	event := ""
 	data := strings.Builder{}
@@ -81,6 +82,16 @@ func parseCodexImageStream(r io.Reader) (imageB64 string, usage *codexImageUsage
 		}
 	}
 	flush()
+	// A scan error must never read as a missing image: a hi-res result rides
+	// one multi-MB data: line, and swallowing the failure bills the turn as
+	// "not entitled" instead.
+	if err := scanner.Err(); err != nil && imageB64 == "" && streamErr == "" {
+		if errors.Is(err, bufio.ErrTooLong) {
+			streamErr = "codex image frame exceeded 32MiB"
+		} else {
+			streamErr = "codex image stream read failed"
+		}
+	}
 	if imageB64 == "" && streamErr == "" {
 		if text := strings.TrimSpace(assistantText); text != "" {
 			if len([]rune(text)) > 300 {
