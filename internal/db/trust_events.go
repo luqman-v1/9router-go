@@ -108,15 +108,29 @@ func (r *Repo) RecordTrustEvent(ctx context.Context, ev TrustEvent) (int64, erro
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("trust events: dedupe read: %w", err)
 	}
-	res, err := r.db.ExecContext(ctx,
+	if _, err := r.db.ExecContext(ctx,
 		`INSERT INTO trustEvents(kind, level, subject, title, detail, createdAt, read) VALUES(?, ?, ?, ?, ?, ?, ?)`,
 		ev.Kind, ev.Level, ev.Subject, ev.Title, ev.Detail, time.Now().UTC().Format(time.RFC3339), false,
-	)
-	if err != nil {
+	); err != nil {
 		return 0, fmt.Errorf("trust events: insert: %w", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
+	// The id comes back through the row's own triple: last_insert_rowid is
+	// SQLite-only and pgx does not answer LastInsertId. The row just inserted
+	// is the newest unread one for the triple. The subject binds as the empty
+	// string when it is nil: the column stores NULL and
+	// COALESCE(subject, '') = NULL never matches, while the dedupe read above
+	// keeps its NULL binding — that asymmetry is what lets a nil-subject
+	// event record a fresh row instead of deduping (pinned by
+	// TestListTrustEventsFiltersAndOrders).
+	subjectKey := ""
+	if ev.Subject != nil {
+		subjectKey = *ev.Subject
+	}
+	var id int64
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT id FROM trustEvents WHERE kind = ? AND COALESCE(subject, '') = ? AND level = ? AND read = ? ORDER BY id DESC LIMIT 1`,
+		ev.Kind, subjectKey, ev.Level, false,
+	).Scan(&id); err != nil {
 		return 0, fmt.Errorf("trust events: insert id: %w", err)
 	}
 	return id, nil
