@@ -2,12 +2,10 @@
   import {
     Check,
     Database,
-    Download,
     Loader2,
     RefreshCw,
     Save,
     Shield,
-    Upload,
     Zap
   } from 'lucide-svelte'
   import { api, type Settings } from '../api/client'
@@ -110,24 +108,6 @@
           <div class="text-[10px] text-text-subtle pt-1">SQLite WAL • Configurable with DB_PATH or DATA_DIR</div>
           <div class="text-[10px] text-text-subtle pt-1">No automatic versioned schema migration; initialize a fresh database from a compatible upstream schema.</div>
         </div>
-      </div>
-
-      <div class="flex items-center gap-2 pt-2">
-        <button
-          type="button"
-          class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-body text-xs font-semibold border border-border transition cursor-pointer"
-        >
-          <Download class="w-3.5 h-3.5 text-info" />
-          <span>Download Backup</span>
-        </button>
-
-        <button
-          type="button"
-          class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-body text-xs font-semibold border border-border transition cursor-pointer"
-        >
-          <Upload class="w-3.5 h-3.5 text-brand-400" />
-          <span>Import Backup</span>
-        </button>
       </div>
     </div>
 
