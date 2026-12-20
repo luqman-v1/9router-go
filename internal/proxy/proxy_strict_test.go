@@ -153,7 +153,11 @@ func TestDoRequestStrictProxyAllowsDirectWhenNothingConfigured(t *testing.T) {
 // TestDoRequestAssignedPoolRefusesDirectReplay pins the egress decision that
 // outlived strictProxy: a proxy pool the operator assigned never degrades to
 // direct, strict flag or not (#105). Replaying would answer the request from
-// the host's real IP while the dashboard still shows the connection as proxied.
+// the host's real IP while the dashboard still shows it as proxied. Since
+// #2814, a 403 that arrives as a full response — an assigned proxy's own
+// refusal looks exactly like an endpoint's — surfaces as an UpstreamError
+// instead of the egress error: the leak protection is that nothing is
+// replayed, and that is what is pinned here.
 // An ambient proxy is the case that keeps its escape hatch — see
 // TestDoRequest_AmbientProxyStillFallsBackToDirect.
 func TestDoRequestAssignedPoolRefusesDirectReplay(t *testing.T) {
@@ -161,12 +165,13 @@ func TestDoRequestAssignedPoolRefusesDirectReplay(t *testing.T) {
 	proxySrv, _ := newDeadProxy(t)
 
 	_, err := DoRequest(context.Background(), poolClient(proxySrv.URL),
-		http.MethodPost, upstream.URL, nil, []byte(`{}`))
+		http.MethodPost, upstream.URL, nil, []byte("{}"))
 	if err == nil {
 		t.Fatal("an assigned pool that refuses the tunnel must fail, not answer direct")
 	}
-	if !errors.Is(err, ErrStrictProxyRequired) {
-		t.Errorf("error = %v, want it to name the egress refusal", err)
+	var ue *UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != http.StatusForbidden {
+		t.Errorf("error = %v, want the proxy's own 403 refusal surfaced", err)
 	}
 	if directHits.Load() != 0 {
 		t.Errorf("direct hits = %d, want 0: assigned-pool traffic escaped over the real IP", directHits.Load())
