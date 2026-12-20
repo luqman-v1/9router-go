@@ -11,6 +11,15 @@
 
   let { settings = {}, onRefresh }: Props = $props()
 
+  const DEFAULT_RTK_CATEGORIES: Record<string, boolean> = {
+    git: true,
+    build: true,
+    test: true,
+    package: true,
+    docker: true,
+    system: true,
+  }
+
   // State
   let rtkEnabled = $state(true)
   let rtkMode = $state<'simple' | 'advance'>('simple')
@@ -18,14 +27,7 @@
   let rtkMaxLines = $state(100)
   let rtkMaxChars = $state(8000)
   let rtkDeduplicate = $state(true)
-  let rtkCategories = $state<Record<string, boolean>>({
-    git: true,
-    build: true,
-    test: true,
-    package: true,
-    docker: true,
-    system: true,
-  })
+  let rtkCategories = $state<Record<string, boolean>>({ ...DEFAULT_RTK_CATEGORIES })
   let rtkFilters = $state<Record<string, boolean>>({})
   let rtkFiltersList = $state<
     Array<{
@@ -74,7 +76,7 @@
       if (typeof settings.rtkMaxLines === 'number' && settings.rtkMaxLines > 0) rtkMaxLines = settings.rtkMaxLines
       if (typeof settings.rtkMaxChars === 'number' && settings.rtkMaxChars > 0) rtkMaxChars = settings.rtkMaxChars
       if (typeof settings.rtkDeduplicate === 'boolean') rtkDeduplicate = settings.rtkDeduplicate
-      if (settings.rtkCategories && typeof settings.rtkCategories === 'object') rtkCategories = { ...rtkCategories, ...settings.rtkCategories }
+      if (settings.rtkCategories && typeof settings.rtkCategories === 'object') rtkCategories = { ...DEFAULT_RTK_CATEGORIES, ...settings.rtkCategories }
       if (settings.rtkFilters && typeof settings.rtkFilters === 'object') rtkFilters = { ...settings.rtkFilters }
       if (settings.rtkRawRetention === 'never' || settings.rtkRawRetention === 'failures' || settings.rtkRawRetention === 'always') rtkRawRetention = settings.rtkRawRetention
     }
@@ -226,7 +228,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         if (typeof data.rtkMaxLines === 'number' && data.rtkMaxLines > 0) rtkMaxLines = data.rtkMaxLines
         if (typeof data.rtkMaxChars === 'number' && data.rtkMaxChars > 0) rtkMaxChars = data.rtkMaxChars
         if (typeof data.rtkDeduplicate === 'boolean') rtkDeduplicate = data.rtkDeduplicate
-        if (data.rtkCategories && typeof data.rtkCategories === 'object') rtkCategories = { ...rtkCategories, ...data.rtkCategories }
+        if (data.rtkCategories && typeof data.rtkCategories === 'object') rtkCategories = { ...DEFAULT_RTK_CATEGORIES, ...data.rtkCategories }
         if (data.rtkFilters && typeof data.rtkFilters === 'object') rtkFilters = { ...data.rtkFilters }
         if (data.rtkRawRetention === 'never' || data.rtkRawRetention === 'failures' || data.rtkRawRetention === 'always') rtkRawRetention = data.rtkRawRetention
       }
