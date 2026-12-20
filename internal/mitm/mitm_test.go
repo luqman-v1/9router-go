@@ -4,6 +4,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -211,5 +212,61 @@ func TestNewServer_noCA(t *testing.T) {
 	}
 	if srv == nil {
 		t.Fatal("expected non-nil server")
+	}
+}
+
+// TestHostsEntries_tagged pins the #2913 contract: every line hostsEntries
+// emits must carry the 9router-mitm tag (or be blank), and every redirect line
+// must carry the exact '# 9router-mitm' tag, so the removal sed sweeps them
+// all. Bare '127.0.0.1 <domain>' lines are the bug.
+func TestHostsEntries_tagged(t *testing.T) {
+	for _, line := range strings.Split(hostsEntries(), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !strings.Contains(line, "9router-mitm") {
+			t.Errorf("hostsEntries emitted line no marker-based sed can sweep: %q", line)
+		}
+		if strings.HasPrefix(line, "127.0.0.1 ") && !strings.HasSuffix(line, "# 9router-mitm") {
+			t.Errorf("redirect line without '# 9router-mitm' tag: %q", line)
+		}
+	}
+}
+
+// TestRemoveHostsEntries_sweepsLegacyBlock is the integration-shaped #2913
+// test: a legacy untagged block plus a duplicated current block in a temp
+// hosts file must all be gone after the removal pass.
+func TestRemoveHostsEntries_sweepsLegacyBlock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows MITM not supported")
+	}
+	dir := t.TempDir()
+	hosts := filepath.Join(dir, "hosts")
+	legacy := "\n# 9router-mitm\n127.0.0.1 chatgpt.com\n127.0.0.1 api.githubcopilot.com\n# end 9router-mitm\n"
+	if err := os.WriteFile(hosts, []byte(legacy), 0644); err != nil {
+		t.Fatalf("write temp hosts: %v", err)
+	}
+	// Simulate an Enable cycle duplicating the current block.
+	f, err := os.OpenFile(hosts, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatalf("open temp hosts: %v", err)
+	}
+	if _, err := f.WriteString(hostsEntries()); err != nil {
+		t.Fatalf("append current block: %v", err)
+	}
+	f.Close()
+
+	if err := removeHostsEntriesFromFile(hosts, false); err != nil {
+		t.Fatalf("removeHostsEntriesFromFile: %v", err)
+	}
+	after, err := os.ReadFile(hosts)
+	if err != nil {
+		t.Fatalf("read temp hosts: %v", err)
+	}
+	if strings.Contains(string(after), "127.0.0.1 ") {
+		t.Errorf("redirect lines survived removal:\n%s", after)
+	}
+	if strings.Contains(string(after), "9router-mitm") {
+		t.Errorf("marker lines survived removal:\n%s", after)
 	}
 }
