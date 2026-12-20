@@ -18,6 +18,10 @@ type Store interface {
 	Len() int
 	Clear()
 	Entries() []Entry
+	// EntryMetas returns the active entries without cloning ResponseBody.
+	// Metadata-only consumers must use it: Entries clones every body under
+	// the store lock, which a dashboard listing pays for nothing.
+	EntryMetas() []Entry
 	InvalidateByModel(ctx context.Context, model string) int
 	InvalidateOlderThan(ctx context.Context, d time.Duration) int
 	RecordHit(ctx context.Context, key string, tokensSaved int64)
@@ -141,6 +145,28 @@ func (s *LRUStore) Entries() []Entry {
 		clone := item.entry
 		clone.ResponseBody = bytes.Clone(item.entry.ResponseBody)
 		res = append(res, clone)
+	}
+	return res
+}
+
+// EntryMetas returns active (non-expired) entries without cloning ResponseBody.
+//
+// The returned entries alias the stored bodies, which are immutable after Put
+// (Put clones on write; Get clones out; RecordHit only touches counters), so
+// sharing them is race-free. A listing over the store's limits (1000 entries ×
+// 512 KiB) otherwise transiently clones up to ~512 MB under the lock.
+func (s *LRUStore) EntryMetas() []Entry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	now := time.Now()
+	res := make([]Entry, 0, len(s.items))
+	for _, elem := range s.items {
+		item := elem.Value.(*lruItem)
+		if s.ttl > 0 && now.Sub(item.entry.StoredAt) > s.ttl {
+			continue
+		}
+		res = append(res, item.entry)
 	}
 	return res
 }

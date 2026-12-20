@@ -205,7 +205,9 @@ func (c *Cache) ListEntries(page, limit int, search, model, sortBy, sortOrder st
 	if c == nil || c.store == nil {
 		return nil, 0
 	}
-	entries := c.store.Entries()
+	// Metadata listing only: EntryMetas skips the per-entry body clone
+	// Entries() takes under the store lock.
+	entries := c.store.EntryMetas()
 	filtered := make([]EntryMeta, 0, len(entries))
 	searchLower := strings.ToLower(search)
 	modelLower := strings.ToLower(model)
