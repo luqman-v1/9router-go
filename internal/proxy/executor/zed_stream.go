@@ -18,15 +18,19 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"io"
+	"net/http"
 
 	json "encoding/json/v2"
+
+	"9router/proxy/internal/proxy"
 )
 
 // zedJSONLToSSE rewrites a JSON Lines stream as SSE. It also unwraps Zed's
 // own envelope: a line may be {"event":<provider chunk>} or
 // {"status":<status object>} (upstream unwrapZedLine). Status frames are not
-// provider events — a `failed` status becomes an OpenAI error chunk the
-// bridges can translate, and `stream_ended` / [DONE] terminate the stream.
+// provider events — a `failed` status becomes an in-band OpenAI error frame
+// the bridges translate into an upstream failure (failover acts), and
+// `stream_ended` / [DONE] terminate the stream.
 func zedJSONLToSSE(r io.Reader) io.Reader {
 	pr, pw := io.Pipe()
 	go func() {
@@ -60,7 +64,18 @@ func zedJSONLToSSE(r io.Reader) io.Reader {
 			if payload == nil {
 				continue
 			}
-			writeSSEFrame(pw, payload)
+			if bytes.HasPrefix(payload, []byte("data: ")) {
+				// A failed status arrives as a complete in-band error frame
+				// (proxy.BuildStreamErrorBytes): write it verbatim instead of
+				// re-prefixed, so DetectInbandSSEError sees `data: {"error":…}`.
+				if !writeRawFrame(pw, payload) {
+					return
+				}
+				continue
+			}
+			if !writeSSEFrame(pw, payload) {
+				return
+			}
 		}
 		_ = pw.CloseWithError(scanner.Err())
 	}()
@@ -85,8 +100,9 @@ func writeRawFrame(w io.Writer, line []byte) bool {
 }
 
 // zedUnwrapLine returns the JSON payload to forward for one upstream line.
-// Non-event/non-status lines pass through; a failed status becomes an OpenAI
-// chat chunk with the error text; a stream-ended status becomes [DONE].
+// Non-event/non-status lines pass through; a failed status becomes an in-band
+// OpenAI error frame (DetectInbandSSEError); a stream-ended status becomes
+// [DONE].
 func zedUnwrapLine(line []byte) []byte {
 	var obj map[string]jsontext.Value
 	if err := json.Unmarshal(line, &obj); err != nil {
@@ -108,7 +124,7 @@ func zedUnwrapLine(line []byte) []byte {
 				return []byte("[DONE]")
 			}
 			if kind == "failed" {
-				return []byte(`{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"[Zed error] request failed"},"finish_reason":"stop"}]}`)
+				return proxy.BuildStreamErrorBytes(http.StatusBadGateway, "[Zed error] request failed", proxy.SSEFormatOpenAI)
 			}
 		}
 		return nil
@@ -129,18 +145,11 @@ func zedUnwrapLine(line []byte) []byte {
 		if message == "" {
 			message = "request failed"
 		}
-		chunk := map[string]any{
-			"object": "chat.completion.chunk",
-			"choices": []any{map[string]any{
-				"index":         0,
-				"delta":         map[string]any{"content": "[Zed error] " + message},
-				"finish_reason": "stop",
-			}},
-		}
-		if out, err := json.Marshal(chunk); err == nil {
-			return out
-		}
-		return nil
+		// A refusal is an upstream failure, not an answer: emit the in-band
+		// error frame the bridges detect (DetectInbandSSEError) so the turn is
+		// reported and combo failover rotates (issue #2821). The frame arrives
+		// pre-framed and the adapter writes it verbatim.
+		return proxy.BuildStreamErrorBytes(http.StatusBadGateway, "[Zed error] "+message, proxy.SSEFormatOpenAI)
 	}
 	if kind == "stream_ended" || status["stream_ended"] == true || status["stream_ended"] == "true" {
 		return []byte("[DONE]")
