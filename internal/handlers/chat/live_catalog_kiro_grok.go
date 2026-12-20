@@ -114,6 +114,7 @@ func (h *ChatHandler) fetchKiroLiveCatalog(ctx context.Context, conn *models.Pro
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		noteAuthFailure(conn.ID, resp.StatusCode)
 		log.Warn("models", "kiro catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
 		return nil
 	}
@@ -221,6 +222,7 @@ func (h *ChatHandler) fetchGrokCLILiveCatalog(ctx context.Context, conn *models.
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		noteAuthFailure(conn.ID, resp.StatusCode)
 		log.Warn("models", "grok-cli catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
 		return nil
 	}

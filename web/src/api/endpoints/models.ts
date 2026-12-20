@@ -172,6 +172,16 @@ const modelsEndpoints = {
       { method: 'POST' },
     ),
   /**
+   * Triggers live-catalog discovery for a provider (or every provider with a
+   * resolver when omitted) without the deprecation reconcile the sync runs.
+   * The cache-only /v1/models serves the refreshed list immediately.
+   */
+  refreshLiveCatalog: (provider?: string) =>
+    request<{ success: boolean; refreshed: number; failed: number; skipped: number }>(
+      `/api/models/live-catalog/refresh${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`,
+      { method: 'POST' },
+    ),
+  /**
    * Pings one model the way the page lists it. `kind` picks the endpoint the
    * probe travels on (upstream /api/models/test `kind`): a System One model
    * answers on /v1/systemone, and a chat probe on it returns 500. Omit `kind`

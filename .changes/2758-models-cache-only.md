@@ -1,24 +1,27 @@
-# /v1/models serves from cache only; live catalog discovery moves to a refresh endpoint
+### `/v1/models` answers from cache only; live catalog discovery moved to a refresh path
 
-`/v1/models` no longer fetches provider feeds in the request path. Discovery
-runs through `POST /api/models/live-catalog/refresh` (dashboard Sync) and a
-daily background pass; stale entries serve immediately while refresh runs
-behind. A slow or dead provider can no longer stall model discovery.
-
-## Review round 2
-
+- `/v1/models` no longer fetches provider feeds in the request path: a slow or
+  dead provider can no longer stall model discovery. With nothing fetched yet
+  the static registry answers, so a client always gets a usable catalog.
+- Discovery runs through `POST /api/models/live-catalog/refresh` and a daily
+  background pass. `provider` is optional ("" = every refreshable connection);
+  the dashboard Sync button re-reads the catalogue through its own reconcile
+  pass without a second upstream fetch per connection.
 - The refresh sweep skips pinned connections (upstream #782 parity): a pinned
   connection makes zero upstream calls and keeps serving its pin.
-- Persisted records carry a credential/endpoint fingerprint; an edited API
-  key, token or baseUrl invalidates the stored catalog until the next
+- Persisted records carry the provider and a credential/endpoint fingerprint;
+  an edited API key, token or baseUrl invalidates the stored catalog until the
+  next refresh. Keyless `opencode`/`oc` connections (NoAuth) can refresh again.
+- The refresh endpoint answers 502 only on a sweep-level error (database,
+  cancellation) or when every refreshable connection failed; partial success
+  reports 200 with per-connection counts.
+- Deleting one provider's custom/derived models purges only that provider's
+  persisted catalogs; sibling providers keep serving until their own next
   refresh.
-- Keyless `opencode`/`oc` connections (NoAuth) can refresh again.
-- `POST /api/models/live-catalog/refresh` reports failure (502) when the
-  sweep errors or every refreshable connection failed.
+- The OAuth token refresh on discovery retries only after an actual 401/403,
+  not on every empty result (outage 5xx, timeouts and parse failures no longer
+  burn the refresh token once per connection per sweep).
 - KV scope reads are served from a snapshot cache reset on write, so a cold
   `/v1/models` no longer issues one full-scope SELECT per connection.
-- `InvalidateLiveCatalog` gains a persisted variant (KV delete) used by the
-  dashboard model-delete paths; orphan records no longer rehydrate.
-- `commandcode`/`cmc` alias parity restored in the refresh resolver.
-- Dead refresh-path helpers (singleflight claims, negative cache) removed;
-  skipped tests adapted to the refresh path or deleted.
+- `commandcode`/`cmc` alias parity restored in the refresh resolver; dead
+  refresh-path helpers removed and skipped tests adapted to the refresh path.

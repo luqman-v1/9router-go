@@ -368,8 +368,9 @@ func InvalidateLiveCatalog(providerID string) {
 
 // InvalidateLiveCatalogPersisted additionally deletes the persisted KV
 // records so a later resolveLiveCatalog cannot rehydrate the purged catalog
-// from disk. providerID filters nothing in KV (records are keyed by
-// connection id); empty purges every record — matching the memory purge.
+// from disk. KV records are keyed by connection id, so the purge reads each
+// record's Provider field: only that provider's connections are dropped.
+// An empty providerID purges every record — matching the memory purge.
 func InvalidateLiveCatalogPersisted(repo *db.Repo, providerID string) {
 	if repo == nil {
 		return
@@ -378,7 +379,13 @@ func InvalidateLiveCatalogPersisted(repo *db.Repo, providerID string) {
 	if err != nil {
 		return
 	}
-	for connID := range kv {
+	for connID, raw := range kv {
+		if providerID != "" {
+			var rec persistedLiveCatalog
+			if json.Unmarshal([]byte(raw), &rec) != nil || rec.Provider != providerID {
+				continue
+			}
+		}
 		if err := repo.DeleteKV(liveCatalogKVScope, connID); err != nil {
 			log.Warn("live-catalog", "kv invalidate failed", "conn", connID, "error", err)
 		}

@@ -125,8 +125,11 @@ func (h *ChatHandler) RefreshLiveCatalogs(ctx context.Context, providerFilter st
 				discovered := h.fetchAndStoreLiveCatalog(ctx, conn, &connData, conn.Provider)
 				mu.Lock()
 				if len(discovered) == 0 {
+					// A per-connection failure must not trip the sweep-level
+					// lastErr: the dashboard endpoint reports partial success
+					// (200 with counts) and only answers 502 when nothing
+					// refreshed. DB errors and cancellation keep lastErr.
 					failed++
-					lastErr = errLiveCatalogUnavailable
 					log.Warn("live-catalog", "refresh failed", "provider", conn.Provider, "conn", conn.ID)
 				} else {
 					refreshed++
@@ -183,8 +186,10 @@ func (h *ChatHandler) fetchAndStoreLiveCatalog(ctx context.Context, conn *models
 	// detaching leaves each fetch's own HTTP timeout as the only bound.
 	flightCtx := context.WithoutCancel(ctx)
 	discovered := fetch(flightCtx, accessToken)
-	if len(discovered) == 0 && liveCatalogRefreshToken(conn) != "" {
-		// Upstream refreshes the credential on 401/403 and retries once.
+	if len(discovered) == 0 && liveCatalogRefreshToken(conn) != "" && consumeAuthFailure(conn.ID) {
+		// Upstream refreshes the credential on 401/403 and retries once;
+		// fetchers flag the rejection, so empty results from an outage
+		// (5xx, timeout, parse failure) do not spin the refresh token.
 		if refreshed, _, rErr := h.forceRefreshOAuthToken(conn.ID); rErr == nil && refreshed != "" {
 			discovered = fetch(flightCtx, refreshed)
 		} else {
@@ -203,6 +208,62 @@ func (h *ChatHandler) fetchAndStoreLiveCatalog(ctx context.Context, conn *models
 	publishLiveTokenLimits(providerID, discovered)
 	h.persistLiveCatalog(providerID, conn.ID, conn, connData, discovered)
 	return discovered
+}
+
+// liveCatalogAuthFailure records, per connection, that the latest fetch saw
+// 401/403 — the only statuses the credential retry may react to. Fetchers set
+// it at their non-200 site; fetchAndStoreLiveCatalog reads and clears it around
+// each attempt, so an outage with a refresh token present no longer calls
+// forceRefreshOAuthToken once per connection per sweep.
+var liveCatalogAuthFailures sync.Map // conn id -> struct{}
+
+// noteLiveCatalogAuthFailure records an authentication rejection for connID.
+func noteAuthFailure(connID string, status int) {
+	if status == 401 || status == 403 {
+		liveCatalogAuthFailures.Store(connID, struct{}{})
+	}
+}
+
+// consumeAuthFailure reports whether the connection's latest fetch was
+// rejected as unauthenticated, clearing the flag either way.
+func consumeAuthFailure(connID string) bool {
+	_, ok := liveCatalogAuthFailures.LoadAndDelete(connID)
+	return ok
+}
+
+// RefreshedCatalogModelIDs returns the ids of the connection's refreshed live
+// catalog — the in-memory copy written by RefreshLiveCatalogs, or the
+// persisted KV record — without contacting the upstream. The dashboard Sync
+// reconcile reuses this instead of fetching every connection a second time.
+func (h *ChatHandler) RefreshedCatalogModelIDs(conn *models.ProviderConnection) []string {
+	if conn == nil || conn.Provider == "" {
+		return nil
+	}
+	connData := &shared.ConnectionData{}
+	if conn.Data != "" {
+		_ = json.Unmarshal([]byte(conn.Data), connData)
+	}
+	if pinnedEnabledModels(connData) {
+		return nil
+	}
+	cacheKey := liveCatalogKey(conn.Provider, conn, connData)
+	if cached, ok := liveCatalogCached(cacheKey); ok {
+		return liveModelIDs(cached)
+	}
+	persisted := h.loadPersistedLiveCatalog(conn.Provider, conn.ID, conn, connData)
+	ids := make([]string, 0, len(persisted))
+	for _, m := range persisted {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
+func liveModelIDs(models []LiveModel) []string {
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
+		ids = append(ids, m.ID)
+	}
+	return ids
 }
 
 // liveCatalogFetcher returns the discovery function for a provider connection,
