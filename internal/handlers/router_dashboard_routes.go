@@ -425,6 +425,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/models/alias", dashH.HandleGetModelAliases)
 	r.Get("/api/models/deprecations", dashH.HandleGetModelDeprecations)
 	r.Post("/api/models/sync", dashH.HandleSyncProviderModels)
+	r.Post("/api/models/live-catalog/refresh", dashH.HandleRefreshLiveCatalogs)
 	r.Put("/api/models/alias", dashH.HandleSetModelAlias)
 	r.Delete("/api/models/alias", dashH.HandleDeleteModelAlias)
 

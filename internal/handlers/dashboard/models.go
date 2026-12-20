@@ -186,6 +186,7 @@ func (h *DashboardHandler) HandleDeleteCustomModel(w http.ResponseWriter, r *htt
 	if removedModelID != "" && removedProv != "" {
 		h.appendDisabledModels(removedProv, []string{removedModelID})
 		chat.InvalidateLiveCatalog(removedProv)
+		chat.InvalidateLiveCatalogPersisted(h.Repo, removedProv)
 		h.pruneDeletedModelsFromCombosBestEffort(r.Context(), removedProv, []string{removedModelID})
 	}
 
@@ -264,6 +265,7 @@ func (h *DashboardHandler) HandleDeleteProviderModels(w http.ResponseWriter, r *
 	// Persist to disabledModels so compatible nodes / live catalogs do not keep advertising them.
 	h.appendDisabledModels(provider, disabledIDs)
 	chat.InvalidateLiveCatalog(provider)
+	chat.InvalidateLiveCatalogPersisted(h.Repo, provider)
 
 	sort.Strings(removedModels)
 	sort.Strings(removedAliases)

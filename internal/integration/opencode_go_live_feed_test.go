@@ -31,6 +31,10 @@ func TestOpenCodeGoLiveFeedPublishesProviderWindow(t *testing.T) {
 	})
 	env.AddConnection(t, "conn-ocg-feed", "opencode-go", "OpenCode Go Feed", upstream, "sk-ocg")
 
+	// Cache-only divergence: discovery is off the request path, so seed the
+	// live catalogs before listing.
+	env.RefreshLiveCatalogs(t)
+
 	listed := env.Get(t, "/v1/models")
 	if listed.Status != http.StatusOK {
 		t.Fatalf("/v1/models status = %d: %s", listed.Status, truncate(listed.Body))

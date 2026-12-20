@@ -74,6 +74,12 @@ func TestResolveLiveCatalogModelsFeed(t *testing.T) {
 	conn := &models.ProviderConnection{ID: "conn-nous-live", Provider: "nous", IsActive: 1}
 	connData := &shared.ConnectionData{APIKey: "sk-nous", BaseURL: srv.URL + "/v1/chat/completions"}
 
+	// Divergence from upstream (cache-only catalog): discovery moved to the
+	// refresh path, so populate the cache before resolving.
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conn, connData, "nous"); len(discovered) == 0 {
+		t.Fatal("refresh discovered no models")
+	}
+
 	got := h.resolveLiveCatalog(context.Background(), conn, connData, "nous")
 	if len(got) != 2 {
 		t.Fatalf("resolved %v, want the feed's two models", idsOf(got))

@@ -1,13 +1,17 @@
 package chat
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	json "encoding/json/v2"
+
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlers/shared"
 )
 
 // clearModelScopes empties the tables a /v1/models listing walks, so a test
@@ -74,6 +78,24 @@ func TestHandleModels_PublishesFeedIDsVerbatim(t *testing.T) {
 	defer cleanup()
 	clearModelScopes(t, database)
 	seedNvidiaConnection(t, database, `{"apiKey":"sk-test","baseUrl":"`+feed.URL+`/v1"}`)
+
+	// DIVERGENCE (this fork, cache-only catalog): discovery moved to the
+	// refresh path, so populate the cache before listing — same adaptation
+	// the integration tests carry (03eadcd9).
+	handler := NewChatHandler(db.NewRepo(database))
+	handler.Client = feed.Client()
+	conns, _ := handler.Repo.GetProviderConnections("nvidia", true)
+	for _, c := range conns {
+		var cd shared.ConnectionData
+		if err := json.Unmarshal([]byte(c.Data), &cd); err != nil {
+			t.Fatalf("unmarshal conn data: %v", err)
+		}
+		discovered := handler.fetchModelsFeedLiveCatalog(context.Background(), c, &cd, c.Provider, cd.APIKey)
+		if len(discovered) == 0 {
+			t.Fatalf("live feed fetch produced nothing")
+		}
+		handler.persistLiveCatalog(c.Provider, c.ID, c, &cd, discovered)
+	}
 
 	body := listModels(t, database)
 

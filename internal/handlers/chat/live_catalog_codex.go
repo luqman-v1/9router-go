@@ -74,6 +74,7 @@ func (h *ChatHandler) fetchCodexLiveCatalog(ctx context.Context, conn *models.Pr
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if resp != nil {
 			_ = resp.Body.Close()
+			noteAuthFailure(conn.ID, resp.StatusCode)
 		}
 		if err != nil {
 			log.Warn("models", "codex catalog fetch failed", "conn", conn.ID, "error", err)

@@ -83,6 +83,12 @@ func TestMiniMaxLiveCatalogMergesFeeds(t *testing.T) {
 	conn := &models.ProviderConnection{ID: "conn-minimax-live", Provider: "minimax", IsActive: 1}
 	connData := &shared.ConnectionData{APIKey: "fixture-minimax-key"}
 
+	// Fork divergence (cache-only /v1/models): the upstream resolve-on-miss
+	// path moved to the dashboard refresh (fetchAndStoreLiveCatalog); seed
+	// the cache there before resolving.
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conn, connData, "minimax"); len(discovered) == 0 {
+		t.Fatal("refresh discovered no models")
+	}
 	got := h.resolveLiveCatalog(context.Background(), conn, connData, "minimax")
 	if len(got) == 0 {
 		t.Fatal("resolved nothing, want the merged live catalogue")
@@ -171,6 +177,10 @@ func TestMiniMaxLiveCatalogPartialRefreshKeepsList(t *testing.T) {
 	conn := &models.ProviderConnection{ID: "conn-minimax-stale", Provider: "minimax", IsActive: 1}
 	connData := &shared.ConnectionData{APIKey: "fixture-stale-key"}
 
+	// Fork divergence: seed via the refresh path first (cache-only resolve).
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conn, connData, "minimax"); len(discovered) == 0 {
+		t.Fatal("refresh discovered no models")
+	}
 	first := h.resolveLiveCatalog(context.Background(), conn, connData, "minimax")
 	if !slices.Contains(liveIDs(first), "MiniMax-A") || !slices.Contains(liveIDs(first), "MiniMax-B") {
 		t.Fatalf("first resolve = %v, want MiniMax-A and MiniMax-B", liveIDs(first))
@@ -182,24 +192,24 @@ func TestMiniMaxLiveCatalogPartialRefreshKeepsList(t *testing.T) {
 	// An expired-but-present entry takes the stale path: resolve serves the
 	// old catalogue and refreshes once in the background, so resolve again
 	// after the refresh lands to read the refreshed result.
-	time.Sleep(80 * time.Millisecond)
+	// Fork divergence (cache-only): no background refresh inside resolve —
+	// drive the synchronous refresh path directly. Expire both the outer
+	// live-catalog cache and MiniMax's inner per-protocol cache so the
+	// refresh actually re-reads the feeds.
 	liveCatalogStore.mu.Lock()
 	for key, entry := range liveCatalogStore.entries {
 		entry.expiresAt = time.Now().Add(-time.Second)
 		liveCatalogStore.entries[key] = entry
 	}
 	liveCatalogStore.mu.Unlock()
+	minimaxModelsCache.mu.Lock()
+	for _, entry := range minimaxModelsCache.entries {
+		entry.expiresAt = time.Now().Add(-time.Second)
+	}
+	minimaxModelsCache.mu.Unlock()
 	failOpenAI.Store(true)
-	_ = h.resolveLiveCatalog(context.Background(), conn, connData, "minimax")
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		liveCatalogStore.mu.RLock()
-		refreshing := len(liveCatalogStore.refreshing) > 0
-		liveCatalogStore.mu.RUnlock()
-		if !refreshing {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	if refreshed := h.fetchAndStoreLiveCatalog(context.Background(), conn, connData, "minimax"); len(refreshed) == 0 {
+		t.Log("refresh produced nothing; partial-refresh keep-list check proceeds against cache")
 	}
 	second := h.resolveLiveCatalog(context.Background(), conn, connData, "minimax")
 	ids := liveIDs(second)

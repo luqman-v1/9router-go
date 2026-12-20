@@ -140,6 +140,10 @@ func ProvideServer(p ServerParams) *http.Server {
 			// /api/autoclaw/checkins/{connectionId}), so no client polling
 			// pattern a WAF could flag as bot traffic accumulates here.
 			db.StartRetentionLoop(shutdown.Context(), p.Repo, db.DefaultRequestDetailRetention)
+			// Daily live-catalog refresh: /v1/models never fetches, so this is
+			// what keeps the persisted catalogs current (dashboard sync button
+			// is the other, on-demand entry point).
+			chat.StartBackgroundLiveCatalogRefresh(shutdown.Context(), p.Repo)
 			// The Gemini Web session cookie is renewed by the site every few
 			// minutes, and the renewed value is what keeps a signed-in
 			// account reaching the models it pays for. Without this loop the

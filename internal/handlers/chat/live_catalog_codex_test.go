@@ -171,6 +171,14 @@ func TestHandleModels_CodexLiveCatalogReplacesStatic(t *testing.T) {
 
 	h := NewChatHandler(db.NewRepo(database))
 	h.Client = srv.Client()
+	// Fork divergence (cache-only /v1/models): discovery happens on the
+	// dashboard refresh path (fetchAndStoreLiveCatalog), so populate the
+	// cache before listing — same adaptation as live_catalog_commandcode_test.
+	codexConnData := &shared.ConnectionData{AccessToken: "codex-oauth-token"}
+	seedConn := &models.ProviderConnection{ID: "conn-codex-live", Provider: "codex", IsActive: 1}
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), seedConn, codexConnData, "codex"); len(discovered) == 0 {
+		t.Fatalf("codex live catalog discovery produced nothing")
+	}
 	resp := fetchModels(t, h, "")
 
 	windows := map[string]int{}

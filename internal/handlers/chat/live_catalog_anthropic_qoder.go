@@ -83,6 +83,7 @@ func (h *ChatHandler) fetchCompatibleNodeModels(ctx context.Context, conn *model
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		noteAuthFailure(conn.ID, resp.StatusCode)
 		return nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -149,6 +150,7 @@ func (h *ChatHandler) fetchClaudeLiveCatalog(ctx context.Context, conn *models.P
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		noteAuthFailure(conn.ID, resp.StatusCode)
 		log.Warn("models", "claude catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
 		return nil
 	}
@@ -187,6 +189,7 @@ func (h *ChatHandler) fetchAnthropicLiveCatalog(ctx context.Context, conn *model
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		noteAuthFailure(conn.ID, resp.StatusCode)
 		log.Warn("models", "anthropic catalog rejected", "conn", conn.ID, "status", resp.StatusCode)
 		return nil
 	}
@@ -263,6 +266,7 @@ func (h *ChatHandler) fetchQoderLiveCatalog(ctx context.Context, conn *models.Pr
 	}
 	status, body, err := do(ctx, http.MethodGet, modelListURL, headers, nil)
 	if err != nil || status < 200 || status >= 300 {
+		noteAuthFailure(conn.ID, status)
 		return nil
 	}
 	var parsed struct {
