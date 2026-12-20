@@ -1254,7 +1254,17 @@ func cursorFetchUsableModels(ctx context.Context, client *http.Client, headers h
 		return nil, nil
 	}
 	cursorModelsCacheMu.Lock()
-	cursorModelsCache[cacheKey] = cursorModelsCacheEntry{expiresAt: cursorLaneTime().Add(cursorModelsCacheTTL), models: models}
+	// Sweep expired session keys on insert: the key is the per-session
+	// x-session-id header, which rotates per client session, so without the
+	// sweep every session leaks one parsed catalog for the life of the
+	// process (issue #2822, mirrors freePiPruneCooldownsLocked).
+	now := cursorLaneTime()
+	for key, entry := range cursorModelsCache {
+		if !entry.expiresAt.After(now) {
+			delete(cursorModelsCache, key)
+		}
+	}
+	cursorModelsCache[cacheKey] = cursorModelsCacheEntry{expiresAt: now.Add(cursorModelsCacheTTL), models: models}
 	cursorModelsCacheMu.Unlock()
 	return models, nil
 }

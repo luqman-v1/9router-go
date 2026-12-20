@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	jsonv2 "encoding/json/v2"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"9router/proxy/internal/proxy"
 )
@@ -346,5 +348,53 @@ func TestForwardCursor_AutoModelResolvesFromCatalog(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "picked") {
 		t.Errorf("stream = %s", rec.Body.String())
+	}
+}
+
+// TestCursorModelsCacheSweepsExpiredOnInsert: inserting a fresh catalog
+// sweeps expired per-session keys under the same lock, so cache entries for
+// rotated client sessions cannot accumulate for the life of the process
+// (issue #2822).
+func TestCursorModelsCacheSweepsExpiredOnInsert(t *testing.T) {
+	srv := cursorH2Server(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent.v1.AgentService/GetUsableModels" {
+			t.Errorf("path = %q, want GetUsableModels", r.URL.Path)
+		}
+		// ModelDetails: field 1 {1: id, 4: name}; AvailableModels:
+		// field 2 {1: name, 5: supportsAgent}.
+		detail := pbStrField(1, "claude-4.5-sonnet")
+		detail = append(detail, pbStrField(4, "Claude 4.5 Sonnet")...)
+		avail := pbStrField(1, "claude-4.5-sonnet")
+		avail = append(avail, pbVarintField(5, 1)...)
+		body := pbLenField(1, detail)
+		body = append(body, pbLenField(2, avail)...)
+		w.Header().Set("Content-Type", "application/proto")
+		_, _ = w.Write(body)
+	})
+	cursorModelsTargetURL = srv.URL + "/agent.v1.AgentService/GetUsableModels"
+	t.Cleanup(func() { cursorModelsTargetURL = cursorModelsURL })
+
+	cursorModelsCacheMu.Lock()
+	cursorModelsCache = map[string]cursorModelsCacheEntry{
+		"expired-session": {expiresAt: cursorLaneTime().Add(-time.Minute), models: []cursorModelEntry{{ID: "stale"}}},
+	}
+	cursorModelsCacheMu.Unlock()
+
+	headers := http.Header{}
+	headers.Set("x-session-id", "fresh-session")
+	models, err := cursorFetchUsableModels(context.Background(), srv.Client(), headers)
+	if err != nil {
+		t.Fatalf("cursorFetchUsableModels: %v", err)
+	}
+	if len(models) == 0 || models[0].ID != "claude-4.5-sonnet" {
+		t.Errorf("models = %v, want the stub catalog", models)
+	}
+	cursorModelsCacheMu.Lock()
+	defer cursorModelsCacheMu.Unlock()
+	if len(cursorModelsCache) != 1 {
+		t.Errorf("len(cursorModelsCache) = %d, want 1 — the expired entry must be swept on insert", len(cursorModelsCache))
+	}
+	if _, ok := cursorModelsCache["fresh-session"]; !ok {
+		t.Error("fresh entry was not cached")
 	}
 }

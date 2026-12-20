@@ -249,6 +249,54 @@ func TestListTrustEventsFiltersAndOrders(t *testing.T) {
 	}
 }
 
+// TestRecordTrustEventPGReturnsInsertedID is the #2808 regression: pgx does
+// not answer LastInsertId, so on PostgreSQL RecordTrustEvent committed the
+// row and then failed, and the dashboard intake mapped the phantom error to a
+// 500. The id must come back through the row itself, the way
+// prompt_templates.go reads its insert id back — the dedupe SELECT above the
+// INSERT found no unread event for the triple, so the inserted row is the
+// newest unread one for it.
+func TestRecordTrustEventPGReturnsInsertedID(t *testing.T) {
+	pgDSN := os.Getenv("TEST_PG_DSN")
+	if pgDSN == "" {
+		t.Skip("TEST_PG_DSN not set; skipping PG insert-id regression")
+	}
+	conn, err := OpenDatabase(pgDSN)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := EnsureCoreSchema(conn); err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	r := NewRepo(conn)
+	ctx := context.Background()
+	subject := "pg-2808"
+
+	id, err := r.RecordTrustEvent(ctx, TrustEvent{
+		Kind: TrustEventKindQuota, Level: TrustEventLevelWarn, Subject: &subject, Title: "first",
+	})
+	if err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if id == 0 {
+		t.Fatal("record returned id 0, want the inserted row's id")
+	}
+	again, err := r.RecordTrustEvent(ctx, TrustEvent{
+		Kind: TrustEventKindQuota, Level: TrustEventLevelWarn, Subject: &subject, Title: "dedupe",
+	})
+	if err != nil {
+		t.Fatalf("re-record: %v", err)
+	}
+	if again != id {
+		t.Errorf("re-record = id %d, want the unread event's %d", again, id)
+	}
+	// Leave the shared container as this test found it.
+	if _, err := conn.Exec(`DELETE FROM trustEvents WHERE kind = ? AND COALESCE(subject, '') = ?`, TrustEventKindQuota, subject); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+}
+
 // TestTrustEventsPGDifferential is the §4.H.4 differential: the same
 // record/list/mark/clear cycle runs on SQLite and PostgreSQL 16 and both
 // engines must agree on every field, including the 0/1-vs-BOOLEAN read
