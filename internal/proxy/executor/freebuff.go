@@ -380,14 +380,25 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 	}
 
 	resp, err := doChat(transformedBody)
+	// proxy.DoRequest converts every non-200 into *proxy.UpstreamError with a
+	// nil response, so the stale-session statuses below arrive as err, never as
+	// resp.StatusCode. Unwrap them and keep the stale body; every other
+	// status stays on the plain wrapped-error path.
+	var staleStatus int
+	var staleBody []byte
 	if err != nil {
-		return fmt.Errorf("freebuff upstream: %w", err)
+		var ue *proxy.UpstreamError
+		if errors.As(err, &ue) && (ue.StatusCode == 428 || ue.StatusCode == 409 || ue.StatusCode == 410) {
+			staleStatus = ue.StatusCode
+			staleBody = ue.Body
+		} else {
+			return fmt.Errorf("freebuff upstream: %w", err)
+		}
 	}
 
 	// Stale session check (428 waiting_room_required, 409 session_superseded, 410 session_expired)
-	if resp.StatusCode == 428 || resp.StatusCode == 409 || resp.StatusCode == 410 {
-		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		resp.Body.Close()
+	if staleStatus != 0 {
+		respBytes := staleBody
 
 		var errData struct {
 			Status             string `json:"status"`
@@ -415,7 +426,7 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 
 		// If limited IP, fail immediately
 		if strings.Contains(strings.ToLower(errData.Message), "limited") {
-			return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: respBytes}
+			return &proxy.UpstreamError{StatusCode: staleStatus, Body: respBytes}
 		}
 
 		// Otherwise force re-claim session once and retry. Drop the lease
@@ -449,7 +460,7 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 				}
 				return sessErr
 			}
-			return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: respBytes}
+			return &proxy.UpstreamError{StatusCode: staleStatus, Body: respBytes}
 		}
 	}
 
