@@ -270,6 +270,7 @@ var postgresTables = []pgTableDef{
 			{"storedAt", "TEXT NOT NULL"},
 			{"hitCount", "INTEGER DEFAULT 0"},
 			{"tokensSaved", "INTEGER DEFAULT 0"},
+			{"ttlMs", "INTEGER"},
 		},
 		indexes: []string{
 			"CREATE INDEX IF NOT EXISTS idx_sce_model ON semanticCacheEntries(model)",
