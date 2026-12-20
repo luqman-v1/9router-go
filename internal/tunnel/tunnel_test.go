@@ -1521,3 +1521,82 @@ func TestEnableRejectsConcurrentStart(t *testing.T) {
 		t.Fatalf("Enable() during an in-flight start = %v, want ErrSpawnInProgress", err)
 	}
 }
+
+// TestDisableDuringEnableHoldsSpawnGuard pins that Disable does not release
+// the spawn guard out from under an in-flight Enable.
+//
+// Disable force-clearing spawnInProgress let a second Enable pass the guard
+// and spawn a second cloudflared against the same origin port, which the
+// first Enable's health-failure path then killed. The cancelToken flip plus
+// Kill already unwind the in-flight Enable within one health-probe interval;
+// until then a second start must keep getting ErrSpawnInProgress — the 409
+// retry hint the sentinel documents.
+func TestDisableDuringEnableHoldsSpawnGuard(t *testing.T) {
+	isolateDataDir(t)
+	t.Cleanup(func() {
+		svc.mu.Lock()
+		svc.spawnInProgress = false
+		svc.cancelToken = &cancelToken{}
+		svc.activePort = 0
+		svc.mu.Unlock()
+	})
+
+	origLook := binLookPathFn
+	origSpawn := spawnFn
+	origKill := killByPortFn
+	binLookPathFn = func(string) (string, error) { return "/nonexistent/cloudflared", nil }
+	killByPortFn = func(int) {}
+	t.Cleanup(func() {
+		binLookPathFn = origLook
+		spawnFn = origSpawn
+		killByPortFn = origKill
+	})
+
+	spawnEntered := make(chan struct{})
+	release := make(chan struct{})
+	var calls int
+	spawnFn = func(string, SpawnOptions) (*SpawnResult, error) {
+		calls++
+		if calls == 1 {
+			close(spawnEntered)
+			<-release
+			return nil, errors.New("tunnel: test release")
+		}
+		return nil, errors.New("tunnel: second spawn must not run while the first holds the guard")
+	}
+
+	done := make(chan error, 1)
+	go func() { _, err := Enable(context.Background(), Options{}); done <- err }()
+	select {
+	case <-spawnEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("spawnFn was never called by the first Enable")
+	}
+
+	if err := Disable(); err != nil {
+		t.Fatalf("Disable() during an in-flight Enable = %v, want nil", err)
+	}
+
+	// The in-flight Enable still holds the guard, so the retry hint holds.
+	if !IsReconnecting() {
+		t.Fatal("IsReconnecting() = false while the first Enable is still in flight: Disable released the spawn guard")
+	}
+	if _, err := Enable(context.Background(), Options{}); !errors.Is(err, ErrSpawnInProgress) {
+		t.Fatalf("second Enable after Disable = %v, want ErrSpawnInProgress", err)
+	}
+
+	// Let the first Enable unwind; the guard must clear with it.
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first Enable did not unwind after release")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for IsReconnecting() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if IsReconnecting() {
+		t.Fatal("IsReconnecting() still true after the blocked Enable unwound")
+	}
+}
