@@ -10,7 +10,7 @@ import (
 
 func TestHashRequestDeterministic(t *testing.T) {
 	body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`)
-	first, ok := HashRequest("m", body, nil)
+	first, ok := HashRequest("m", body, nil, "")
 	if !ok {
 		t.Fatal("HashRequest() = false, want ok")
 	}
@@ -22,20 +22,38 @@ func TestHashRequestDeterministic(t *testing.T) {
 	// randomises map iteration, so the same request produced two different
 	// digests about 15% of the time and the cache silently never hit.
 	for range 50 {
-		again, ok := HashRequest("m", body, nil)
+		again, ok := HashRequest("m", body, nil, "")
 		if !ok || again != first {
 			t.Fatalf("HashRequest() is not deterministic: %q vs %q", again, first)
 		}
 	}
 }
 
-func TestHashRequestIgnoresIrrelevantFields(t *testing.T) {
-	a := []byte(`{"messages":[{"role":"user","content":"hi"}],"stream":true,"user":"x"}`)
-	b := []byte(`{"messages":[{"role":"user","content":"hi"}],"stream":false,"user":"y"}`)
-	ka, _ := HashRequest("m", a, nil)
-	kb, _ := HashRequest("m", b, nil)
-	if ka != kb {
-		t.Error("requests differing only in ignored fields produced different keys")
+// The whole raw body takes part in the key (#2825). The previous contract —
+// a hand-maintained list of "ignored" fields — is what let response_format,
+// stop, n, seed and the penalties collapse onto one entry, so a json_object
+// request was served the text-mode body cached for its twin. A body-byte
+// difference now always separates keys; `stream` never reaches this call site
+// because the handler only hashes non-stream requests.
+func TestHashRequestCoversWholeBody(t *testing.T) {
+	base := []byte(`{"messages":[{"role":"user","content":"hi"}],"user":"x"}`)
+	kb, ok := HashRequest("m", base, nil, "")
+	if !ok {
+		t.Fatal("HashRequest() = false, want ok")
+	}
+	variants := map[string][]byte{
+		"other user field": []byte(`{"user":"y","messages":[{"role":"user","content":"hi"}]}`),
+		"reordered fields": []byte(`{"messages":[{"role":"user","content":"hi"}],"user":"x","temperature":0.5}`),
+	}
+	for name, body := range variants {
+		k, ok := HashRequest("m", body, nil, "")
+		if !ok {
+			t.Errorf("%s variant was not hashable", name)
+			continue
+		}
+		if k == kb {
+			t.Errorf("%s did not change the key", name)
+		}
 	}
 }
 
@@ -48,9 +66,9 @@ func TestHashRequestDistinguishesRelevantFields(t *testing.T) {
 		"system":      `{"system":"be terse","messages":[{"role":"user","content":"hi"}]}`,
 		"tools":       `{"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function"}]}`,
 	}
-	baseKey, _ := HashRequest("m", []byte(base), nil)
+	baseKey, _ := HashRequest("m", []byte(base), nil, "")
 	for name, body := range variants {
-		key, ok := HashRequest("m", []byte(body), nil)
+		key, ok := HashRequest("m", []byte(body), nil, "")
 		if !ok {
 			t.Errorf("%s variant was not hashable", name)
 			continue
@@ -61,7 +79,7 @@ func TestHashRequestDistinguishesRelevantFields(t *testing.T) {
 	}
 	// The model name is part of the key: the same prompt on two models is not
 	// the same answer.
-	otherModel, _ := HashRequest("other", []byte(base), nil)
+	otherModel, _ := HashRequest("other", []byte(base), nil, "")
 	if otherModel == baseKey {
 		t.Error("the model name does not affect the key")
 	}
@@ -75,7 +93,7 @@ func TestHashRequestRejectsUncacheable(t *testing.T) {
 		"empty body":     nil,
 	}
 	for name, body := range cases {
-		if _, ok := HashRequest("m", body, nil); ok {
+		if _, ok := HashRequest("m", body, nil, ""); ok {
 			t.Errorf("HashRequest(%s) = true, want false", name)
 		}
 	}
@@ -83,7 +101,7 @@ func TestHashRequestRejectsUncacheable(t *testing.T) {
 
 func TestGetSetRoundTrip(t *testing.T) {
 	c := New(10, time.Minute)
-	key, ok := HashRequest("m", []byte(`{"messages":[{"role":"user","content":"hi"}]}`), nil)
+	key, ok := HashRequest("m", []byte(`{"messages":[{"role":"user","content":"hi"}]}`), nil, "")
 	if !ok {
 		t.Fatal("HashRequest failed")
 	}
@@ -278,17 +296,63 @@ func TestConcurrentAccess(t *testing.T) {
 // would replay a provider's response to the client that excluded it.
 func TestHashRequestSeparatesSteer(t *testing.T) {
 	body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
-	plain, ok := HashRequest("m", body, nil)
+	plain, ok := HashRequest("m", body, nil, "")
 	if !ok {
 		t.Fatal("HashRequest() = false, want ok")
 	}
-	ignoreDeepseek, _ := HashRequest("m", body, []byte(`{"ignore":["deepseek"]}`))
-	ignoreGroq, _ := HashRequest("m", body, []byte(`{"ignore":["groq"]}`))
+	ignoreDeepseek, _ := HashRequest("m", body, []byte(`{"ignore":["deepseek"]}`), "")
+	ignoreGroq, _ := HashRequest("m", body, []byte(`{"ignore":["groq"]}`), "")
 
 	if plain == ignoreDeepseek || plain == ignoreGroq {
 		t.Error("a steered request shares its exact key with the unsteered one")
 	}
 	if ignoreDeepseek == ignoreGroq {
 		t.Error("two different steers produced the same exact key")
+	}
+}
+
+// The field classes the subset hash missed (issue #2825) must each separate
+// cache entries: two requests differing only in one of them get different
+// answers, so sharing a key served the wrong shape.
+func TestHashRequestDistinguishesResponseShapeFields(t *testing.T) {
+	base := `{"messages":[{"role":"user","content":"hi"}]}`
+	baseKey, _ := HashRequest("m", []byte(base), nil, "")
+	variants := map[string]string{
+		"response_format":   `{"messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_object"}}`,
+		"stop":              `{"messages":[{"role":"user","content":"hi"}],"stop":["END"]}`,
+		"n":                 `{"messages":[{"role":"user","content":"hi"}],"n":2}`,
+		"seed":              `{"messages":[{"role":"user","content":"hi"}],"seed":42}`,
+		"presence_penalty":  `{"messages":[{"role":"user","content":"hi"}],"presence_penalty":0.5}`,
+		"frequency_penalty": `{"messages":[{"role":"user","content":"hi"}],"frequency_penalty":0.5}`,
+		"logit_bias":        `{"messages":[{"role":"user","content":"hi"}],"logit_bias":{"50256":-100}}`,
+	}
+	for name, body := range variants {
+		key, ok := HashRequest("m", []byte(body), nil, "")
+		if !ok {
+			t.Errorf("%s variant was not hashable", name)
+			continue
+		}
+		if key == baseKey {
+			t.Errorf("%s does not affect the key", name)
+		}
+	}
+}
+
+// The X-9Router-Cache namespace segments entries per caller: the same body in
+// two namespaces must not share an entry, and a namespace-less request adds no
+// namespace segment at all.
+func TestHashRequestSeparatesNamespace(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
+	plain, ok := HashRequest("m", body, nil, "")
+	if !ok {
+		t.Fatal("HashRequest() = false, want ok")
+	}
+	tenantA, _ := HashRequest("m", body, nil, "tenant-a")
+	tenantB, _ := HashRequest("m", body, nil, "tenant-b")
+	if plain == tenantA || plain == tenantB {
+		t.Error("a namespaced request shares its key with the namespace-less one")
+	}
+	if tenantA == tenantB {
+		t.Error("two different namespaces produced the same key")
 	}
 }

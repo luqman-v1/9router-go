@@ -35,6 +35,11 @@ func TestSpendForKeySinceQueryPlan(t *testing.T) {
 			args := []any{handlerutil.MaskAPIKey(rawKey), rawKey, handlerutil.MaskAPIKey(rawKey)}
 			if floor.since != "" {
 				args = append(args, floor.since)
+			} else {
+				// The no-floor read binds the ledger sum twice (once per
+				// column) plus the key-secret lookup per column.
+				args = []any{handlerutil.MaskAPIKey(rawKey), rawKey, handlerutil.MaskAPIKey(rawKey),
+					rawKey, handlerutil.MaskAPIKey(rawKey), rawKey, handlerutil.MaskAPIKey(rawKey), rawKey}
 			}
 			rows, err := r.db.Query(`EXPLAIN QUERY PLAN `+windowedSpendQuery(floor.since != ""), args...)
 			if err != nil {
@@ -72,11 +77,12 @@ func TestSpendForKeySinceQueryPlan(t *testing.T) {
 // it, so the pin tests the exact statement the middleware runs rather than a
 // copy that could drift.
 func windowedSpendQuery(withFloor bool) string {
-	q := budgetSpendQuery
 	if withFloor {
-		q += ` AND timestamp >= ?`
+		return budgetSpendQuery + ` AND timestamp >= ?`
 	}
-	return q
+	// No floor is the "total" period, which also reads the prune carryover
+	// (#2805); the plan pin must cover the exact statement that runs.
+	return budgetSpendCarryoverQuery
 }
 
 // TestSpendForKeySinceSumsCostAndTokens proves the budget reader folds cost
