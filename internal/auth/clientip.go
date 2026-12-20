@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 )
 
 func ParseCIDRList(raw string) []netip.Prefix {
@@ -32,32 +33,45 @@ func ParseCIDRList(raw string) []netip.Prefix {
 	return list
 }
 
-// DefaultCloudflareCIDRs returns standard Cloudflare CIDRs (both IPv4 and IPv6).
-func DefaultCloudflareCIDRs() []netip.Prefix {
-	cidrs := []string{
-		"173.245.48.0/20",
-		"103.21.244.0/22",
-		"103.22.200.0/22",
-		"103.31.4.0/22",
-		"141.101.64.0/18",
-		"108.162.192.0/18",
-		"190.93.240.0/20",
-		"188.114.96.0/20",
-		"197.234.240.0/22",
-		"198.41.128.0/17",
-		"162.158.0.0/15",
-		"104.16.0.0/13",
-		"104.24.0.0/14",
-		"172.64.0.0/13",
-		"131.0.72.0/22",
-		"2400:cb00::/32",
-		"2606:4700::/32",
-		"2803:f800::/32",
-		"2405:b500::/32",
-		"2405:8100::/32",
-		"2a06:98c0::/29",
-		"2c0f:f248::/32",
-	}
+// defaultCloudflareCIDRStrings are the standard Cloudflare CIDR ranges.
+var defaultCloudflareCIDRStrings = []string{
+	"173.245.48.0/20",
+	"103.21.244.0/22",
+	"103.22.200.0/22",
+	"103.31.4.0/22",
+	"141.101.64.0/18",
+	"108.162.192.0/18",
+	"190.93.240.0/20",
+	"188.114.96.0/20",
+	"197.234.240.0/22",
+	"198.41.128.0/17",
+	"162.158.0.0/15",
+	"104.16.0.0/13",
+	"104.24.0.0/14",
+	"172.64.0.0/13",
+	"131.0.72.0/22",
+	"2400:cb00::/32",
+	"2606:4700::/32",
+	"2803:f800::/32",
+	"2405:b500::/32",
+	"2405:8100::/32",
+	"2a06:98c0::/29",
+	"2c0f:f248::/32",
+}
+
+// defaultTrustedCIDRStrings are the default loopback and private ranges.
+var defaultTrustedCIDRStrings = []string{
+	"127.0.0.0/8",
+	"10.0.0.0/8",
+	"172.16.0.0/12",
+	"192.168.0.0/16",
+	"169.254.0.0/16",
+	"::1/128",
+	"fc00::/7",
+	"fe80::/10",
+}
+
+func parsePrefixList(cidrs []string) []netip.Prefix {
 	res := make([]netip.Prefix, 0, len(cidrs))
 	for _, c := range cidrs {
 		if p, err := netip.ParsePrefix(c); err == nil {
@@ -67,25 +81,46 @@ func DefaultCloudflareCIDRs() []netip.Prefix {
 	return res
 }
 
+// The constant lists are parsed once; LoginClientIP/ClientCountry sit on the
+// request hot path and used to re-parse them per call (issue #2837). The
+// returned slices are shared — callers must not mutate them.
+var (
+	cfCIDRsOnce        sync.Once
+	cfCIDRsParsed      []netip.Prefix
+	defaultTrustOnce   sync.Once
+	defaultTrustParsed []netip.Prefix
+)
+
+// DefaultCloudflareCIDRs returns standard Cloudflare CIDRs (both IPv4 and IPv6).
+func DefaultCloudflareCIDRs() []netip.Prefix {
+	cfCIDRsOnce.Do(func() { cfCIDRsParsed = parsePrefixList(defaultCloudflareCIDRStrings) })
+	return cfCIDRsParsed
+}
+
 // DefaultTrustedProxies returns default loopback and private CIDRs.
 func DefaultTrustedProxies() []netip.Prefix {
-	cidrs := []string{
-		"127.0.0.0/8",
-		"10.0.0.0/8",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"169.254.0.0/16",
-		"::1/128",
-		"fc00::/7",
-		"fe80::/10",
+	defaultTrustOnce.Do(func() { defaultTrustParsed = parsePrefixList(defaultTrustedCIDRStrings) })
+	return defaultTrustParsed
+}
+
+// trustedProxiesFor memoizes the last TRUSTED_PROXIES parse keyed by its raw
+// value: production sets the env once per process, so only a value change
+// (tests flipping env vars) re-parses.
+var (
+	trustedProxiesMu   sync.Mutex
+	trustedProxiesKey  string
+	trustedProxiesList []netip.Prefix
+)
+
+func trustedProxiesFor(raw string) []netip.Prefix {
+	trustedProxiesMu.Lock()
+	defer trustedProxiesMu.Unlock()
+	if raw == trustedProxiesKey {
+		return trustedProxiesList
 	}
-	res := make([]netip.Prefix, 0, len(cidrs))
-	for _, c := range cidrs {
-		if p, err := netip.ParsePrefix(c); err == nil {
-			res = append(res, p)
-		}
-	}
-	return res
+	trustedProxiesKey = raw
+	trustedProxiesList = ParseCIDRList(raw)
+	return trustedProxiesList
 }
 
 // IsIPInPrefixes checks if unmapped IP matches any prefix.
@@ -160,7 +195,7 @@ func LoginClientIP(r *http.Request) string {
 
 	var trusted []netip.Prefix
 	if raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES")); raw != "" {
-		trusted = ParseCIDRList(raw)
+		trusted = trustedProxiesFor(raw)
 	} else if strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true") {
 		trusted = DefaultTrustedProxies()
 	}
