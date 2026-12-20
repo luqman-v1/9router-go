@@ -188,38 +188,15 @@ func SetupRoutes(r interface {
 	r.Get("/v1/me/status", chatH.HandleMeStatus)
 	r.Get("/me/sessions", chatH.HandleMeSessions)
 	r.Get("/v1/me/sessions", chatH.HandleMeSessions)
-	// Usage Real-time SSE Stream & Stats Domain (dashboard topology animation + recent requests)
-	r.Get("/usage/stream", HandleUsageStream(repo))
-	r.Get("/api/usage/stream", HandleUsageStream(repo))
-	r.Get("/usage/stats", HandleUsageStats(repo))
-	r.Get("/api/usage/stats", HandleUsageStats(repo))
-	r.Get("/usage/chart", HandleUsageChart(repo))
-	r.Get("/api/usage/chart", HandleUsageChart(repo))
-	r.Get("/api/usage/dashboard", HandleUsageDashboard(repo))
-	r.Get("/api/usage/request-details", HandleRequestDetails(repo))
-	r.Get("/api/usage/export", HandleUsageExport(repo))
-	r.Get("/api/usage/request-details/{id}", HandleRequestDetail(repo))
-	// Qoder daily-credit check-in state (read-only).
+	// The dashboard usage surface (stream/stats/chart/dashboard, request
+	// details, export, per-connection usage incl. the mutating reset-credit
+	// POSTs, and the minimax check-in action) is served by the
+	// RequireDashboardAuth group in router_dashboard_routes.go. Registering it
+	// here too put dashboard reads behind RequireApiKey — issue #2831; the
+	// route-table probe shows chi already dispatched these paths to the
+	// dashboard group's copies, so the engine-group lines were shadowed.
+	// Qoder's check-in read stays: the dashboard group has no copy of it.
 	r.Get("/api/qoder/checkins", dashH.HandleGetQoderCheckins)
-	r.Get("/api/minimax/checkins", dashH.HandleGetMiniMaxCheckins)
-	r.Post("/api/minimax/checkins/{connectionId}", dashH.HandleMiniMaxCheckinNow)
-	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
-	// Usage per client API key. Registered before the {connectionId} route:
-	// chi matches in order, so a route added after it would be read as a
-	// connection id.
-	r.Get("/api/usage/api-keys", dashH.HandleGetUsageByAPIKey)
-	// AutoClaw credits. A static segment registered before the {connectionId}
-	// route for the same reason as api-keys above.
-	r.Get("/api/usage/autoclaw-credits", dashH.HandleGetAutoClawCredits)
-	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
-	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)
-	r.Post("/api/usage/{connectionId}/reset-credits/consume", dashH.HandleConsumeCodexResetCredit)
-	// GLM Reset Cards (Z.ai international)
-	r.Get("/api/usage/{connectionId}/glm-reset-cards", dashH.HandleGetGLMResetCards)
-	r.Post("/api/usage/{connectionId}/glm-reset-cards", dashH.HandleRedeemGLMResetCard)
-	// Claude reset credits (cedar_ember grants)
-	r.Get("/api/usage/{connectionId}/claude-reset-credits", dashH.HandleListClaudeResetCredits)
-	r.Post("/api/usage/{connectionId}/claude-reset-credits/consume", dashH.HandleConsumeClaudeResetCredit)
 
 	// Free-pi ad surface. The creative is served to the dashboard, and the
 	// impression is reported only from the client's render event — an
@@ -230,8 +207,5 @@ func SetupRoutes(r interface {
 	// Freebuff ad surface.
 	r.Get("/api/freebuff/ad", dashH.HandleGetFreebuffAd)
 	r.Post("/api/freebuff/ad/impression", dashH.HandleFreebuffImpression)
-
-	// Debug Tracing Domain (p50/p95 latency per provider+model)
-	r.Get("/debug/traces", HandleDebugTraces)
 	return chatH
 }
