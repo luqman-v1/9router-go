@@ -349,6 +349,20 @@ func (h *ChatHandler) handleClaudeUpstreamStream(ctx context.Context, w http.Res
 		translator.SetUsage(ctx, state.Usage)
 	}
 	if err != nil {
+		if !done {
+			// A mid-stream read failure (stall watchdog, RST, deadline) must
+			// end in-band: the 200 is already on the wire, so an OpenAI client
+			// left with a bare truncated chunk stream reads cut-off text as a
+			// complete answer. The error frame carries the closing [DONE]
+			// (issue #2920, mirroring sseCopier.abort).
+			code, message := internalproxy.ClassifyStreamAbort(err)
+			frame := internalproxy.BuildStreamErrorBytes(code, message, internalproxy.SSEFormatOpenAI)
+			_, _ = metrics.ResponseBuf.Write(frame)
+			_, _ = hw.Write(frame)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
 		return err
 	}
 	if !done {
