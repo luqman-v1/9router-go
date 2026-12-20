@@ -160,8 +160,11 @@ func missingCompletion(p completionProbe) string {
 		if choices[0].Message.carriesAnswer() || choices[0].Delta.carriesAnswer() {
 			return ""
 		}
-		if choices[0].FinishReason == "length" {
-			return "" // cut off by max_tokens: a short turn, not a missing one
+		if choices[0].FinishReason == "length" || choices[0].FinishReason == "content_filter" {
+			// length: cut off by max_tokens. content_filter: the upstream's
+			// own block verdict (e.g. a Gemini promptFeedback SAFETY block,
+			// issue #2940). Terminal states, not missing answers.
+			return ""
 		}
 		return "the first choice carries no content, tool call or reasoning"
 	case p.Content != nil:
