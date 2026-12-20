@@ -13,6 +13,7 @@ import (
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
+	"9router/proxy/internal/usagetracker"
 )
 
 // HandleUpdateConnection handles PUT /api/connections/{id}.
@@ -158,6 +159,8 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		// The active flag gates the usage stream's connection-name map.
+		usagetracker.GetTracker().InvalidateConnNames()
 		if a {
 			chat.ClearCodexQuotaBlock(id)
 		}
@@ -332,6 +335,9 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// A rename or active-flag change must reach the usage stream immediately,
+	// not at the next connNamesTTL window.
+	usagetracker.GetTracker().InvalidateConnNames()
 	if hasExpiryFields {
 		u := db.ConnectionExpiryUpdate{}
 		if hasExpiryType {
