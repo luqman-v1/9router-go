@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -161,8 +162,9 @@ func (s *liveSTTSession) converse(ctx context.Context, socket *websocket.Conn, r
 			"parts": []any{map[string]any{"text": s.system}},
 		}
 	}
+	_ = socket.SetWriteDeadline(time.Now().Add(s.nextTimeout()))
 	if err := socket.WriteJSON(map[string]any{"setup": setup}); err != nil {
-		return liveErrf(http.StatusBadGateway, "Gemini Live socket closed while sending setup")
+		return liveWriteError(err, "Gemini Live socket closed while sending setup")
 	}
 	for {
 		if err := socket.SetReadDeadline(time.Now().Add(s.nextTimeout())); err != nil {
@@ -248,16 +250,28 @@ func (s *liveSTTSession) streamAudio(socket *websocket.Conn) error {
 				},
 			},
 		}
+		_ = socket.SetWriteDeadline(time.Now().Add(s.nextTimeout()))
 		if err := socket.WriteJSON(frame); err != nil {
-			return liveErrf(http.StatusBadGateway, "Gemini Live socket closed while streaming audio")
+			return liveWriteError(err, "Gemini Live socket closed while streaming audio")
 		}
 	}
+	_ = socket.SetWriteDeadline(time.Now().Add(s.nextTimeout()))
 	if err := socket.WriteJSON(map[string]any{
 		"realtimeInput": map[string]any{"audioStreamEnd": true},
 	}); err != nil {
-		return liveErrf(http.StatusBadGateway, "Gemini Live socket closed before audio ended")
+		return liveWriteError(err, "Gemini Live socket closed before audio ended")
 	}
 	return nil
+}
+
+// liveWriteError maps a write that hit its deadline to 504; every other write
+// failure keeps the plain bad-gateway shape.
+func liveWriteError(err error, message string) *liveSTTError {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return liveErrf(http.StatusGatewayTimeout, "Gemini Live write timed out: %s", message)
+	}
+	return liveErrf(http.StatusBadGateway, "%s", message)
 }
 
 // liveTranscriptionDelta returns the non-blank transcription delta. A
