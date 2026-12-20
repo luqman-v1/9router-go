@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -91,6 +92,7 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 	statusPollsEnabled := true
 	readyReplayUsed := false
 	queuedSeen := false
+	modelServerTried := false
 	defer func() {
 		if queuedSeen {
 			qoderQueueFinish(context.Background(), req.Client, targetURL, creds,
@@ -125,6 +127,16 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 		_ = resp.Body.Close()
 
 		queuedSeen = queuedSeen || queueInfo != nil
+		if !modelServerTried && strings.EqualFold(queueInfo.QueueType, "p4") {
+			modelServerTried = true
+			handled, err := qoderTryModelServerFallback(ctx, w, req, creds, built)
+			if err != nil {
+				return err
+			}
+			if handled {
+				return nil
+			}
+		}
 		log.Warn("qoder", "queue wait", "status", qoderQueueSays(queueInfo))
 
 		waited := time.Since(queueWaitStart)
