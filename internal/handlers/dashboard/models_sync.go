@@ -132,7 +132,11 @@ func (h *DashboardHandler) refreshedLiveIDs(conn *models.ProviderConnection) (ma
 	live := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		if id != "" {
-			live[id] = true
+			// Key the way deprecations are keyed, exactly like
+			// fetchLiveModelIDs does: RetainLiveModels matches
+			// DeprecationKey(provider, model), so a raw id never clears a
+			// badge.
+			live[providers.DeprecationKey(conn.Provider, id)] = true
 		}
 	}
 	return live, true
