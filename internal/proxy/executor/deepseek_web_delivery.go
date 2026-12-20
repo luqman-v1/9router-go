@@ -32,7 +32,7 @@ func deepSeekStreamToClient(w http.ResponseWriter, req *Request, upstream io.Rea
 		if emitErr != nil {
 			return emitErr
 		}
-		markTTFT(req, startTime)
+		markTTFT(req.TTFT, startTime)
 		chunk := map[string]any{
 			"id":      responseID,
 			"object":  "chat.completion.chunk",

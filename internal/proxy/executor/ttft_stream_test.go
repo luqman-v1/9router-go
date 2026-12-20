@@ -14,30 +14,34 @@ import (
 // markTTFT is the common seam every streaming executor must call on the first
 // semantic chunk. These tests pin the previously-missing paths:
 // commandcode, kiro, gemini (opencode-go), perplexity-web, windsurf.
-// TTFT is measured from req.StartTime; a zero StartTime means the test sets
-// one explicitly, because markTTFT without a start would measure a fresh
-// now() and pass trivially.
+// TTFT is measured from the start time handed in (req.StartTime); a zero
+// start means the test sets one explicitly, because markTTFT without a start
+// would measure a fresh now() and pass trivially.
 func TestMarkTTFT_StampsOnce(t *testing.T) {
 	start := time.Now().Add(-500 * time.Millisecond)
 	var ttft int64
-	req := &Request{StartTime: start, TTFT: &ttft}
-	markTTFT(req, req.StartTime)
+	markTTFT(&ttft, start)
 	if ttft < 400 {
 		t.Fatalf("markTTFT() = %d ms, want >= 400 (stamps since StartTime)", ttft)
 	}
 	first := ttft
 	// Second call must be a no-op (first-token semantics, not last).
 	time.Sleep(50 * time.Millisecond)
-	markTTFT(req, req.StartTime)
+	markTTFT(&ttft, start)
 	if ttft != first {
 		t.Errorf("markTTFT() second call changed %d -> %d, must be idempotent", first, ttft)
 	}
 }
 
-func TestMarkTTFT_NilSafe(t *testing.T) {
-	markTTFT(nil, time.Time{})
-	markTTFT(&Request{}, time.Time{})
-	markTTFT(&Request{TTFT: new(int64)}, time.Time{})
+func TestMarkTTFT_PointerGuards(t *testing.T) {
+	// A nil ttft pointer is a no-op, same as the nil/zero request guard it
+	// replaces; an already-stamped ttft is never overwritten.
+	markTTFT(nil, time.Now().Add(-time.Second))
+	set := int64(1234)
+	markTTFT(&set, time.Now().Add(-time.Second))
+	if set != 1234 {
+		t.Errorf("markTTFT() overwrote a stamped ttft: %d != 1234", set)
+	}
 }
 
 // streamResponseBuf is a minimal writer that collects SSE bytes for the test.

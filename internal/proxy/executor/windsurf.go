@@ -158,7 +158,7 @@ func ForwardWindsurf(w http.ResponseWriter, req *Request) error {
 		w.Header().Set("Connection", "keep-alive")
 		flusher, _ := w.(http.Flusher)
 		emit := func(chunk map[string]any) error {
-			markTTFT(req, req.StartTime)
+			markTTFT(req.TTFT, req.StartTime)
 			b, jerr := json.Marshal(chunk)
 			if jerr != nil {
 				return jerr
