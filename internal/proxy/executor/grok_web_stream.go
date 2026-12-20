@@ -13,6 +13,7 @@ import (
 
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/proxy"
+	"9router/proxy/internal/translator"
 )
 
 // ——— NDJSON event stream ———
@@ -383,7 +384,14 @@ func grokCollectToClient(w http.ResponseWriter, req *Request, upstream io.Reader
 		finishReason = "tool_calls"
 	}
 
-	promptTokens := (len(fullContent) + 3) / 4
+	promptTokens := translator.PromptEstimateFromContext(req.Ctx)
+	if promptTokens <= 0 {
+		// The chat lane seeds no context estimate: the request body is the
+		// prompt the client paid for, so estimate from it instead of from
+		// the answer (issue #2819).
+		promptTokens = (len(req.Body) + 3) / 4
+	}
+	completionTokens := (len(fullContent) + 3) / 4
 	body := map[string]any{
 		"id":      responseID,
 		"object":  "chat.completion",
@@ -392,8 +400,8 @@ func grokCollectToClient(w http.ResponseWriter, req *Request, upstream io.Reader
 		"choices": []map[string]any{{"index": 0, "message": message, "finish_reason": finishReason}},
 		"usage": map[string]any{
 			"prompt_tokens":     promptTokens,
-			"completion_tokens": promptTokens,
-			"total_tokens":      promptTokens * 2,
+			"completion_tokens": completionTokens,
+			"total_tokens":      promptTokens + completionTokens,
 		},
 	}
 	encoded, err := json.Marshal(body)
