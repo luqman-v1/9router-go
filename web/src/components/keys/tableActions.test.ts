@@ -29,7 +29,7 @@ describe('isBatchBusy', () => {
 describe('runBatch', () => {
   it('counts every key that succeeded', async () => {
     const outcome = await runBatch(['a', 'b'], async () => {})
-    expect(outcome).toEqual({ ok: 2, failed: 0, failedIds: [] })
+    expect(outcome).toEqual({ ok: 2, failed: 0, failedIds: [], failedLabels: [] })
   })
 
   // A batch that stopped at the first failure would leave the operator unable
@@ -54,7 +54,23 @@ describe('runBatch', () => {
       },
       (id) => `key-${id}`,
     )
-    expect(outcome.failedIds).toEqual(['key-a'])
+    expect(outcome.failedIds).toEqual(['a'])
+    expect(outcome.failedLabels).toEqual(['key-a'])
+  })
+
+  // #2919: the batch selection keeps ids, so a retry re-sends the id rather
+  // than the display label the failure message happened to use.
+  it('exposes failed ids for the selection and labels for the message', async () => {
+    const outcome = await runBatch(
+      ['id1', 'id2'],
+      async (id) => {
+        if (id === 'id2') throw new Error('nope')
+      },
+      () => 'Name',
+    )
+    expect(outcome.failedIds).toEqual(['id2'])
+    expect(outcome.failedLabels).toEqual(['Name'])
+    expect(batchSummary('enabled', outcome)).toContain('Name')
   })
 })
 
@@ -68,13 +84,13 @@ describe('batchSummary', () => {
   })
 
   it('names the keys that failed', () => {
-    expect(batchSummary('enabled', { ok: 1, failed: 2, failedIds: ['b', 'c'] })).toBe(
-      '1 key was enabled. 2 failed: b, c.',
-    )
+    expect(
+      batchSummary('enabled', { ok: 1, failed: 2, failedIds: ['b', 'c'], failedLabels: ['b', 'c'] }),
+    ).toBe('1 key was enabled. 2 failed: b, c.')
   })
 
   it('says so when nothing succeeded', () => {
-    expect(batchSummary('deleted', { ok: 0, failed: 1, failedIds: ['a'] })).toBe(
+    expect(batchSummary('deleted', { ok: 0, failed: 1, failedIds: ['a'], failedLabels: ['a'] })).toBe(
       'No key was deleted. 1 failed: a.',
     )
   })
