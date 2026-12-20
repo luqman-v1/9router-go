@@ -473,9 +473,16 @@ type OpenAIRequest struct {
 	ParallelToolCalls *bool    `json:"parallel_tool_calls,omitempty"`
 	TopP              *float64 `json:"top_p,omitempty"`
 	// Stop is OpenAI's string-or-array stop field, so it stays untyped.
-	Stop            any    `json:"stop,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	Stream          bool   `json:"stream,omitempty"`
+	Stop any `json:"stop,omitempty"`
+	// ResponseFormat is OpenAI's response_format in whatever shape the client
+	// sent, so it stays raw JSON. N is OpenAI's choices-per-prompt count.
+	// Both change the completion while leaving the prompt byte-identical, so
+	// the semantic cache key folds them; omitempty keeps an absent field out
+	// of any re-encoded body.
+	ResponseFormat  jsontext.Value `json:"response_format,omitempty"`
+	N               *int           `json:"n,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	Stream          bool           `json:"stream,omitempty"`
 }
 
 // OpenAIMessage is a single message in OpenAI format.
