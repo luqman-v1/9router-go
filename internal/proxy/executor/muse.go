@@ -91,8 +91,8 @@ func museConfig(req *Request, lanePath string) providers.ProviderConfig {
 	cfg := *req.Config
 	cfg.BaseURL = museBaseURL(&cfg) + lanePath
 	cfg.StaticHeaders = copyHeaders(cfg.StaticHeaders)
-	if cfg.StaticHeaders == nil {
-		cfg.StaticHeaders = map[string]string{"x-api-version": museAPIVersion}
+	if _, ok := cfg.StaticHeaders["x-api-version"]; !ok {
+		cfg.StaticHeaders["x-api-version"] = museAPIVersion
 	}
 	return cfg
 }
