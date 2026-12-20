@@ -184,6 +184,68 @@ func TestHandleComboTestModels_RequestKindWinsOverComboKind(t *testing.T) {
 	}
 }
 
+// An embedding combo saved as "llm" (the kind that keeps its card visible under
+// Combo and Routing) must still report alive: when the chat probe is refused
+// because the model serves embeddings only, the probe is retried on the
+// embedding lane instead of being reported dead.
+func TestHandleComboTestModels_EmbeddingSeatInLLMComboProbesEmbeddingLane(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"embprov/text-embedding-3-large is an embedding model and cannot be used with the chat/completions endpoint. Use the /embeddings endpoint instead."}}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"embedding":[0.1,0.2,0.3]}]}`))
+	}))
+	defer srv.Close()
+
+	database, cleanup := setupMediaTestDB(t)
+	defer cleanup()
+
+	priority := 1
+	if err := database.CreateProviderConnectionFull(context.Background(), "conn-emb-only", "embprov", "apikey", "embconn", &priority,
+		`{"apiKey":"sk-1","baseUrl":"`+srv.URL+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateCombo("llm-emb-combo", "llm-emb-combo", "llm", `["embprov/text-embedding-3-large"]`, "fallback", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	chatH := chat.NewChatHandler(database)
+	handler := NewMediaHandler(database, nil, chatH)
+	r := chi.NewRouter()
+	r.Post("/api/combos/{id}/test-models", handler.HandleComboTestModels)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/combos/llm-emb-combo/test-models", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp comboTestModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if resp.Summary.Alive != 1 || resp.Summary.Dead != 0 {
+		t.Errorf("expected the embedding seat to report alive, got %+v", resp.Summary)
+	}
+	sawEmbeddings := false
+	for _, path := range paths {
+		if strings.HasSuffix(path, "/embeddings") {
+			sawEmbeddings = true
+		}
+	}
+	if !sawEmbeddings {
+		t.Errorf("expected a retry on the embeddings lane, dialled: %v", paths)
+	}
+}
+
 func setupMediaTestDB(t testing.TB) (*db.Repo, func()) {
 	database, cleanup := setupEmbeddingsTestDB(t.(*testing.T))
 	_, err := database.Exec(`CREATE TABLE IF NOT EXISTS combos (

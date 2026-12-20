@@ -102,6 +102,16 @@ func (h *MediaHandler) HandleComboTestModels(w http.ResponseWriter, r *http.Requ
 			continue
 		}
 		probeRes := h.probeModel(r, cleanModel, kind)
+		// A combo can be stored as "llm" while its seats serve only embeddings:
+		// that kind is also what keeps the card visible under Combo and Routing,
+		// so embedding combos are commonly saved that way. When the chat probe
+		// comes back saying the model is an embedding model, probe the lane it
+		// actually serves instead of reporting a healthy seat dead.
+		if !probeRes.OK && kind != "embedding" && isEmbeddingOnlyError(probeRes.Error) {
+			if alt := h.probeModel(r, cleanModel, "embedding"); alt.OK {
+				probeRes = alt
+			}
+		}
 		item := comboModelTestItem{
 			Model:     cleanModel,
 			OK:        probeRes.OK,
@@ -131,4 +141,26 @@ func (h *MediaHandler) HandleComboTestModels(w http.ResponseWriter, r *http.Requ
 	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
+}
+
+// isEmbeddingOnlyError reports whether an upstream refused a chat probe because
+// the model serves embeddings only. Providers word it differently ("… is an
+// embedding model and cannot be used with the chat/completions endpoint",
+// "This model supports embeddings, not chat completions"), so match the phrases
+// instead of the status code: a bare 400 for an unknown model must stay dead.
+func isEmbeddingOnlyError(msg string) bool {
+	if msg == "" {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	for _, marker := range []string{
+		"is an embedding model",
+		"supports embeddings",
+		"use the /embeddings endpoint",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
