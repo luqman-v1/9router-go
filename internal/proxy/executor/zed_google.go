@@ -61,7 +61,7 @@ func zedGeminiStream(w http.ResponseWriter, req *Request, upstream io.Reader) er
 		if len(out) == 0 {
 			return
 		}
-		markTTFT(req, req.StartTime)
+		markTTFT(req.TTFT, req.StartTime)
 		if req.ResponseBuf != nil {
 			_, _ = req.ResponseBuf.Write(out)
 		}

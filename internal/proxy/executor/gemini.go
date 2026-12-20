@@ -42,7 +42,7 @@ func geminiStream(w http.ResponseWriter, upstream io.Reader, ctx context.Context
 		if startTime.IsZero() {
 			startTime = time.Now()
 		}
-		markTTFT(req, startTime)
+		markTTFT(req.TTFT, startTime)
 		if req != nil && req.ResponseBuf != nil {
 			_, _ = req.ResponseBuf.Write(oc)
 		}

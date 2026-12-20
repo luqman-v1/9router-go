@@ -179,7 +179,7 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		defer func() { _ = stream.Close() }()
 		var streamUsage *translator.OpenAIUsage
 		return proxy.SSECopy(w, stream, flusher, func(chunk []byte) {
-			markTTFT(req, req.StartTime)
+			markTTFT(req.TTFT, req.StartTime)
 			if req.Ctx != nil {
 				streamUsage = captureUsageFromSSEChunk(req.Ctx, streamUsage, chunk)
 			}
