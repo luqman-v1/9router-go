@@ -299,7 +299,7 @@ type cursorSSEEmitter struct {
 }
 
 func (e *cursorSSEEmitter) emit(chunk map[string]any) error {
-	markTTFT(e.req, e.req.StartTime)
+	markTTFT(e.req.TTFT, e.req.StartTime)
 	b, err := jsonv2.Marshal(chunk, jsonv2.Deterministic(true))
 	if err != nil {
 		return err

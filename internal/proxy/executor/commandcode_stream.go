@@ -207,7 +207,7 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 		flusher, _ := w.(http.Flusher)
 		for _, chunk := range chunks {
 			if semanticToken(chunk) {
-				markTTFT(req, req.StartTime)
+				markTTFT(req.TTFT, req.StartTime)
 			}
 			if req.ResponseBuf != nil {
 				_, _ = fmt.Fprintf(req.ResponseBuf, "data: %s\n\n", chunk)

@@ -222,7 +222,7 @@ func grokStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader,
 		if emitErr != nil {
 			return emitErr
 		}
-		markTTFT(req, startTime)
+		markTTFT(req.TTFT, startTime)
 		chunk := map[string]any{
 			"id":      responseID,
 			"object":  "chat.completion.chunk",
