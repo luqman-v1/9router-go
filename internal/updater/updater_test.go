@@ -882,3 +882,46 @@ func TestCheckUpdate_ManifestWithoutDigestServesAsFallbackWhenGitHubFails(t *tes
 		t.Errorf("cached info = %+v, want LatestVersion 1.9.7", cached)
 	}
 }
+
+func TestRecoverInterruptedSwap_RestoresBinaryAfterCrash(t *testing.T) {
+	stub := stubRunningBinary(t, []byte("GOOD_RUNNING_BINARY"))
+	if err := os.Rename(stub, stub+".old"); err != nil {
+		t.Fatalf("move stub aside to simulate the crash: %v", err)
+	}
+	if err := os.WriteFile(stub+".new", []byte("STALE_STAGED_IMAGE"), 0o755); err != nil {
+		t.Fatalf("write stale staged image: %v", err)
+	}
+
+	RecoverInterruptedSwap()
+
+	got, err := os.ReadFile(stub)
+	if err != nil {
+		t.Fatalf("read restored binary: %v", err)
+	}
+	if string(got) != "GOOD_RUNNING_BINARY" {
+		t.Errorf("binary at exec path = %q, want restored image", got)
+	}
+	if _, err := os.Stat(stub + ".old"); !os.IsNotExist(err) {
+		t.Errorf("exec path + .old still present after recovery (stat err %v)", err)
+	}
+	if _, err := os.Stat(stub + ".new"); !os.IsNotExist(err) {
+		t.Errorf("stale exec path + .new still present after recovery (stat err %v)", err)
+	}
+}
+
+func TestRecoverInterruptedSwap_NoOpWhenBinaryPresent(t *testing.T) {
+	stub := stubRunningBinary(t, []byte("CURRENT_RUNNING_BINARY"))
+	if err := os.WriteFile(stub+".old", []byte("OLD_BACKUP"), 0o755); err != nil {
+		t.Fatalf("write leftover backup: %v", err)
+	}
+
+	RecoverInterruptedSwap()
+
+	got, err := os.ReadFile(stub)
+	if err != nil {
+		t.Fatalf("read binary: %v", err)
+	}
+	if string(got) != "CURRENT_RUNNING_BINARY" {
+		t.Errorf("binary at exec path = %q, want it left untouched", got)
+	}
+}
