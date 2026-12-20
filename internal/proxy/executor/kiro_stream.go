@@ -159,7 +159,7 @@ func handleKiroStream(w http.ResponseWriter, req *Request, upstream io.Reader) e
 					"delta": map[string]any{"content": payload.Content},
 				}},
 			}
-			markTTFT(req, req.StartTime)
+			markTTFT(req.TTFT, req.StartTime)
 			if req.ResponseBuf != nil {
 				_, _ = fmt.Fprintf(req.ResponseBuf, "data: {\"id\":\"%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"choices\":[{\"index\":0,\"delta\":{\"content\":%q},\"finish_reason\":null}]}\n\n", responseID, created, payload.Content)
 			}
@@ -189,7 +189,7 @@ func handleKiroStream(w http.ResponseWriter, req *Request, upstream io.Reader) e
 					"delta": map[string]any{"reasoning_content": payload.Text},
 				}},
 			}
-			markTTFT(req, req.StartTime)
+			markTTFT(req.TTFT, req.StartTime)
 			if req.ResponseBuf != nil {
 				_, _ = fmt.Fprintf(req.ResponseBuf, "data: {\"id\":\"%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":%q},\"finish_reason\":null}]}\n\n", responseID, created, payload.Text)
 			}
@@ -255,7 +255,7 @@ func handleKiroStream(w http.ResponseWriter, req *Request, upstream io.Reader) e
 					delta["type"] = "function"
 				}
 				call.emitted = true
-				markTTFT(req, req.StartTime)
+				markTTFT(req.TTFT, req.StartTime)
 				if err := emit(map[string]any{
 					"id":      responseID,
 					"object":  "chat.completion.chunk",
@@ -323,7 +323,7 @@ func handleKiroStream(w http.ResponseWriter, req *Request, upstream io.Reader) e
 			}},
 		}
 		call.emitted = true
-		markTTFT(req, req.StartTime)
+		markTTFT(req.TTFT, req.StartTime)
 		if err := emit(chunk); err != nil {
 			return err
 		}
