@@ -20,9 +20,9 @@
     RotateCcw,
     Save,
     Terminal,
-    X,
   } from 'lucide-svelte'
   import Card from '../../lib/ui/Card.svelte'
+  import Modal from '../../lib/ui/Modal.svelte'
   import { copyToClipboard } from '../../lib/clipboard'
   import { HERMES_ROLES, hermesRoleLabel } from '../../lib/hermesRoles'
   import {
@@ -452,17 +452,9 @@
 </Card>
 
 {#if showManualConfig}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" onclick={() => (showManualConfig = false)} role="presentation">
-    <div class="w-full max-w-2xl p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4" onclick={(e) => e.stopPropagation()} role="presentation">
-      <div class="flex items-start justify-between pb-3 border-b border-border">
-        <div>
-          <h3 class="text-base font-bold text-text-main">Hermes Agent — Manual Configuration</h3>
-          <p class="text-xs text-text-muted">Write these into {hermesHomeDir(activeProfile)} when you prefer to edit the files yourself.</p>
-        </div>
-        <button type="button" onclick={() => (showManualConfig = false)} class="text-text-muted hover:text-text-main cursor-pointer" title="Close">
-          <X class="w-4 h-4" />
-        </button>
-      </div>
+  <Modal isOpen={showManualConfig} onClose={() => (showManualConfig = false)} title="Hermes Agent — Manual Configuration" size="lg">
+    <div class="space-y-4">
+      <p class="text-xs text-text-muted">Write these into {hermesHomeDir(activeProfile)} when you prefer to edit the files yourself.</p>
       {#each manualConfigs as cfg (cfg.filename)}
         <div class="space-y-1.5">
           <div class="flex items-center justify-between">
@@ -475,5 +467,5 @@
         </div>
       {/each}
     </div>
-  </div>
+  </Modal>
 {/if}
