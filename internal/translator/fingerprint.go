@@ -298,21 +298,24 @@ func RestoreToolNamesInSSE(chunk []byte, toolNameMap map[string]string) []byte {
 	return out.Bytes()
 }
 
-// RestoreToolNamesInPayload picks the right shape: an SSE frame when the chunk
-// carries "data:" lines, otherwise a single JSON body for a non-streaming
-// response.
+// RestoreToolNamesInPayload picks the right shape: a single JSON object body
+// when the trimmed payload starts with '{', otherwise an SSE frame when the
+// chunk carries "data:" lines.
 func RestoreToolNamesInPayload(chunk []byte, toolNameMap map[string]string) []byte {
 	if len(toolNameMap) == 0 || len(chunk) == 0 {
 		return chunk
 	}
+	trimmed := bytes.TrimSpace(chunk)
+	if len(trimmed) == 0 {
+		return chunk
+	}
+	if trimmed[0] == '{' {
+		return RestoreToolNames(trimmed, toolNameMap)
+	}
 	if bytes.Contains(chunk, []byte("data:")) {
 		return RestoreToolNamesInSSE(chunk, toolNameMap)
 	}
-	trimmed := bytes.TrimSpace(chunk)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return chunk
-	}
-	return RestoreToolNames(trimmed, toolNameMap)
+	return chunk
 }
 
 // contextKeyToolNameMap is the context key holding the rename map. Response paths
