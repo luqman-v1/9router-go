@@ -677,3 +677,42 @@ func TestTranslateOpenAIToClaudeStream(t *testing.T) {
 		}
 	})
 }
+
+func TestTranslateOpenAIToClaudeStreamToolCallDeltaWithoutID(t *testing.T) {
+	// Older llama.cpp/new-api style upstreams stream tool-call deltas with no
+	// id at all: the first chunk carries only {index, function:{name}}. The
+	// block must still open (with a minted id) or the buffered arguments are
+	// dropped at finish and the client never sees the tool call.
+	id := "chatcmpl-noid"
+
+	chunk1 := []byte(`{"id":"` + id + `","model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"Bash","arguments":""}}]},"finish_reason":null}]}`)
+	output1, err := TranslateOpenAIToClaudeStream(chunk1)
+	if err != nil {
+		t.Fatalf("failed: %v", err)
+	}
+	outputStr1 := string(output1)
+	if !strings.Contains(outputStr1, `"type":"tool_use"`) || !strings.Contains(outputStr1, `"name":"Bash"`) {
+		t.Fatalf("expected tool_use content_block_start, got: %s", outputStr1)
+	}
+	if !strings.Contains(outputStr1, `"id":"call_Bash_`) {
+		t.Errorf("expected minted call_Bash_<idx>_<nano> id, got: %s", outputStr1)
+	}
+
+	chunk2 := []byte(`{"id":"` + id + `","model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"ls\"}"}}]},"finish_reason":null}]}`)
+	if _, err := TranslateOpenAIToClaudeStream(chunk2); err != nil {
+		t.Fatalf("failed: %v", err)
+	}
+
+	chunk3 := []byte(`{"id":"` + id + `","model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+	output3, err := TranslateOpenAIToClaudeStream(chunk3)
+	if err != nil {
+		t.Fatalf("failed: %v", err)
+	}
+	outputStr3 := string(output3)
+	if !strings.Contains(outputStr3, `"type":"input_json_delta"`) {
+		t.Fatalf("expected input_json_delta at finish, got: %s", outputStr3)
+	}
+	if !strings.Contains(outputStr3, `"partial_json":"{\"command\":\"ls\"}"`) {
+		t.Errorf("expected buffered arguments {\"command\":\"ls\"} flushed at finish, got: %s", outputStr3)
+	}
+}
