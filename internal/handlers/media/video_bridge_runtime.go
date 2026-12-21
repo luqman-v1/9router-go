@@ -51,6 +51,9 @@ func defaultVideoCommandRunner(ctx context.Context, executable string, args ...s
 	return stdout.String(), stderr.String(), nil
 }
 
+// videoBridgeCommandRunner is a seam for tests to stub ffmpeg/ffprobe.
+var videoBridgeCommandRunner = defaultVideoCommandRunner
+
 func wrapRunnerError(executable string, err error) error {
 	if errors.Is(err, exec.ErrNotFound) {
 		return makeVideoRuntimeUnavailableError(executable)
@@ -368,12 +371,12 @@ func videoBridgeExtractSubtitles(ctx context.Context, input []byte) (*videoSubti
 		return nil, err
 	}
 	defer cleanup()
-	runner := defaultVideoCommandRunner
+	runner := videoBridgeCommandRunner
 	meta, err := probeLocalVideo(ctx, runner, inputPath, videoBridgeMaxDurationSeconds)
 	if err != nil {
 		return nil, err
 	}
-	out, _, err := runner(ctx, "ffprobe",
+	out, _, err := videoBridgeCommandRunner(ctx, "ffprobe",
 		"-v", "error",
 		"-select_streams", "s",
 		"-show_entries", "stream=index,codec_type,codec_name",
@@ -397,8 +400,15 @@ func videoBridgeExtractSubtitles(ctx context.Context, input []byte) (*videoSubti
 		Streams:         []videoSubtitleStream{},
 	}
 	deadlineAt := time.Now().Add(videoBridgeSubtitleDeadline)
+	subtitleOrdinal := 0
 	for _, stream := range probe.Streams {
-		if stream.CodecType != "subtitle" || !videoSubtitleCodecAllowlist[stream.CodecName] {
+		if stream.CodecType != "subtitle" {
+			continue
+		}
+		// 0:s:N indexes ALL subtitle streams of the input, so count every
+		// subtitle stream, not just the allowlisted ones we probe.
+		subtitleOrdinal++
+		if !videoSubtitleCodecAllowlist[stream.CodecName] {
 			continue
 		}
 		if len(result.Streams) >= videoSubtitleMaxStreams {
@@ -413,11 +423,11 @@ func videoBridgeExtractSubtitles(ctx context.Context, input []byte) (*videoSubti
 		}
 		streamCtx, cancel := context.WithTimeout(ctx, remaining)
 		outputPath := filepath.Join(filepath.Dir(inputPath), fmt.Sprintf("subtitle-%d.vtt", stream.Index))
-		_, _, err := runner(streamCtx, "ffmpeg",
+		_, _, err := videoBridgeCommandRunner(streamCtx, "ffmpeg",
 			"-nostdin", "-hide_banner", "-loglevel", "error",
 			"-protocol_whitelist", "file", "-threads", "1",
 			"-i", inputPath,
-			"-map", fmt.Sprintf("0:s:%d", len(result.Streams)),
+			"-map", fmt.Sprintf("0:s:%d", subtitleOrdinal-1),
 			"-f", "webvtt", "-y", outputPath)
 		cancel()
 		if err != nil {
