@@ -89,7 +89,19 @@ func (r *Repo) invalidateActivePoolIDs() {
 }
 
 // GetProxyPool reads a proxy pool from the proxyPools table.
+//
+// The cache is checked first: GetProxyPool sits on the request forwarding
+// path, and the invalidation discipline (every write path below deletes the
+// cache entry) means a hit is never stale, so reading and parsing the row
+// before checking the cache would waste a read plus a JSON decode on every
+// proxied request that hits one.
 func (r *Repo) GetProxyPool(poolID string) (*ProxyPool, error) {
+	if cached, ok := proxyPoolCache.Load(poolID); ok {
+		if pool, ok := cached.(*ProxyPool); ok {
+			return pool, nil
+		}
+	}
+
 	var data string
 	var isActive any
 	err := r.db.QueryRow(
@@ -148,11 +160,6 @@ func (r *Repo) GetProxyPool(poolID string) (*ProxyPool, error) {
 		pool.Strategy = "round-robin"
 	}
 
-	if cached, ok := proxyPoolCache.Load(poolID); ok {
-		if pool, ok := cached.(*ProxyPool); ok {
-			return pool, nil
-		}
-	}
 	// Store the freshly-read pool. If another goroutine won the race, return
 	// its value instead of overwriting — never mutate a value in the cache,
 	// since concurrent readers use it lock-free via NextURL.
