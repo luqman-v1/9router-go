@@ -206,15 +206,28 @@ func (h *ChatHandler) forwardRequest(
 		if resilience.StreamRecoveryEnabled() {
 			wireBody := body
 			relay = internalproxy.NewRecoverableStream(ctx, relay, func() (io.ReadCloser, error) {
+				// #2936: a reopen is a fresh upstream dial, so it passes the
+				// same admission control as the original request; the slot
+				// rides the returned body's Close. A refusal (breaker open or
+				// semaphore full) gives the recovery up, exactly as any other
+				// reopen failure does.
+				reopenRelease, allowed := h.resilienceAdmit(ctx, provider, cfg)
+				if !allowed {
+					return nil, fmt.Errorf("stream recovery reopen not admitted")
+				}
+				start := time.Now()
 				retry, err := forwardUpstream(ctx, httpClient, cfg, provider, apiKey, wireBody, true)
+				recordReopenAttempt(ctx, provider, wireBody, retry, err, time.Since(start))
 				if err != nil {
+					reopenRelease()
 					return nil, err
 				}
 				if retry.StatusCode != http.StatusOK {
 					_ = retry.Body.Close()
+					reopenRelease()
 					return nil, fmt.Errorf("stream recovery reopen status %d", retry.StatusCode)
 				}
-				return retry.Body, nil
+				return releaseOnCloseBody{ReadCloser: retry.Body, release: reopenRelease}, nil
 			})
 			bodyCloser = relay
 		}
