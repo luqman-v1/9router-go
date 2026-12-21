@@ -67,6 +67,7 @@ func (r *Repo) SetKVContext(ctx context.Context, scope, key, value string) error
 	if err != nil {
 		return fmt.Errorf("set kv [%s] %s: %w", scope, key, err)
 	}
+	r.invalidateKVScope(scope)
 	return nil
 }
 

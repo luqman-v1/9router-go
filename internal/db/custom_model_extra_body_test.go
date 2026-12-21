@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -48,6 +49,28 @@ func TestCustomModelExtraBodyRoundTripAndInvalidation(t *testing.T) {
 	extra = repo.CustomModelExtraBody("openrouter", "bad")
 	if _, ok := extra["model"]; ok || extra["provider"] != nil || string(extra["top_k"]) != "4" {
 		t.Fatalf("legacy row indexed with disallowed keys: %v", extra)
+	}
+}
+
+func TestSetKVContextInvalidatesCustomModelExtraBodyCache(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+
+	first := `{"providerAlias":"openrouter","id":"anthropic/claude-x:free","type":"llm","extraBody":{"top_p":0.5}}`
+	if err := repo.SetKV("customModels", "openrouter|anthropic/claude-x:free|llm", first); err != nil {
+		t.Fatalf("SetKV seed: %v", err)
+	}
+	if got := repo.CustomModelExtraBody("openrouter", "anthropic/claude-x:free"); string(got["top_p"]) != "0.5" {
+		t.Fatalf("seeded top_p = %s, want 0.5", got["top_p"])
+	}
+
+	updated := `{"providerAlias":"openrouter","id":"anthropic/claude-x:free","type":"llm","extraBody":{"top_p":0.9}}`
+	if err := repo.SetKVContext(context.Background(), "customModels", "openrouter|anthropic/claude-x:free|llm", updated); err != nil {
+		t.Fatalf("SetKVContext update: %v", err)
+	}
+	if got := repo.CustomModelExtraBody("openrouter", "anthropic/claude-x:free"); string(got["top_p"]) != "0.9" {
+		t.Fatalf("after SetKVContext top_p = %s, want 0.9", got["top_p"])
 	}
 }
 
