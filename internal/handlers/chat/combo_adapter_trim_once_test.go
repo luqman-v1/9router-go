@@ -58,7 +58,7 @@ func TestAdapterTrimRunsOncePerEntry(t *testing.T) {
 	rec := httptest.NewRecorder()
 	reqBody := `{"model":"trim-combo","messages":[{"role":"user","content":"hi"}],"stream":false}`
 	cw := newCommittedResponseWriter(rec)
-	h.handleComboFallbackWithVisited(context.Background(), cw, []byte(reqBody), []string{"deepseek/deepseek-chat"}, "fallback", false, false, "trim-combo", 0, map[string]bool{}, true, "deepseek/deepseek-chat")
+	h.handleComboFallbackWithVisited(context.Background(), cw, []byte(reqBody), []string{"deepseek/deepseek-chat"}, "fallback", false, false, "trim-combo", 0, newComboVisited(), true, "deepseek/deepseek-chat")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 after the retry, got %d: %s", rec.Code, rec.Body.String())
