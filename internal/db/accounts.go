@@ -311,6 +311,32 @@ func (r *Repo) GetConnectionBackoffLevel(ctx context.Context, connID string) int
 	return int(level)
 }
 
+// ConnectionModelLockUntilData reports whether a connection's already-loaded
+// data blob carries an unexpired modelLock_<model> field and returns its
+// expiry timestamp. Semantics mirror IsConnectionModelLocked: missing, empty,
+// unparseable, or expired values return (time.Time{}, false).
+func ConnectionModelLockUntilData(rawData, model string) (time.Time, bool) {
+	if model == "" {
+		return time.Time{}, false
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
+		return time.Time{}, false // malformed data - treat as unlocked
+	}
+	str, ok := raw[modelLockPrefix+model].(string)
+	if !ok || str == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, str)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if !time.Now().UTC().Before(t) {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
 // ConnectionModelLockedData reports whether a connection's already-loaded
 // data blob carries an unexpired modelLock_<model> field. Semantics mirror
 // IsConnectionModelLocked exactly — missing, empty, unparseable or malformed
@@ -319,22 +345,8 @@ func (r *Repo) GetConnectionBackoffLevel(ctx context.Context, connID string) int
 // re-reading it from SQLite per connection cost a query and a full-blob
 // unmarshal to learn something the request already had.
 func ConnectionModelLockedData(rawData, model string) bool {
-	if model == "" {
-		return false
-	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
-		return false // malformed data — treat as unlocked
-	}
-	str, ok := raw[modelLockPrefix+model].(string)
-	if !ok || str == "" {
-		return false
-	}
-	t, err := time.Parse(time.RFC3339, str)
-	if err != nil {
-		return false
-	}
-	return time.Now().UTC().Before(t)
+	_, locked := ConnectionModelLockUntilData(rawData, model)
+	return locked
 }
 
 // IsProviderAvailable returns true if at least one active connection for the

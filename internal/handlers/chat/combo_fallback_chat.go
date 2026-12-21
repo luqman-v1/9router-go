@@ -338,20 +338,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 					var err error
 					picked, cData, err = h.getBestConnectionWithContext(candidateCtx, modelInfo.Provider, modelInfo.ConnectionID, entryExcludes(excludeIDs, tried), modelInfo.Model)
 					if err != nil {
-						// A node the gateway refuses on purpose — expired contract,
-						// spent lifetime quota — must reach the client as that
-						// refusal rather than as an anonymous "all combo models
-						// failed": an operator can act on the first and not on the
-						// second.
-						if refusal, blocked := providerLimitRefusal(err); blocked {
-							log.Info("combo", "provider node unusable, next candidate",
-								"provider", modelInfo.Provider, "model", modelInfo.Model, "axis", refusal.Axis)
-							var refusedErr *upstreamError
-							errors.As(err, &refusedErr)
-							if refusedErr != nil {
-								lastErr = refusedErr
-							}
-						}
+						recordComboConnPickError(err, modelInfo.Provider, modelInfo.Model, &retry, &lastErr)
 						break
 					}
 					connID = picked.ID
@@ -364,17 +351,16 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				// out rate-limit windows on this connection instead of
 				// skipping them (recordModelCooldown still writes the lock,
 				// and the dashboard badge keeps showing it).
-				if picked != nil {
+				if lockUntil, locked := connectionModelLockUntil(picked, modelInfo.Provider, modelInfo.Model); locked {
 					lockKey := canonicalLockModel(modelInfo.Provider, modelInfo.Model)
-					locked := db.ConnectionModelLockedData(picked.Data, lockKey)
-					if !locked && lockKey != modelInfo.Model {
-						locked = db.ConnectionModelLockedData(picked.Data, modelInfo.Model)
+					log.Warn("combo", "skip locked connection", "provider", modelInfo.Provider, "model", modelInfo.Model, "lockKey", lockKey, "conn", picked.ID)
+					cooldownUE := cooldownUpstreamError(lockUntil)
+					retry.note(cooldownUE)
+					if lastErr == nil {
+						lastErr = cooldownUE
 					}
-					if locked && !ignoresRateLimit(picked) {
-						log.Warn("combo", "skip locked connection", "provider", modelInfo.Provider, "model", modelInfo.Model, "lockKey", lockKey, "conn", picked.ID)
-						excludeIDs = append(excludeIDs, picked.ID)
-						continue
-					}
+					excludeIDs = append(excludeIDs, picked.ID)
+					continue
 				}
 
 				var upstreamBody map[string]any
