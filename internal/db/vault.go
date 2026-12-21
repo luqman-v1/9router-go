@@ -142,6 +142,28 @@ func (r *Repo) SetConnectionSealed(ctx context.Context, id, field, wrappedDEK, c
 	return nil
 }
 
+// SetConnectionWrappedDEK writes one slot's wrapped DEK and leaves the
+// ciphertext column untouched. A rewrap never changes the ciphertext, and a
+// pair-write here would clobber a ciphertext a concurrent re-seal wrote after
+// the rewrap's snapshot (#2953), so rewrapping must go through this narrow
+// update, never through SetConnectionSealed.
+func (r *Repo) SetConnectionWrappedDEK(ctx context.Context, id, field, wrappedDEK string) error {
+	cols, known := slotColumns[field]
+	if !known {
+		return fmt.Errorf("set connection wrapped dek %s: unknown slot %q", id, field)
+	}
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE providerConnections SET `+cols[0]+` = ?, updatedAt = ? WHERE id = ?`,
+		wrappedDEK, nowUTC(), id)
+	if err != nil {
+		return fmt.Errorf("set connection wrapped dek %s/%s: %w", id, field, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("set connection wrapped dek %s/%s: no such connection", id, field)
+	}
+	return nil
+}
+
 // ConnectionSealCandidate is a row still carrying a plaintext credential with
 // no sealed slot written yet.
 type ConnectionSealCandidate struct {
@@ -256,12 +278,7 @@ func (r *Repo) RewrapConnectionDEKs(ctx context.Context, v *vault.Vault, newMast
 			failures = append(failures, t.id+"/"+t.slot)
 			continue
 		}
-		_, ciphertext, _, getErr := r.GetConnectionSealed(t.id, t.slot)
-		if getErr != nil {
-			failures = append(failures, t.id+"/"+t.slot)
-			continue
-		}
-		if setErr := r.SetConnectionSealed(ctx, t.id, t.slot, wrapped, ciphertext); setErr != nil {
+		if setErr := r.SetConnectionWrappedDEK(ctx, t.id, t.slot, wrapped); setErr != nil {
 			failures = append(failures, t.id+"/"+t.slot)
 			continue
 		}
