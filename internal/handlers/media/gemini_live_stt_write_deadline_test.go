@@ -30,7 +30,7 @@ func TestTranscribeGeminiLive_WriteDeadlineOnStalledUpstream(t *testing.T) {
 	start := time.Now()
 	_, err := transcribeGeminiLive(t.Context(),
 		"ws://"+strings.TrimPrefix(srv.URL, "http://")+"/v1beta/models",
-		"live-model", "key-1", audio, geminiLivePCMMime,
+		"live-model", "key-1", audio,
 		map[string]string{"turn_timeout_ms": "700"})
 	elapsed := time.Since(start)
 	var liveErr *liveSTTError
