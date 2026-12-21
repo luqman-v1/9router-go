@@ -151,7 +151,7 @@ func TestTranscribeGeminiLive_StreamsAudioAndSettlesOnTurnComplete(t *testing.T)
 
 	result, err := transcribeGeminiLive(context.Background(),
 		"ws://"+strings.TrimPrefix(srv.URL, "http://")+"/v1beta/models",
-		"live-model", "key-1", audio, geminiLivePCMMime,
+		"live-model", "key-1", audio,
 		map[string]string{"prompt": "transcribe", "language": "id"})
 	if err != nil {
 		t.Fatalf("transcribeGeminiLive: %v", err)
@@ -210,7 +210,7 @@ func TestTranscribeGeminiLive_TranscriptionOnlyModel(t *testing.T) {
 	})
 	_, err := transcribeGeminiLive(context.Background(),
 		"ws://"+strings.TrimPrefix(srv.URL, "http://")+"/v1beta/models",
-		"gemini-3.5-transcribe-live", "key-1", []byte{0x01, 0x02}, geminiLivePCMMime, nil)
+		"gemini-3.5-transcribe-live", "key-1", []byte{0x01, 0x02}, nil)
 	if err != nil {
 		t.Fatalf("transcribeGeminiLive: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestTranscribeGeminiLive_PartialTranscriptOnClose(t *testing.T) {
 			})
 			result, err := transcribeGeminiLive(context.Background(),
 				"ws://"+strings.TrimPrefix(srv.URL, "http://")+"/v1beta/models",
-				"live-model", "key-1", []byte{0x01, 0x02}, geminiLivePCMMime, nil)
+				"live-model", "key-1", []byte{0x01, 0x02}, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected an error, got %+v", result)
@@ -312,7 +312,7 @@ func TestTranscribeGeminiLive_ServerContentBeforeSetupIsIgnored(t *testing.T) {
 	})
 	result, err := transcribeGeminiLive(context.Background(),
 		"ws://"+strings.TrimPrefix(srv.URL, "http://")+"/v1beta/models",
-		"live-model", "key-1", []byte{0x01, 0x02}, geminiLivePCMMime, nil)
+		"live-model", "key-1", []byte{0x01, 0x02}, nil)
 	if err != nil {
 		t.Fatalf("transcribeGeminiLive: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestTranscribeGeminiLive_ServerContentBeforeSetupIsIgnored(t *testing.T) {
 }
 
 func TestTranscribeGeminiLive_EmptyAudio(t *testing.T) {
-	_, err := transcribeGeminiLive(context.Background(), "https://host/v1beta/models", "m", "k", nil, "audio/wav", nil)
+	_, err := transcribeGeminiLive(context.Background(), "https://host/v1beta/models", "m", "k", nil, nil)
 	var liveErr *liveSTTError
 	if err == nil {
 		t.Fatal("expected an error for empty audio")
@@ -333,7 +333,7 @@ func TestTranscribeGeminiLive_EmptyAudio(t *testing.T) {
 }
 
 func TestTranscribeGeminiLive_InvalidPCMLength(t *testing.T) {
-	_, err := transcribeGeminiLive(context.Background(), "https://host/v1beta/models", "m", "k", []byte{0x01}, geminiLivePCMMime, nil)
+	_, err := transcribeGeminiLive(context.Background(), "https://host/v1beta/models", "m", "k", []byte{0x01}, nil)
 	var liveErr *liveSTTError
 	if !errors.As(err, &liveErr) || liveErr.status != http.StatusBadRequest {
 		t.Errorf("odd-length raw PCM must be a 400, got %v", err)

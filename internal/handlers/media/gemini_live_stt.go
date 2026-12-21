@@ -96,24 +96,24 @@ type liveSTTSession struct {
 	setupDone bool
 }
 
-// transcribeGeminiLive streams one audio file through the Live bidirectional
-// socket and returns the accumulated transcript. Containers are decoded to
-// 16 kHz PCM16 up front; raw 16 kHz PCM uploads skip ffmpeg.
-func transcribeGeminiLive(ctx context.Context, baseURL, model, token string, audio []byte, mimeType string, form map[string]string) (*liveSTTResult, error) {
-	if len(audio) == 0 {
+// geminiLiveBase is where transcribeGeminiLive dials; tests point it at a
+// stand-in server.
+var geminiLiveBase = geminiLiveRESTBase
+
+// geminiLiveDecodeAudio is the decode seam the transport tests swap for a
+// counter (mirrors codexConvertAudio).
+var geminiLiveDecodeAudio = decodePCMAudio
+
+// transcribeGeminiLive streams 16 kHz PCM16 through the Live bidirectional
+// socket and returns the accumulated transcript. The caller decodes containers
+// once per upload before account rotation; the PCM length checks stay here so
+// every caller path is guarded.
+func transcribeGeminiLive(ctx context.Context, baseURL, model, token string, pcm []byte, form map[string]string) (*liveSTTResult, error) {
+	if len(pcm) == 0 {
 		return nil, liveErrf(http.StatusBadRequest, "Empty audio file")
 	}
-	rawPCM := strings.ReplaceAll(strings.ToLower(mimeType), " ", "") == geminiLivePCMMime
-	if rawPCM {
-		if len(audio)%2 != 0 || len(audio) > codexMaxAudioSeconds*geminiLiveSampleRate*2 {
-			return nil, liveErrf(http.StatusBadRequest, "Invalid PCM audio length")
-		}
-	} else {
-		decoded, err := decodePCMAudio(ctx, audio, geminiLiveSampleRate)
-		if err != nil {
-			return nil, err
-		}
-		audio = decoded
+	if len(pcm)%2 != 0 || len(pcm) > codexMaxAudioSeconds*geminiLiveSampleRate*2 {
+		return nil, liveErrf(http.StatusBadRequest, "Invalid PCM audio length")
 	}
 
 	wsURL, err := toLiveWSURL(baseURL, token)
@@ -123,7 +123,7 @@ func transcribeGeminiLive(ctx context.Context, baseURL, model, token string, aud
 	session := &liveSTTSession{
 		wsURL:  wsURL,
 		model:  model,
-		audio:  audio,
+		audio:  pcm,
 		system: liveSystemInstruction(form),
 		form:   form,
 		dialer: websocket.DefaultDialer,
@@ -406,6 +406,15 @@ func (h *MediaHandler) handleGeminiLiveSTT(w http.ResponseWriter, r *http.Reques
 	if mimeType == "" {
 		mimeType = "audio/wav"
 	}
+	// The decoded PCM is account-independent: decode exactly once, before the
+	// rotation loop, so N rotated accounts do not spawn N ffmpeg jobs.
+	if strings.ReplaceAll(strings.ToLower(mimeType), " ", "") != geminiLivePCMMime {
+		decoded, err := geminiLiveDecodeAudio(r.Context(), audio, geminiLiveSampleRate)
+		if err != nil {
+			return err
+		}
+		audio = decoded
+	}
 
 	pinned := modelInfo.ConnectionID
 	if pinned == "" {
@@ -427,7 +436,7 @@ func (h *MediaHandler) handleGeminiLiveSTT(w http.ResponseWriter, r *http.Reques
 			return fmt.Errorf("no API key found for %s connection %s", modelInfo.Provider, conn.ID)
 		}
 
-		result, transcribeErr := transcribeGeminiLive(r.Context(), geminiLiveRESTBase, model, apiKey, audio, mimeType, form)
+		result, transcribeErr := transcribeGeminiLive(r.Context(), geminiLiveBase, model, apiKey, audio, form)
 		if transcribeErr == nil {
 			return writeLiveSTTResult(w, result, form["response_format"])
 		}
