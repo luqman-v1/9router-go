@@ -12,6 +12,22 @@ var (
 	capsCache   = make(map[unique.Handle[string]]Capabilities)
 )
 
+// capsCacheMax bounds capsCache the way tokenLimitsCacheMax bounds its
+// sibling: the cache is keyed by provider+model strings from client-controlled
+// request paths, so a scanner sending distinct ids must not grow it unbounded.
+const capsCacheMax = 20000
+
+// storeCapsCache inserts res under key, resetting the map wholesale at the
+// cap (the same guard caps_token_limits.go keeps on tokenLimitsCache).
+func storeCapsCache(key unique.Handle[string], res Capabilities) {
+	capsCacheMu.Lock()
+	if len(capsCache) >= capsCacheMax {
+		capsCache = make(map[unique.Handle[string]]Capabilities, capsCacheMax)
+	}
+	capsCache[key] = res
+	capsCacheMu.Unlock()
+}
+
 var (
 	customCapsMu sync.RWMutex
 	customCaps   = map[string]Capabilities{}
