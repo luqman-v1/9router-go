@@ -1,0 +1,3 @@
+### Fixed
+
+- **translator**: a Gemini prompt block (`promptFeedback.blockReason`, zero candidates) no longer becomes a 502 with the reason lost. The non-stream lane returns a valid `chat.completion` with empty content and `finish_reason: content_filter`; the stream lane emits one terminal finish chunk so the client's stream closes with a reason. `missingCompletion` treats `content_filter` like `length` (a terminal upstream verdict, not a missing answer), so the native Gemini lane's `EmptyUpstreamError` gate no longer re-502s the relayed body. Verified: focused tests red on base (`no candidates in Gemini response`; 0 stream frames), green after; translator + proxy + executor suites; all six `CROSS_TARGETS` cgo-off builds.
