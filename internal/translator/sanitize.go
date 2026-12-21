@@ -513,6 +513,10 @@ func sanitizeReadArgs(args map[string]any) {
 	}
 }
 
+// pdfPagesPattern is hoisted to package level: compiling a fresh regexp per
+// Read tool call dominated isValidPdfPagesArg (issue #2957).
+var pdfPagesPattern = regexp.MustCompile(`^\d+(-\d+)?$`)
+
 func isValidPdfPagesArg(filePath, pages string) bool {
 	if filePath == "" || pages == "" {
 		return false
@@ -521,6 +525,5 @@ func isValidPdfPagesArg(filePath, pages string) bool {
 	if !strings.HasSuffix(filePathLower, ".pdf") {
 		return false
 	}
-	matched, _ := regexp.MatchString(`^\d+(-\d+)?$`, pages)
-	return matched
+	return pdfPagesPattern.MatchString(pages)
 }
