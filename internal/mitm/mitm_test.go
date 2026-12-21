@@ -270,3 +270,49 @@ func TestRemoveHostsEntries_sweepsLegacyBlock(t *testing.T) {
 		t.Errorf("marker lines survived removal:\n%s", after)
 	}
 }
+
+// TestLeafCertificate_cached pins the #2945 contract: repeated GetCertificate
+// calls for the same SNI must be served from the in-memory cache — same
+// *tls.Certificate pointer — and must not re-read the on-disk leaf files.
+func TestLeafCertificate_cached(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := NewServer(dir)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	caCert, caKey, err := EnsureRootCA(dir)
+	if err != nil {
+		t.Fatalf("EnsureRootCA: %v", err)
+	}
+
+	domain := "chatgpt.com"
+	c1, err := srv.leafCertificate(domain, caCert, caKey)
+	if err != nil {
+		t.Fatalf("first leafCertificate: %v", err)
+	}
+	c2, err := srv.leafCertificate(domain, caCert, caKey)
+	if err != nil {
+		t.Fatalf("second leafCertificate: %v", err)
+	}
+	if c1 != c2 {
+		t.Error("second call returned a different *tls.Certificate pointer; leaf cache missed")
+	}
+
+	// Prove the disk is no longer on the hot path: with the on-disk leaf files
+	// removed, a cached call must still return the same certificate.
+	certPath := filepath.Join(CertDir(dir), domain+".pem")
+	keyPath := filepath.Join(CertDir(dir), domain+"-key.pem")
+	if err := os.Remove(certPath); err != nil {
+		t.Fatalf("remove on-disk leaf cert: %v", err)
+	}
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatalf("remove on-disk leaf key: %v", err)
+	}
+	c3, err := srv.leafCertificate(domain, caCert, caKey)
+	if err != nil {
+		t.Fatalf("leafCertificate after on-disk removal: %v", err)
+	}
+	if c1 != c3 {
+		t.Error("call after on-disk cert removal returned a new certificate; disk was re-read")
+	}
+}
