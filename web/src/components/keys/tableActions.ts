@@ -10,8 +10,10 @@
 export interface KeyOutcome {
   ok: number
   failed: number
-  /** Names or ids of the keys the server rejected, for the message. */
+  /** Ids of the keys the server rejected, for the batch selection (#2919). */
   failedIds: string[]
+  /** Display labels for `failedIds`, for the message — never for the selection. */
+  failedLabels: string[]
 }
 
 /** Whether a run of batch actions should stay disabled. */
@@ -29,14 +31,17 @@ export async function runBatch(
   action: (id: string) => Promise<unknown>,
   label: (id: string) => string = (id) => id,
 ): Promise<KeyOutcome> {
-  const outcome: KeyOutcome = { ok: 0, failed: 0, failedIds: [] }
+  const outcome: KeyOutcome = { ok: 0, failed: 0, failedIds: [], failedLabels: [] }
   for (const id of ids) {
     try {
       await action(id)
       outcome.ok += 1
     } catch {
       outcome.failed += 1
-      outcome.failedIds.push(label(id))
+      // The selection keeps ids so a retry re-sends the id; the label is for
+      // the message only.
+      outcome.failedIds.push(id)
+      outcome.failedLabels.push(label(id))
     }
   }
   return outcome
@@ -51,7 +56,7 @@ export function batchSummary(verb: string, outcome: KeyOutcome): string {
   }
   const base =
     outcome.ok === 0 ? `No key was ${verb}.` : `${outcome.ok} ${outcome.ok === 1 ? 'key was' : 'keys were'} ${verb}.`
-  return `${base} ${outcome.failed} failed: ${outcome.failedIds.join(', ')}.`
+  return `${base} ${outcome.failed} failed: ${outcome.failedLabels.join(', ')}.`
 }
 
 /**

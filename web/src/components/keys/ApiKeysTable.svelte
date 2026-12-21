@@ -419,7 +419,8 @@
       finishBatch('deleted', {
         ok: deleted.length,
         failed: failed.length,
-        failedIds: failed.map((f) => idLabel(f.id)),
+        failedIds: failed.map((f) => f.id),
+        failedLabels: failed.map((f) => idLabel(f.id)),
       })
     } finally {
       batchBusy = false
