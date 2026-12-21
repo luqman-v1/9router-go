@@ -262,6 +262,7 @@ func TestIsValidPdfPagesArg(t *testing.T) {
 		{"", "1-5", false},
 		{"doc.txt", "1-5", false},
 		{"doc.pdf", "abc", false},
+		{"doc.pdf", "3;rm", false},
 		{"doc.PDF", "1-5", true},
 	}
 	for _, tt := range tests {
@@ -290,5 +291,11 @@ func TestSanitizeToolArgsBareStringOnlyForSearchFetch(t *testing.T) {
 	}
 	if got := sanitizeToolArgs("web_search", `"cats"`); got != `{"query":"cats"}` {
 		t.Fatalf("web_search bare-string unwrap broken: got %s", got)
+	}
+}
+
+func BenchmarkIsValidPdfPagesArg(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		isValidPdfPagesArg("doc.pdf", "3-4")
 	}
 }
