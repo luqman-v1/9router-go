@@ -80,6 +80,7 @@ func coreSchema() []tableDef {
 			},
 			indexes: []string{
 				"CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)",
+				"CREATE INDEX IF NOT EXISTS idx_ak_lookup ON apiKeys(lookupHash)",
 			},
 		},
 		{

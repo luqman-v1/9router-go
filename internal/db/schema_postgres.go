@@ -237,6 +237,17 @@ func pgEnsureTable(ctx context.Context, db *sql.DB, t pgTableDef) error {
 			return err
 		}
 	}
+	// Mirror of the SQLite ensureTable ordering: an index may reference a
+	// Go-only additive column (idx_ak_lookup reads apiKeys."lookupHash"),
+	// which the additive pass would only add after this loop. Ensure this
+	// table's additive columns before its indexes.
+	for _, c := range postgresAdditiveColumns {
+		if c.table == t.name {
+			if err := pgAddColumnIfMissing(ctx, db, t.name, c.column, c.definition); err != nil {
+				return err
+			}
+		}
+	}
 	for _, idx := range t.indexes {
 		if _, err := db.ExecContext(ctx, idx); err != nil {
 			return fmt.Errorf("postgres schema: create index on %s: %w", t.name, err)
