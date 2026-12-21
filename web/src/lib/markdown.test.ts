@@ -99,4 +99,13 @@ describe('renderMarkdown', () => {
     const html = renderMarkdown('just words')
     expect(html).toContain('just words')
   })
+
+  test('hardens a changelog-shaped input carrying raw HTML and a script link', () => {
+    const html = renderMarkdown('<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1))')
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('javascript:')
+    expect(html).not.toContain('<a')
+    expect(html).toContain('&lt;img')
+    expect(html).toContain('<p>x</p>')
+  })
 })

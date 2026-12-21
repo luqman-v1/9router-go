@@ -16,9 +16,9 @@
  * `marked` itself does neither: it passes HTML through untouched and keeps
  * `javascript:` URLs. Both are handled by the renderer below.
  *
- * The instance is private to this module. The shared `marked` export is
- * configured globally by other components (the changelog and update modals),
- * and changing its options from here would change their output too.
+ * The instance is private to this module. Callers render through
+ * `renderMarkdown` rather than the shared `marked` export, so no component
+ * can re-enable raw HTML by reconfiguring marked globally.
  */
 
 import { Marked } from 'marked'
