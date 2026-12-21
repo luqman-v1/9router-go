@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,9 @@ import (
 // host resolved through Qoder's signed Aliyun HTTPDNS endpoint. The host
 // currently has no HTTPDNS A records (probed 2026-12-20); resolution is cached
 // and an empty answer skips the fallback instead of delaying COSY.
+// The HTTPDNS account id and signing secret are the official client SDK
+// constants embedded in qodercli-wake's qoder_auth_wasm, not operator secrets;
+// the account id cannot be configured away without a replacement resolver.
 const (
 	qoderModelServerHostEnv     = "QODER_MODEL_SERVER_HOST"
 	qoderModelServerHostDefault = "api2-v2.qoder.sh"
@@ -97,7 +101,7 @@ func qoderResolveModelServerHost(ctx context.Context, host string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("qoder HTTPDNS status %d", resp.StatusCode)
 	}
@@ -135,16 +139,12 @@ func qoderModelServerClient(req *Request, host, ip string) *http.Client {
 		base = http.DefaultTransport.(*http.Transport).Clone()
 	}
 	addr := host
-	if ip != "" && net.ParseIP(ip) != nil {
+	if ip != "" {
 		if _, port, err := net.SplitHostPort(host); err == nil {
 			addr = net.JoinHostPort(ip, port)
 		} else {
 			addr = net.JoinHostPort(ip, "443")
 		}
-	}
-	if _, _, err := net.SplitHostPort(addr); err != nil && ip != "" {
-		// host carried a port such as 127.0.0.1:1234; keep it as-is.
-		addr = host
 	}
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	base.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -163,7 +163,11 @@ func qoderTryModelServerFallback(
 	req *Request,
 	creds QoderCosyCreds,
 	built qoderBuiltChat,
+	region QoderRegion,
 ) (bool, error) {
+	if region != QoderRegionIntl {
+		return false, nil
+	}
 	host := qoderModelServerHost()
 	resolved, err := qoderResolveModelServerHost(ctx, host)
 	if err != nil {
@@ -203,12 +207,14 @@ func qoderTryModelServerFallback(
 	body["metadata"] = meta
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return false, err
+		log.Warn("qoder", "model-server fallback marshal failed", "error", err.Error())
+		return false, nil
 	}
 	endpoint := fmt.Sprintf("https://%s%s", host, qoderModelServerPath)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(raw)))
 	if err != nil {
-		return false, err
+		log.Warn("qoder", "model-server fallback request invalid", "host", host, "error", err.Error())
+		return false, nil
 	}
 	httpReq.Host = host
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -227,7 +233,7 @@ func qoderTryModelServerFallback(
 		log.Warn("qoder", "model-server fallback failed", "host", host, "error", err.Error())
 		return false, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK || !isEventStreamResponse(resp.Header) {
 		preview, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		log.Warn("qoder", "model-server fallback rejected", "host", host, "status", resp.StatusCode, "body", strings.TrimSpace(string(preview)))
@@ -244,8 +250,11 @@ func qoderMachineOS() string {
 	if v := strings.TrimSpace(os.Getenv("QODER_MACHINE_OS")); v != "" {
 		return v
 	}
-	// Current official Linux CLI reports x86_64_linux; keep Windows value only
-	// when the binary itself is built for Windows.
+	// Current official CLI reports x86_64_linux / x86_64_windows; match the
+	// gateway binary so Windows builds do not claim Linux.
+	if runtime.GOOS == "windows" {
+		return "x86_64_windows"
+	}
 	return "x86_64_linux"
 }
 

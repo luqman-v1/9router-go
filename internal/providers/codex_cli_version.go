@@ -64,7 +64,7 @@ func RefreshCodexCLIVersion(ctx context.Context) error {
 	if time.Now().Before(codexNextCheck) {
 		return nil
 	}
-	v, err := fetchNPMVersion(ctx, codexNPMURL)
+	v, err := fetchNPMVersion(ctx, codexNPMURL, codexCLILookupTO)
 	if err != nil {
 		codexNextCheck = time.Now().Add(codexCLIRetry)
 		return fmt.Errorf("codex npm version: %w", err)

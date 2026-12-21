@@ -61,6 +61,31 @@ func mustInt64(t *testing.T, s string) int64 {
 	return n
 }
 
+func TestQoderTryModelServerFallbackSkipsCN(t *testing.T) {
+	hit := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	t.Setenv(qoderModelServerHostEnv, strings.TrimPrefix(srv.URL, "https://"))
+	req := &Request{
+		Ctx:       context.Background(),
+		Client:    srv.Client(),
+		Body:      []byte(`{"model":"qd/dfmodel","messages":[{"role":"user","content":"hi"}]}`),
+		IsStream:  true,
+		StartTime: time.Now(),
+	}
+	rec := httptest.NewRecorder()
+	handled, err := qoderTryModelServerFallback(context.Background(), rec, req, QoderCosyCreds{AuthToken: "test-token"}, qoderBuiltChat{QoderKey: "dfmodel"}, QoderRegionCN)
+	if err != nil || handled {
+		t.Fatalf("CN fallback handled=%v err=%v", handled, err)
+	}
+	if hit {
+		t.Fatal("CN credential must not reach the intl model-server host")
+	}
+}
+
 func TestQoderTryModelServerFallbackStreamsMock(t *testing.T) {
 	var gotAuth, gotModel string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +127,7 @@ func TestQoderTryModelServerFallbackStreamsMock(t *testing.T) {
 		},
 	}
 	rec := httptest.NewRecorder()
-	handled, err := qoderTryModelServerFallback(context.Background(), rec, req, QoderCosyCreds{AuthToken: "test-token"}, built)
+	handled, err := qoderTryModelServerFallback(context.Background(), rec, req, QoderCosyCreds{AuthToken: "test-token"}, built, QoderRegionIntl)
 	if err != nil || !handled {
 		t.Fatalf("handled=%v err=%v", handled, err)
 	}

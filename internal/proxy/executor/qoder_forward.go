@@ -129,7 +129,7 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 		queuedSeen = queuedSeen || queueInfo != nil
 		if !modelServerTried && strings.EqualFold(queueInfo.QueueType, "p4") {
 			modelServerTried = true
-			handled, err := qoderTryModelServerFallback(ctx, w, req, creds, built)
+			handled, err := qoderTryModelServerFallback(ctx, w, req, creds, built, region)
 			if err != nil {
 				return err
 			}

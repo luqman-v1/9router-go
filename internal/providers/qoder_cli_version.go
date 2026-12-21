@@ -58,7 +58,7 @@ func RefreshQoderCLIVersion(ctx context.Context) error {
 	if time.Now().Before(qoderNextCheck) {
 		return nil
 	}
-	v, err := fetchNPMVersion(ctx, qoderNPMURL)
+	v, err := fetchNPMVersion(ctx, qoderNPMURL, qoderCLILookupTO)
 	if err != nil {
 		qoderNextCheck = time.Now().Add(qoderCLIRetry)
 		return fmt.Errorf("qoder npm version: %w", err)
@@ -69,8 +69,8 @@ func RefreshQoderCLIVersion(ctx context.Context) error {
 }
 
 // fetchNPMVersion reads the version from a registry latest document.
-func fetchNPMVersion(ctx context.Context, url string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, qoderCLILookupTO)
+func fetchNPMVersion(ctx context.Context, url string, timeout time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

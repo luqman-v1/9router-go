@@ -252,10 +252,14 @@ var qoderCapabilities = map[string]Capabilities{
 	"efficient": {ContextWindow: 200000, MaxOutput: 32768},
 	"lite":      {ContextWindow: 200000, MaxOutput: 32768},
 	// Concrete ids read images back, so they are vision-capable.
-	"ultimate":      {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"performance":   {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
-	"qmodel_38max":  {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
-	"qmodel_latest": {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
+	"ultimate":     {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
+	"performance":  {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
+	"qmodel_38max": {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
+	// qmodel_latest resolves to Qwen4-Max and jmodel to Step-5; both carry a 1M
+	// window upstream (commandcode_goat_catalog.go). Live Qoder COSY accepted a
+	// 278K-token request on qmodel_latest, so the old 200K pin was stale.
+	"qmodel_latest": {Vision: true, ContextWindow: 1000000, MaxOutput: 65536},
+	"jmodel":        {ContextWindow: 1000000, MaxOutput: 65536},
 	"qmodel":        {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
 	"qfmodel":       {Vision: true, Reasoning: true, ContextWindow: 200000, MaxOutput: 65536},
 	"kmodel_latest": {Vision: true, ContextWindow: 200000, MaxOutput: 65536},
