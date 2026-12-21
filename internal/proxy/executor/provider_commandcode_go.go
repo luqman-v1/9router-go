@@ -16,7 +16,7 @@ import (
 // ForwardCommandCodeGo serves the Command Code Go provider: the OAuth sign-in
 // at commandcode.ai/studio issues an API key (user_...), and the CLI's own
 // /v1/generate lane is dialled with the CLI identity headers of
-// command-code@1.96.2 (the version the cmdcode2api reference was verified
+// command-code@1.100.1 (the current npm-published CLI build; the
 // against). The request envelope, NDJSON→SSE translation and retry policy are
 // shared with the `commandcode` executor, because both lanes speak the same
 // Command Code wire; only the endpoint and the CLI version differ. The
@@ -96,8 +96,15 @@ func forwardCommandCodeGoOnce(ctx context.Context, w http.ResponseWriter, req *R
 	return handleCommandcodeStream(w, req, resp.Body, model)
 }
 
+// commandCodeGoCLIVersion is the CLI version reported to the /v1/generate lane.
+// It stays at 1.96.2, the version the cmdcode2api reference was verified
+// against; the alpha lane (provider_commandcode.go) tracks the npm-published
+// CLI 1.100.1. Review #3018: the generate-lane bump lacks live verification.
 const commandCodeGoCLIVersion = "1.96.2"
 
+// setCommandCodeGoHeaders applies the identity headers command-code@1.96.2
+// sends on /v1/generate: the bearer key, the CLI user agent and version, the
+// environment, and the per-conversation routing/caching headers.
 func setCommandCodeGoHeaders(h http.Header, apiKey, sessionID string) {
 	h.Set("Content-Type", "application/json")
 	h.Set("Authorization", "Bearer "+apiKey)
