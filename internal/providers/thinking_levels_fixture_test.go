@@ -143,6 +143,9 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 	"ocg": {
 		"muse-spark-1.2-contributor": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor": {"minimal", "low", "medium", "high", "xhigh"},
+		// Alias lanes resolve the canonical lane's qualified pattern rows; see the
+		// alias-lane note at the bottom of this map.
+		"glm-5.3-flash": {"minimal", "low", "medium", "high", "xhigh"},
 	},
 	"muse": {
 		"muse-spark-1.2-contributor": {"minimal", "low", "medium", "high", "xhigh"},
@@ -195,6 +198,66 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"google/gemini-3.8-flash": {"low", "medium", "high"},
 		"google/gemini-3.7-flash": {"low", "medium", "high"},
 		"google/gemini-3.6-flash": {"low", "medium", "high"},
+	},
+	// Alias lanes resolve their canonical lane's provider-qualified pattern
+	// rows (GetThinkingLevels matches entry.Provider against ResolveAlias),
+	// while the v0.5.109 capture resolved aliases with raw-provider matching,
+	// which knows no qualified rows — every alias pair below fell to the
+	// format default or an unqualified pattern there. Go-intentional: the
+	// alias prefix is the same lane as its canonical id.
+	"cbai": {
+		"deepseek-v4-pro": {"low", "high", "xhigh"},
+	},
+	"cbcn": {
+		"deepseek-v4-pro":     {"low", "high", "xhigh"},
+		"deepseek-v4.1-flash": {"low", "high", "max"},
+		"glm-5.1":             {"minimal", "low", "medium", "high", "xhigh"},
+		"glm-5.2":             {"high", "xhigh"},
+		"glm-5.3":             {"low", "high", "max"},
+		"glm-5.3-flash":       {"low", "high", "max"},
+		"glm-5v-turbo":        {"minimal", "low", "medium", "high", "xhigh"},
+		"hy3":                 {"low", "high"},
+		"hy4-preview":         {"high"},
+		"kimi-k2.6":           {"minimal", "low", "medium", "high", "xhigh"},
+		"kimi-k2.7":           {"minimal", "low", "medium", "high", "xhigh"},
+		"kimi-k3-1":           {"minimal", "low", "medium", "high", "xhigh"},
+		"minimax-m3":          {"minimal", "low", "medium", "high", "xhigh"},
+	},
+	"cx": {
+		"gpt-5.6-luna":         {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-5.6-luna-review":  {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-5.6-luna[1m]":     {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-5.6-sol":          {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-sol-review":   {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-sol[1m]":      {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-terra":        {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-terra-review": {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-5.6-terra[1m]":    {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"gpt-6-astra":          {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-astra[1m]":      {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-luna":           {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-luna[1m]":       {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-sol":            {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6-sol[1m]":        {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"gpt-6.1-sol":          {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+	},
+	"qd": {
+		"dfmodel":      {"none", "low", "medium", "high"},
+		"dmodel":       {"none", "low", "medium", "high"},
+		"gfmodel":      {"none", "low", "medium", "high"},
+		"gmodel":       {"none", "low", "medium", "high"},
+		"qfmodel":      {"none", "low", "medium", "high"},
+		"qmodel_38max": {"none", "low", "medium", "high"},
+		"ultimate":     {"none", "low", "medium", "high"},
+	},
+	"qdcn": {
+		"dfmodel":      {"none", "low", "medium", "high"},
+		"dmodel":       {"none", "low", "medium", "high"},
+		"gfmodel":      {"none", "low", "medium", "high"},
+		"gmodel":       {"none", "low", "medium", "high"},
+		"qfmodel":      {"none", "low", "medium", "high"},
+		"qmodel_38max": {"none", "low", "medium", "high"},
+		"ultimate":     {"none", "low", "medium", "high"},
 	},
 }
 
