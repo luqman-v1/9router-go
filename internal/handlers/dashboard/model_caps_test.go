@@ -73,8 +73,8 @@ func TestHandleGetModelCaps_CommandCode(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", code)
 	}
-	if len(caps) != 24 {
-		t.Fatalf("expected 24 commandcode models, got %d", len(caps))
+	if len(caps) != 26 {
+		t.Fatalf("expected 26 commandcode models, got %d", len(caps))
 	}
 
 	tests := []struct {
