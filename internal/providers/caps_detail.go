@@ -125,7 +125,7 @@ func GetCapabilitiesDetailForModel(provider, model string) CapabilitiesDetail {
 	if c, m := lookupProviderTokenLimits(provider, model); c > 0 || m > 0 {
 		fill(c, m)
 	}
-	if pCaps, ok := providerCapabilities[provider]; ok {
+	if pCaps, ok := providerCapsTable(provider); ok {
 		baseModel := model
 		if _, after, found := strings.CutLast(model, "/"); found {
 			baseModel = after

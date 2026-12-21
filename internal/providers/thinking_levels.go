@@ -190,16 +190,13 @@ var patternThinking = []thinkingPattern{
 	// always thinks (no none) and offers the five efforts; M3 is switchable
 	// with none/high only. The M2.7 pair takes no pattern and falls through to
 	// the claude-adaptive set minus none, because canDisable is false.
-	// Provider-qualified and case-insensitive glob matching, so both the
-	// canonical id and the published alias resolve to the same set.
+	// Provider-qualified and case-insensitive glob matching; the published
+	// aliases (mmc/mmg) match these rows through the canonical-provider check
+	// in GetThinkingLevels, so no per-alias duplicates are needed.
 	{Provider: "minimax-code", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "minimax-code", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
 	{Provider: "minimax-code-global", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "minimax-code-global", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
-	{Provider: "mmc", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
-	{Provider: "mmc", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
-	{Provider: "mmg", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
-	{Provider: "mmg", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
 }
 
 // codexModelThinkingLevels mirrors the per-model `thinkingLevels` field of the
@@ -254,7 +251,10 @@ func GetThinkingLevels(provider, model string) []string {
 			levels = levelBase
 		}
 		for _, entry := range patternThinking {
-			if entry.Provider != "" && entry.Provider != provider {
+			// Pattern rows are keyed by canonical provider id; a published
+			// alias ("mmc") matches its canonical rows ("minimax-code") so
+			// the alias lane resolves the same set.
+			if entry.Provider != "" && entry.Provider != provider && entry.Provider != ResolveAlias(provider) {
 				continue
 			}
 			if matchThinkingGlob(entry.Pattern, model) {
