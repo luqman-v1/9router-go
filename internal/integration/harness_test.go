@@ -178,16 +178,24 @@ func (r *Result) Decode(t *testing.T, dst any) {
 }
 
 // ErrorMessage pulls error.message out of the gateway's OpenAI-style error
-// envelope, failing the test when the body is not that envelope.
+// envelope, failing the test when the body is not that envelope. Streaming
+// requests receive the envelope as SSE frames ("data: {error}" + "data:
+// [DONE]", the #2977 contract), so the payload is lifted out of the first
+// data frame before decoding.
 func (r *Result) ErrorMessage(t *testing.T) string {
 	t.Helper()
+	body := r.Body
+	if lines := sseDataLines(t, body); len(lines) > 0 {
+		body = []byte(lines[0])
+	}
 	var envelope struct {
 		Error struct {
 			Message string `json:"message"`
 			Type    string `json:"type"`
 		} `json:"error"`
 	}
-	r.Decode(t, &envelope)
+	res := Result{Status: r.Status, Header: r.Header, Body: body}
+	res.Decode(t, &envelope)
 	if envelope.Error.Message == "" {
 		t.Fatalf("expected an error envelope with a message, got %q", truncate(r.Body))
 	}
