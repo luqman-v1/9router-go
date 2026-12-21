@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -184,4 +185,30 @@ func resilienceHost(cfg *providers.ProviderConfig) string {
 		return cfg.BaseURL
 	}
 	return u.Host
+}
+
+// releaseOnCloseBody releases the admission slot when the wrapped upstream
+// body closes, so a reopened stream holds its slot exactly as long as the
+// body it re-dialed (#2936). release is idempotent — Acquire's contract — so
+// a give-up path closing the body is safe.
+type releaseOnCloseBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b releaseOnCloseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.release()
+	return err
+}
+
+// recordReopenAttempt appends a transparent stream-recovery re-dial to the
+// request's fallback attempt log, so the extra upstream request is visible
+// next to the dial it recovered (#2936). No recorder on the context no-ops.
+func recordReopenAttempt(ctx context.Context, provider string, body []byte, resp *http.Response, err error, latency time.Duration) {
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	RecordAttemptFromContext(ctx, "", "", provider, wireModelFromBody(body), status, err, latency.Milliseconds())
 }
