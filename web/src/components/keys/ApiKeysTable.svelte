@@ -46,6 +46,7 @@
     isBatchBusy,
     runBatch,
     toggleOne,
+    visibleSelection,
     type KeyOutcome,
   } from './tableActions'
 
@@ -174,6 +175,11 @@
     }
     return list
   })
+  // The batch bar acts only on rows still on screen (#2938): a selection made
+  // before a filter change keeps its hidden ids, and acting on those would hit
+  // keys the operator cannot see. `selectedIds` itself is left untouched, so
+  // clearing the filter restores the selection it had.
+  const batchSelection = $derived(visibleSelection(visibleKeys.map((k) => k.id), selectedIds))
   // Whether any control is narrowing or reordering the list, so the empty state
   // can say "no match" instead of "you have no keys" — the two need different
   // actions.
@@ -400,14 +406,14 @@
     if (batchBusy) return
     batchBusy = true
     try {
-      finishBatch(verb, await runBatch(selectedIds, action, idLabel))
+      finishBatch(verb, await runBatch(batchSelection, action, idLabel))
     } finally {
       batchBusy = false
     }
   }
 
   async function batchDelete() {
-    const names = selectedIds
+    const names = batchSelection
       .map((id) => apiKeys.find((k) => k.id === id))
       .filter((k): k is APIKey => Boolean(k))
       .map(keyLabel)
@@ -415,7 +421,7 @@
     if (batchBusy) return
     batchBusy = true
     try {
-      const { deleted, failed } = await api.bulkDeleteApiKeys([...selectedIds])
+      const { deleted, failed } = await api.bulkDeleteApiKeys([...batchSelection])
       finishBatch('deleted', {
         ok: deleted.length,
         failed: failed.length,
@@ -645,13 +651,13 @@
          acts on: selecting rows is the last thing an operator does before
          reaching for Enable, Pause or Delete, so the actions belong within a
          thumb of the selection rather than a screen away above the filters. -->
-    {#if selectedIds.length > 0}
+    {#if batchSelection.length > 0}
       <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2">
-        <span class="text-xs text-text-main">{selectedIds.length} selected</span>
+        <span class="text-xs text-text-main">{batchSelection.length} selected</span>
         <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            disabled={isBatchBusy(batchBusy, selectedIds)}
+            disabled={isBatchBusy(batchBusy, batchSelection)}
             onclick={() => runBatchAction('enabled', (id) => api.setApiKeyActive(id, true))}
             class="flex items-center gap-1 rounded-lg border border-emerald-500/30 px-2.5 py-2 sm:py-1 text-[11px] text-emerald-600 transition-colors hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-400"
           >
@@ -660,7 +666,7 @@
           </button>
           <button
             type="button"
-            disabled={isBatchBusy(batchBusy, selectedIds)}
+            disabled={isBatchBusy(batchBusy, batchSelection)}
             onclick={() => runBatchAction('paused', (id) => api.setApiKeyActive(id, false))}
             class="flex items-center gap-1 rounded-lg border border-amber-500/30 px-2.5 py-2 sm:py-1 text-[11px] text-amber-600 transition-colors hover:bg-amber-500/10 disabled:opacity-50 dark:text-amber-400"
           >
@@ -669,7 +675,7 @@
           </button>
           <button
             type="button"
-            disabled={isBatchBusy(batchBusy, selectedIds)}
+            disabled={isBatchBusy(batchBusy, batchSelection)}
             onclick={batchDelete}
             class="flex items-center gap-1 rounded-lg border border-red-500/30 px-2.5 py-2 sm:py-1 text-[11px] text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50"
           >
@@ -1010,11 +1016,11 @@
             <th class="w-8 py-2.5 pl-3">
               <input
                 type="checkbox"
-                checked={selectedIds.length > 0 && selectedIds.length === visibleKeys.length}
+                checked={batchSelection.length > 0 && batchSelection.length === visibleKeys.length}
                 aria-label="Select all keys"
                 onchange={() => {
                   selectedIds =
-                    selectedIds.length === visibleKeys.length ? [] : visibleKeys.map((k) => k.id)
+                    batchSelection.length === visibleKeys.length ? [] : visibleKeys.map((k) => k.id)
                 }}
                 class="size-3.5 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
               />

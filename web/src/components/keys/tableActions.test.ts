@@ -10,6 +10,7 @@ import {
   selectAllState,
   toggleAll,
   toggleOne,
+  visibleSelection,
 } from './tableActions'
 
 describe('isBatchBusy', () => {
@@ -132,5 +133,28 @@ describe('selection', () => {
 
   it('removes a row without disturbing the others', () => {
     expect(toggleOne(['a', 'b'], 'a')).toEqual(['b'])
+  })
+})
+
+// #2938: a selection can outlive the filter that was active when it was made,
+// and a batch action must never reach a row the operator cannot see. The
+// selection is kept as-is (clearing the filter restores it); the batch targets
+// are the selection intersected with the visible list. Same contract as
+// getVisibleProxyPoolSelection (components/proxypools/helpers.ts).
+describe('visibleSelection', () => {
+  it('keeps only the selected ids that are still visible', () => {
+    expect(visibleSelection(['a', 'b', 'c'], ['a', 'c', 'hidden'])).toEqual(['a', 'c'])
+  })
+
+  it('keeps the whole selection when nothing is hidden', () => {
+    expect(visibleSelection(['a', 'b'], ['a', 'b'])).toEqual(['a', 'b'])
+  })
+
+  it('orders the targets by the visible list, not the selection order', () => {
+    expect(visibleSelection(['a', 'b', 'c'], ['c', 'a'])).toEqual(['a', 'c'])
+  })
+
+  it('targets nothing when the selection is entirely hidden', () => {
+    expect(visibleSelection(['a', 'b'], ['z'])).toEqual([])
   })
 })
