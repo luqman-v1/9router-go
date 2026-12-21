@@ -150,7 +150,18 @@ func (h *ChatHandler) forwardRequest(
 	// The Retry-After travels with the 429 so the account's gate can be held
 	// for the window the upstream itself asked for.
 	h.resilienceReportWithRetryAfter(provider, cfg, resp.StatusCode, resp.Header.Get("Retry-After"))
-	release()
+	// #2927: Reserve's contract holds the account slot for the duration of the
+	// request. For a stream that is when the relay ends, not when headers
+	// arrive — the generation runs on — so the slot releases when
+	// forwardRequest returns; a long stream holds its account slot, which is
+	// the documented tradeoff the concurrency cap exists to enforce.
+	// Registered before the body closer below, it runs after it: the response
+	// is fully consumed before the slot frees.
+	if isStream {
+		defer release()
+	} else {
+		release()
+	}
 
 	var bodyCloser io.Closer = resp.Body
 	defer func() {
