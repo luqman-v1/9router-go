@@ -56,6 +56,13 @@ type comboHedgeRace struct {
 	cancelPrimary context.CancelFunc
 	cancelHedge   context.CancelFunc
 	done          chan struct{}
+	// Per-member header maps: the two forward chains set headers
+	// concurrently, and one shared map (the base's) is a data race. The
+	// winner's map is copied into the base under mu when it claims the gate;
+	// the loser's headers never reach the client.
+	primaryHeader http.Header
+	hedgeHeader   http.Header
+	headersCopied bool
 }
 
 func newComboHedgeRace(base http.ResponseWriter, cancelPrimary context.CancelFunc) *comboHedgeRace {
@@ -64,6 +71,8 @@ func newComboHedgeRace(base http.ResponseWriter, cancelPrimary context.CancelFun
 		winner:        comboHedgeUndecided,
 		cancelPrimary: cancelPrimary,
 		done:          make(chan struct{}),
+		primaryHeader: make(http.Header),
+		hedgeHeader:   make(http.Header),
 	}
 }
 
@@ -74,7 +83,25 @@ type comboHedgeMember struct {
 	member int
 }
 
-func (m comboHedgeMember) Header() http.Header { return m.race.base.Header() }
+// memberHeader hands each raced member its own header map, the same shape
+// comboResponseTimeout uses for its candidates.
+func (r *comboHedgeRace) memberHeader(member int) http.Header {
+	if member == comboHedgeHedge {
+		return r.hedgeHeader
+	}
+	return r.primaryHeader
+}
+
+// copyHeadersLocked relays the winning member's headers into the base response
+// before the first byte is written; r.mu must be held.
+func (r *comboHedgeRace) copyHeadersLocked(member int) {
+	base := r.base.Header()
+	for key, values := range r.memberHeader(member) {
+		base[key] = values
+	}
+}
+
+func (m comboHedgeMember) Header() http.Header { return m.race.memberHeader(m.member) }
 
 func (m comboHedgeMember) WriteHeader(code int) {
 	if m.race.claim(m.member) {
@@ -99,17 +126,25 @@ func (m comboHedgeMember) Flush() {
 
 // claim reports whether member may write. The first member to claim wins, the
 // other member's upstream request is cancelled immediately, and every later
-// write from the loser is swallowed.
+// write from the loser is swallowed. The winner's headers are copied into the
+// base at the claim, so a member that never calls WriteHeader (an SSE chain
+// that goes straight to the first byte) still commits them exactly once.
 func (r *comboHedgeRace) claim(member int) bool {
 	r.mu.Lock()
+	transitioned := false
 	if r.winner == comboHedgeUndecided {
 		r.winner = member
-		r.mu.Unlock()
-		r.cancelOther(member)
-		return true
+		transitioned = true
 	}
 	won := r.winner == member
+	if won && !r.headersCopied {
+		r.copyHeadersLocked(member)
+		r.headersCopied = true
+	}
 	r.mu.Unlock()
+	if transitioned {
+		r.cancelOther(member)
+	}
 	return won
 }
 
