@@ -131,7 +131,10 @@
   // attribute was refused. Asking for focus after mount gets the same result
   // without asking the browser to arbitrate.
   function focusPasswordField() {
-    document.querySelector<HTMLElement>('#login-password')?.focus()
+    // One field per branch carries the stamp (setup wizard / must-change /
+    // login); the id alone missed the first-run wizard, whose password input
+    // has a different id than the login form's.
+    document.querySelector<HTMLElement>('[data-login-focus]')?.focus()
   }
 
   type LoginFailure = Error & {
