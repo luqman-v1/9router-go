@@ -17,6 +17,7 @@
     updateJudgeModel,
     updateRouterModel,
     updateSmartPolicy,
+    optimisticPatch,
     type CapacityAdapterState,
     type ComboStrategyInfo
   } from './types'
@@ -30,6 +31,7 @@
   import CapacityAdapterSection from './CapacityAdapterSection.svelte'
   import ConfirmModal from '../../lib/ui/ConfirmModal.svelte'
   import { copyToClipboard } from '../../lib/clipboard'
+  import { notifications } from '../../lib/notifications'
   interface Props {
     combos?: Combo[]
     connections?: ProviderConnection[]
@@ -236,21 +238,37 @@
     }, 2000)
   }
 
+  // One discipline for every policy write: set optimistically, and when the
+  // server refuses the patch roll back and toast, so the card never keeps
+  // showing a value the router rejected. Returns whether the patch landed.
+  async function patchComboStrategies(
+    previous: Record<string, ComboStrategyInfo>,
+    updated: Record<string, ComboStrategyInfo>
+  ): Promise<boolean> {
+    return optimisticPatch({
+      previous,
+      updated,
+      get: () => comboStrategies,
+      set: (v) => (comboStrategies = v),
+      patch: (v) => api.patchSettings({ comboStrategies: v }),
+      onError: (message) => notifications.error(message),
+    })
+  }
+
   async function handleSetStrategy(combo: Combo, newStrategy: string) {
     const updated = updateComboStrategy(comboStrategies, combo.name, newStrategy)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-      // `inherit` is a dashboard-only value: the combo row has no override to
-      // write, and the server would read the literal string as a strategy the
-      // router does not implement.
-      if (newStrategy !== INHERIT_STRATEGY) {
+    if (!(await patchComboStrategies(comboStrategies, updated))) return
+    // `inherit` is a dashboard-only value: the combo row has no override to
+    // write, and the server would read the literal string as a strategy the
+    // router does not implement.
+    if (newStrategy !== INHERIT_STRATEGY) {
+      try {
         await api.updateCombo(combo.id, { strategy: newStrategy })
+      } catch (e) {
+        notifications.error(e instanceof Error ? e.message : String(e))
       }
-      onRefresh()
-    } catch (e) {
-      console.error('Failed to update combo strategy:', e)
     }
+    onRefresh()
   }
   // Respect stored order lives beside the strategy dropdown because it
   // modifies how that strategy behaves: the rotation is skipped and the
@@ -259,56 +277,27 @@
   async function handleToggleStoredOrder(combo: Combo, respect: boolean) {
     const updated = { ...comboStrategies }
     updated[combo.name] = { ...(updated[combo.name] || {}), respectStoredOrder: respect }
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      console.error('Failed to update stored-order flag:', e)
-    }
+    if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
   }
 
   async function handleSetResponseTimeout(combo: Combo, timeoutMs: number) {
-    const previous = comboStrategies
     const updated = updateFirstTokenTimeout(comboStrategies, combo.name, timeoutMs)
-    if (updated === previous) return
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      if (comboStrategies === updated) comboStrategies = previous
-      console.error('Failed to update model response timeout:', e)
-    }
+    if (updated === comboStrategies) return
+    await patchComboStrategies(comboStrategies, updated)
   }
   // The budget ceiling sits beside the strategy for the same reason the
   // stored-order flag does: it decides how long the combo keeps serving.
   async function handleSetBudgetCalls(combo: Combo, budgetCalls: number) {
-    const previous = comboStrategies
     const updated = updateComboBudgetCalls(comboStrategies, combo.name, budgetCalls)
-    if (updated === previous) return
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      if (comboStrategies === updated) comboStrategies = previous
-      console.error('Failed to update combo budget:', e)
-    }
+    if (updated === comboStrategies) return
+    if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
   }
   // The window rides along with the ceiling: setting a ceiling without a
   // window leaves the backend default, so the two are edited in one place.
   async function handleSetBudgetWindow(combo: Combo, windowMs: number) {
-    const previous = comboStrategies
     const updated = updateComboBudgetWindow(comboStrategies, combo.name, windowMs)
-    if (updated === previous) return
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      if (comboStrategies === updated) comboStrategies = previous
-      console.error('Failed to update combo budget window:', e)
-    }
+    if (updated === comboStrategies) return
+    if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
   }
 // The advertised context window mode rides beside the budget: min/max/min
 // fallback decide what /v1/models promises, and custom needs its own
@@ -317,82 +306,44 @@ async function handleSetContextWindowMode(
   combo: Combo,
   mode: 'min' | 'max' | 'custom' | null
 ) {
-  const previous = comboStrategies
   const updated = updateComboContextWindowMode(comboStrategies, combo.name, mode)
-  if (updated === previous) return
-  comboStrategies = updated
-  try {
-    await api.patchSettings({ comboStrategies: updated })
-    onRefresh()
-  } catch (e) {
-    if (comboStrategies === updated) comboStrategies = previous
-    console.error('Failed to update combo context window mode:', e)
-  }
+  if (updated === comboStrategies) return
+  if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
 }
 async function handleSetContextWindow(combo: Combo, contextWindow: number) {
-  const previous = comboStrategies
   const updated = updateComboContextWindow(comboStrategies, combo.name, contextWindow)
-  if (updated === previous) return
-  comboStrategies = updated
-  try {
-    await api.patchSettings({ comboStrategies: updated })
-    onRefresh()
-  } catch (e) {
-    if (comboStrategies === updated) comboStrategies = previous
-    console.error('Failed to update combo context window:', e)
-  }
+  if (updated === comboStrategies) return
+  if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
 }
 
   async function handleSetJudge(comboName: string, judgeModel: string) {
-    const updated = updateJudgeModel(comboStrategies, comboName, judgeModel)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      console.error('Failed to update judge model:', e)
-    }
+    await patchComboStrategies(comboStrategies, updateJudgeModel(comboStrategies, comboName, judgeModel))
   }
 
   async function clearJudge(comboName: string) {
-    const updated = clearJudgeModel(comboStrategies, comboName)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      console.error('Failed to clear judge:', e)
-    }
+    await patchComboStrategies(comboStrategies, clearJudgeModel(comboStrategies, comboName))
   }
 
   async function handleSetRouterModel(comboName: string, routerModel: string) {
-    const updated = updateRouterModel(comboStrategies, comboName, routerModel)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      console.error('Failed to set smart router model:', e)
-    }
+    await patchComboStrategies(comboStrategies, updateRouterModel(comboStrategies, comboName, routerModel))
   }
 
   async function handleSaveSmartPolicy(
     comboName: string,
     cfg: { smartPolicy: string; sessionSticky: boolean; confidenceThreshold: number }
   ) {
-    const updated = updateSmartPolicy(comboStrategies, comboName, cfg)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      console.error('Failed to save smart policy:', e)
-    }
+    await patchComboStrategies(comboStrategies, updateSmartPolicy(comboStrategies, comboName, cfg))
   }
 
   async function saveCapacityAdapter(next: CapacityAdapterState) {
-    capacityAdapter = next
-    try {
-      await api.patchSettings({ capacityAdapter: next })
-    } catch (e) {
-      console.error('Failed to update capacity adapter:', e)
-    }
+    await optimisticPatch({
+      previous: capacityAdapter,
+      updated: next,
+      get: () => capacityAdapter,
+      set: (v) => (capacityAdapter = v),
+      patch: (v) => api.patchSettings({ capacityAdapter: v }),
+      onError: (message) => notifications.error(message),
+    })
   }
 
   function openCreateModal() {
@@ -551,7 +502,7 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
     clearSelection()
     onRefresh()
     if (deleted < ids.length) {
-      alert(`Deleted ${deleted} of ${ids.length} combo(s). The rest could not be removed.`)
+      notifications.error(`Deleted ${deleted} of ${ids.length} combo(s). The rest could not be removed.`)
     }
   }
 
@@ -575,24 +526,21 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
     for (const combo of targets) {
       next = updateComboStrategy(next, combo.name, bulkStrategy)
     }
-    comboStrategies = next
-    try {
-      await api.patchSettings({ comboStrategies: next })
-      // `inherit` is dashboard-only: it removes the override, so there is no
-      // strategy to write on the combo row. Sending the literal string would
-      // hand the router a mode it does not implement.
-      if (bulkStrategy !== INHERIT_STRATEGY) {
+    if (!(await patchComboStrategies(comboStrategies, next))) return
+    // `inherit` is dashboard-only: it removes the override, so there is no
+    // strategy to write on the combo row. Sending the literal string would
+    // hand the router a mode it does not implement.
+    if (bulkStrategy !== INHERIT_STRATEGY) {
+      try {
         for (const combo of targets) {
           await api.updateCombo(combo.id, { strategy: bulkStrategy })
         }
+      } catch (e) {
+        notifications.error(e instanceof Error ? e.message : String(e))
       }
-      bulkStrategy = ''
-      onRefresh()
-    } catch (e) {
-      alert(
-        'Failed to set strategy: ' + (e instanceof Error ? e.message : String(e))
-      )
     }
+    bulkStrategy = ''
+    onRefresh()
   }
 
 </script>
