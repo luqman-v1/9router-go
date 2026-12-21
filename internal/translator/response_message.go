@@ -95,7 +95,9 @@ func TranslateOpenAIToClaude(openaiResp []byte, seed PricingSeed) ([]byte, *Open
 
 	// Text content — strip DeepSeek DSML tool invocation blocks out of it so
 	// clients never see raw markup, and promote any invokes to tool_use blocks.
-	textContent := msg.Content
+	// extractContentString also accepts array-shaped content parts (#2918),
+	// mirroring the streaming lane's tolerance of the same bodies.
+	textContent := extractContentString(msg.Content)
 	if textContent != "" {
 		cleaned, dsmlCalls := extractDSMLFromContent(textContent, nil)
 		if cleaned != "" {
@@ -104,7 +106,6 @@ func TranslateOpenAIToClaude(openaiResp []byte, seed PricingSeed) ([]byte, *Open
 				"text": cleaned,
 			})
 		}
-		msg.Content = cleaned
 		dsmlToolCalls = append(dsmlToolCalls, dsmlCalls...)
 	}
 
