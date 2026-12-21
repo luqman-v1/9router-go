@@ -182,6 +182,24 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 		"muse-spark-1.3-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3":                  {"minimal", "low", "medium", "high", "xhigh"},
 	},
+	// opencode-acp: the ACP lane's rows restate the modality/thinking flags
+	// the sibling lanes' canonical rows declare, but v0.5.109 has no
+	// opencode-acp knowledge at all — upstream resolves these ids through the
+	// generic model patterns, which know nothing about the lane. The hy4/
+	// iceman/muse-ember ids get their reasoning declaration from the global
+	// exact rows (upstream #2690 landed them after the capture), the nemotron
+	// ids declare the openai wire like master v0.5.119 does for the family
+	// (see the nvidia note), and mimo mirrors the opencode lane's probed
+	// dialect (the full OpenAI enum, disable allowed) instead of the vendor
+	// mimo shape the generic pattern falls back to.
+	"opencode-acp": {
+		"hy4-flash-free":              {"none", "minimal", "low", "medium", "high", "xhigh"},
+		"iceman-free":                 {"none", "minimal", "low", "medium", "high", "xhigh"},
+		"mimo-v2.6-flash-free":        {"none", "low", "medium", "high", "xhigh"},
+		"muse-ember-1.1-free":         {"minimal", "low", "medium", "high", "xhigh"},
+		"nemotron-3.5-lightning-free": {"none", "minimal", "low", "medium", "high", "xhigh"},
+		"nemotron-3.5-super-vl-free":  {"none", "minimal", "low", "medium", "high", "xhigh"},
+	},
 	"oc": {
 		"muse-spark-1.2-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
 		"muse-spark-1.3-contributor-free": {"minimal", "low", "medium", "high", "xhigh"},
