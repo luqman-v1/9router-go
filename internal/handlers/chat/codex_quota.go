@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"9router/proxy/internal/codexquota"
@@ -162,6 +163,13 @@ func codexQuotaAccessToken(c *models.ProviderConnection) string {
 	return data.AccessToken
 }
 
+// codexProbeTimeout bounds the whole all-parked probe. Probe the parked rows
+// concurrently under one overall deadline (WithTimeout already caps at the
+// caller's remaining budget): N slow rows used to pay N sequential wham round
+// trips on the request thread; the fan-out costs one bounded window instead,
+// and the MinCodexQuotaRefreshInterval throttle keeps repeat requests free.
+const codexProbeTimeout = 4 * time.Second
+
 // probeCodexQuotaUnblocks re-reads wham/usage for parked rows and reports
 // whether any was released. The only other refresh trigger is a fresh 429 on
 // the row — which the filter exists to avoid spending — so without this an
@@ -169,19 +177,32 @@ func codexQuotaAccessToken(c *models.ProviderConnection) string {
 // MinCodexQuotaRefreshInterval; a probe error leaves the block alone, so a
 // failing wham endpoint keeps today's behavior.
 func probeCodexQuotaUnblocks(ctx context.Context, conns []*models.ProviderConnection) bool {
-	released := false
+	probeCtx, cancel := context.WithTimeout(ctx, codexProbeTimeout)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	var released atomic.Bool
 	for _, c := range conns {
 		if c == nil {
 			continue
 		}
-		if tok := codexQuotaAccessToken(c); tok != "" {
-			if _, err := RefreshCodexQuota(ctx, nil, c.ID, tok); err != nil {
-				continue
-			}
+		tok := codexQuotaAccessToken(c)
+		if tok == "" {
+			continue
 		}
-		released = released || !IsCodexConnectionExhausted(c.ID)
+		wg.Add(1)
+		go func(c *models.ProviderConnection, tok string) {
+			defer wg.Done()
+			if _, err := RefreshCodexQuota(probeCtx, nil, c.ID, tok); err != nil {
+				return
+			}
+			if !IsCodexConnectionExhausted(c.ID) {
+				released.Store(true)
+			}
+		}(c, tok)
 	}
-	return released
+	wg.Wait()
+	return released.Load()
 }
 
 // filterCodexQuotaExhausted drops the Codex accounts whose cached window is

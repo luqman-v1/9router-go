@@ -323,6 +323,10 @@ func (h *ChatHandler) skipClassifiedEmptyContent(ctx context.Context, excludeIDs
 }
 
 func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]string, connID, provider, model string, ue *upstreamError) {
+	if h.quarantineAntigravityTOS(ctx, provider, connID, ue) {
+		*excludeIDs = append(*excludeIDs, connID)
+		return
+	}
 	if handlerutil.IsProbeContext(ctx) {
 		*excludeIDs = append(*excludeIDs, connID)
 		return

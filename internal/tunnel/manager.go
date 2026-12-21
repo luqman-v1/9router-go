@@ -433,6 +433,13 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 }
 
 // Disable stops the tunnel and clears its URL while keeping the identity.
+//
+// It must not touch spawnInProgress: an Enable still in flight owns that
+// guard, and its cancelToken check plus Kill unwind it within one
+// health-probe interval. Force-clearing it here let a second Enable spawn a
+// second cloudflared against the same origin port, which the first Enable's
+// failure path then killed. Until the unwind, a new Enable correctly gets
+// ErrSpawnInProgress — the 409 retry hint the sentinel documents.
 func Disable() error {
 	log.Info("tunnel", "disable start")
 	svc.mu.Lock()
@@ -445,9 +452,5 @@ func Disable() error {
 	if err := ClearTunnelURL(); err != nil {
 		return err
 	}
-
-	svc.mu.Lock()
-	svc.spawnInProgress = false
-	svc.mu.Unlock()
 	return nil
 }

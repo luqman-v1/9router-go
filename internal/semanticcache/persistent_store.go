@@ -174,7 +174,7 @@ func (p *PersistentLRUStore) Hydrate(ctx context.Context) error {
 	}
 
 	query := `
-SELECT key, model, responseBody, contentType, storedAt, hitCount, tokensSaved
+SELECT key, model, responseBody, contentType, storedAt, hitCount, tokensSaved, ttlMs
 FROM semanticCacheEntries`
 	args := []any{}
 	if cutoff != "" {
@@ -193,13 +193,20 @@ FROM semanticCacheEntries`
 			key, model, contentType, storedAtStr string
 			body                                 []byte
 			hitCount, tokensSaved                int64
+			ttlMs                                sql.NullInt64
 		)
-		if err := rows.Scan(&key, &model, &body, &contentType, &storedAtStr, &hitCount, &tokensSaved); err != nil {
+		if err := rows.Scan(&key, &model, &body, &contentType, &storedAtStr, &hitCount, &tokensSaved, &ttlMs); err != nil {
 			return fmt.Errorf("PersistentLRUStore.Hydrate scan: %w", err)
 		}
 		storedAt, ok := parseStoredAt(storedAtStr)
 		if !ok {
 			storedAt = time.Now()
+		}
+		// Rows written before ttlMs existed carry NULL and hydrate with a zero
+		// override: they keep the historical global-TTL behaviour.
+		var ttl time.Duration
+		if ttlMs.Valid {
+			ttl = time.Duration(ttlMs.Int64) * time.Millisecond
 		}
 		_ = p.lru.Put(ctx, key, Entry{
 			Key:          key,
@@ -209,6 +216,7 @@ FROM semanticCacheEntries`
 			StoredAt:     storedAt,
 			HitCount:     hitCount,
 			TokensSaved:  tokensSaved,
+			TTL:          ttl,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -231,13 +239,14 @@ func (p *PersistentLRUStore) Put(ctx context.Context, key string, e Entry) error
 		storedAtStr := formatStoredAt(e.StoredAt)
 		_, _ = p.db.ExecContext(ctx, `
 INSERT INTO semanticCacheEntries (
-	key, model, responseBody, contentType, storedAt, hitCount, tokensSaved
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+	key, model, responseBody, contentType, storedAt, hitCount, tokensSaved, ttlMs
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
 	model = excluded.model, responseBody = excluded.responseBody,
 	contentType = excluded.contentType, storedAt = excluded.storedAt,
-	hitCount = excluded.hitCount, tokensSaved = excluded.tokensSaved`,
-			key, e.Model, e.ResponseBody, e.ContentType, storedAtStr, e.HitCount, e.TokensSaved,
+	hitCount = excluded.hitCount, tokensSaved = excluded.tokensSaved,
+	ttlMs = excluded.ttlMs`,
+			key, e.Model, e.ResponseBody, e.ContentType, storedAtStr, e.HitCount, e.TokensSaved, e.TTL.Milliseconds(),
 		)
 	}
 	return nil
@@ -278,6 +287,12 @@ func (p *PersistentLRUStore) Clear() {
 // Entries returns active entries from the in-memory LRU.
 func (p *PersistentLRUStore) Entries() []Entry {
 	return p.lru.Entries()
+}
+
+// EntryMetas returns active entries from the in-memory LRU without cloning
+// response bodies (see LRUStore.EntryMetas).
+func (p *PersistentLRUStore) EntryMetas() []Entry {
+	return p.lru.EntryMetas()
 }
 
 // InvalidateByModel deletes matching entries in both memory and SQLite.

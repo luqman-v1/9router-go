@@ -4,6 +4,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -48,7 +49,19 @@ type Env struct {
 	Repo    *db.Repo
 	APIKey  string
 
+	Chat *chat.ChatHandler
+
 	client *http.Client
+}
+
+// RefreshLiveCatalogs seeds the live-catalog caches for every connection with
+// a resolver — the cache-only /v1/models divergence's discovery entry point —
+// so integration tests that assert on live-feed models see them listed.
+func (e *Env) RefreshLiveCatalogs(t *testing.T) {
+	t.Helper()
+	if _, _, _, err := e.Chat.RefreshLiveCatalogs(context.Background(), ""); err != nil {
+		t.Fatalf("refresh live catalogs: %v", err)
+	}
 }
 
 // newEnv starts an isolated gateway. Cleanup stops the HTTP server and closes
@@ -119,7 +132,7 @@ func newEnvWithTokenSaver(t *testing.T, build func(*db.Repo) *handlers.TokenSave
 		ts = build(repo)
 	}
 
-	router, _, err := app.ProvideRouter(repo, ts)
+	router, chatH, err := app.ProvideRouter(repo, ts)
 	if err != nil {
 		t.Fatalf("provide router: %v", err)
 	}
@@ -129,6 +142,7 @@ func newEnvWithTokenSaver(t *testing.T, build func(*db.Repo) *handlers.TokenSave
 	return &Env{
 		BaseURL: srv.URL,
 		Repo:    repo,
+		Chat:    chatH,
 		APIKey:  testAPIKey,
 		client:  srv.Client(),
 	}
@@ -164,16 +178,24 @@ func (r *Result) Decode(t *testing.T, dst any) {
 }
 
 // ErrorMessage pulls error.message out of the gateway's OpenAI-style error
-// envelope, failing the test when the body is not that envelope.
+// envelope, failing the test when the body is not that envelope. Streaming
+// requests receive the envelope as SSE frames ("data: {error}" + "data:
+// [DONE]", the #2977 contract), so the payload is lifted out of the first
+// data frame before decoding.
 func (r *Result) ErrorMessage(t *testing.T) string {
 	t.Helper()
+	body := r.Body
+	if lines := sseDataLines(t, body); len(lines) > 0 {
+		body = []byte(lines[0])
+	}
 	var envelope struct {
 		Error struct {
 			Message string `json:"message"`
 			Type    string `json:"type"`
 		} `json:"error"`
 	}
-	r.Decode(t, &envelope)
+	res := Result{Status: r.Status, Header: r.Header, Body: body}
+	res.Decode(t, &envelope)
 	if envelope.Error.Message == "" {
 		t.Fatalf("expected an error envelope with a message, got %q", truncate(r.Body))
 	}

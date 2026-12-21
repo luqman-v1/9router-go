@@ -2,8 +2,11 @@ package executor
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/proxy"
 )
 
 func TestZedJSONLToSSE(t *testing.T) {
@@ -120,4 +123,53 @@ func TestZedUnwrapLineStatusFrames(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestZedFailedStatusEmitsInbandError: a failed status must surface as the
+// in-band error frame the bridges detect (proxy.DetectInbandSSEError) so the
+// turn is reported as an upstream failure and combo failover rotates — not as
+// a fabricated content chunk with finish_reason stop (issue #2821).
+func TestZedFailedStatusEmitsInbandError(t *testing.T) {
+	body := "{\"event\":{\"type\":\"message_start\"}}\n" +
+		"{\"status\":{\"failed\":true,\"message\":\"quota\"}}"
+	framed, err := io.ReadAll(zedJSONLToSSE(strings.NewReader(body)))
+	if err != nil {
+		t.Fatalf("read framed stream: %v", err)
+	}
+	out := string(framed)
+	if strings.Contains(out, "finish_reason") {
+		t.Errorf("failed status leaked as a stop-terminated content chunk: %s", out)
+	}
+	var detected bool
+	var code int
+	var message string
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "data: {") {
+			continue
+		}
+		if c, m, found := proxy.DetectInbandSSEError([]byte(line)); found {
+			detected, code, message = true, c, m
+			break
+		}
+	}
+	if !detected {
+		t.Errorf("framed stream carries no in-band error frame the bridges detect: %s", out)
+	}
+	if code < 500 {
+		t.Errorf("in-band error code = %d, want a 5xx upstream failure", code)
+	}
+	if !strings.Contains(message, "[Zed error] quota") {
+		t.Errorf("in-band error message = %q, want it to name the Zed failure", message)
+	}
+	if !detected {
+		return
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "data: {") {
+			if failure := proxy.InbandErrorFailure([]byte(line)); failure != nil {
+				return
+			}
+		}
+	}
+	t.Error("in-band error frame is not convertible to an upstream failure, so failover cannot act")
 }

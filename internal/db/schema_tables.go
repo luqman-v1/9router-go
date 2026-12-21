@@ -80,6 +80,7 @@ func coreSchema() []tableDef {
 			},
 			indexes: []string{
 				"CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)",
+				"CREATE INDEX IF NOT EXISTS idx_ak_lookup ON apiKeys(lookupHash)",
 			},
 		},
 		{
@@ -307,6 +308,7 @@ func coreSchema() []tableDef {
 				{"storedAt", "TEXT NOT NULL"},
 				{"hitCount", "INTEGER DEFAULT 0"},
 				{"tokensSaved", "INTEGER DEFAULT 0"},
+				{"ttlMs", "INTEGER"},
 			},
 			indexes: []string{
 				"CREATE INDEX IF NOT EXISTS idx_sce_model ON semanticCacheEntries(model)",

@@ -88,6 +88,13 @@ func TestResolveLiveCatalogCommandcode(t *testing.T) {
 	conn := &models.ProviderConnection{ID: "conn-cmc-live", Provider: "commandcode", IsActive: 1}
 	connData := &shared.ConnectionData{APIKey: "user_dead_key"}
 
+	// Divergence from upstream (cache-only catalog): discovery moved to the
+	// refresh path (fetchAndStoreLiveCatalog), so populate the cache before
+	// resolving.
+	if discovered := h.fetchAndStoreLiveCatalog(context.Background(), conn, connData, "commandcode"); len(discovered) == 0 {
+		t.Fatal("refresh discovered no models")
+	}
+
 	for _, providerID := range []string{"commandcode", "cmc"} {
 		got := h.resolveLiveCatalog(context.Background(), conn, connData, providerID)
 		if len(got) != 1 || got[0].ID != "claude-sonnet-5-5" {
@@ -97,14 +104,13 @@ func TestResolveLiveCatalogCommandcode(t *testing.T) {
 			t.Errorf("%s: entry = %+v, want the feed's own authoritative window", providerID, got[0])
 		}
 	}
-	// Two calls because the cache key is seeded with the requested provider id,
-	// not its canonical form — one cache entry per spelling, as for every other
-	// resolver. A third call must not reach upstream again.
+	// Divergence from upstream (cache-only catalog): the refresh path made one
+	// upstream call; both spellings resolve from cache/persisted afterwards.
 	if _, ok := liveCatalogCached(liveCatalogKey("commandcode", conn, connData)); !ok {
 		t.Error("the fetched catalogue must be cached")
 	}
-	if n := calls.Load(); n != 2 {
-		t.Errorf("upstream calls = %d, want 2 (one per provider spelling)", n)
+	if n := calls.Load(); n != 1 {
+		t.Errorf("upstream calls = %d, want 1 (refresh only)", n)
 	}
 	if gotView != "view=client" {
 		t.Errorf("query = %q, want view=client", gotView)
@@ -156,6 +162,11 @@ func TestHandleModels_CommandcodeLiveCatalogOvertakesStatic(t *testing.T) {
 
 	h := NewChatHandler(db.NewRepo(database))
 	h.Client = srv.Client()
+	// Divergence from upstream (cache-only catalog): discovery moved to the
+	// refresh path, so trigger it before serving the list.
+	if refreshed, failed, _, err := h.RefreshLiveCatalogs(context.Background(), commandcodeCatalogProvider); err != nil || failed > 0 || refreshed != 1 {
+		t.Fatalf("refresh: refreshed=%d failed=%d err=%v", refreshed, failed, err)
+	}
 	joined := strings.Join(modelsIDs(t, h), "\n")
 
 	if !strings.Contains(joined, "cmc/claude-sonnet-5-5") || !strings.Contains(joined, "cmc/gemini-4-argon") {

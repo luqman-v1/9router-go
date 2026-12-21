@@ -32,7 +32,7 @@ func deepSeekStreamToClient(w http.ResponseWriter, req *Request, upstream io.Rea
 		if emitErr != nil {
 			return emitErr
 		}
-		markTTFT(req, startTime)
+		markTTFT(req.TTFT, startTime)
 		chunk := map[string]any{
 			"id":      responseID,
 			"object":  "chat.completion.chunk",
@@ -92,16 +92,22 @@ func deepSeekStreamToClient(w http.ResponseWriter, req *Request, upstream io.Rea
 			}
 			_ = emit(delta, nil)
 		}
-		contentTail := accumulator.contentText()[contentSent:]
-		clean, consumed := scrubber.scrub(contentTail)
-		contentSent += consumed
-		if clean != "" {
-			delta := map[string]any{"content": clean}
-			if !roleAnnounced {
-				roleAnnounced = true
-				delta["role"] = "assistant"
+		// Only slice the monotonically append-only prose buffer here; trailing
+		// search citations can grow, renumber, or shrink across frames and are
+		// emitted once after scanning completes.
+		rawContent := accumulator.content.String()
+		if contentSent < len(rawContent) {
+			contentTail := rawContent[contentSent:]
+			clean, consumed := scrubber.scrub(contentTail)
+			contentSent += consumed
+			if clean != "" {
+				delta := map[string]any{"content": clean}
+				if !roleAnnounced {
+					roleAnnounced = true
+					delta["role"] = "assistant"
+				}
+				_ = emit(delta, nil)
 			}
-			_ = emit(delta, nil)
 		}
 	})
 	if scanErr != nil {
@@ -121,6 +127,28 @@ func deepSeekStreamToClient(w http.ResponseWriter, req *Request, upstream io.Rea
 	if !accumulator.sawFinished {
 		return deepSeekReportStreamAbort(hw, flusher,
 			fmt.Errorf("deepseek-web stream ended before completion — the upstream session was cut off"))
+	}
+
+	if scrubber.depth == 0 && contentSent < accumulator.content.Len() {
+		if tail := accumulator.content.String()[contentSent:]; tail != "" {
+			delta := map[string]any{"content": tail}
+			if !roleAnnounced {
+				roleAnnounced = true
+				delta["role"] = "assistant"
+			}
+			_ = emit(delta, nil)
+		}
+	}
+	if cites := accumulator.citations(); cites != "" {
+		delta := map[string]any{"content": cites}
+		if !roleAnnounced {
+			roleAnnounced = true
+			delta["role"] = "assistant"
+		}
+		_ = emit(delta, nil)
+	}
+	if emitErr != nil {
+		return emitErr
 	}
 
 	if err := emit(map[string]any{}, "stop"); err != nil {

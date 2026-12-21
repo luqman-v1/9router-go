@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"9router/proxy/internal/handlerutil"
 	"bytes"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"net/http"
 	"strings"
@@ -62,6 +65,10 @@ func HasSSEContent(chunk []byte) bool {
 }
 
 func hasSSEContentLine(s string) bool {
+	if matched, parsed := hasSSEContentJSON(s); parsed {
+		return matched
+	}
+	// Fallback substring checks for partial or non-JSON lines.
 	// OpenAI chat completions
 	if strings.Contains(s, `"content":"`) {
 		// Ensure it's not empty content: ""
@@ -114,6 +121,103 @@ func hasSSEContentLine(s string) bool {
 		}
 	}
 	return false
+}
+
+func hasSSEContentJSON(line string) (matched bool, parsed bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return false, false
+	}
+	if strings.HasPrefix(trimmed, "data:") {
+		trimmed = strings.TrimSpace(trimmed[len("data:"):])
+	}
+	if trimmed == "" || trimmed[0] != '{' {
+		return false, false
+	}
+
+	var frame struct {
+		Type    string `json:"type"`
+		Choices []struct {
+			Delta struct {
+				Content          jsontext.Value `json:"content"`
+				ReasoningContent jsontext.Value `json:"reasoning_content"`
+				Reasoning        jsontext.Value `json:"reasoning"`
+				ToolCalls        jsontext.Value `json:"tool_calls"`
+			} `json:"delta"`
+		} `json:"choices"`
+		ContentBlock struct {
+			Type string `json:"type"`
+		} `json:"content_block"`
+		Delta jsontext.Value `json:"delta"`
+		Text  string         `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &frame, handlerutil.UpstreamBody); err != nil {
+		return false, false
+	}
+
+	for _, choice := range frame.Choices {
+		if hasNonEmptyJSONValue(choice.Delta.Content) ||
+			hasNonEmptyJSONValue(choice.Delta.ReasoningContent) ||
+			hasNonEmptyJSONValue(choice.Delta.Reasoning) ||
+			hasNonEmptyJSONArray(choice.Delta.ToolCalls) {
+			return true, true
+		}
+	}
+
+	switch frame.Type {
+	case "content_block_start":
+		switch frame.ContentBlock.Type {
+		case "tool_use", "thinking", "redacted_thinking":
+			return true, true
+		}
+	case "content_block_delta":
+		if len(frame.Delta) > 0 {
+			var d struct {
+				Type        string         `json:"type"`
+				Text        jsontext.Value `json:"text"`
+				Thinking    jsontext.Value `json:"thinking"`
+				PartialJSON string         `json:"partial_json"`
+			}
+			if json.Unmarshal(frame.Delta, &d, handlerutil.UpstreamBody) == nil {
+				if hasNonEmptyJSONValue(d.Text) ||
+					hasNonEmptyJSONValue(d.Thinking) ||
+					d.Type == "signature_delta" ||
+					d.Type == "redacted_thinking" ||
+					(d.Type == "input_json_delta" && d.PartialJSON != "") {
+					return true, true
+				}
+			}
+		}
+	case "response.output_text.delta", "response.output_item.added":
+		return true, true
+	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done":
+		if frame.Text != "" || hasNonEmptyJSONValue(frame.Delta) {
+			return true, true
+		}
+	}
+
+	return false, true
+}
+
+func hasNonEmptyJSONValue(raw jsontext.Value) bool {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return false
+	}
+	if t[0] == '"' {
+		var s string
+		return json.Unmarshal(t, &s) == nil && s != ""
+	}
+	return !bytes.Equal(t, []byte("[]")) && !bytes.Equal(t, []byte("{}"))
+}
+
+func hasNonEmptyJSONArray(raw jsontext.Value) bool {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || t[0] != '[' {
+		return false
+	}
+	var items []jsontext.Value
+	return json.Unmarshal(t, &items) == nil && len(items) > 0
 }
 
 // StreamContentPeeker buffers initial SSE frames until content is observed.

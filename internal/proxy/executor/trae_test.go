@@ -110,6 +110,56 @@ func TestForwardTrae_StreamsAccumulatedThought(t *testing.T) {
 	}
 }
 
+// An upstream `event: error` frame must still terminate the SSE relay with
+// `data: [DONE]`. The transport-error branch writes it (trae.go:148); the
+// error-frame branch used to return right after the error chunk, leaving
+// openai-style clients on an unterminated stream.
+func TestForwardTrae_ErrorFrameEndsWithDone(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/chat_sessions"):
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"code": 0,
+				"data": map[string]any{"chat_session_id": "sess-err", "message_id": "msg-err"},
+			})
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/events"):
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: error\ndata: {\"code\":\"E_X\",\"message\":\"boom\"}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	cfg := &providers.ProviderConfig{BaseURL: upstream.URL}
+	body, _ := json.Marshal(map[string]any{
+		"model":    "work",
+		"stream":   true,
+		"messages": []map[string]any{{"role": "user", "content": "hi"}},
+	})
+	rec := httptest.NewRecorder()
+	err := ForwardTrae(rec, &Request{
+		Ctx:      context.Background(),
+		Client:   upstream.Client(),
+		Config:   cfg,
+		APIKey:   "jwt-" + "tok" + "en",
+		Body:     body,
+		IsStream: true,
+	})
+	if err != nil {
+		t.Fatalf("ForwardTrae: %v", err)
+	}
+
+	got := rec.Body.String()
+	if !strings.Contains(got, `"message":"trae E_X: boom"`) {
+		t.Errorf("error frame not relayed:\n%s", got)
+	}
+	if !strings.HasSuffix(strings.TrimRight(got, "\n"), "data: [DONE]") {
+		t.Errorf("stream did not end with data: [DONE]:\n%s", got)
+	}
+}
+
 // TestForwardTrae_NonStream drives the non-streaming path: the events stream is
 // drained to `done`, then a single chat.completion JSON with full accumulated
 // text and usage is returned.

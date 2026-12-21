@@ -121,12 +121,23 @@ type SignOptions struct {
 // list. Names are lowercased, values trimmed with internal whitespace runs collapsed,
 // and both sorted by name.
 func canonicalHeaders(headers map[string]string) (canonical string, signed string) {
+	rawNames := make([]string, 0, len(headers))
+	for name := range headers {
+		rawNames = append(rawNames, name)
+	}
+	sort.Strings(rawNames)
+
 	names := make([]string, 0, len(headers))
 	values := make(map[string]string, len(headers))
-	for name, value := range headers {
+	for _, name := range rawNames {
 		lower := strings.ToLower(name)
-		names = append(names, lower)
-		values[lower] = strings.Join(strings.Fields(value), " ")
+		norm := strings.Join(strings.Fields(headers[name]), " ")
+		if existing, seen := values[lower]; seen {
+			values[lower] = existing + "," + norm
+		} else {
+			names = append(names, lower)
+			values[lower] = norm
+		}
 	}
 	sort.Strings(names)
 
@@ -194,6 +205,12 @@ func signRequestAt(opts SignOptions, now time.Time) (map[string]string, error) {
 
 	headersToSign := make(map[string]string, len(opts.Headers)+3)
 	for name, value := range opts.Headers {
+		if strings.EqualFold(name, "host") ||
+			strings.EqualFold(name, dateHeader) ||
+			strings.EqualFold(name, authorizationHeader) ||
+			(opts.Credentials.SessionToken != "" && strings.EqualFold(name, securityTokenHeader)) {
+			continue
+		}
 		headersToSign[name] = value
 	}
 	headersToSign["host"] = parsed.Host
@@ -240,15 +257,18 @@ func signRequestAt(opts SignOptions, now time.Time) (map[string]string, error) {
 func RedactSignedHeaders(headers map[string]string) map[string]string {
 	redacted := make(map[string]string, len(headers))
 	for name, value := range headers {
-		redacted[name] = value
-	}
-	if auth, ok := redacted[authorizationHeader]; ok {
-		if idx := strings.Index(auth, "Signature="); idx >= 0 {
-			redacted[authorizationHeader] = auth[:idx] + "Signature=<redacted>"
+		switch {
+		case strings.EqualFold(name, authorizationHeader):
+			if idx := strings.Index(value, "Signature="); idx >= 0 {
+				redacted[name] = value[:idx] + "Signature=<redacted>"
+			} else {
+				redacted[name] = value
+			}
+		case strings.EqualFold(name, securityTokenHeader):
+			redacted[name] = "<redacted>"
+		default:
+			redacted[name] = value
 		}
-	}
-	if _, ok := redacted[securityTokenHeader]; ok {
-		redacted[securityTokenHeader] = "<redacted>"
 	}
 	return redacted
 }

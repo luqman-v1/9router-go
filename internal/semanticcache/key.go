@@ -28,51 +28,38 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 
 	// Tenant / session isolation
 	if sessionID != "" {
-		h.Write([]byte("session:"))
-		h.Write([]byte(sessionID))
-		h.Write([]byte("\n"))
+		writeFramed(h, "session", []byte(sessionID))
 	}
 
 	// Per-caller namespace: segments the key on top of session scoping.
 	if namespace != "" {
-		h.Write([]byte("namespace:"))
-		h.Write([]byte(namespace))
-		h.Write([]byte("\n"))
+		writeFramed(h, "namespace", []byte(namespace))
 	}
 
 	// Model
-	h.Write([]byte("model:"))
-	h.Write([]byte(req.Model))
-	h.Write([]byte("\n"))
+	writeFramed(h, "model", []byte(req.Model))
 
 	// Messages
 	for _, m := range req.Messages {
-		h.Write([]byte(m.Role))
-		h.Write([]byte(":"))
+		writeFramed(h, "role", []byte(m.Role))
 		// Message-level metadata is part of the conversation: an assistant
 		// turn with different reasoning, tool calls, or tool-result id is a
 		// different request, and must not be answered with the cached body of
 		// its twin.
 		if m.ReasoningContent != "" {
-			h.Write([]byte("reasoning:"))
-			h.Write([]byte(m.ReasoningContent))
-			h.Write([]byte("\n"))
+			writeFramed(h, "reasoning", []byte(m.ReasoningContent))
 		}
 		if m.ToolCallID != "" {
-			h.Write([]byte("tool_call_id:"))
-			h.Write([]byte(m.ToolCallID))
-			h.Write([]byte("\n"))
+			writeFramed(h, "tool_call_id", []byte(m.ToolCallID))
 		}
 		if len(m.ToolCalls) > 0 {
 			if tcb, err := fastjson.Marshal(m.ToolCalls); err == nil {
-				h.Write([]byte("tool_calls:"))
-				h.Write(tcb)
-				h.Write([]byte("\n"))
+				writeFramed(h, "tool_calls", tcb)
 			}
 		}
 		switch v := m.Content.(type) {
 		case string:
-			h.Write([]byte(v))
+			writeFramed(h, "content", []byte(v))
 		case []translator.OpenAIContentBlock:
 			for _, block := range v {
 				writeContentBlock(h, block.Type, block.Text, imageURLOf(block), fileDataOf(block))
@@ -91,7 +78,6 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 				writeContentBlock(h, blockType, text, nestedString(bm, "image_url", "url"), nestedString(bm, "file", "file_data"))
 			}
 		}
-		h.Write([]byte("\n"))
 	}
 
 	// Tools
@@ -128,6 +114,18 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 		}
 	}
 
+	// response_format and n shape the completion like the parameters below do,
+	// so a key that omits them serves a stale body: a json_object request must
+	// not be answered with the plain-text body cached for its field-less twin.
+	// response_format is already raw JSON — write the client's exact bytes so
+	// any vendor shape discriminates.
+	if len(req.ResponseFormat) > 0 {
+		h.Write([]byte("response_format:"))
+		h.Write(req.ResponseFormat)
+		h.Write([]byte("\n"))
+	}
+	writeIntParam(h, "n", req.N)
+
 	// Parameters that shape the completion. Any of these can change the answer
 	// while leaving the prompt byte-identical, so a key that omits them serves
 	// a stale body: a request asking for max_tokens 16 must not be answered with
@@ -146,12 +144,21 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 	// Provider-routing steer (see the doc comment): folded in last, only
 	// when present, so a steer-less request keeps its historical key.
 	if len(steer) > 0 {
-		h.Write([]byte("steer:"))
-		h.Write(steer)
-		h.Write([]byte("\n"))
+		writeFramed(h, "steer", steer)
 	}
 
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// writeFramed folds one variable-length segment as label:len:bytes\n. The
+// length prefix makes the segment self-delimiting: with bare separators a
+// content string containing "\nuser:" hashed to the same stream as a second
+// message carrying that role, and one conversation was served another's body.
+func writeFramed(h io.Writer, label string, b []byte) {
+	// sha256 never errors; the discarded returns are for errcheck.
+	_, _ = fmt.Fprintf(h, "%s:%d:", label, len(b))
+	_, _ = h.Write(b)
+	_, _ = h.Write([]byte("\n"))
 }
 
 // writeIntParam folds an optional integer request parameter into the hash. An
@@ -171,20 +178,12 @@ func writeIntParam(h io.Writer, label string, v *int) {
 // image or file block is as discriminating as its text — hashing text alone
 // makes two multimodal requests that differ only in their image bytes collide.
 func writeContentBlock(h io.Writer, blockType, text, imageURL, fileData string) {
-	h.Write([]byte("block:"))
-	h.Write([]byte(blockType))
-	h.Write([]byte(":"))
-	switch blockType {
-	case "text", "":
-		h.Write([]byte(text))
-	default:
-		h.Write([]byte(text))
-		h.Write([]byte("|img="))
-		h.Write([]byte(imageURL))
-		h.Write([]byte("|file="))
-		h.Write([]byte(fileData))
+	writeFramed(h, "block", []byte(blockType))
+	writeFramed(h, "text", []byte(text))
+	if blockType != "text" && blockType != "" {
+		writeFramed(h, "img", []byte(imageURL))
+		writeFramed(h, "file", []byte(fileData))
 	}
-	h.Write([]byte("\n"))
 }
 
 // imageURLOf returns the inline image URL carried by a typed content block, or

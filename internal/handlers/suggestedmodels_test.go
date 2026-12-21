@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"9router/proxy/internal/constants"
+	"9router/proxy/internal/proxy"
 )
 
 // TestSuggestedModelsVercelFree covers the Vercel AI Gateway free-tier filter.
@@ -34,7 +36,8 @@ func TestSuggestedModelsVercelFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=vercel-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=vercel-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {
@@ -91,7 +94,8 @@ func TestSuggestedModelsCommandCodeFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=commandcode-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=commandcode-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {
@@ -135,7 +139,8 @@ func TestSuggestedModelsOpencodeFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=opencode-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=opencode-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {
@@ -171,7 +176,8 @@ func TestSuggestedModelsOpenRouterFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=openrouter-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=openrouter-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	var out struct {
@@ -235,7 +241,8 @@ func TestSuggestedModelsNousFree(t *testing.T) {
 	defer feed.Close()
 
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=nous-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=nous-free", nil).
+		WithContext(proxy.WithAllowLoopback(context.Background()))
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {

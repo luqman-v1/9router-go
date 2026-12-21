@@ -31,7 +31,7 @@ func fetchEdgeTTSVoices(client *http.Client, ctx context.Context) ([]map[string]
 		return nil, err
 	}
 	req.Header.Set("User-Agent", edgeUA)
-	resp, err := doDirectOrClient(ctx, client, req)
+	resp, err := doDirectOrClient(ctx, client, req, true)
 	if err != nil {
 		return nil, err
 	}

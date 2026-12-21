@@ -147,8 +147,21 @@ func (h *ChatHandler) forwardRequest(
 	// The status is the provider's verdict, so report it before the error is
 	// translated — only provider-level failures may charge the breaker, and a
 	// 401 or 429 says something about the account rather than the provider.
-	h.resilienceReport(provider, cfg, resp.StatusCode)
-	release()
+	// The Retry-After travels with the 429 so the account's gate can be held
+	// for the window the upstream itself asked for.
+	h.resilienceReportWithRetryAfter(provider, cfg, resp.StatusCode, resp.Header.Get("Retry-After"))
+	// #2927: Reserve's contract holds the account slot for the duration of the
+	// request. For a stream that is when the relay ends, not when headers
+	// arrive — the generation runs on — so the slot releases when
+	// forwardRequest returns; a long stream holds its account slot, which is
+	// the documented tradeoff the concurrency cap exists to enforce.
+	// Registered before the body closer below, it runs after it: the response
+	// is fully consumed before the slot frees.
+	if isStream {
+		defer release()
+	} else {
+		release()
+	}
 
 	var bodyCloser io.Closer = resp.Body
 	defer func() {
@@ -193,15 +206,28 @@ func (h *ChatHandler) forwardRequest(
 		if resilience.StreamRecoveryEnabled() {
 			wireBody := body
 			relay = internalproxy.NewRecoverableStream(ctx, relay, func() (io.ReadCloser, error) {
+				// #2936: a reopen is a fresh upstream dial, so it passes the
+				// same admission control as the original request; the slot
+				// rides the returned body's Close. A refusal (breaker open or
+				// semaphore full) gives the recovery up, exactly as any other
+				// reopen failure does.
+				reopenRelease, allowed := h.resilienceAdmit(ctx, provider, cfg)
+				if !allowed {
+					return nil, fmt.Errorf("stream recovery reopen not admitted")
+				}
+				start := time.Now()
 				retry, err := forwardUpstream(ctx, httpClient, cfg, provider, apiKey, wireBody, true)
+				recordReopenAttempt(ctx, provider, wireBody, retry, err, time.Since(start))
 				if err != nil {
+					reopenRelease()
 					return nil, err
 				}
 				if retry.StatusCode != http.StatusOK {
 					_ = retry.Body.Close()
+					reopenRelease()
 					return nil, fmt.Errorf("stream recovery reopen status %d", retry.StatusCode)
 				}
-				return retry.Body, nil
+				return releaseOnCloseBody{ReadCloser: retry.Body, release: reopenRelease}, nil
 			})
 			bodyCloser = relay
 		}
@@ -347,6 +373,20 @@ func (h *ChatHandler) handleClaudeUpstreamStream(ctx context.Context, w http.Res
 		translator.SetUsage(ctx, state.Usage)
 	}
 	if err != nil {
+		if !done {
+			// A mid-stream read failure (stall watchdog, RST, deadline) must
+			// end in-band: the 200 is already on the wire, so an OpenAI client
+			// left with a bare truncated chunk stream reads cut-off text as a
+			// complete answer. The error frame carries the closing [DONE]
+			// (issue #2920, mirroring sseCopier.abort).
+			code, message := internalproxy.ClassifyStreamAbort(err)
+			frame := internalproxy.BuildStreamErrorBytes(code, message, internalproxy.SSEFormatOpenAI)
+			_, _ = metrics.ResponseBuf.Write(frame)
+			_, _ = hw.Write(frame)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
 		return err
 	}
 	if !done {

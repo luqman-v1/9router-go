@@ -262,6 +262,7 @@ func TestIsValidPdfPagesArg(t *testing.T) {
 		{"", "1-5", false},
 		{"doc.txt", "1-5", false},
 		{"doc.pdf", "abc", false},
+		{"doc.pdf", "3;rm", false},
 		{"doc.PDF", "1-5", true},
 	}
 	for _, tt := range tests {
@@ -269,5 +270,32 @@ func TestIsValidPdfPagesArg(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("isValidPdfPagesArg(%q, %q) = %v, want %v", tt.filePath, tt.pages, got, tt.want)
 		}
+	}
+}
+
+// Unmatched tools keep their original bytes: sanitizeToolArgs must only decode
+// and re-marshal arguments for tools its sanitizer switch actually handles, so
+// integers above 2^53 and unusual number spellings survive the round trip.
+func TestSanitizeToolArgsPassthroughUnmatchedTool(t *testing.T) {
+	in := `{"path":"a","n":9007199254740993}`
+	if got := sanitizeToolArgs("mcp__srv__read", in); got != in {
+		t.Fatalf("unmatched tool args round-tripped: got %s, want %s", got, in)
+	}
+}
+
+// The bare-JSON-string unwrap exists for the search/fetch families; other
+// tools keep their original bytes instead of gaining a "query" key.
+func TestSanitizeToolArgsBareStringOnlyForSearchFetch(t *testing.T) {
+	if got := sanitizeToolArgs("Bash", `"ls"`); got != `"ls"` {
+		t.Fatalf("Bash bare-string args rewritten: got %s, want %s", got, `"ls"`)
+	}
+	if got := sanitizeToolArgs("web_search", `"cats"`); got != `{"query":"cats"}` {
+		t.Fatalf("web_search bare-string unwrap broken: got %s", got)
+	}
+}
+
+func BenchmarkIsValidPdfPagesArg(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		isValidPdfPagesArg("doc.pdf", "3-4")
 	}
 }

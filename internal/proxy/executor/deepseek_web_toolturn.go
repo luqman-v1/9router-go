@@ -259,7 +259,7 @@ func deepSeekWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model s
 	responseID := deepSeekResponseID()
 	created := time.Now().Unix()
 
-	markTTFT(req, req.StartTime)
+	markTTFT(req.TTFT, req.StartTime)
 
 	for i, call := range calls {
 		delta := map[string]any{
@@ -344,7 +344,7 @@ func deepSeekWriteStreamedMessage(w http.ResponseWriter, req *Request, model str
 	responseID := deepSeekResponseID()
 	created := time.Now().Unix()
 
-	markTTFT(req, req.StartTime)
+	markTTFT(req.TTFT, req.StartTime)
 
 	emit := func(delta map[string]any, finish any) error {
 		chunk := map[string]any{

@@ -256,8 +256,11 @@ type OpenAIResponseChoice struct {
 
 // OpenAIRespMsg holds the message in a non-streaming OpenAI response choice.
 type OpenAIRespMsg struct {
-	Role             string                 `json:"role"`
-	Content          string                 `json:"content"`
+	Role string `json:"role"`
+	// Content is any, not string: Mistral non-stream and several gateways
+	// answer with array-shaped content parts, and a string field fails the
+	// whole Unmarshal (issue #2918). extractContentString handles both shapes.
+	Content          any                    `json:"content"`
 	ReasoningContent string                 `json:"reasoning_content"`
 	ReasonResult     string                 `json:"reason_result"`
 	Reasoning        string                 `json:"reasoning"`
@@ -473,9 +476,16 @@ type OpenAIRequest struct {
 	ParallelToolCalls *bool    `json:"parallel_tool_calls,omitempty"`
 	TopP              *float64 `json:"top_p,omitempty"`
 	// Stop is OpenAI's string-or-array stop field, so it stays untyped.
-	Stop            any    `json:"stop,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	Stream          bool   `json:"stream,omitempty"`
+	Stop any `json:"stop,omitempty"`
+	// ResponseFormat is OpenAI's response_format in whatever shape the client
+	// sent, so it stays raw JSON. N is OpenAI's choices-per-prompt count.
+	// Both change the completion while leaving the prompt byte-identical, so
+	// the semantic cache key folds them; omitempty keeps an absent field out
+	// of any re-encoded body.
+	ResponseFormat  jsontext.Value `json:"response_format,omitempty"`
+	N               *int           `json:"n,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	Stream          bool           `json:"stream,omitempty"`
 }
 
 // OpenAIMessage is a single message in OpenAI format.

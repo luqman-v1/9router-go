@@ -42,7 +42,10 @@ func (rw *recordedWriter) WriteHeader(code int) {
 // answered 200 before this gate existed.
 func TestGeminiNonStream_FailsOverOnUnusableBody(t *testing.T) {
 	cases := []struct{ name, body string }{
-		{"block_reason", `{"promptFeedback":{"blockReason":"SAFETY"},"candidates":[]}`},
+		// block_reason moved out: a SAFETY/other prompt block is a terminal
+		// answer now, relayed as finish_reason content_filter (issue #2940) —
+		// see TestGeminiNonStream_ServesABlockedPrompt. It used to 502 here,
+		// which is exactly the failover-with-lost-reason the issue reports.
 		{"empty_candidates", `{"candidates":[]}`},
 		{"error_envelope", `{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED"}}`},
 		{"empty_body", ``},
@@ -70,6 +73,34 @@ func TestGeminiNonStream_FailsOverOnUnusableBody(t *testing.T) {
 					rec.wroteHeader, rec.code, rec.body.String())
 			}
 		})
+	}
+}
+
+// A prompt block (promptFeedback.blockReason, zero candidates) is a terminal
+// answer, not an unusable body: it serves 200 with finish_reason content_filter
+// so the client learns why the turn ended instead of eating a 502 (issue #2940).
+func TestGeminiNonStream_ServesABlockedPrompt(t *testing.T) {
+	rec := httptest.NewRecorder()
+	body := `{"promptFeedback":{"blockReason":"SAFETY"},"candidates":[]}`
+	if err := geminiNonStream(context.Background(), rec, strings.NewReader(body)); err != nil {
+		t.Fatalf("geminiNonStream(blocked) = %v, want a 200 completion", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200", rec.Code)
+	}
+	var got struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body.String(), err)
+	}
+	if len(got.Choices) != 1 || got.Choices[0].FinishReason != "content_filter" {
+		t.Errorf("choices = %+v, want one choice with finish_reason content_filter", got.Choices)
 	}
 }
 

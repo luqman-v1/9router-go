@@ -90,6 +90,7 @@ var postgresTables = []pgTableDef{
 		},
 		indexes: []string{
 			"CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)",
+			"CREATE INDEX IF NOT EXISTS idx_ak_lookup ON apiKeys(lookupHash)",
 		},
 	},
 	{
@@ -270,6 +271,7 @@ var postgresTables = []pgTableDef{
 			{"storedAt", "TEXT NOT NULL"},
 			{"hitCount", "INTEGER DEFAULT 0"},
 			{"tokensSaved", "INTEGER DEFAULT 0"},
+			{"ttlMs", "INTEGER"},
 		},
 		indexes: []string{
 			"CREATE INDEX IF NOT EXISTS idx_sce_model ON semanticCacheEntries(model)",
@@ -444,6 +446,7 @@ var postgresTables = []pgTableDef{
 		columns: []pgColumn{
 			{"keyId", "TEXT PRIMARY KEY"},
 			{"tokens", "BIGINT NOT NULL DEFAULT 0"},
+			{"costMicros", "BIGINT NOT NULL DEFAULT 0"},
 			{"updatedAt", "TEXT NOT NULL"},
 		},
 	},
@@ -452,6 +455,7 @@ var postgresTables = []pgTableDef{
 		columns: []pgColumn{
 			{"providerId", "TEXT PRIMARY KEY"},
 			{"tokens", "BIGINT NOT NULL DEFAULT 0"},
+			{"costMicros", "BIGINT NOT NULL DEFAULT 0"},
 			{"updatedAt", "TEXT NOT NULL"},
 		},
 	},

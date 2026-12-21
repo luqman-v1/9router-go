@@ -363,6 +363,16 @@ func codebuddyHeaders(req *Request, cfg *providers.ProviderConfig, body []byte) 
 		"X-Agent-Intent":              "craft",
 		"X-Agent-Purpose":             "conversation",
 	}
+	// CLI 2.190.0 keeps request/message IDs equal and the turn ID independent.
+	if req.Provider == "codebuddy-intl" && !strings.HasPrefix(req.APIKey, "ck_") {
+		h["X-Trace-ID"] = strings.ReplaceAll(uuid.NewString(), "-", "")
+		var payload struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(body, &payload) == nil && payload.Model != "" {
+			h["X-Model-ID"] = payload.Model
+		}
+	}
 	if req != nil && strings.HasPrefix(req.APIKey, "ck_") {
 		h["Authorization"] = "Bearer " + req.APIKey
 		h["X-API-Key"] = req.APIKey

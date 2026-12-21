@@ -18,6 +18,7 @@
     getLatencyBadge,
     getStatusVariant,
     hasMeasuredLatency,
+    importDedupeKey,
     isFailedStatus,
     poolStatusCounts,
     sortProxyPools,
@@ -59,6 +60,7 @@
 
   let proxyPools = $state<ProxyPool[]>([])
   let loading = $state(true)
+  let loadError = $state('')
   let showFormModal = $state(false)
   // Which half of the add dialog is showing. Adding one pool by hand and adding
   // a pasted list were two separate modals opened by two separate buttons; they
@@ -111,9 +113,14 @@
   }
 
   async function fetchProxyPools() {
+    loadError = ''
     try {
       proxyPools = sortPools(await api.getProxyPools(true))
     } catch (err) {
+      // Distinguish a failed load from a genuine empty 200: the endpoint no
+      // longer swallows errors, so the banner below is the only way the
+      // operator learns the dashboard cannot reach the server.
+      loadError = 'Could not load proxy pools.'
       console.log('Error fetching proxy pools:', err)
     } finally {
       loading = false
@@ -609,7 +616,7 @@
     importing = true
     try {
       const existingKeys = new Set(
-        proxyPools.map((pool) => `${(pool.proxyUrl || '').trim()}|||${(pool.noProxy || '').trim()}`)
+        proxyPools.map((pool) => importDedupeKey(pool.proxyUrl, pool.noProxy))
       )
 
       let created = 0
@@ -617,7 +624,7 @@
       let failed = 0
 
       for (const entry of parsedEntries) {
-        const dedupeKey = `${entry.proxyUrl}|||`
+        const dedupeKey = importDedupeKey(entry.proxyUrl)
         if (existingKeys.has(dedupeKey)) {
           skipped += 1
           continue
@@ -1011,7 +1018,12 @@
         </div>
       {/if}
 
-      {#if proxyPools.length === 0}
+      {#if loadError}
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-4">
+          <p class="text-sm text-text-muted">{loadError}</p>
+          <Button variant="secondary" size="sm" onclick={fetchProxyPools}>Retry</Button>
+        </div>
+      {:else if proxyPools.length === 0}
         <div class="text-center py-10">
           <p class="text-text-main font-medium mb-1">No proxy pool entries yet</p>
           <p class="text-sm text-text-muted mb-4">

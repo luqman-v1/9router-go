@@ -14,14 +14,22 @@ import (
 // sort the row ahead of every other account (priority 0 beats every positive
 // rank) and silently promote it to the top of the rotation.
 func (r *Repo) UpdateProviderConnection(id string, name string, priority *int, isActive bool, data string) error {
+	// Seal before the full-row write like UpdateConnectionData does: the edit
+	// handler merges a rotated apiKey into data, and a verbatim write would
+	// leave the new plaintext in `data` while the sealed columns keep the old
+	// credential — the next hydrate then re-injects the old key (issue #2807).
+	sealed, err := r.sealOnWrite(context.Background(), id, data)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	var nameVal any
 	if name != "" {
 		nameVal = name
 	}
-	_, err := r.db.Exec(
+	_, err = r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections SET name = ?, priority = ?, isActive = ?, data = ?, updatedAt = ? WHERE id = ?`,
-		nameVal, priority, isActive, data, now, id,
+		nameVal, priority, isActive, sealed, now, id,
 	)
 	if err != nil {
 		return fmt.Errorf("update provider connection %s: %w", id, err)
@@ -170,8 +178,11 @@ func (r *Repo) CreateCombo(id, name, kind, modelsJSON, strategy, customPrompt st
 		return fmt.Errorf("create combo %s: %w", id, err)
 	}
 	if strategy != "" {
-		// Update strategy if column exists in the schema
-		_, _ = r.db.Exec(`UPDATE combos SET strategy = ? WHERE id = ?`, strategy, id)
+		// The strategy lives in settings.ComboStrategies (keyed by name), not
+		// in a combos column — resolution reads it from there.
+		if err := r.SetComboStrategy(name, ComboStrategy{Strategy: strategy}); err != nil {
+			return fmt.Errorf("create combo %s: set strategy: %w", name, err)
+		}
 	}
 	return nil
 }
@@ -200,8 +211,11 @@ func (r *Repo) UpdateCombo(id, name, kind, modelsJSON, strategy, customPrompt st
 		}
 	}
 	if strategy != "" {
-		// Update strategy if column exists in the schema
-		_, _ = r.db.Exec(`UPDATE combos SET strategy = ? WHERE id = ?`, strategy, id)
+		// The strategy lives in settings.ComboStrategies (keyed by name), not
+		// in a combos column — resolution reads it from there.
+		if err := r.SetComboStrategy(name, ComboStrategy{Strategy: strategy}); err != nil {
+			return fmt.Errorf("update combo %s: set strategy: %w", name, err)
+		}
 	}
 	return nil
 }

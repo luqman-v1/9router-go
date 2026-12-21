@@ -76,12 +76,18 @@ func TestProviderNodeUpstreamTimeoutBoundsStalledStream(t *testing.T) {
 	case code := <-done:
 		// Headers are already on the wire when the watchdog fires mid-stream,
 		// so the failure is a cut stream, not a new status: the reply must
-		// have ENDED (returned here) without the completing [DONE] frame.
+		// have ENDED (returned here) promptly, closed by the in-band stall
+		// error frame and never by a fabricated successful finish_reason
+		// (the [DONE] that follows the error frame only closes the SSE
+		// framing, issue #2914).
 		if code != http.StatusOK {
 			t.Fatalf("stalled stream status = %d, want the already-started 200: %s", code, rec.Body.String())
 		}
-		if strings.Contains(rec.Body.String(), "[DONE]") {
-			t.Fatalf("the stalled stream completed instead of being cut: %s", rec.Body.String())
+		if !strings.Contains(rec.Body.String(), `"message":"stream stall timeout"`) {
+			t.Fatalf("the stalled stream must end with the stall error frame: %s", rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "finish_reason") {
+			t.Fatalf("the stalled stream must not read as a completed turn: %s", rec.Body.String())
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatalf("streamed reply never returned after the node's upstream timeout: the client hangs")

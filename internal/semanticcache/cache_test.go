@@ -1,7 +1,9 @@
 package semanticcache
 
 import (
+	"bytes"
 	"context"
+	json "encoding/json/v2"
 	"fmt"
 	"sync"
 	"testing"
@@ -352,5 +354,70 @@ func TestSemanticCache_InvalidateByModelAndPrefix(t *testing.T) {
 	// Both filters with nothing left to match.
 	if got := cache.InvalidateByModelAndPrefix(ctx, "gpt-4o", "abc"); got != 0 {
 		t.Fatalf("both-filters invalidate = %d, want 0", got)
+	}
+}
+
+// entriesSpyStore counts Entries() calls; the body-cloning path a dashboard
+// listing must not take.
+type entriesSpyStore struct {
+	*LRUStore
+	entriesCalls int
+}
+
+func (s *entriesSpyStore) Entries() []Entry {
+	s.entriesCalls++
+	return s.LRUStore.Entries()
+}
+
+// ListEntries reads only entry metadata, so it must use the store's
+// metadata-only path: Entries() clones every ResponseBody under the store
+// lock — up to ~512 MB transient at the 1000×512 KiB limits — for a listing
+// that never reads a body.
+func TestListEntriesUsesMetadataPathWithoutBodyClones(t *testing.T) {
+	store := &entriesSpyStore{LRUStore: NewLRUStore(100, time.Hour)}
+	cache := New(Config{MaxEntries: 100, TTL: time.Hour}, store)
+	body := bytes.Repeat([]byte("x"), 1<<20) // 1 MiB: the clone the old path took
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		key := fmt.Sprintf("key-%d", i)
+		err := store.Put(ctx, key, Entry{Key: key, Model: "gpt-4o", ResponseBody: body, StoredAt: time.Now()})
+		if err != nil {
+			t.Fatalf("put: %v", err)
+		}
+	}
+	entries, total := cache.ListEntries(1, 10, "", "", "created_at", "desc")
+	if total != 3 || len(entries) != 3 {
+		t.Fatalf("ListEntries total = %d, len = %d, want 3", total, len(entries))
+	}
+	if store.entriesCalls != 0 {
+		t.Errorf("Entries() called %d times during ListEntries; the listing cloned every 1 MiB body", store.entriesCalls)
+	}
+}
+
+// response_format shapes the completion without touching the prompt, so a
+// cached plain-text body must never be served to a json_object request. The
+// request is decoded from a real body because the field rides the wire JSON.
+func TestSemanticCache_ResponseFormatMustMiss(t *testing.T) {
+	cache := New(Config{
+		Enabled:    true,
+		TTL:        time.Hour,
+		MaxEntries: 10,
+	}, nil)
+	ctx := context.Background()
+
+	plain := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+	}
+	if err := cache.Store(ctx, plain, []byte(`{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"Hi"}}]}`), "application/json"); err != nil {
+		t.Fatalf("Store: %v", err)
+	}
+
+	var withFormat translator.OpenAIRequest
+	if err := json.Unmarshal([]byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"response_format":{"type":"json_object"}}`), &withFormat); err != nil {
+		t.Fatalf("decode response_format request: %v", err)
+	}
+	if _, _, hit := cache.Lookup(ctx, &withFormat); hit {
+		t.Fatal("a response_format request was served the plain request's cached body")
 	}
 }

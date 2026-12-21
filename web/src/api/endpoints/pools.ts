@@ -5,8 +5,7 @@ const poolsEndpoints = {
   // Proxy Pools
   getProxyPools: (includeUsage = true) =>
     request<{ proxyPools: ProxyPool[] }>(`/api/proxy-pools${includeUsage ? '?includeUsage=true' : ''}`)
-      .then((res) => res.proxyPools || [])
-      .catch(() => []),
+      .then((res) => res.proxyPools || []),
   createProxyPool: (payload: Partial<ProxyPool>) =>
     request<ProxyPool>('/api/proxy-pools', {
       method: 'POST',

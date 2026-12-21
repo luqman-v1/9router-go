@@ -5,6 +5,7 @@
     type CompressionAnalyticsSummary,
   } from '../api/client'
   import { notifications } from '../lib/notifications'
+  import { createStaleGuard } from '../lib/staleGuard'
   import { copyToClipboard } from '../lib/clipboard'
   import PeriodSelect from './analytics/PeriodSelect.svelte'
   import { periodLabel, type Period } from './analytics/types'
@@ -36,15 +37,25 @@
   let refreshTimer: ReturnType<typeof setInterval> | null = null
   let hoveredTrendHour = $state<{ hour: string; count: number; tokensSaved: number } | null>(null)
 
+  // The since-tracking effect and the auto-refresh interval can overlap, and
+  // the older response resolving last would put a previous window's numbers
+  // under the new period. The read takes a ticket and discards its writes
+  // once a newer read has started, so the shared loading flag belongs to the
+  // current read only.
+  const loadGuard = createStaleGuard()
   async function loadData() {
+    const seq = loadGuard.next()
     loading = true
     try {
-      stats = await api.getCompressionAnalytics(since)
+      const res = await api.getCompressionAnalytics(since)
+      if (!loadGuard.isCurrent(seq)) return
+      stats = res
     } catch (err: unknown) {
+      if (!loadGuard.isCurrent(seq)) return
       const msg = err instanceof Error ? err.message : String(err)
       notifications.error(msg, 'Failed to load compression analytics')
     } finally {
-      loading = false
+      if (loadGuard.isCurrent(seq)) loading = false
     }
   }
 

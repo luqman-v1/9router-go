@@ -6,6 +6,7 @@
   import Button from '../lib/ui/Button.svelte'
   import Card from '../lib/ui/Card.svelte'
   import { getAuthHeaders, responseErrorMessage } from '../api/client'
+  import { startSseReconnect } from '../lib/sseReconnect'
   import { notifications } from '../lib/notifications'
   import { toConsoleEntry, type ConsoleEntry } from '../lib/consoleLog'
 
@@ -78,68 +79,55 @@
   fetchLogLevel()
 
   $effect(() => {
-    let cancelled = false
-    let controller: AbortController | null = null
-
     // Read through fetch so the stream rides the same authenticated transport
-    // and error handling as the rest of the dashboard.
-    const connect = async () => {
-      try {
-        controller = new AbortController()
-        const res = await fetch('/api/translator/console-logs/stream', {
-          headers: getAuthHeaders(),
-          signal: controller.signal,
-        })
-        if (!res.ok) throw new Error(await responseErrorMessage(res, `HTTP ${res.status}`))
+    // and error handling as the rest of the dashboard. startSseReconnect owns
+    // the reconnect schedule and cancels it with the page, so no timer fires
+    // after unmount to open a stream nobody aborts.
+    const connect = async (signal: AbortSignal) => {
+      const res = await fetch('/api/translator/console-logs/stream', {
+        headers: getAuthHeaders(),
+        signal,
+      })
+      if (!res.ok) throw new Error(await responseErrorMessage(res, `HTTP ${res.status}`))
 
-        const reader = res.body?.getReader()
-        if (!reader) return
+      const reader = res.body?.getReader()
+      if (!reader) return
 
-        const decoder = new TextDecoder()
-        let buffer = ''
-        while (!cancelled) {
-          const { done, value } = await reader.read()
-          if (done) break
+      const decoder = new TextDecoder()
+      let buffer = ''
+      while (!signal.aborted) {
+        const { done, value } = await reader.read()
+        if (done) break
 
-          buffer += decoder.decode(value, { stream: true })
-          const frames = buffer.split('\n')
-          buffer = frames.pop() || ''
+        buffer += decoder.decode(value, { stream: true })
+        const frames = buffer.split('\n')
+        buffer = frames.pop() || ''
 
-          for (const frame of frames) {
-            const trimmed = frame.trim()
-            if (!trimmed.startsWith('data: ')) continue
+        for (const frame of frames) {
+          const trimmed = frame.trim()
+          if (!trimmed.startsWith('data: ')) continue
 
-            let msg: Record<string, unknown>
-            try {
-              msg = JSON.parse(trimmed.slice(6))
-            } catch {
-              continue
-            }
+          let msg: Record<string, unknown>
+          try {
+            msg = JSON.parse(trimmed.slice(6))
+          } catch {
+            continue
+          }
 
-            if (msg.type === 'init') {
-              adoptBuffer(Array.isArray(msg.entries) ? msg.entries : [])
-            } else if (msg.type === 'line') {
-              entries = [...entries, toConsoleEntry(msg.entry as Record<string, unknown>, seq++)].slice(
-                -MAX_LINES
-              )
-            } else if (msg.type === 'clear') {
-              entries = []
-            }
+          if (msg.type === 'init') {
+            adoptBuffer(Array.isArray(msg.entries) ? msg.entries : [])
+          } else if (msg.type === 'line') {
+            entries = [...entries, toConsoleEntry(msg.entry as Record<string, unknown>, seq++)].slice(
+              -MAX_LINES
+            )
+          } else if (msg.type === 'clear') {
+            entries = []
           }
         }
-      } catch {
-        // stream closed or aborted — reconnect below
       }
-
-      if (!cancelled) setTimeout(connect, 5000)
     }
 
-    connect()
-
-    return () => {
-      cancelled = true
-      controller?.abort()
-    }
+    return startSseReconnect(connect)
   })
 </script>
 

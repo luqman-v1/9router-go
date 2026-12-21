@@ -82,6 +82,24 @@ func (c Capabilities) CanForceToolChoice() bool {
 	return c.ForcedToolChoice == nil || *c.ForcedToolChoice
 }
 
+// providerCapsTable returns the static capability table for a provider id,
+// accepting the published alias (/v1/models prefixes ids with
+// GetProviderAlias, e.g. "mmc" for minimax-code) as well as the canonical
+// key the tables are written under. Same canonicalization the token-limit
+// lookup does via providerCapabilityKeys: without it an alias-keyed lookup
+// silently skipped the provider's own rows and fell to the model-name
+// patterns, which advertise a different wire shape.
+func providerCapsTable(provider string) (map[string]Capabilities, bool) {
+	if pCaps, ok := providerCapabilities[provider]; ok {
+		return pCaps, true
+	}
+	if canonical := ResolveAlias(provider); canonical != provider {
+		pCaps, ok := providerCapabilities[canonical]
+		return pCaps, ok
+	}
+	return nil, false
+}
+
 // GetCapabilitiesForModel resolves capabilities using the fallback chain.
 func GetCapabilitiesForModel(provider, model string) Capabilities {
 	if model == "" {
@@ -112,24 +130,18 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	// writer) are exactly what this provider exists to correct.
 	if isCommandCodeGoProvider(provider) {
 		res := commandCodeGoCapabilities(model)
-		capsCacheMu.Lock()
-		capsCache[key] = res
-		capsCacheMu.Unlock()
+		storeCapsCache(key, res)
 		return res
 	}
 	if isCommandCodeGoatProvider(provider) {
 		res := commandCodeGoatCapabilities(model)
-		capsCacheMu.Lock()
-		capsCache[key] = res
-		capsCacheMu.Unlock()
+		storeCapsCache(key, res)
 		return res
 	}
 
 	if isCommandCodeProvider(provider) {
 		res := commandCodeCapabilities(model)
-		capsCacheMu.Lock()
-		capsCache[key] = res
-		capsCacheMu.Unlock()
+		storeCapsCache(key, res)
 		return res
 	}
 
@@ -138,7 +150,7 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	resolved := false
 
 	if provider != "" {
-		if pCaps, ok := providerCapabilities[provider]; ok {
+		if pCaps, ok := providerCapsTable(provider); ok {
 			if caps, ok := pCaps[model]; ok {
 				res = mergeCapabilities(DefaultCapabilities, caps)
 				resolved = true
@@ -250,9 +262,7 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	// and the TTS rule.
 	LookupModelCapsOverride(provider, model).applyToCapabilities(&res)
 
-	capsCacheMu.Lock()
-	capsCache[key] = res
-	capsCacheMu.Unlock()
+	storeCapsCache(key, res)
 
 	return res
 }
@@ -268,7 +278,7 @@ func ExplicitToolSupport(provider, model string) bool {
 	if provider == "" || model == "" {
 		return false
 	}
-	caps, ok := providerCapabilities[provider]
+	caps, ok := providerCapsTable(provider)
 	if !ok {
 		return false
 	}

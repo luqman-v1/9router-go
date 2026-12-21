@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"sync"
 )
@@ -11,8 +13,19 @@ import (
 //
 // The settings row is one JSON blob: a writer reads it, merges its own keys
 // into it and writes it back. Two writers that interleave lose one another's
-// keys, so the whole cycle runs under one lock.
+// keys, so the whole cycle runs under one lock. The mutex only serialises
+// goroutines of one process, though — this deployment also runs several
+// processes on one database (leases, rotation) — so the cycle additionally
+// holds a database-level write lock for its full read-merge-write: BEGIN
+// IMMEDIATE on SQLite, a SHARE ROW EXCLUSIVE table lock on PostgreSQL.
 var settingsWriteMu sync.Mutex
+
+// settingsWrite is the executor one settings transaction runs on: *sql.Conn
+// on SQLite, *sql.Tx on PostgreSQL.
+type settingsWrite interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
 
 // updateSettings merges into the settings row under the write lock.
 //
@@ -24,22 +37,85 @@ func (r *Repo) updateSettings(merge func(existing map[string]any) error) error {
 	settingsWriteMu.Lock()
 	defer settingsWriteMu.Unlock()
 
-	existing, err := r.GetSettingsRaw()
+	ctx := context.Background()
+
+	if engineOf(r.db) == EnginePostgres {
+		tx, err := r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("update settings: begin: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		// SHARE ROW EXCLUSIVE rather than the row-level FOR UPDATE: when the
+		// row is missing, FOR UPDATE locks nothing and two first-writers can
+		// still interleave. The table lock is BEGIN IMMEDIATE's twin — every
+		// other settings writer waits, plain readers pass — and settings is
+		// a one-row table.
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE settings IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return fmt.Errorf("update settings: lock table: %w", err)
+		}
+		if err := writeSettingsMerged(ctx, tx, merge); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("update settings: commit: %w", err)
+		}
+		return nil
+	}
+
+	conn, err := r.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("update settings: %w", err)
+		return fmt.Errorf("update settings: acquire connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("update settings: begin: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+	if err := writeSettingsMerged(ctx, conn, merge); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("update settings: commit: %w", err)
+	}
+	committed = true
+	return nil
+}
+
+// writeSettingsMerged is the engine-neutral body of the settings cycle: read
+// the blob on an executor that already holds the database write lock, run the
+// merge on it, write it back.
+func writeSettingsMerged(ctx context.Context, w settingsWrite, merge func(existing map[string]any) error) error {
+	var rawData string
+	err := w.QueryRowContext(ctx, `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("update settings: read row: %w", err)
+	}
+	var existing map[string]any
+	if err == nil && rawData != "" {
+		if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
+			return fmt.Errorf("update settings: unmarshal settings data: %w", err)
+		}
+	}
+	if existing == nil {
+		existing = make(map[string]any)
 	}
 	if err := merge(existing); err != nil {
 		return err
 	}
 	b, err := json.Marshal(existing)
 	if err != nil {
-		return fmt.Errorf("marshal settings data: %w", err)
+		return fmt.Errorf("update settings: marshal settings data: %w", err)
 	}
 	// The write carries no request context: a settings save that is cancelled
 	// with the caller leaves the operator with a half-applied change, and the
 	// statement itself is atomic.
-	if _, err := r.db.ExecContext(
-		context.Background(),
+	if _, err := w.ExecContext(ctx,
 		`INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
 		string(b),
 	); err != nil {

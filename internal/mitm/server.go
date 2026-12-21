@@ -51,6 +51,10 @@ type Server struct {
 	running  bool
 	conns    sync.WaitGroup        // tracks in-flight handleConn goroutines
 	active   map[net.Conn]struct{} // connections closed on Stop (guarded by mu)
+	// leafCache caches the built *tls.Certificate per SNI domain so a
+	// handshake never re-reads the on-disk leaf files (#2945). The domain set
+	// is fixed (toolHandlers), so it is bounded.
+	leafCache sync.Map // domain -> *tls.Certificate
 }
 
 // NewServer creates a MITM server with root CA in the given base directory.
@@ -64,6 +68,30 @@ func NewServer(baseDir string) (*Server, error) {
 		baseDir: baseDir,
 		active:  make(map[net.Conn]struct{}),
 	}, nil
+}
+
+// leafCertificate returns the TLS leaf certificate for an SNI domain, serving
+// it from the in-memory cache after the first load. The on-disk cert cache
+// (GetOrCreateLeafCert) stays the cold path, so a handshake no longer pays
+// 2 file reads + 4 parses + 1 marshal per ClientHello (#2945).
+func (s *Server) leafCertificate(domain string, caCert *x509.Certificate, caKey crypto.PrivateKey) (*tls.Certificate, error) {
+	if getHandler(domain) == nil {
+		return nil, fmt.Errorf("domain not intercepted: %s", domain)
+	}
+	if cert, ok := s.leafCache.Load(domain); ok {
+		return cert.(*tls.Certificate), nil
+	}
+	leafCert, leafKey, err := GetOrCreateLeafCert(s.baseDir, domain, caCert, caKey)
+	if err != nil {
+		return nil, fmt.Errorf("get leaf cert for %s: %w", domain, err)
+	}
+	leafDER, err := tls.X509KeyPair(certToPEM(leafCert), privateKeyToPEM(leafKey))
+	if err != nil {
+		return nil, fmt.Errorf("X509KeyPair for %s: %w", domain, err)
+	}
+	cert := &leafDER
+	s.leafCache.Store(domain, cert)
+	return cert, nil
 }
 
 // Start begins listening on port 443 with TLS SNI.
@@ -82,21 +110,7 @@ func (s *Server) Start() error {
 
 	tlsConfig := &tls.Config{
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			if getHandler(hello.ServerName) == nil {
-				return nil, fmt.Errorf("domain not intercepted: %s", hello.ServerName)
-			}
-			leafCert, leafKey, err := GetOrCreateLeafCert(s.baseDir, hello.ServerName, caCert, caKey)
-			if err != nil {
-				return nil, fmt.Errorf("get leaf cert for %s: %w", hello.ServerName, err)
-			}
-			leafDER, err := tls.X509KeyPair(
-				certToPEM(leafCert),
-				privateKeyToPEM(leafKey),
-			)
-			if err != nil {
-				return nil, fmt.Errorf("X509KeyPair for %s: %w", hello.ServerName, err)
-			}
-			return &leafDER, nil
+			return s.leafCertificate(hello.ServerName, caCert, caKey)
 		},
 	}
 

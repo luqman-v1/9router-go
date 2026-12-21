@@ -293,23 +293,27 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// opencode-acp serves the OpenCode CLI's own free roster over ACP. The
 	// windows come from models.dev's per-gateway `opencode` entry and the
 	// zen feed's limit.context/limit.output, probed live 2026-12-10; the two
-	// agree. Only ContextWindow/MaxOutput are pinned, so the thinking
-	// resolution stays on the shared family rules (the thinking_levels.json
-	// fixture pins it).
+	// agree. The lane row short-circuits the global exact rows for the same
+	// ids, so each row restates the modality/thinking flags those rows
+	// declare (upstream #2690 and the sibling opencode table) — without them
+	// every id on this lane advertised non-reasoning and the client's
+	// reasoning_effort was stripped before it reached the upstream
+	// (caps_tables_test pins the flags; the thinking_levels.json fixture pins
+	// the level sets).
 	//
 	// The free lane's window for the same ids is smaller than the pattern
 	// table's guess for some of them (big-pickle is 200k, not 1M), so the
 	// rows are per id rather than inherited.
 	"opencode-acp": {
-		"big-pickle":                  {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
-		"deepseek-v4.1-flash-free":    {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"big-pickle":                  {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"deepseek-v4.1-flash-free":    {Vision: true, Reasoning: true, ThinkingFormat: "deepseek", Tools: true, ContextWindow: 200000, MaxOutput: 32000},
 		"flint-v1.1-free":             {Tools: true, ContextWindow: 262144, MaxOutput: 262144},
-		"hy4-flash-free":              {Tools: true, ContextWindow: 1048576, MaxOutput: 65536},
-		"iceman-free":                 {Tools: true, ContextWindow: 262144, MaxOutput: 131072},
-		"mimo-v2.6-flash-free":        {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
-		"muse-ember-1.1-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 270000},
-		"nemotron-3.5-lightning-free": {Tools: true, ContextWindow: 262144, MaxOutput: 262144},
-		"nemotron-3.5-super-vl-free":  {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
+		"hy4-flash-free":              {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 1048576, MaxOutput: 65536},
+		"iceman-free":                 {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 262144, MaxOutput: 131072},
+		"mimo-v2.6-flash-free":        {Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"muse-ember-1.1-free":         {Vision: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), Tools: true, ContextWindow: 1048576, MaxOutput: 270000},
+		"nemotron-3.5-lightning-free": {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 262144, MaxOutput: 262144},
+		"nemotron-3.5-super-vl-free":  {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
 		"seaglass-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
 		"subq-savant-1.4-free":        {Tools: true, ContextWindow: 4194304, MaxOutput: 4194304},
 		"tidepool-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
@@ -806,12 +810,9 @@ func init() {
 		"stealth/tinsel-alpha":             {Tools: true, Reasoning: true, ThinkingFormat: "nous", ForcedToolChoice: new(false), ContextWindow: 262144, MaxOutput: 131072},
 	}
 
-	// `cx` is the alias codex publishes under, so it serves the same catalog
-	// upstream does (open-sse/providers/capabilities.js:
-	// PROVIDER_CAPABILITIES.cx = PROVIDER_CAPABILITIES.codex).
-	providerCapabilities["cx"] = providerCapabilities["codex"]
-	providerCapabilities["oc"] = providerCapabilities["opencode"]
-	providerCapabilities["ocz"] = providerCapabilities["opencode-zen"]
+	// Published-alias keys ("cx", "oc", "ocz", ...) are resolved through
+	// providerCapsTable's ResolveAlias retry, so no per-alias table copies
+	// are registered here — a new alias needs no caps-table edit.
 
 	// The global mcode site serves the identical catalog, so it shares the
 	// table rather than restating it (upstream
@@ -878,11 +879,9 @@ func init() {
 		"gpt-3.5-turbo": {Tools: true},
 	}
 
-	// Aliases share the same capabilities catalog
-	providerCapabilities["dx"] = providerCapabilities["daoxe"]
+	// "nan" is the provider id (RegistryAliases publishes it verbatim); the
+	// table is keyed "nanbuilders". Not an alias — the bridge stays.
 	providerCapabilities["nan"] = providerCapabilities["nanbuilders"]
-	providerCapabilities["hc"] = providerCapabilities["hcnsec"]
-	providerCapabilities["oad"] = providerCapabilities["openadapter"]
 
 	// Doubao Seed 2.0 family — volcengine/byteplus publish 256000 (pro/lite/mini)
 	// and 262144 (code) per models.dev; the ark/sumopod resellers serve the same
@@ -898,7 +897,6 @@ func init() {
 		"Doubao-Seed-2.0-Code": seedCode,
 		"Doubao-Seed-Code":     seedCode,
 	}
-	providerCapabilities["ark"] = providerCapabilities["volcengine-ark"]
 	providerCapabilities["byteplus"] = map[string]Capabilities{
 		"seed-2-0-pro":         seedPro,
 		"seed-2-0-lite":        seedLite,
@@ -907,7 +905,6 @@ func init() {
 		"seed-2-0-mini-260215": seedLite,
 		"seed-2-0-code":        seedCode,
 	}
-	providerCapabilities["bpm"] = providerCapabilities["byteplus"]
 	providerCapabilities["sumopod"] = map[string]Capabilities{
 		"seed-2-0-pro":  seedPro,
 		"seed-2-0-lite": seedLite,
@@ -916,7 +913,6 @@ func init() {
 		"gpt-4o":        {Vision: true, Search: true, Tools: true, ContextWindow: 128000, MaxOutput: 16384},
 		"gpt-4o-mini":   {Vision: true, Search: true, Tools: true, ContextWindow: 128000, MaxOutput: 16384},
 	}
-	providerCapabilities["sp"] = providerCapabilities["sumopod"]
 
 	// llama-3.3-70b / llama-3.2-3b / Hermes-3 / QwQ carry the vendor 131072
 	// window (models.dev openrouter meta-llama entries); the reseller lanes
@@ -930,7 +926,6 @@ func init() {
 		"NousResearch/Hermes-3-Llama-3.1-70B": {Tools: true, ContextWindow: 131072},
 		"Qwen/QwQ-32B":                        {Reasoning: true, Tools: true, ThinkingFormat: "qwen", ThinkingCanDisable: new(false), ContextWindow: 131072},
 	}
-	providerCapabilities["hyp"] = providerCapabilities["hyperbolic"]
 	providerCapabilities["nebius"] = map[string]Capabilities{
 		"meta-llama/Llama-3.3-70B-Instruct": llama33,
 	}
@@ -949,7 +944,6 @@ func init() {
 	// (models.dev openrouter/kilo/vercel). bazaarlink/bzl had no row.
 	nemotronSuper := Capabilities{Reasoning: true, Tools: true, ContextWindow: 262144, MaxOutput: 16384}
 	providerCapabilities["bazaarlink"] = map[string]Capabilities{"nemotron-3-super-120b-a12b": nemotronSuper}
-	providerCapabilities["bzl"] = providerCapabilities["bazaarlink"]
 
 	// pixtral-12b: mistral files 128000/128000 (models.dev); the dated id is
 	// the same model. pixtral-large/mistral-small-4/saba have no published
@@ -983,13 +977,11 @@ func init() {
 		"claude-4.6-opus-max":               cursorClaude46,
 		"claude-4.6-sonnet-medium-thinking": cursorClaude46,
 	}
-	providerCapabilities["cu"] = providerCapabilities["cursor"]
 
 	// perplexity-agent routes claude-sonnet-4-6 to the vendor model (1M/128000).
 	providerCapabilities["perplexity-agent"] = map[string]Capabilities{
 		"anthropic/claude-sonnet-4-6": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-budget", ContextWindow: 1000000, MaxOutput: 128000},
 	}
-	providerCapabilities["pa"] = providerCapabilities["perplexity-agent"]
 
 	// kenari free ids: llama-3.3-70b carries the vendor 131072 window; the
 	// nemotron-3.5-super-vl free tier files 1M/131072 (models.dev openrouter).
@@ -1004,7 +996,6 @@ func init() {
 	providerCapabilities["synthetic"] = map[string]Capabilities{
 		"hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4": {Reasoning: true, Tools: true, ContextWindow: 262144, MaxOutput: 16384},
 	}
-	providerCapabilities["syn"] = providerCapabilities["synthetic"]
 
 	// kenari's dots-3-note-preview free tier files 512000 (models.dev openrouter
 	// dots-studio/dots-3-note-preview:free).

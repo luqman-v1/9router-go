@@ -13,6 +13,7 @@ import {
   MAX_FIRST_TOKEN_TIMEOUT_SECONDS,
   graceMsToSeconds,
   graceSecondsToMs,
+  optimisticPatch,
   updateComboBudgetCalls,
   updateComboBudgetWindow,
   updateFirstTokenGrace,
@@ -482,5 +483,74 @@ describe('displayModelInCombo (issue #1258)', () => {
   it('maps an anthropic-compatible node id to its prefix', () => {
     const nodes = [node('anthropic-compatible-claude-node', 'cl')]
     expect(displayModelInCombo('anthropic-compatible-claude-node/claude-sonnet', nodes)).toBe('cl/claude-sonnet')
+  })
+})
+
+describe('optimisticPatch', () => {
+  // CombosView's policy saves write first and ask second; the discipline is
+  // shared here so a refused patch can never silently persist on screen.
+  const base: ComboStrategyInfo = { fallbackStrategy: 'fallback' }
+
+  function harness(patchImpl: (v: Record<string, ComboStrategyInfo>) => Promise<unknown>) {
+    let state: Record<string, ComboStrategyInfo> = { combo: base }
+    const errors: string[] = []
+    const run = (previous: Record<string, ComboStrategyInfo>, updated: Record<string, ComboStrategyInfo>) =>
+      optimisticPatch({
+        previous,
+        updated,
+        get: () => state,
+        set: (v) => (state = v),
+        patch: patchImpl,
+        onError: (m) => errors.push(m),
+      })
+    return { run, errors, get: () => state }
+  }
+
+  it('keeps the optimistic value when the server accepts the patch', async () => {
+    const previous = { combo: base }
+    const updated = { combo: { ...base, fallbackStrategy: 'round-robin' } }
+    const h = harness(() => Promise.resolve({}))
+    expect(await h.run(previous, updated)).toBe(true)
+    expect(h.get()).toBe(updated)
+    expect(h.errors).toEqual([])
+  })
+
+  it('rolls back and surfaces the server message when the patch is refused', async () => {
+    const previous = { combo: base }
+    const updated = { combo: { ...base, fallbackStrategy: 'round-robin' } }
+    const h = harness(() => Promise.reject(new Error('budget window exceeds maximum')))
+    expect(await h.run(previous, updated)).toBe(false)
+    expect(h.get()).toBe(previous)
+    expect(h.errors).toEqual(['budget window exceeds maximum'])
+  })
+
+  it('does not clobber a newer write when rolling back', async () => {
+    const previous = { combo: base }
+    const updated = { combo: { ...base, fallbackStrategy: 'round-robin' } }
+    let state: Record<string, ComboStrategyInfo> = previous
+    const errors: string[] = []
+    const result = optimisticPatch({
+      previous,
+      updated,
+      get: () => state,
+      set: (v) => (state = v),
+      patch: async () => {
+        // The operator changes another field while the first patch is in
+        // flight; the rollback must not undo that newer value.
+        state = { combo: { ...base, judgeModel: 'judge-1' } }
+        throw new Error('refused')
+      },
+      onError: (m) => errors.push(m),
+    })
+    expect(await result).toBe(false)
+    expect(state).toEqual({ combo: { ...base, judgeModel: 'judge-1' } })
+    expect(errors).toEqual(['refused'])
+  })
+
+  it('surfaces a non-Error rejection as its string form', async () => {
+    const previous = { combo: base }
+    const h = harness(() => Promise.reject('plain refusal'))
+    expect(await h.run(previous, { combo: { ...base, fallbackStrategy: 'x' } })).toBe(false)
+    expect(h.errors).toEqual(['plain refusal'])
   })
 })

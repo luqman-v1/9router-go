@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/headroom"
 	"9router/proxy/internal/tokensaver"
 )
@@ -319,6 +320,85 @@ func TestHandleAccountFallback_NoConnections(t *testing.T) {
 	err := h.handleAccountFallback(context.Background(), rec, "nonexistent-provider", "model", "", body, false, false, "/v1/chat/completions")
 	if err == nil {
 		t.Fatal("expected error when provider has no connections")
+	}
+}
+
+func TestHandleAccountFallback_AntigravityTOSAccountLock(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		response string
+		wantBan  bool
+	}{
+		{"tos", `{"error":{"status":"PERMISSION_DENIED","details":[{"reason":"TOS_VIOLATION","metadata":{"appeal_url":"https://forms.gle/private-token"}}]}}`, true},
+		{"generic", `{"error":{"status":"PERMISSION_DENIED","details":[{"domain":"cloudcode-pa.googleapis.com"}]}}`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(tt.response))
+			}))
+			defer srv.Close()
+			database, cleanup := setupChatTestDB(t)
+			defer cleanup()
+			data := `{"apiKey":"tok-ag","accessToken":"tok-ag","baseUrl":"` + srv.URL + `","projectId":"test-project"}`
+			if _, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES ('conn-ag-tos', 'antigravity', 'oauth', 'AG', 1, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`, data); err != nil {
+				t.Fatal(err)
+			}
+			repo := db.NewRepo(database)
+			h := NewChatHandler(repo)
+			body := []byte(`{"model":"gemini-3.7-flash-low","messages":[{"role":"user","content":"ping"}]}`)
+			err := h.handleAccountFallback(context.Background(), httptest.NewRecorder(), "antigravity", "gemini-3.7-flash-low", "", body, false, false, "/v1/chat/completions")
+			var upstream *upstreamError
+			if !errors.As(err, &upstream) || upstream.StatusCode != http.StatusForbidden {
+				t.Fatalf("expected 403 upstream error, got %v", err)
+			}
+			if tt.wantBan && (strings.Contains(string(upstream.Body), "private-token") || strings.Contains(err.Error(), "private-token")) {
+				t.Error("appeal token leaked in returned error")
+			}
+			if got := repo.GetConnectionAccountBanFailures("conn-ag-tos"); (got > 0) != tt.wantBan {
+				t.Errorf("ban failures = %d, want ban %v", got, tt.wantBan)
+			}
+			conn, _, _ := h.GetBestConnection("antigravity", "", nil, "gemini-3.8-flash-high")
+			if tt.wantBan && conn != nil {
+				t.Error("banned account must not serve another model")
+			}
+			if tt.wantBan {
+				var saved string
+				var active bool
+				if err := database.QueryRow(`SELECT data, isActive FROM providerConnections WHERE id = 'conn-ag-tos'`).Scan(&saved, &active); err != nil {
+					t.Fatal(err)
+				}
+				if !active || strings.Contains(saved, "private-token") || strings.Contains(saved, "TOS_VIOLATION") {
+					t.Errorf("unsafe saved state: active=%v data=%s", active, saved)
+				}
+			}
+		})
+	}
+}
+
+func TestComboLockRetryable_AntigravityTOS(t *testing.T) {
+	for _, probe := range []bool{false, true} {
+		t.Run(strconv.FormatBool(probe), func(t *testing.T) {
+			database, cleanup := setupChatTestDB(t)
+			defer cleanup()
+			seedConnDB(t, database, "antigravity", "conn-combo-tos", "token", "http://localhost")
+			repo := db.NewRepo(database)
+			h := NewChatHandler(repo)
+			ctx := context.Background()
+			if probe {
+				ctx = handlerutil.WithProbeContext(ctx)
+			}
+			var excluded []string
+			ue := &upstreamError{StatusCode: http.StatusForbidden, Body: []byte(`{"error":{"details":[{"reason":"TOS_VIOLATION"}]}}`)}
+			h.comboLockRetryable(ctx, &excluded, "conn-combo-tos", "antigravity", "gemini-3.7-flash-low", ue)
+			if got := repo.GetConnectionAccountBanFailures("conn-combo-tos"); (got == 1) == probe {
+				t.Errorf("ban failures = %d, probe = %v", got, probe)
+			}
+			locked, err := repo.IsConnectionModelLocked(ctx, "conn-combo-tos", "gemini-3.7-flash-low")
+			if err != nil || locked {
+				t.Errorf("unexpected model lock: %v, %v", locked, err)
+			}
+		})
 	}
 }
 

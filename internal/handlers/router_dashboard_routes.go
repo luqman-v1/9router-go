@@ -73,10 +73,19 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/usage/stats", HandleUsageStats(repo))
 	r.Get("/usage/stats", HandleUsageStats(repo))
 	r.Get("/api/usage/chart", HandleUsageChart(repo))
+	// The bare /usage/chart alias rides the dashboard gate too (issue #2831):
+	// it was registered only in the engine-key group, so a dashboard session
+	// got 401 from RequireApiKey while every sibling alias answered here.
+	r.Get("/usage/chart", HandleUsageChart(repo))
 	r.Get("/api/usage/dashboard", HandleUsageDashboard(repo))
 	r.Get("/api/usage/request-details", HandleRequestDetails(repo))
 	r.Get("/api/usage/export", HandleUsageExport(repo))
 	r.Get("/api/usage/request-details/{id}", HandleRequestDetail(repo))
+	// Debug Tracing Domain (p50/p95 latency per provider+model). Moved from the
+	// engine-key group (issue #2831): that was its only registration, so a
+	// dashboard session got 401 from RequireApiKey while the surface it
+	// belongs to answers behind this gate.
+	r.Get("/debug/traces", HandleDebugTraces)
 	// Routing decision explain (#2709): why one recorded request routed the
 	// way it did — recorded factors, failover trail, and the chosen target's
 	// live resilience state. Under the dashboard auth gate like the rest of
@@ -425,6 +434,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/models/alias", dashH.HandleGetModelAliases)
 	r.Get("/api/models/deprecations", dashH.HandleGetModelDeprecations)
 	r.Post("/api/models/sync", dashH.HandleSyncProviderModels)
+	r.Post("/api/models/live-catalog/refresh", dashH.HandleRefreshLiveCatalogs)
 	r.Put("/api/models/alias", dashH.HandleSetModelAlias)
 	r.Delete("/api/models/alias", dashH.HandleDeleteModelAlias)
 

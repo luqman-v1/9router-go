@@ -50,7 +50,7 @@ func fetchElevenLabsModels(client *http.Client, ctx context.Context, apiKey stri
 		return nil, err
 	}
 	req.Header.Set("xi-api-key", apiKey)
-	resp, err := doDirectOrClient(ctx, client, req)
+	resp, err := doDirectOrClient(ctx, client, req, true)
 	if err != nil {
 		return nil, err
 	}

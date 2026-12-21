@@ -45,6 +45,7 @@ func (h *ChatHandler) fetchOpenCodeLiveCatalog(ctx context.Context, conn *models
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if resp != nil {
 			_ = resp.Body.Close()
+			noteAuthFailure(conn.ID, resp.StatusCode)
 		}
 		return nil
 	}

@@ -338,6 +338,17 @@ func ensureTable(db *sql.DB, t tableDef) error {
 			return err
 		}
 	}
+	// An index may reference a Go-only additive column (idx_ak_lookup reads
+	// apiKeys.lookupHash), which the additive pass would only add after this
+	// loop — so a fresh or legacy bootstrap failed with "no such column".
+	// Ensure this table's additive columns before its indexes.
+	for _, c := range goOnlyColumns {
+		if c[0] == t.name {
+			if err := addColumnIfMissing(db, t.name, c[1], c[2]); err != nil {
+				return err
+			}
+		}
+	}
 	for _, idx := range t.indexes {
 		if _, err := db.Exec(idx); err != nil {
 			return fmt.Errorf("core schema: create index on %s: %w", t.name, err)

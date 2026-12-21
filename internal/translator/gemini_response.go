@@ -16,7 +16,34 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 		return nil, nil, fmt.Errorf("parse Gemini response: %w", err)
 	}
 	if len(geminiResp.Candidates) == 0 {
-		return nil, nil, fmt.Errorf("no candidates in Gemini response")
+		if geminiResp.PromptFeedback == nil || geminiResp.PromptFeedback.BlockReason == "" {
+			return nil, nil, fmt.Errorf("no candidates in Gemini response")
+		}
+		// A SAFETY/other prompt block answers with zero candidates. Relay it
+		// as a valid completion with finish_reason content_filter instead of
+		// an error that became a 502 with the block reason lost (issue #2940).
+		blocked := map[string]any{
+			"id":      fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()),
+			"object":  "chat.completion",
+			"created": time.Now().Unix(),
+			"model":   "gemini",
+			"choices": []map[string]any{{
+				"index":         0,
+				"message":       map[string]any{"role": "assistant", "content": ""},
+				"finish_reason": "content_filter",
+			}},
+			"usage": map[string]any{
+				"prompt_tokens":             0,
+				"completion_tokens":         0,
+				"cached_tokens":             0,
+				"completion_tokens_details": map[string]any{"reasoning_tokens": 0},
+			},
+		}
+		out, err := json.Marshal(blocked, json.Deterministic(true))
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal blocked completion: %w", err)
+		}
+		return out, &OpenAIUsage{}, nil
 	}
 
 	content := geminiResp.Candidates[0].Content
@@ -150,7 +177,9 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 		return nil, fmt.Errorf("parse Gemini stream chunk: %w", err)
 	}
 
-	if len(geminiChunk.Candidates) == 0 && geminiChunk.UsageMetadata == nil {
+	blocked := len(geminiChunk.Candidates) == 0 && geminiChunk.UsageMetadata == nil &&
+		geminiChunk.PromptFeedback != nil && geminiChunk.PromptFeedback.BlockReason != ""
+	if len(geminiChunk.Candidates) == 0 && geminiChunk.UsageMetadata == nil && !blocked {
 		return nil, nil
 	}
 
@@ -164,8 +193,28 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 
 	var results []map[string]any
 
+	// A prompt block arrives with zero candidates and no usage (issue #2940):
+	// emit the terminal finish chunk so the client's stream closes with a
+	// finish_reason instead of just ending. One frame — a blocked turn has no
+	// content delta.
+	if blocked {
+		results = append(results, map[string]any{
+			"id":      state.MessageId,
+			"object":  "chat.completion.chunk",
+			"created": time.Now().Unix(),
+			"model":   state.Model,
+			"choices": []map[string]any{
+				{
+					"index":         0,
+					"delta":         map[string]any{},
+					"finish_reason": "content_filter",
+				},
+			},
+		})
+	}
+
 	// First chunk setup
-	if !state.MessageStartSent {
+	if !blocked && !state.MessageStartSent {
 		state.MessageStartSent = true
 		results = append(results, map[string]any{
 			"id":      state.MessageId,

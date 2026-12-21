@@ -227,7 +227,7 @@ func zedWriteWhole(w http.ResponseWriter, req *Request, wire ZedWireModel, data 
 	// byte: without this the request is logged with no time-to-first-token at
 	// all, which is indistinguishable from an executor that never tracked it.
 	if len(data) > 0 {
-		markTTFT(req, req.StartTime)
+		markTTFT(req.TTFT, req.StartTime)
 	}
 	if zedLooksLikeJSONL(data) {
 		// JSON Lines: re-frame as SSE, then fold it into the single document

@@ -1955,6 +1955,14 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "nvidia/nemotron-3-ultra-550b-a55b",
       "name": "Nemotron 3 Ultra"
     },
+     {
+      "id": "google/gemini-4-carbon",
+      "name": "Gemini 4 Carbon"
+    },
+    {
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2"
+    }
   ],
 
   "commandcode-go": [
@@ -2517,6 +2525,34 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "default",
       "name": "Auto (Server Picks)"
+    },
+    {
+      "id": "grok-4.7",
+      "name": "Grok 4.7"
+    },
+    {
+      "id": "grok-4.6",
+      "name": "Grok 4.6"
+    },
+    {
+      "id": "grok-4.5",
+      "name": "Grok 4.5"
+    },
+    {
+      "id": "grok-4",
+      "name": "Grok 4"
+    },
+    {
+      "id": "grok-3",
+      "name": "Grok 3"
+    },
+    {
+      "id": "grok-composer-2.5",
+      "name": "Grok Composer 2.5"
+    },
+    {
+      "id": "grok-composer-2",
+      "name": "Grok Composer 2"
     },
     {
       "id": "claude-4.5-opus-high-thinking",
@@ -3520,6 +3556,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "grok-build",
       "name": "Grok Build"
+    },
+    {
+      "id": "grok-4.7",
+      "name": "Grok 4.7"
     },
     {
       "id": "grok-4.5",

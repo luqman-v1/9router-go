@@ -29,6 +29,14 @@ import (
 // list models.
 func (h *DashboardHandler) HandleSyncProviderModels(w http.ResponseWriter, r *http.Request) {
 	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
+	// One discovery pass per connection: the live-catalog refresh below is
+	// the upstream fetch, and the reconcile loop reuses its result instead of
+	// re-reading every connection's catalogue a second time.
+	if h.ChatH != nil {
+		if _, _, _, refreshErr := h.ChatH.RefreshLiveCatalogs(r.Context(), provider); refreshErr != nil {
+			log.Warn("models-sync", "live catalog refresh failed", "provider", provider, "error", refreshErr)
+		}
+	}
 	conns, err := h.Repo.GetProviderConnections(provider, true)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
@@ -45,7 +53,7 @@ func (h *DashboardHandler) HandleSyncProviderModels(w http.ResponseWriter, r *ht
 		if conn == nil {
 			continue
 		}
-		live, fetchErr, listable := h.fetchLiveModelIDs(r, conn)
+		live, fetchErr, listable := h.refreshedOrFetchedLiveIDs(r, conn)
 		if !listable {
 			// The provider has no catalogue endpoint at all. That is a
 			// property of the provider, not a failed sync, and reporting it as
@@ -96,6 +104,42 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// refreshedOrFetchedLiveIDs prefers the catalog the discovery pass just
+// fetched (no second upstream call); only when it produced nothing does it
+// fall back to the proxy-path fetch, which covers providers whose catalogue
+// is reachable through the branch chain but not through a live resolver.
+func (h *DashboardHandler) refreshedOrFetchedLiveIDs(r *http.Request, conn *models.ProviderConnection) (map[string]bool, error, bool) {
+	if refreshed, ok := h.refreshedLiveIDs(conn); ok {
+		return refreshed, nil, true
+	}
+	return h.fetchLiveModelIDs(r, conn)
+}
+
+// refreshedLiveIDs reads the catalog RefreshLiveCatalogs just fetched for this
+// connection (memory cache or persisted KV) without a second upstream call.
+// A pinned connection keeps its pin: the operator's published list is not
+// re-derived here, matching the refresh sweep's skip.
+func (h *DashboardHandler) refreshedLiveIDs(conn *models.ProviderConnection) (map[string]bool, bool) {
+	if h.ChatH == nil {
+		return nil, false
+	}
+	ids := h.ChatH.RefreshedCatalogModelIDs(conn)
+	if len(ids) == 0 {
+		return nil, false
+	}
+	live := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			// Key the way deprecations are keyed, exactly like
+			// fetchLiveModelIDs does: RetainLiveModels matches
+			// DeprecationKey(provider, model), so a raw id never clears a
+			// badge.
+			live[providers.DeprecationKey(conn.Provider, id)] = true
+		}
+	}
+	return live, true
 }
 
 // fetchLiveModelIDs returns the set of model ids a connection's upstream

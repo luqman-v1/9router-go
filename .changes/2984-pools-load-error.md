@@ -1,0 +1,1 @@
+ux(web): getProxyPools no longer swallows errors; a failed proxy pool load shows a Retry banner in ProxyPoolsView while "No proxy pool entries yet" stays reserved for a genuine empty 200 (issue #2946).

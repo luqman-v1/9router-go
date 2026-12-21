@@ -373,6 +373,8 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 // handleMessagesSingleModel forwards a translated Claude request for a single model.
 func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.ResponseWriter, translatedReq map[string]any, modelInfo *ModelInfo, isStream bool, translateResponse bool) {
 	cw := newCommittedResponseWriter(w)
+	cw.stream = isStream
+	cw.responsesClient = translator.IsResponsesClient(ctx)
 	// The client's model id is the jailbreak key; rewrite the body to the
 	// resolved upstream model first, then inject against the original id.
 	requestedModel, _ := translatedReq["model"].(string)
@@ -392,7 +394,6 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 		}
 		var ue *upstreamError
 		if errors.As(result, &ue) {
-			cw.Header().Set("Content-Type", "application/json")
 			// Forward only Retry-After. ue.Header can also carry the failed
 			// upstream response's own framing headers (Content-Length,
 			// Transfer-Encoding); copying those makes the reply advertise a
@@ -405,6 +406,11 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 			if ra := clientRetryAfter(ue); ra != "" {
 				cw.Header().Set("Retry-After", ra)
 			}
+			if cw.stream {
+				writeSSEError(cw, ue.StatusCode, ue.Body)
+				return
+			}
+			cw.Header().Set("Content-Type", "application/json")
 			cw.WriteHeader(ue.StatusCode)
 			_, _ = cw.Write(ue.Body)
 			return

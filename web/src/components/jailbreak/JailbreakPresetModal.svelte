@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { marked } from 'marked'
   import { api, type JailbreakImportEntry, type JailbreakImportResult, type JailbreakKeyword } from '../../api/client'
+  import { renderMarkdown } from '../../lib/markdown'
   import KeywordRules from '../KeywordRules.svelte'
   import Button from '../../lib/ui/Button.svelte'
   import Modal from '../../lib/ui/Modal.svelte'
@@ -325,7 +325,7 @@
         {#if promptPreviewOpen && presetForm.prompt.trim()}
           <div class="mt-1 p-3 rounded-[10px] bg-surface-2 border border-border-subtle max-h-60 overflow-y-auto">
             <div class="prose-jailbreak text-xs text-text-main leading-relaxed">
-              {@html marked.parse(presetForm.prompt, { async: false }) as string}
+              {@html renderMarkdown(presetForm.prompt)}
             </div>
           </div>
         {/if}

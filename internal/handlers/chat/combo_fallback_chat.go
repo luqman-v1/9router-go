@@ -5,9 +5,9 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"9router/proxy/internal/db"
@@ -18,6 +18,42 @@ import (
 	"9router/proxy/internal/tokensaver"
 	"9router/proxy/internal/translator"
 )
+
+// comboVisited is the set of combos this turn has already dispatched. The
+// turn and its hedged member share one set: a clone taken when the hedge was
+// armed misses every mark the turn makes after that, so both could dispatch
+// the same fallback combo — two upstream spends for one answer.
+type comboVisited struct {
+	mu  sync.Mutex
+	set map[string]bool
+}
+
+func newComboVisited() *comboVisited { return &comboVisited{set: make(map[string]bool)} }
+
+func (v *comboVisited) mark(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.set[name] = true
+}
+
+func (v *comboVisited) marked(name string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.set[name]
+}
+
+// claim marks name as dispatched and reports whether this caller is the one
+// that gets to dispatch it: the check and the mark are one atomic step, so a
+// raced sibling cannot dispatch the same combo between them.
+func (v *comboVisited) claim(name string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.set[name] {
+		return false
+	}
+	v.set[name] = true
+	return true
+}
 
 // handleComboFallback iterates through combo model entries, trying each one.
 // Auto-capability-switch: floats vision/pdf-capable models to the front.
@@ -47,7 +83,10 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 	h.handleComboFallbackWithVisited(ctx, cw, body, comboModels, strategy, isStream, translateResponse, comboName, stickyLimit, nil, true, adapterModels...)
 }
 
-func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, visited map[string]bool, isRoot bool, adapterModels ...string) {
+func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, visited *comboVisited, isRoot bool, adapterModels ...string) {
+	if visited == nil {
+		visited = newComboVisited()
+	}
 	var lastErr *upstreamError
 	// firstRequestScoped is the first member failure that names the request
 	// rather than the account. When every member refuses, that refusal is the
@@ -265,6 +304,11 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			// memberCap bounds the failed accounts this entry may spend before
 			// the combo moves on; 0 keeps the exhaustive ten-connection walk.
 			memberCap := db.ComboMemberAttemptCapFor(settings, modelInfo.Provider)
+			// The trim is a pure function of (body, entry, adapterModels), none
+			// of which the walk changes: compute it once per entry, not once per
+			// connection attempt. The per-attempt unmarshal stays — applyJailbreak
+			// mutates the decoded map, so a fresh parse per attempt is load-bearing.
+			upstreamBodyJSON := adapterTrimmedBody(body, entry, adapterModels)
 			// Try up to 10 connections for this model entry
 			for connAttempt := 0; connAttempt < 10; connAttempt++ {
 				// The cap counts failed accounts, not iterations: a connection
@@ -334,7 +378,6 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				}
 
 				var upstreamBody map[string]any
-				upstreamBodyJSON := adapterTrimmedBody(body, entry, adapterModels)
 
 				if err := json.Unmarshal(upstreamBodyJSON, &upstreamBody); err != nil {
 					handlerutil.WriteJSONError(cw, http.StatusBadRequest, "failed to parse request body")
@@ -368,12 +411,11 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				}
 				if !hedged && !customJSON && comboHedgeArms(isStream, i, len(models), responseTimeout) {
 					next := models[i+1 : i+2]
-					// The hedge walks its own visited map: the recursion
-					// mutates it when it reaches this combo's fallbacks, and
-					// that must not race the turn's own map.
-					hedgeVisited := maps.Clone(visited)
+					// The hedge shares the turn's visited set: a clone taken
+					// here would miss the fallback marks the turn makes after
+					// arming, so both could dispatch the same fallback combo.
 					hedge.arm(ctx, responseTimeout, func(hedgeCtx context.Context) {
-						h.handleComboFallbackWithVisited(hedgeCtx, newCommittedResponseWriter(hedge.hedgeWriter()), body, next, strategy, isStream, translateResponse, comboName, stickyLimit, hedgeVisited, false, adapterModels...)
+						h.handleComboFallbackWithVisited(hedgeCtx, newCommittedResponseWriter(hedge.hedgeWriter()), body, next, strategy, isStream, translateResponse, comboName, stickyLimit, visited, false, adapterModels...)
 					})
 					hedged = true
 				}
@@ -426,7 +468,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						}
 					}
 				}
-				RecordAttemptFromContext(ctx, connID, connObjName(picked), modelInfo.Provider, modelInfo.Model, 0, fwdErr, time.Since(attemptStart).Milliseconds())
+				RecordAttemptFromContext(ctx, connID, connObjName(picked), modelInfo.Provider, modelInfo.Model, 0, redactStructuredTOSError(modelInfo.Provider, fwdErr), time.Since(attemptStart).Milliseconds())
 				if fwdErr != nil && connID != "" {
 					tried = append(tried, connID)
 				}
@@ -550,6 +592,14 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) {
+						// A structured Antigravity ToS verdict applies to the account,
+						// not to this request: park it even when this combo's fallback
+						// triggers exclude 403.
+						if h.quarantineAntigravityTOS(ctx, modelInfo.Provider, connID, ue) {
+							retry.note(ue)
+							lastErr = ue
+							continue
+						}
 						// A 410 naming a dead model is a routing fact, not an account
 						// fault: every connection to this provider answers the same
 						// way. Record it, then leave this entry for the next combo
@@ -691,12 +741,9 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 
 	if lastErr != nil && isRetryableComboError(lastErr) {
 		if fallbackCombos := h.comboFallbackCombos(ctx, comboName); len(fallbackCombos) > 0 {
-			if visited == nil {
-				visited = make(map[string]bool)
-			}
-			visited[comboName] = true
+			visited.mark(comboName)
 			for _, fbComboName := range fallbackCombos {
-				if visited[fbComboName] {
+				if visited.marked(fbComboName) {
 					continue
 				}
 				if h.Repo == nil {
@@ -738,18 +785,20 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				}
 				strat, sticky, _ := h.resolveComboRouting(ctx, combo.Name, combo.Strategy)
 
-				nextVisited := make(map[string]bool, len(visited)+1)
-				for k, v := range visited {
-					nextVisited[k] = v
-				}
-				nextVisited[fbComboName] = true
-
 				if cw.IsCommitted() {
 					return
 				}
+				// The claim is atomic with the mark, so a raced sibling
+				// (the hedge member) that dispatches the same fallback
+				// combo cannot slip between the check and this dispatch.
+				// Claiming at the dispatch point, not at the check above,
+				// keeps a repo miss from spending the combo.
+				if !visited.claim(fbComboName) {
+					continue
+				}
 				clearRouteHeaders(cw)
 
-				h.handleComboFallbackWithVisited(ctx, cw, body, flattened, strat, isStream, translateResponse, fbComboName, sticky, nextVisited, false, adapterModels...)
+				h.handleComboFallbackWithVisited(ctx, cw, body, flattened, strat, isStream, translateResponse, fbComboName, sticky, visited, false, adapterModels...)
 				if cw.IsCommitted() {
 					return
 				}

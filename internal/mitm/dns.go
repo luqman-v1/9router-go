@@ -1,6 +1,7 @@
 package mitm
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os/exec"
@@ -51,17 +52,31 @@ func AddHostsEntries() error {
 	return c.Run()
 }
 
+// hostsDeleteExpr deletes a whole 9router-mitm block by marker range, so the
+// bare '127.0.0.1 <domain>' lines written by older versions are swept too —
+// deleting only the marker lines used to strand them (issue #2913).
+const hostsDeleteExpr = `/^# 9router-mitm$/,/^# end 9router-mitm$/d`
+
 // RemoveHostsEntries removes /etc/hosts entries added by 9router.
 func RemoveHostsEntries() error {
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("Windows MITM not yet supported")
 	}
-	args := []string{"sed", "-i", "-e", "/# 9router-mitm/d"}
+	return removeHostsEntriesFromFile("/etc/hosts", true)
+}
+
+// removeHostsEntriesFromFile runs the marker-range delete against path,
+// via sudo when useSudo (only /etc/hosts needs it).
+func removeHostsEntriesFromFile(path string, useSudo bool) error {
+	args := []string{"sed", "-i", "-e", hostsDeleteExpr}
 	if runtime.GOOS == "darwin" {
-		args = []string{"sed", "-i", "", "-e", "/# 9router-mitm/d"}
+		args = []string{"sed", "-i", "", "-e", hostsDeleteExpr}
 	}
-	args = append(args, "/etc/hosts")
-	return exec.Command("sudo", args...).Run()
+	if useSudo {
+		args = append([]string{"sudo"}, args...)
+	}
+	args = append(args, path)
+	return exec.CommandContext(context.Background(), args[0], args[1:]...).Run()
 }
 
 // CheckDNSStatus verifies that all domains resolve to 127.0.0.1.
@@ -78,7 +93,9 @@ func hostsEntries() string {
 	var b strings.Builder
 	b.WriteString("\n# 9router-mitm\n")
 	for _, d := range AllDomains() {
-		b.WriteString(fmt.Sprintf("127.0.0.1 %s\n", d))
+		// Tag every entry line so any marker-based removal sweep catches it,
+		// even outside an intact marker range (#2913).
+		fmt.Fprintf(&b, "127.0.0.1 %s # 9router-mitm\n", d)
 	}
 	b.WriteString("# end 9router-mitm\n")
 	return b.String()

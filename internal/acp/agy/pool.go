@@ -39,6 +39,7 @@ type poolEntry struct {
 	gen         uint64 // bumped on lease; a refill from an older gen is dropped
 	lastUsed    time.Time
 	inUse       bool
+	refilling   bool // background session/new in flight; not leasable or evictable
 }
 
 // Pool keeps agy ACP workers warm between turns. A cold turn pays process
@@ -112,7 +113,7 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, canonical str
 	p.mu.Lock()
 	p.sweepLocked()
 	for _, e := range p.entries {
-		if e.config != config || e.inUse || !e.alive() {
+		if e.config != config || e.inUse || e.refilling || !e.alive() {
 			continue
 		}
 		if e.credKey != ck {
@@ -268,8 +269,16 @@ func (p *Pool) refill(e *poolEntry, gen uint64) {
 		p.mu.Unlock()
 		return
 	}
+	// Claim the entry for the handshake: acquire() must not lease a worker
+	// while session/new is in flight on it (one prompt at a time).
+	e.refilling = true
 	client, model := e.client, e.model
 	p.mu.Unlock()
+	unclaim := func() {
+		p.mu.Lock()
+		e.refilling = false
+		p.mu.Unlock()
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), poolHandshakeTTL)
 	defer cancel()
@@ -278,22 +287,26 @@ func (p *Pool) refill(e *poolEntry, gen uint64) {
 		"model":      model,
 	})
 	if err != nil {
+		unclaim()
 		return
 	}
 	var session struct {
 		SessionID string `json:"sessionId"`
 	}
 	if json.Unmarshal(res, &session) != nil || session.SessionID == "" {
+		unclaim()
 		return
 	}
 	// The refill must carry the model too: agy opens a session on the
 	// account default, so a refilled session without the switch would
 	// silently serve the default on the next turn.
 	if err := selectModel(ctx, client, session.SessionID, model); err != nil {
+		unclaim()
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	e.refilling = false
 	if !e.inUse && e.gen == gen && e.alive() && e.sid == "" {
 		e.sid = session.SessionID
 		e.preparedFor = model
@@ -329,7 +342,7 @@ func (p *Pool) sweepLocked() {
 func (p *Pool) evictOldestIdleLocked() {
 	var oldest *poolEntry
 	for _, e := range p.entries {
-		if e.inUse {
+		if e.inUse || e.refilling {
 			continue
 		}
 		if oldest == nil || e.lastUsed.Before(oldest.lastUsed) {
