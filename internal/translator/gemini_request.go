@@ -29,6 +29,9 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string, api
 		MaxCompletionTokens *int           `json:"max_completion_tokens,omitempty"`
 		TopP                *float64       `json:"top_p,omitempty"`
 		TopK                *int           `json:"top_k,omitempty"`
+		Stop                jsontext.Value `json:"stop,omitempty"`
+		FrequencyPenalty    *float64       `json:"frequency_penalty,omitempty"`
+		PresencePenalty     *float64       `json:"presence_penalty,omitempty"`
 		Stream              bool           `json:"stream,omitempty"`
 		Tools               jsontext.Value `json:"tools,omitempty"`
 		ToolChoice          jsontext.Value `json:"tool_choice,omitempty"`
@@ -324,6 +327,17 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string, api
 		if oreq.TopK != nil {
 			genConfig["topK"] = *oreq.TopK
 		}
+		if oreq.FrequencyPenalty != nil {
+			genConfig["frequencyPenalty"] = *oreq.FrequencyPenalty
+		}
+		if oreq.PresencePenalty != nil {
+			genConfig["presencePenalty"] = *oreq.PresencePenalty
+		}
+	}
+	// OpenAI stop is a string or a string array; claudeStopSequences already
+	// validates exactly that shape into []string.
+	if stopSeqs := claudeStopSequences(oreq.Stop); stopSeqs != nil {
+		genConfig["stopSequences"] = stopSeqs
 	}
 	maxTokens := oreq.MaxTokens
 	if maxTokens == nil {

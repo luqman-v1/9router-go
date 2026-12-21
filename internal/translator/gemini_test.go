@@ -552,6 +552,86 @@ func TestTranslateOpenAIToGemini_MultipleSystemMessagesPreserved(t *testing.T) {
 	}
 }
 
+func TestTranslateOpenAIToGemini_StopAndPenalties(t *testing.T) {
+	t.Run("stop string-or-array and penalties carried into genConfig", func(t *testing.T) {
+		openaiJSON := []byte(`{
+			"model": "gemini-2.5-flash",
+			"messages": [{"role": "user", "content": "Hello"}],
+			"stop": ["\n\n", "END"],
+			"frequency_penalty": 0.5,
+			"presence_penalty": -0.2,
+			"temperature": 0.7
+		}`)
+
+		geminiBytes, err := TranslateOpenAIToGemini(openaiJSON)
+		if err != nil {
+			t.Fatalf("TranslateOpenAIToGemini failed: %v", err)
+		}
+
+		var req GeminiRequest
+		if err := json.Unmarshal(geminiBytes, &req); err != nil {
+			t.Fatalf("unmarshal translated request: %v", err)
+		}
+		var genConfig map[string]any
+		if err := json.Unmarshal(req.GenerationConfig, &genConfig); err != nil {
+			t.Fatalf("unmarshal generationConfig: %v", err)
+		}
+
+		stopSeqs, ok := genConfig["stopSequences"].([]any)
+		if !ok || len(stopSeqs) != 2 {
+			t.Fatalf("expected stopSequences [\"\\n\\n\",\"END\"], got %v", genConfig["stopSequences"])
+		}
+		if stopSeqs[0] != "\n\n" || stopSeqs[1] != "END" {
+			t.Errorf("stopSequences mismatch: %v", stopSeqs)
+		}
+		if genConfig["frequencyPenalty"] != 0.5 {
+			t.Errorf("expected frequencyPenalty 0.5, got %v", genConfig["frequencyPenalty"])
+		}
+		if genConfig["presencePenalty"] != -0.2 {
+			t.Errorf("expected presencePenalty -0.2, got %v", genConfig["presencePenalty"])
+		}
+		if genConfig["temperature"] != 0.7 {
+			t.Errorf("expected temperature 0.7, got %v", genConfig["temperature"])
+		}
+	})
+
+	t.Run("stop as plain string", func(t *testing.T) {
+		openaiJSON := []byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"Hi"}],"stop":"END"}`)
+		geminiBytes, err := TranslateOpenAIToGemini(openaiJSON)
+		if err != nil {
+			t.Fatalf("TranslateOpenAIToGemini failed: %v", err)
+		}
+		var req GeminiRequest
+		if err := json.Unmarshal(geminiBytes, &req); err != nil {
+			t.Fatalf("unmarshal translated request: %v", err)
+		}
+		if len(req.GenerationConfig) == 0 {
+			t.Fatalf("expected non-empty generationConfig, got: %s", geminiBytes)
+		}
+		var genConfig map[string]any
+		if err := json.Unmarshal(req.GenerationConfig, &genConfig); err != nil {
+			t.Fatalf("unmarshal generationConfig: %v", err)
+		}
+		stopSeqs, ok := genConfig["stopSequences"].([]any)
+		if !ok || len(stopSeqs) != 1 || stopSeqs[0] != "END" {
+			t.Errorf("expected stopSequences [\"END\"], got %v", genConfig["stopSequences"])
+		}
+	})
+
+	t.Run("body without stop and penalties omits the keys", func(t *testing.T) {
+		openaiJSON := []byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"Hi"}]}`)
+		geminiBytes, err := TranslateOpenAIToGemini(openaiJSON)
+		if err != nil {
+			t.Fatalf("TranslateOpenAIToGemini failed: %v", err)
+		}
+		for _, key := range []string{"stopSequences", "frequencyPenalty", "presencePenalty"} {
+			if strings.Contains(string(geminiBytes), `"`+key+`"`) {
+				t.Errorf("expected %s to be absent, got: %s", key, geminiBytes)
+			}
+		}
+	})
+}
+
 func TestTranslateOpenAIToGemini_ThinkingOutputFloor(t *testing.T) {
 	t.Run("reasoning effort high with small max_tokens", func(t *testing.T) {
 		openaiJSON := []byte(`{
