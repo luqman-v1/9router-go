@@ -270,7 +270,7 @@ func TestReorderProviderConnectionsBetween_SwapsSpecificPeersAcrossHiddenRows(t 
 	seedOrderedConnections(t, repo, "p1", []string{"active-1", "error-1", "active-2", "active-3"}, nil)
 
 	// active-2 up past active-1 (its Active-tab neighbour), skipping error-1.
-	if err := repo.ReorderProviderConnectionsBetween("p1", "active-2", "active-1"); err != nil {
+	if err := repo.ReorderProviderConnectionsBetween(context.Background(), "p1", "active-2", "active-1"); err != nil {
 		t.Fatalf("ReorderProviderConnectionsBetween() error = %v", err)
 	}
 	_, priorities := rankedPool(t, repo, "p1")
@@ -287,7 +287,7 @@ func TestReorderProviderConnectionsBetween_SwapsSpecificPeersAcrossHiddenRows(t 
 	}
 
 	// Now move active-3 down past active-2 (its Active-tab successor).
-	if err := repo.ReorderProviderConnectionsBetween("p1", "active-3", "active-2"); err != nil {
+	if err := repo.ReorderProviderConnectionsBetween(context.Background(), "p1", "active-3", "active-2"); err != nil {
 		t.Fatalf("second ReorderProviderConnectionsBetween() error = %v", err)
 	}
 	_, priorities = rankedPool(t, repo, "p1")
@@ -306,10 +306,10 @@ func TestReorderProviderConnectionsBetween_UnknownPeer(t *testing.T) {
 	repo := NewRepo(database)
 	seedOrderedConnections(t, repo, "p2", []string{"a", "b"}, nil)
 
-	if err := repo.ReorderProviderConnectionsBetween("p2", "a", "missing"); err == nil {
+	if err := repo.ReorderProviderConnectionsBetween(context.Background(), "p2", "a", "missing"); err == nil {
 		t.Error("expected error when target is not in the pool")
 	}
-	if err := repo.ReorderProviderConnectionsBetween("p2", "missing", "b"); err == nil {
+	if err := repo.ReorderProviderConnectionsBetween(context.Background(), "p2", "missing", "b"); err == nil {
 		t.Error("expected error when the moving connection is not in the pool")
 	}
 	// A failed swap must leave the pool untouched.

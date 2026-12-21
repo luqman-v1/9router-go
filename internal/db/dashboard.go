@@ -164,14 +164,14 @@ func (r *Repo) ReorderProviderConnections(provider, id string, direction int) er
 // row that is hidden on that tab. Passing the visible neighbour's id instead
 // makes the swap operate on the two rows the user actually clicked, while the
 // same single-transaction renumber keeps the pool tied-priority-free.
-func (r *Repo) ReorderProviderConnectionsBetween(provider, id, targetID string) error {
-	tx, err := r.db.Begin()
+func (r *Repo) ReorderProviderConnectionsBetween(ctx context.Context, provider, id, targetID string) (err error) {
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("reorder %s/%s: begin transaction: %w", provider, id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rows, err := tx.Query(
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id FROM providerConnections WHERE provider = ?
 		 ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC, id ASC`,
 		provider,
@@ -179,20 +179,22 @@ func (r *Repo) ReorderProviderConnectionsBetween(provider, id, targetID string) 
 	if err != nil {
 		return fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
 	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("reorder %s/%s: close pool: %w", provider, id, closeErr)
+		}
+	}()
 	var order []string
 	for rows.Next() {
 		var rowID string
 		if scanErr := rows.Scan(&rowID); scanErr != nil {
-			_ = rows.Close()
 			return fmt.Errorf("reorder %s/%s: scan pool: %w", provider, id, scanErr)
 		}
 		order = append(order, rowID)
 	}
 	if err = rows.Err(); err != nil {
-		_ = rows.Close()
 		return fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
 	}
-	_ = rows.Close()
 
 	from := slices.Index(order, id)
 	to := slices.Index(order, targetID)
@@ -203,7 +205,7 @@ func (r *Repo) ReorderProviderConnectionsBetween(provider, id, targetID string) 
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	for i, rowID := range order {
-		if _, err = tx.Exec(
+		if _, err = tx.ExecContext(ctx,
 			`UPDATE providerConnections SET priority = ?, updatedAt = ? WHERE id = ?`,
 			i+1, now, rowID,
 		); err != nil {

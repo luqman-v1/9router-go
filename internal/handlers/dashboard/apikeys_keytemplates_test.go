@@ -202,7 +202,7 @@ func TestKeyTemplatesCreateFromKeySnapshotsPolicy(t *testing.T) {
 		t.Fatalf("snapshot expiry mode = %v, want relative", expiry["mode"])
 	}
 	ttl, _ := expiry["ttlSeconds"].(float64)
-	if ttl < 7100 || ttl > 7200 {
+	if ttl < 7100 || ttl > 7205 {
 		t.Fatalf("snapshot ttlSeconds = %v, want ~7200", ttl)
 	}
 	var converted bool

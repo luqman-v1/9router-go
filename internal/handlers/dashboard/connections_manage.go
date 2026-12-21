@@ -77,7 +77,7 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 
 	var reorderErr error
 	if body.TargetID != "" {
-		reorderErr = h.Repo.ReorderProviderConnectionsBetween(conn.Provider, id, body.TargetID)
+		reorderErr = h.Repo.ReorderProviderConnectionsBetween(r.Context(), conn.Provider, id, body.TargetID)
 	} else {
 		reorderErr = h.Repo.ReorderProviderConnections(conn.Provider, id, direction)
 	}
