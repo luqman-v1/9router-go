@@ -770,8 +770,8 @@ func TestForwardCommandcodeSendsCurrentCLIVersion(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("forward: %v", err)
 	}
-	if gotVersion != "1.100.1" {
-		t.Errorf("x-command-code-version = %q, want %q (npm command-code@1.100.1)", gotVersion, "1.100.1")
+	if gotVersion != "1.96.1" {
+		t.Errorf("x-command-code-version = %q, want %q (upstream decolua/9router@de47e14a)", gotVersion, "1.96.1")
 	}
 	if gotUA != "cli" || gotEnv != "production" {
 		t.Errorf("identity headers changed: ua=%q env=%q", gotUA, gotEnv)
