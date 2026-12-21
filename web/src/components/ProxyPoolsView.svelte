@@ -18,6 +18,7 @@
     getLatencyBadge,
     getStatusVariant,
     hasMeasuredLatency,
+    importDedupeKey,
     isFailedStatus,
     poolStatusCounts,
     sortProxyPools,
@@ -609,7 +610,7 @@
     importing = true
     try {
       const existingKeys = new Set(
-        proxyPools.map((pool) => `${(pool.proxyUrl || '').trim()}|||${(pool.noProxy || '').trim()}`)
+        proxyPools.map((pool) => importDedupeKey(pool.proxyUrl, pool.noProxy))
       )
 
       let created = 0
@@ -617,7 +618,7 @@
       let failed = 0
 
       for (const entry of parsedEntries) {
-        const dedupeKey = `${entry.proxyUrl}|||`
+        const dedupeKey = importDedupeKey(entry.proxyUrl)
         if (existingKeys.has(dedupeKey)) {
           skipped += 1
           continue
