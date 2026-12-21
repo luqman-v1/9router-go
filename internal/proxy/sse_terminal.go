@@ -31,6 +31,13 @@ func sseHasTerminalToken(p []byte) bool {
 	return sseHasTerminalValue(p, `"stop_reason"`) || sseHasTerminalValue(p, `"finish_reason"`)
 }
 
+// SSEPayloadHasTerminalToken is sseHasTerminalToken for callers outside this
+// package: the chat passthrough relay tracks the same per-payload terminal
+// state sseCopier does (issue #2914).
+func SSEPayloadHasTerminalToken(p []byte) bool {
+	return sseHasTerminalToken(p)
+}
+
 // sseHasTerminalValue reports whether key appears with a value that is
 // neither null nor the empty string.
 func sseHasTerminalValue(p []byte, key string) bool {

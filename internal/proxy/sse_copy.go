@@ -25,6 +25,14 @@ const (
 	sseTruncatedTerminal = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"network_error\"}]}\n\n"
 )
 
+// SSETruncatedTerminal and SSEDoneFrame are the closing frames the chat
+// passthrough relay synthesizes when an upstream it relays ends without them —
+// the same frames sseCopier writes on the executor lanes (issue #2914).
+const (
+	SSETruncatedTerminal = sseTruncatedTerminal
+	SSEDoneFrame         = sseDoneFrame
+)
+
 const (
 	// maxSSEHoldback caps the unterminated line fragment held back between
 	// reads. A real sentinel line (`data: [DONE]`) is a few dozen bytes, so
