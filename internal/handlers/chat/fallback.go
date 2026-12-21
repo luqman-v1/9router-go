@@ -159,11 +159,8 @@ func (h *ChatHandler) handleAccountFallback(
 
 	if pinnedConn == nil && !handlerutil.IsProbeContext(ctx) && !h.Repo.ProviderAvailableForRequest(ctx, provider, model) {
 		log.Warn("fallback", "skip unhealthy", "provider", provider, "model", model)
-		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
-	}
-
-	if pinnedConn == nil {
 		observ.IncFallback(provider, model, observ.FallbackReasonUnhealthy)
+		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
 	}
 
 	allConns, err := h.Repo.ProviderConnectionsForRequest(ctx, provider, true)
