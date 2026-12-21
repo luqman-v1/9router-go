@@ -24,7 +24,7 @@ describe('getModelsByProviderId', () => {
 
     const models = getModelsByProviderId('commandcode')
 
-    expect(models.length).toBe(24)
+    expect(models.length).toBe(26)
     expect(models.map((m) => m.id)).toContain('zai-org/GLM-5.4')
     expect(models.map((m) => m.id)).toContain('deepseek/deepseek-v4-pro')
     expect(models.map((m) => m.id)).toContain('nvidia/nemotron-3-ultra-550b-a55b')
@@ -83,6 +83,8 @@ describe('commandcode catalog', () => {
     'stepfun/Step-3.7-Flash',
     'stepfun/Step-3.5-Flash',
     'nvidia/nemotron-3-ultra-550b-a55b',
+    'google/gemini-4-carbon',
+    'claude-fable-5-2',
   ]
 
   it('keeps the upstream registry order', () => {
