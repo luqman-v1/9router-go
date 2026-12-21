@@ -218,7 +218,13 @@ func readDeepSeekCookies(ctx context.Context, webSocketURL string) (string, bool
 	seen := map[string]string{}
 	parts := make([]string, 0, 8)
 	for _, cookie := range payload.Cookies {
-		if !strings.HasSuffix(cookie.Domain, deepSeekHost) || cookie.Name == "" || cookie.Value == "" {
+		// Suffix alone would fold lookalike domains (xdeepseek.com) into the
+		// replayed header: the boundary dot is what makes it DeepSeek's own.
+		host := strings.TrimPrefix(cookie.Domain, ".")
+		if host != deepSeekHost && !strings.HasSuffix(host, "."+deepSeekHost) {
+			continue
+		}
+		if cookie.Name == "" || cookie.Value == "" {
 			continue
 		}
 		if _, exists := seen[cookie.Name]; exists {
