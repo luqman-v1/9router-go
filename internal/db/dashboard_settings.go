@@ -67,6 +67,9 @@ func (r *Repo) SetKVContext(ctx context.Context, scope, key, value string) error
 	if err != nil {
 		return fmt.Errorf("set kv [%s] %s: %w", scope, key, err)
 	}
+	// SetKVContext is a full write path, so it must retire derived caches the
+	// other kv writers retire (SetKV, SetKVMany, DeleteKV all do).
+	r.invalidateKVScope(scope)
 	return nil
 }
 
