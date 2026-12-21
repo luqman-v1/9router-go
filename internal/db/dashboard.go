@@ -178,8 +178,11 @@ func (r *Repo) CreateCombo(id, name, kind, modelsJSON, strategy, customPrompt st
 		return fmt.Errorf("create combo %s: %w", id, err)
 	}
 	if strategy != "" {
-		// Update strategy if column exists in the schema
-		_, _ = r.db.Exec(`UPDATE combos SET strategy = ? WHERE id = ?`, strategy, id)
+		// The strategy lives in settings.ComboStrategies (keyed by name), not
+		// in a combos column — resolution reads it from there.
+		if err := r.SetComboStrategy(name, ComboStrategy{Strategy: strategy}); err != nil {
+			return fmt.Errorf("create combo %s: set strategy: %w", name, err)
+		}
 	}
 	return nil
 }
@@ -208,8 +211,11 @@ func (r *Repo) UpdateCombo(id, name, kind, modelsJSON, strategy, customPrompt st
 		}
 	}
 	if strategy != "" {
-		// Update strategy if column exists in the schema
-		_, _ = r.db.Exec(`UPDATE combos SET strategy = ? WHERE id = ?`, strategy, id)
+		// The strategy lives in settings.ComboStrategies (keyed by name), not
+		// in a combos column — resolution reads it from there.
+		if err := r.SetComboStrategy(name, ComboStrategy{Strategy: strategy}); err != nil {
+			return fmt.Errorf("update combo %s: set strategy: %w", name, err)
+		}
 	}
 	return nil
 }
