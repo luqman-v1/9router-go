@@ -271,3 +271,24 @@ func TestIsValidPdfPagesArg(t *testing.T) {
 		}
 	}
 }
+
+// Unmatched tools keep their original bytes: sanitizeToolArgs must only decode
+// and re-marshal arguments for tools its sanitizer switch actually handles, so
+// integers above 2^53 and unusual number spellings survive the round trip.
+func TestSanitizeToolArgsPassthroughUnmatchedTool(t *testing.T) {
+	in := `{"path":"a","n":9007199254740993}`
+	if got := sanitizeToolArgs("mcp__srv__read", in); got != in {
+		t.Fatalf("unmatched tool args round-tripped: got %s, want %s", got, in)
+	}
+}
+
+// The bare-JSON-string unwrap exists for the search/fetch families; other
+// tools keep their original bytes instead of gaining a "query" key.
+func TestSanitizeToolArgsBareStringOnlyForSearchFetch(t *testing.T) {
+	if got := sanitizeToolArgs("Bash", `"ls"`); got != `"ls"` {
+		t.Fatalf("Bash bare-string args rewritten: got %s, want %s", got, `"ls"`)
+	}
+	if got := sanitizeToolArgs("web_search", `"cats"`); got != `{"query":"cats"}` {
+		t.Fatalf("web_search bare-string unwrap broken: got %s", got)
+	}
+}
