@@ -75,8 +75,8 @@ func TestQoderModelKeyAcceptsTeamPrefix(t *testing.T) {
 // capability set on both.
 func TestQoderTeamCapabilitiesMatchQoderCN(t *testing.T) {
 	teamModels := providers.ProviderModels["qoder-team"]
-	if len(teamModels) != 19 {
-		t.Fatalf("qoder-team catalog = %d models, want 19", len(teamModels))
+	if len(teamModels) != 18 {
+		t.Fatalf("qoder-team catalog = %d models, want 18", len(teamModels))
 	}
 	for _, model := range teamModels {
 		team := providers.GetCapabilitiesDetailForModel("qoder-team", model)
