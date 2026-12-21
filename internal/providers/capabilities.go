@@ -112,24 +112,18 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	// writer) are exactly what this provider exists to correct.
 	if isCommandCodeGoProvider(provider) {
 		res := commandCodeGoCapabilities(model)
-		capsCacheMu.Lock()
-		capsCache[key] = res
-		capsCacheMu.Unlock()
+		storeCapsCache(key, res)
 		return res
 	}
 	if isCommandCodeGoatProvider(provider) {
 		res := commandCodeGoatCapabilities(model)
-		capsCacheMu.Lock()
-		capsCache[key] = res
-		capsCacheMu.Unlock()
+		storeCapsCache(key, res)
 		return res
 	}
 
 	if isCommandCodeProvider(provider) {
 		res := commandCodeCapabilities(model)
-		capsCacheMu.Lock()
-		capsCache[key] = res
-		capsCacheMu.Unlock()
+		storeCapsCache(key, res)
 		return res
 	}
 
@@ -250,9 +244,7 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	// and the TTS rule.
 	LookupModelCapsOverride(provider, model).applyToCapabilities(&res)
 
-	capsCacheMu.Lock()
-	capsCache[key] = res
-	capsCacheMu.Unlock()
+	storeCapsCache(key, res)
 
 	return res
 }
