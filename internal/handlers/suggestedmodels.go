@@ -1,9 +1,13 @@
 package handlers
 
 import (
+	"context"
 	json "encoding/json/v2"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -317,6 +321,33 @@ func contextLengthOf(m suggestedModel) int64 {
 	return *m.ContextLength
 }
 
+// suggestedModelsURLAllowed judges a caller-supplied catalogue URL: http/https
+// only, and an IP-literal host must not be loopback, private, link-local or
+// otherwise reserved. Hostnames are not resolved here — the strict dialer
+// re-judges every resolved address at dial time, which is the rebinding-safe
+// check. ctx may carry the dial guard's WithAllowLoopback opt-in for the
+// initial URL (an operator-pointed local feed); redirect hops are judged with
+// context.Background instead, because a redirect target is chosen by the feed,
+// never by the operator.
+func suggestedModelsURLAllowed(ctx context.Context, u *url.URL) bool {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return false
+	}
+	host := u.Hostname()
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		// netguard.ParseIP's zone rule: net.ParseIP answers nil for "::1%lo".
+		host = host[:i]
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return true
+	}
+	if ip.IsLoopback() && proxy.IsLoopbackAllowed(ctx) {
+		return true
+	}
+	return !proxy.IsPrivateIP(ip)
+}
+
 // HandleSuggestedModels serves GET /api/providers/suggested-models?url=..&type=..,
 // proxying a provider's public model catalog through one of the upstream
 // FILTERS and returning { data: [...] } (empty array on any failure).
@@ -355,9 +386,29 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	parsedFeed, err := url.Parse(feedURL)
+	if err != nil || !suggestedModelsURLAllowed(r.Context(), parsedFeed) {
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
+		return
+	}
+
 	client := &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: proxy.NewFallbackTransport(http.DefaultTransport),
+		Timeout: 15 * time.Second,
+		// The URL is caller-supplied (?url=) and every API-key holder reaches
+		// this endpoint, so it gets the vision bridge's guard: the strict dial
+		// refuses loopback/RFC1918/link-local/metadata on every resolved
+		// address regardless of ALLOW_PRIVATE_NETWORKING. Not
+		// FallbackTransport: its direct leg would re-dial leniently after a
+		// proxy failure and reach the target the guard refused.
+		Transport: proxy.NewStrictSafeTransport(),
+		// Each redirect hop is re-judged before it is followed, without the
+		// loopback opt-in: the feed's own redirects point wherever it wants.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if !suggestedModelsURLAllowed(context.Background(), req.URL) {
+				return fmt.Errorf("suggested-models: refusing redirect to non-public target")
+			}
+			return nil
+		},
 	}
 	// The feed is a provider's public catalogue, and the providers that need
 	// this most are the Cloudflare-fronted ones: Nous Research's edge answers
