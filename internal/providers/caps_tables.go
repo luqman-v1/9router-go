@@ -289,23 +289,27 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// opencode-acp serves the OpenCode CLI's own free roster over ACP. The
 	// windows come from models.dev's per-gateway `opencode` entry and the
 	// zen feed's limit.context/limit.output, probed live 2026-12-10; the two
-	// agree. Only ContextWindow/MaxOutput are pinned, so the thinking
-	// resolution stays on the shared family rules (the thinking_levels.json
-	// fixture pins it).
+	// agree. The lane row short-circuits the global exact rows for the same
+	// ids, so each row restates the modality/thinking flags those rows
+	// declare (upstream #2690 and the sibling opencode table) — without them
+	// every id on this lane advertised non-reasoning and the client's
+	// reasoning_effort was stripped before it reached the upstream
+	// (caps_tables_test pins the flags; the thinking_levels.json fixture pins
+	// the level sets).
 	//
 	// The free lane's window for the same ids is smaller than the pattern
 	// table's guess for some of them (big-pickle is 200k, not 1M), so the
 	// rows are per id rather than inherited.
 	"opencode-acp": {
-		"big-pickle":                  {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
-		"deepseek-v4.1-flash-free":    {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"big-pickle":                  {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"deepseek-v4.1-flash-free":    {Vision: true, Reasoning: true, ThinkingFormat: "deepseek", Tools: true, ContextWindow: 200000, MaxOutput: 32000},
 		"flint-v1.1-free":             {Tools: true, ContextWindow: 262144, MaxOutput: 262144},
-		"hy4-flash-free":              {Tools: true, ContextWindow: 1048576, MaxOutput: 65536},
-		"iceman-free":                 {Tools: true, ContextWindow: 262144, MaxOutput: 131072},
-		"mimo-v2.6-flash-free":        {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
-		"muse-ember-1.1-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 270000},
-		"nemotron-3.5-lightning-free": {Tools: true, ContextWindow: 262144, MaxOutput: 262144},
-		"nemotron-3.5-super-vl-free":  {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
+		"hy4-flash-free":              {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 1048576, MaxOutput: 65536},
+		"iceman-free":                 {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 262144, MaxOutput: 131072},
+		"mimo-v2.6-flash-free":        {Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"muse-ember-1.1-free":         {Vision: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), Tools: true, ContextWindow: 1048576, MaxOutput: 270000},
+		"nemotron-3.5-lightning-free": {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 262144, MaxOutput: 262144},
+		"nemotron-3.5-super-vl-free":  {Reasoning: true, ThinkingFormat: "openai", Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
 		"seaglass-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
 		"subq-savant-1.4-free":        {Tools: true, ContextWindow: 4194304, MaxOutput: 4194304},
 		"tidepool-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
