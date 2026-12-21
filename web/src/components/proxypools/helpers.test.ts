@@ -6,6 +6,7 @@ import {
   getVisibleProxyPoolSelection,
   getStatusVariant,
   hasMeasuredLatency,
+  importDedupeKey,
   isFailedStatus,
   poolStatusCounts,
   sortProxyPools,
@@ -271,5 +272,19 @@ describe('updateProxyPoolSelection', () => {
 describe('getVisibleProxyPoolSelection', () => {
   test('drops selected ids the filter has hidden', () => {
     expect(getVisibleProxyPoolSelection([pool({ id: '1' }), pool({ id: '3' })], ['1', '2', '3'])).toEqual(['1', '3'])
+  })
+})
+
+describe('importDedupeKey', () => {
+  test('matches across noProxy and trailing slash', () => {
+    expect(importDedupeKey('http://h:7897', 'localhost')).toBe(importDedupeKey('http://h:7897/', ''))
+  })
+
+  test('normalizes the URL the single-pool form saved verbatim', () => {
+    expect(importDedupeKey('http://host:7897', '')).toBe('http://host:7897/')
+  })
+
+  test('falls back to the raw string when the URL does not parse', () => {
+    expect(importDedupeKey('not a url', '')).toBe('not a url|||')
   })
 })
