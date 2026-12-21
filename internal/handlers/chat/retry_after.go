@@ -221,6 +221,39 @@ func (p *passRetry) wait() time.Duration {
 	return addRetryJitter(w)
 }
 
+// writeSSEError frames a terminal upstream error as an SSE event for a client
+// that asked for a stream. The body is the same JSON either way; what changes
+// is the envelope. Writing the bare document under a text/event-stream
+// Content-Type leaves the client with no frame separator it can split on, and
+// a strict SSE reader reports the first backslash it meets as `Unrecognized
+// token '\\'` — the status, type and code never reach it.
+func writeSSEError(cw *committedResponseWriter, statusCode int, body []byte) {
+	cw.Header().Set(constants.HeaderContentType, constants.ContentTypeEventStream)
+	if cw.responsesClient {
+		var errBody struct {
+			Error map[string]any `json:"error"`
+		}
+		if err := json.Unmarshal(body, &errBody); err == nil && errBody.Error != nil {
+			if code, _ := errBody.Error["code"].(string); code == "context_length_exceeded" {
+				cw.WriteHeader(http.StatusOK)
+				_, _ = cw.Write([]byte(translator.FormatResponsesFailedSSE(errBody.Error)))
+				if f, ok := cw.ResponseWriter.(http.Flusher); ok {
+					f.Flush()
+				}
+				return
+			}
+		}
+	}
+	cw.WriteHeader(statusCode)
+	frame := append([]byte("data: "), body...)
+	frame = append(frame, '\n', '\n')
+	_, _ = cw.Write(frame)
+	_, _ = cw.Write([]byte("data: [DONE]\n\n"))
+	if f, ok := cw.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // writeError answers the client with lastErr, publishing the earliest
 // Retry-After the pass collected three ways: the Retry-After header, the
 // human-readable suffix on the error message, and the reset_at / retry_after
@@ -232,37 +265,8 @@ func (p *passRetry) wait() time.Duration {
 // reset instant would send clients into a retry loop against a quota with no
 // known end.
 func (p *passRetry) writeError(cw *committedResponseWriter, lastErr *upstreamError) {
-	// A client that asked for a stream must be answered with one. The body is
-	// the same JSON either way; what changes is the envelope. Writing the bare
-	// document under a text/event-stream Content-Type leaves the client with no
-	// frame separator it can split on, and a strict SSE reader reports the
-	// first backslash it meets as `Unrecognized token '\'` — the status, type
-	// and code never reach it.
 	if cw.stream {
-		cw.Header().Set(constants.HeaderContentType, constants.ContentTypeEventStream)
-		if cw.responsesClient {
-			var errBody struct {
-				Error map[string]any `json:"error"`
-			}
-			if err := json.Unmarshal(lastErr.Body, &errBody); err == nil && errBody.Error != nil {
-				if code, _ := errBody.Error["code"].(string); code == "context_length_exceeded" {
-					cw.WriteHeader(http.StatusOK)
-					_, _ = cw.Write([]byte(translator.FormatResponsesFailedSSE(errBody.Error)))
-					if f, ok := cw.ResponseWriter.(http.Flusher); ok {
-						f.Flush()
-					}
-					return
-				}
-			}
-		}
-		cw.WriteHeader(lastErr.StatusCode)
-		frame := append([]byte("data: "), lastErr.Body...)
-		frame = append(frame, '\n', '\n')
-		_, _ = cw.Write(frame)
-		_, _ = cw.Write([]byte("data: [DONE]\n\n"))
-		if f, ok := cw.ResponseWriter.(http.Flusher); ok {
-			f.Flush()
-		}
+		writeSSEError(cw, lastErr.StatusCode, lastErr.Body)
 		return
 	}
 	// Set before any branch so the pass-through path below is a JSON body

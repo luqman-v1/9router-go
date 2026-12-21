@@ -437,6 +437,8 @@ func (h *ChatHandler) applyCapacityAdapter(ctx context.Context, comboModels []st
 // handleSingleModel resolves a single ModelInfo and forwards the request upstream.
 func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWriter, body []byte, modelInfo *ModelInfo, isStream bool, translateResponse bool) {
 	cw := newCommittedResponseWriter(w)
+	cw.stream = isStream
+	cw.responsesClient = translator.IsResponsesClient(ctx)
 	// The capability scan's decode rides ctx when nothing rewrote the body
 	// since; take it once instead of decoding the MB-class body again. Any
 	// rewrite in between (a trim, a media strip, a token saver) leaves the
@@ -474,7 +476,6 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 		}
 		var ue *upstreamError
 		if errors.As(result, &ue) {
-			cw.Header().Set("Content-Type", "application/json")
 			// Forward only Retry-After. ue.Header can also carry the failed
 			// upstream response's own framing headers (Content-Length,
 			// Transfer-Encoding); copying those makes the reply advertise a
@@ -487,8 +488,13 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 			if ra := clientRetryAfter(ue); ra != "" {
 				cw.Header().Set("Retry-After", ra)
 			}
+			if cw.stream {
+				writeSSEError(cw, ue.StatusCode, ue.Body)
+				return
+			}
+			cw.Header().Set("Content-Type", "application/json")
 			cw.WriteHeader(ue.StatusCode)
-			cw.Write(ue.Body)
+			_, _ = cw.Write(ue.Body)
 			return
 		}
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))
