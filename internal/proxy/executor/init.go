@@ -102,7 +102,7 @@ func RegisterAll() {
 	Register("azure", func() Executor { return ForwardAzure })
 	Register("commandcode", func() Executor { return ForwardCommandcode })
 	// Command Code Go: the OAuth sign-in's API key on the CLI's own
-	// /v1/generate lane with the 1.96.2 identity headers.
+	// /v1/generate lane with the 1.100.1 identity headers.
 	Register("commandcode-go", func() Executor { return ForwardCommandCodeGo })
 	// The documented Provider API surface: three lanes on one bearer, the lane
 	// chosen per model from the live catalogue's supported_endpoints.
