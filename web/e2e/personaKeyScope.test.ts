@@ -136,9 +136,21 @@ describe('persona page, per-key scope', () => {
       // the key editor fails here rather than passing on a sibling control.
       const keyPicker = page.getByLabel('API key', { exact: true })
       await keyPicker.waitFor({ timeout: SLOW })
-
-      // The created key is offered by name, which proves the view carries the
-      // key list the editor needs rather than rendering an empty picker.
+      // The picker's options are filled by JailbreakView's async /api/keys
+      // load; the label and the empty <select> render on first paint, so the
+      // label wait above does not cover it. A single immediate count read can
+      // observe 0 options when that fetch is slow under runner load. Wait for
+      // the key to actually appear in the picker before asserting the count.
+      await page.waitForFunction(
+        (selector) => {
+          const sel = document.querySelector(selector)
+          return sel
+            ? Array.from(sel.querySelectorAll('option')).some((o) => o.textContent?.includes('e2e-persona-key'))
+            : false
+        },
+        'select[aria-label="API key"]',
+        { timeout: SLOW },
+      )
       expect(await keyPicker.locator('option', { hasText: 'e2e-persona-key' }).count()).toBe(1)
     },
     SLOW,
