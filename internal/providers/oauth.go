@@ -32,9 +32,12 @@ type OAuthConnectionData struct {
 // OAuthTokenResponse is the JSON response from a token refresh endpoint.
 type OAuthTokenResponse struct {
 	AccessToken string `json:"access_token"`
-	ExpiresIn   int    `json:"expires_in"`
-	Scope       string `json:"scope,omitempty"`
-	TokenType   string `json:"token_type,omitempty"`
+	// Rotating providers (kimi-coding, qoder, codebuddy, cline) hand back a
+	// new refresh grant on every refresh; dropping it strands the stored one.
+	RefreshToken string `json:"refresh_token,omitempty"`
+	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope,omitempty"`
+	TokenType    string `json:"token_type,omitempty"`
 }
 
 // KnownOAuthConfigs maps provider IDs to their OAuth client configuration for token refresh.
@@ -195,9 +198,14 @@ func RefreshTokenWithContext(ctx context.Context, cfg OAuthClientConfig, refresh
 	}
 	values := url.Values{
 		"client_id":     {cfg.ClientID},
-		"client_secret": {cfg.ClientSecret},
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {refreshToken},
+	}
+	// Omit an empty client_secret the way internal/proxy/oauth standard.go
+	// does: public-client providers (kimi-coding, qoder, cline) are sent the
+	// parameter only when a secret is actually configured.
+	if cfg.ClientSecret != "" {
+		values.Set("client_secret", cfg.ClientSecret)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL, strings.NewReader(values.Encode()))
 	if err != nil {
@@ -275,8 +283,14 @@ func ParseRefreshResponse(body []byte) (*OAuthTokenResponse, error) {
 
 // BuildConnectionUpdate builds a partial ConnectionData map for DB update.
 func (r *OAuthTokenResponse) BuildConnectionUpdate() map[string]any {
-	return map[string]any{
+	update := map[string]any{
 		"accessToken": r.AccessToken,
 		"expiresAt":   time.Now().Add(time.Duration(r.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
+	// Only when rotated: omitting the key keeps the refresh token already
+	// stored on the connection instead of overwriting it with nothing.
+	if r.RefreshToken != "" {
+		update["refreshToken"] = r.RefreshToken
+	}
+	return update
 }
