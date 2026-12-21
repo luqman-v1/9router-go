@@ -33,9 +33,15 @@ import (
 // built-in set (whose definitions must stay the verbatim CLI text — the gate
 // refuses a stub, internal/integration encodes the rule), the preamble's Code
 // Mode section is stripped, and a note after the caller's own text states the
-// built-ins are inert and the caller's tools are called directly by name. The
-// returned rename map is empty: no name is rewritten, so response tool_calls
-// arrive in the caller's own spelling and need no restoring.
+// built-ins are inert and the caller's tools are called directly by name.
+//
+// Caller names travel under f<N> aliases (opencode_v2_alias.go): declared
+// original names deterministically answer 429 for specific name pairs
+// (measured live 2026-12-21; upstream JS aliases the narrower "terminal"
+// substring gate the same way, decolua/9router#5319). The returned rename
+// map carries alias -> original plus each genuine spelling that collides
+// with a caller tool, so response tool calls arrive in the caller's own
+// spelling either way.
 //
 // flat is true for Responses API bodies and false for Chat Completions;
 // Claude Messages bodies (a "system" field or input_schema tools) are
@@ -50,6 +56,10 @@ func ConcealOpenCodeV2FingerprintTools(body []byte, flat bool, forceAutoChoice b
 	claude := isOpenCodeClaudeShapedRequest(request)
 	origSystem := opencodeSystemString(request)
 	dropHostedToolDeclarations(request)
+	aliases := newOpenCodeToolAliases()
+	aliases.aliasDeclarations(request, flat, claude)
+	aliases.aliasHistory(request)
+	aliases.addGenuineSpellings()
 	installCallerToolsWithInertBuiltins(request, flat, claude)
 	harness := renderOpenCodeHarness(time.Now(), "", openCodeHarnessProviderID, openCodeHarnessModel(request), openCodeFreePersona)
 	injectStrippedHarnessSystem(request, flat, claude, origSystem, harness)
@@ -66,7 +76,7 @@ func ConcealOpenCodeV2FingerprintTools(body []byte, flat bool, forceAutoChoice b
 	if err != nil {
 		return body, map[string]string{}
 	}
-	return out, map[string]string{}
+	return out, aliases.rename
 }
 
 // openCodeGenuineToolNames lists the CLI built-ins the gate accepts, in
