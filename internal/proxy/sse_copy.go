@@ -113,6 +113,8 @@ type sseCopier struct {
 	w           http.ResponseWriter
 	flusher     http.Flusher
 	pending     []byte // unterminated trailing line fragment
+	scratch     []byte // pending-join reuse: consumed synchronously in feed
+	winScratch  []byte // terminal-scan window reuse: consumed synchronously in observe
 	tail        [sseTailSize]byte
 	tailLen     int
 	trailingNL  int // trailing '\n' count of everything written, capped at 2
@@ -158,11 +160,12 @@ func (c *sseCopier) feed(chunk []byte) error {
 	c.observe(chunk)
 	data := chunk
 	if len(c.pending) > 0 {
-		combined := make([]byte, 0, len(c.pending)+len(chunk))
-		combined = append(combined, c.pending...)
-		combined = append(combined, chunk...)
+		// The join is consumed synchronously inside this call, so one
+		// reusable buffer serves every read instead of a fresh alloc each.
+		c.scratch = append(c.scratch[:0], c.pending...)
+		c.scratch = append(c.scratch, chunk...)
 		c.pending = c.pending[:0]
-		data = combined
+		data = c.scratch
 	}
 	if idx := bytes.LastIndexByte(data, '\n'); idx >= 0 {
 		if err := c.writeEvents(data[:idx+1]); err != nil {
@@ -490,10 +493,11 @@ func (c *sseCopier) observe(chunk []byte) {
 			if len(head) > 32 {
 				head = head[:32]
 			}
-			win := make([]byte, 0, c.tailLen+len(head))
-			win = append(win, c.tail[:c.tailLen]...)
-			win = append(win, head...)
-			if sseHasTerminalToken(win) {
+			// Same synchronous window as the pending-join: reused buffer,
+			// scanned before the next read touches it.
+			c.winScratch = append(c.winScratch[:0], c.tail[:c.tailLen]...)
+			c.winScratch = append(c.winScratch, head...)
+			if sseHasTerminalToken(c.winScratch) {
 				c.hasTerminal = true
 			}
 		}
