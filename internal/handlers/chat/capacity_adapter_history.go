@@ -172,13 +172,17 @@ func itemContent(item any) any {
 	return m["parts"]
 }
 
+// stripHistoryForContextHook stands in for stripHistoryForContext in tests
+// that count trim passes.
+var stripHistoryForContextHook = stripHistoryForContext
+
 // adapterTrimmedBody returns the request body for a combo entry, trimmed when
 // that entry is a capacity-adapter model with a smaller context window.
 func adapterTrimmedBody(body []byte, entry string, adapterModels []string) []byte {
 	if !slices.Contains(adapterModels, entry) {
 		return body
 	}
-	return stripHistoryForContext(body, adapterContextWindow(entry))
+	return stripHistoryForContextHook(body, adapterContextWindow(entry))
 }
 
 // adapterTrimmedMap is adapterTrimmedBody for an already-decoded body.

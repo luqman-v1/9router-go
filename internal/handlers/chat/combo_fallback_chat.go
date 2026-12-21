@@ -265,6 +265,11 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			// memberCap bounds the failed accounts this entry may spend before
 			// the combo moves on; 0 keeps the exhaustive ten-connection walk.
 			memberCap := db.ComboMemberAttemptCapFor(settings, modelInfo.Provider)
+			// The trim is a pure function of (body, entry, adapterModels), none
+			// of which the walk changes: compute it once per entry, not once per
+			// connection attempt. The per-attempt unmarshal stays — applyJailbreak
+			// mutates the decoded map, so a fresh parse per attempt is load-bearing.
+			upstreamBodyJSON := adapterTrimmedBody(body, entry, adapterModels)
 			// Try up to 10 connections for this model entry
 			for connAttempt := 0; connAttempt < 10; connAttempt++ {
 				// The cap counts failed accounts, not iterations: a connection
@@ -334,7 +339,6 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				}
 
 				var upstreamBody map[string]any
-				upstreamBodyJSON := adapterTrimmedBody(body, entry, adapterModels)
 
 				if err := json.Unmarshal(upstreamBodyJSON, &upstreamBody); err != nil {
 					handlerutil.WriteJSONError(cw, http.StatusBadRequest, "failed to parse request body")
