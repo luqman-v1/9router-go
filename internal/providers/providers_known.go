@@ -1308,6 +1308,11 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	"sidehop": {
+		BaseURL:    "https://api.sidehop.com/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"trae": {
 		BaseURL:    "https://core-normal.trae.ai/api/remote/v1",
 		AuthHeader: "Authorization",

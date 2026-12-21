@@ -15,6 +15,7 @@ func RegisterAll() {
 	Register("totu-ai", func() Executor { return ForwardOpenAI })
 	Register("nodecode", func() Executor { return ForwardOpenAI })
 	Register("atlara", func() Executor { return ForwardOpenAI })
+	Register("sidehop", func() Executor { return ForwardOpenAI })
 	Register("orcarouter", func() Executor { return ForwardOpenAI })
 	Register("helbi", func() Executor { return ForwardOpenAI })
 	Register("deeprelay", func() Executor { return ForwardOpenAI })

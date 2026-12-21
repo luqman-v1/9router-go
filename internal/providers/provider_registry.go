@@ -2038,6 +2038,18 @@ var ProviderRegistry = map[string]ProviderMeta{
 		PassthroughModels: true,
 		ModelsFetcher:     &Fetcher{URL: "https://api.atlara.ai/v1/models", Type: "openai"},
 	},
+	"sidehop": {
+		ID:           "sidehop",
+		Name:         "Sidehop",
+		Alias:        "sidehop",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#19E76E",
+		Icon:         "hub",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://sidehop.com",
+		Notice:       &Notice{APIKeyURL: "https://sidehop.com/dashboard/keys/"},
+	},
 	"topaz": {
 		ID:           "topaz",
 		Name:         "Topaz",
