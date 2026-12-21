@@ -227,6 +227,33 @@ func ResolveMinimaxCodeResponseHeaderTimeout() (time.Duration, bool) {
 	return resolveResponseHeaderTimeout()
 }
 
+// NVIDIAResponseHeaderTimeoutEnv names the operator override for the NVIDIA
+// lane's response-header wait, in milliseconds.
+const NVIDIAResponseHeaderTimeoutEnv = "NVIDIA_RESPONSE_HEADERS_TIMEOUT_MS"
+
+// DefaultNVIDIAResponseHeaderTimeout is how long the NVIDIA lane waits for
+// response headers. NIM screens request media BEFORE emitting response
+// headers — for streaming and buffered requests alike — so the lane's
+// time-to-first-header legitimately runs minutes and outlives the shared
+// 2-minute bound: every vision request slower than that died as the router's
+// own 502 ("http2: timeout awaiting response headers", issue #3019) while
+// upstream decolua/9router — whose proxyFetch.js configures no headersTimeout
+// — still waited on undici's 300s default. The lane default matches it.
+const DefaultNVIDIAResponseHeaderTimeout = 5 * time.Minute
+
+// ResolveNVIDIAResponseHeaderTimeout reports the NVIDIA lane's response-header
+// wait. NVIDIA_RESPONSE_HEADERS_TIMEOUT_MS wins when it is a positive whole
+// number, clamped to the shared 30-minute ceiling; an unset, empty, invalid or
+// non-positive value keeps the undici-parity lane default. The shared
+// FETCH_CONNECT_TIMEOUT_MS deliberately does not reach this lane — that shared
+// bound is what starves it, so only the lane variable can move the wait.
+func ResolveNVIDIAResponseHeaderTimeout() time.Duration {
+	if timeout, ok := envTimeoutMS(NVIDIAResponseHeaderTimeoutEnv); ok {
+		return timeout
+	}
+	return DefaultNVIDIAResponseHeaderTimeout
+}
+
 // defaultHTTP2PingTimeout is how long a PING probe waits for an
 // acknowledgement before the connection is treated as dead. Matches upstream's
 // RELAY_HTTP2_PING_TIMEOUT default of 15s.

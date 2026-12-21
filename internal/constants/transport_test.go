@@ -322,3 +322,39 @@ func TestResolveMinimaxCodeResponseHeaderTimeout(t *testing.T) {
 		})
 	}
 }
+
+// TestResolveNVIDIAResponseHeaderTimeout pins the NVIDIA lane's wait (#3019):
+// the lane default is undici's headersTimeout default (5 minutes) because NIM
+// screens request media before emitting response headers, so the shared
+// 2-minute transport bound starves exactly this lane. The lane env wins when
+// it is a positive whole number (clamped to the shared ceiling); an unset,
+// empty, invalid or non-positive one falls back to the lane default. The
+// shared FETCH_CONNECT_TIMEOUT_MS does not reach this lane: that shared bound
+// is what starves it, so the lane default stands unless the operator names
+// the lane variable explicitly.
+func TestResolveNVIDIAResponseHeaderTimeout(t *testing.T) {
+	tests := []struct {
+		name   string
+		lane   string
+		shared string
+		want   time.Duration
+	}{
+		{name: "unset keeps the undici-parity lane default", lane: "", shared: "", want: DefaultNVIDIAResponseHeaderTimeout},
+		{name: "empty keeps the lane default", lane: "", shared: "600000", want: DefaultNVIDIAResponseHeaderTimeout},
+		{name: "lane env wins over the shared value", lane: "180000", shared: "60000", want: 3 * time.Minute},
+		{name: "zero falls back to the lane default", lane: "0", shared: "", want: DefaultNVIDIAResponseHeaderTimeout},
+		{name: "negative falls back to the lane default", lane: "-5", shared: "", want: DefaultNVIDIAResponseHeaderTimeout},
+		{name: "non-numeric falls back to the lane default", lane: "ten", shared: "", want: DefaultNVIDIAResponseHeaderTimeout},
+		{name: "above the ceiling is clamped", lane: "999999999", shared: "", want: maxResponseHeaderTimeout},
+		{name: "overflowing value is clamped", lane: "9223372036855", shared: "", want: maxResponseHeaderTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(NVIDIAResponseHeaderTimeoutEnv, tt.lane)
+			t.Setenv(ResponseHeaderTimeoutEnv, tt.shared)
+			if got := ResolveNVIDIAResponseHeaderTimeout(); got != tt.want {
+				t.Errorf("ResolveNVIDIAResponseHeaderTimeout() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

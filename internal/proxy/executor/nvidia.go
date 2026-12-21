@@ -6,6 +6,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
+
+	"9router/proxy/internal/constants"
+	"9router/proxy/internal/proxy"
 )
 
 // ForwardNvidia sanitizes the body NVIDIA NIM accepts before forwarding: the
@@ -16,10 +21,39 @@ import (
 // Port of upstream open-sse/translator/concerns/paramSupport.js nvidia rules
 // (PR #5247, hardened in decolua@2275bc0d; schema coercion and minimax
 // thinking in decolua@4bdec1c8).
+// nvidiaHeaderClientCache memoizes one derived client per (base client,
+// timeout), like minimaxCodeClientCache: a derivation clones the transport
+// chain and a clone starts with an empty connection pool, so a per-request
+// derivation would throw keep-alive away on every turn. The map is bounded by
+// the base clients the chat handler owns.
+var nvidiaHeaderClientCache sync.Map
+
+// nvidiaHeaderClient applies the NVIDIA lane's response-header wait to
+// req.Client. NIM screens request media before emitting response headers, for
+// streaming and buffered requests alike, so the lane's time-to-first-header
+// legitimately runs minutes and outlives the shared bound: every vision
+// request slower than that died as the router's own 502 while upstream still
+// waited on undici's 300s headersTimeout default (#3019). The base client —
+// with its proxy, relay and strict-proxy wiring — is never mutated.
+func nvidiaHeaderClient(req *Request) *http.Client {
+	timeout := constants.ResolveNVIDIAResponseHeaderTimeout()
+	key := struct {
+		client  *http.Client
+		timeout time.Duration
+	}{req.Client, timeout}
+	if cached, ok := nvidiaHeaderClientCache.Load(key); ok {
+		return cached.(*http.Client)
+	}
+	derived := proxy.WithResponseHeaderTimeout(req.Client, timeout)
+	actual, _ := nvidiaHeaderClientCache.LoadOrStore(key, derived)
+	return actual.(*http.Client)
+}
+
 func ForwardNvidia(w http.ResponseWriter, req *Request) error {
 	if len(req.Body) > 0 {
 		req.Body = sanitizeNIMBody(req.Body)
 	}
+	req.Client = nvidiaHeaderClient(req)
 	return ForwardOpenAI(w, req)
 }
 
