@@ -338,7 +338,15 @@
   )
   let selectedMediaCatalogItem = $derived.by(() => {
     if (!catalogLoaded || !selectedMedia) return null
-    return PROVIDER_CATALOG.find((p) => p.id === selectedMedia!.providerId) || null
+    const cat = PROVIDER_CATALOG.find((p) => p.id === selectedMedia!.providerId)
+    if (cat) return cat
+    // A custom provider node (a custom embedding, STT, …) is not in the
+    // catalog, so the catalog lookup returned null and the detail panel never
+    // opened for it (#3017). Build the catalog item from the node instead —
+    // the media tabs keep providerNodes loaded (READS_CONNECTIONS above).
+    const node = providerNodes.find((n) => n.id === selectedMedia!.providerId)
+    if (!node) return null
+    return { id: node.id, name: node.name, category: 'custom' as const }
   })
   let selectedProviderMeta = $derived.by(() => {
     if (selectedMedia && selectedMediaCatalogItem) {
