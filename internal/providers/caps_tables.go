@@ -65,6 +65,12 @@ var modelCapabilities = map[string]Capabilities{
 	"claude-opus-5-5-high":     {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-opus-5-5-medium":   {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-opus-5-5-low":      {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	// Opus/Sonnet 5.6 (upstream claude.js, v0.6.5 era — #3024): same shape as
+	// Opus 5.5 per upstream CLAUDE_5_6_CAPS, and unlike the 5-5 rows above the
+	// forcedToolChoice:false half IS expressible (ForcedToolChoice is read by
+	// the Claude request builder), so the 5-6 rows carry it.
+	"claude-opus-5-6":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-sonnet-5-6":        {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-opus-4.6":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-opus-4.7":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-opus-4-7":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
