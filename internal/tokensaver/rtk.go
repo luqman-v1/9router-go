@@ -163,7 +163,7 @@ func DeduplicateLines(s string) (string, bool) {
 // DetectCategory identifies the command or tool domain of the given text.
 func DetectCategory(s string) string {
 	trimmed := strings.TrimSpace(s)
-	// Git
+
 	if strings.HasPrefix(trimmed, "diff --git") || strings.HasPrefix(trimmed, "--- a/") ||
 		reGitLogLine.MatchString(trimmed) ||
 		strings.Contains(trimmed, "On branch ") ||
@@ -172,7 +172,7 @@ func DetectCategory(s string) string {
 		strings.Contains(trimmed, "Untracked files:") {
 		return "git"
 	}
-	// Build / Compiler
+
 	if reTsError.MatchString(trimmed) || strings.Contains(trimmed, "Found ") && strings.Contains(trimmed, " error") ||
 		reEsLintError.MatchString(trimmed) ||
 		strings.Contains(trimmed, "[vite]") || strings.Contains(trimmed, "[webpack]") ||
@@ -180,7 +180,7 @@ func DetectCategory(s string) string {
 		reGoBuildError.MatchString(trimmed) {
 		return "build"
 	}
-	// Test Runners
+
 	if (strings.Contains(trimmed, "PASS ") || strings.Contains(trimmed, "FAIL ")) && (strings.Contains(trimmed, "Test Suites:") || strings.Contains(trimmed, "Tests:")) ||
 		strings.Contains(trimmed, "expect(received).to") ||
 		strings.Contains(trimmed, "=== FAILURES ===") || strings.Contains(trimmed, "=== test session starts ===") ||
@@ -188,7 +188,7 @@ func DetectCategory(s string) string {
 		(strings.Contains(trimmed, "running ") && strings.Contains(trimmed, " tests\ntest ")) {
 		return "test"
 	}
-	// Package Managers
+
 	if strings.Contains(trimmed, "npm WARN") || strings.Contains(trimmed, "npm ERR!") ||
 		strings.Contains(trimmed, "packages are looking for funding") || strings.Contains(trimmed, "added ") && strings.Contains(trimmed, "packages in") ||
 		strings.Contains(trimmed, "Requirement already satisfied:") ||
@@ -196,7 +196,7 @@ func DetectCategory(s string) string {
 		strings.Contains(trimmed, "[bun]") || strings.Contains(trimmed, "bun install") {
 		return "package"
 	}
-	// Docker / System / Containers
+
 	if reDockerPsHeader.MatchString(trimmed) || reKubectlGetHeader.MatchString(trimmed) ||
 		strings.Contains(trimmed, "├──") || strings.Contains(trimmed, "└──") ||
 		isGrepOutput(trimmed) ||
@@ -353,7 +353,7 @@ func CompressTestOutput(s string, maxLines int) string {
 	lines := strings.Split(s, "\n")
 	hasFailures := strings.Contains(s, "FAIL") || strings.Contains(s, "failed")
 	if !hasFailures && len(lines) > maxLines {
-		// Summarize all-passed output
+
 		summaryLines := make([]string, 0, 5)
 		for _, l := range lines {
 			if strings.Contains(l, "passed") || strings.Contains(l, "PASS") || strings.Contains(l, "Tests:") || strings.Contains(l, "test result:") {
@@ -384,7 +384,7 @@ func CompressTestOutput(s string, maxLines int) string {
 
 // CompressPackageOutput collapses verbose package manager output.
 func CompressPackageOutput(s string, maxLines int) string {
-	// Collapse Requirement already satisfied
+
 	if rePipRequirement.MatchString(s) {
 		lines := strings.Split(s, "\n")
 		var nonReq []string
@@ -400,7 +400,7 @@ func CompressPackageOutput(s string, maxLines int) string {
 			s = fmt.Sprintf("... (%d packages already satisfied)\n", reqCount) + strings.Join(nonReq, "\n")
 		}
 	}
-	// Collapse cargo Compiling
+
 	if reCargoCompile.MatchString(s) {
 		lines := strings.Split(s, "\n")
 		var nonComp []string
@@ -416,7 +416,7 @@ func CompressPackageOutput(s string, maxLines int) string {
 			s = fmt.Sprintf("... (%d crates compiled)\n", compCount) + strings.Join(nonComp, "\n")
 		}
 	}
-	// Strip funding messages
+
 	lines := strings.Split(s, "\n")
 	filtered := make([]string, 0, len(lines))
 	for _, l := range lines {
@@ -550,7 +550,7 @@ func normalizeToolResult(s string) string {
 		lines[i] = strings.TrimRight(l, " 	")
 	}
 	s = strings.Join(lines, "\n")
-	// Trim trailing blank lines.
+
 	s = strings.TrimRight(s, "\n")
 	if s == orig || len(s) >= len(orig) {
 		return orig
@@ -587,7 +587,7 @@ func compressTestFailuresVerbatim(s string) (string, bool) {
 func compressPytestVerbatim(s string) (string, bool) {
 	idx := rePytestFailuresHdr.FindStringIndex(s)
 	if idx == nil {
-		// All-pass pytest run: leave untouched.
+
 		if rePytestBanner.MatchString(s) {
 			return s, true
 		}
@@ -601,7 +601,7 @@ func compressPytestVerbatim(s string) (string, bool) {
 func compressGoTestVerbatim(s string) (string, bool) {
 	lines := strings.Split(s, "\n")
 	if !reGoTestJSON.MatchString(s) {
-		// Plain go test text: keep FAIL blocks and summaries verbatim.
+
 		if !reGoTestFailLine.MatchString(strings.Join(lines, "\n")) {
 			return "", false
 		}
@@ -722,7 +722,6 @@ func compressTextWithTool(text string, toolName string, cfg RTKConfig) string {
 	return compressTextDetailed(text, "", toolName != "", cfg).Text
 }
 
-// compressTextWithToolDetailed is compressTextWithTool with the metrics.
 func compressTextWithToolDetailed(text string, toolName string, cfg RTKConfig) RTKCompressResult {
 	return compressTextDetailed(text, "", toolName != "", cfg)
 }
@@ -798,7 +797,6 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 	matched := ""
 	curr := text
 
-	// 1. Line deduplication
 	if cfg.Deduplicate {
 		if deduped, did := DeduplicateLines(curr); did {
 			curr = deduped
@@ -833,12 +831,7 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 			}
 		}
 	} else if out, id, claimed := compressBuildLane(trimmed, command, cfg); claimed {
-		// 2b. Command-known build lanes (build-go/build-cpp/build-ninja):
-		// collapses that need state across lines the JSON rule schema cannot
-		// express. The lane claims the command whenever its filter is
-		// enabled, so a sub-threshold body passes through untouched (curr
-		// keeps the pre-normalization base) instead of falling through to
-		// the generic filter.
+
 		if id != "" {
 			curr = out
 			cat = "build"
@@ -996,7 +989,7 @@ func compressTextDetailed(text string, command string, normalizeKnown bool, cfg 
 	// 4. Character truncation if still over maxChars (raw cap; smart line
 	// truncation is disabled upstream, so no head/tail line truncation here)
 	if len(curr) > maxChars {
-		// Cut at newline boundary near maxChars if possible
+
 		cutIdx := maxChars
 		if idx := strings.LastIndex(curr[:maxChars], "\n"); idx > maxChars/2 {
 			cutIdx = idx

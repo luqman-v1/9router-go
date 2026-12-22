@@ -162,7 +162,6 @@ func dedupField(container map[string]any, field, name string, idx int, first map
 	return false
 }
 
-// dedupParts walks the text blocks of an array-shaped payload.
 func dedupParts(parts []any, idx int, first map[string]dedupOrigin) bool {
 	changed := false
 	for _, part := range parts {
@@ -183,8 +182,6 @@ func dedupParts(parts []any, idx int, first map[string]dedupOrigin) bool {
 	return changed
 }
 
-// dedupString folds one payload: the first occurrence of a hash is recorded,
-// every later one is replaced when the reference is meaningfully smaller.
 func dedupString(container map[string]any, field, s string, idx int, first map[string]dedupOrigin) bool {
 	if len(s) < DedupMinSize || len(s) > DedupMaxPayloadBytes {
 		return false
@@ -207,8 +204,6 @@ func dedupString(container map[string]any, field, s string, idx int, first map[s
 	return true
 }
 
-// dedupToolName resolves a result's tool name: the name on the result itself,
-// or the one recorded for the call id it answers.
 func dedupToolName(name, callID any, toolMap map[string]string) string {
 	if s, ok := name.(string); ok && s != "" {
 		return s
@@ -233,7 +228,6 @@ func dedupPreview(s string) string {
 	return line
 }
 
-// dedupStub builds the reference that replaces a repeated payload.
 func dedupStub(size int, hash string, messagesBack int, preview string) string {
 	return fmt.Sprintf("[duplicate tool output — identical to the result %d message(s) earlier in this conversation; size %d bytes, sha256 %s; first copy began: %q]",
 		messagesBack, size, hash[:12], preview)
