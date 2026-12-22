@@ -13,6 +13,7 @@
   import Menu from '../../lib/ui/Menu.svelte'
   import MenuItem from '../../lib/ui/MenuItem.svelte'
   import { isConnectionError } from './types'
+  import { tabNeighbor } from './reorder'
   import { isBannedConnection, appealUrl } from '../../lib/ban'
   import { planLabel } from '../../lib/planBadge'
   import { proxyBadgeInfo } from './proxyBadge'
@@ -515,14 +516,18 @@ let supportsReconnect = $derived(
   // The in-flight flag also stops a second click from firing a swap computed
   // from the same stale list (last-write-wins, so the list appeared frozen).
   async function swapPriority(idx: number, delta: -1 | 1) {
-    const conn = providerConnections[idx]
+    // The chevrons act on the filtered tab: the row and its neighbour both
+    // come from tabConnections, and the server swaps exactly those two ids.
+    // Picking the neighbour from providerConnections walks the row past a
+    // hidden error/banned row instead of the visible one (issue #2905).
+    const conn = tabConnections[idx]
     if (!conn || reorderingConnId) return
-    const target = providerConnections[idx + delta]
+    const target = tabNeighbor(tabConnections, idx, delta)
     if (!target) return
 
     reorderingConnId = conn.id
     try {
-      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
+      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down', target.id)
       onRefresh()
     } catch (err) {
       alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -900,7 +905,7 @@ let supportsReconnect = $derived(
       <div class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
         {#each tabConnections as conn, idx (conn.id)}
           {@const isFirst = idx === 0}
-          {@const isLast = idx === providerConnections.length - 1}
+          {@const isLast = idx === tabConnections.length - 1}
           {@const isSelected = selectedConnIds.includes(conn.id)}
           {@const status = oneByOneStatuses[conn.id]}
           {@const specificData = conn.providerSpecificData as Record<string, unknown> | undefined}
