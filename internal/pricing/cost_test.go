@@ -681,3 +681,16 @@ func TestCalculateCost_WithoutLongContext(t *testing.T) {
 		t.Errorf("cost = %v, want %v", got, want)
 	}
 }
+
+// TestDeepSeekV4ProOffPeakPricing pins the refreshed canonical row
+// (decolua@1e690018): $0.66 in / $1.98 out / $0.022 cached per 1M tokens.
+func TestDeepSeekV4ProOffPeakPricing(t *testing.T) {
+	p, ok := GetPricingForModel("nvidia", "deepseek-ai/deepseek-v4-pro")
+	if !ok {
+		t.Fatal("deepseek-v4-pro missing from the canonical pricing table")
+	}
+	if p.InputPer1M != 0.66 || p.OutputPer1M != 1.98 || p.CachedPer1M != 0.022 ||
+		p.ReasoningPer1M != 1.98 || p.CacheCreationPer1M != 0.66 {
+		t.Errorf("deepseek-v4-pro rates = %+v, want in 0.66 / out 1.98 / cached 0.022 / reasoning 1.98 / cache_creation 0.66", p)
+	}
+}

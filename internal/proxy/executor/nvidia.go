@@ -23,6 +23,14 @@ func ForwardNvidia(w http.ResponseWriter, req *Request) error {
 	return ForwardOpenAI(w, req)
 }
 
+// nimForceNonEmptyContentModels lists the NIM models that reject an assistant
+// message whose content is empty unless the template is told to substitute
+// one. Port of upstream transport.quirks.forceNonEmptyContentModels on the
+// nvidia registry entry (decolua@1e690018, v0.6.5).
+var nimForceNonEmptyContentModels = map[string]struct{}{
+	"nvidia/nemotron-3.5-lightning-30b-a3b": {},
+}
+
 // nimRejectedParams are the top-level params NVIDIA NIM answers 400 for. NIM
 // is OpenAI-compatible but not OpenAI: a client (Claude Code, the Codex CLI)
 // sends its own metadata, cache key and tier alongside the prompt, and NIM's
@@ -56,6 +64,9 @@ func sanitizeNIMBody(raw []byte) []byte {
 	if normalizeNIMReasoning(body) {
 		modified = true
 	}
+	if applyNIMForceNonEmptyContent(body) {
+		modified = true
+	}
 	if dropNIMMinimaxThinking(body) {
 		modified = true
 	}
@@ -71,6 +82,22 @@ func sanitizeNIMBody(raw []byte) []byte {
 		return raw
 	}
 	return out
+}
+
+// applyNIMForceNonEmptyContent sets chat_template_kwargs.force_nonempty_content
+// for the allowlisted models, keeping any kwargs the caller already sent.
+func applyNIMForceNonEmptyContent(body map[string]any) bool {
+	model, _ := body["model"].(string)
+	if _, ok := nimForceNonEmptyContentModels[model]; !ok {
+		return false
+	}
+	kwargs, ok := body["chat_template_kwargs"].(map[string]any)
+	if !ok {
+		kwargs = map[string]any{}
+	}
+	kwargs["force_nonempty_content"] = true
+	body["chat_template_kwargs"] = kwargs
+	return true
 }
 
 // normalizeNIMReasoning renames an assistant turn's `reasoning` to
