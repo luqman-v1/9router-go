@@ -32,9 +32,50 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 	}
 	var body struct {
 		Direction string `json:"direction"`
+		TargetID  string `json:"targetId"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+
+	// The status-tab chevrons name the visible neighbour explicitly: the pool's
+	// own next row can be a hidden error/banned row the tab does not show
+	// (#2905). A request with targetId swaps exactly those two rows; the
+	// direction form stays as the fallback for callers that predate it.
+	if targetID := strings.TrimSpace(body.TargetID); targetID != "" {
+		conn, err := h.Repo.GetProviderConnectionByID(id)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if conn == nil {
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "connection not found")
+			return
+		}
+		target, err := h.Repo.GetProviderConnectionByID(targetID)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if target == nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "target connection not found")
+			return
+		}
+		if target.Provider != conn.Provider {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "target connection belongs to another provider")
+			return
+		}
+		if err := h.Repo.ReorderProviderConnectionsBetween(conn.Provider, id, targetID); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		conns, err := h.Repo.GetProviderConnections(conn.Provider, false)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": conns})
 		return
 	}
 
