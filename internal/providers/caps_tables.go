@@ -52,25 +52,23 @@ var modelCapabilities = map[string]Capabilities{
 	// the translator drops thinking on any turn that asked for no reasoning,
 	// which Anthropic answers with a 400 on the thinking.type field.
 	//
-	// DEFERRED, not forgotten: upstream's forcedToolChoice:false has no
-	// Capabilities field and nothing on the request path reads it, so it
-	// cannot be expressed. It marks these models as rejecting tool_choice
-	// "any"/forced pinning — a request that forces a tool choice on them is
-	// answered with a 400 from the upstream provider. Adding the field means
-	// adding it to the Anthropic request builder too; until then these entries
-	// are knowingly incomplete on that one flag.
-	"claude-opus-5-5":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-max":      {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-thinking": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-high":     {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-medium":   {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-opus-5-5-low":      {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	// forcedToolChoice:false (Capabilities.ForcedToolChoice) marks these
+	// models as rejecting tool_choice "any"/forced pinning — a request that
+	// forces a tool choice on them is answered with a 400 from the upstream
+	// provider. The Claude request builder downgrades the pinned choice.
+	"claude-opus-5-5":          {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-opus-5-5-max":      {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-opus-5-5-thinking": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-opus-5-5-high":     {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-opus-5-5-medium":   {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-opus-5-5-low":      {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
 	// Opus/Sonnet 5.6 (upstream claude.js, v0.6.5 era — #3024): same shape as
 	// Opus 5.5 per upstream CLAUDE_5_6_CAPS, and unlike the 5-5 rows above the
 	// forcedToolChoice:false half IS expressible (ForcedToolChoice is read by
 	// the Claude request builder), so the 5-6 rows carry it.
-	"claude-opus-5-6":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-6":        {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-opus-5-6":   {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-sonnet-5-6": {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+
 	"claude-opus-4.6":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-opus-4.7":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-opus-4-7":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
@@ -86,23 +84,17 @@ var modelCapabilities = map[string]Capabilities{
 	// variants fell through to the *claude*sonnet* pattern and lost the 1M
 	// window. Extended in place rather than duplicated.
 	//
-	// DEFERRED, not forgotten: upstream sets thinkingOffType:"between_tools"
-	// and forcedToolChoice:false on these five ids, and Capabilities has no
-	// field for either — nothing on the request path reads them. Lost means:
-	//   - thinkingOffType — these models only end a thinking block between
-	//     tool calls; a turn that closes thinking at the end of the turn gets
-	//     a 400 from Anthropic on the thinking block shape.
-	//   - forcedToolChoice:false — the models reject forced tool_choice
-	//     pinning ("any"/a named tool); a pinned choice gets a 400 from the
-	//     upstream provider.
-	// Adding either field means teaching the Anthropic request builder to
-	// emit them, so these entries are knowingly incomplete on those flags.
-	"claude-sonnet-5-5":                {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-thinking":       {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-high":           {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-medium":         {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-low":            {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"claude-sonnet-5-5-max":            {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
+	// thinkingOffType:"between_tools" — these models only end a thinking
+	// block between tool calls; a turn that closes thinking at the end of the
+	// turn gets a 400 from Anthropic on the thinking block shape.
+	// forcedToolChoice:false — the models reject forced tool_choice pinning
+	// ("any"/a named tool); the Claude request builder downgrades it.
+	"claude-sonnet-5-5":                {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingOffType: "between_tools", ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-sonnet-5-5-thinking":       {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingOffType: "between_tools", ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-sonnet-5-5-high":           {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingOffType: "between_tools", ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-sonnet-5-5-medium":         {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingOffType: "between_tools", ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-sonnet-5-5-low":            {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingOffType: "between_tools", ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
+	"claude-sonnet-5-5-max":            {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingOffType: "between_tools", ForcedToolChoice: new(false), ContextWindow: 1000000, MaxOutput: 128000},
 	"gemini-4-neon":                    {Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ContextWindow: 1000000, MaxOutput: 65536},
 	"gemini-4-neon-high":               {Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ContextWindow: 1000000, MaxOutput: 65536},
 	"gemini-4-neon-xhigh":              {Vision: true, PDF: true, AudioInput: true, VideoInput: true, Reasoning: true, Search: true, Tools: true, ContextWindow: 1000000, MaxOutput: 65536},
