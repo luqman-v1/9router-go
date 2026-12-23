@@ -72,6 +72,10 @@ func setupEmbeddingsTestDB(t *testing.T) (*sql.DB, func()) {
 			value TEXT NOT NULL,
 			PRIMARY KEY (scope, key)
 		)`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			id INTEGER PRIMARY KEY,
+			data TEXT NOT NULL
+		)`,
 	}
 
 	for _, query := range schemas {
