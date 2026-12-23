@@ -14,12 +14,8 @@ import (
 	"9router/proxy/internal/proxy/oauth"
 )
 
-// errRefreshRefused stands in for a refresh token the provider will not honour.
 var errRefreshRefused = errors.New("refresh token revoked")
 
-// stubOllamaUsage repoints the ollama quota endpoints at a test server. ollama
-// is the one usage fetcher with both endpoints behind package vars, so it is
-// the cheapest seam for exercising the generic refresh-then-read handler.
 func stubOllamaUsage(t *testing.T, usageURL, meURL string) {
 	t.Helper()
 	previousUsage, previousMe := ollamaUsageURL, ollamaMeURL
@@ -27,8 +23,6 @@ func stubOllamaUsage(t *testing.T, usageURL, meURL string) {
 	t.Cleanup(func() { ollamaUsageURL, ollamaMeURL = previousUsage, previousMe })
 }
 
-// hasQuotaRow reports whether a usage response carries a named quota row, so a
-// test asserts on the reading instead of on a raw JSON substring.
 func hasQuotaRow(body, name string) bool {
 	var payload struct {
 		Quotas map[string]jsontext.Value `json:"quotas"`
@@ -40,8 +34,6 @@ func hasQuotaRow(body, name string) bool {
 	return ok
 }
 
-// registerStubRefresher installs a process-wide refresher for a synthetic
-// provider and restores the previous registration afterwards.
 func registerStubRefresher(t *testing.T, provider string, fn oauth.Refresher) {
 	previous := oauth.Get(provider)
 	oauth.Register(provider, fn)

@@ -7,11 +7,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// "Did this request use the proxy?" has to be answerable from one usage line,
-// and answered in terms an operator recognises. It was neither: the only proxy
-// log was once-per-pool at debug level, and even the pool id that eventually
-// replaced it is a UUID nobody maps to a name in the dashboard.
-
 func TestResolveEgress_ReportsThePathARequestLeftBy(t *testing.T) {
 	tests := []struct {
 		name      string

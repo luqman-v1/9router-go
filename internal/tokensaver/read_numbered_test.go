@@ -18,8 +18,6 @@ import (
 // parity gap this file pins: the shape is truncated the way upstream truncates
 // it, and every other read/grep result stays byte-for-byte intact.
 
-// numberedDump builds a Cursor/Codex read_file result: every line is prefixed
-// with its line number.
 func numberedDump(lines int) string {
 	parts := make([]string, 0, lines)
 	for i := 1; i <= lines; i++ {
@@ -28,8 +26,6 @@ func numberedDump(lines int) string {
 	return strings.Join(parts, "\n")
 }
 
-// plainDump builds a result of the same size whose content is not
-// line-numbered.
 func plainDump(lines int) string {
 	parts := make([]string, 0, lines)
 	for i := 1; i <= lines; i++ {
@@ -38,13 +34,6 @@ func plainDump(lines int) string {
 	return strings.Join(parts, "\n")
 }
 
-// toolBody builds an OpenAI Chat Completions body whose tool result belongs
-// to a tool with the given name.
-//
-// The tool name is on the assistant's tool_calls, which is where the OpenAI
-// wire format puts it — the protected-tool list is keyed on that name, so the
-// name has to travel through the tool_call id for the test to exercise the
-// real path.
 func toolBody(t *testing.T, toolName string, content string) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
@@ -75,7 +64,6 @@ func toolBody(t *testing.T, toolName string, content string) []byte {
 	return body
 }
 
-// toolContent extracts the tool result's content from a compressed body.
 func toolContent(t *testing.T, body []byte) string {
 	t.Helper()
 	var decoded struct {

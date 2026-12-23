@@ -230,9 +230,6 @@ func TestApplyMerge(t *testing.T) {
 	})
 }
 
-// assertOrder walks want in sequence and fails on the first part that is missing
-// or out of order. Position is the contract here: the file is read top to bottom
-// and every failure above was a reordering, not a disappearance.
 func assertOrder(t *testing.T, got string, want []string) {
 	t.Helper()
 	at := -1

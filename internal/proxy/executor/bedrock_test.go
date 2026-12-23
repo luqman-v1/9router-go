@@ -45,7 +45,6 @@ func newBedrockUpstream(t *testing.T, reply func(w http.ResponseWriter)) (*httpt
 	return srv, wire
 }
 
-// bedrockChunks builds an EventStream body from raw Anthropic / Chat Completions events.
 func bedrockChunks(events ...string) []byte {
 	var body []byte
 	for _, event := range events {
@@ -407,7 +406,6 @@ func TestForwardBedrock_RejectsAnUnvalidatedRegion(t *testing.T) {
 	}
 }
 
-// ssePayloads extracts the payload of every "data:" frame in an SSE body.
 func ssePayloads(t *testing.T, body string) []string {
 	t.Helper()
 	var payloads []string

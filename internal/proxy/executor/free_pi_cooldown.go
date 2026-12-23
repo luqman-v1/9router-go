@@ -5,8 +5,6 @@ import (
 	"time"
 )
 
-// --- reset cooldown -------------------------------------------------------
-
 type freePiCooldownEntry struct {
 	at time.Time
 }
@@ -33,8 +31,6 @@ func freePiResetAllowed(accountKey string, now time.Time) bool {
 	return true
 }
 
-// freePiPruneCooldownsLocked drops expired entries so the map cannot grow
-// without bound. Callers must hold freePiCooldownMu.
 func freePiPruneCooldownsLocked(now time.Time) {
 	if len(freePiCooldowns) < freePiCooldownEntries {
 		for k, e := range freePiCooldowns {
@@ -64,9 +60,6 @@ func freePiPruneCooldownsLocked(now time.Time) {
 	}
 }
 
-// resetFreePiCooldownsForTest clears the cooldown bookkeeping. Test-only seam:
-// the map is process-global, so tests would otherwise leak state into each
-// other and start failing on the cooldown rather than the behaviour.
 func resetFreePiCooldownsForTest() {
 	freePiCooldownMu.Lock()
 	defer freePiCooldownMu.Unlock()

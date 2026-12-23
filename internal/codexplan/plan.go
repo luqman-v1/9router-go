@@ -1,21 +1,3 @@
-// Package codexplan resolves the ChatGPT plan tier a Codex connection is
-// seated on, for both the request path and the dashboard.
-//
-// The tier is stored twice: `providerSpecificData.chatgptPlanType` is written
-// at OAuth/import time (and refreshed from live usage by the dashboard's plan
-// sync), while the access token itself carries a `chatgpt_plan_type` claim.
-// The stored value goes stale the moment an account changes tier, so the claim
-// wins and the stored value is the fallback.
-//
-// This package is the single resolver. It used to live as a package-private
-// helper in internal/handlers/media (image generation only); chat rotation
-// needs the same answer, so the resolver moved here and both callers read it.
-//
-// It deliberately depends on nothing but the standard library: internal/db
-// parses the settings row and needs IsRankableTier, and internal/db cannot
-// import a package that reaches back into it. Callers pass the two fields the
-// resolver reads (the credential and the stored providerSpecificData) instead
-// of a connection struct.
 package codexplan
 
 import (
@@ -25,9 +7,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// authClaimKey is the namespaced claim block OpenAI puts the ChatGPT account
-// metadata in. The claims live there rather than at the JWT root; root-level
-// account_id/plan_type are kept as the legacy fallback by the OAuth importer.
 const authClaimKey = "https://api.openai.com/auth"
 
 // StoredKey is the providerSpecificData field the dashboard's plan sync writes.
@@ -92,9 +71,6 @@ func AccountID(credential string, psd map[string]any) string {
 	return ""
 }
 
-// claim reads one string field out of the token's namespaced auth block.
-// Signature verification is the token endpoint's job; these claims are routing
-// metadata read off TLS-delivered tokens, never an authorization check.
 func claim(credential, key string) string {
 	auth := AuthClaims(credential)
 	if auth == nil {

@@ -66,9 +66,6 @@ func TestPatchTOMLNeverWritesDocumentStrictParserRejects(t *testing.T) {
 	t.Logf("%d documents patched, %d refused before writing", patched, rejected)
 }
 
-// randomValidTOML returns a document the strict parser accepts, or "" when the
-// draw produced a duplicate table. Biased toward the key/table overlaps the
-// pre-splice check exists for.
 func randomValidTOML(rng *rand.Rand) string {
 	var b strings.Builder
 	if rng.Intn(2) == 0 {

@@ -14,7 +14,6 @@ import (
 	"9router/proxy/internal/browsercookies"
 )
 
-// stubBrowserCookiesRead stands in for the reading of a browser's cookies.
 func stubBrowserCookiesRead(t *testing.T, result *browsercookies.Result, err error) {
 	t.Helper()
 	previous := browserCookiesRead
@@ -24,10 +23,6 @@ func stubBrowserCookiesRead(t *testing.T, result *browsercookies.Result, err err
 	}
 }
 
-// stubBrowserCookiesFindDB stands in for the search for a browser's database.
-//
-// The search is a walk of the machine's own directories, and a test cannot
-// rely on what is installed on the machine it runs on.
 func stubBrowserCookiesFindDB(t *testing.T, path string, err error) {
 	t.Helper()
 	previous := browserCookiesFindDB

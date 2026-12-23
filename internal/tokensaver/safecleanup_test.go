@@ -93,8 +93,6 @@ func TestSafeCleanupLeavesFencedCodeByteIdentical(t *testing.T) {
 	}
 }
 
-// jsonString encodes s as one JSON string value (the tests build request
-// bodies by hand, so the encoder owns the escaping).
 func jsonString(s string) string {
 	b, err := json.Marshal(s)
 	if err != nil {

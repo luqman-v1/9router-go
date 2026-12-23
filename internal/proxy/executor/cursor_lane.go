@@ -44,8 +44,6 @@ const (
 	cursorModelsCacheTTL        = 5 * time.Minute
 )
 
-// cursorLaneTime is the lane's clock (checksum timestamp, metadata, DPoP
-// iat). A var so tests pin it.
 var cursorLaneTime = time.Now
 
 // ForwardCursor serves a Cursor model request on the AgentService or
@@ -105,12 +103,8 @@ func ForwardCursor(w http.ResponseWriter, req *Request) error {
 	return cursorForwardChat(w, req, &body, client, headers)
 }
 
-// cursorH2ClientFactory builds the lane's HTTP/2 client. A var so tests can
-// point the lane at a local HTTP/2 server.
 var cursorH2ClientFactory = cursorH2Client
 
-// Lane endpoints, as vars so tests can point them at a local HTTP/2 server
-// (the hosts are Cursor's own; there is no staging host).
 var (
 	cursorChatTargetURL   = cursorChatURL
 	cursorAgentTargetURL  = cursorAgentURL
@@ -149,9 +143,6 @@ func cursorH2Client(req *Request) (*http.Client, error) {
 	return &http.Client{Transport: tr}, nil
 }
 
-// cursorProxyURLFor reports the egress proxy this attempt must dial: the
-// connection's resolved URL first (relay-free by construction), then the
-// URL the request's own client would dial for the target.
 func cursorProxyURLFor(req *Request, target string) string {
 	if req.ProxyURL != "" {
 		return req.ProxyURL
@@ -266,9 +257,6 @@ func cursorConnectThroughProxy(ctx context.Context, proxyURL, targetHost string)
 	return tlsConn, nil
 }
 
-// ─── SSE plumbing shared by both lanes ──────────────────────────────────────
-
-// cursorNewRequest builds the Connect POST for a lane URL.
 func cursorNewRequest(ctx context.Context, laneURL string, headers http.Header, frame []byte) (*http.Request, error) {
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, laneURL, bytes.NewReader(frame))
 	if err != nil {
@@ -288,9 +276,6 @@ func cursorNewRequest(ctx context.Context, laneURL string, headers http.Header, 
 	return hreq, nil
 }
 
-// cursorSSEEmitter writes OpenAI-shaped SSE frames with a flush per frame,
-// mirrors them into the response buffer, accumulates usage for the
-// recorder, and stamps TTFT on the first client-visible frame.
 type cursorSSEEmitter struct {
 	w       http.ResponseWriter
 	flusher http.Flusher
@@ -321,7 +306,6 @@ func (e *cursorSSEEmitter) emit(chunk map[string]any) error {
 	return nil
 }
 
-// cursorChunkSkeleton renders one chat.completion.chunk frame.
 func cursorChunkSkeleton(id string, created int64, model string, delta map[string]any, finish *string, usage map[string]any) map[string]any {
 	choice := map[string]any{"index": 0, "delta": delta}
 	if finish != nil {
@@ -342,14 +326,11 @@ func cursorChunkSkeleton(id string, created int64, model string, delta map[strin
 	return chunk
 }
 
-// cursorWriteDone terminates an SSE stream.
 func cursorWriteDone(w http.ResponseWriter) error {
 	_, err := io.WriteString(w, "data: [DONE]\n\n")
 	return err
 }
 
-// cursorFramePump drains Connect frames off a response body. The callback
-// returns false to stop early (a terminal error frame was handled).
 func cursorFramePump(ctx context.Context, body io.Reader, onFrame func(payload []byte) bool) error {
 	var pending []byte
 	buf := make([]byte, 32<<10)
@@ -380,10 +361,6 @@ func cursorFramePump(ctx context.Context, body io.Reader, onFrame func(payload [
 	}
 }
 
-// ─── Chat lane ──────────────────────────────────────────────────────────────
-
-// cursorForwardChat runs the ChatService stream and maps it to an
-// OpenAI-shaped SSE stream (or one completion for stream:false).
 func cursorForwardChat(w http.ResponseWriter, req *Request, body *cursorChatRequest, client *http.Client, headers http.Header) error {
 	ctx := req.Ctx
 	if ctx == nil {
@@ -437,7 +414,6 @@ func cursorForwardChat(w http.ResponseWriter, req *Request, body *cursorChatRequ
 	return acc.finish(req)
 }
 
-// cursorChatAccumulator maps ChatService frames onto SSE chunks.
 type cursorChatAccumulator struct {
 	emitter      *cursorSSEEmitter
 	responseID   string

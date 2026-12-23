@@ -10,19 +10,6 @@ import (
 	"strings"
 )
 
-// prepareInboundThinking is the inbound half of the unified pipeline: it
-// strips content types the model rejects, injects the operator's
-// providerThinking override, drops a thinking block the conversation shape
-// invalidates, and captures the client's reasoning intent before any
-// converter rewrites the body.
-//
-// It returns the (possibly rewritten) body, the suffix-free wire model, and
-// the captured intent. The fast path leaves the body byte-identical.
-//
-// claudeClient says the client speaks the Claude Messages wire, so the
-// operator override is written in the Claude dialect: that wire has no
-// reasoning_effort field, and Anthropic answers an unknown top-level field
-// with a 400.
 func (h *ChatHandler) prepareInboundThinking(ctx context.Context, provider, model string, body []byte, claudeClient bool) ([]byte, string, *thinking.Intent) {
 	wireModel, suffixIntent := thinking.ParseSuffix(model)
 	if carried := thinking.SuffixIntentFromContext(ctx); carried != nil {
@@ -80,19 +67,6 @@ func (h *ChatHandler) injectProviderThinking(ctx context.Context, provider strin
 	return h.injectProviderThinkingMode(h.providerThinkingMode(ctx, provider), m, false, provider, "")
 }
 
-// injectProviderThinkingMode applies an operator override that was already
-// read, so the per-request path reads the settings once instead of twice.
-// The bool reports whether a field was written.
-//
-// The dialect follows the client. A Claude client sends the Claude wire, and
-// that wire has no reasoning_effort field: Anthropic answers an unknown
-// top-level field with a 400. So the override is written as the Claude
-// dialect there — a disabled thinking block, an adaptive block with an
-// effort, or an enabled block with a budget.
-//
-// The guard is per dialect: the operator fills a gap the client left in that
-// dialect, and where two dialects collide the precedence is Extract's, not
-// the override's.
 func (h *ChatHandler) injectProviderThinkingMode(mode string, m map[string]any, claudeClient bool, provider, model string) bool {
 	mode, valid := thinking.NormalizeProviderThinkingMode(mode)
 	if !valid || mode == "auto" {
@@ -121,12 +95,6 @@ func (h *ChatHandler) injectProviderThinkingMode(mode string, m map[string]any, 
 	return false
 }
 
-// providerThinkingMode reads settings.providerThinking[provider].mode.
-//
-// The overrides are read once per request and travel on the context, so a
-// request that tries several connections does not re-read the settings row
-// once per attempt. A caller that carries no context falls back to the
-// repository.
 func (h *ChatHandler) providerThinkingMode(ctx context.Context, provider string) string {
 	if mode, ok := thinking.ProviderThinkingMode(ctx, provider); ok {
 		return mode
@@ -145,9 +113,6 @@ func (h *ChatHandler) providerThinkingMode(ctx context.Context, provider string)
 	return strings.TrimSpace(pt.Mode)
 }
 
-// withProviderThinkingModes puts the operator's providerThinking overrides on
-// the request context. It reads the settings row once, before the request
-// picks a connection.
 func (h *ChatHandler) withProviderThinkingModes(ctx context.Context) context.Context {
 	if h == nil || h.Repo == nil {
 		return ctx

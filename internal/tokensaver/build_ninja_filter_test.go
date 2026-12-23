@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// ninjaProgressRun builds n `[N/M]` progress lines numbered from from.
 func ninjaProgressRun(from, to, total int) string {
 	var sb strings.Builder
 	for i := from; i <= to; i++ {

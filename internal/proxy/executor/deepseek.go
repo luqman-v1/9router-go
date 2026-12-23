@@ -42,11 +42,6 @@ func DowngradeRejectedToolChoice(body []byte, status int, detail []byte) ([]byte
 	return rewritten, true
 }
 
-// deepSeekThinkingDisabled reports whether the request explicitly turns
-// DeepSeek's thinking mode off. V4 models think by default, so on the Chat
-// Completions wire the only ways to disable it are a top-level `thinking.type`
-// of "disabled" or a reasoning_effort of "none".
-
 func deepSeekThinkingDisabled(reqMap map[string]any) bool {
 	if t, ok := reqMap["thinking"].(map[string]any); ok {
 		if typ, _ := t["type"].(string); typ == "disabled" {

@@ -18,13 +18,6 @@ func jsonMarshal(v any) ([]byte, error) {
 	return json.Marshal(v, json.Deterministic(true))
 }
 
-// enableHeadroomBuiltin turns in-flight compression on with the in-process
-// engine, which is what a fresh install gets when an operator flips the switch
-// without installing headroom-ai.
-//
-// It goes through PUT /api/settings, the same route the dashboard uses, rather
-// than a repository call: the point of the smoke test is that the operator's
-// actual gesture ends up compressing the request.
 func enableHeadroomBuiltin(t *testing.T, env *Env) {
 	t.Helper()
 	res := env.Put(t, "/api/settings", map[string]any{
@@ -44,19 +37,6 @@ func enableHeadroomBuiltin(t *testing.T, env *Env) {
 	}
 }
 
-// assertCompressionRecorded proves the usage page can see the compression the
-// request just received.
-//
-// The analytics row is written only when SavedTokens > 0, so this is the check a
-// stage that rewrites the body without reporting its saving cannot pass:
-// headroom-only compression rewrote the body and dropped the token counts, which
-// left the Usage page reporting no compression at all.
-//
-// The mode is not pinned here. Which engine saves the tokens depends on what the
-// body is made of — RTK folds tool output before headroom sees it, so the same
-// fixture records "stacked" or "rtk" depending on the saver defaults the env was
-// booted with. What must hold either way is that a compressed request leaves a
-// row, attributed to a named mode, with the saving it made.
 func assertCompressionRecorded(t *testing.T, env *Env) {
 	t.Helper()
 	summary, err := env.Repo.GetCompressionAnalyticsSummary(context.Background(), analyticsrange.Window{})

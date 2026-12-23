@@ -15,8 +15,6 @@ import (
 // uses the same reserved-name gate).
 const StructuredOutputTool = "9router_structured_output"
 
-// claudeResponseFormat is the canonical OpenAI structured-output request:
-// {"type":"json_object"} or {"type":"json_schema","json_schema":{name,schema,strict}}.
 type claudeResponseFormat struct {
 	Type       string `json:"type"`
 	JSONSchema *struct {
@@ -25,9 +23,6 @@ type claudeResponseFormat struct {
 	} `json:"json_schema,omitempty"`
 }
 
-// decodeClaudeResponseFormat reads an OpenAI response_format value into the
-// canonical form. It reports false when the value is absent, unparseable, or a
-// type this gateway does not carry (e.g. a provider-specific shape).
 func decodeClaudeResponseFormat(raw any) (claudeResponseFormat, bool) {
 	switch v := raw.(type) {
 	case string:
@@ -59,8 +54,6 @@ func parseClaudeResponseFormatBytes(b []byte) (claudeResponseFormat, bool) {
 	return rf, rf.Type == "json_object" || rf.Type == "json_schema"
 }
 
-// schema returns the JSON schema for a json_schema format, or nil for plain
-// JSON mode.
 func (rf claudeResponseFormat) schema() json.RawMessage {
 	if rf.Type != "json_schema" || rf.JSONSchema == nil || len(rf.JSONSchema.Schema) == 0 {
 		return nil
@@ -68,10 +61,6 @@ func (rf claudeResponseFormat) schema() json.RawMessage {
 	return rf.JSONSchema.Schema
 }
 
-// structuredOutputInstruction asks for JSON in the system prompt, for the cases
-// where a forced tool cannot carry the schema (the client declared its own
-// tools, thinking is on and would reject a pinned tool_choice, or the reserved
-// tool name is taken).
 func structuredOutputInstruction(rf claudeResponseFormat) string {
 	if s := rf.schema(); s != nil {
 		return "Respond with a single JSON value that matches this JSON schema. Output only the JSON, without prose or code fences.\n\n" + string(s)
@@ -79,9 +68,6 @@ func structuredOutputInstruction(rf claudeResponseFormat) string {
 	return "Respond with a single valid JSON object. Output only the JSON, without prose or code fences."
 }
 
-// claudeThinkingEnabled reports whether the converted request has extended
-// thinking on. A pinned tool_choice is rejected while thinking is enabled, so
-// the structured-output carry must fall back to a system-prompt instruction.
 func claudeThinkingEnabled(reqMap map[string]any) bool {
 	thinking, ok := reqMap["thinking"].(map[string]any)
 	if !ok {
@@ -96,8 +82,6 @@ func hasClaudeToolsMap(reqMap map[string]any) bool {
 	return ok && len(tools) > 0
 }
 
-// declaresStructuredOutputTool reports whether the client already declares a
-// tool with the reserved gateway name.
 func declaresStructuredOutputTool(reqMap map[string]any) bool {
 	tools, ok := reqMap["tools"].([]any)
 	if !ok {

@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// seedQoderConn inserts an active qoder OAuth connection. When hasExpiry is
-// false the row carries a null expiresAt (the pre-fix shape); otherwise the
-// given instant is persisted.
 func seedQoderConn(t *testing.T, database *sql.DB, id string, expiresAt time.Time, hasExpiry bool) {
 	t.Helper()
 	data := map[string]any{
@@ -81,8 +78,6 @@ func TestQoderNullExpiryConnectionStillUsable(t *testing.T) {
 	}
 }
 
-// seedQoderTeamConn inserts an active qoder-team OAuth connection, the Teams
-// sibling of seedQoderConn.
 func seedQoderTeamConn(t *testing.T, database *sql.DB, id string, expiresAt time.Time) {
 	t.Helper()
 	data := map[string]any{

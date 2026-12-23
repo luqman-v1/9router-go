@@ -97,7 +97,6 @@ func TestReadReportsAnEmptyDatabase(t *testing.T) {
 	}
 }
 
-// cookieRow is one row to write into a test database.
 type cookieRow struct {
 	host      string
 	name      string
@@ -105,10 +104,6 @@ type cookieRow struct {
 	plain     []byte
 }
 
-// writeCookieDatabase writes a database with the shape a browser writes.
-//
-// The schema is the browser's own, so the reader is exercised against the
-// columns it will really find.
 func writeCookieDatabase(t *testing.T, path string, rows []cookieRow) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
@@ -133,10 +128,6 @@ func writeCookieDatabase(t *testing.T, path string, rows []cookieRow) {
 	}
 }
 
-// sealValue seals a value the way a browser seals a cookie.
-//
-// The scheme is the modern one: a version prefix, a nonce, and the value
-// under AES-256-GCM.
 func sealValue(t *testing.T, key []byte, version, value string) []byte {
 	t.Helper()
 	block, err := aes.NewCipher(key)

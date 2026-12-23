@@ -94,11 +94,3 @@ func ForwardKimchi(w http.ResponseWriter, req *Request) error {
 	}
 	return jsonResponse(req.Ctx, w, resp.Body, req.TranslateResp, req.ResponseBuf)
 }
-
-// ForwardKiro forwards to kiro with AWS EventStream response handling.
-// Uses EventStream binary parsing instead of standard SSE.
-//
-// The kiro.dev gateway only accepts a conversationState envelope and answers
-// 400 "Improperly formed request." for anything else, so the OpenAI body is
-// translated first (internal/translator.OpenAIToKiro). Bodies that already
-// carry a conversationState (MITM passthrough) are forwarded untouched.

@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// sanitizeDropLines runs one sanitize with the sink installed and returns every
-// line it emitted (none when nothing was removed).
 func sanitizeDropLines(t *testing.T, body []byte, intentionalPrefill bool) []string {
 	t.Helper()
 	var lines []string
@@ -16,8 +14,6 @@ func sanitizeDropLines(t *testing.T, body []byte, intentionalPrefill bool) []str
 	return lines
 }
 
-// lastSanitizeDropLog runs one sanitize with the sink installed and returns
-// the emitted drop line ("" when nothing was removed).
 func lastSanitizeDropLog(t *testing.T, body []byte) string {
 	t.Helper()
 	lines := sanitizeDropLines(t, body, false)

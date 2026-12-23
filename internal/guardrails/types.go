@@ -26,9 +26,6 @@ const (
 	ActionBlock Action = "block"
 )
 
-// actionRank orders actions by severity. StrictestAction picks the maximum, so
-// two detectors that both fire cannot soften each other's verdict: a warn from
-// one detector and a block from another resolve to block.
 var actionRank = map[Action]int{
 	ActionAllow:   0,
 	ActionLogOnly: 1,
@@ -106,8 +103,6 @@ type Decision struct {
 	Reason string   `json:"reason,omitempty"`
 }
 
-// Blocked reports whether the decision must stop the request.
 func (d *Decision) Blocked() bool { return d.Action == ActionBlock }
 
-// Mutated reports whether the content was rewritten.
 func (d *Decision) WasMutated() bool { return d.Mutated != "" }

@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// collectTextDeltas replays content chunks through the streaming translator and
-// returns every response.output_text.delta in order plus the final
-// output_text.done text.
 func collectTextDeltas(t *testing.T, chunks []string) (deltas []string, done string) {
 	t.Helper()
 	s := respState()
@@ -364,7 +361,6 @@ func TestHoldMarkdownBoundary_HoldFlushedBeforeToolCall(t *testing.T) {
 	}
 }
 
-// filterEvents counts the events with the given name.
 func filterEvents(events []ResponsesEvent, name string) []ResponsesEvent {
 	var out []ResponsesEvent
 	for _, ev := range events {
@@ -416,7 +412,6 @@ func TestHoldMarkdownBoundary_FlushesBeforeLengthTerminal(t *testing.T) {
 	}
 }
 
-// indexOfEvent returns the position of name in events, or -1.
 func indexOfEvent(events []string, name string) int {
 	for i, ev := range events {
 		if ev == name {
@@ -426,7 +421,6 @@ func indexOfEvent(events []string, name string) int {
 	return -1
 }
 
-// textDeltas returns the payload of every text delta in events.
 func textDeltas(events []ResponsesEvent) []string {
 	var out []string
 	for _, ev := range events {

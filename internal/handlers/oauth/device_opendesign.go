@@ -26,12 +26,8 @@ import (
 // The keys do not expire and the vendor issues no refresh token, so the poll
 // persists them without an expiry.
 
-// openDesignAPIBase is a var, not a const, so tests can point the flow at an
-// httptest server instead of the vendor host.
 var openDesignAPIBase = "https://amr-api.open-design.ai/api/v1"
 
-// The control plane sits behind a CDN that rejects some default user agents,
-// so every request carries the vendor CLI's own.
 const openDesignUserAgent = "open-design-cli/1.0.0"
 
 const (
@@ -52,30 +48,21 @@ const (
 	openDesignRequestTimeout = 20 * time.Second
 )
 
-// openDesignTransientStatus are the bursts the control plane answers under
-// load; they are retried in place instead of failing the sign-in.
 var openDesignTransientStatus = map[int]bool{
 	502: true, 503: true, 504: true,
 	520: true, 521: true, 522: true, 523: true, 524: true,
 }
 
-// openDesignDeniedStatus are the body states that end the flow; the vendor
-// spells "canceled" both ways.
 var openDesignDeniedStatus = map[string]bool{
 	"expired": true, "canceled": true, "cancelled": true,
 	"denied": true, "rejected": true,
 }
 
-// openDesignClient carries the CDN-friendly user agent and the vendor CLI's
-// per-attempt timeout, and reuses the environment transport wrapped in the
-// fallback transport for the same reason deviceClient does (device.go).
 var openDesignClient = &http.Client{
 	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
 	Timeout:   openDesignRequestTimeout,
 }
 
-// openDesignBackoff waits attempt × openDesignRetryDelay, aborting early when
-// the caller's context is done so a hanging login does not park the poll.
 func openDesignBackoff(ctx context.Context, attempt int) error {
 	timer := time.NewTimer(openDesignRetryDelay * time.Duration(attempt))
 	defer timer.Stop()
@@ -87,9 +74,6 @@ func openDesignBackoff(ctx context.Context, attempt int) error {
 	}
 }
 
-// openDesignRequestJSON issues one vendor request with the transient retry
-// policy. A nil body is a GET without a content type (the workspace reads);
-// a non-nil body is JSON POSTed.
 func openDesignRequestJSON(ctx context.Context, method, url string, body any, headers map[string]string) (map[string]any, int, error) {
 	var raw []byte
 	if body != nil {
@@ -160,8 +144,6 @@ func openDesignHost() string {
 	return "9router"
 }
 
-// openDesignSecondsUntil parses an RFC3339 timestamp into the seconds left
-// before it, clamped to at least one second.
 func openDesignSecondsUntil(iso string) int {
 	t, err := time.Parse(time.RFC3339, strings.TrimSpace(iso))
 	if err != nil {
@@ -173,14 +155,10 @@ func openDesignSecondsUntil(iso string) int {
 	return 1
 }
 
-// openDesignRuntimeKey reads the runtime key under every name the vendor's
-// own clients use, so a rename cannot strand a completed sign-in.
 func openDesignRuntimeKey(data map[string]any) string {
 	return strVal(data, "runtimeKey", "apiKey", "api_key", "access_token", "accessToken")
 }
 
-// openDesignUserEmail reads the signed-in account's email when the token
-// answer carries the user object.
 func openDesignUserEmail(data map[string]any) string {
 	user, _ := data["user"].(map[string]any)
 	if user == nil {
@@ -189,8 +167,6 @@ func openDesignUserEmail(data map[string]any) string {
 	return strVal(user, "email")
 }
 
-// openDesignDetailText renders the vendor's error detail when present, so a
-// failed start or a denied authorization says why.
 func openDesignDetailText(data map[string]any, fallback string) string {
 	if detail := strVal(data, "message"); detail != "" {
 		return detail
@@ -243,9 +219,6 @@ func openDesignStart(ctx context.Context) (map[string]any, error) {
 	}, nil
 }
 
-// openDesignPoll trades the device code for both keys. The token endpoint is
-// the only place approval surfaces, so anything short of a terminal answer
-// stays pending: the frontend keeps polling until the user approves.
 func openDesignPoll(ctx context.Context, session map[string]any, code string) (deviceTokens, error) {
 	var t deviceTokens
 	deviceSecret := strVal(session, "deviceSecret")
@@ -296,10 +269,6 @@ func openDesignPoll(ctx context.Context, session map[string]any, code string) (d
 	return t, fmt.Errorf("authorization_pending")
 }
 
-// openDesignResolveWorkspace pins the workspace a control key may read:
-// /workspaces/current first (undocumented), then the list route, and only a
-// single discovered id is auto-pinned — a key that sees several workspaces is
-// refused rather than guessed, the same rule the usage reader enforces.
 func openDesignResolveWorkspace(ctx context.Context, controlKey string) string {
 	if controlKey == "" {
 		return ""

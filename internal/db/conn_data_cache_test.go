@@ -4,7 +4,6 @@ import (
 	"testing"
 )
 
-// resetConnDataBlobCache empties the blob memo so a test measures a cold cache.
 func resetConnDataBlobCache(t *testing.T) {
 	t.Helper()
 	connDataBlobCache.mu.Lock()

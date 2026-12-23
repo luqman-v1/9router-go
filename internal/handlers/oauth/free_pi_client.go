@@ -19,16 +19,11 @@ import (
 // readable. Every shape here is pinned by a fixture in
 // internal/providers/testdata/freepi.
 
-// freePiClient is the HTTP client for auth and catalogue calls. It uses the
-// proxy-aware transport for the same reason deviceClient does: a sandbox or
-// corporate proxy would otherwise turn every call into an opaque transport
-// error.
 var freePiClient = &http.Client{
 	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
 	Timeout:   20 * time.Second,
 }
 
-// freePiDeviceResponse is the POST /auth/github/device reply.
 type freePiDeviceResponse struct {
 	SessionID               string `json:"session_id"`
 	UserCode                string `json:"user_code"`
@@ -38,7 +33,6 @@ type freePiDeviceResponse struct {
 	ExpiresIn               int    `json:"expires_in"`
 }
 
-// freePiPollStatus classifies one POST /auth/token reply.
 type freePiPollStatus int
 
 const (
@@ -57,7 +51,6 @@ type freePiPollOutcome struct {
 	RetryAfter int
 }
 
-// String renders the poll state for logs.
 func (s freePiPollStatus) String() string {
 	switch s {
 	case freePiPollGranted:
@@ -69,9 +62,6 @@ func (s freePiPollStatus) String() string {
 	}
 }
 
-// freePiPost sends a JSON POST and returns the status and body. A non-2xx is
-// reported through status, not an error, because every caller here branches on
-// the status (403 consent_required is a normal outcome, not a failure).
 func freePiPost(ctx context.Context, path string, payload any, bearer string) (int, []byte, error) {
 	var body io.Reader
 	if payload != nil {
@@ -105,7 +95,6 @@ func freePiPost(ctx context.Context, path string, payload any, bearer string) (i
 	return resp.StatusCode, raw, nil
 }
 
-// freePiStartDeviceFlow opens a device-code login session.
 func freePiStartDeviceFlow(r *http.Request) (freePiDeviceResponse, error) {
 	status, raw, err := freePiPost(r.Context(), "/auth/github/device", map[string]any{}, "")
 	if err != nil {
@@ -130,8 +119,6 @@ func freePiStartDeviceFlow(r *http.Request) (freePiDeviceResponse, error) {
 	return out, nil
 }
 
-// freePiSubmitConsent records consent for one login session. Called only after
-// the user accepted, never on their behalf.
 func freePiSubmitConsent(r *http.Request, sessionID string) error {
 	status, raw, err := freePiPost(r.Context(), "/auth/consent", map[string]any{
 		"session_id":      sessionID,
@@ -146,7 +133,6 @@ func freePiSubmitConsent(r *http.Request, sessionID string) error {
 	return nil
 }
 
-// freePiPollToken performs one poll of POST /auth/token.
 func freePiPollToken(r *http.Request, sessionID string) (freePiPollOutcome, error) {
 	status, raw, err := freePiPost(r.Context(), "/auth/token", map[string]any{
 		"session_id": sessionID,
@@ -189,7 +175,6 @@ func freePiPollToken(r *http.Request, sessionID string) (freePiPollOutcome, erro
 	return freePiPollOutcome{Status: freePiPollPending, RetryAfter: body.RetryAfter}, nil
 }
 
-// freePiResetSessions releases the account's other sessions.
 func freePiResetSessions(r *http.Request, token string) (bool, error) {
 	status, raw, err := freePiPost(r.Context(), "/session/reset", nil, token)
 	if err != nil {
@@ -205,7 +190,6 @@ func freePiResetSessions(r *http.Request, token string) (bool, error) {
 	return out.Released, nil
 }
 
-// freePiClientVersion is the subset of GET /client-version this provider uses.
 type freePiClientVersion struct {
 	Min    string `json:"min"`
 	Latest string `json:"latest"`
@@ -216,10 +200,6 @@ type freePiClientVersion struct {
 	} `json:"models"`
 }
 
-// freePiFetchClientVersion reads the server's current catalogue. It is
-// unauthenticated and account-independent. Best-effort: a failure must not fail
-// a login that already produced a token, so the caller falls back to the
-// compiled-in floor and the default model.
 func freePiFetchClientVersion(ctx context.Context) (freePiClientVersion, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, freePiAuthBaseURL+"/client-version", nil)
 	if err != nil {
@@ -243,8 +223,6 @@ func freePiFetchClientVersion(ctx context.Context) (freePiClientVersion, error) 
 	return out, nil
 }
 
-// freePiModelIDs flattens the catalogue into request model ids, dropping blanks
-// so the dashboard never renders an unnamed row.
 func freePiModelIDs(cv freePiClientVersion) []string {
 	out := make([]string, 0, len(cv.Models))
 	for _, m := range cv.Models {

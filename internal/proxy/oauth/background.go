@@ -161,9 +161,6 @@ func runBackgroundRefreshTick(ctx context.Context, repo *db.Repo) {
 	}
 }
 
-// refreshBackgroundConnection refreshes one due connection under the
-// per-connection refresh lock, re-reading the row first so it does not spend
-// a single-use refresh token that a concurrent request already rotated.
 func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c ConnectionNeedingRefresh) {
 	if repo == nil || c.ID == "" {
 		return

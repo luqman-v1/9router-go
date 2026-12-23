@@ -20,7 +20,6 @@ import (
 // answered "provider qoder does not support models listing" and the
 // dashboard's fetch button was dead.
 
-// qoderCatalogEntry is one {chat:[...]} record from the model list.
 type qoderCatalogEntry struct {
 	Key             string `json:"key"`
 	DisplayName     string `json:"display_name"`
@@ -58,14 +57,6 @@ type QoderModel struct {
 // max_input_tokens.
 const qoderDefaultContextLength = 131_072
 
-// fetchQoderCatalogModels returns every model for a Qoder connection, including
-// enable:false entries that the IDE hides but the chat endpoint still routes.
-// token is the stored credential (dt-…, jt-… or pt-…); psd is the
-// connection's providerSpecificData, which carries the signing user id.
-//
-// The endpoint table, PAT exchange and COSY signing live in the executor
-// package: chat resolves model_config from the very same catalogue, so both
-// paths must agree on which host a token kind is served from.
 func fetchQoderCatalogModels(ctx context.Context, provider, token string, psd map[string]any) ([]QoderModel, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {

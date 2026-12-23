@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// creditErrorCodes is the vocabulary isCreditErrorCode admits; keep this list
-// identical to the switch there.
 var creditErrorCodes = []string{
 	"insufficient_quota",
 	"insufficient_user_quota",
@@ -16,11 +14,6 @@ var creditErrorCodes = []string{
 	"credit_balance_exhausted",
 }
 
-// creditCodeBodies is one envelope per code whose prose carries no credit
-// phrase — a localized or terse message the phrase table cannot read. That is
-// the case the maintainer's 400 probe failed on: the code was admitted by
-// isCreditErrorCode, yet creditsExhaustedForStatus still required a prose hit
-// as well, so a 400 with an untranslatable message stayed request-scoped.
 var creditCodeBodies = map[string]string{
 	"insufficient_quota":         `{"error":{"code":"insufficient_quota","message":"リクエストの上限に達しました"}}`,
 	"insufficient_user_quota":    `{"error":{"code":"insufficient_user_quota","message":"ご利用いただけるクレジットがありません"}}`,
@@ -51,8 +44,6 @@ func TestCreditsExhaustedForStatus_CreditCodeNeedsNoProse(t *testing.T) {
 	}
 }
 
-// creditCodeMessage extracts error.message from an envelope, the way a caller
-// hands prose to the classifier separately from the raw body.
 func creditCodeMessage(body string) string {
 	var env struct {
 		Error struct {

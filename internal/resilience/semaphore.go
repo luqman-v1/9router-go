@@ -56,7 +56,6 @@ type gate struct {
 	blockedUntil   time.Time
 }
 
-// registry holds one gate per key.
 var (
 	semMu    sync.Mutex
 	semGates = map[string]*gate{}
@@ -76,8 +75,6 @@ func gateFor(key string, maxConcurrency int) *gate {
 	return g
 }
 
-// cleanupGate drops an idle gate so the registry does not grow forever. A gate
-// with waiters or a live block is kept.
 func cleanupGate(key string, g *gate) {
 	g.mu.Lock()
 	idle := g.running == 0 && len(g.queue) == 0 &&
@@ -151,7 +148,6 @@ func Acquire(ctx context.Context, key string, opts SemaphoreOptions) (func(), er
 	}
 }
 
-// removeWaiter takes w out of the queue, reporting whether it was still there.
 func (g *gate) removeWaiter(w *waiter) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -164,7 +160,6 @@ func (g *gate) removeWaiter(w *waiter) bool {
 	return false
 }
 
-// makeRelease returns the idempotent release function for a granted slot.
 func makeRelease(key string, g *gate) func() {
 	var once sync.Once
 	return func() {
@@ -178,7 +173,6 @@ func makeRelease(key string, g *gate) func() {
 	}
 }
 
-// drain hands free slots to queued waiters, stopping at an active block.
 func drain(key string, g *gate) {
 	for {
 		g.mu.Lock()

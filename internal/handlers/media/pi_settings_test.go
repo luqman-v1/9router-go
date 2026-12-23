@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/dbtest"
 )
 
-// piTestHome points the home directory at a scratch directory and empties the
-// PATH for the whole test, so neither the real ~/.pi nor a real `pi` binary
-// can leak into the assertions.
 func piTestHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -376,8 +373,6 @@ func TestPiSettingsDelete(t *testing.T) {
 	})
 }
 
-// piWrittenPath reads back the file the POST wrote: the agent path is the
-// write target when no config existed yet.
 func piWrittenPath(t *testing.T) string {
 	t.Helper()
 	home, err := os.UserHomeDir()
@@ -387,9 +382,6 @@ func piWrittenPath(t *testing.T) string {
 	return filepath.Join(home, ".pi", "agent", "models.json")
 }
 
-// piTestRepo opens a scratch database with the production schema and seeds one
-// active and one inactive key, so the resolveAPIKey fallback has rows to pick
-// from.
 func piTestRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	sqlDB, err := db.OpenDatabase(filepath.Join(t.TempDir(), "pi-test.sqlite"))

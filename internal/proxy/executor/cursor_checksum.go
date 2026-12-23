@@ -23,8 +23,6 @@ import (
 // sequence so request bytes match the upstream-generated fixtures.
 var cursorNewUUID = uuid.NewString
 
-// cursorClientVersion / cursorClientCommit are the IDE client identity the
-// Cursor API expects on the Connect lanes.
 const (
 	cursorClientVersion = "3.12.17"
 	cursorClientCommit  = "0fb762053c34788bb7760d5673f8a6d4c8589d50"

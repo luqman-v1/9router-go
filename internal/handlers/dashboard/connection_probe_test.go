@@ -14,8 +14,6 @@ import (
 	"9router/proxy/internal/proxy/oauth"
 )
 
-// setupProbeTestDB adds the tables the connection probe needs on top of the
-// shared dashboard schema.
 func setupProbeTestDB(t *testing.T) (*db.Repo, func()) {
 	t.Helper()
 	repo, cleanup := setupTestDB(t)
@@ -46,7 +44,6 @@ func setupProbeTestDB(t *testing.T) (*db.Repo, func()) {
 	return repo, cleanup
 }
 
-// stubProbeDo replaces the probe HTTP call for the duration of one test.
 func stubProbeDo(t *testing.T, fn func(method, rawURL string) (int, []byte)) {
 	t.Helper()
 	original := connectionProbeDo

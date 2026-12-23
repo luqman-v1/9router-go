@@ -101,8 +101,6 @@ func normalizeFlatCacheHitPayload(payload []byte) []byte {
 	return out
 }
 
-// rawCacheCount decodes one raw alias field. The bool is false when the field
-// is absent or is not a nonnegative integral count.
 func rawCacheCount(raw jsontext.Value, present bool) (int, bool) {
 	if !present {
 		return 0, false
@@ -115,7 +113,6 @@ func rawCacheCount(raw jsontext.Value, present bool) (int, bool) {
 	return int(n), true
 }
 
-// pickCacheHit applies the pinned alias precedence.
 func pickCacheHit(hit int, hasHit bool, read int, hasRead bool) (int, bool) {
 	if hasHit && hit != 0 {
 		return hit, true

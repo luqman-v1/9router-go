@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// setupTeamsRouter builds a repo over the full runtime schema and the real
-// route table, so every case below exercises the registered endpoints and
-// their status codes exactly as a request lands.
 func setupTeamsRouter(t *testing.T) (http.Handler, *db.Repo) {
 	t.Helper()
 	database, err := db.OpenDatabase(filepath.Join(t.TempDir(), "teams-handler.sqlite"))

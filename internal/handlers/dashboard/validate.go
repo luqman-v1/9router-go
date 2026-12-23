@@ -50,12 +50,8 @@ func ClassifyUpstreamNetworkError(err error) (int, string, string) {
 // validateProbeTimeout mirrors upstream's AbortSignal.timeout(8000) on probes.
 const validateProbeTimeout = 8 * time.Second
 
-// probeClientKey carries the *http.Client a probe should use (e.g. the
-// connection's proxy-bound client during a dashboard connection test).
 type probeClientKey struct{}
 
-// withProbeClient makes validateProbeDo dial through client instead of
-// http.DefaultClient. A nil client keeps the default.
 func withProbeClient(ctx context.Context, client *http.Client) context.Context {
 	if client == nil {
 		return ctx
@@ -136,8 +132,6 @@ var validateProbeDo = func(ctx context.Context, method, rawURL string, headers m
 	return resp.StatusCode, out, err
 }
 
-// validateOutcome is the result of a key probe. supported=false means this
-// backend cannot probe the provider at all.
 type validateOutcome struct {
 	valid     bool
 	message   string

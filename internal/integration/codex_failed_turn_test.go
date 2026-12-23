@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// codexSchemaErrorEvent is the shape the Codex backend uses for a rejected
-// tool schema: the failure arrives as an event on an HTTP 200 stream.
 const codexSchemaErrorEvent = `{"type":"error","error":{"type":"invalid_request_error","message":"Invalid schema for function 'Artifact': '^\\p{Cc}...' is not a 'regex'"}}`
 
 // codexEnv boots a gateway whose codex connection points at a fake upstream

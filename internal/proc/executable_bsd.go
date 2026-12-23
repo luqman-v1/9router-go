@@ -8,9 +8,6 @@ import (
 	"syscall"
 )
 
-// The BSDs expose the image path as a per-pid sysctl. There is no
-// /proc/<pid>/exe here, and QueryFullProcessImageName is Windows-only, so this
-// is the platform's own answer to the same question.
 func executablePath(pid int) (string, error) {
 	// The value is a NUL-terminated char array, so a raw string can carry a
 	// trailing NUL that never compares equal to SelfExecutable's.

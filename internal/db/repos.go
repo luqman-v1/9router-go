@@ -88,35 +88,24 @@ type Repo struct {
 	blockedIPsAt time.Time
 }
 
-// keyUsageDelta is the not-yet-persisted usage of one API key.
 type keyUsageDelta struct {
 	count      int
 	lastUsedAt string
 	lastFlush  time.Time
 }
 
-// apiKeyUsageFlushInterval bounds how long request counts sit in memory
-// before they are written. A var so tests can shorten it.
 var apiKeyUsageFlushInterval = 5 * time.Second
 
-// cachedSettings is one parsed settings row and the row content it was
-// parsed from.
 type cachedSettings struct {
 	raw   string
 	value *SettingsData
 }
 
-// cachedRawSettings caches the settings row's raw-map parse, keyed on the row's
-// raw string. The three request-path helpers that read one key each (rate-limit
-// defaults, the guardrails kill-switch, a provider's header overrides) each
-// reached the row through SettingsRawForRequest, so every request paid one full
-// unmarshal of the row plus one shallow copy of the whole map per caller.
 type cachedRawSettings struct {
 	raw   string
 	value map[string]any
 }
 
-// nowUTC is the timestamp format every connection write stamps.
 func nowUTC() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // NewRepo creates a new repository instance using the provided SQL database connection.
@@ -124,15 +113,10 @@ func NewRepo(db *sql.DB) *Repo {
 	return &Repo{db: db}
 }
 
-// RawDB returns the underlying *sql.DB connection for direct queries.
 func (r *Repo) RawDB() *sql.DB {
 	return r.db
 }
 
-// engineOf reports the engine of a database handle. The process-wide handle
-// opened by InitGlobalDatabase records its engine in CurrentEngine; handles
-// opened directly (dbmigrate CLI, tests) fall back to sniffing the driver via
-// engineOfHandle in schema.go.
 func engineOf(db *sql.DB) Engine {
 	if global, err := GetConnection(); err == nil && global == db {
 		return CurrentEngine()
@@ -140,7 +124,6 @@ func engineOf(db *sql.DB) Engine {
 	return engineOfHandle(db)
 }
 
-// Engine reports the engine of this Repo's handle.
 func (r *Repo) Engine() Engine {
 	return engineOf(r.db)
 }

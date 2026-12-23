@@ -37,8 +37,6 @@ func withEnvMarker(value string) string {
 	return OpenCodeEnvMarker
 }
 
-// systemBlockHasEnv reports whether any string in an Anthropic-style system
-// array already carries the marker.
 func systemBlockHasEnv(blocks []any) bool {
 	for _, item := range blocks {
 		switch v := item.(type) {

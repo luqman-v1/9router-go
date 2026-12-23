@@ -16,9 +16,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// openDifferentialRepo opens one engine through the production OpenDatabase
-// path — the PostgreSQL branch wraps the pgx connector with the rebind layer
-// every gateway query passes through — and boots the shared core schema on it.
 func openDifferentialRepo(t *testing.T, dsn string) *Repo {
 	t.Helper()
 	db, err := OpenDatabase(dsn)
@@ -46,9 +43,6 @@ func openDifferentialPG(t *testing.T) *Repo {
 	return openDifferentialRepo(t, dsn)
 }
 
-// cleanDifferential removes this test's fixture rows from both engines so the
-// shared PostgreSQL container stays reusable for the next run (and for other
-// agents). It deletes only the ids and timestamps the fixtures above write.
 func cleanDifferential(t *testing.T, repos ...*Repo) {
 	t.Helper()
 	for _, r := range repos {
@@ -69,9 +63,6 @@ func cleanDifferential(t *testing.T, repos ...*Repo) {
 	}
 }
 
-// seedDifferential writes the same fixture rows to both engines. The `?`
-// placeholders are the SQLite convention the query layer is written against;
-// the PG handle rebinds them centrally, so one seed list serves both.
 func seedDifferential(t *testing.T, repos ...*Repo) {
 	t.Helper()
 	for _, r := range repos {
@@ -383,9 +374,6 @@ func TestPortableScalarSQLDifferential(t *testing.T) {
 	})
 }
 
-// sameJSONText compares two JSON fragments by value: the PG jsonb shim
-// renders a fragment with spaces and its own key order, while SQLite returns
-// the stored text verbatim, so byte equality is not the contract here.
 func sameJSONText(a, b string) bool {
 	var av, bv any
 	if err := json.Unmarshal([]byte(a), &av); err != nil {
@@ -397,8 +385,6 @@ func sameJSONText(a, b string) bool {
 	return reflect.DeepEqual(av, bv)
 }
 
-// differentialActive returns a binder for the isActive flag in the shape each
-// engine stores it: 0/1 INTEGER on SQLite, BOOLEAN on PostgreSQL.
 func differentialActive(r *Repo) func(int) any {
 	if engineOf(r.db) == EnginePostgres {
 		return func(v int) any { return v == 1 }

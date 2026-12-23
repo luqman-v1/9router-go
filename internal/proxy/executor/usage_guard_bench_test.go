@@ -8,8 +8,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// genUsageStream builds a chat.completion.chunk body whose frames carry no
-// usage until the terminal chunk — the shape of a normal streamed turn.
 func genUsageStream(n int) []byte {
 	var b strings.Builder
 	for range n {

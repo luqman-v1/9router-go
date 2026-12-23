@@ -9,13 +9,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Which providers are offered, and which of them can actually serve: the
-// disabled-model index, the hidden-provider rule, and the connection set the
-// catalog gates consult. These are predicates over registry metadata plus
-// repository rows, so they sit together and stay out of the builder flow.
-
-// disabledModelIndex collects the `disabledModels` KV scope the dashboard
-// writes to, keyed by both the stored alias and its canonical provider.
 func (h *ChatHandler) disabledModelIndex() map[string]map[string]bool {
 	disabled := make(map[string]map[string]bool)
 	if h.Repo == nil {
@@ -71,12 +64,6 @@ func (h *ChatHandler) disabledModelIndex() map[string]map[string]bool {
 	return disabled
 }
 
-// modelDisabled reports whether a provider/model pair is parked in the
-// disabledModels index. The index is keyed by both the stored alias and the
-// canonical provider, and a stored id may itself carry a provider prefix, so
-// all three spellings are checked. The Models page writes against the same
-// rule, which is what keeps a toggle there and a toggle on the provider page
-// addressing one list.
 func modelDisabled(disabled map[string]map[string]bool, provider, modelID string) bool {
 	set := disabled[provider]
 	if set == nil {
@@ -91,8 +78,6 @@ func modelDisabled(disabled map[string]map[string]bool, provider, modelID string
 	return false
 }
 
-// connectedProviderIDs is the set of provider ids with at least one active
-// connection, plus every noAuth registry provider (usable with no credential).
 func (h *ChatHandler) connectedProviderIDs(conns []*models.ProviderConnection) map[string]bool {
 	ids := make(map[string]bool, len(conns))
 	for _, conn := range conns {
@@ -118,14 +103,6 @@ func (h *ChatHandler) connectedProviderIDs(conns []*models.ProviderConnection) m
 	return ids
 }
 
-// hiddenProvider reports whether a provider id — or the canonical id it
-// resolves to — is marked Hidden. Hidden providers still serve traffic; they
-// are simply not offered, so every path that publishes a catalog skips them.
-//
-// The alias is resolved before the lookup because the publishing loops visit
-// each spelling that resolves to itself: `mimo-free` and its `mmf` alias are
-// two separate ProviderModels keys, so an alias-only check would let one
-// spelling through while blocking the other.
 func hiddenProvider(providerID string) bool {
 	if providerID == "" {
 		return false
@@ -133,8 +110,6 @@ func hiddenProvider(providerID string) bool {
 	return providers.KnownProviders[providers.ResolveAlias(providerID)].Hidden
 }
 
-// isUsableProvider reports whether a provider id (or its canonical form) is
-// reachable: either connected, or noAuth in the registry.
 func isUsableProvider(providerID string, usable map[string]bool) bool {
 	if providerID == "" {
 		return false
@@ -146,11 +121,6 @@ func isUsableProvider(providerID string, usable map[string]bool) bool {
 	return canon != "" && usable[canon]
 }
 
-// activeConnections filters the connection rows down to the ones the operator
-// left enabled. It exists so the catalog gate in buildModelsListForMode and the
-// reported Connections count agree on what "configured" means: a row the
-// dashboard disabled is still a row, and counting it made disabling every
-// connection answer /v1/models with an empty list (#46).
 func activeConnections(conns []*models.ProviderConnection) []*models.ProviderConnection {
 	active := make([]*models.ProviderConnection, 0, len(conns))
 	for _, conn := range conns {
@@ -162,7 +132,6 @@ func activeConnections(conns []*models.ProviderConnection) []*models.ProviderCon
 	return active
 }
 
-// allConnections returns every provider connection row, or nil without a Repo.
 func (h *ChatHandler) allConnections() []*models.ProviderConnection {
 	if h.Repo == nil {
 		return nil

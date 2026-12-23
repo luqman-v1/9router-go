@@ -10,13 +10,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// registerURL maps a shortId onto its current tunnel URL at the worker. It is
-// best-effort: the tunnel works without it, only the stable public URL does
-// not, so a failure here must not abort an otherwise healthy enable.
-//
-// Every failure is logged, because a silent one is indistinguishable from a
-// slow one at the health check: the probe waits out its full budget against a
-// publicUrl that was never mapped, and the console shows only the timeout.
 func registerURL(shortID, tunnelURL string) bool {
 	if shortID == "" || tunnelURL == "" {
 		return false

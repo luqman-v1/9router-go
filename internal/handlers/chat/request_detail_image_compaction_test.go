@@ -30,13 +30,6 @@ import (
 
 const testImageMime = "image/png"
 
-// syntheticImageBase64 is a deterministic, valid-base64 stand-in for image
-// bytes. It is generated, never a real image, and no assertion depends on its
-// content beyond length and the leading magic the head keeps.
-//
-// The bytes are a full-period LCG over the 64-symbol base64 alphabet, so every
-// 64-char window is distinct. A repeating alphabet would let a long probe
-// string recur by coincidence and report a leak that is not there.
 func syntheticImageBase64(n int) string {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 	var b strings.Builder
@@ -49,16 +42,8 @@ func syntheticImageBase64(n int) string {
 	return b.String()
 }
 
-// imageRefHeadLen is the documented head the reference keeps.
 const imageRefHeadLen = 64
 
-// storedPayloadLeaksBase64 reports whether a stored payload carries base64
-// image bytes the reference must not have kept.
-//
-// The walk decodes every string that holds an image reference and compares its
-// base64 against the original, so the only bytes allowed are the head. Comparing
-// the whole row for a fixed slice is not enough: a slice can recur by
-// coincidence, and a longer stored string can hold one as a fragment.
 func storedPayloadLeaksBase64(t *testing.T, payload any, b64 string) bool {
 	t.Helper()
 	leaked := false
@@ -81,8 +66,6 @@ func storedPayloadLeaksBase64(t *testing.T, payload any, b64 string) bool {
 	return leaked
 }
 
-// checkImageRefString decodes one stored string as an image reference and
-// reports whether its base64 is longer than the head.
 func checkImageRefString(t *testing.T, s string, b64 string, leaked *bool) {
 	t.Helper()
 	start := strings.Index(s, `{"_omniroute_image_ref"`)
@@ -262,10 +245,6 @@ func TestRedactStoredSecretsKeepsSmallImageInline(t *testing.T) {
 	}
 }
 
-// storedDetailData runs one real logging pass over a request body and returns
-// the row text the Recent Requests tab would persist. It is the boundary the
-// old tests never reached: they handed redactStoredSecrets an already-built
-// payload, so the per-message truncation that runs first was never exercised.
 func storedDetailData(t *testing.T, messages []map[string]any) string {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)

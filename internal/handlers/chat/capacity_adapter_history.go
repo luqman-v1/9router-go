@@ -26,15 +26,10 @@ import (
 // budget check is not worth it. Upstream uses the same constant.
 const charsPerToken = 4
 
-// headKeep is how many messages after the system ones are kept verbatim before
-// the middle starts being dropped.
 const headKeep = 6
 
-// historyBudgetFraction leaves room inside the window for the response.
 const historyBudgetFraction = 0.8
 
-// stripHistoryForContext returns the request body trimmed to fit contextWindow.
-// The input is returned untouched when nothing needs dropping.
 func stripHistoryForContext(body []byte, contextWindow int) []byte {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -97,8 +92,6 @@ func stripHistoryForContext(body []byte, contextWindow int) []byte {
 	return repairToolPairing(out)
 }
 
-// historyArray finds the conversation array in a request body and returns the
-// key holding it plus its contents.
 func historyArray(req map[string]any) (string, []any, bool) {
 	for _, key := range []string{"messages", "input", "contents"} {
 		if arr, ok := req[key].([]any); ok {
@@ -108,8 +101,6 @@ func historyArray(req map[string]any) (string, []any, bool) {
 	return "", nil, false
 }
 
-// splitSystemMessages partitions a conversation into system/instruction
-// messages and everything else, preserving relative order in both.
 func splitSystemMessages(arr []any) (system, rest []any) {
 	for _, item := range arr {
 		role := ""
@@ -125,7 +116,6 @@ func splitSystemMessages(arr []any) (system, rest []any) {
 	return system, rest
 }
 
-// contentLen sums the estimated length of a set of messages.
 func contentLen(items []any) int {
 	total := 0
 	for _, it := range items {
@@ -134,7 +124,6 @@ func contentLen(items []any) int {
 	return total
 }
 
-// blockLen estimates a message or block's length in characters.
 func blockLen(content any) int {
 	switch v := content.(type) {
 	case string:
@@ -159,8 +148,6 @@ func blockLen(content any) int {
 	}
 }
 
-// itemContent returns a message's text carrier: the OpenAI/Claude content
-// field, falling back to the Gemini parts field.
 func itemContent(item any) any {
 	m, ok := item.(map[string]any)
 	if !ok {
@@ -172,12 +159,8 @@ func itemContent(item any) any {
 	return m["parts"]
 }
 
-// stripHistoryForContextHook stands in for stripHistoryForContext in tests
-// that count trim passes.
 var stripHistoryForContextHook = stripHistoryForContext
 
-// adapterTrimmedBody returns the request body for a combo entry, trimmed when
-// that entry is a capacity-adapter model with a smaller context window.
 func adapterTrimmedBody(body []byte, entry string, adapterModels []string) []byte {
 	if !slices.Contains(adapterModels, entry) {
 		return body
@@ -185,7 +168,6 @@ func adapterTrimmedBody(body []byte, entry string, adapterModels []string) []byt
 	return stripHistoryForContextHook(body, adapterContextWindow(entry))
 }
 
-// adapterTrimmedMap is adapterTrimmedBody for an already-decoded body.
 func adapterTrimmedMap(req map[string]any, entry string, adapterModels []string) (map[string]any, error) {
 	if !slices.Contains(adapterModels, entry) {
 		out := make(map[string]any, len(req))
@@ -206,8 +188,6 @@ func adapterTrimmedMap(req map[string]any, entry string, adapterModels []string)
 	return out, nil
 }
 
-// adapterContextWindow returns the declared context window of an adapter model,
-// or 0 when the catalog does not declare one.
 func adapterContextWindow(modelEntry string) int {
 	provider, model, _ := strings.Cut(modelEntry, "/")
 	if model == "" {

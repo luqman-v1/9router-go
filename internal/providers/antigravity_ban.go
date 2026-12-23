@@ -1,15 +1,3 @@
-// Package providers: antigravity ToS ban detection.
-//
-// Google permanently disables Antigravity (Gemini Code Assist / Cloud Code)
-// OAuth accounts for Terms-of-Service violations, answering HTTP 403 with a
-// body whose error.details[].reason is "TOS_VIOLATION" and whose details
-// carry metadata.appeal_url -- a Google forms appeal link. That link contains
-// a continuation token and must never be written to the DB or logs in the
-// clear: anyone holding it can resume the banned account's appeal flow, so
-// ExtractAppealURL validates hosts and RedactAppealURLs masks every allowed
-// link before text is stored or logged.
-//
-// Pure helpers: no DB, no logging, no HTTP.
 package providers
 
 import (
@@ -29,18 +17,8 @@ var allowedAppealHosts = map[string]bool{
 	"docs.google.com":     true,
 }
 
-// appealURLRegexp finds appeal URLs in free text. It is case-insensitive
-// ((?i)) and accepts JSON-escaped slashes (\/) as well as plain slashes. The
-// tail stops at a backslash that is not an escaped slash, so surrounding text
-// such as `https://accounts.google.com/c?x=1\"` is not swallowed.
 var appealURLRegexp = regexp.MustCompile(`(?i)https:(?:\\/\\/|//)(?:accounts\.google\.com|forms\.gle|docs\.google\.com(?:/|\\/)forms)(?:/|\\/)(?:[^\s"'\\<>]|\\/)*`)
 
-// redactURLRegexp masks appeal URLs in text meant for storage or logging. It is
-// deliberately looser than appealURLRegexp: it runs past a backslash, because a
-// raw JSON body can hide a token behind &. Over-masking a log is the safe
-// side. Each match is replaced with a constant-size token, so untrusted text
-// cannot blow up the output; the allowlist in IsGoogleAppealURL is the security
-// boundary.
 var redactURLRegexp = regexp.MustCompile(`(?i)https:(?:\\/\\/|//)(?:accounts\.google\.com|forms\.gle|docs\.google\.com(?:/|\\/)forms)(?:/|\\/)[^\s"<>]*`)
 
 // IsAntigravityStructuredTOS identifies only an explicit structured ToS verdict.

@@ -113,7 +113,6 @@ func TestUpdateApiKeyRejectsNegativeBudget(t *testing.T) {
 	}
 }
 
-// intFromJSON reads a JSON number as an int, treating absent/null as 0.
 func intFromJSON(v any) int {
 	switch t := v.(type) {
 	case float64:

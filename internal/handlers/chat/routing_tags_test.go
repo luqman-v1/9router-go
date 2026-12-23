@@ -141,8 +141,6 @@ func TestMatchesRoutingTags(t *testing.T) {
 	}
 }
 
-// seedTaggedConn inserts an active deepseek connection whose
-// providerSpecificData carries tags.
 func seedTaggedConn(t *testing.T, database *sql.DB, id string, tags []string) {
 	t.Helper()
 	data := map[string]any{

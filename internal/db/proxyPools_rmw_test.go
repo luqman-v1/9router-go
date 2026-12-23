@@ -15,11 +15,6 @@ import (
 	sqlite "modernc.org/sqlite"
 )
 
-// gatedPoolDriver holds the first proxyPools UPDATE back until the test closes
-// the gate, so a read-modify-write cycle can be pinned open across another
-// writer's whole cycle. That interleaving — the second writer reads before the
-// first writer writes — is the one an unserialised RMW loses fields in, and the
-// one a database-level lock closes.
 type gatedPoolDriver struct {
 	inner driver.Driver
 	dsn   string
@@ -72,10 +67,6 @@ func (c *gatedPoolConn) ExecContext(ctx context.Context, query string, args []dr
 	return nil, driver.ErrSkip
 }
 
-// openGatedPoolRepo opens a one-table database through the gated driver. The
-// writers only touch proxyPools, so no other table is needed. busy_timeout
-// lets the two gated writers' UPDATEs serialise instead of failing with
-// SQLITE_BUSY — the lost field, not a write error, is what the test asserts.
 func openGatedPoolRepo(t *testing.T) (*Repo, *gatedPoolDriver) {
 	t.Helper()
 	gd := &gatedPoolDriver{
@@ -99,11 +90,6 @@ func openGatedPoolRepo(t *testing.T) (*Repo, *gatedPoolDriver) {
 	return NewRepo(database), gd
 }
 
-// runTwoWriters pins the interleaving: writer B (started first) reads the row
-// and is held inside its cycle with its UPDATE parked on the gate, then writer
-// A reads the row B has not written yet, then both write. Under the fix, A
-// cannot read until B's gated write commits, so the bounded wait for A's read
-// expires and the gate is closed for B instead — no field is lost.
 func runTwoWriters(t *testing.T, gd *gatedPoolDriver,
 	writerB func() error, writerA func() error) {
 	t.Helper()

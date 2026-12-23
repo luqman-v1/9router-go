@@ -62,8 +62,6 @@ func (h *ChatHandler) clearSmartStickySession(comboName, sessionID string) {
 	}
 }
 
-// pruneSmartSticky bounds the store: expired entries go first, then the
-// oldest quarter once the ceiling is still exceeded.
 func (h *ChatHandler) pruneSmartSticky() {
 	h.smartStickyMu.Lock()
 	defer h.smartStickyMu.Unlock()

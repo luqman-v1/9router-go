@@ -23,23 +23,12 @@ import (
 //   - x-fb-timezone:     the resolved IANA zone
 //   - x-freebuff-client: "cli"
 
-// freebuffEnvFingerprintVersion is the format version the CLI stamps on its
-// environment fingerprint. Bump it only when the shape below changes.
 const freebuffEnvFingerprintVersion = "v1"
 
-// freebuffEnvFingerprint is the environment fingerprint the CLI sends. It is
-// computed once per process: the fields it reports are process-level facts
-// (is stdin a TTY, the terminal size, the container runtime), so recomputing
-// per request would only produce a different value for the same machine.
 var freebuffEnvFingerprint = sync.OnceValue(buildFreebuffEnvFingerprint)
 
-// freebuffTimezone is the resolved IANA timezone. The CLI resolves it the
-// same way Go does when TZ is unset.
 var freebuffTimezone = sync.OnceValue(resolveFreebuffTimezone)
 
-// resolveFreebuffTimezone returns the IANA zone this process runs in, or an
-// empty string when no zone name can be resolved. The CLI omits the header in
-// that case rather than send something it cannot resolve.
 func resolveFreebuffTimezone() string {
 	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
 		tz = strings.TrimPrefix(tz, ":")
@@ -54,9 +43,6 @@ func resolveFreebuffTimezone() string {
 	return name
 }
 
-// buildFreebuffEnvFingerprint renders the CLI's "v1;k=v;..." environment
-// fingerprint. Every field is a boolean-ish or short token, joined by ";" —
-// the same shape the CLI emits.
 func buildFreebuffEnvFingerprint() string {
 	fields := []string{
 		"in=" + boolDigit(isTerminal(os.Stdin)),
@@ -83,7 +69,6 @@ func buildFreebuffEnvFingerprint() string {
 	return freebuffEnvFingerprintVersion + ";" + strings.Join(fields, ";")
 }
 
-// boolDigit renders a boolean the way the CLI's PJ() helper does: "1" or "0".
 func boolDigit(b bool) string {
 	if b {
 		return "1"
@@ -91,8 +76,6 @@ func boolDigit(b bool) string {
 	return "0"
 }
 
-// freebuffTerminalProgram classifies TERM_PROGRAM the way the CLI does:
-// a known multiplexer, a known IDE, or "other"/"none".
 func freebuffTerminalProgram() string {
 	program := strings.ToLower(strings.TrimSpace(os.Getenv("TERM_PROGRAM")))
 	switch program {
@@ -106,13 +89,11 @@ func freebuffTerminalProgram() string {
 	}
 }
 
-// isCIEnvironment reports the CI flag the CLI derives from CI/GITHUB_ACTIONS.
 func isCIEnvironment() bool {
 	ci := os.Getenv("CI")
 	return ci == "true" || ci == "1" || os.Getenv("GITHUB_ACTIONS") == "true"
 }
 
-// freebuffProxyShape classifies the proxy configuration as the CLI does.
 func freebuffProxyShape() string {
 	for _, key := range []string{
 		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
@@ -131,7 +112,6 @@ func freebuffProxyShape() string {
 	return "none"
 }
 
-// freebuffCloudDevEnv classifies the hosted dev environment the CLI detects.
 func freebuffCloudDevEnv() string {
 	switch {
 	case strings.EqualFold(strings.TrimSpace(os.Getenv("CODESPACES")), "true"):
@@ -147,7 +127,6 @@ func freebuffCloudDevEnv() string {
 	}
 }
 
-// freebuffContainerRuntime classifies the container the process runs in.
 func freebuffContainerRuntime() string {
 	switch {
 	case os.Getenv("containerenv") != "":
@@ -161,7 +140,6 @@ func freebuffContainerRuntime() string {
 	}
 }
 
-// freebuffVirtualMachine classifies the VM hypervisor the process runs under.
 func freebuffVirtualMachine() string {
 	if runtime.GOOS != "linux" {
 		return "na"
@@ -183,12 +161,6 @@ func freebuffVirtualMachine() string {
 	return "none"
 }
 
-// freebuffClientID mints the per-run identifier the CLI puts in
-// codebuff_metadata.client_id. The CLI uses a fresh short random value per
-// run, not the account's device fingerprint: the fingerprint is the device
-// identity, and reusing it as the run id would collapse every request from
-// one account into a single long-lived client — the opposite of what the CLI
-// does, and the shape an anti-abuse check flags.
 func freebuffClientID() string {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -219,10 +191,6 @@ func applyFreebuffIdentityHeaders(req *http.Request) {
 	}
 }
 
-// terminalDimension returns the width (index 0) or height (index 1) of the
-// terminal attached to the file handle. The CLI reports the terminal size in
-// its environment fingerprint as "sz=<cols>x<rows>"; a non-terminal reports 0
-// for both, which is what the CLI's own clamp produces.
 func terminalDimension(f *os.File, index int) int {
 	if f == nil {
 		return 0

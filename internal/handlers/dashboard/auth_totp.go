@@ -23,10 +23,6 @@ func (h *DashboardHandler) HandleAuthTotpGet(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// HandleAuthTotpPost handles POST /api/auth/totp with action =
-// setup|enable|disable. Setup is two-step: the pending secret + otpauth URL +
-// backup codes are shown once, and nothing is enforced until `enable` proves a
-// valid code. Disable accepts either an authenticator code or a backup code.
 func (h *DashboardHandler) HandleAuthTotpPost(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

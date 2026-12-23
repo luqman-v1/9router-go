@@ -78,8 +78,6 @@ func LooksLikeCreditCodeText(errorText string) bool {
 	return errclass.LooksLikeCreditErrorCodeString(errorText)
 }
 
-// creditCodeIn returns the structured credit code carried by the body or already
-// folded into the extracted text, and "" when neither carries one.
 func creditCodeIn(body []byte, errorText string) string {
 	for _, v := range creditCodeValues(body, errorText) {
 		if v != "" {
@@ -89,7 +87,6 @@ func creditCodeIn(body []byte, errorText string) string {
 	return ""
 }
 
-// creditCodeValues lists the code carriers, body envelope first.
 func creditCodeValues(body []byte, errorText string) []string {
 	var env struct {
 		Code  any `json:"code"`
@@ -118,8 +115,6 @@ func extractedCode(errorText string) string {
 	return ""
 }
 
-// codeString renders a code that is a JSON string and nothing else. A numeric
-// code is an HTTP status, not a billing verdict.
 func codeString(v any) string {
 	s, ok := v.(string)
 	if !ok {
@@ -131,9 +126,6 @@ func codeString(v any) string {
 	return ""
 }
 
-// rateLimitPatterns mark a throttle: the account is fine, it is being asked to
-// slow down. Kept separate from quota exhaustion because the remedy differs --
-// one waits, the other tops up. Matched case-insensitively against the error.
 var rateLimitPatterns = []string{
 	"rate limit",
 	"rate_limit",
@@ -150,10 +142,6 @@ var rateLimitPatterns = []string{
 	"429",
 }
 
-// permanentFailurePatterns mark errors that will not clear by waiting: the
-// credential is rejected, revoked, or points at something gone. Distinct from
-// quota (needs money) and throttle (needs time) -- this needs the operator to
-// fix the key.
 var permanentFailurePatterns = []string{
 	"invalid api key",
 	"invalid_api_key",
@@ -196,10 +184,6 @@ func LooksLikePermanentFailure(errorText string) bool {
 	return false
 }
 
-// throttleWindowPatterns name an explicit short window (per minute, per second,
-// rpm/tpm). These are throttles no matter what other words they carry: "quota
-// exceeded per minute" is a rate limit, not a spent balance, and telling the
-// operator to top up an account that only needs to wait is wrong advice.
 var throttleWindowPatterns = []string{
 	"per minute",
 	"per-minute",

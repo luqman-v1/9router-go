@@ -25,8 +25,6 @@ type ChatMessage struct {
 	Name       string          `json:"name,omitempty"`
 }
 
-// Text returns the message's textual content. The content is either a plain
-// string or an array of {type:text,text:...} blocks.
 func (m ChatMessage) Text() string {
 	var s string
 	if json.Unmarshal(m.Content, &s) == nil {

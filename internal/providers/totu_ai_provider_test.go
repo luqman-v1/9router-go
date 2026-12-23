@@ -2,11 +2,6 @@ package providers
 
 import "testing"
 
-// TOTU AI (totu-ai.com) is an OpenAI-compatible NewAPI gateway from
-// 9router-pro v0.5.109-pro.16. Same shape as every other BYOK gateway here:
-// one bearer key, /v1/chat/completions, a live catalogue, and any id the
-// account holds accepted, so the three seed rows are a hint.
-
 func TestTotuProvider_Config(t *testing.T) {
 	cfg, ok := KnownProviders["totu-ai"]
 	if !ok {

@@ -24,7 +24,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// HandleMessages handles POST /v1/messages (Claude format requests).
 func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -370,7 +369,6 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	h.handleMessagesSingleModel(ctx, w, workingBody, modelInfo, reqBody.Stream, translateResponse)
 }
 
-// handleMessagesSingleModel forwards a translated Claude request for a single model.
 func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.ResponseWriter, translatedReq map[string]any, modelInfo *ModelInfo, isStream bool, translateResponse bool) {
 	cw := newCommittedResponseWriter(w)
 	cw.stream = isStream

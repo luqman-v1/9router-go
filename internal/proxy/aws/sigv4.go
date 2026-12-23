@@ -1,11 +1,3 @@
-// Package aws implements the AWS protocol primitives 9router needs to speak to
-// Amazon Bedrock: Signature Version 4 request signing and AWS credential resolution.
-//
-// SigV4 is hand-rolled rather than pulled from the AWS SDK for Go because every request
-// signed here is a single POST (or GET) with a JSON body and no query string — the
-// canonicalisation cases that make SigV4 error-prone (multi-value headers, query ordering,
-// S3's single-encoded paths) never arise. The credentials resolver is where the SDK's
-// value actually lives: it is what makes `aws sso login --profile X` work.
 package aws
 
 import (
@@ -19,8 +11,6 @@ import (
 	"time"
 )
 
-// SigV4 protocol constants. These are fixed by the specification, not by any provider,
-// so they live here rather than in a registry entry.
 const (
 	sigV4Algorithm        = "AWS4-HMAC-SHA256"
 	sigV4Terminator       = "aws4_request"
@@ -39,9 +29,6 @@ type Credentials struct {
 	SessionToken    string
 }
 
-// escapeURI percent-encodes per RFC 3986, leaving only the unreserved set alone.
-// url.PathEscape is not enough on its own: it does not escape !'()* , all of which AWS
-// escapes.
 func escapeURI(value string) string {
 	const upperhex = "0123456789ABCDEF"
 	var b strings.Builder
@@ -66,7 +53,6 @@ func isURIUnreserved(c byte) bool {
 		c == '-' || c == '_' || c == '.' || c == '~'
 }
 
-// sha256Hex returns the lowercase hex SHA-256 of s.
 func sha256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
@@ -78,10 +64,6 @@ func hmacSHA256(key []byte, data string) []byte {
 	return mac.Sum(nil)
 }
 
-// canonicalPath builds the canonical URI. Every service except S3 expects each path
-// segment escaped a second time, so a Bedrock model id that reaches the wire as
-// "...v1%3A0" is signed as "...v1%253A0". Getting this wrong is the single most common
-// cause of a Bedrock SignatureDoesNotMatch.
 func canonicalPath(pathname string, singleEncodePath bool) string {
 	if singleEncodePath {
 		if pathname == "" {
@@ -117,9 +99,6 @@ type SignOptions struct {
 	SingleEncodePath bool
 }
 
-// canonicalHeaders builds the canonical headers block plus the matching SignedHeaders
-// list. Names are lowercased, values trimmed with internal whitespace runs collapsed,
-// and both sorted by name.
 func canonicalHeaders(headers map[string]string) (canonical string, signed string) {
 	rawNames := make([]string, 0, len(headers))
 	for name := range headers {

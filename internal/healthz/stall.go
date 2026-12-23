@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// ── Stall recorder (OmniRoute healthzLag.ts) ───────────────────────────
-
 const (
 	// A /health answer that lands this long after the process was asked for
 	// it is already sick: OmniRoute's HEALTHZ_SLOW_LAG_MS, the threshold
@@ -38,8 +36,6 @@ const (
 	EnvStallThresholdMs = "9ROUTER_HEALTHZ_STALL_THRESHOLD_MS"
 )
 
-// parseStallThresholdMs maps the env override onto the recorder. Unset,
-// empty or unparseable reads as the default; a literal 0 disables.
 func parseStallThresholdMs(raw string) int64 {
 	if raw == "" {
 		return defaultStallThresholdMs
@@ -66,9 +62,6 @@ var (
 	lastSlowLagWarnAt time.Time
 )
 
-// recordTick folds one recorder tick into the stats and returns the measured
-// overshoot when it passed the threshold. Ticks that only the runtime was
-// late on (< threshold) still feed the slow-lag peak a /health probe reads.
 func recordTick(drift, threshold time.Duration) (time.Duration, bool) {
 	if drift <= 0 {
 		return 0, false

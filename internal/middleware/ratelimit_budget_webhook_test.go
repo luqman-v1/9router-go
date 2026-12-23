@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/webhook"
 )
 
-// webhookReceiver captures the deliveries the budget gate fires, so the test
-// waits out the fire-and-forget goroutine instead of sleeping.
 type webhookDelivery struct {
 	body map[string]any
 }

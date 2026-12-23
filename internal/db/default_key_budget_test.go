@@ -8,12 +8,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// The copy-on-create default budget (issue #2724): a key created with no
-// budget in its request is stored with the configured default, LiteLLM's
-// default_key_generate_params semantics. Every test here drives only
-// pre-existing symbols, so the suite fails behaviourally on the pristine
-// base — the red proof for the feature.
-
 const testDefaultMicros = 25_000_000
 
 func seedDefaultKeyBudget(t *testing.T, repo *Repo, micros int64, period string) {

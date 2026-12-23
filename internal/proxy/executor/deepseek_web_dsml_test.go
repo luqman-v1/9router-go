@@ -6,16 +6,6 @@ import (
 	"testing"
 )
 
-// liveDSMLAnswer is a DSML tool call copied out of a real answer, byte for byte,
-// newlines and all. It is not reconstructed from a reading of the format.
-//
-// That distinction is the whole reason this file exists twice over. The first
-// version of it wrote the closing tags without a slash — `<｜｜DSML｜｜ invoke>` —
-// because that is what the notation looks like when it is described in prose. The
-// live form closes with a slash, `</｜｜DSML｜｜ invoke>`, and a parser keyed on the
-// invented spelling matched nothing at all: every DSML call stayed unparsed and
-// reached the client as literal markup. A test that had used the real bytes would
-// have failed immediately.
 const liveDSMLAnswer = `<｜｜DSML｜｜ calls>
 <｜｜DSML｜｜ invoke name="read">
 <｜｜DSML｜｜ parameter name="path" string="true">https://wttr.in/Jakarta?format=j1</｜｜DSML｜｜ parameter>
@@ -212,8 +202,6 @@ func TestDeepSeekDSMLReadsEveryInvoke(t *testing.T) {
 	}
 }
 
-// extractOne runs the real extraction path and returns the first call, for the
-// many tests that assert on a single one.
 func extractOne(text string, tools []deepSeekToolSpec) (deepSeekToolRequest, bool) {
 	calls := deepSeekExtractToolCalls(text, tools)
 	if len(calls) == 0 {
@@ -222,11 +210,6 @@ func extractOne(text string, tools []deepSeekToolSpec) (deepSeekToolRequest, boo
 	return calls[0], true
 }
 
-// twoCityAnswer is the shape a live model produced for "check the weather in
-// Jakarta and Tokyo": two invokes inside one calls element. The wrapper is the
-// part that leaked — the parser consumed the invokes and handed the `calls` tags
-// to the client as assistant content, so every turn showed the user an empty pair
-// of tags under their own question.
 const twoCityAnswer = "<\uFF5C\uFF5CDSML\uFF5C\uFF5C calls>\n" +
 	"<\uFF5C\uFF5CDSML\uFF5C\uFF5C invoke name=\"read\">\n" +
 	"<\uFF5C\uFF5CDSML\uFF5C\uFF5C parameter name=\"path\" string=\"true\">https://wttr.in/Jakarta?format=j1</\uFF5C\uFF5CDSML\uFF5C\uFF5C parameter>\n" +
@@ -304,9 +287,6 @@ func TestDeepSeekDSMLStillKeepsProseAroundTheBlock(t *testing.T) {
 	}
 }
 
-// twoObjectAnswer is the shape a live model produced instead of DSML: two JSON
-// call objects in one answer, one per city. The gateway returned the first and the
-// second stayed in the content, so the user was shown a bare JSON fragment.
 const twoObjectAnswer = "Let me check both cities.\n\n" +
 	`{"name": "read", "arguments": {"path": "https://wttr.in/Jakarta?format=j1"}}` + "\n" +
 	`{"name": "read", "arguments": {"path": "https://wttr.in/Tokyo?format=j1"}}`
@@ -355,21 +335,12 @@ func TestDeepSeekNestedObjectIsNotACall(t *testing.T) {
 	}
 }
 
-// leakedCronjobBlock is a DSML answer copied from a cronjob report that reached
-// a Telegram group as literal text. It is malformed: the calls wrapper's opening
-// tag is missing and an invoke carries no name attribute, so nothing in it can
-// become a tool call. The old single-pass strip removed one element and left the
-// stray parameter opener and calls closer behind.
 const leakedCronjobBlock = "<｜｜DSML｜｜ parameter>\n" +
 	"<｜｜DSML｜｜ invoke>\n" +
 	"<｜｜DSML｜｜ parameter name=\"command\" string=\"true\">cd /tmp/rev-651 && sed -n 1060,1130p internal/handlers/chat/fallback.go</｜｜DSML｜｜ parameter>\n" +
 	"</｜｜DSML｜｜ invoke>\n" +
 	"</｜｜DSML｜｜ calls>"
 
-// leakedCronjobMixedClosers is the second leaked shape: one invoke opener with
-// two parameter bodies and two invoke closers, closing with a calls closer. The
-// extra closer unbalances the nesting, so a scrubber that counted only one
-// element kind would leave a stray tag in the output.
 const leakedCronjobMixedClosers = "<｜｜DSML｜｜ calls>\n" +
 	"<｜‖DSML‖｜ invoke name=\"terminal\">\n" +
 	"<｜｜DSML｜｜ parameter name=\"command\" string=\"true\">cd /tmp/rev-663 && sed -n 600,700p internal/handlers/chat/models_list.go</｜｜DSML｜｜ parameter>\n" +

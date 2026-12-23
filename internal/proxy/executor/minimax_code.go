@@ -24,13 +24,6 @@ import (
 // headers the gateway expects. Port of upstream open-sse/executors/minimax-code.js
 // (decolua/9router 85bc33ce).
 
-// quotaWordRE matches a body that says the account ran out of credits rather
-// than that its credential is bad.
-//
-// The word list is magpie's minimax plugin answer(); the CJK terms matter as
-// much as the English ones, because MiniMax Code answers in the account's own
-// language. A 402/403 that does NOT name the balance passes through untouched:
-// that one is a real auth refusal and the on-401 refresh path should see it.
 var quotaWordRE = regexp.MustCompile(`(?i)insufficient|balance|credit|quota|exhaust|limit|余额|积分|额度|不足|用完|上限`)
 
 // NormalizeQuotaResponse rewrites a credits refusal into the 429 the account
@@ -70,8 +63,6 @@ func quotaRateLimitBody(body []byte) []byte {
 	return out
 }
 
-// quotaMessage digs the human-readable message out of the envelope shapes
-// MiniMax uses, falling back to "" so the caller keeps the raw body.
 func quotaMessage(body []byte) string {
 	var env struct {
 		Error struct {
@@ -94,10 +85,6 @@ func quotaMessage(body []byte) string {
 	return ""
 }
 
-// isMinimaxLease reports whether the request rides the desktop app's sign-in
-// (authType "mcode-lease"). Auth mode lives in the connections.authType DB
-// column, forwarded through req.AuthType; the ConnData branch keeps old
-// callers (and tests) that store it in the data blob working.
 func isMinimaxLease(req *Request) bool {
 	if mcodelease.IsLeaseAuthType(req.AuthType) {
 		return true
@@ -105,12 +92,6 @@ func isMinimaxLease(req *Request) bool {
 	return mcodelease.IsLeaseConnection(req.ConnData)
 }
 
-// minimaxCodeClientCache memoizes one derived client per (base client,
-// timeout). Deriving a client clones its transport chain, and a clone starts
-// with an empty connection pool — so a per-request derivation would throw
-// keep-alive away on every turn. The map is bounded by the base clients the
-// chat handler owns (its own plus the bounded proxy-pool/relay cache), so it
-// cannot grow without limit.
 var minimaxCodeClientCache sync.Map
 
 // minimaxCodeClient applies the MiniMax Code response-header wait to req.Client.
@@ -216,10 +197,6 @@ func normalizedQuotaError(err error) error {
 	return &proxy.UpstreamError{StatusCode: status, Body: body, Header: ue.Header}
 }
 
-// minimaxCodeMessagesURL resolves the endpoint from the provider config.
-//
-// A relayed connection needs no branch: the relay travels with the client and
-// forwards to this URL, so the endpoint is the registry's own.
 func minimaxCodeMessagesURL(cfg *providers.ProviderConfig) string {
 	if cfg == nil {
 		return ""
@@ -227,10 +204,6 @@ func minimaxCodeMessagesURL(cfg *providers.ProviderConfig) string {
 	return cfg.BaseURL
 }
 
-// minimaxCodeHeaders builds the outbound header set: the registry's static
-// teammates (User-Agent, X-Mavis-Agent-Id, anthropic-version), the OAuth
-// bearer, the placeholder x-api-key that rides every mavis request beside it,
-// and the per-request session/timezone headers the gateway expects.
 func minimaxCodeHeaders(req *Request) map[string]string {
 	_, offsetSeconds := time.Now().Zone()
 	headers := map[string]string{
@@ -266,9 +239,6 @@ func miniMaxCodeSessionID(req *Request) string {
 	return randomSessionID()
 }
 
-// randomSessionID is the identity for a request that arrived without a client
-// session. The value carries no credential — the gateway only checks its shape
-// — so the entropy-source fallback below is not a leak.
 func randomSessionID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

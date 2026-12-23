@@ -20,9 +20,6 @@ const (
 	QoderRegionCN   QoderRegion = "cn"
 )
 
-// qoderJobTokenPrefix marks a short-lived job token. api3 rejects jt- traffic
-// with "Login expired" (403); the official qodercli serves it from api2.
-// Device tokens (dt-) stay on api3.
 const qoderJobTokenPrefix = "jt-"
 
 // QoderChatSigPath is the COSY-signed inference path, relative to /algo.
@@ -68,8 +65,6 @@ func QoderEndpointsFor(providerID string) QoderEndpoints {
 	}
 }
 
-// ModelListURLForToken picks the host that serves this credential's token kind.
-// A job token needs the alt host; everything else uses the primary.
 func (e QoderEndpoints) ModelListURLForToken(token string) string {
 	if strings.HasPrefix(token, qoderJobTokenPrefix) && e.ModelListURLAlt != "" {
 		return e.ModelListURLAlt

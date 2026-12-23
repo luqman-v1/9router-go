@@ -69,7 +69,6 @@ func codeToInt(v any) int {
 	return 0
 }
 
-// smallInt parses a strictly 3-digit all-numeric string.
 func smallInt(s string) (int, bool) {
 	n := 0
 	for _, r := range s {
@@ -81,11 +80,6 @@ func smallInt(s string) (int, bool) {
 	return n, true
 }
 
-// statusToCode maps the Google-style status strings only when they are HTTP
-// statuses in their own right; "RESOURCE_EXHAUSTED" is 429 and "UNAVAILABLE"
-// is 503, so BodyErrorCode can surface a rate limit buried inside a wrapper
-// 5xx. The DECODE path (ClassifyDetail) uses the wider statusFromCodeAndStatus,
-// which also knows the non-429 Google statuses.
 func statusToCode(status string) int {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
 	case "RESOURCE_EXHAUSTED":
@@ -99,9 +93,6 @@ func statusToCode(status string) int {
 	}
 }
 
-// rateLimitWrappedPhrases catch a non-429 response that still throttles.
-// Each is a provider's way of saying "this is a quota condition" in prose
-// while answering with a 5xx or a 2xx envelope.
 var rateLimitWrappedPhrases = []string{
 	"resource exhausted",
 	"resource_exhausted",

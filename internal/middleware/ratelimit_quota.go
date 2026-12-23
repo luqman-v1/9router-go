@@ -16,20 +16,6 @@ import (
 	"9router/proxy/internal/observ"
 )
 
-// The limiter's spend side: the lifetime token quota and the per-period budget
-// are hard ceilings checked before admission, and the admitted path reports the
-// headroom left on every armed axis with the same header vocabulary the
-// refusals use. The TPM reservation and its settle hook live here too: they are
-// the accounting half of the same charge, so the code that takes the tokens and
-// the code that reconciles them stay together.
-
-// quotaCheck refuses a key whose lifetime token budget is spent. It returns
-// true when the request was written a 429 and the handler must stop.
-//
-// A failed quota read allows the request: a storage blip must not lock a key
-// out of a service it has always been able to call, which mirrors how a failed
-// allowlist read degrades to "allow all". The quota is a spend ceiling, not an
-// access grant, so failing open costs at most a delayed enforcement.
 func quotaCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, limits Limits, usage TokenUsageReader) bool {
 	if limits.TokenQuota <= 0 || usage == nil || apiKey.Key == "" {
 		return false
@@ -48,18 +34,6 @@ func quotaCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, l
 	return true
 }
 
-// budgetCheck refuses a key that has spent its per-period budget (F-2).
-// It returns true when the request was written a 402 and the handler must
-// stop.
-//
-// The spend read is skipped entirely for a key with no budget armed, so an
-// install that has not configured one pays nothing per request. A failed read
-// fails open for the same reason quotaCheck does: a storage blip must not
-// lock a key out of a service it has always been able to call.
-//
-// A key that is over its alert threshold but under a soft ceiling is served
-// with a warning header rather than refused, so a client can see the budget
-// closing without being cut off mid-session.
 func budgetCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, limits Limits) bool {
 	if !limits.Budget.Armed() || apiKey == nil || apiKey.Key == "" {
 		return false
@@ -96,18 +70,12 @@ func RejectKeyBudgetExhausted(w http.ResponseWriter, d budget.Decision) {
 	rejectBudgetExhausted(w, d)
 }
 
-// rlFromRequest recovers the limiter that is running this middleware. The
-// closure in RequireRateLimit holds it, but the helper is called from a
-// sibling function rather than from inside that closure, so it travels on the
-// request context instead.
 type rlCtxKey struct{}
 
-// withRateLimiter records the limiter on the request context.
 func withRateLimiter(r *http.Request, rl *RateLimiter) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), rlCtxKey{}, rl))
 }
 
-// rlFromRequest returns the limiter recorded by withRateLimiter, or nil.
 func rlFromRequest(r *http.Request) *RateLimiter {
 	if r == nil {
 		return nil
@@ -116,13 +84,6 @@ func rlFromRequest(r *http.Request) *RateLimiter {
 	return rl
 }
 
-// rejectBudgetExhausted answers a key that has spent its period budget.
-//
-// 402 rather than 403: the lifetime token quota is an access decision, while
-// this one is a payment-adjacent one — the request is well-formed and the key
-// is valid, it simply has no budget left to spend. Retry-After names the
-// period reset, which for a total budget is absent because waiting never
-// helps there.
 func rejectBudgetExhausted(w http.ResponseWriter, d budget.Decision) {
 	if !d.ResetAt.IsZero() {
 		secs := int(time.Until(d.ResetAt).Seconds())
@@ -225,16 +186,6 @@ func RejectSessionIDRequired(w http.ResponseWriter) {
 		"session id required: send metadata.session_id in the body or a session header (x-session-id)")
 }
 
-// rejectQuotaExhausted answers a key that has spent its lifetime token budget.
-//
-// The status is 429: the request is refused because the caller is over its
-// allowance, which is what that code means. The error TYPE is what tells a
-// client the difference — a rate limit clears by itself, a spent budget does
-// not — so the type is insufficient_quota rather than rate_limit_error.
-//
-// No Retry-After: waiting does not refill a lifetime budget, only an operator
-// raising it or resetting the spent mark does. The spend headers carry what
-// the client needs to explain the refusal.
 func rejectQuotaExhausted(w http.ResponseWriter, used, quota int) {
 	w.Header().Set("X-Token-Quota-Limit", strconv.Itoa(quota))
 	w.Header().Set("X-Token-Quota-Used", strconv.Itoa(used))
@@ -242,14 +193,10 @@ func rejectQuotaExhausted(w http.ResponseWriter, used, quota int) {
 		fmt.Sprintf("Token quota exhausted for this API key (%d/%d).", used, quota))
 }
 
-// reservedCtxKey carries the TPM charge the limiter took for this request, and
-// tokenSettlerKey the hook that reconciles it once the real usage is known.
 type reservedCtxKey struct{}
 
 type tokenSettlerKey struct{}
 
-// withReservedTokens records the TPM reservation on the context so the metering
-// path can settle it.
 func withReservedTokens(ctx context.Context, reserved int) context.Context {
 	return context.WithValue(ctx, reservedCtxKey{}, reserved)
 }
@@ -285,8 +232,6 @@ func SettleTokenUsageFromContext(ctx context.Context, actual int) {
 	}
 }
 
-// remainingAxis is one armed axis's headroom on the success path: its
-// ceiling and what the key has left after the admitted request.
 type remainingAxis struct {
 	// Name is the axis header suffix ("RPM", "TPM", ...) and matches the
 	// rejection path's X-RateLimit-Limit-<Name> spelling, so one client
@@ -296,29 +241,11 @@ type remainingAxis struct {
 	Remaining int
 }
 
-// remainingQuota is the full headroom view writeRemainingRateLimitHeaders
-// renders. Reset is the epoch second when the tightest armed request
-// window next frees a slot; 0 means no request window is armed.
 type remainingQuota struct {
 	axes  []remainingAxis
 	reset int64
 }
 
-// RemainingQuota reads the limiter's live state for one key and reports
-// what the key has left on every armed axis, after the request that is
-// being admitted.
-//
-// It exists so the success path can answer "how much headroom do I
-// have" without waiting for the 429 that ends the guessing. The numbers
-// are read, not estimated: the request windows count the stamps the
-// admit path already recorded (so the in-flight request is included),
-// and the token bucket performs the same lazy refill checkTPM performs,
-// so the value is the bucket's current truth rather than a second
-// accounting layer.
-//
-// A key with no armed axis returns an empty quota and never takes the
-// lock: the common case on a fresh install pays nothing for the
-// feature.
 func (rl *RateLimiter) RemainingQuota(keyID string, limits Limits) remainingQuota {
 	spans := spansFor(limits.RPM, limits.RPH, limits.RPD, rl.window)
 	if len(spans) == 0 && limits.TPM <= 0 && limits.Concurrency <= 0 {
@@ -409,11 +336,6 @@ func (rl *RateLimiter) RemainingQuota(keyID string, limits Limits) remainingQuot
 	return quota
 }
 
-// writeRemainingRateLimitHeaders renders one quota onto a response,
-// before the handler starts writing it. The names match
-// rejectRateLimited's vocabulary exactly: a client parses one spelling
-// on both the 200 and the 429 path, with the remaining counts actually
-// meaning something on the former.
 func writeRemainingRateLimitHeaders(w http.ResponseWriter, quota remainingQuota) {
 	if len(quota.axes) == 0 {
 		return

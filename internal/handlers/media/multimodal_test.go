@@ -312,8 +312,6 @@ func TestHandleAudioTranscriptions_MissingModel(t *testing.T) {
 	}
 }
 
-// ---- Video endpoint tests ----
-
 func TestHandleVideoGenerations_Success(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

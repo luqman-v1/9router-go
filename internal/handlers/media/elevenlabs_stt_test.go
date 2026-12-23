@@ -103,9 +103,6 @@ func overrideElevenLabsProvider(t *testing.T, cfg providers.ProviderConfig) {
 	})
 }
 
-// newElevenLabsSTTHandler seeds an active elevenlabs connection and returns a
-// handler wired to it. The provider registry entry (which carries the STT
-// endpoint) is overridden by the caller.
 func newElevenLabsSTTHandler(t *testing.T) *MediaHandler {
 	t.Helper()
 	database, cleanup := setupMultimodalTestDB(t)
@@ -122,7 +119,6 @@ func newElevenLabsSTTHandler(t *testing.T) *MediaHandler {
 	return newTestMediaHandler(db.NewRepo(database))
 }
 
-// buildSTTMultipart builds a caller multipart body.
 func buildSTTMultipart(t *testing.T, fields map[string]string) (*bytes.Buffer, string) {
 	t.Helper()
 	buf := &bytes.Buffer{}

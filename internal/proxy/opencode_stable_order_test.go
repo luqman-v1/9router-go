@@ -6,12 +6,6 @@ import (
 	"time"
 )
 
-// The re-mint path must strip the key's old order position before appending.
-// A stale duplicate makes lazy eviction delete the LIVE entry through the old
-// position while the fresh order entry stays — destroying exactly the hot
-// connections the stable cache exists to protect, which then re-mint and
-// re-append in a loop.
-
 func TestStableOpenCodeSessionIDReMintKeepsSingleOrderEntry(t *testing.T) {
 	origTTL := opencodeStableSessionTTL
 	t.Cleanup(func() { opencodeStableSessionTTL = origTTL })

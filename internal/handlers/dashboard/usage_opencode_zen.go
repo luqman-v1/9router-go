@@ -17,17 +17,11 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// openCodeZenUsageURL is the provider default (registry). openCodeZenUsageURLFor
-// derives the same endpoint from a connection's baseUrl, so a self-hosted or
-// relayed Zen endpoint reports quotas from its own route. Both are variables
-// only so unit tests can point them at a local server.
 var (
 	openCodeZenUsageURL    = providers.KnownProviders["opencode-zen"].UsageURL
 	openCodeZenUsageURLFor = zenUsageURLFromBase
 )
 
-// zenUsageURLFromBase maps ".../zen/v1/chat/completions" to ".../zen/v1/usage",
-// where the same key reports its quotas.
 func zenUsageURLFromBase(baseURL string) string {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	for _, suffix := range []string{"/chat/completions", "/responses", "/messages"} {
@@ -112,9 +106,6 @@ func fetchOpenCodeZenUsage(ctx context.Context, apiKey, baseURL string) usageRes
 	return usageResult{plan: plan, quotas: quotas}
 }
 
-// openCodeZenIsEntitlementError reports whether a 403 body is the "this key has
-// no paid plan" case, which the dashboard shows differently from a plain
-// access denial.
 func openCodeZenIsEntitlementError(body []byte) bool {
 	errObj, _ := usageJSON(body)["error"].(map[string]any)
 	return errObj["type"] == "EntitlementError"

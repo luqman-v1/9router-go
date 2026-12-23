@@ -13,7 +13,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// seedReorderPool seeds one provider pool a,b,c,d ranked 1..4.
 func seedReorderPool(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	for i, id := range []string{"a", "b", "c", "d"} {
@@ -26,8 +25,6 @@ func seedReorderPool(t *testing.T, repo *db.Repo) {
 	}
 }
 
-// reorderViaAPI drives POST /api/connections/{id}/reorder with the given JSON
-// body and returns the status code.
 func reorderViaAPI(t *testing.T, repo *db.Repo, id, body string) int {
 	t.Helper()
 	r := chi.NewRouter()

@@ -15,20 +15,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// Gemini API surface: GET /v1beta/models and
-// POST /v1beta/models/{model}:generateContent|:streamGenerateContent.
-//
-// A Gemini SDK (the @google/genai client, the Python SDK, curl) speaks this
-// protocol and nothing else. The gateway routed everything else but had no such
-// route, so a Gemini client could not use it at all — the gap the audit called
-// the most visible of the remaining ones.
-//
-// The shape of the handler is a translation sandwich: the Gemini body becomes a
-// Chat body, the existing Chat pipeline answers it, and the answer becomes a
-// GenerateContentResponse. Every part of the gateway a Chat request gets —
-// model resolution, combos, key policy, fallback, usage accounting — therefore
-// applies unchanged.
-
 // GeminiPathAction extracts the model and the action from a v1beta path suffix.
 // Accepted forms:
 //
@@ -75,10 +61,6 @@ type GeminiListModel struct {
 	SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
 }
 
-// HandleGeminiListModels serves GET /v1beta/models.
-//
-// The SDK calls this before it will send a turn. Without it a Gemini client
-// reports "no models available" and never tries one.
 func (h *ChatHandler) HandleGeminiListModels(w http.ResponseWriter, r *http.Request) {
 	result := h.buildModelsListResult(r.Context(), modelsListModeFromQuery(r))
 	visible, err := h.filterModelsByAccess(r, requestKey(r), result.Models)
@@ -115,25 +97,12 @@ func (h *ChatHandler) HandleGeminiListModels(w http.ResponseWriter, r *http.Requ
 // lane keeps ": keep-alive\n\n".
 var geminiSSEKeepAliveFrame = []byte("\n\n")
 
-// geminiKeepAliveIntervalNs overrides the /v1beta keep-alive period; 0 keeps
-// internalproxy.DefaultHeartbeatInterval. Test-only.
-//
-// The tick loop skips a tick whose stream was written within the interval, so a
-// 15s period emits the first keep-alive on the *second* tick, ~30s in — which
-// was exactly the deadline the keep-alive test waited out. Under -race on a
-// loaded runner that write lands after the deadline and the test fails on
-// timing rather than on behaviour. Letting the test drive the period to
-// milliseconds keeps it off the wall clock without changing the shipped 15s
-// heartbeat. Atomic because a stream from the previous test may still be
-// reading it while the next test installs a value.
 var geminiKeepAliveIntervalNs atomic.Int64
 
-// geminiKeepAliveInterval is the period to hand the heartbeat writer.
 func geminiKeepAliveInterval() time.Duration {
 	return time.Duration(geminiKeepAliveIntervalNs.Load())
 }
 
-// HandleGeminiGenerateContent serves the two POST actions.
 func (h *ChatHandler) HandleGeminiGenerateContent(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -318,8 +287,6 @@ func (s *geminiStreamWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// closeHeartbeat stops the keep-alive ticker. Called on every exit from the
-// streaming path, including the error returns that never committed headers.
 func (s *geminiStreamWriter) closeHeartbeat() {
 	if s.hb != nil {
 		_ = s.hb.Close()
@@ -327,12 +294,6 @@ func (s *geminiStreamWriter) closeHeartbeat() {
 	}
 }
 
-// processLine turns one OpenAI `data:` line into a Gemini frame. A payload the
-// copier classifies as a provider-injected error is handed to the copier
-// instead of ChatChunkToGemini — the translator has no error envelope to give,
-// and the copier turns it into the terminal frame this lane needs. The copier is
-// fed one complete event at a time and owns the close, so the first terminal
-// error ends the turn: nothing after it is translated or written.
 func (s *geminiStreamWriter) processLine(lineBytes []byte) error {
 	line := strings.TrimSpace(string(lineBytes))
 	if !strings.HasPrefix(line, "data:") {
@@ -367,9 +328,6 @@ func (s *geminiStreamWriter) processLine(lineBytes []byte) error {
 	return err
 }
 
-// finish drains the last unterminated line. A turn the copier already closed
-// with the Google RPC envelope is terminal: a tail left in lineBuf by the same
-// write that carried the error must not be translated or written after it.
 func (s *geminiStreamWriter) finish() {
 	if s.relayErr != nil {
 		s.lineBuf.Reset()
@@ -404,9 +362,6 @@ func (s *geminiStreamWriter) fail(status int, message string) {
 	writeGeminiError(s.w, status, geminiStatusName(status), message)
 }
 
-// geminiCaptureWriter records what the Chat pipeline wrote so it can be
-// translated. Headers are captured too: a missing response header is how the
-// pipeline signals a failure it never wrote a body for.
 type geminiCaptureWriter struct {
 	header http.Header
 	buf    bytes.Buffer
@@ -428,12 +383,8 @@ func (c *geminiCaptureWriter) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
-// Flush satisfies http.Flusher so a streaming pipeline does not type-assert
-// itself into a different path.
 func (c *geminiCaptureWriter) Flush() {}
 
-// detail returns the captured body as a string, trimmed to what an error
-// message can usefully carry.
 func (c *geminiCaptureWriter) detail() string {
 	s := strings.TrimSpace(c.buf.String())
 	if len(s) > 800 {
@@ -442,7 +393,6 @@ func (c *geminiCaptureWriter) detail() string {
 	return s
 }
 
-// writeGeminiError answers in the shape the Gemini SDK parses.
 func writeGeminiError(w http.ResponseWriter, status int, code, message string) {
 	handlerutil.WriteJSON(w, status, map[string]any{
 		"error": map[string]any{
@@ -453,8 +403,6 @@ func writeGeminiError(w http.ResponseWriter, status int, code, message string) {
 	})
 }
 
-// geminiStatusName maps an HTTP status onto Gemini's status vocabulary, which
-// the SDK switches on.
 func geminiStatusName(status int) string {
 	switch status {
 	case http.StatusBadRequest:

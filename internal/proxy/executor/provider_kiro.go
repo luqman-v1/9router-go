@@ -86,8 +86,6 @@ func kiroRateExceededError(err error) bool {
 		bytes.Contains(upstream.Body, []byte(kiroCreateResponseMarker))
 }
 
-// tryKiroCreateResponse builds and sends the /v1/responses request. A non-nil
-// response means an HTTP answer arrived; nil means a network failure.
 func tryKiroCreateResponse(ctx context.Context, req *Request, kiroBody []byte) (*http.Response, error) {
 	crBody, err := buildKiroCreateResponseBody(kiroBody, req.ModelName, req.ConnData)
 	if err != nil {
@@ -105,9 +103,6 @@ func tryKiroCreateResponse(ctx context.Context, req *Request, kiroBody []byte) (
 	return executeKiroCreateResponse(ctx, req.Client, endpoint, headers, crBody)
 }
 
-// writeKiroCreateResponse turns the CreateResponse HTTP answer into the
-// client's requested format. The CreateResponse output is SSE — never feed it
-// to the binary EventStream parser used by the legacy Kiro path.
 func writeKiroCreateResponse(w http.ResponseWriter, req *Request, resp *http.Response) error {
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -125,9 +120,6 @@ func writeKiroCreateResponse(w http.ResponseWriter, req *Request, resp *http.Res
 	return jsonResponse(req.Ctx, w, stream, req.TranslateResp, req.ResponseBuf)
 }
 
-// kiroRequestModel is the model the request asked for: ModelName when the
-// caller set it, otherwise the body's `model` field (the live chat path leaves
-// ModelName empty).
 func kiroRequestModel(req *Request) string {
 	if req.ModelName != "" {
 		return req.ModelName
@@ -189,5 +181,3 @@ func kiroUpstreamBody(req *Request) ([]byte, error) {
 	}
 	return out, nil
 }
-
-// ForwardAzure forwards to Azure OpenAI with dynamic URL from env vars.

@@ -13,9 +13,6 @@ import (
 	"testing"
 )
 
-// maskingTestEngine is an engine that runs every detector group, which is the
-// shape a real policy uses. The engine runs groups — "pii", "injection",
-// "secrets" — not detector names, so an engine built with "email" runs nothing.
 func maskingTestEngine(t *testing.T) *Engine {
 	t.Helper()
 	e := NewEngine([]string{"pii", "secrets"}, ActionMask)

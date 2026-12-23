@@ -34,10 +34,6 @@ func strictPrivateNetworking(t *testing.T) {
 	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
 }
 
-// withProxyResolver swaps the environment proxy resolution for one test. The
-// stdlib caches the process environment on first use, so the real function
-// cannot be driven from a test that also has to stay independent of what the
-// environment happened to hold when the package initialised.
 func withProxyResolver(t *testing.T, proxyURL string) {
 	t.Helper()
 	original := proxyFromEnvironment
@@ -54,10 +50,6 @@ func withProxyResolver(t *testing.T, proxyURL string) {
 	}
 }
 
-// withProxyNameResolution swaps the resolver seam for one test and resets the
-// resolution cache, so each test starts without another test's stale answers.
-// answers maps a bare proxy name to its IP; a name absent from the map is an
-// NXDOMAIN.
 func withProxyNameResolution(t *testing.T, answers map[string]string) {
 	t.Helper()
 	original := lookupIPAddr
@@ -71,8 +63,6 @@ func withProxyNameResolution(t *testing.T, answers map[string]string) {
 	resetProxyResolutionCache(t)
 }
 
-// resetProxyResolutionCache empties the proxy-resolution cache and restores it
-// at test end, so the TTL cannot leak one test's answers into another.
 func resetProxyResolutionCache(t *testing.T) {
 	t.Helper()
 	resolverMu.Lock()
@@ -89,9 +79,6 @@ func resetProxyResolutionCache(t *testing.T) {
 	})
 }
 
-// proxyDialerFor extracts the dialer a transport will use, which is the only
-// way to observe the allowlist from outside the package: DialContext is the
-// dialer's own method value.
 func proxyDialerFor(tr *http.Transport) func(context.Context, string, string) (net.Conn, error) {
 	return tr.DialContext
 }

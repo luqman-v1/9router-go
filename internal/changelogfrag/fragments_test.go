@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// newRepo writes a temporary repository root holding the given files. Keys are
-// slash-separated paths relative to the root, so a case can create both
-// CHANGELOG.md and .changes/*.md without a fixture tree per case.
 func newRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()

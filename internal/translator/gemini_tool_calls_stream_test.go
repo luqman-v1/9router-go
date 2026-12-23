@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// decodeOpenAISSE parses the "data: {...}" lines emitted by the stream
-// translator into maps, skipping blank lines and the [DONE] sentinel.
 func decodeOpenAISSE(t *testing.T, out []byte) []map[string]any {
 	t.Helper()
 	var chunks []map[string]any

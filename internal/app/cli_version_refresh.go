@@ -14,14 +14,17 @@ import (
 // usually a no-op.
 const cliVersionRefreshInterval = 10 * time.Minute
 
-// startCLIVersionRefresh keeps the claude-cli and codex_cli_rs identity
-// versions current from npm. One goroutine, bound to ctx; failures keep the
+// startCLIVersionRefresh keeps the claude-cli, codex_cli_rs and Qoder CLI
+// identity versions current from npm. One goroutine, bound to ctx; failures keep the
 // bundled/last-known version.
 func startCLIVersionRefresh(ctx context.Context) {
 	refresh := func() {
 		chat.RefreshClaudeCLIVersion(ctx)
 		if err := providers.RefreshCodexCLIVersion(ctx); err != nil {
 			log.Info("clients", "codex version lookup failed", "error", err.Error())
+		}
+		if err := providers.RefreshQoderCLIVersion(ctx); err != nil {
+			log.Info("clients", "qoder version lookup failed", "error", err.Error())
 		}
 	}
 	go func() {

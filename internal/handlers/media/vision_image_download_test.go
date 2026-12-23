@@ -63,14 +63,6 @@ func TestResolveImageInput_ReachableLoopbackNotDownloaded(t *testing.T) {
 	}
 }
 
-// TestResolveImageInput_RedirectToPrivateRefused pins that a redirect hop
-// landing on a private address is refused by checkRedirectPublic — the policy,
-// not the dialer. The original test pointed hop 1 at a loopback httptest server,
-// so the dialer blocked the first connect and this check was never reached
-// (vacuous). Here the client is driven through a fake RoundTripper that plays
-// hop 1: it answers 302 with a Location on loopback, so the socket guard is out
-// of the picture and checkRedirectPublic is the only thing that can refuse. A
-// private image server records hits; a refusal leaves it at zero.
 type redirectRoundTripper struct {
 	location string
 }

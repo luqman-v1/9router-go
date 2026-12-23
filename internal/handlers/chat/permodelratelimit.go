@@ -9,29 +9,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Per-model rate limiting for CUSTOM providers.
-//
-// A runaway agent loop, or one heavy API customer, hammering a single model on
-// a custom endpoint burns that endpoint's quota for everyone else. This caps
-// each model separately, so a hot model fails over to the next combo member
-// while every other model on the same provider keeps serving.
-//
-// Scope: one bucket per (scope, provider, model). Scope is, in order:
-//
-//  1. the client session id, when the client sent a stable one;
-//  2. a short non-reversible hash of the router API key — one API customer,
-//     one budget per model;
-//  3. a shared bucket when neither is known.
-//
-// So one customer's hot model never blocks another customer's, and one hot
-// model never blocks a different model on the same provider.
-//
-// In-memory only: no schema change, no new dependency, no timer or polling
-// loop — stale entries are pruned lazily on access, the way the login limiter
-// beside it does. Windows reset on restart, which is the correct behaviour for
-// a rate limiter. Every function fails open on bad input instead of ever
-// breaking chat.
-
 const (
 	// perModelDefaultLimit and perModelDefaultWindowMs are deliberately
 	// generous for a busy agent client: an agent sends roughly one request per
@@ -50,16 +27,12 @@ const (
 	perModelMaxTimestamps = 10000
 )
 
-// perModelBucketKey is (provider, model, scope) in one comparable key.
 type perModelBucketKey struct {
 	provider string
 	model    string
 	scope    string
 }
 
-// perModelBucket is one key's window: timestamps in ascending order, pruned on
-// access. element is the bucket's node in the limiter's LRU list, so a touch
-// moves it to the back in O(1).
 type perModelBucket struct {
 	times     []time.Time
 	touchedAt time.Time
@@ -87,7 +60,6 @@ func NewPerModelRateLimiter() *PerModelRateLimiter {
 	}
 }
 
-// perModelLimiter is the shared instance the dispatch path consults.
 var perModelLimiter = NewPerModelRateLimiter()
 
 // PerModelLimit is the resolved configuration for one provider+model.
@@ -160,8 +132,6 @@ func resolvePerModelRateLimit(cfg *db.PerModelRateLimitSettings, provider, model
 	return PerModelLimit{Enabled: true, Limit: limit, WindowMs: windowMs}
 }
 
-// allow reports whether one more request may enter the bucket, recording it
-// when it may. An empty or disabled limit always allows.
 func (l *PerModelRateLimiter) allow(provider, model, scope string, limit PerModelLimit) (bool, time.Duration) {
 	if !limit.Enabled || limit.Limit <= 0 {
 		return true, 0
@@ -186,8 +156,6 @@ func (l *PerModelRateLimiter) allow(provider, model, scope string, limit PerMode
 	return true, 0
 }
 
-// bucketFor returns the bucket for key, evicting when the table is at its cap.
-// Caller holds the lock.
 func (l *PerModelRateLimiter) bucketFor(key perModelBucketKey, now time.Time) *perModelBucket {
 	if bucket, ok := l.buckets[key]; ok {
 		bucket.touchedAt = now
@@ -203,8 +171,6 @@ func (l *PerModelRateLimiter) bucketFor(key perModelBucketKey, now time.Time) *p
 	return bucket
 }
 
-// evictOldest drops the least recently touched bucket, which is the front of
-// the LRU. Caller holds the lock.
 func (l *PerModelRateLimiter) evictOldest() {
 	front := l.lru.Front()
 	if front == nil {
@@ -218,11 +184,6 @@ func (l *PerModelRateLimiter) evictOldest() {
 	delete(l.buckets, victim)
 }
 
-// prune drops timestamps that fell out of the window. It deletes the bucket
-// only when pruning actually emptied it — a bucket that was created for this
-// request is legitimately empty and must stay in the map, or every request
-// would start a fresh count and the cap would never trip.
-// Caller holds the lock.
 func (l *PerModelRateLimiter) prune(bucket *perModelBucket, now time.Time, window time.Duration) {
 	cutoff := now.Add(-window)
 	i := 0
@@ -239,8 +200,6 @@ func (l *PerModelRateLimiter) prune(bucket *perModelBucket, now time.Time, windo
 	bucket.times = bucket.times[i:]
 }
 
-// perModelScope derives the bucket scope for one request: the client session
-// id when there is one, else a hashed router API key, else the shared bucket.
 func perModelScope(sessionID, apiKey string) string {
 	if sessionID != "" {
 		return "session:" + sessionID
@@ -251,10 +210,6 @@ func perModelScope(sessionID, apiKey string) string {
 	return "shared"
 }
 
-// shortKeyHash is a bucketing-only hash of a router API key, so the limiter can
-// scope per customer without ever storing or logging the key. djb2, not a
-// security hash: a collision only shares a budget. The raw key never appears in
-// a bucket key or a return value.
 func shortKeyHash(apiKey string) string {
 	var h uint32 = 5381
 	for i := 0; i < len(apiKey); i++ {

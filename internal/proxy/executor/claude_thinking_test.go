@@ -138,7 +138,6 @@ func TestWithoutBetaFlag_AnthropicRedactThinking(t *testing.T) {
 	})
 }
 
-// hasBeta reports whether a comma-separated Anthropic-Beta header carries flag.
 func hasBeta(header, flag string) bool {
 	for f := range strings.SplitSeq(header, ",") {
 		if strings.TrimSpace(f) == flag {
@@ -148,7 +147,6 @@ func hasBeta(header, flag string) bool {
 	return false
 }
 
-// thinkingDisplay reads thinking.display out of a converted Claude body.
 func thinkingDisplay(t *testing.T, body []byte) string {
 	t.Helper()
 	var reqMap map[string]any
@@ -160,7 +158,6 @@ func thinkingDisplay(t *testing.T, body []byte) string {
 	return display
 }
 
-// hasJSONKey reports whether a top-level key is present.
 func hasJSONKey(body []byte, key string) bool {
 	var reqMap map[string]any
 	if err := json.Unmarshal(body, &reqMap); err != nil {

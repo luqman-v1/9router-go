@@ -141,8 +141,6 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 	return err
 }
 
-// handleGeminiNonStream translates a Gemini non-stream response to OpenAI format,
-// and then to Claude format if translateResponse is true.
 func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translateResp bool, metrics *streamMetrics) error {
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {

@@ -50,8 +50,6 @@ func (l *Ledger) key(r Result) string {
 	return r.Provider + "\x00" + id
 }
 
-// Record stores one outcome atomically. A failed write must not flip an
-// otherwise successful claim; the caller keeps the result either way.
 func (l *Ledger) Record(r Result) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -86,7 +84,6 @@ func (l *Ledger) Record(r Result) error {
 	return nil
 }
 
-// Results returns the last stored outcome per account, without network calls.
 func (l *Ledger) Results() []Result {
 	l.mu.Lock()
 	defer l.mu.Unlock()

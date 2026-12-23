@@ -9,9 +9,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// toolHasSanitizerBranch reports whether sanitizeToolArgs has a sanitizer
-// switch case for this tool name (after the proxy_ prefix strip). Keep the
-// cases in sync with the switch in sanitizeToolArgs.
 func toolHasSanitizerBranch(name, nameLower string) bool {
 	switch {
 	case name == "Read" || nameLower == "view_file" || nameLower == "read_file",
@@ -444,8 +441,6 @@ func sanitizeBashArgs(args map[string]any) {
 	delete(args, "explanation")
 }
 
-// maxReadLimit caps the read tool "limit" arg; larger values are clamped,
-// smaller/invalid values drop the arg.
 const maxReadLimit = 2000
 
 func sanitizeReadArgs(args map[string]any) {
@@ -513,8 +508,6 @@ func sanitizeReadArgs(args map[string]any) {
 	}
 }
 
-// pdfPagesPattern is hoisted to package level: compiling a fresh regexp per
-// Read tool call dominated isValidPdfPagesArg (issue #2957).
 var pdfPagesPattern = regexp.MustCompile(`^\d+(-\d+)?$`)
 
 func isValidPdfPagesArg(filePath, pages string) bool {

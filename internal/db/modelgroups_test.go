@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-// sortedCopy is order-insensitive comparison for the expansion tests: the
-// expansion's order is stable (patterns first, then group members) but it is
-// not part of the contract these tests pin.
 func sortedCopy(in []string) []string {
 	out := slices.Clone(in)
 	slices.Sort(out)

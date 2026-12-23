@@ -118,9 +118,6 @@ func (h *MediaHandler) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	h.forwardJSONMediaLane(w, r, body, finalBody, modelInfo, "/v1/rerank", false, buildRerankURL)
 }
 
-// buildRerankURL derives the rerank lane from a provider's base URL. A base
-// that already names a chat or embeddings lane is rewritten to the rerank
-// sibling, so a connection saved with either spelling still resolves.
 func buildRerankURL(baseURL string) string {
 	for _, lane := range []string{"/chat/completions", "/embeddings"} {
 		if strings.Contains(baseURL, lane) {
@@ -221,14 +218,10 @@ func forwardGeminiEmbeddingDimensions(body []byte) []byte {
 	return body
 }
 
-// isGitHubCopilotProvider reports whether the resolved provider is GitHub Copilot.
 func isGitHubCopilotProvider(provider string) bool {
 	return providers.ResolveAlias(provider) == "github"
 }
 
-// wrapCopilotEmbeddingInput wraps a bare "input" string into an array of
-// strings ([input]), which Copilot requires. It leaves an existing array
-// untouched and leaves bodies without "input" alone.
 func wrapCopilotEmbeddingInput(body []byte) []byte {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
@@ -249,9 +242,6 @@ func wrapCopilotEmbeddingInput(body []byte) []byte {
 	return out
 }
 
-// nvidiaAsymmetricEmbeddingModels lists NVIDIA embedding models that require an
-// input_type hint (asymmetric query/passage). Symmetric models (nvclip) and
-// non-embedding models (parakeet-ctc-1.1b-asr) are intentionally excluded.
 var nvidiaAsymmetricEmbeddingModels = map[string]bool{
 	"nvidia/nemotron-3.5-embed-8b":                   true,
 	"nemotron-3.5-embed-8b":                          true,

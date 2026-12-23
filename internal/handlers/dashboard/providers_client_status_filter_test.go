@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// connIDsOf lists the ids of the connections a filtered list returned, sorted
-// so an assertion reads as a set and not as insertion order.
 func connIDsOf(t *testing.T, out map[string]any) []string {
 	t.Helper()
 	raw, _ := out["connections"].([]any)

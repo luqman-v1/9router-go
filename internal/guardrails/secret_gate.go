@@ -2,26 +2,6 @@ package guardrails
 
 import "bytes"
 
-// secretGateLiterals are the fixed bytes every secretDetectors pattern
-// requires: a provider's key prefix, or a label that names a credential field.
-// A payload whose wire bytes (lowercased) contain no literal cannot produce a
-// secrets-policy finding, so a caller holding the payload's bytes can skip the
-// decode and the recursive tree walk entirely — the walk re-runs the whole
-// detector set over every string in the payload, which is the expensive half
-// of masking a stored request detail that turns out to hold no secret.
-//
-// The literals are matched against bytes.ToLower(raw), so every literal is
-// checked case-insensitively. The gate is an over-approximation by design: a
-// case-sensitive key prefix like "sk-" fires the gate on any letter case,
-// which only ever costs a false positive (the walk runs, finds nothing). The
-// failure mode that matters is a false negative, and
-// TestSecretGateMatchesEveryDetectorSample keeps the list in sync with
-// secretDetectors — a new detector or detector sample without its literal
-// fails that test.
-//
-// The literals are plain byte scans, not one alternation regexp: the (?i)
-// alternation form measured ~200us on a 350-byte payload, twice the cost of
-// the walk it was meant to replace.
 var secretGateLiterals = func() [][]byte {
 	literals := []string{
 		// Provider key prefixes: openai / anthropic / openrouter sk-, google,

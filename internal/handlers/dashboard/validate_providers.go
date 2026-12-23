@@ -42,10 +42,6 @@ func validateCloudflareAI(ctx context.Context, cfg providers.ProviderConfig, api
 	return out
 }
 
-// validateSystemOneLane proves a key against a System One lane with the
-// cheapest call the protocol offers: one single-token noul evaluation. Both
-// v1m and Nace Drex answer exactly this shape, so the body, the auth header
-// and the rule that only a 401/403 means an invalid key are shared.
 func validateSystemOneLane(ctx context.Context, apiKey, probeURL, probeModel string) validateOutcome {
 	payload, _ := json.Marshal(map[string]any{
 		"model":     probeModel,
@@ -169,7 +165,6 @@ func validateOllamaLocal(ctx context.Context, psd map[string]any) validateOutcom
 	return out
 }
 
-// validateXiaomiTokenplanBase maps Token Plan regions to their API base URLs.
 var validateXiaomiTokenplanBase = map[string]string{
 	"sgp": "https://token-plan-sgp.xiaomimimo.com/v1",
 	"cn":  "https://token-plan-cn.xiaomimimo.com/v1",

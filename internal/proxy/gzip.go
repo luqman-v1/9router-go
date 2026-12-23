@@ -35,8 +35,6 @@ func UnwrapIdentityGzip(req *http.Request, resp *http.Response) {
 	resp.Uncompressed = true
 }
 
-// gzipIdentityBody pairs a gzip reader with the body it decodes, so closing
-// either releases both.
 type gzipIdentityBody struct {
 	*gzip.Reader
 	underlying io.Closer

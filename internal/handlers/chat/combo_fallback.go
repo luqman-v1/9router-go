@@ -16,7 +16,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// keysString returns a comma-separated list of map keys.
 func keysString(m map[string]bool) string {
 	return strings.Join(slices.Sorted(maps.Keys(m)), ",")
 }
@@ -63,20 +62,6 @@ func preOutputQuotaBody(code, message string) []byte {
 	return body
 }
 
-// comboLastTried tracks the index of the last entry a pass over models can
-// still send a request for. The loop skips entries that do not resolve, a
-// provider whose model is locked, and a provider whose every connection is
-// excluded, cooling down or parked — none of which is knowable from
-// len(models)-1. Keying the per-candidate timeout and the zero-content probe to
-// that index cut off the one remaining attempt whenever the stored tail was
-// skipped (#776).
-//
-// The answer also changes while the pass runs: a retryable failure locks a
-// connection and adds it to excludeIDs, so an entry that was sendable when the
-// pass started may be unreachable by the time the loop reaches it. Erring late
-// is the failure — it arms the timer on the entry that really is last — so the
-// index is recomputed whenever the exclusion set grows rather than once before
-// the loop.
 type comboLastTried struct {
 	h      *ChatHandler
 	ctx    context.Context
@@ -86,14 +71,10 @@ type comboLastTried struct {
 	valid  bool
 }
 
-// newComboLastTried returns a tracker for one pass over models. The ctx is
-// the request's, so the sendable walk shares its connection-list memo.
 func newComboLastTried(ctx context.Context, h *ChatHandler, models []string) *comboLastTried {
 	return &comboLastTried{h: h, ctx: ctx, models: models, idx: -1}
 }
 
-// index reports the last sendable entry for the pass's current exclusions,
-// recomputing only when they have changed since the last call.
 func (t *comboLastTried) index(excludeIDs []string) int {
 	if t.valid && slices.Equal(t.seen, excludeIDs) {
 		return t.idx
@@ -104,8 +85,6 @@ func (t *comboLastTried) index(excludeIDs []string) int {
 	return t.idx
 }
 
-// lastSendableComboIndex returns the index of the last entry a request could
-// still be sent for under excludeIDs, or -1 when none can be.
 func (t *comboLastTried) lastSendableComboIndex(excludeIDs []string) int {
 	cache := make(map[string][]*models.ProviderConnection, len(t.models))
 	for i := len(t.models) - 1; i >= 0; i-- {
@@ -120,16 +99,6 @@ func (t *comboLastTried) lastSendableComboIndex(excludeIDs []string) int {
 	return -1
 }
 
-// comboEntrySendable reports whether a pass could still send a request for one
-// combo entry under excludeIDs. It mirrors the three skips the loop performs
-// before forwarding: a provider with no active connection, a provider whose
-// model is locked, and a provider whose every connection is excluded or
-// cooling down. A provider that needs no credentials is always sendable, the
-// same way the loop synthesizes its connection instead of selecting one.
-//
-// The connection query is memoised per pass: the predicate runs for every entry
-// on every exclusion change, and re-querying a provider's rows each time would
-// put the database back in the hot loop this tracker exists to keep it out of.
 func (h *ChatHandler) comboEntrySendable(ctx context.Context, modelInfo *ModelInfo, excludeIDs []string, cache map[string][]*models.ProviderConnection) bool {
 	if !handlerutil.IsProbeContext(ctx) && !modelBreakerAllowed(modelInfo.Provider, modelInfo.Model) {
 		return false
@@ -186,12 +155,6 @@ func (h *ChatHandler) comboEntrySendable(ctx context.Context, modelInfo *ModelIn
 	return false
 }
 
-// entryExcludes returns the connections one combo entry must not select: the
-// pass-wide exclusions plus the connections this entry already tried. The
-// tried set stays per entry on purpose — a connection that rejected this
-// model may serve the next one, and on a single-account provider excluding it
-// for the whole pass would starve every later entry (see the 410 note in the
-// chat loop). Clip forces a copy so excludeIDs is never written through.
 func entryExcludes(excludeIDs, tried []string) []string {
 	if len(tried) == 0 {
 		return excludeIDs
@@ -217,19 +180,6 @@ func isLocalQueueRefusal(ue *upstreamError) bool {
 	return ue != nil && ue.Local
 }
 
-// isComboGatewayFault reports whether a retryable failure names the endpoint
-// that answered rather than the credential in front of it. A 502/503/504 from
-// one model says that route is unhealthy at this instant; it does not prove
-// that the account behind it cannot serve a sibling model, because the combo's
-// members frequently share one provider and one connection. Locking the model
-// and this entry's connection (recordModelCooldown + `tried`) is enough; an
-// account-wide park here made a single failing model answer 503 for every
-// later member on the same account.
-//
-// Local refusals and the classified pre-output 502s keep their existing
-// pass-scoped exclusion: the first says our own queue was busy, the second says
-// the stream died before the first token, and neither is a sibling-model
-// verdict.
 func isComboGatewayFault(ue *upstreamError) bool {
 	if ue == nil || ue.Local || isClassifiedEmptyContentError(ue) {
 		return false
@@ -295,10 +245,6 @@ func structuredErrorCode(body []byte) string {
 	return ""
 }
 
-// comboSkipClassifiedEmptyContent keeps a classified pre-output fault out of
-// the combo cooldown path: the connection stays selectable for the rest of the
-// pass and the next entry is tried, the same shape as the local-queue refusal
-// below. It reports whether the caller must skip its lock step.
 func (h *ChatHandler) comboSkipClassifiedEmptyContent(ctx context.Context, excludeIDs *[]string, connID, provider, model string, ue *upstreamError) bool {
 	if !isClassifiedEmptyContentError(ue) {
 		return false
@@ -309,9 +255,6 @@ func (h *ChatHandler) comboSkipClassifiedEmptyContent(ctx context.Context, exclu
 	return true
 }
 
-// skipClassifiedEmptyContent is the single-provider half of the same contract:
-// a classified pre-output 502 leaves the account in rotation instead of cooling
-// it. The connection is still excluded for the rest of this turn.
 func (h *ChatHandler) skipClassifiedEmptyContent(ctx context.Context, excludeIDs *[]string, connID, provider, model string, ue *upstreamError) bool {
 	if !isClassifiedEmptyContentError(ue) {
 		return false

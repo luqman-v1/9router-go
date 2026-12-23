@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// dedupStageBody builds a request whose two identical large tool results are
-// the payload the dedup stage exists for.
 func dedupStageBody(t *testing.T) []byte {
 	t.Helper()
 	var sb strings.Builder

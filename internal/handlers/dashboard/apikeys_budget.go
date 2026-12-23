@@ -11,18 +11,6 @@ import (
 	"9router/proxy/internal/policy"
 )
 
-// HandleGetApiKeyBudget handles GET /api/keys/{id}/budget.
-//
-// It answers "how much of this key's period budget is spent right now?" for
-// the dashboard: the resolved budget (plan first, then the key's own columns —
-// the same precedence the request path enforces), the spend measured in the
-// current window, the remaining headroom, the engine's state, and when the
-// window rolls.
-//
-// The spend read is the exact statement the middleware runs per request
-// (budget.SpendFor over the window), so the number the operator sees and the
-// number that triggers a 402 are the same one: a key reported "ok" is being
-// served, a key reported "exhausted" is being refused.
 func (h *DashboardHandler) HandleGetApiKeyBudget(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -71,11 +59,6 @@ func (h *DashboardHandler) HandleGetApiKeyBudget(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, budgetReadPayload(id, limits, a, ""))
 }
 
-// budgetReadPayload shapes one read into the body the dashboard renders.
-// Remaining is always present (zero when the axis is unset or spent) so the
-// UI does not have to special-case a missing field. An unarmed key reports the
-// ok status rather than an empty one: it is never refused, so "ok" is the
-// truth, and the dashboard renders one status vocabulary for every key.
 func budgetReadPayload(id string, limits budget.Limits, a budget.Assessment, note string) map[string]any {
 	status := string(a.Status)
 	if status == "" {
@@ -102,9 +85,6 @@ func budgetReadPayload(id string, limits budget.Limits, a budget.Assessment, not
 	return body
 }
 
-// orDefaultPeriod reports the window the engine actually uses: an empty
-// period resolves to monthly, and the dashboard must show what will be
-// enforced rather than what was stored.
 func orDefaultPeriod(p string) string {
 	if p == "" {
 		return budget.PeriodMonthly

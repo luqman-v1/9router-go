@@ -42,7 +42,6 @@ func (c *cacheCaptureWriter) Write(b []byte) (int, error) {
 	return c.ResponseWriter.Write(b)
 }
 
-// HandleChatCompletions handles POST /v1/chat/completions (OpenAI format requests).
 func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -407,19 +406,6 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	h.handleSingleModel(ctx, w, body, modelInfo, reqBody.Stream, false)
 }
 
-// applyCapacityAdapter augments a combo's model list with the capacity-adapter
-// pool and reports the strategy that must govern the resulting list.
-//
-// The pool exists precisely because none of the combo's own models can serve
-// the request (a text-only combo receiving an image, say), so it is prepended
-// and must be tried before the combo's own list. Handing the combo's own
-// strategy to the augmented list instead used to fold the adapter model into
-// the combo's rotation: with strategy round-robin, combo-wombo (whose only
-// entry is oc/space-bunny-free, which reports no vision) alternated every turn
-// between its own model and ag/gemini-3.8-flash-high, so traffic to a provider
-// absent from the combo appeared to leak out of it. An augmented list is
-// therefore governed by the adapter's own strategy; the combo's strategy
-// applies only when nothing was injected.
 func (h *ChatHandler) applyCapacityAdapter(ctx context.Context, comboModels []string, required map[string]bool, comboStrategy, requestedModel, keyID string) ([]string, string, []string) {
 	augmented, adapterStrategy := h.AugmentModelsWithCapacityAdapter(ctx, comboModels, required, keyID)
 	if len(augmented) == len(comboModels) {
@@ -542,8 +528,6 @@ func (h *ChatHandler) HandleResponsesCompact(w http.ResponseWriter, r *http.Requ
 	h.HandleResponses(w, newReq)
 }
 
-// HandleOllamaChat handles Ollama-compatible /v1/api/chat endpoint.
-// POST /v1/api/chat
 func (h *ChatHandler) HandleOllamaChat(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

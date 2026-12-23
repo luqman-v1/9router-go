@@ -16,8 +16,6 @@ import (
 // backfill rows written by this version.
 const DefaultGuardrailTenant = "default"
 
-// guardrailPolicyColumns is the single column list shared by every read and
-// write so a scan and its SELECT can never drift apart.
 const guardrailPolicyColumns = `id, tenant_id, scope, scope_id, name, enabled, config, created_at, updated_at`
 
 // GuardrailPolicy is one row of guardrail_policies: the detectors and actions
@@ -64,14 +62,6 @@ func scanGuardrailPolicy(s interface{ Scan(...any) error }) (*GuardrailPolicy, e
 	return &p, nil
 }
 
-// ListGuardrailPolicies returns every enabled policy for a scope, ordered by
-// id so the resolver's layering is deterministic. An empty scopeID lists the
-// scope-wide (not single-subject) policies.
-//
-// enabled is compared against the bound Go bool, not the literal 1: SQLite
-// stores the flag as a 0/1 INTEGER while PostgreSQL declares the column
-// BOOLEAN, and `enabled = 1` has no operator there (SQLSTATE 42883) — the
-// read that decides every request's guardrail chain would fail closed.
 func (r *Repo) ListGuardrailPolicies(scope, scopeID string) ([]*GuardrailPolicy, error) {
 	rows, err := r.db.Query(
 		`SELECT `+guardrailPolicyColumns+` FROM guardrail_policies
@@ -98,10 +88,6 @@ func (r *Repo) ListGuardrailPolicies(scope, scopeID string) ([]*GuardrailPolicy,
 	return out, nil
 }
 
-// ListGuardrailPoliciesForScope returns every enabled policy of one scope,
-// including policies bound to a single subject. The resolver never asks for
-// this shape — it resolves one exact scope tuple — but the dashboard lists the
-// whole scope so a policy scoped to one model or key is visible there.
 func (r *Repo) ListGuardrailPoliciesForScope(ctx context.Context, scope string) ([]*GuardrailPolicy, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+guardrailPolicyColumns+` FROM guardrail_policies
@@ -128,7 +114,6 @@ func (r *Repo) ListGuardrailPoliciesForScope(ctx context.Context, scope string) 
 	return out, nil
 }
 
-// GetGuardrailPolicy fetches one policy by id.
 func (r *Repo) GetGuardrailPolicy(id string) (*GuardrailPolicy, error) {
 	row := r.db.QueryRow(`SELECT `+guardrailPolicyColumns+` FROM guardrail_policies WHERE id = ?`, id)
 	p, err := scanGuardrailPolicy(row)
@@ -141,9 +126,6 @@ func (r *Repo) GetGuardrailPolicy(id string) (*GuardrailPolicy, error) {
 	return p, nil
 }
 
-// CreateGuardrailPolicy inserts a policy, generating an id and stamping both
-// timestamps. The unique (tenant_id, scope, scope_id) index turns a duplicate
-// scope into an error the dashboard can surface.
 func (r *Repo) CreateGuardrailPolicy(p *GuardrailPolicy) error {
 	if p == nil {
 		return fmt.Errorf("create guardrail policy: nil policy")
@@ -171,8 +153,6 @@ func (r *Repo) CreateGuardrailPolicy(p *GuardrailPolicy) error {
 	return nil
 }
 
-// UpdateGuardrailPolicy rewrites the mutable columns of an existing policy.
-// created_at is left alone; updated_at always moves.
 func (r *Repo) UpdateGuardrailPolicy(p *GuardrailPolicy) error {
 	if p == nil || p.ID == "" {
 		return fmt.Errorf("update guardrail policy: missing id")
@@ -201,7 +181,6 @@ func (r *Repo) UpdateGuardrailPolicy(p *GuardrailPolicy) error {
 	return nil
 }
 
-// DeleteGuardrailPolicy removes a policy by id.
 func (r *Repo) DeleteGuardrailPolicy(id string) error {
 	_, err := r.db.Exec(`DELETE FROM guardrail_policies WHERE id = ? AND tenant_id = ?`, id, DefaultGuardrailTenant)
 	if err != nil {
@@ -210,8 +189,6 @@ func (r *Repo) DeleteGuardrailPolicy(id string) error {
 	return nil
 }
 
-// InsertGuardrailLog writes one decision row. The id and created_at are
-// generated here so every caller records the same clock.
 func (r *Repo) InsertGuardrailLog(l *GuardrailLog) error {
 	if l == nil {
 		return fmt.Errorf("insert guardrail log: nil log")
@@ -239,7 +216,6 @@ func (r *Repo) InsertGuardrailLog(l *GuardrailLog) error {
 	return nil
 }
 
-// ListGuardrailLogs returns the newest decisions first, capped at limit.
 func (r *Repo) ListGuardrailLogs(limit int) ([]*GuardrailLog, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -286,11 +262,6 @@ type GuardrailStats struct {
 	Totals map[string]int `json:"totals"`
 }
 
-// GetGuardrailStats aggregates guardrail_logs per detector over the last
-// days calendar days (UTC midnight window, today included). days is
-// clamped to 1-90 — Pro's clamp and retention, so rows older than 90
-// days are never read. Read-only: nothing is written or pruned here;
-// rows are written by the request path that records the decisions.
 func (r *Repo) GetGuardrailStats(ctx context.Context, days int) (*GuardrailStats, error) {
 	if days < 1 {
 		days = 1

@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/proxy/kiroidentity"
 )
 
-// kiroUsageRedirect sends any request the fixed Kiro hosts to the test server,
-// so the fetcher's own headers reach a handler that can read them.
 type kiroUsageRedirect struct{ target string }
 
 func (t *kiroUsageRedirect) RoundTrip(r *http.Request) (*http.Response, error) {

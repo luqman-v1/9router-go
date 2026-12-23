@@ -384,7 +384,6 @@ func sseToClaudeJSON(raw []byte) ([]byte, bool) {
 	return b, true
 }
 
-// handleJSONResponse forwards a non-streaming JSON response.
 func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translate bool, metrics *streamMetrics) error {
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {
@@ -510,10 +509,6 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 	return nil
 }
 
-// respondAsResponses writes a non-streaming Chat Completions body to a
-// /v1/responses client in the Response shape it expects. A body the converter
-// rejects is relayed unchanged rather than dropped: a body in the wrong shape
-// still lets the client report the failure, an empty 200 tells it nothing.
 func (h *ChatHandler) respondAsResponses(ctx context.Context, w http.ResponseWriter, body []byte) error {
 	// A Responses client that asked for a single JSON can still be handed an
 	// SSE stream when the provider forces one (Codex does). Aggregate it

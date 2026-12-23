@@ -30,22 +30,16 @@ import (
 // cf_clearance cookie only clears a request whose UA matches the browser that
 // earned it.
 
-// grokWebTLSProfile is the Chrome build the fingerprint is taken from.
 var grokWebTLSProfile = profiles.Chrome_146
 
 // grokWebUserAgent must match the UA of the browser the pasted cf_clearance
 // was issued to (upstream GROK_TLS_USER_AGENT).
 const grokWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
 
-// grokDoer issues one grok.com request. The interface exists because the test
-// suite drives the whole flow against a fake site; production uses the
-// browser-fidelity client below.
 type grokDoer interface {
 	do(ctx context.Context, method, target string, headers [][2]string, body []byte) (*http.Response, error)
 }
 
-// grokTransportFactory builds the doer for one origin. Var so the tests can
-// swap in a plain client aimed at a fake site.
 var grokTransportFactory = func(reference *http.Client, origin string) (grokDoer, error) {
 	if grokWebPlainHTTP() {
 		return &grokPlainDoer{}, nil
@@ -72,9 +66,6 @@ var grokTransportFactory = func(reference *http.Client, origin string) (grokDoer
 	return &grokTLSDoer{client: client}, nil
 }
 
-// grokTLSDoer runs requests through the impersonating client, writing the
-// headers in the order given — header order is part of the fingerprint, and
-// Go's net/http would sort them.
 type grokTLSDoer struct {
 	client tls_client.HttpClient
 }
@@ -116,10 +107,6 @@ func (d *grokTLSDoer) do(ctx context.Context, method, target string, headers [][
 	}, nil
 }
 
-// grokPlainDoer answers through net/http. It is the test and escape-hatch
-// path: the fingerprint is an assumption about Cloudflare's checks, and if it
-// ever misbehaves the provider can be returned to the plain client with
-// GROK_WEB_PLAIN_HTTP=1, the same switch deepseek-web carries.
 type grokPlainDoer struct{}
 
 func (d *grokPlainDoer) do(ctx context.Context, method, target string, headers [][2]string, body []byte) (*http.Response, error) {
@@ -145,11 +132,6 @@ func grokWebPlainHTTP() bool {
 // upstream sniffs for on a refused body.
 var grokCloudflareChallengeStrings = []string{"just a moment", "attention required", "cf-mitigated"}
 
-// grokIsCloudflareChallenge reports whether a refused body is the Cloudflare
-// interstitial rather than one of Grok's own errors. The distinction decides
-// the message the operator sees: a challenge means the cf_clearance in the
-// pasted Cookie header no longer matches this machine, not that the SSO
-// cookie expired.
 func grokIsCloudflareChallenge(body string) bool {
 	lower := strings.ToLower(body)
 	for _, marker := range grokCloudflareChallengeStrings {
@@ -160,11 +142,8 @@ func grokIsCloudflareChallenge(body string) bool {
 	return false
 }
 
-// grokWebTimeoutDefault bounds one turn when the caller has no deadline.
 const grokWebTimeoutDefault = 120 * time.Second
 
-// grokRequestTimeout reads the per-kind timeout: video turns run five
-// minutes, image turns close to three, chat two.
 func grokRequestTimeout(kind string) time.Duration {
 	switch kind {
 	case "video":

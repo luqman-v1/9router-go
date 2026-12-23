@@ -88,17 +88,6 @@ func NewLoop(store Store, probe ProbeFunc, candidates CandidateLister, config fu
 	}
 }
 
-// Run ticks until ctx is cancelled. The first pass runs immediately so a
-// process that starts inside an interval fires the pass that came due while
-// it was down.
-//
-// A disabled feature does NOT end the loop. It used to return outright, which
-// meant toggling the scheduler on in the dashboard did nothing until the
-// process restarted — the settings said "no restart needed" and the behaviour
-// said otherwise. The loop now stays alive and re-reads the config on a short
-// cadence while the feature is off, so turning it on takes effect promptly
-// rather than after a full interval; once running, it settles into the
-// configured interval.
 func (l *Loop) Run(ctx context.Context) {
 	if l.store == nil || l.probe == nil {
 		return
@@ -175,12 +164,6 @@ func (l *Loop) currentConfig() Config {
 	return l.config()
 }
 
-// pass runs one sweep over the candidate list.
-//
-// The nil guards are the wiring failure direction: a loop built without a
-// store or without a candidate source must do nothing rather than panic on
-// the first tick, because a panic in a background goroutine takes the whole
-// process down.
 func (l *Loop) pass(ctx context.Context) {
 	if l.store == nil || l.candidates == nil {
 		return
@@ -199,7 +182,6 @@ func (l *Loop) pass(ctx context.Context) {
 	}
 }
 
-// evaluate probes one candidate and folds the verdict into the stored state.
 func (l *Loop) evaluate(ctx context.Context, cfg Config, threshold int, scope Scope, c Candidate) {
 	if c.Provider == "" || c.Model == "" {
 		return
@@ -239,8 +221,6 @@ func (l *Loop) evaluate(ctx context.Context, cfg Config, threshold int, scope Sc
 	l.onFailure(c, key, prior, verdict, threshold, now, cfg)
 }
 
-// onSuccess resets the counter and, when the loop is the one that switched the
-// model off and auto-enable is on, turns it back on.
 func (l *Loop) onSuccess(c Candidate, key string, prior Failures) {
 	updated := RecordSuccess(prior)
 	if err := l.store.SetKV(ScopeFailures, key, encode(updated)); err != nil {
@@ -258,8 +238,6 @@ func (l *Loop) onSuccess(c Candidate, key string, prior Failures) {
 	l.enable(c, "probe succeeded after a block lifted")
 }
 
-// onFailure records the failure and disables the model once the threshold is
-// reached.
 func (l *Loop) onFailure(c Candidate, key string, prior Failures, v Verdict, threshold int, now time.Time, cfg Config) {
 	updated, _ := RecordFailure(prior, c.Provider, c.Model, v.Error, v.ResetAt, now)
 	if err := l.store.SetKV(ScopeFailures, key, encode(updated)); err != nil {
@@ -277,8 +255,6 @@ func (l *Loop) onFailure(c Candidate, key string, prior Failures, v Verdict, thr
 	l.disable(c, v.Error)
 }
 
-// disable switches a model off and marks the counter row so auto-enable knows
-// the loop is the one that has to undo it.
 func (l *Loop) disable(c Candidate, reason string) {
 	ids, err := l.store.DisabledModels(c.Provider)
 	if err != nil {
@@ -306,8 +282,6 @@ func (l *Loop) disable(c Candidate, reason string) {
 	log.Info("modelhealth", "model disabled", "provider", c.Provider, "model", c.Model, "reason", truncate(reason, 120))
 }
 
-// enable switches a model back on and clears the scheduler mark, so a later
-// manual disable is respected.
 func (l *Loop) enable(c Candidate, reason string) {
 	ids, err := l.store.DisabledModels(c.Provider)
 	if err != nil {
@@ -336,9 +310,6 @@ func (l *Loop) enable(c Candidate, reason string) {
 	log.Info("modelhealth", "model re-enabled", "provider", c.Provider, "model", c.Model, "reason", reason)
 }
 
-// audit appends one line to the stored log. A write failure is logged and
-// dropped: the action itself already happened, and failing the pass over a
-// missing audit line would stop the loop from doing its job.
 func (l *Loop) audit(c Candidate, action, reason, actor string) {
 	stored, err := l.store.GetKV(ScopeAudit, "log")
 	if err != nil {
@@ -358,12 +329,6 @@ func (l *Loop) audit(c Candidate, action, reason, actor string) {
 	}
 }
 
-// RecordOperatorAction logs an action an operator took from the dashboard, so
-// the log answers "who took this model off?" from one place.
-//
-// It also clears the scheduler mark on a manual enable: from that moment the
-// model is the operator's, and the loop must not re-enable or re-disable it on
-// its own judgement.
 func (l *Loop) RecordOperatorAction(c Candidate, action, reason string) {
 	if action == ActionEnabled {
 		key := failureKey(c.Provider, c.Model)
@@ -376,9 +341,6 @@ func (l *Loop) RecordOperatorAction(c Candidate, action, reason string) {
 	l.audit(c, action, reason, ActorOperator)
 }
 
-// containsString reports whether ids contains want. It is a local helper
-// rather than slices.Contains because the ids arrive from JSON and the
-// comparison is exact.
 func containsString(ids []string, want string) bool {
 	for _, id := range ids {
 		if id == want {
@@ -388,7 +350,6 @@ func containsString(ids []string, want string) bool {
 	return false
 }
 
-// encode renders a value as the JSON string the KV store holds.
 func encode(v any) string {
 	raw, err := json.Marshal(v)
 	if err != nil {

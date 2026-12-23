@@ -1,4 +1,3 @@
-// Package constants provides application-wide constants to avoid magic strings and magic numbers.
 package constants
 
 // HTTP Content Types

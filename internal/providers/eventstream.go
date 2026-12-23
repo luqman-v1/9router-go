@@ -35,7 +35,6 @@ const (
 	eventStreamMinFrameLen = eventStreamPreludeLen + eventStreamTrailerLen
 )
 
-// AWS EventStream header value types, per the wire format.
 const (
 	headerTypeBoolTrue  = 0
 	headerTypeBoolFalse = 1
@@ -69,11 +68,6 @@ func NewEventStreamReader(r io.Reader) *EventStreamReader {
 	return &EventStreamReader{reader: r}
 }
 
-// ReadFrame reads and parses one EventStream frame.
-// Returns nil, nil when the stream ends cleanly on a frame boundary.
-//
-// Every integrity failure is an error rather than a partial frame, because a silently
-// truncated frame becomes a silently truncated model response.
 func (r *EventStreamReader) ReadFrame() (*EventStreamFrame, error) {
 	prelude := make([]byte, eventStreamPreludeLen)
 	read, err := io.ReadFull(r.reader, prelude)
@@ -121,7 +115,6 @@ func (r *EventStreamReader) ReadFrame() (*EventStreamFrame, error) {
 	return parseEventFrame(frame[:totalLen], int(headerLen))
 }
 
-// parseEventFrame decodes one complete, already length- and CRC-checked frame.
 func parseEventFrame(frame []byte, headerLen int) (*EventStreamFrame, error) {
 	headers := make(map[string]string, 4)
 	headerEnd := eventStreamPreludeLen + headerLen
@@ -141,9 +134,6 @@ func parseEventFrame(frame []byte, headerLen int) (*EventStreamFrame, error) {
 	}, nil
 }
 
-// decodeEventHeaders walks the header block with every read bounds-checked against
-// headerEnd. The previous decoder used a bare `break` on a malformed header, which made
-// a corrupt frame look like a shorter one and left the remaining bytes unexamined.
 func decodeEventHeaders(frame []byte, headerEnd int, headers map[string]string) error {
 	offset := eventStreamPreludeLen
 
@@ -183,9 +173,6 @@ func headerBoundsError(offset, headerEnd, count int) error {
 		count, offset, headerEnd)
 }
 
-// decodeEventHeaderValue reads one header value, returning its string form and how many
-// bytes it occupied. Types with no useful textual form are rendered numerically so a
-// frame using them still parses instead of breaking the walk.
 func decodeEventHeaderValue(frame []byte, offset, headerEnd int, valueType byte) (string, int, error) {
 	need := func(count int) error {
 		if offset+count > headerEnd {

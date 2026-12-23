@@ -32,8 +32,6 @@ func forwardUpstream(ctx context.Context, httpClient *http.Client, cfg *provider
 	return internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
 }
 
-// wireModelFromBody reads the resolved model the wire body carries — the id
-// the usageHistory row will name. An unparseable body prices nothing.
 func wireModelFromBody(body []byte) string {
 	var m struct {
 		Model string `json:"model"`

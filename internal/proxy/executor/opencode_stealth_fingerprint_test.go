@@ -6,7 +6,6 @@ import (
 	tls "github.com/bogdanfinn/utls"
 )
 
-// specFacts is the part of a ClientHelloSpec a fingerprint is computed from.
 type specFacts struct {
 	alpn      []string
 	curves    []tls.CurveID

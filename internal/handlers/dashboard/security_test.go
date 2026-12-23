@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/auth"
 )
 
-// newLockoutRouter mounts the tests-only dashboard route table so the lockout
-// endpoints are exercised the way production dispatches them: through the
-// router, not a bare handler call.
 func newLockoutRouter(t *testing.T) http.Handler {
 	t.Helper()
 	repo, cleanup := setupTestDB(t)
@@ -25,7 +22,6 @@ func newLockoutRouter(t *testing.T) http.Handler {
 	return r
 }
 
-// lockIP drives a bucket into its first lockout (5 failures).
 func lockIP(t *testing.T, ip string) {
 	t.Helper()
 	for range 5 {

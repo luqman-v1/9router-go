@@ -10,21 +10,14 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// comboColumns is the shared column list for every combos read.
 const comboColumns = `id, name, kind, models, customPrompt, createdAt, updatedAt`
 
-// defaultComboStrategy is what a combo gets when neither a per-combo override
-// nor the global setting names one.
 const defaultComboStrategy = "fallback"
 
-// scanCombo fills a combo from a row shaped like comboColumns.
 func scanCombo(scan func(dest ...any) error, combo *models.Combo) error {
 	return scan(&combo.ID, &combo.Name, &combo.Kind, &combo.Models, &combo.CustomPrompt, &combo.CreatedAt, &combo.UpdatedAt)
 }
 
-// resolveComboStrategy picks the strategy for one combo: a per-combo override
-// wins, then the global default, then "fallback". A nil settings read (no
-// settings row yet) leaves the fallback in place rather than failing the read.
 func resolveComboStrategy(combo *models.Combo, s *SettingsData) {
 	combo.Strategy = defaultComboStrategy
 	if s == nil {
@@ -39,16 +32,10 @@ func resolveComboStrategy(combo *models.Combo, s *SettingsData) {
 	}
 }
 
-// GetComboByName retrieves a combo configuration by its name.
 func (r *Repo) GetComboByName(name string) (*models.Combo, error) {
 	return r.GetComboByNameForRequest(context.Background(), name)
 }
 
-// GetComboByNameForRequest is GetComboByName with the request's settings memo:
-// the strategy resolve reads the settings row through the holder when the
-// caller carries one, so a request path that already read the row does not pay
-// for it again inside every combo lookup. Without a holder it reads per call,
-// exactly like GetComboByName.
 func (r *Repo) GetComboByNameForRequest(ctx context.Context, name string) (*models.Combo, error) {
 	var combo models.Combo
 	err := scanCombo(r.db.QueryRow(
@@ -66,12 +53,10 @@ func (r *Repo) GetComboByNameForRequest(ctx context.Context, name string) (*mode
 	return &combo, nil
 }
 
-// GetComboById retrieves a combo configuration by its ID.
 func (r *Repo) GetComboById(id string) (*models.Combo, error) {
 	return r.GetComboByIdForRequest(context.Background(), id)
 }
 
-// GetComboByIdForRequest is the id-keyed twin of GetComboByNameForRequest.
 func (r *Repo) GetComboByIdForRequest(ctx context.Context, id string) (*models.Combo, error) {
 	var combo models.Combo
 	err := scanCombo(r.db.QueryRow(
@@ -89,7 +74,6 @@ func (r *Repo) GetComboByIdForRequest(ctx context.Context, id string) (*models.C
 	return &combo, nil
 }
 
-// GetCombos retrieves all combos from the database.
 func (r *Repo) GetCombos() ([]*models.Combo, error) {
 	rows, err := r.db.Query("SELECT " + comboColumns + " FROM combos ORDER BY createdAt ASC")
 	if err != nil {
@@ -164,7 +148,6 @@ func ParseComboModelWeights(modelsJSON string) (map[string]int, error) {
 	return weights, nil
 }
 
-// GetComboModels retrieves a combo by name and returns its parsed models with weights.
 func (r *Repo) GetComboModels(name string) ([]models.ComboModel, error) {
 	combo, err := r.GetComboByName(name)
 	if err != nil || combo == nil {
@@ -189,13 +172,6 @@ func SplitWildcardMember(entry string) (provider string, wildcard bool) {
 	return prefix, true
 }
 
-// ComboWildcardMembers returns the distinct routing-wildcard members across
-// every combo, provider-scoped entries first (sorted) and the bare "*" last.
-// It backs request-time wildcard routing: after every registered resolution
-// has missed, these members name the providers an unregistered id may still
-// be forwarded to. The read only runs on the resolution-miss path and the
-// combos table is small, so no cache is built around it; a row whose models
-// column fails to parse is skipped rather than failing the miss path.
 func (r *Repo) ComboWildcardMembers(ctx context.Context) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT models FROM combos`)
 	if err != nil {

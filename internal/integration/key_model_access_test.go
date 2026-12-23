@@ -7,21 +7,10 @@ import (
 	"testing"
 )
 
-// catalogModel is a model the seeded DeepSeek connection actually lists, taken
-// from the /v1/models response of this same fixture. A test that restricts a
-// key to an id the fixture never listed proves nothing about the resale path:
-// an allowlist naming an absent model hides every model, which looks exactly
-// like a restriction that works.
 const catalogModel = "ds/deepseek-v4-pro"
 
-// deniedModel resolves for dispatch but is not in the fixture's catalog, so it
-// is a model a restricted key must be refused and an unrestricted one may call.
 const deniedModel = "deepseek/deepseek-chat"
 
-// seededKeyID resolves the id of the client key the harness seeded, so a test
-// can apply a per-key policy. Reading it back through GetApiKeyByKey — the same
-// lookup the API-key middleware performs on every request — means a test cannot
-// silently pass against a key that no longer authenticates.
 func seededKeyID(t *testing.T, env *Env) string {
 	t.Helper()
 	key, err := env.Repo.GetApiKeyByKey(env.APIKey)
@@ -113,7 +102,6 @@ func TestReSellerKeyRestrictionListMustAgreeWithDispatch(t *testing.T) {
 	}
 }
 
-// listModels returns the ids GET /v1/models reports for this key.
 func listModels(t *testing.T, env *Env) map[string]bool {
 	t.Helper()
 	res := env.Get(t, "/v1/models")
@@ -133,7 +121,6 @@ func listModels(t *testing.T, env *Env) map[string]bool {
 	return out
 }
 
-// keysOf sorts a model set for a deterministic failure message.
 func keysOf(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

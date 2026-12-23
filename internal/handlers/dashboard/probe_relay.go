@@ -15,9 +15,6 @@ type probeRelayTarget struct {
 	path   string // provider path, e.g. /v1/models
 }
 
-// splitRelayTarget separates a provider URL the way the relay expects: the relay
-// gets the origin in x-relay-target and the path in x-relay-path, and is itself
-// dialed at its own host.
 func splitRelayTarget(rawURL string) (probeRelayTarget, bool) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Host == "" {
@@ -62,9 +59,6 @@ func newProbeRelayClient(relayURL, upstreamURL string) *http.Client {
 	}
 }
 
-// probeRelayRoundTripper redirects each outbound probe at the relay host and
-// names the real destination in headers, which is exactly what the chat
-// pipeline does for a relayed connection.
 type probeRelayRoundTripper struct {
 	base   http.RoundTripper
 	relay  *url.URL

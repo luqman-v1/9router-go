@@ -14,12 +14,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// Free-pi through the real router and a real database.
-//
-// The unit suites cover the executor in isolation; these prove the wiring a user
-// actually routes through: model resolution, the per-account session header, and
-// the 409 recovery path against the store that backs leases in production.
-
 // freePiToken builds a JWT-shaped credential with a live `exp`. The executor
 // refuses a credential it can see has expired, so a fixture without one would
 // never reach upstream — which would make these tests pass for the wrong reason.
@@ -28,13 +22,6 @@ func freePiToken(sub string) string {
 	return "hdr." + base64.RawURLEncoding.EncodeToString(claims) + ".sig"
 }
 
-// uniqueFreePiSub returns an account subject unique to this invocation.
-//
-// The reset cooldown is process-global and keyed by account, which is correct
-// behaviour but means two runs that share a subject would interfere: the second
-// would legitimately be refused a reset. Deriving a distinct account per
-// invocation keeps repeated runs (-count=N) independent without reaching into
-// the executor's test seams.
 func uniqueFreePiSub(t *testing.T, label string) string {
 	t.Helper()
 	n := atomic.AddInt32(&freePiSubSeq, 1)
@@ -43,9 +30,6 @@ func uniqueFreePiSub(t *testing.T, label string) string {
 
 var freePiSubSeq int32
 
-// addFreePiConnection stores a connection whose baseUrl points at up and whose
-// providerSpecificData carries the fields the executor reads. Written directly
-// rather than through AddConnection, which only knows apiKey and baseUrl.
 func addFreePiConnection(t *testing.T, env *Env, id, token string, up *Upstream, extra map[string]any) {
 	t.Helper()
 

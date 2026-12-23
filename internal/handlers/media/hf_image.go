@@ -34,11 +34,8 @@ import (
 // connection whose base URL is its own already knows its model ids, and it
 // answers raw image bytes.
 
-// hfImageRouterBase is the default router host.
 const hfImageRouterBase = "https://router.huggingface.co"
 
-// isHFImageModel reports whether the request is a mapped HuggingFace image
-// model, which is the only case this lane handles.
 func isHFImageModel(modelInfo *chat.ModelInfo) bool {
 	if modelInfo == nil {
 		return false
@@ -52,7 +49,6 @@ func isHFImageModel(modelInfo *chat.ModelInfo) bool {
 	return ok
 }
 
-// hfImageRequestBody is the OpenAI-shaped image request.
 type hfImageRequestBody struct {
 	Prompt string `json:"prompt"`
 	N      int    `json:"n"`
@@ -61,9 +57,6 @@ type hfImageRequestBody struct {
 	Images []any  `json:"images"`
 }
 
-// hfSourceRefs collects the source-image references the caller sent, in the
-// shapes the OpenAI wire uses (image, or an images array whose entries are
-// strings or {url} objects).
 func (req hfImageRequestBody) sourceRefs() []string {
 	var refs []string
 	refs = append(refs, req.Image)
@@ -86,8 +79,6 @@ func (req hfImageRequestBody) sourceRefs() []string {
 	return out
 }
 
-// handleHFImage serves a mapped HuggingFace image request: it builds the fal
-// payload and the router URL, and answers in the OpenAI images shape.
 func (h *MediaHandler) handleHFImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	entry, ok := providers.HFImageMappingFor(modelInfo.Model)
 	if !ok {
@@ -269,9 +260,6 @@ func (h *MediaHandler) tryHFImageConn(w http.ResponseWriter, r *http.Request, en
 	return 0, "", false, true
 }
 
-// hfImageEntries reads the images out of a router reply: fal answers JSON
-// ({ images: [{ url }] }, or a single image), while a self-hosted endpoint
-// answers raw image bytes.
 func (h *MediaHandler) hfImageEntries(r *http.Request, resp *http.Response, respBody []byte) ([]map[string]any, error) {
 	if strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
 		var payload struct {
@@ -303,9 +291,6 @@ func (h *MediaHandler) hfImageEntries(r *http.Request, resp *http.Response, resp
 	return []map[string]any{{"b64_json": base64.StdEncoding.EncodeToString(respBody)}}, nil
 }
 
-// hfImageToBase64 accepts fal's answer shapes: a data URI, or a URL the
-// gateway fetches itself (the URL is fal's own signed CDN link, and the client
-// cannot read it — the gateway is the one talking to the router).
 func (h *MediaHandler) hfImageToBase64(r *http.Request, entry map[string]any) (string, error) {
 	value, _ := entry["url"].(string)
 	value = strings.TrimSpace(value)
@@ -325,8 +310,6 @@ func (h *MediaHandler) hfImageToBase64(r *http.Request, entry map[string]any) (s
 	return "", fmt.Errorf("huggingface: malformed data URI in provider image")
 }
 
-// fetchHFImageURL downloads a provider image URL with the gateway's own client,
-// bounded in size and redirect-aware.
 func (h *MediaHandler) fetchHFImageURL(r *http.Request, rawURL string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -348,7 +331,6 @@ func (h *MediaHandler) fetchHFImageURL(r *http.Request, rawURL string) ([]byte, 
 	return io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 }
 
-// writeOpenAIImageJSON answers in the OpenAI images shape.
 func writeOpenAIImageJSON(w http.ResponseWriter, images []map[string]any) {
 	payload := map[string]any{
 		"created": time.Now().Unix(),
@@ -360,8 +342,6 @@ func writeOpenAIImageJSON(w http.ResponseWriter, images []map[string]any) {
 	_, _ = w.Write(out)
 }
 
-// hfImageSize maps an OpenAI-style "WxH" to fal's {width,height}; anything
-// else is left to the provider default.
 func hfImageSize(size string) (map[string]any, bool) {
 	parts := strings.Split(strings.TrimSpace(size), "x")
 	if len(parts) != 2 {
@@ -375,8 +355,6 @@ func hfImageSize(size string) (map[string]any, bool) {
 	return map[string]any{"width": width, "height": height}, true
 }
 
-// hfFalImageRef accepts a URL or a data URI as-is; a bare base64 string becomes
-// a data URI (fal does not take raw base64).
 func hfFalImageRef(value string) string {
 	value = strings.TrimSpace(value)
 	lower := strings.ToLower(value)
@@ -386,9 +364,6 @@ func hfFalImageRef(value string) string {
 	return "data:image/png;base64," + value
 }
 
-// hfRawBase64 is the legacy payload's raw base64: a data URI is stripped, a
-// remote URL is downloaded, and a bare base64 string rides as-is. The legacy
-// Inference API payload takes raw base64, not a URL or a data URI.
 func (h *MediaHandler) hfRawBase64(r *http.Request, value string) string {
 	value = strings.TrimSpace(value)
 	lower := strings.ToLower(value)

@@ -33,7 +33,6 @@ func seedNaraNode(t *testing.T, env *Env, upstream *Upstream, limits db.Provider
 	}
 }
 
-// refusalType pulls error.type out of the gateway's OpenAI-style envelope.
 func refusalType(t *testing.T, res *Result) string {
 	t.Helper()
 	var body struct {
@@ -288,9 +287,6 @@ func TestProviderNodeLimits_ClearedToZero(t *testing.T) {
 	}
 }
 
-// nodeUsage reads one node's reported spend from GET /api/provider-nodes — the
-// same number the dispatch gate compares against the node's quota, so a test that
-// waits on it cannot disagree with the refusal it then expects.
 func nodeUsage(t *testing.T, env *Env, nodeID string) int {
 	t.Helper()
 	res := env.Get(t, "/api/provider-nodes")
@@ -315,8 +311,6 @@ func nodeUsage(t *testing.T, env *Env, nodeID string) int {
 	return 0
 }
 
-// waitForNodeUsage polls the node listing until the spend shows up, bounded so a
-// wiring failure fails fast instead of hanging.
 func waitForNodeUsage(t *testing.T, env *Env, nodeID string) int {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

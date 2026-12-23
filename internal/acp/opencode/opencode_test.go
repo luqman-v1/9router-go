@@ -16,10 +16,6 @@ import (
 	"9router/proxy/internal/acp"
 )
 
-// fakeACP builds a tiny scripted ACP server used as a stand-in for the
-// OpenCode CLI. It speaks NDJSON on stdin/stdout and drives the client through
-// the initialize -> session/new -> session/set_config_option -> session/prompt
-// handshake the real CLI uses.
 func fakeACP(t *testing.T, opts fakeOptions) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -129,15 +125,11 @@ func main(){
 	return bin
 }
 
-// catalogueEnv returns the value the fake reads its advertised model
-// catalogue from. The value is the JSON array itself; the variable name is
-// set by the caller.
 func catalogueEnv(catalogue []string) string {
 	raw, _ := json.Marshal(catalogue)
 	return string(raw)
 }
 
-// fakeOptions describes the behaviour the scripted server should exhibit.
 type fakeOptions struct {
 	// setModelFails makes session/set_config_option answer with an invalid
 	// params error, the way the CLI answers for a model it does not offer.

@@ -174,8 +174,6 @@ func parseTraeCallback(raw string) (refresh, loginHost, cloudTok string, err err
 	return refresh, loginHost, cloudTok, nil
 }
 
-// HandleTraeExchange exchanges the callback (or imports a pasted JWT) and stores the connection.
-// POST /api/oauth/trae/exchange
 func (h *OAuthHandler) HandleTraeExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code string `json:"code"`
@@ -314,10 +312,6 @@ func (h *OAuthHandler) HandleTraeExchange(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// upsertOAuthExchangeConnection creates or updates an OAuth connection through
-// Repo's vault-aware API so credentials are sealed at rest. When
-// preserveRefresh is true and dataMap has no refreshToken, any existing sealed
-// refreshToken is preserved across relogin.
 func (h *OAuthHandler) upsertOAuthExchangeConnection(ctx context.Context, connID, provider, connName string, dataMap map[string]any, dataBytes []byte, preserveRefresh bool) error {
 	if h.Repo == nil || h.Repo.RawDB() == nil {
 		return nil
@@ -354,7 +348,6 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// trimTokenPrefix strips a leading "Cloud-IDE-JWT " or "Bearer " (case-insensitive).
 func trimTokenPrefix(s string) string {
 	lowered := strings.ToLower(s)
 	for _, pfx := range []string{"cloud-ide-jwt ", "bearer "} {

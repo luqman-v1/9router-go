@@ -8,7 +8,6 @@ import (
 	"9router/proxy/internal/vault"
 )
 
-// rewrapEnv is a Repo with a live vault over a throwaway database.
 func rewrapEnv(t *testing.T) (*Repo, *vault.Vault) {
 	t.Helper()
 	database, cleanup := setupTestDB(t)
@@ -22,9 +21,6 @@ func rewrapEnv(t *testing.T) (*Repo, *vault.Vault) {
 	return repo, v
 }
 
-// seedSealedConn stores one connection with all three slots sealed under the
-// repo's current master key, returning the original (wrapped, ciphertext)
-// pairs per slot.
 func seedSealedConn(t *testing.T, repo *Repo, id string) map[string][2]string {
 	t.Helper()
 	ctx := context.Background()
@@ -54,10 +50,6 @@ func seedSealedConn(t *testing.T, repo *Repo, id string) map[string][2]string {
 	return orig
 }
 
-// installCiphertextWriteGuards adds one trigger per sealed ciphertext column
-// that records every UPDATE whose SET clause even lists that column. The old
-// rewrap wrote the ciphertext back unchanged, so a value-diff guard would stay
-// silent — the trigger fires on the statement shape instead.
 func installCiphertextWriteGuards(t *testing.T, repo *Repo) func() int {
 	t.Helper()
 	if _, err := repo.RawDB().Exec(`CREATE TABLE rewrapCiphertextWrites (slot TEXT)`); err != nil {

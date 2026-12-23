@@ -12,8 +12,6 @@ const (
 	antigravityUAHubPrefix  = "antigravity/hub/"
 )
 
-// trailingSuffix returns the platform suffix (e.g. " darwin/arm64") portion
-// of an Antigravity User-Agent after the version component.
 func trailingSuffix(userAgent, prefix string) string {
 	rest := userAgent[len(prefix):]
 	sepIdx := strings.Index(rest, " ")

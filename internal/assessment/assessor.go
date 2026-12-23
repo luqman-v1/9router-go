@@ -44,7 +44,6 @@ type Run struct {
 	Trigger           AssessmentTrigger `json:"trigger"`
 }
 
-// ProbeModel sends one probe of the given level and classifies the answer.
 func (a *Assessor) ProbeModel(ctx context.Context, provider, model string, level ProbeLevel) ProbeResult {
 	if a.Dispatch == nil {
 		return ProbeResult{Status: StatusUnknown, Error: "no probe transport"}
@@ -57,10 +56,6 @@ func (a *Assessor) ProbeModel(ctx context.Context, provider, model string, level
 	return ClassifyProbeResponse(status, respBody, a.now().Sub(start), derr)
 }
 
-// AssessModel probes one pair at the given level, folds the results with the
-// prior row, categorizes, self-heals, and persists. The probe sequence stops
-// early once a probe answers auth_error or broken — further levels would only
-// re-ask the same dead pair.
 func (a *Assessor) AssessModel(ctx context.Context, provider, model string, level ProbeLevel) (ModelAssessment, error) {
 	id := PairID(provider, model)
 	now := a.now().UTC().Format(time.RFC3339)
@@ -147,8 +142,6 @@ func (a *Assessor) AssessModel(ctx context.Context, provider, model string, leve
 	return assessment, nil
 }
 
-// RunAssessment probes every target in sequence and counts the verdicts.
-// Probes are paced by Config.Interval so a sweep never bursts a provider.
 func (a *Assessor) RunAssessment(ctx context.Context, targets []Target, level ProbeLevel, trigger AssessmentTrigger) (Run, error) {
 	run := Run{
 		ID:        newRunID(a.now()),
@@ -215,7 +208,6 @@ func newRunID(now time.Time) string {
 	return "assess-" + now.UTC().Format("20060102T150405.000000000")
 }
 
-// categorize fills categories, tier and fitness scores in place.
 func categorize(a *ModelAssessment) {
 	c := Categorizer{}
 	a.Categories = c.CategorizeModel(a)
@@ -244,7 +236,6 @@ type SelfHealer struct {
 	Config Config
 }
 
-// Apply folds one probe verdict into the pair's breaker state.
 func (h *SelfHealer) Apply(provider, model string, result ProbeResult) {
 	if h == nil || !h.Config.SelfHealEnabled || result.Status != StatusWorking {
 		return

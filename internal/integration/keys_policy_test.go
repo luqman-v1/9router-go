@@ -9,8 +9,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// policyRow is the governance slice of one GET /api/keys row: the columns the
-// key policy modal edits and reads back.
 type policyRow struct {
 	ID            string `json:"id"`
 	RateLimitRpm  int    `json:"rateLimitRpm"`
@@ -20,7 +18,6 @@ type policyRow struct {
 	Metadata      string `json:"metadata"`
 }
 
-// allowlist is the GET/PUT /api/keys/{id}/models payload.
 type allowlist struct {
 	ID     string   `json:"id"`
 	Models []string `json:"models"`

@@ -28,8 +28,6 @@ import (
 // client asked for and must survive untouched.
 var serverToolUseIDRegex = regexp.MustCompile(`^srvtoolu_[a-zA-Z0-9_]+$`)
 
-// claudeToolIDPattern is the Messages API's accepted tool id alphabet. Anthropic
-// answers 400 "tool_use.id: String should match pattern" for any id outside it.
 var claudeToolIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 // SanitizeClaudeToolID rewrites an id to the Messages API alphabet.
@@ -48,8 +46,6 @@ func SanitizeClaudeToolID(id string) string {
 	return "toolu_" + hex.EncodeToString(sum[:])[:24]
 }
 
-// sanitizeClaudeToolIDs rewrites foreign tool ids in a Claude message array and
-// reports whether anything changed.
 func sanitizeClaudeToolIDs(messages []any) bool {
 	changed := false
 	for _, mRaw := range messages {
@@ -87,12 +83,6 @@ func sanitizeClaudeToolIDs(messages []any) bool {
 	return changed
 }
 
-// dropForeignBlockKeys removes `caller` from content blocks Anthropic does not
-// accept it on. `caller` is agent attribution and only the tool_use block
-// defines it; on a text block (or a text nested in a tool_result) the API
-// answers "messages.<n>.content.<m>.text.caller: Extra inputs are not
-// permitted" and refuses the whole request, so the turn poisons every later
-// one. tool_use keeps it — the field is valid there.
 func dropForeignBlockKeys(messages []any, anthropicLane bool) int {
 	removed := 0
 	for _, mRaw := range messages {
@@ -105,8 +95,6 @@ func dropForeignBlockKeys(messages []any, anthropicLane bool) int {
 	return removed
 }
 
-// scrubBlockCallers walks one message's content array, including the blocks
-// nested in a tool_result, and reports how many callers were removed.
 func scrubBlockCallers(content any, anthropicLane bool) int {
 	blocks, ok := content.([]any)
 	if !ok {
@@ -142,12 +130,8 @@ func scrubBlockCallers(content any, anthropicLane bool) int {
 	return removed
 }
 
-// sanitizeDropSink, when non-nil, receives the drop line instead of log.Debug.
-// Tests set it to see what one body lost.
 var sanitizeDropSink func(string)
 
-// sanitizeDrops collects what one sanitize pass removed, as key:<name> /
-// block:<type> tokens, and reports them once. A nil collector discards.
 type sanitizeDrops struct {
 	seen  map[string]bool
 	items []string
@@ -207,9 +191,6 @@ func isAdaptiveThinkingUnsupported(model string) bool {
 	return n < 5
 }
 
-// downgradeUnsupportedHaikuThinking rewrites the two fields a pre-5 Haiku
-// refuses, and reports whether it changed anything. Other output_config keys
-// survive; the object goes only when effort was its last key.
 func downgradeUnsupportedHaikuThinking(req map[string]any) bool {
 	model, _ := req["model"].(string)
 	if !isAdaptiveThinkingUnsupported(model) {
@@ -414,13 +395,6 @@ func sanitizeClaudePassthrough(body []byte, intentionalPrefill bool, provider, m
 	return body
 }
 
-// foreignMessageKeys are the message keys known not to belong to a Messages API
-// message object. Anthropic answers them with
-// "messages.<n>.<key>: Extra inputs are not permitted" and refuses the whole
-// request, so one that reaches history poisons every later turn.
-//
-// This is a denylist on purpose: a key it does not name is forwarded. A newer
-// CLI adding a field must not have it deleted silently here.
 var foreignMessageKeys = map[string]struct{}{
 	"reasoning_content": {},
 	"output_config":     {},
@@ -429,12 +403,6 @@ var foreignMessageKeys = map[string]struct{}{
 	"reasoning":         {},
 }
 
-// dropForeignMessageKeys removes the known-foreign keys from one message and
-// reports whether anything was dropped. The usual offender is
-// `reasoning_content`, which OpenAI-shaped clients echo back on assistant turns
-// and which passes through untouched when a combo mixes lanes. `output_config`
-// is another: it is a request-level field, and on a message the API answers
-// "messages.<n>.output_config: Extra inputs are not permitted".
 func dropForeignMessageKeys(msgMap map[string]any) bool {
 	dropped := false
 	for k := range foreignMessageKeys {

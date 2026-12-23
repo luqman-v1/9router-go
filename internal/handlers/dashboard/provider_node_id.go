@@ -27,21 +27,10 @@ import (
 // The rules below are what keeps a hand-written suffix from producing an id
 // those readers mis-handle.
 
-// nodeIDSuffixPattern is the allowed shape of a custom suffix. It is the same
-// character class the dashboard already uses for connection names
-// (longTokenPattern in connections.go), extended to allow a leading dot so a
-// dotted release label ("v2.1") stays writable.
 var nodeIDSuffixPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
-// maxProviderNodeIDLength bounds the composed id. The suffix itself is capped
-// by its own pattern; this is the whole-id ceiling the SQLite primary key and
-// the URL path (/api/provider-nodes/{id}) have to carry comfortably.
 const maxProviderNodeIDLength = 96
 
-// nodeIDPrefixes are the literals every reader of a custom node id matches on
-// (strings.HasPrefix in resolution, live_catalog, connection probes, icon
-// lookup). A suffix may not begin with one of them: "openai-compatible-chat-x"
-// must not be mistaken for a node id the operator named "chat-x".
 var nodeIDPrefixes = []string{"openai-compatible", "anthropic-compatible", "custom-embedding"}
 
 // composeProviderNodeID builds the storage id for a node of nodeType/apiType
@@ -62,11 +51,6 @@ func randomNodeSuffix() string {
 	return uuid.New().String()
 }
 
-// providerNodeSuffixOf returns the id tail for a composed id and whether that
-// tail is the generated fallback rather than something the user typed. The
-// dashboard needs both to show the field: a uuid is not editable text, and
-// re-rendering it as a suffix would invite the user to "fix" a value they
-// never chose.
 func providerNodeSuffixOf(id string) (suffix string, generated bool) {
 	for _, literal := range providerNodeLiteralsForID(id) {
 		if !strings.HasPrefix(id, literal+"-") {
@@ -82,9 +66,6 @@ func providerNodeSuffixOf(id string) (suffix string, generated bool) {
 	return "", true
 }
 
-// providerNodeLiteralsForID lists the id literals that can precede a suffix,
-// longest first so "openai-compatible-chat-" is preferred over
-// "openai-compatible-" and the apiType segment is never mistaken for the tail.
 func providerNodeLiteralsForID(id string) []string {
 	if apiType, _, ok := strings.Cut(strings.TrimPrefix(id, "openai-compatible-"), "-"); ok &&
 		(apiType == "chat" || apiType == "responses") {
@@ -96,10 +77,6 @@ func providerNodeLiteralsForID(id string) []string {
 	return []string{"anthropic-compatible", "custom-embedding", "openai-compatible"}
 }
 
-// currentSuffixOf reports the suffix a node id already carries, or an empty
-// string when its tail is the generated uuid. Callers use it to answer with
-// whatever the id holds after a no-op edit, so the response cannot claim a
-// suffix the stored id does not actually have.
 func currentSuffixOf(id string) string {
 	suffix, generated := providerNodeSuffixOf(id)
 	if generated {
@@ -108,9 +85,6 @@ func currentSuffixOf(id string) string {
 	return suffix
 }
 
-// isGeneratedNodeSuffix reports whether a tail is the uuid fallback, using the
-// canonical text form rather than a shape guess so a user suffix that happens
-// to look like a uuid is still reported as theirs.
 func isGeneratedNodeSuffix(suffix string) bool {
 	parsed, err := uuid.Parse(suffix)
 	return err == nil && parsed.String() == suffix
@@ -138,10 +112,6 @@ func providerNodeLiterals(nodeType, apiType string) (literal, defaultBaseURL str
 	}
 }
 
-// validateNodeIDSuffix checks one user-supplied suffix and reports why it is
-// unusable. It returns the trimmed suffix on success and an empty string with
-// an error otherwise, so the handler writes one message the dashboard shows
-// verbatim instead of a bare 400.
 func validateNodeIDSuffix(raw string) (string, error) {
 	suffix := strings.TrimSpace(raw)
 	if suffix == "" {
@@ -161,14 +131,6 @@ func validateNodeIDSuffix(raw string) (string, error) {
 	return suffix, nil
 }
 
-// resolveProviderNodeID validates the requested suffix and confirms the id it
-// composes is free. currentID is the node being updated: the composed id equals
-// it for any suffix that changes nothing, and an empty suffix is read as "keep
-// the id I already have" rather than as a request for a new random one — an edit
-// that renames nothing must never roll a generated uuid.
-//
-// Returns the id to store and the suffix that produced it, so the dashboard can
-// render the composed id back to the user.
 func (h *DashboardHandler) resolveProviderNodeID(w http.ResponseWriter, nodeType, apiType, suffix, currentID string) (id, resolvedSuffix string, ok bool) {
 	if strings.TrimSpace(suffix) == "" && currentID != "" {
 		existing, _, err := h.Repo.GetProviderNodeByID(currentID)
@@ -209,20 +171,11 @@ func (h *DashboardHandler) resolveProviderNodeID(w http.ResponseWriter, nodeType
 	return id, resolvedSuffix, true
 }
 
-// writeNodeIDConflict emits the typed 409 the name guard established, so a
-// client already handling PROVIDER_NAME_CONFLICT handles this shape too.
 func writeNodeIDConflict(w http.ResponseWriter, id string) {
 	writeNameConflict(w, "PROVIDER_NODE_ID_CONFLICT", id,
 		"the provider id "+id+" is already used by another custom endpoint; choose a different URL suffix")
 }
 
-// applyProviderNodeRename moves an existing node when the requested suffix
-// composes a different id, carrying its connections, custom models, aliases,
-// disabled-model list, combos and history with it.
-//
-// A renamed node keeps a different URL from the one the dashboard is currently
-// showing, so the caller receives the new id and reports it back instead of
-// leaving the page pointed at an id that no longer resolves.
 func (h *DashboardHandler) applyProviderNodeRename(w http.ResponseWriter, currentID, newID string) (string, bool) {
 	if newID == currentID {
 		return currentID, true

@@ -8,9 +8,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// writeTaggedUsage lands one ledger row through the bundle writer, the path
-// the request path uses, so the read tests exercise exactly the shape the
-// engine will be served.
 func writeTaggedUsage(t *testing.T, r *Repo, clientKey, tags string, cost float64) {
 	t.Helper()
 	if err := r.WriteUsageBundle(UsageBundleWrite{

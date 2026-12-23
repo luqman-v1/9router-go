@@ -23,7 +23,6 @@ import (
 //go:embed zcode_identity_system.json
 var zcodeIdentityAssetRaw []byte
 
-// zcodeIdentityAsset holds the fields extracted from zcode_identity_system.json.
 type zcodeIdentityAsset struct {
 	CliPrefix        string `json:"cliPrefix"`
 	StablePrefix     string `json:"stablePrefix"`
@@ -32,17 +31,11 @@ type zcodeIdentityAsset struct {
 	SDKUserAgent     string `json:"sdkUserAgent"`
 }
 
-// zcodeIdentity is the decoded asset plus the reason it could not be decoded.
 type zcodeIdentity struct {
 	asset zcodeIdentityAsset
 	err   error
 }
 
-// The asset is decoded once, on first use, instead of in init(): a failure
-// here must not take the whole process down (AGENTS.md §4.E, Zero Panic). The
-// embedded file is still validated at build time by
-// TestZcodeIdentityAssetParses, so a malformed asset fails CI rather than a
-// running gateway, and the failure a request sees is an explicit error.
 var zcodeIdentityOnce = sync.OnceValue(func() zcodeIdentity {
 	var id zcodeIdentity
 	if err := json.Unmarshal(zcodeIdentityAssetRaw, &id.asset); err != nil {
@@ -51,14 +44,10 @@ var zcodeIdentityOnce = sync.OnceValue(func() zcodeIdentity {
 	return id
 })
 
-// zcodeIdentityValues returns the decoded identity asset. A decode failure
-// yields the zero value; the request path checks zcodeIdentityError first.
 func zcodeIdentityValues() zcodeIdentityAsset {
 	return zcodeIdentityOnce().asset
 }
 
-// zcodeIdentityError reports why the embedded identity asset could not be
-// decoded, or nil when it is usable.
 func zcodeIdentityError() error {
 	return zcodeIdentityOnce().err
 }
@@ -92,8 +81,6 @@ func zcodeOSCategory() string {
 	return zcodeOSCategoryFor(runtime.GOOS)
 }
 
-// zcodeOSCategoryFor mirrors the client's normalizeOsCategory: Node's
-// process.platform values, not Go's GOOS spellings.
 func zcodeOSCategoryFor(goos string) string {
 	switch goos {
 	case "darwin":
@@ -112,9 +99,6 @@ func zcodePlatform() string {
 	return zcodePlatformFor(runtime.GOOS, runtime.GOARCH)
 }
 
-// zcodePlatformFor renders the client's `${platform}-${arch}` pair from
-// Node's process.platform/process.arch values (win32-x64, darwin-arm64, ...),
-// not Go's GOOS/GOARCH spellings (windows-amd64) the previous capture sent.
 func zcodePlatformFor(goos, goarch string) string {
 	platform := goos
 	switch goos {
@@ -131,10 +115,6 @@ func zcodePlatformFor(goos, goarch string) string {
 	return platform + "-" + arch
 }
 
-// zcodeTimezone resolves the client timezone the way the shipped client
-// reports it (an IANA name from its runtime locale). Go's time.Local carries
-// no IANA name on Windows ("Local"), so an unhelpful value falls back to UTC
-// rather than sending a name no client emits.
 func zcodeTimezone() string {
 	if v := strings.TrimSpace(os.Getenv("ZCODE_IDENTITY_TIMEZONE")); v != "" {
 		return v
@@ -173,10 +153,6 @@ func zcodeUUID() string {
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// zcodeSessionID returns a stable session_<32hex> from conversationKey via HMAC.
-// The seed comes from the connection's stored sessionSeed when present, so two
-// connections never share a session namespace (the standalone bridge keys the
-// same HMAC with a per-account UUID).
 func zcodeSessionID(conversationKey, seed string) string {
 	if conversationKey == "" {
 		return zcodeSessionPrefix + zcodeRandomHex(16)
@@ -192,8 +168,6 @@ func zcodeSessionID(conversationKey, seed string) string {
 	return zcodeSessionPrefix + fmt.Sprintf("%x", sum)[:32]
 }
 
-// zcodeLLMHeaders builds the full identity header bundle the start-plan gateway
-// inspects. Mirrors identity.js:buildLlmHeaders (g6n face).
 func zcodeLLMHeaders(sessionID, requestID, traceID, queryID, deviceMid string) map[string]string {
 	asset := zcodeIdentityValues()
 	h := map[string]string{
@@ -235,8 +209,6 @@ func zcodeLLMHeaders(sessionID, requestID, traceID, queryID, deviceMid string) m
 	return h
 }
 
-// zcodeNormalizeSystem collapses the client system field (string or array) into
-// a plain string. Port of system-prompt.js:normalizeClientSystem.
 func zcodeNormalizeSystem(system any) string {
 	if system == nil {
 		return ""
@@ -265,11 +237,6 @@ func zcodeNormalizeSystem(system any) string {
 	return ""
 }
 
-// zcodeSystemBlocks builds the mandatory 3-block system the gateway
-// content-inspects. Without the exact cliPrefix and stablePrefix, the gateway
-// returns 405 / code 3012 ("unusual activity").
-//
-// Port of system-prompt.js:buildSystem.
 func zcodeSystemBlocks(clientSystem any) []any {
 	dynamic := zcodeNormalizeSystem(clientSystem)
 	dynamicText := ""
@@ -295,8 +262,6 @@ func zcodeSystemBlocks(clientSystem any) []any {
 	}
 }
 
-// zcodeMetadataUserID builds the JSON metadata.user_id string.
-// Port of system-prompt.js:metadataUserId.
 func zcodeMetadataUserID(deviceID, sessionID, accountUUID string) string {
 	b, _ := json.Marshal(map[string]string{
 		"device_id":    deviceID,
@@ -306,9 +271,6 @@ func zcodeMetadataUserID(deviceID, sessionID, accountUUID string) string {
 	return string(b)
 }
 
-// zcodeShapePlanBody rewrites the request body for the start-plan endpoint:
-// injects identity system blocks and metadata.user_id, sets max_tokens default.
-// Port of transport.js:shapePlanBody.
 func zcodeShapePlanBody(body []byte, sessionID, deviceID, accountUUID string) ([]byte, error) {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -329,10 +291,6 @@ func zcodeShapePlanBody(body []byte, sessionID, deviceID, accountUUID string) ([
 	return json.Marshal(m)
 }
 
-// zcodeResolveJWT returns the plan JWT for the request. The dashboard stores it
-// as the connection's data.apiKey, which the dispatcher passes as req.APIKey
-// (same lane as every other oauth executor); ConnData carries the PSD copy and
-// ZCODE_PLAN_JWT is the manual escape hatch.
 func zcodeResolveJWT(apiKey string, connData map[string]any) string {
 	if s := strings.TrimSpace(apiKey); s != "" {
 		return s
@@ -358,16 +316,10 @@ func zcodeDeviceID(connData map[string]any) string {
 	return zcodeUUID()
 }
 
-// zcodeAccountUUID reads the z.ai user id for metadata.user_id. The dashboard
-// stores it in providerSpecificData (seedConnIdentity), but a hand-written
-// connection may carry it top level, so accept both.
 func zcodeAccountUUID(connData map[string]any) string {
 	return zcodeConnString(connData, "accountUUID")
 }
 
-// zcodeConnString reads one string field from providerSpecificData, falling
-// back to the top-level copy. The dispatcher hands the executor the PSD map
-// (ChatHandler.executeRequest), so both shapes have to resolve.
 func zcodeConnString(connData map[string]any, key string) string {
 	if connData == nil {
 		return ""
@@ -478,7 +430,6 @@ func ForwardZcode(w http.ResponseWriter, req *Request) error {
 	return handleClaudeMessagesNonStream(w, req, resp.Body)
 }
 
-// zcodeDoRequest sends one shaped Anthropic-format request to the plan endpoint.
 func zcodeDoRequest(ctx context.Context, client *http.Client, baseURL, jwt string, body []byte, isStream bool, sessionID, requestID, deviceMid string, stealth bool) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -507,16 +458,12 @@ func zcodeDoRequest(ctx context.Context, client *http.Client, baseURL, jwt strin
 	return proxy.DoRequest(ctx, client, "POST", baseURL, headers, body)
 }
 
-// zcodeNoJWTError is returned when no plan JWT is available.
 type zcodeNoJWTError struct{}
 
 func (e *zcodeNoJWTError) Error() string {
 	return "no ZCode plan JWT available — add a zcode connection via the dashboard (Login button) or set ZCODE_PLAN_JWT"
 }
 
-// zcodePostWithRetry sends the shaped request, retrying 3009 in place with a
-// short backoff. Any other status is returned untouched so the caller's
-// account rotation and error classification keep working.
 func zcodePostWithRetry(req *Request, jwt string, body []byte, sessionID, requestID, deviceMid string) (*http.Response, error) {
 	useStealth := zcodeUsesStealth(req.Config)
 	var lastResp *http.Response

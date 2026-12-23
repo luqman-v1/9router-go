@@ -17,47 +17,21 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// readLimited reads at most n bytes of a response body. GitHub's search
-// response is small, but the read is bounded anyway so a hostile or broken
-// endpoint cannot stream into the gateway's memory.
 func readLimited(r io.Reader, n int64) []byte {
 	body, _ := io.ReadAll(io.LimitReader(r, n))
 	return body
 }
 
-// Live agent-skills search.
-//
-// GET /api/skills/search?q=<query> queries GitHub's repository search restricted
-// to the topic:agent-skills ecosystem — the same "live GitHub skills search over
-// 37,000+ skills" surface 9router-rust markets in its skills tab. The gateway
-// already ships a static catalog of its own skills (web/src/components/
-// SkillsView.svelte); this endpoint is the discovery half, and a static
-// featured list covers the cold-start case where an operator has no query yet.
-//
-// GitHub's anonymous search quota is ten requests a minute, which a dashboard
-// can burn through by accident, so results are cached per query for a minute and
-// a configured token (GITHUB_TOKEN, the same setting the jailbreak importer
-// reads) lifts the quota to 5,000 an hour.
-
-// skillsSearchTimeout bounds one GitHub round trip. A search that outlives the
-// operator's patience is a failure, not a slow success.
 const skillsSearchTimeout = 5 * time.Second
 
-// skillsSearchCacheTTL keeps a query's results warm for a minute.
 const skillsSearchCacheTTL = time.Minute
 
-// skillsSearchCacheMax bounds the cache; queries are operator-driven but the
-// map is keyed by arbitrary input, so it cannot grow forever (AGENTS.md §4.G).
 const skillsSearchCacheMax = 128
 
-// skillsQueryMaxLen caps the query: the search box is a discovery aid, and an
-// unbounded string is a smuggling vector for garbage into a third-party API.
 const skillsQueryMaxLen = 64
 
-// skillsPerPage is how many results one search returns.
 const skillsPerPage = 20
 
-// skillsTopic is the GitHub topic the agent-skills ecosystem indexes under.
 const skillsTopic = "topic:agent-skills"
 
 // SkillSearchResult is one normalized search hit. Only these fields are passed
@@ -96,10 +70,6 @@ type skillsCacheEntry struct {
 	fetched time.Time
 }
 
-// featuredSkills is the curated list, sourced from 9router-rust's agent-skills
-// catalog table. Star counts are deliberately absent: they were a scraped,
-// unverifiable figure in that README, and a number this gateway cannot check is
-// worse than no number.
 var featuredSkills = []FeaturedSkill{
 	{Name: "Anthropic Official Skills", Repo: "anthropics/skills", Why: "Core & tool use", Install: "claude skill add anthropics/skills"},
 	{Name: "REA (Reverse Engineer Anything)", Repo: "morluto/rea", Why: "Reverse engineering", Install: "npx skills add morluto/rea"},
@@ -113,9 +83,6 @@ var featuredSkills = []FeaturedSkill{
 
 var defaultSkillsSearcher = newSkillsSearcher()
 
-// newSkillsSearcher builds the production searcher. The API base and token
-// follow the jailbreak importer's convention: GITHUB_API_MIRROR for networks
-// that cannot reach api.github.com, GITHUB_TOKEN for the anonymous quota.
 func newSkillsSearcher() *skillsSearcher {
 	base := "https://api.github.com"
 	if mirror := strings.TrimSpace(os.Getenv("GITHUB_API_MIRROR")); mirror != "" {
@@ -129,13 +96,6 @@ func newSkillsSearcher() *skillsSearcher {
 	}
 }
 
-// HandleSkillsSearch serves GET /api/skills/search?q=<query>.
-//
-// GET /api/skills/search?q=
-//
-// A missing or oversized query is a 400 rather than a forwarded empty search;
-// GitHub answering such a query with its default listing would look like
-// "no results for skills" to the operator.
 func (h *DashboardHandler) HandleSkillsSearch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -159,7 +119,6 @@ func (h *DashboardHandler) HandleSkillsSearch(w http.ResponseWriter, r *http.Req
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"query": q, "results": results})
 }
 
-// HandleSkillsFeatured serves GET /api/skills/featured — the curated list.
 func (h *DashboardHandler) HandleSkillsFeatured(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -168,8 +127,6 @@ func (h *DashboardHandler) HandleSkillsFeatured(w http.ResponseWriter, r *http.R
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"skills": featuredSkills})
 }
 
-// search queries GitHub for the agent-skills topic, serving a warm cache entry
-// when one is fresh.
 func (s *skillsSearcher) search(ctx context.Context, q string) ([]SkillSearchResult, error) {
 	key := strings.ToLower(q)
 	if results, ok := s.cached(key); ok {

@@ -18,19 +18,6 @@ import (
 	"9router/proxy/internal/netguard"
 )
 
-// Safe image prefetch (G11). Remote image URLs in an inbound request are
-// downloaded here and rewritten to inline base64 before the request leaves
-// the gateway, because several downstream formats (Claude Messages native,
-// /v1/responses, kiro) accept only inline image bytes.
-//
-// Threat model and the exact rules live in image_prefetch_discovery.md:
-// https-only, private/link-local/loopback refused at the literal-IP check and
-// again at dial time (DNS rebinding), redirects re-validated, a hard byte cap
-// and a MIME allowlist on both the header and the magic bytes.
-//
-// Fail-open: every refusal returns the original body untouched. No caller of
-// this file should ever see an error escape.
-
 // HTTP status codes used in Image Prefetch error classification.
 const (
 	StatusPrefetchBadRequest          = 400 // Bad URL scheme, invalid MIME, SSRF blocked, payload exceeded
@@ -49,9 +36,6 @@ var (
 	ErrPrefetchClientCanceled  = errors.New("client closed request: context canceled during image prefetch")
 )
 
-// prefetchAllowedMIME is the allowlist from the discovery doc. SVG is
-// deliberately absent: it can carry script and re-enters the client as
-// markup, and so does every non-image type.
 var prefetchAllowedMIME = map[string]bool{
 	"image/jpeg": true,
 	"image/png":  true,
@@ -310,17 +294,11 @@ func PrefetchInlineImages(ctx context.Context, body []byte, opts PrefetchOptions
 	return out
 }
 
-// isRemoteImageURL reports whether raw points at a remote http(s) host — the
-// only form the prefetch rewrites. Inline data: URLs and provider file ids are
-// already usable as-is.
 func isRemoteImageURL(raw string) bool {
 	lower := strings.ToLower(raw)
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
-// prefetchOne downloads one image and returns "data:<mime>;base64,<data>".
-// It never returns an error: a refusal is logged and reported as ok=false so
-// the caller leaves the block untouched.
 func prefetchOne(ctx context.Context, client *http.Client, opts PrefetchOptions, raw string, budget *int) (string, bool) {
 	if *budget <= 0 {
 		return "", false
@@ -399,13 +377,6 @@ func prefetchOne(ctx context.Context, client *http.Client, opts PrefetchOptions,
 	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(full), true
 }
 
-// prefetchMIMEType decides the media type the inlined bytes are labelled with.
-//
-// The magic bytes win, not the declared Content-Type. Labelling GIF bytes as
-// image/png because the server said so does not smuggle anything past this
-// gateway, but it does hand the provider a lie — and a provider that trusts the
-// label will decode the wrong frames. A declared type outside the allowlist is
-// still refused, so a server cannot downgrade an image to text/html.
 func prefetchMIMEType(declared string, head []byte) (string, error) {
 	cleanType := strings.ToLower(strings.TrimSpace(declared))
 	if idx := strings.Index(cleanType, ";"); idx != -1 {
@@ -435,9 +406,6 @@ func isLiteralLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// newPrefetchClient builds the prefetch HTTP client: a bounded dialer that
-// refuses private/reserved targets after DNS resolution (defeating DNS
-// rebinding), and a redirect policy that re-validates every hop.
 func newPrefetchClient(allowLoopback bool) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,

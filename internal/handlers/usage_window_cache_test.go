@@ -12,12 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// The window cache exists to make a repeated poll cheap, which makes it a
-// correctness risk in a way the uncached handler never was: a cached aggregate
-// that fails to fold in a new row under-reports spend, and one that folds a row
-// twice over-reports it. Both read as a billing error and neither throws, so
-// they are pinned here against the fold the handler would have done directly.
-
 func usageStatsBody(t *testing.T, repo *db.Repo, period string) UsageStatsResponse {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -33,8 +27,6 @@ func usageStatsBody(t *testing.T, repo *db.Repo, period string) UsageStatsRespon
 	return out
 }
 
-// seedHistoryAt writes one usageHistory row at a chosen instant, which is how a
-// test stages rows on both sides of a watermark.
 func seedHistoryAt(t *testing.T, repo *db.Repo, at time.Time, provider, model, conn, key string, prompt, completion int, cost float64, cached int) {
 	t.Helper()
 	_, err := repo.RawDB().Exec(

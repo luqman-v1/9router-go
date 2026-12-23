@@ -15,9 +15,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// nodeLimitsRequest drives one provider-node request through the real router
-// registration, so a route that was never mounted fails here rather than in a
-// browser.
 func nodeLimitsRequest(t *testing.T, router http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -202,7 +199,6 @@ func TestResetProviderNodeQuota_ClearsSpendAndKeepsTheBudget(t *testing.T) {
 	}
 }
 
-// seedNodeSpend records one usage row worth tokens for the node.
 func seedNodeSpend(t *testing.T, repo *db.Repo, nodeID string, tokens int) {
 	t.Helper()
 	if _, err := repo.RawDB().Exec(
@@ -281,8 +277,6 @@ func TestGetProviderNodes_ReportsLimitsSpendAndLiveUsage(t *testing.T) {
 	}
 }
 
-// loFindNode is the tiny linear search the list assertions need; the package's lo
-// helpers are generic over the row type only here.
 func loFindNode(rows []struct {
 	ID     string `json:"id"`
 	Limits struct {

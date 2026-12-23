@@ -19,15 +19,6 @@ func EnsureClaudeMessagesFor(body []byte, provider, model string) []byte {
 	return ensureMessagesFor(body, provider, model)
 }
 
-// ensureMessagesMaxTokens converts an incoming request (OpenAI or Claude) into a spec-compliant
-// Claude Messages API request payload:
-// - Guarantees positive integer max_tokens (fallback from max_completion_tokens or default 4096)
-// - Converts OpenAI tools [{type: "function", function: {name, description, parameters}}] to Claude [{name, description, input_schema}]
-// - Converts OpenAI tool_choice to Claude format
-// - Extracts role: "system" from messages into top-level system prompt
-// - Converts assistant tool_calls to tool_use blocks and role: "tool" to user tool_result blocks
-// - Merges consecutive same-role messages to uphold Claude alternating role invariant
-// - Strips OpenAI-only fields like stream_options, store, max_completion_tokens, reasoning_effort
 func ensureMessagesMaxTokens(body []byte, model string) []byte {
 	return ensureMessagesFor(body, "claude", model)
 }
@@ -153,25 +144,6 @@ func ensureMessagesFor(body []byte, provider, model string) []byte {
 // was present in the request. If neither was sent, temperature remains unset so newer
 // models don't reject the request with "temperature is deprecated" (OmniRoute #18639).
 
-// cleanupConvertedClaudeMessages applies the Messages-API content rule to a
-// conversation this package built itself.
-//
-// The OpenAI to Claude conversion passes the client content arrays through
-// unchanged, so a turn the client left empty — or a turn that only held parts
-// this conversion drops — reaches a Claude-shaped lane as an empty content
-// array, and the provider 400s the whole request. The Claude-client path never
-// had that hole: SanitizeClaudePassthrough drops those turns. This calls the
-// same rule from the same place (translator.DropNonContentfulClaudeMessages)
-// instead of restating it, so the two paths cannot drift apart.
-//
-// intentionalPrefill is read from the body the client sent: an OpenAI caller
-// that ends on an assistant turn asked for a prefill, and the trailing-turn
-// repair must not overwrite it (translator.ClaudeIntentionalPrefill).
-//
-// A conversation the filter empties completely keeps its turns. Dropping the
-// last one would trade an invalid empty-content turn for an equally invalid
-// empty messages array, and neither shape can be answered — this way the
-// caller that emptied the turn still gets the reason the provider gives.
 func cleanupConvertedClaudeMessages(clientBody []byte, claudeMsgs []any) []any {
 	cleaned, dropped := translator.DropNonContentfulClaudeMessages(
 		claudeMsgs, translator.ClaudeIntentionalPrefill(clientBody))
@@ -322,15 +294,11 @@ func convertOpenAIMessagesToClaude(messages []any) (systemText string, claudeMes
 	return systemText, merged
 }
 
-// claudeMessageAllowedKeys are the only keys a Messages API message object
-// accepts. Anthropic answers anything else with
-// "messages.<n>.<key>: Extra inputs are not permitted" and refuses the request.
 var claudeMessageAllowedKeys = map[string]bool{
 	"role":    true,
 	"content": true,
 }
 
-// claudeMessage returns msgMap reduced to the keys the Messages API accepts.
 func claudeMessage(msgMap map[string]any) map[string]any {
 	clean := make(map[string]any, len(claudeMessageAllowedKeys))
 	for k, v := range msgMap {

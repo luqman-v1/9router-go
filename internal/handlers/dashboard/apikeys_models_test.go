@@ -72,14 +72,11 @@ func TestApiKeyModelsRouteRejectsUnknownKey(t *testing.T) {
 	}
 }
 
-// getKeyModels reads the allowlist the dashboard route reports for id, reusing
-// the sibling test's reader so both files exercise the one response shape.
 func keyAllowlist(t *testing.T, router http.Handler, id string) []string {
 	t.Helper()
 	return getKeyModels(t, router, id).Models
 }
 
-// putKeyModels writes a body through the dashboard route and returns its status.
 func putKeyModels(t *testing.T, router http.Handler, id string, body map[string]any) int {
 	t.Helper()
 	raw, err := json.Marshal(body)
@@ -93,9 +90,6 @@ func putKeyModels(t *testing.T, router http.Handler, id string, body map[string]
 	return rec.Code
 }
 
-// equalStrings compares two string slices by content and order. The route sorts
-// alphabetically per its repository contract, so the assertion is order-sensitive
-// on purpose.
 func equalStrings(got, want []string) bool {
 	if len(got) != len(want) {
 		return false

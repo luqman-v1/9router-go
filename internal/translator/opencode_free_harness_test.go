@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-// openCodeCLICapture is the request the shipped CLI actually sent, recorded
-// against a local mock endpoint. It is the source of truth for both the
-// harness template and the built-in tool definitions: the gate fingerprints
-// them, so a version bump has to show up as a diff here, not as a guess.
 type openCodeCLICapture struct {
 	Messages []struct {
 		Role    string `json:"role"`

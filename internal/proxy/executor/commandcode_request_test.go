@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// commandcodeParamsForTest runs buildCommandcodeBody and returns payload["params"]
-// as a map. It fails the test when the wrapper or params object is missing.
 func commandcodeParamsForTest(t *testing.T, body string) map[string]any {
 	t.Helper()
 	out, err := buildCommandcodeBody([]byte(body), "")

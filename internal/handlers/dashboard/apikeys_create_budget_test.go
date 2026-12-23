@@ -10,12 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// POST /api/keys budget behaviour (issue #2724): a create request that sets no
-// budget is stored with the configured default, an explicit budget wins, and
-// an explicit 0 is the operator choosing "no budget". The tests drive the real
-// route table, so the copy-on-create red below fails behaviourally on the
-// pristine base through an existing entry point.
-
 func createKeyWithBody(t *testing.T, router http.Handler, body map[string]any) (id string) {
 	t.Helper()
 	raw, _ := json.Marshal(body)

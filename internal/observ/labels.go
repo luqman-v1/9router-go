@@ -6,14 +6,8 @@ import (
 	"strings"
 )
 
-// maxLabelLen bounds every label value. Model names and error classes come
-// from outside the gateway, so an unbounded value in a label is a memory leak
-// with a query attached.
 const maxLabelLen = 64
 
-// unknownLabel stands in for an empty value. An empty label value is legal in
-// Prometheus but reads as a rendering bug in a dashboard and collides with
-// "not set" from every other exporter.
 const unknownLabel = "unknown"
 
 // Label returns a bounded, non-empty label value that is safe to expose.
@@ -33,8 +27,6 @@ func Label(v string) string {
 	return v
 }
 
-// looksLikeCredential reports whether v is shaped like an API key or bearer
-// token rather than like a provider name, model name or HTTP path.
 func looksLikeCredential(v string) bool {
 	lower := strings.ToLower(v)
 	if strings.HasPrefix(lower, "sk-") || strings.HasPrefix(lower, "sk_") ||

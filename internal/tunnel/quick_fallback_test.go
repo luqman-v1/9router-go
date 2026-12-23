@@ -15,9 +15,6 @@ import (
 	"time"
 )
 
-// startFakeUDPResolver serves synthetic DNS answers on loopback so tests can
-// pin how HTTP probes and worker registration resolve hostnames without
-// touching external DNS servers.
 func startFakeUDPResolver(t *testing.T, answerLoopback bool) string {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")

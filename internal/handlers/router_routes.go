@@ -1,13 +1,5 @@
 package handlers
 
-// The two route surfaces this package mounts: the public /v1 API surface
-// (SetupRoutes) and the dashboard /api surface (SetupDashboardRoutes).
-//
-// They live apart from SetupServerRouter, which only composes them. A change to
-// what a client can reach on /v1 and a change to what the dashboard exposes are
-// different decisions, reviewed by different people, and they no longer share a
-// 1000-line file with the OAuth mount and the console-log routes.
-
 import (
 	"net/http"
 

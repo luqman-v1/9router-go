@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-// normalizeWebComboSeats auto-appends /search or /fetch for bare provider names
-// in webSearch and webFetch combos, preserving compatibility with legacy combo definitions.
 func normalizeWebComboSeats(kind *string, seats []string) {
 	if kind == nil {
 		return
@@ -31,8 +29,6 @@ func normalizeWebComboSeats(kind *string, seats []string) {
 	}
 }
 
-// expandComboModels recursively expands combo names into concrete model leaves
-// with cycle detection (visiting map) and max depth guard (max 5).
 func (h *ChatHandler) expandComboModels(ctx context.Context, models []string, visiting map[string]bool, depth int) []string {
 	if depth > 5 {
 		return nil
@@ -73,12 +69,6 @@ func (h *ChatHandler) expandComboModels(ctx context.Context, models []string, vi
 	return out
 }
 
-// flattenComboModels recursively expands combo-name entries into concrete
-// "provider/model" leaves, keeping order and deduping consecutive identical
-// leaves so a nested combo can't create pointless rotation slots. Guards
-// against cyclic combo references by skipping recursive cycles. Inner-combo
-// strategies are not applied here; the top-level combo's strategy governs
-// the flattened list.
 func (h *ChatHandler) flattenComboModels(ctx context.Context, models []string) ([]string, error) {
 	seen := make(map[string]bool)
 	expanded := h.expandComboModels(ctx, models, seen, 0)

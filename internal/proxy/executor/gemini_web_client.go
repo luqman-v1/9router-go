@@ -39,16 +39,6 @@ var (
 	geminiWebPushIDRe = regexp.MustCompile(`"(?:qKIAYe|q2k)":"(feeds/[a-z0-9]+)"`)
 )
 
-// Gemini Web answers an anonymous visitor: `gemini.google.com/app` issues the
-// session tokens to a plain HTTP client, and StreamGenerate serves a turn with
-// no credential at all. That was verified live before this was written, and it
-// is why this executor needs no browser, no TLS impersonation and no cookie
-// pasting — the three things the bridge this was modelled on requires.
-//
-// A pasted cookie header is still honoured when one is configured, because a
-// signed-in session gets the paid models while an anonymous one is served
-// Flash-Lite only. The credential is therefore optional rather than required,
-// and its absence costs model choice, not reachability.
 const (
 	// geminiWebFirstByteTimeout bounds the wait for the first stream bytes.
 	geminiWebFirstByteTimeout = 60 * time.Second
@@ -61,13 +51,6 @@ const (
 	geminiWebRPCTimeout = 30 * time.Second
 )
 
-// geminiWebEndpoints is where one connection's turn is addressed.
-//
-// The origin is taken from the connection's configured base URL when it names
-// one, so a test (and a user behind a mirror) can point the turn somewhere other
-// than the public site. Every derived URL comes from it: a request that left for
-// a configured host while the headers still named the public one would be both
-// incoherent and detectable.
 type geminiWebEndpoints struct {
 	origin string
 	app    string
@@ -82,16 +65,8 @@ type geminiWebEndpoints struct {
 	uploadFallback string
 }
 
-// geminiWebUploadEndpointOverride points the content-push service somewhere
-// else.
-//
-// It exists so a test can serve the upload from a second server, which is the
-// only way to prove that the session's cookies travel to a host other than
-// the site's — a jar is per-host, and a test whose upload goes to the same
-// host would pass whether the copy happened or not.
 var geminiWebUploadEndpointOverride atomic.Pointer[string]
 
-// geminiWebEndpointsFor resolves the endpoints for one connection.
 func geminiWebEndpointsFor(cfg *providers.ProviderConfig) geminiWebEndpoints {
 	origin := geminiWebOrigin
 	if cfg != nil && strings.TrimSpace(cfg.BaseURL) != "" {
@@ -122,7 +97,6 @@ func geminiWebEndpointsFor(cfg *providers.ProviderConfig) geminiWebEndpoints {
 	}
 }
 
-// geminiWebOriginOf reduces a configured base URL to its scheme and host.
 func geminiWebOriginOf(baseURL string) string {
 	parsed, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -131,12 +105,8 @@ func geminiWebOriginOf(baseURL string) string {
 	return parsed.Scheme + "://" + parsed.Host
 }
 
-// referer is the page an XHR is issued from. The API calls are made by
-// /app's own JavaScript, so that is the page they name.
 func (e geminiWebEndpoints) referer() string { return e.app }
 
-// geminiWebRequestID is the process-wide _reqid counter. The site only requires
-// that it increase, and a shared counter keeps concurrent turns distinct.
 var (
 	geminiWebReqID atomic.Int64
 
@@ -148,9 +118,6 @@ func init() {
 	geminiWebReqID.Store(time.Now().UnixNano() % 900000)
 }
 
-// geminiWebSession is the live state one credential's turns share: the cookie
-// jar the site sets, the per-page tokens every call echoes back, and the client
-// that dials it.
 type geminiWebSession struct {
 	endpoints geminiWebEndpoints
 	// stealth is the TLS/HTTP2 stack the request is dialled with. Go's net/http
@@ -166,11 +133,6 @@ type geminiWebSession struct {
 	warnedNoAt bool
 }
 
-// geminiWebSessionFor returns the session a turn with this credential uses.
-//
-// Sessions are keyed by credential so one connection's cookies can never be
-// presented for another's turn. The anonymous credential is its own key, which
-// is also what makes an unconfigured connection work.
 func geminiWebSessionFor(req *Request) *geminiWebSession {
 	credential := geminiWebCookieHeader(req)
 	endpoints := geminiWebEndpointsFor(req.Config)
@@ -193,12 +155,6 @@ func geminiWebSessionFor(req *Request) *geminiWebSession {
 	return session
 }
 
-// geminiWebEvictSession drops the session a credential owns.
-//
-// A session is keyed by its credential, and a renewed credential is a
-// different one, so every renewal would otherwise leave the previous
-// session behind. Without this the map grows by one entry per renewal, and
-// a rotation every nine minutes is 160 entries a day for one account.
 func geminiWebEvictSession(credential string) {
 	if credential == "" {
 		return
@@ -216,7 +172,6 @@ func geminiWebEvictSession(credential string) {
 	}
 }
 
-// geminiWebTokens are the per-page tokens every later call echoes back.
 type geminiWebTokens struct {
 	// bl and fSid are required: without them a call cannot be formed at all.
 	bl   string
@@ -233,8 +188,6 @@ type geminiWebTokens struct {
 	pushID string
 }
 
-// tokens returns the cached page tokens, fetching them when they are absent or
-// old enough that the site may have rotated them.
 func (s *geminiWebSession) tokens(ctx context.Context) (geminiWebTokens, error) {
 	s.mu.RLock()
 	page, fetched := s.page, s.fetched
@@ -245,7 +198,6 @@ func (s *geminiWebSession) tokens(ctx context.Context) (geminiWebTokens, error) 
 	return s.refreshTokens(ctx)
 }
 
-// refreshTokens re-reads the page that carries the session tokens.
 func (s *geminiWebSession) refreshTokens(ctx context.Context) (geminiWebTokens, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -286,15 +238,12 @@ func (s *geminiWebSession) refreshTokens(ctx context.Context) (geminiWebTokens, 
 	return tokens, nil
 }
 
-// invalidateTokens drops the cached page tokens so the next call re-reads them.
 func (s *geminiWebSession) invalidateTokens() {
 	s.mu.Lock()
 	s.fetched = time.Time{}
 	s.mu.Unlock()
 }
 
-// do issues one request against the site, applying the headers its client sends
-// in the order Chrome sends them.
 func (s *geminiWebSession) do(ctx context.Context, method, target string, body io.Reader, contentType string, extra map[string]string) (*fhttp.Response, error) {
 	request, err := fhttp.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
@@ -324,13 +273,6 @@ func (s *geminiWebSession) do(ctx context.Context, method, target string, body i
 	return s.stealth.do(request)
 }
 
-// shareCredentialTo copies the session's cookies to the host a request is
-// addressed to.
-//
-// The jar is per-host, so the site's own cookies are not on any other host's
-// request. A jar is also the only place a rotated cookie's current value
-// lives, so the copy is read from there rather than from the configured
-// credential.
 func (s *geminiWebSession) shareCredentialTo(target string) {
 	if s.stealth == nil {
 		return
@@ -338,13 +280,6 @@ func (s *geminiWebSession) shareCredentialTo(target string) {
 	s.stealth.shareCredentialTo(target)
 }
 
-// geminiWebFormBody renders the urlencoded form both RPCs post, carrying the
-// `at` token when the session has one.
-//
-// `at` is the anti-CSRF value the page's own JavaScript posts alongside `f.req`.
-// The site issues it to a signed-in page and omits it for an anonymous visitor,
-// and both cases work — but a signed-in page's request without it is not the
-// request that page makes, so a session that has one sends it.
 func geminiWebFormBody(at, freq string) string {
 	body := url.Values{}
 	if at != "" {
@@ -354,7 +289,6 @@ func geminiWebFormBody(at, freq string) string {
 	return body.Encode()
 }
 
-// streamTurn runs one turn and hands every parsed line to onLine, in order.
 func (s *geminiWebSession) streamTurn(
 	ctx context.Context,
 	prompt string,
@@ -461,7 +395,6 @@ func (e *geminiWebUpstreamStatus) Error() string {
 	return fmt.Sprintf("gemini-web: %s answered HTTP %d", e.Operation, e.Status)
 }
 
-// geminiWebRequestUUID mints the per-request uuid the turn echoes in two places.
 func geminiWebRequestUUID() string {
 	var raw [16]byte
 	value := uint64(time.Now().UnixNano())
@@ -483,8 +416,6 @@ func geminiWebRequestUUID() string {
 	return string(out)
 }
 
-// errGeminiWebSessionRefused is the site's unauthenticated answer to a session
-// that presented a credential it would not accept.
 var errGeminiWebSessionRefused = errors.New(
 	"gemini-web: gemini.google.com refused the configured session (code 1016) — " +
 		"re-paste the __Secure-1PSID cookie from a signed-in gemini.google.com tab")

@@ -39,9 +39,6 @@ const (
 	trimEveryWrites = 1000
 )
 
-// asyncWriteTask is one row for the background writer. A nil key is a barrier:
-// it writes nothing and closes done once every task queued before it has
-// landed, which is how a test observes the writer without a sleep.
 type asyncWriteTask struct {
 	key       string
 	signature string
@@ -110,9 +107,6 @@ func PurgeSessionThoughtSignatures(sessionID string) {
 	}
 }
 
-// l1Expiry is the in-memory deadline for a row read from disk: the memory TTL,
-// which is the tier's own contract, capped by when the row itself expires so a
-// shorter-lived row is never outlived by its copy in memory.
 func l1Expiry(now, rowExpiry time.Time) time.Time {
 	memExpiry := now.Add(memoryTTL)
 	if memExpiry.After(rowExpiry) {
@@ -155,8 +149,6 @@ var globalThoughtSigStore = &thoughtSignatureStore{
 	order:   make([]string, 0, maxMemorySignatures),
 }
 
-// thoughtSignaturePersister is the persistence seam. *db.Repo satisfies it; a
-// nil value (or a nil interface) means "memory only".
 type thoughtSignaturePersister interface {
 	SaveThoughtSignature(ctx context.Context, key, signature, family string, expiresAt time.Time) error
 	GetThoughtSignature(ctx context.Context, key string) (*db.ThoughtSignatureRow, error)
@@ -247,9 +239,6 @@ func SetThoughtSignaturePersistence(p thoughtSignaturePersister) {
 	}()
 }
 
-// writeLoop is the single background writer. One goroutine owns every insert,
-// so two tool calls in flight never contend for SQLite's write lock on the
-// request path (discovery doc §3.2).
 func (s *thoughtSignatureStore) writeLoop(p thoughtSignaturePersister, queue <-chan asyncWriteTask, stop <-chan struct{}) {
 	writes := 0
 	for {
@@ -277,16 +266,12 @@ func (s *thoughtSignatureStore) writeLoop(p thoughtSignaturePersister, queue <-c
 	}
 }
 
-// trimPersisted enforces the row ceiling from the writer, so the table stops at
-// its budget during a burst rather than at the next hourly tick.
 func (s *thoughtSignatureStore) trimPersisted(p thoughtSignaturePersister) {
 	if _, err := p.TrimThoughtSignatures(context.Background(), maxPersistentSignatures); err != nil {
 		log.Warn("translator", "thought signature trim skipped", "error", err)
 	}
 }
 
-// runWrite saves one row and reports whether a row was actually attempted (a
-// barrier writes nothing, so it must not count toward the next trim).
 func (s *thoughtSignatureStore) runWrite(p thoughtSignaturePersister, task asyncWriteTask) bool {
 	if task.done != nil {
 		close(task.done)
@@ -298,7 +283,6 @@ func (s *thoughtSignatureStore) runWrite(p thoughtSignaturePersister, task async
 	return true
 }
 
-// pruneLoop deletes expired rows on the same cadence as the memory TTL.
 func (s *thoughtSignatureStore) pruneLoop(p thoughtSignaturePersister, stop <-chan struct{}) {
 	ticker := time.NewTicker(memoryTTL)
 	defer ticker.Stop()
@@ -320,12 +304,6 @@ func (s *thoughtSignatureStore) pruneLoop(p thoughtSignaturePersister, stop <-ch
 	}
 }
 
-// persistWrite is gone: writes now travel through enqueueSignatureWrites and
-// the single background writer.
-
-// enqueueSignatureWrites queues one row per key. Never blocks: a full queue
-// drops the row (§3.3). L1 already holds the entry, so the live session keeps
-// working and only restart recovery loses that signature.
 func (s *thoughtSignatureStore) enqueueSignatureWrites(queue chan asyncWriteTask, keys []string, signature, family string, expiresAt time.Time) {
 	for _, k := range keys {
 		task := asyncWriteTask{key: k, signature: signature, family: family, expiresAt: expiresAt}
@@ -337,8 +315,6 @@ func (s *thoughtSignatureStore) enqueueSignatureWrites(queue chan asyncWriteTask
 	}
 }
 
-// drainSignatureWrites blocks until every write queued before this call has
-// been attempted. Tests use it instead of sleeping; production never needs it.
 func (s *thoughtSignatureStore) drainSignatureWrites() {
 	s.mu.Lock()
 	queue := s.writeQueue
@@ -539,11 +515,6 @@ func GetGeminiThoughtSignature(toolCallID, sessionID string, model string, apiKe
 	return ""
 }
 
-// signatureLookupKeys lists the store keys a lookup may read, most specific
-// first. A session-scoped request may only read its own namespace; a request
-// with no session reads the bare keys, which is what it writes. When session is
-// empty but an apiKeyID is supplied, the bare keys are namespaced to that key
-// so two keys sharing an account never replay each other's signatures.
 func signatureLookupKeys(toolCallID, cleanID, sessionID string, apiKeyID ...string) []string {
 	if sessionID == "" {
 		prefix := ""

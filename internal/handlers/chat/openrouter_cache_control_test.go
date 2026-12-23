@@ -37,9 +37,6 @@ func TestPreservesOpenRouterAnthropicCacheControl(t *testing.T) {
 	}
 }
 
-// filterPreserveCacheControlFor runs the OpenAI filter the way
-// tryForwardWithConnection does and reports whether cache_control survives on
-// the first text block of the outbound body.
 func filterPreserveCacheControlFor(t *testing.T, provider, model string) bool {
 	t.Helper()
 	body := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`)

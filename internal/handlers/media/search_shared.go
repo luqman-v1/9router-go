@@ -29,13 +29,10 @@ type searchUpstreamError struct {
 
 func (e *searchUpstreamError) Error() string { return e.Message }
 
-// searchError builds a non-retryable request-scoped search error.
 func searchError(status int, msg string) *searchUpstreamError {
 	return &searchUpstreamError{Status: status, Message: msg}
 }
 
-// searchErrorParts extracts the message and HTTP status from a search error,
-// defaulting to 502 for legacy plain errors.
 func searchErrorParts(err error) (string, int) {
 	var serr *searchUpstreamError
 	if errors.As(err, &serr) && serr != nil {

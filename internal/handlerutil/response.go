@@ -12,13 +12,8 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// deterministicJSON makes Go maps serialize with their keys in sorted order, so
-// the same data always produces byte-identical JSON. Without it, encoding/json/v2
-// marshals maps in the runtime's randomized iteration order, which makes list
-// order shift between requests (e.g. the dashboard models list on every refresh).
 var deterministicJSON = json.Deterministic(true)
 
-// errorTypes maps HTTP status codes to OpenAI-compatible error types and codes.
 var errorTypes = map[int]struct {
 	errType string
 	errCode string
@@ -292,9 +287,6 @@ func GetRunTag(ctx context.Context) string {
 
 type clientBetaKey struct{}
 
-// claudeClientFingerprintHeaders are the caller headers the Claude OAuth
-// fingerprint reads: the detection pair (UA, X-App), the caller's beta list,
-// and the per-request ids a native Claude Code client attaches.
 var claudeClientFingerprintHeaders = []string{
 	"User-Agent",
 	"X-App",

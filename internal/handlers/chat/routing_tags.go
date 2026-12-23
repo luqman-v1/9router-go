@@ -21,8 +21,6 @@ const (
 	routingTagMatchAll = "all"
 )
 
-// requestRoutingTags is the parsed metadata steer. The zero value is inert:
-// every connection stays eligible.
 type requestRoutingTags struct {
 	tags      []string
 	matchMode string
@@ -149,9 +147,6 @@ func matchesRoutingTags(connTags, requestTags []string, matchMode string) bool {
 	return false
 }
 
-// filterConnectionsByRoutingTags drops the connections a tagged request
-// excludes. An inert steer returns the slice untouched, so an untagged
-// request never pays a data-blob decode.
 func filterConnectionsByRoutingTags(conns []*models.ProviderConnection, rt requestRoutingTags) []*models.ProviderConnection {
 	if !rt.armed() {
 		return conns
@@ -167,9 +162,6 @@ func filterConnectionsByRoutingTags(conns []*models.ProviderConnection, rt reque
 
 type routingTagsKey struct{}
 
-// withRoutingTags carries the request's parsed metadata steer on ctx, the
-// same lane the provider preferences ride: selection also runs inside the
-// combo fallback recursion, which holds no body.
 func withRoutingTags(ctx context.Context, rt requestRoutingTags) context.Context {
 	if !rt.armed() {
 		return ctx

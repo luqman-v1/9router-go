@@ -78,9 +78,6 @@ func newGeminiWebFakeUpstream(t *testing.T) *geminiWebFakeUpstream {
 	}
 }
 
-// geminiWebRegistryLine renders one otAQ7b line in the wire shape the site uses:
-// a wrb.fr envelope whose payload is a 19-slot array with the model list at 15
-// and the tier flags at 16/17.
 func geminiWebRegistryLine(id, category, displayName string) string {
 	models := []any{[]any{id, category, "Fastest answers", []int{2, 140, 1}, nil, nil, nil, nil, nil, nil, nil, displayName, "Fastest answers"}}
 	payload := make([]any, 19)
@@ -171,9 +168,6 @@ func (f *geminiWebFakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// geminiWebFrameLine renders one StreamGenerate frame in the real wire shape: a
-// length line, then a wrb.fr envelope whose payload carries the answer *so far*
-// at candidate[1][0], plus the continuation fields when they are set.
 func geminiWebFrameLine(text string, done bool, servedModelID string) string {
 	candidate := make([]any, 9)
 	candidate[0] = "rc_test"
@@ -195,8 +189,6 @@ func geminiWebFrameLine(text string, done bool, servedModelID string) string {
 	return "177\n" + string(envelope) + "\n"
 }
 
-// geminiWebStreamFixture is a whole answer as the site streams it: the answer
-// grows across frames, the identity rides the first one, and `e` closes it.
 func geminiWebStreamFixture(answer string) string {
 	var sb strings.Builder
 	sb.WriteString(")]}'\n\n")
@@ -245,7 +237,6 @@ func geminiWebTestBody(t *testing.T, model string, content string, extra map[str
 	return encoded
 }
 
-// streamedChunk mirrors a chunk as a client reads it.
 type geminiWebChunk struct {
 	Created int64 `json:"created"`
 	Choices []struct {
@@ -1146,8 +1137,6 @@ func TestGeminiWebReportsTheReasoningChannel(t *testing.T) {
 	}
 }
 
-// geminiWebReasoningFixture streams an answer with a reasoning channel, which
-// the site sends at candidate[37].
 func geminiWebReasoningFixture(thoughts, answer string) string {
 	var sb strings.Builder
 	sb.WriteString(")]}'\n\n")
@@ -1296,8 +1285,6 @@ func TestGeminiWebSendsTheDeclaredToolsInThePrompt(t *testing.T) {
 
 var _ = time.Second
 
-// geminiWebFullRegistry is the model set a signed-in account reports: the
-// Flash-Lite an anonymous session is limited to, plus Flash, Pro and Argon.
 func geminiWebFullRegistry() []geminiWebModel {
 	return []geminiWebModel{
 		{ID: "cf41b0e0dd7d53e5", Category: "Flash-Lite", DisplayName: "3.5 Flash-Lite"},

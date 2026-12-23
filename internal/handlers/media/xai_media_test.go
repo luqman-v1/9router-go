@@ -172,8 +172,6 @@ func TestXAITTS_UpstreamErrorMessage(t *testing.T) {
 	}
 }
 
-// buildXaiSTTRequest assembles the multipart body the client sends, file part
-// first like a browser FormData.
 func buildXaiSTTRequest(t *testing.T, fields map[string]string, repeat map[string][]string, file []byte) ([]byte, string) {
 	t.Helper()
 	buf := &bytes.Buffer{}

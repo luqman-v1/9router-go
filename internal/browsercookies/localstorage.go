@@ -1,22 +1,3 @@
-// Package browsercookies reads a browser's cookie database.
-//
-// The DeepSeek Web credential is two things, and only one of them is a
-// cookie: the API authenticates with a `userToken` the site keeps in
-// localStorage, and the WAF reads a cookie. A read that returns only the
-// cookie would leave the caller without the credential the API actually
-// checks.
-//
-// So this package answers two questions about a browser profile, and each
-// has its own answer:
-//
-//   - the cookies, which live in the browser's SQLite database and are
-//     sealed with a key the keyring holds; and
-//   - the localStorage values, which live in the profile's LevelDB files and
-//     are stored in the clear.
-//
-// The localStorage read is what makes the DeepSeek sign-in a single step:
-// the token is only there, next to the cookies, in the one profile the
-// operator is already signed in to.
 package browsercookies
 
 import (
@@ -83,11 +64,6 @@ func ReadLocalStorage(profileDir, origin, key string) (string, error) {
 	return "", ErrNoLocalStorage
 }
 
-// findLocalStorageValue locates one localStorage value in a LevelDB file.
-//
-// The record is written as the origin, then the key, then the encoded
-// value. The value is read out of the JSON that follows, so a profile that
-// stores a longer value than another does not truncate the answer.
 func findLocalStorageValue(data, origin, key []byte) (string, bool) {
 	for offset := 0; offset+len(origin)+len(key) < len(data); {
 		found := bytes.Index(data[offset:], origin)
@@ -119,11 +95,6 @@ func findLocalStorageValue(data, origin, key []byte) (string, bool) {
 	return "", false
 }
 
-// readJSONString reads the string out of a JSON document that follows.
-//
-// Chromium stores the value as either a bare JSON string or an object with
-// a "value" field. Both are read, because which one a profile uses depends
-// on the version that wrote it.
 func readJSONString(data []byte) (string, bool) {
 	limit := 4096
 	if len(data) < limit {

@@ -35,7 +35,6 @@ import (
 //     oldest turns) cannot be expressed as a tail, so the session is discarded
 //     and a fresh one carries the whole prompt.
 
-// deepSeekSessionEntry is one pinned conversation.
 type deepSeekSessionEntry struct {
 	sessionID string
 
@@ -58,19 +57,13 @@ type deepSeekSessionEntry struct {
 	lastUsed time.Time
 }
 
-// deepSeekSessionStore keeps the pinned sessions, keyed by conversation.
 type deepSeekSessionStore struct {
 	mu    sync.Mutex
 	items map[string]*deepSeekSessionEntry
 }
 
-// maxDeepSeekSessions bounds the store. One entry per live client
-// conversation, so only a pathological client count reaches it.
 const maxDeepSeekSessions = 512
 
-// deepSeekSessionIdleTTL is how long a pinned conversation survives without
-// activity. A conversation that goes quiet is done; keeping its chain would
-// only let a later conversation with the same fallback key inherit it.
 const deepSeekSessionIdleTTL = 30 * time.Minute
 
 var deepSeekSessions = &deepSeekSessionStore{items: make(map[string]*deepSeekSessionEntry)}
@@ -101,7 +94,6 @@ func deepSeekSessionKey(userToken, clientSessionID, firstMessageFingerprint stri
 	return ""
 }
 
-// deepSeekSessionClaim is the outcome of asking for a conversation's session.
 type deepSeekSessionClaim struct {
 	// reuse is true when the caller must thread on the stored session and send
 	// only Tail of the prompt.
@@ -123,11 +115,6 @@ type deepSeekSessionClaim struct {
 	pin bool
 }
 
-// claim takes the conversation's session for one turn.
-//
-// It never blocks. A conversation whose session is already in use is served by
-// a fresh, unpersisted session for that turn: waiting would serialize a client
-// that legitimately fired two turns, and sharing would fork the parent chain.
 func (s *deepSeekSessionStore) claim(key, fullPrompt string) deepSeekSessionClaim {
 	if key == "" {
 		return deepSeekSessionClaim{tail: fullPrompt}
@@ -210,11 +197,6 @@ func (s *deepSeekSessionStore) commit(claim deepSeekSessionClaim, key, sessionID
 	}
 }
 
-// forget drops a conversation's entry, but never one another turn holds.
-//
-// sessionID names the session the caller was using: an entry carrying a
-// different one belongs to a concurrent turn of the same conversation, and
-// clearing it would strand that turn's chain for no reason.
 func (s *deepSeekSessionStore) forget(key, sessionID string) {
 	if key == "" {
 		return
@@ -239,9 +221,6 @@ func (s *deepSeekSessionStore) holds(key, sessionID string) bool {
 	return ok && entry.sessionID == sessionID
 }
 
-// evictOldestLocked drops the entry idle longest, so the store keeps the
-// conversations that are still going. The oldest is the smallest lastUsed;
-// an entry without one predates the field and is evicted first.
 func (s *deepSeekSessionStore) evictOldestLocked() {
 	var oldestKey string
 	var oldest time.Time
@@ -256,7 +235,6 @@ func (s *deepSeekSessionStore) evictOldestLocked() {
 	}
 }
 
-// reset clears the store, for tests that drive real turns against one another.
 func (s *deepSeekSessionStore) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

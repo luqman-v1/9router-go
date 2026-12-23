@@ -73,7 +73,6 @@ const (
 	openCodeGatedToolAlias     = "run_command"
 )
 
-// isOpenCodeGatedTool reports whether name contains the gated "terminal" substring (case-insensitive).
 func jsonSliceAt(holder map[string]any, key string) []any {
 	if holder == nil {
 		return nil
@@ -318,8 +317,6 @@ func RestoreToolNamesInPayload(chunk []byte, toolNameMap map[string]string) []by
 	return chunk
 }
 
-// contextKeyToolNameMap is the context key holding the rename map. Response paths
-// only receive a context (not the Request), so the map travels there.
 type contextKeyToolNameMap struct{}
 
 // WithToolNameMap stores the renamed-tool map on the context.

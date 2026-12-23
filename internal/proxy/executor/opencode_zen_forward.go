@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// forwardZenChat serves the /chat/completions lane (Gemini, DeepSeek, GLM,
-// MiniMax, Kimi, Big Pickle, free tier).
 func forwardZenChat(w http.ResponseWriter, req *Request, cleanModel, sourceFormat string) error {
 	body := req.Body
 	if sourceFormat == providers.FormatOpenAIResponses {
@@ -113,9 +111,6 @@ func forwardZenChat(w http.ResponseWriter, req *Request, cleanModel, sourceForma
 	return jsonResponse(req.Ctx, w, bytes.NewReader(data), req.TranslateResp, req.ResponseBuf)
 }
 
-// forwardZenResponses serves the /responses lane (GPT, Grok, Muse Spark). A
-// Responses client is forwarded untouched; a Chat Completions caller is
-// converted, because the Responses endpoint has no other entry point.
 func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, sourceFormat string) error {
 	var webPlan *hostedWebPlan
 	body := req.Body
@@ -230,9 +225,6 @@ func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, source
 	return handleCodexStream(w, req, responsesBody)
 }
 
-// forwardZenMessages serves the /messages lane (Claude, Qwen). A /v1/messages
-// client is forwarded in its own format; a Chat Completions caller is converted
-// because the Messages endpoint rejects that shape.
 func forwardZenMessages(w http.ResponseWriter, req *Request, cleanModel string, claudeNative bool, sourceFormat string) error {
 	body := req.Body
 	switch {

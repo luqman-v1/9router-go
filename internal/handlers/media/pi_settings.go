@@ -47,8 +47,6 @@ func piModelsPaths() (agent, root string) {
 	return filepath.Join(home, ".pi", "agent", "models.json"), filepath.Join(home, ".pi", "models.json")
 }
 
-// resolvePiModelsPath picks the file a write targets: an existing agent-scoped
-// file wins, then an existing root file, then the agent path pi reads first.
 func resolvePiModelsPath() string {
 	agent, root := piModelsPaths()
 	if _, err := os.Stat(agent); err == nil {
@@ -119,7 +117,6 @@ func piHas9RouterConfig(config map[string]any) bool {
 	return false
 }
 
-// HandleGet serves GET /api/cli-tools/pi-settings.
 func (h *PiHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	if !piInstalled() {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -138,8 +135,6 @@ func (h *PiHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// piSettingsRequest is the POST body. models entries arrive as ids or as
-// objects, which piModelList normalizes.
 type piSettingsRequest struct {
 	BaseURL string `json:"baseUrl"`
 	APIKey  string `json:"apiKey"`
@@ -147,8 +142,6 @@ type piSettingsRequest struct {
 	Models  []any  `json:"models"`
 }
 
-// HandlePost serves POST /api/cli-tools/pi-settings — writes the 9router
-// provider block into models.json, merging over the previously saved one.
 func (h *PiHandler) HandlePost(w http.ResponseWriter, r *http.Request) {
 	var req piSettingsRequest
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
@@ -208,8 +201,6 @@ func (h *PiHandler) HandlePost(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleDelete serves DELETE /api/cli-tools/pi-settings — removes the 9router
-// block and leaves every other provider untouched.
 func (h *PiHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	configPath := resolvePiModelsPath()
 	raw, err := os.ReadFile(configPath)
@@ -314,8 +305,6 @@ func piModelList(req piSettingsRequest, previous map[string]any) []map[string]an
 	return []map[string]any{piMergeModel(map[string]any{"id": id}, prevModels[id])}
 }
 
-// piMergeModel merges an incoming model entry over its previously saved
-// counterpart, applying Pi's schema rules.
 func piMergeModel(incoming map[string]any, prev map[string]any) map[string]any {
 	if prev == nil {
 		prev = map[string]any{}
@@ -366,7 +355,6 @@ func piMergeModel(incoming map[string]any, prev map[string]any) map[string]any {
 	return next
 }
 
-// piCap clamps a numeric value to [1,max], falling back when absent/invalid.
 func piCap(primary, secondary any, fallback, max int) int {
 	for _, v := range []any{primary, secondary} {
 		n := piToFloat(v)
@@ -391,7 +379,6 @@ func piToFloat(v any) float64 {
 	return 0
 }
 
-// piSanitizeModelCaps mirrors sanitizePiModelCaps in web/src/lib/piModels.ts.
 func piSanitizeModelCaps(raw map[string]any) map[string]any {
 	clean := map[string]any{}
 	if input := piSanitizeInput(raw["input"]); input != nil {
@@ -458,7 +445,6 @@ func piSanitizeThinkingLevelMap(v any) any {
 	return clean
 }
 
-// piIntOr reads a JSON number, falling back when absent or not a number.
 func piIntOr(v any, fallback int) int {
 	if n, ok := v.(int64); ok {
 		return int(n)
@@ -469,15 +455,10 @@ func piIntOr(v any, fallback int) int {
 	return fallback
 }
 
-// resolveAPIKey is PiHandler's entry to the shared resolveCLIKey: the caller's
-// key, then the previously stored one, then the first active dashboard key,
-// then "".
 func (h *PiHandler) resolveAPIKey(caller, stored any) string {
 	return resolveCLIKey(h.repo, caller, stored)
 }
 
-// writePiConfig marshals with the two-space indent pi's own tooling writes and
-// hands the file back atomically, keeping whatever mode the file already had.
 func writePiConfig(path string, config map[string]any) error {
 	out, err := json.Marshal(config, jsontext.WithIndent("  "))
 	if err != nil {

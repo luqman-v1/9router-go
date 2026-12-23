@@ -9,9 +9,6 @@ import (
 	"9router/proxy/internal/dbtest"
 )
 
-// snapshotDailyRow drives the daily aggregate the way the request path does —
-// three successes and one failure, all through the same repo and day — and
-// returns the stored row.
 func snapshotDailyRow(t *testing.T) map[string]any {
 	t.Helper()
 	h := newDailyShapeHandler(t)
@@ -42,8 +39,6 @@ func dailyKeyNow(t *testing.T) string {
 	return dailyKeyForTest()
 }
 
-// newDailyShapeHandler builds a handler on a real SQLite file, the way the
-// production path writes.
 func newDailyShapeHandler(t *testing.T) *ChatHandler {
 	t.Helper()
 	path := t.TempDir() + "/daily.db"
@@ -145,12 +140,6 @@ func TestDailyUsageRowKeepsTheStoredShape(t *testing.T) {
 	}
 }
 
-// equalJSON compares two decoded JSON values. Both sides are marshaled with
-// Deterministic(true) because json/v2's plain Marshal emits map members in Go's
-// iteration order, which is randomized: two maps with identical content can
-// serialize to different bytes, and comparing those bytes would report a
-// difference that is not there. (This helper was wrong on the first attempt and
-// the golden capture was right — worth knowing before anyone trusts it again.)
 func equalJSON(a, b any) bool {
 	ab, err1 := json.Marshal(a, json.Deterministic(true))
 	bb, err2 := json.Marshal(b, json.Deterministic(true))

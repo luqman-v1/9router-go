@@ -6,16 +6,6 @@ import (
 	"strings"
 )
 
-// OpenAI Codex CLI: ~/.codex/config.toml, TOML.
-// docs/specs/client-schema-matrix.md §3.2.
-//
-// auth.json sits beside config.toml and is deliberately not a target: a custom
-// provider ignores it and authenticates through the static Authorization header
-// written here. Touching auth.json would change nothing Codex reads and would
-// put a credential somewhere the gateway never sees.
-
-// codexProviderKey is the model_providers entry name; `model_provider` selects
-// it and must hold the same string.
 const codexProviderKey = "9router"
 
 type codexAdapter struct{ baseAdapter }
@@ -75,12 +65,6 @@ func (a codexAdapter) Reset(opts Options) (Result, error) {
 	return applyPlans([]FilePlan{{File: paths.Files[0], Edits: edits}}, nil)
 }
 
-// codexApplyEdits writes the provider table, the selection, and the subagent
-// default.
-//
-// Every key is CreateIfMissing, which for TOML also appends the [table] header
-// when the table does not exist yet — so the first edit creates
-// [model_providers.9router] and the rest land inside it, in the order listed.
 func codexApplyEdits(opts Options) []Edit {
 	model := opts.Model
 	// A codex model id carries no routing prefix on this path: the gateway is
@@ -128,8 +112,6 @@ func codexApplyEdits(opts Options) []Edit {
 	return edits
 }
 
-// codexPointsAtUs reports whether the file's model_provider still names the
-// provider this adapter writes.
 func codexPointsAtUs(file TargetFile) (bool, error) {
 	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
 	if err != nil {

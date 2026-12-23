@@ -7,8 +7,6 @@ import (
 	"9router/proxy/internal/analyticsrange"
 )
 
-// A fixed instant in the middle of a month, so a month-to-date window and a
-// rolling 30-day window differ by a known amount.
 var monthTestNow = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 
 func TestResolveUsagePeriodMonth(t *testing.T) {

@@ -167,10 +167,6 @@ func Strip(body map[string]any) bool {
 	return changed
 }
 
-// dialectKeyPresent reports whether the body carries a reasoning dialect
-// field. Strip removes every one of them and each writer sets exactly one,
-// so the body differs from its input exactly when Strip removed something or
-// one of these keys is present again.
 func dialectKeyPresent(body map[string]any) bool {
 	for _, k := range stripKeys {
 		if _, has := body[k]; has {
@@ -239,10 +235,6 @@ var SnapshotKeys = []string{
 	`"thinking`, `"reasoning`, `"output_config"`, `"enable_thinking"`,
 }
 
-// snapshotKeyBytes is SnapshotKeys as the byte prefixes a JSON key starts
-// with. The quotes are stripped and one leading quote is put back, so the
-// prefix is the key's first characters: "thinking also covers thinkingConfig
-// and thinking_budget, and "reasoning covers reasoning_effort.
 var snapshotKeyBytes = func() [][]byte {
 	out := make([][]byte, 0, len(SnapshotKeys))
 	for _, k := range SnapshotKeys {
@@ -296,9 +288,6 @@ func ModelSuffixIntent(body []byte) *Intent {
 	return intent
 }
 
-// bodyModelValue returns the body's "model" field as a string, or "" when the
-// body carries none. A model id has no escapes, so the value ends at the
-// next quote.
 func bodyModelValue(body []byte) string {
 	for off := 0; off < len(body); {
 		rel := bytes.Index(body[off:], []byte(`"model"`))
@@ -320,8 +309,6 @@ func bodyModelValue(body []byte) string {
 	return ""
 }
 
-// skipKeySpace returns the index of the first byte at or after i that is not
-// JSON whitespace.
 func skipKeySpace(raw []byte, i int) int {
 	for i < len(raw) {
 		switch raw[i] {

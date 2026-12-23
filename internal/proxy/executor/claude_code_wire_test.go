@@ -25,8 +25,6 @@ import (
 	tls "github.com/bogdanfinn/utls"
 )
 
-// --- the captured ClientHello ---
-
 // TestClaudeCodeWireSpec_Fingerprint pins the whole captured handshake, because
 // every element is what the edge reads a Claude Code request by: the cipher
 // order, the supported-groups order, the signature algorithms, the ALPN list and
@@ -178,8 +176,6 @@ func TestClaudeCodeWireProfile_Builds(t *testing.T) {
 	transport.close()
 }
 
-// --- the header order ---
-
 func TestClaudeCodeWireHeaderOrder_IsTheCapturedOrder(t *testing.T) {
 	want := []string{
 		"Accept", "Authorization", "Content-Type", "User-Agent",
@@ -284,12 +280,6 @@ func TestClaudeCodeWireHeaders_StreamKeepsItsIdentityPin(t *testing.T) {
 	}
 }
 
-// --- the captured wire, end to end ---
-
-// captureServer answers every request it is sent and records each raw request
-// head. The order is asserted on the bytes rather than on the parsed request,
-// because a parsed http.Header is a map and the order is gone — this is the only
-// place the fingerprint is still observable.
 type captureServer struct {
 	listener net.Listener
 	mu       sync.Mutex
@@ -317,8 +307,6 @@ func newCaptureServer(t *testing.T, responseBody string) *captureServer {
 	return server
 }
 
-// serve reads one request head and body, records them, and answers with a fixed
-// JSON response.
 func (s *captureServer) serve(conn net.Conn, responseBody string) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -467,8 +455,6 @@ func TestClaudeCodeWireForward_LeavesAlphabeticalOrderToTheSharedPath(t *testing
 		t.Errorf("wire order ends at %q, want Content-Length", wireOrder[len(wireOrder)-1])
 	}
 }
-
-// --- lazy, fail-open ---
 
 // TestClaudeWireReady_NeverBlocksTheChatPath proves the contract the whole lane
 // rests on: the client is built in the background, so a chat request that
@@ -709,8 +695,6 @@ func TestClaudeWireCertError_ClassifiesTheChain(t *testing.T) {
 	}
 }
 
-// --- the pool timeout ---
-
 func TestResolveClaudeTLSPoolIdleTimeout(t *testing.T) {
 	t.Setenv("CLAUDE_TLS_POOL_IDLE_TIMEOUT_MS", "")
 	if got := constants.ResolveClaudeTLSPoolIdleTimeout(); got != 90*time.Second {
@@ -728,16 +712,12 @@ func TestResolveClaudeTLSPoolIdleTimeout(t *testing.T) {
 	}
 }
 
-// --- helpers ---
-
 func resetClaudeWireForTest(t *testing.T) {
 	t.Helper()
 	ResetClaudeWireForTest()
 	t.Cleanup(ResetClaudeWireForTest)
 }
 
-// awaitClaudeWireReady arms the lazy build and waits for it, because a test that
-// exercises the wire itself needs the client rather than the fallback.
 func awaitClaudeWireReady(t *testing.T) {
 	t.Helper()
 	resetClaudeWireForTest(t)
@@ -753,8 +733,6 @@ func awaitClaudeWireReady(t *testing.T) {
 	}
 }
 
-// claudeWireExtensionCode maps a spec extension to its TLS extension_type, so a
-// test can assert the captured permutation itself rather than a shape of it.
 func claudeWireExtensionCode(ext tls.TLSExtension) (uint16, bool) {
 	switch ext.(type) {
 	case *tls.SNIExtension:
@@ -801,9 +779,6 @@ func claudeWireTestConfig(baseURL string) *providers.ProviderConfig {
 	}
 }
 
-// claudeCodeWireTLSConfig is the same lane against a TLS test server: the wire
-// client's own roots reject that certificate, which is the MITM case the lane
-// has to survive.
 func claudeCodeWireTLSConfig(baseURL string) *providers.ProviderConfig {
 	cfg := claudeWireTestConfig(baseURL)
 	cfg.StaticHeaders = map[string]string{"Content-Type": "application/json"}
@@ -819,8 +794,6 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
-// headerOrderOf reads the header names off a raw request head, in the order they
-// were written.
 func headerOrderOf(head string) []string {
 	order := make([]string, 0, 12)
 	for _, line := range strings.Split(head, "\r\n")[1:] {
@@ -833,8 +806,6 @@ func headerOrderOf(head string) []string {
 	return order
 }
 
-// urlError is the shape Go wraps a transport failure in, so the classification
-// tests can prove errors.As walks through it.
 type urlError struct {
 	err error
 }
@@ -843,10 +814,6 @@ func (e *urlError) Error() string { return "Get \"url\": " + e.err.Error() }
 
 func (e *urlError) Unwrap() error { return e.err }
 
-// plainHTTPClient is the client the shared transport uses for the tests here:
-// a capture server speaks plain HTTP, so nothing special is configured.
 func plainHTTPClient() *http.Client { return &http.Client{} }
 
-// claudeWireMessagesURL points a capture server at the Messages path, the one
-// the captured request is written for.
 func claudeWireMessagesURL(base string) string { return base + "/v1/messages" }

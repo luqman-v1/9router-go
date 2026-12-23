@@ -17,62 +17,27 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Quota on Gemini Web.
-//
-// The site publishes the account's allowance in two places, and neither one
-// alone is the whole answer:
-//
-//   - the `qpEbW` RPC returns the credit buckets — how many credits are left
-//     in the 5-hour window and in the weekly one, and when they reset;
-//   - the GraphQL `getUsageInfo` query returns the same two windows as
-//     percentages, with the exact refresh timestamps.
-//
-// The RPC is the one that carries the credit counts, and it only answers a
-// signed-in session; an anonymous session has no allowance to report and gets
-// nothing back. The GraphQL query needs the same credential.
-//
-// Reference: azrinaldi/gemini-stealth-bridge internal/gemini/client.go
-// (GetQuota, enrichWithGraphqlUsagePools) — the RPC id, the two payloads and
-// the bucket layout are that project's shape.
-
-// geminiWebQuotaRPC is the RPC that answers "how much is left".
 const geminiWebQuotaRPC = "qpEbW"
 
-// geminiWebQuotaPayloads are the two bucket sets the RPC is asked for.
-//
-// The first is the Flash allowance and the second the Pro one. A session with
-// no Pro allowance answers the second with nothing, which is not an error.
 var geminiWebQuotaPayloads = []string{
 	"[[[1,11],[2,11],[6,11]]]",
 	"[[[1,4],[6,6],[1,15]]]",
 }
 
-// geminiWebQuotaActionLabels names the buckets by the site's own action ids.
 var geminiWebQuotaActionLabels = map[int]string{
 	4:  "Gemini Pro",
 	11: "Gemini Flash",
 	15: "Gemini Flash Thinking",
 }
 
-// geminiWebQuotaGraphQLPath is the GraphQL endpoint the usage pools come from.
 const geminiWebQuotaGraphQLPath = "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery"
 
-// geminiWebQuotaQuerySignature is the site's query signature for the usage
-// pools. It is a constant of the site's own schema, not a credential.
 const geminiWebQuotaQuerySignature = "2/eV2urSc0npZclHCYNGf6nOVD14WHCs52VfsJoHiZgEs="
 
-// geminiWebQuotaVariables are the entrypoints the usage query is asked for.
 const geminiWebQuotaVariables = `{"g1Request":{"entrypoints":["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER",` +
 	`"GEMINI_USAGE_SETTINGS_AI_CREDITS_UPSELL_CARD","GEMINI_USAGE_SETTINGS_UPGRADE_AND_CREDITS_BANNER"]},` +
 	`"workspaceRequest":{"surface":"GEMINI_CHAT_USAGE_LIMITS_UPSELL"}}`
 
-// geminiWebQuotaWindow totals, used when the RPC does not report exact
-// numbers.
-//
-// The 5-hour window holds 2,400 credits and the weekly pool 48,384. These
-// are the site's own numbers for a paid account; the RPC's numbers win when
-// it reports them, because the site is the authority on what an account
-// actually has.
 const (
 	geminiWebQuotaFiveHourTotal = 2400
 	geminiWebQuotaWeeklyTotal   = 48384
@@ -114,7 +79,6 @@ func GeminiWebQuota(ctx context.Context, cookie string) ([]GeminiWebQuotaBucket,
 	return session.enrichWithUsagePools(ctx, buckets), nil
 }
 
-// quotaBuckets reads the credit buckets from the RPC.
 func (s *geminiWebSession) quotaBuckets(ctx context.Context) ([]GeminiWebQuotaBucket, error) {
 	var buckets []GeminiWebQuotaBucket
 	for _, payload := range geminiWebQuotaPayloads {
@@ -127,11 +91,6 @@ func (s *geminiWebSession) quotaBuckets(ctx context.Context) ([]GeminiWebQuotaBu
 	return buckets, nil
 }
 
-// geminiWebQuotaBucketsFrom reads the bucket list out of the RPC payload.
-//
-// The layout is the site's own: a list of buckets, each with an id list whose
-// second member names the bucket, then the usage percentage, the reset
-// timestamp, the total and the remaining credits.
 func geminiWebQuotaBucketsFrom(payload any) []GeminiWebQuotaBucket {
 	arr, ok := payload.([]any)
 	if !ok || len(arr) == 0 {
@@ -191,14 +150,6 @@ func geminiWebQuotaBucketsFrom(payload any) []GeminiWebQuotaBucket {
 	return buckets
 }
 
-// enrichWithUsagePools folds the GraphQL windows into the credit buckets.
-//
-// The RPC reports the credit counts and the GraphQL query reports the same
-// two windows as percentages with the exact refresh timestamps. A bucket
-// whose count the RPC does not know is rebuilt from the percentage, and a
-// 5-hour window that is larger than the weekly pool is capped by it — the
-// weekly pool is the outer limit, so a 5-hour window cannot promise more
-// than the week has left.
 func (s *geminiWebSession) enrichWithUsagePools(ctx context.Context, buckets []GeminiWebQuotaBucket) []GeminiWebQuotaBucket {
 	pools := s.usagePools(ctx)
 	if len(pools) == 0 {
@@ -264,7 +215,6 @@ func (s *geminiWebSession) enrichWithUsagePools(ctx context.Context, buckets []G
 	return append(enriched, buckets...)
 }
 
-// geminiWebUsagePool is one window the GraphQL query reports.
 type geminiWebUsagePool struct {
 	// PoolType is the site's own name: GXU_FIVE_HOURLY or GXU_WEEKLY.
 	PoolType string
@@ -274,10 +224,6 @@ type geminiWebUsagePool struct {
 	RefreshesAt string
 }
 
-// usagePools reads the two usage windows from the GraphQL query.
-//
-// A session that is not signed in answers with an empty viewer, which is not
-// an error: the caller keeps the credit buckets it already has.
 func (s *geminiWebSession) usagePools(ctx context.Context) map[string]geminiWebUsagePool {
 	query := url.Values{}
 	query.Set("query_signature", geminiWebQuotaQuerySignature)
@@ -305,11 +251,6 @@ func (s *geminiWebSession) usagePools(ctx context.Context) map[string]geminiWebU
 	return geminiWebParseUsagePools(string(body))
 }
 
-// geminiWebParseUsagePools reads the pool list out of the GraphQL answer.
-//
-// The answer is a JSON array of chunks, each with the pools under
-// data.viewer.rpcs.getUsageInfo.pools. A chunk whose viewer is null — the
-// shape an anonymous session gets — carries nothing.
 func geminiWebParseUsagePools(body string) map[string]geminiWebUsagePool {
 	trimmed := strings.TrimSpace(body)
 	if strings.HasPrefix(trimmed, ")]}'") {
@@ -357,10 +298,6 @@ func geminiWebParseUsagePools(body string) map[string]geminiWebUsagePool {
 	return pools
 }
 
-// geminiWebNormalizeTimestamp renders the refresh timestamp in RFC 3339.
-//
-// The site sends an RFC 3339 string, but it may also send epoch seconds, and
-// a timestamp the dashboard cannot parse is a timestamp the user cannot read.
 func geminiWebNormalizeTimestamp(value string) string {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -375,13 +312,6 @@ func geminiWebNormalizeTimestamp(value string) string {
 	return trimmed
 }
 
-// geminiWebSessionForCredential returns the session a cookie's quota reads
-// use.
-//
-// The dashboard reads a quota for a stored credential, outside the chat path,
-// so it has no request to build the session from. The session is keyed the
-// same way the chat path keys it, so both share one connection and one token
-// cache for the same credential.
 func geminiWebSessionForCredential(credential string) *geminiWebSession {
 	credential = strings.TrimSpace(credential)
 	endpoints := geminiWebEndpointsFor(nil)

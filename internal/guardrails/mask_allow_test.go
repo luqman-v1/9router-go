@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// maskAllowKey is a value that satisfies the generic OpenAI key detector:
-// sk- + at least 20 key characters.
 const maskAllowKey = "sk-aaaaaaaaaaaaaaaaaaaaaaaa1234"
 
 func TestMaskAllowRoundTrip(t *testing.T) {

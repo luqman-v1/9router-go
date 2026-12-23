@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// --- extractReasoningText ---
-
 func TestExtractReasoningText(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -27,8 +25,6 @@ func TestExtractReasoningText(t *testing.T) {
 		})
 	}
 }
-
-// --- formatSSE ---
 
 func TestFormatSSE(t *testing.T) {
 	event := map[string]any{
@@ -55,8 +51,6 @@ func TestFormatSSE(t *testing.T) {
 		t.Errorf("delta mismatch: %v", parsed["delta"])
 	}
 }
-
-// --- TranslateOpenAIToClaudeStream edge cases ---
 
 func TestTranslateOpenAIToClaudeStream_EdgeCases(t *testing.T) {
 	t.Run("empty input returns nil", func(t *testing.T) {
@@ -196,8 +190,6 @@ func TestTranslateOpenAIToClaudeStream_EdgeCases(t *testing.T) {
 	})
 }
 
-// --- TranslateOpenAIToClaude (non-stream) ---
-
 func TestTranslateOpenAIToClaude(t *testing.T) {
 	t.Run("basic text response", func(t *testing.T) {
 		input := []byte(`{"id":"chatcmpl-123","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"Hello!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
@@ -317,8 +309,6 @@ func TestTranslateOpenAIToClaude(t *testing.T) {
 	})
 }
 
-// --- Provider alias edge: knownProviders used by TranslateOpenAIToClaudeStream ---
-
 func TestTranslateOpenAIToClaudeStream_Defaults(t *testing.T) {
 	// When chunk has empty ID and model
 	out, err := TranslateOpenAIToClaudeStream([]byte(`{"id":"","model":"","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`))
@@ -329,8 +319,6 @@ func TestTranslateOpenAIToClaudeStream_Defaults(t *testing.T) {
 		t.Errorf("expected default model, got: %s", out)
 	}
 }
-
-// --- TranslateOpenAIToClaude with reasoning_tokens in usage details ---
 
 func TestTranslateOpenAIToClaude_CompletionTokensDetails(t *testing.T) {
 	t.Run("captures reasoning_tokens from non-stream response", func(t *testing.T) {

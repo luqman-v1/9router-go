@@ -16,7 +16,6 @@ import (
 	proxyoauth "9router/proxy/internal/proxy/oauth"
 )
 
-// googleAiPlanProofClaims decodes a proof's claims segment for assertions.
 func googleAiPlanProofClaims(proof string) string {
 	segments := strings.Split(proof, ".")
 	if len(segments) != 3 {
@@ -29,15 +28,10 @@ func googleAiPlanProofClaims(proof string) string {
 	return string(raw)
 }
 
-// googleAiPlanTestClientID is the client id the tests configure through the
-// environment. It is built in pieces on purpose: a whole Google OAuth client
-// id literal in a new commit is rejected by GitHub push protection, exactly as
-// it is for the production entry in providers.KnownOAuthConfigs.
 var googleAiPlanTestClientID = "680186431664-" +
 	"n77kagmc2shlutibutg718vdv027dpl1" +
 	".apps.googleusercontent.com"
 
-// googleAiPlanIDToken builds an ID token for the fake token endpoint.
 func googleAiPlanIDToken(t *testing.T, nonce string) string {
 	t.Helper()
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
@@ -55,8 +49,6 @@ func googleAiPlanIDToken(t *testing.T, nonce string) string {
 	return header + "." + base64.RawURLEncoding.EncodeToString(claims) + ".signature"
 }
 
-// googleAiPlanTokenFake is a fake Google token endpoint that answers the code
-// exchange and the verification refresh.
 type googleAiPlanTokenFake struct {
 	server *httptest.Server
 	forms  []url.Values

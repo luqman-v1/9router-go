@@ -10,21 +10,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// dailyUsageRow is the stored daily aggregate. It replaces the map[string]any the
-// aggregate used to be built from, decoded from and marshaled to on every
-// request: a map round-trip for this row measured 8,326 B and 122 allocations to
-// parse and 1,770 B and 62 allocations to marshal, on the request path, for a
-// row whose shape never changes.
-//
-// The members and their presence are pinned by TestDailyUsageRowKeepsTheStoredShape,
-// which captured them from the map-based implementation. The counters at the top
-// are always written, zero included, because the map literal wrote them that way
-// and the dashboard reads them either way; "errors" belongs to the error path and
-// carries omitzero.
-//
-// NOTE: json/v2's omitempty does NOT drop a zero int — it keeps the member,
-// unlike encoding/json v1 — so an optional numeric member must carry omitzero.
-// The optional members here are strings, where omitempty does apply.
 type dailyUsageRow struct {
 	// memoMarker is written only by the memo's tests, to prove a returned row was
 	// the cached one. Unexported fields are never marshaled, so it cannot reach
@@ -47,8 +32,6 @@ type dailyUsageRow struct {
 	Providers            map[string]dailyUsageProviderBlock `json:"providers"`
 }
 
-// dailyUsageBucket is the per-endpoint, per-account and per-provider entry: the
-// four counters, present at zero, plus the labels the first write filled in.
 type dailyUsageBucket struct {
 	Requests         int     `json:"requests"`
 	PromptTokens     int     `json:"promptTokens"`
@@ -61,8 +44,6 @@ type dailyUsageBucket struct {
 	Provider         string  `json:"provider,omitempty"`
 }
 
-// dailyUsageModelBucket is the byModel entry, which carries the same labels as a
-// bucket and is the one the error path also writes.
 type dailyUsageModelBucket struct {
 	Requests         int     `json:"requests"`
 	PromptTokens     int     `json:"promptTokens"`
@@ -74,8 +55,6 @@ type dailyUsageModelBucket struct {
 	Provider         string  `json:"provider,omitempty"`
 }
 
-// dailyUsageApiKeyBucket is the byApiKey entry: the counters plus the three
-// labels the resolver needs, always written.
 type dailyUsageApiKeyBucket struct {
 	Requests         int     `json:"requests"`
 	PromptTokens     int     `json:"promptTokens"`
@@ -87,8 +66,6 @@ type dailyUsageApiKeyBucket struct {
 	APIKey           string  `json:"apiKey"`
 }
 
-// dailyUsageProviderBlock is the legacy nested format the dashboard still reads:
-// per-provider totals with a per-model breakdown inside.
 type dailyUsageProviderBlock struct {
 	PromptTokens     int                        `json:"promptTokens"`
 	CompletionTokens int                        `json:"completionTokens"`
@@ -104,19 +81,6 @@ type dailyUsageModel struct {
 
 var dailyUsageMu sync.Mutex
 
-// dailyUsageMemo caches the parsed daily aggregate for the date this process is
-// writing, guarded by the mutex that already serializes the per-request update.
-// Reading the row and decoding its JSON cost 23MB of the request path in the
-// measured rig (17.5MB of it the single row read), once per request, for a row
-// that this process's own writes are what change.
-//
-// It is a cache, not the source of truth: every write goes through to the
-// database, a write failure drops the memo so the next request re-reads instead
-// of merging onto a row the database never accepted, and the entry expires
-// after dailyUsageMemoTTL so a second process writing the same day still
-// converges. That widens the read-modify-write window a concurrent writer can
-// lose from one read latency to the TTL; the retention rollup never writes a
-// day that already has a row, so the live day is the only one this touches.
 var (
 	dailyUsageMemoRepo *db.Repo
 	// dailyUsageMemoDateKey and the rest are valid only for dailyUsageMemoRepo.
@@ -128,13 +92,8 @@ var (
 	dailyUsageMemoAt      time.Time
 )
 
-// dailyUsageMemoTTL bounds how long the memo may answer before the row is
-// re-read. A var so tests can compress it.
 var dailyUsageMemoTTL = time.Second
 
-// readDailyUsageForUpdate returns the daily row to merge increments into: from
-// the memo when it is fresh, from the database otherwise. Callers hold
-// dailyUsageMu.
 func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) *dailyUsageRow {
 	if dailyUsageMemoRepo == h.Repo && dailyUsageMemoData != nil &&
 		dailyUsageMemoDateKey == dateKey &&
@@ -156,8 +115,6 @@ func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) *dailyUsageRow {
 	return memo
 }
 
-// writeDailyUsageForUpdate writes the merged row and re-seats the memo on it.
-// A failed write drops the memo. Callers hold dailyUsageMu.
 func (h *ChatHandler) writeDailyUsageForUpdate(dateKey string, data *dailyUsageRow) {
 	dataJSON, err := json.Marshal(data)
 	if err != nil {
@@ -175,8 +132,6 @@ func (h *ChatHandler) writeDailyUsageForUpdate(dateKey string, data *dailyUsageR
 	dailyUsageMemoAt = time.Now()
 }
 
-// dropDailyUsageMemo forces the next read to hit the database. Tests call it to
-// isolate one case from the memo a previous case left behind.
 func dropDailyUsageMemo() {
 	dailyUsageMemoRepo = nil
 	dailyUsageMemoDateKey = ""
@@ -184,7 +139,6 @@ func dropDailyUsageMemo() {
 	dailyUsageMemoAt = time.Time{}
 }
 
-// upsertDailyUsage reads the existing daily aggregate, merges new tokens, and upserts.
 func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, apiKey string, promptTokens, completionTokens, cachedTokens int, cost float64) {
 	dailyUsageMu.Lock()
 	defer dailyUsageMu.Unlock()
@@ -316,10 +270,6 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	h.writeDailyUsageForUpdate(dateKey, data)
 }
 
-// parseDailyData decodes an existing daily JSON string into the row. A row that
-// cannot be decoded starts the merge empty, exactly as the uncached path did with
-// the "" the error handed it: a damaged row must not lose the day's traffic, so
-// the next write replaces it wholesale.
 func parseDailyData(raw string) *dailyUsageRow {
 	if raw == "" {
 		return &dailyUsageRow{}
@@ -331,17 +281,6 @@ func parseDailyData(raw string) *dailyUsageRow {
 	return &row
 }
 
-// resolveCompressionMode names the saver configuration that produced a saving,
-// so the usage page's mode breakdown says which one did the work.
-//
-// The mode comes from the switches alone. It used to be seeded from
-// savedTokens > 0, which attributed a saving from any stage to "rtk" —
-// headroom-only compression was filed as RTK, and an operator could not tell
-// which engine did the work.
-//
-// Headroom is a stage of its own rather than folded into "rtk": it is a separate
-// switch, with its own engine, and an operator reading the breakdown needs to
-// see it separately from the in-process savers that ran before it.
 func resolveCompressionMode(ts *shared.TokenSaverConfig) string {
 	hasRTK := false
 	hasCaveman := false

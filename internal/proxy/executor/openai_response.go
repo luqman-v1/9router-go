@@ -39,10 +39,6 @@ func isEventStreamResponse(h http.Header) bool {
 	return strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/event-stream")
 }
 
-// sseStreamOpts bundles sseStream inputs. Eight positional params (an
-// io.Reader next to an io.Writer, two adjacent time/TTFT values) made call
-// sites unreadable; named fields fix the call sites while the function body
-// intentionally keeps short local aliases.
 type sseStreamOpts struct {
 	W           http.ResponseWriter
 	Upstream    io.Reader
@@ -63,7 +59,6 @@ type sseStreamOpts struct {
 	ExtraPatchers []func([]byte) []byte
 }
 
-// sseStream pipes SSE chunks to client with optional format translation.
 func sseStream(o sseStreamOpts) error {
 	w, upstream := o.W, o.Upstream
 	translate, startTime := o.Translate, o.StartTime
@@ -293,11 +288,6 @@ func sseStream(o sseStreamOpts) error {
 
 const maxUsageFrame = 1 << 20
 
-// sseUsageAccumulator reassembles complete SSE lines across Read boundaries
-// before extracting usage. Large terminal frames (such as Codex
-// response.completed carrying the full output array) routinely span multiple
-// Read calls; parsing each raw chunk in isolation drops usage and forces the
-// handler onto fallback token estimates.
 type sseUsageAccumulator struct {
 	acc     *translator.OpenAIUsage
 	pending []byte
@@ -382,9 +372,6 @@ func captureUsageFromSSEPayload(ctx context.Context, acc *translator.OpenAIUsage
 	return acc
 }
 
-// captureUsageFromSSEChunk accumulates usage from SSE frames in a single chunk.
-// acc carries the running Claude stream usage (message_start + message_delta)
-// across calls; the caller threads it back in.
 func captureUsageFromSSEChunk(ctx context.Context, acc *translator.OpenAIUsage, chunk []byte) *translator.OpenAIUsage {
 	u := sseUsageAccumulator{acc: acc}
 	u.Feed(ctx, chunk)
@@ -392,10 +379,6 @@ func captureUsageFromSSEChunk(ctx context.Context, acc *translator.OpenAIUsage, 
 	return u.acc
 }
 
-// stalledWhileBuffering is the 502 wording for an event stream the watchdog
-// aborted while a non-streaming reply was being buffered from it. One
-// constant so the codex fold, the Responses passthrough and the generic JSON
-// buffer cannot drift into three different sentences.
 const stalledWhileBuffering = proxy.StalledWhileBuffering
 
 // jsonResponse writes the upstream JSON response with optional translation.
@@ -521,7 +504,6 @@ func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader
 	return nil
 }
 
-// sseDataFrames returns the JSON payload of every `data:` frame.
 func sseDataFrames(body []byte) [][]byte {
 	var frames [][]byte
 	for _, line := range strings.Split(string(body), "\n") {

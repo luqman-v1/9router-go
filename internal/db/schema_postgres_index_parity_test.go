@@ -66,7 +66,6 @@ func TestPostgresUsageHistoryIndexParity(t *testing.T) {
 
 var indexNameRE = regexp.MustCompile(`(?:^|[ (])(idx_[A-Za-z0-9_]+)`)
 
-// indexName extracts the index identifier from a CREATE/DROP INDEX statement.
 func indexName(stmt string) string {
 	m := indexNameRE.FindStringSubmatch(stmt)
 	if len(m) != 2 {

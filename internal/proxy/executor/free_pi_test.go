@@ -17,8 +17,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// --- helpers --------------------------------------------------------------
-
 // freePiTestToken builds a JWT-shaped credential carrying `sub`, which is all
 // the provider reads it for: a stable account identity, never a security check
 // (upstream verifies the signature).
@@ -28,16 +26,10 @@ func freePiTestToken(sub string) string {
 	return "hdr." + enc + ".sig"
 }
 
-// freePiJSONCompletion is a minimal well-formed completion, matching the shape
-// the passthrough validates before it will write a 200.
 const freePiJSONCompletion = `{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"deepseek/deepseek-v4-flash","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`
 
-// freePiSSEStream is one delta frame plus the terminator.
 const freePiSSEStream = "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n"
 
-// fakeLeaseStore is an in-memory LeaseStore. `holder` is what ReadLease reports;
-// counting the mutating calls lets a test prove a reset did or did not touch the
-// coordination layer.
 type fakeLeaseStore struct {
 	mu      sync.Mutex
 	holder  string // value reported by ReadLease; "" means no live lease
@@ -93,7 +85,6 @@ func (f *fakeLeaseStore) snapshot() (holder string, acquire, release int) {
 	return f.holder, f.acquireCalls, f.releaseCalls
 }
 
-// freePiTestRequest builds the executor Request the handler would hand over.
 func freePiTestRequest(t *testing.T, srv *httptest.Server, token string, connData map[string]any, stream bool) *Request {
 	t.Helper()
 	cfg := providers.KnownProviders[providers.FreePiProviderID]
@@ -115,8 +106,6 @@ func freePiTestRequest(t *testing.T, srv *httptest.Server, token string, connDat
 		StartTime: time.Now(),
 	}
 }
-
-// --- P2: transport contract ----------------------------------------------
 
 func TestFreePiForward_SendsSessionHeadersAndLeavesBodyAlone(t *testing.T) {
 	// The header assertion below pins the resolver's fallback. Without a stub

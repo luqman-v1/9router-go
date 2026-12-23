@@ -53,8 +53,6 @@ func TestChangelogShowsPendingFragments(t *testing.T) {
 	}
 }
 
-// repoRoot walks up from the test's working directory to the module root, which
-// is where CHANGELOG.md and .changes/ live.
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()

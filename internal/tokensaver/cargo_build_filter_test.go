@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// Real `cargo build` failure output captured on this host (paths sanitized:
-// the Compiling line is dropped anyway, and an absolute home path is not the
-// payload).
 const cargoBuildFailFixture = "   Compiling cargoboom v0.1.0 (/app)\n" +
 	"error[E0369]: cannot add `{integer}` to `()`\n" +
 	" --> src/main.rs:3:22\n" +
@@ -29,7 +26,6 @@ const cargoBuildFailFixture = "   Compiling cargoboom v0.1.0 (/app)\n" +
 	"warning: `cargoboom` (bin \"cargoboom\") generated 1 warning\n" +
 	"error: could not compile `cargoboom` (bin \"cargoboom\") due to 1 previous error; 1 warning emitted"
 
-// Real `rustc` failure output captured on this host (path sanitized).
 const rustcFailFixture = "error[E0369]: cannot add `{integer}` to `()`\n" +
 	" --> /app/src/main.rs:3:22\n" +
 	"  |\n" +

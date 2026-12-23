@@ -10,11 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// claudeResetClampSkewMs is the slack the max-window assertion allows. The
-// clamp is computed against the implementation's own clock reading, which is a
-// few milliseconds after the test's, and the two reads straddling a millisecond
-// boundary used to fail the assertion for no behavioural reason (flaky under
-// -race, where every read is slower).
 const claudeResetClampSkewMs = 50
 
 // RED-first suite for the remaining upstream delta of decolua/9router 85e9243f
@@ -563,8 +558,6 @@ func TestDefaultClaudeCLIVersion(t *testing.T) {
 		t.Errorf("defaultClaudeCLIVersion = %q, want 2.1.337", defaultClaudeCLIVersion)
 	}
 }
-
-// --- test helpers ---
 
 func betaHasFlag(header, flag string) bool {
 	for _, f := range strings.Split(header, ",") {

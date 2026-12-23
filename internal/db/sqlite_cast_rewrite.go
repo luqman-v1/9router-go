@@ -2,21 +2,6 @@ package db
 
 import "strings"
 
-// rewriteSQLiteCastQuery rewrites SQLite's CAST(json_extract(...) AS INTEGER|REAL)
-// into a call to the PostgreSQL shims sqlite_int / sqlite_real.
-//
-// The rewrite exists because SQLite's CAST coerces where PostgreSQL's rejects:
-// a JSON boolean, a real written as text, or a string with a leading number
-// ('38abc') all cast on SQLite and all raise SQLSTATE 22P02 on PG. Those
-// values reach the cached-token and latency aggregations from rows the gateway
-// itself wrote, so the class had to be closed at the shared layer rather than
-// at each of the ~40 call sites across six files — the same reason json_set is
-// bridged here (rewriteJSONSetQuery) instead of at its callers. Only casts over
-// a json_extract call are rewritten; a CAST over a column is unchanged.
-//
-// The rewrite runs on the PostgreSQL connector only (rebindQuery is called
-// from the wrapped pgx connection), so every SQLite statement this repository
-// issues stays byte-for-byte what it was.
 func rewriteSQLiteCastQuery(query string) string {
 	if !containsFold(query, "CAST(") {
 		return query
@@ -45,10 +30,6 @@ func rewriteSQLiteCastQuery(query string) string {
 	return b.String()
 }
 
-// sqliteCastAt renders the CAST(json_extract(...) AS INTEGER|REAL) call that
-// opens at start as its shim call, returning the end index of the consumed
-// span. ok is false for any CAST that is not over json_extract with an
-// INTEGER or REAL target, which the caller leaves untouched.
 func sqliteCastAt(query string, start int) (rewritten string, end int, ok bool) {
 	const cast = "CAST("
 	open := start + len(cast)
@@ -86,12 +67,6 @@ func sqliteCastAt(query string, start int) (rewritten string, end int, ok bool) 
 	return "", start, false
 }
 
-// rewriteLikeQuery rewrites SQLite's LIKE into PostgreSQL's ILIKE. SQLite's
-// LIKE is case-insensitive for ASCII and PostgreSQL's is case-sensitive, so a
-// query written against the default engine changes its answer when it reaches
-// PG — the audit trail's substring search is the reachable case. ILIKE keeps
-// the two engines answering the same rows; ESCAPE clauses carry over
-// unchanged. Runs on the PostgreSQL connector only.
 func rewriteLikeQuery(query string) string {
 	const like = "LIKE"
 	if !strings.Contains(query, like) && !strings.Contains(query, "like") {
@@ -127,9 +102,6 @@ func rewriteLikeQuery(query string) string {
 	return b.String()
 }
 
-// matchParen returns the index of the ')' that closes the '('-delimited group
-// opening at open, or -1 when the group is unterminated. String literals are
-// skipped so a ')' inside one does not close the group.
 func matchParen(query string, open int) int {
 	depth := 0
 	for i := open; i < len(query); i++ {
@@ -148,8 +120,6 @@ func matchParen(query string, open int) int {
 	return -1
 }
 
-// sqliteLiteralEnd returns the index just past the single-quoted literal that
-// opens at start (query[start] == '\”), honouring the ” escape.
 func sqliteLiteralEnd(query string, start int) int {
 	for i := start + 1; i < len(query); i++ {
 		if query[i] != '\'' {
@@ -164,8 +134,6 @@ func sqliteLiteralEnd(query string, start int) int {
 	return len(query)
 }
 
-// skipSpaces returns the first index at or after pos that is not SQL
-// whitespace.
 func skipSpaces(query string, pos int) int {
 	for pos < len(query) && (query[pos] == ' ' || query[pos] == '\t' || query[pos] == '\n' || query[pos] == '\r') {
 		pos++
@@ -173,8 +141,6 @@ func skipSpaces(query string, pos int) int {
 	return pos
 }
 
-// hasWordFold reports whether the case-insensitive word word starts at pos and
-// is not part of a longer identifier.
 func hasWordFold(query string, pos int, word string) bool {
 	if pos+len(word) > len(query) {
 		return false
@@ -185,12 +151,10 @@ func hasWordFold(query string, pos int, word string) bool {
 	return pos+len(word) == len(query) || !isIdentByte(query[pos+len(word)])
 }
 
-// hasPrefixFold reports whether s starts with prefix, ignoring ASCII case.
 func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
-// containsFold reports whether s contains sub, ignoring ASCII case.
 func containsFold(s, sub string) bool {
 	return len(s) >= len(sub) && indexFold(s, sub) >= 0
 }

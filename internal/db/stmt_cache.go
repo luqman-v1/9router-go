@@ -6,12 +6,6 @@ import (
 	"sync"
 )
 
-// maxCachedStmts bounds the per-connection prepared-statement cache. Query
-// text is almost always a code constant, but a few call sites build IN (...)
-// lists whose placeholder count varies per request, so the key space is
-// technically unbounded; the cap keeps that at a few hundred statements per
-// connection instead of a map that grows with traffic (§4.G "bound
-// everything that grows"). It is a var so a test can shrink it.
 var maxCachedStmts = 256
 
 // stmtCacheConnector wraps the modernc.org/sqlite driver so each connection
@@ -46,21 +40,12 @@ func (c *stmtCacheConnector) Connect(context.Context) (driver.Conn, error) {
 
 func (c *stmtCacheConnector) Driver() driver.Driver { return c.inner }
 
-// stmtCacheConn is a driver.Conn with a per-connection statement cache.
-// database/sql hands one driver.Conn to one goroutine at a time, so the map
-// would be safe without the mutex; the lock stays because a *sql.Stmt can be
-// executed from several goroutines and every path funnels through here.
 type stmtCacheConn struct {
 	inner driver.Conn
 	mu    sync.Mutex
 	stmts map[string]driver.Stmt
 }
 
-// cached returns the prepared statement for query, preparing and caching it
-// on first use. Entries are only reachable through the one-shot paths, which
-// never retain the handle past the call, so at the cap the whole cache can be
-// finalized safely: one eviction pass per overflow keeps the bound while
-// leaving hot statements cached in the common case.
 func (c *stmtCacheConn) cached(ctx context.Context, query string) (driver.Stmt, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -89,8 +74,6 @@ func (c *stmtCacheConn) cached(ctx context.Context, query string) (driver.Stmt, 
 	return s, nil
 }
 
-// Prepare and PrepareContext delegate straight to the inner connection (see
-// the stmtCacheConnector doc: the explicit-prepare path is not cached).
 func (c *stmtCacheConn) Prepare(query string) (driver.Stmt, error) {
 	return c.inner.Prepare(query)
 }
@@ -102,9 +85,6 @@ func (c *stmtCacheConn) PrepareContext(ctx context.Context, query string) (drive
 	return c.inner.Prepare(query)
 }
 
-// QueryContext and ExecContext intercept the one-shot paths: without these,
-// database/sql would call the inner conn's QueryerContext/ExecerContext and
-// re-prepare every call, which is the cost this cache exists to remove.
 func (c *stmtCacheConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	s, err := c.cached(ctx, query)
 	if err != nil {
@@ -157,9 +137,6 @@ func execFallback(s driver.Stmt, args []driver.NamedValue) (driver.Result, error
 	return s.Exec(namedToValues(args))
 }
 
-// ResetSession keeps the cache: modernc's ResetSession only checks that the
-// connection is still usable — SQLite has no session state to reset, and the
-// prepared handles stay valid for the life of the connection.
 func (c *stmtCacheConn) ResetSession(ctx context.Context) error {
 	if rs, ok := c.inner.(driver.SessionResetter); ok {
 		return rs.ResetSession(ctx)
@@ -181,7 +158,6 @@ func (c *stmtCacheConn) Ping(ctx context.Context) error {
 	return nil
 }
 
-// Close finalizes every cached statement, then the connection itself.
 func (c *stmtCacheConn) Close() error {
 	c.mu.Lock()
 	stmts := c.stmts

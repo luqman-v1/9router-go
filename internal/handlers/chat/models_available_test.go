@@ -176,9 +176,6 @@ func TestHandleModels_DisabledBuiltinExcluded(t *testing.T) {
 	}
 }
 
-// containsID reports exact membership. Model ids prefix each other
-// (gpt-6-astra / gpt-6-astra[1m]), so a substring check cannot tell a disabled
-// id from a live one that starts with it.
 func containsID(ids []string, want string) bool {
 	for _, id := range ids {
 		if id == want {

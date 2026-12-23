@@ -195,8 +195,6 @@ func InitResponsesState(model string, flushReachesUs bool) *ResponsesState {
 	}
 }
 
-// emit appends one event, stamping it with the next sequence number. Every
-// Responses event carries sequence_number and clients rely on it to detect gaps.
 func (s *ResponsesState) emit(out *[]ResponsesEvent, eventType string, data map[string]any) {
 	s.Seq++
 	data["sequence_number"] = s.Seq
@@ -223,8 +221,6 @@ func FormatResponsesFailedSSE(errData map[string]any) string {
 	return formatSSE(data)
 }
 
-// SetCustomToolNames marks which function names are freeform custom tools, so
-// the tool-call helpers emit custom_tool_call_input instead of JSON arguments.
 func (s *ResponsesState) SetCustomToolNames(names []string) {
 	s.CustomToolNames = make(map[string]bool, len(names))
 	for _, name := range names {
@@ -240,13 +236,6 @@ func (s *ResponsesState) isCustomTool(name string) bool {
 	return s.CustomToolNames[name] || s.CustomToolNames[strings.TrimPrefix(name, "functions.")]
 }
 
-// recordCompletedOutputItem remembers a finished item for response.completed.
-//
-// Keyed by output_index so a repeated close overwrites rather than duplicating
-// the item, and ordered by output_index so the terminal event replays the items
-// in the order they were emitted. Without this, clients that build their final
-// result from response.completed (GitHub Copilot CLI, the OpenAI SDK "final
-// response" helpers) treat the turn as empty even though the text streamed.
 func (s *ResponsesState) recordCompletedOutputItem(outputIndex int, item map[string]any) {
 	if s.CompletedOutputItems == nil {
 		s.CompletedOutputItems = make(map[int]map[string]any)
@@ -254,7 +243,6 @@ func (s *ResponsesState) recordCompletedOutputItem(outputIndex int, item map[str
 	s.CompletedOutputItems[outputIndex] = item
 }
 
-// collectCompletedOutputItems returns the recorded items ordered by output_index.
 func (s *ResponsesState) collectCompletedOutputItems() []map[string]any {
 	if len(s.CompletedOutputItems) == 0 {
 		return []map[string]any{}
@@ -266,8 +254,6 @@ func (s *ResponsesState) collectCompletedOutputItems() []map[string]any {
 	return items
 }
 
-// sortedIntKeys returns map keys ascending, matching the numeric key order a JS
-// Map guarantees. Callers rely on it: events must replay in output_index order.
 func sortedIntKeys[V any](m map[int]V) []int {
 	keys := make([]int, 0, len(m))
 	for k := range m {

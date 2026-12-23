@@ -13,17 +13,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// cacheTablePresent reports whether the semantic cache table exists, so a
-// failed hydration can tell "nothing to load yet" from "the table is there and
-// unreadable". It asks the catalog instead of matching the driver's message
-// (§4.E): an error string is not a contract, and a reworded one would silently
-// suppress a real failure.
-//
-// Both engines are covered without importing the schema layer, which would
-// make this package depend on its own consumer: the SQLite catalog answers on
-// SQLite, and the PostgreSQL catalog answers on PostgreSQL. An engine that
-// answers neither counts as present, because the safe default is to report the
-// hydration error rather than swallow it.
 func cacheTablePresent(ctx context.Context, db *sql.DB) bool {
 	const table = "semanticCacheEntries"
 	var count int
@@ -41,25 +30,12 @@ func cacheTablePresent(ctx context.Context, db *sql.DB) bool {
 	}
 }
 
-// evaluated in SQL (`WHERE storedAt < ?` / `WHERE storedAt >= ?`), so the
-// comparison is a string compare on the stored text: plain time.RFC3339
-// truncates to whole seconds, which makes every row written in the same second
-// as the cutoff compare equal, so an expired row never sorts before the cutoff
-// and neither the janitor nor Hydrate ever removes it. This mirrors
-// db.rotationTimestampFormat, which carries the same reasoning for lastUsedAt.
-// Values written by older builds are second-precision RFC3339 and still parse,
-// but they expire a whole second late — acceptable for a cache.
 const storedAtFormat = "2006-01-02T15:04:05.000000000Z07:00"
 
-// formatStoredAt renders a timestamp in the fixed-width form written to the
-// storedAt column.
 func formatStoredAt(t time.Time) string {
 	return t.UTC().Format(storedAtFormat)
 }
 
-// parseStoredAt reads back a storedAt value written by any version of this
-// package: the fixed-width format first, then the plain RFC3339 older builds
-// wrote.
 func parseStoredAt(value string) (time.Time, bool) {
 	for _, layout := range []string{storedAtFormat, time.RFC3339} {
 		if t, err := time.Parse(layout, value); err == nil {
@@ -107,11 +83,6 @@ func NewPersistentStore(db *sql.DB, maxEntries int, ttl time.Duration) *Persiste
 	return store
 }
 
-// StartJanitor launches the periodic InvalidateOlderThan sweep (1h cadence).
-// Construction deliberately does NOT start it: ChatHandler is also built for
-// short-lived dashboard sub-handlers, and one goroutine per construction leaked
-// until the integration suite spent its whole budget parked on their tickers.
-// The long-lived boot (router_routes.go / router.go) starts exactly one.
 func (p *PersistentLRUStore) StartJanitor() {
 	p.janitorOnce.Do(func() {
 		if p.ttl > 0 {
@@ -121,11 +92,8 @@ func (p *PersistentLRUStore) StartJanitor() {
 	})
 }
 
-// janitorStarted reports whether the sweep goroutine is running.
 func (p *PersistentLRUStore) janitorStarted() bool { return p.janitorStartedFlag.Load() }
 
-// janitorCount is 1 once the sweep runs, 0 before; the Once makes a second
-// StartJanitor a no-op.
 func (p *PersistentLRUStore) janitorCount() int {
 	if p.janitorStartedFlag.Load() {
 		return 1
@@ -153,7 +121,6 @@ func (p *PersistentLRUStore) startJanitor(interval time.Duration) {
 	}()
 }
 
-// Close stops the background janitor cleanly.
 func (p *PersistentLRUStore) Close() {
 	p.closeOnce.Do(func() {
 		if p.stopJanitor != nil {
@@ -162,7 +129,6 @@ func (p *PersistentLRUStore) Close() {
 	})
 }
 
-// Hydrate preloads unexpired entries from SQLite into the in-memory LRU cache.
 func (p *PersistentLRUStore) Hydrate(ctx context.Context) error {
 	if p.db == nil {
 		return nil
@@ -225,12 +191,10 @@ FROM semanticCacheEntries`
 	return nil
 }
 
-// Get queries the in-memory LRU cache.
 func (p *PersistentLRUStore) Get(ctx context.Context, key string) (Entry, bool) {
 	return p.lru.Get(ctx, key)
 }
 
-// Put updates in-memory LRU and writes through to SQLite.
 func (p *PersistentLRUStore) Put(ctx context.Context, key string, e Entry) error {
 	if err := p.lru.Put(ctx, key, e); err != nil {
 		return err
@@ -252,7 +216,6 @@ ON CONFLICT(key) DO UPDATE SET
 	return nil
 }
 
-// Delete removes from in-memory LRU and SQLite.
 func (p *PersistentLRUStore) Delete(ctx context.Context, key string) bool {
 	ok := p.lru.Delete(ctx, key)
 	if p.db != nil {
@@ -261,12 +224,10 @@ func (p *PersistentLRUStore) Delete(ctx context.Context, key string) bool {
 	return ok
 }
 
-// Len returns the in-memory entry count.
 func (p *PersistentLRUStore) Len() int {
 	return p.lru.Len()
 }
 
-// DBLen returns the persistent SQLite entry count.
 func (p *PersistentLRUStore) DBLen() int {
 	if p.db == nil {
 		return 0
@@ -276,7 +237,6 @@ func (p *PersistentLRUStore) DBLen() int {
 	return count
 }
 
-// Clear removes all entries from both memory and SQLite.
 func (p *PersistentLRUStore) Clear() {
 	p.lru.Clear()
 	if p.db != nil {
@@ -284,18 +244,14 @@ func (p *PersistentLRUStore) Clear() {
 	}
 }
 
-// Entries returns active entries from the in-memory LRU.
 func (p *PersistentLRUStore) Entries() []Entry {
 	return p.lru.Entries()
 }
 
-// EntryMetas returns active entries from the in-memory LRU without cloning
-// response bodies (see LRUStore.EntryMetas).
 func (p *PersistentLRUStore) EntryMetas() []Entry {
 	return p.lru.EntryMetas()
 }
 
-// InvalidateByModel deletes matching entries in both memory and SQLite.
 func (p *PersistentLRUStore) InvalidateByModel(ctx context.Context, model string) int {
 	count := p.lru.InvalidateByModel(ctx, model)
 	if p.db != nil {
@@ -304,14 +260,6 @@ func (p *PersistentLRUStore) InvalidateByModel(ctx context.Context, model string
 	return count
 }
 
-// InvalidateByModelAndPrefix deletes matching entries in both memory and SQLite.
-// The in-memory LRU filter matches the model case-insensitively and the SQLite
-// delete now does too, so the endpoint cannot report a removal while the disk
-// row survives Hydrate and resurrects the invalidated entry on the next boot.
-// The prefix is treated as a literal string, not a SQL pattern: `%` and `_`
-// in an operator-supplied prefix must not widen the delete.
-// An empty model with a non-empty prefix matches all models with that key
-// prefix; an empty prefix drops the key predicate.
 func (p *PersistentLRUStore) InvalidateByModelAndPrefix(ctx context.Context, model, keyPrefix string) int {
 	count := p.lru.InvalidateByModelAndPrefix(ctx, model, keyPrefix)
 	if p.db != nil {
@@ -332,9 +280,6 @@ func (p *PersistentLRUStore) InvalidateByModelAndPrefix(ctx context.Context, mod
 	return count
 }
 
-// likePrefixPattern turns an operator-supplied prefix into a LIKE pattern that
-// matches exactly that literal prefix. The escape character is escaped first,
-// then SQL's wildcards, so `ab_` deletes `ab_1` and never `abc1`.
 func likePrefixPattern(prefix string) string {
 	escaped := strings.ReplaceAll(prefix, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `%`, `\%`)
@@ -342,7 +287,6 @@ func likePrefixPattern(prefix string) string {
 	return escaped + `%`
 }
 
-// InvalidateOlderThan deletes expired entries in both memory and SQLite.
 func (p *PersistentLRUStore) InvalidateOlderThan(ctx context.Context, d time.Duration) int {
 	count := p.lru.InvalidateOlderThan(ctx, d)
 	if p.db != nil {
@@ -352,7 +296,6 @@ func (p *PersistentLRUStore) InvalidateOlderThan(ctx context.Context, d time.Dur
 	return count
 }
 
-// RecordHit increments hit counters in memory and SQLite.
 func (p *PersistentLRUStore) RecordHit(ctx context.Context, key string, tokensSaved int64) {
 	p.lru.RecordHit(ctx, key, tokensSaved)
 	if p.db != nil {

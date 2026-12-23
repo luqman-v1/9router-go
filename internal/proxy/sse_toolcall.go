@@ -32,9 +32,6 @@ func NewStreamToolCallIDFill() *StreamToolCallIDFill {
 
 const streamToolCallNoIndex = -1
 
-// isNonEmptyToolCallDelta reports whether a tool-call delta carries client-meaningful
-// data (id, function name, arguments fragment), non-function tool types, or provider
-// extensions. Known empty function-call placeholders are dropped before allocating ids.
 func isNonEmptyToolCallDelta(tc map[string]any) bool {
 	if t, ok := tc["type"].(string); ok && t != "" && t != "function" {
 		return true
@@ -64,10 +61,6 @@ func isNonEmptyToolCallDelta(tc map[string]any) bool {
 	return false
 }
 
-// fill patches one OpenAI chat-completion data payload, returning the new
-// payload and whether it changed. Payloads without "tool_calls" skip parsing
-// entirely, so plain content chunks keep their zero-copy path; a payload that
-// fails to parse is relayed untouched.
 func (f *StreamToolCallIDFill) Fill(payload []byte) ([]byte, bool) {
 	if !bytes.Contains(payload, []byte(`"tool_calls"`)) {
 		return payload, false

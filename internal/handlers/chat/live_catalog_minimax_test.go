@@ -16,8 +16,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// resetMiniMaxCatalogs clears both live-catalogue caches and restores the real
-// MiniMax endpoints, so each case starts cold and never reaches the network.
 func resetMiniMaxCatalogs(t *testing.T) {
 	t.Helper()
 	resetLiveCatalog(t)

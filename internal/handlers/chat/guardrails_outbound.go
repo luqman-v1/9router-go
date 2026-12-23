@@ -17,10 +17,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// resolveGuardrailEngine returns the engine for this key and model, or nil when
-// no policy applies. A nil engine means the response path stays completely
-// untouched, which is what keeps guardrails free when the feature is not
-// configured.
 func (h *ChatHandler) resolveGuardrailEngine(ctx context.Context, keyID, model string) *guardrails.Engine {
 	if h == nil || h.Repo == nil {
 		return nil
@@ -36,7 +32,6 @@ func (h *ChatHandler) resolveGuardrailEngine(ctx context.Context, keyID, model s
 	return engine
 }
 
-// requestKeyID returns the authenticated API key id for this request, or "".
 func requestKeyID(r *http.Request) string {
 	if r == nil {
 		return ""
@@ -48,13 +43,8 @@ func requestKeyID(r *http.Request) string {
 	return key.ID
 }
 
-// guardrailKeyContextKey carries the authenticated key id from the dispatch
-// path to the response path. It is unexported so nothing outside this package
-// can spoof a policy scope.
 type guardrailKeyContextKey struct{}
 
-// withGuardrailKey records the dispatching key on the context. A keyless caller
-// leaves it unset and the tap stays inert.
 func withGuardrailKey(ctx context.Context, keyID string) context.Context {
 	if ctx == nil || keyID == "" {
 		return ctx
@@ -62,7 +52,6 @@ func withGuardrailKey(ctx context.Context, keyID string) context.Context {
 	return context.WithValue(ctx, guardrailKeyContextKey{}, keyID)
 }
 
-// guardrailKeyIDFromContext returns the dispatching key id, or "".
 func guardrailKeyIDFromContext(ctx context.Context) string {
 	if ctx == nil {
 		return ""
@@ -71,7 +60,6 @@ func guardrailKeyIDFromContext(ctx context.Context) string {
 	return v
 }
 
-// guardrailTarget is the scope this response is judged under.
 func guardrailTarget(ctx context.Context) guardrails.Target {
 	return guardrails.Target{
 		APIKeyID: guardrailKeyIDFromContext(ctx),
@@ -79,13 +67,6 @@ func guardrailTarget(ctx context.Context) guardrails.Target {
 	}
 }
 
-// withOutboundPolicy resolves the response policy and installs it on the
-// context, which is how it reaches the provider executors.
-//
-// The executors are shared by every provider, so a per-key policy cannot live
-// in their signatures. The context is the one thing a request already carries
-// into all of them, so the resolved policy travels on it and each response
-// path picks it up where it writes.
 func (h *ChatHandler) withOutboundPolicy(ctx context.Context) context.Context {
 	// The same kill-switch the inbound tap reads. It is installed first and
 	// unconditionally: an operator who turns guardrails off expects the
@@ -106,12 +87,6 @@ func (h *ChatHandler) withOutboundPolicy(ctx context.Context) context.Context {
 	})
 }
 
-// guardrailSwitch reads the global kill-switch from settings. It defaults to on
-// when the row cannot be read: an operator who configured a policy would rather
-// eat a transient lookup error than silently lose their filter.
-//
-// The switch is context-aware: Enabled(ctx) reads the flag through the
-// request's settings holder — one row read per request, not one per tap.
 func (h *ChatHandler) guardrailSwitch() guardrails.Switch {
 	if h == nil || h.Repo == nil {
 		return nil
@@ -119,8 +94,6 @@ func (h *ChatHandler) guardrailSwitch() guardrails.Switch {
 	return func(ctx context.Context) bool { return h.Repo.GuardrailsEnabledForRequest(ctx) }
 }
 
-// guardrailAudit records an outbound decision. The row is written best-effort:
-// a failure here must not turn a filter into a client error.
 func (h *ChatHandler) guardrailAudit() guardrails.Audit {
 	if h == nil || h.Repo == nil {
 		return nil
@@ -154,8 +127,6 @@ func (h *ChatHandler) guardrailAudit() guardrails.Audit {
 	}
 }
 
-// streamFormat names the wire format a response stream is written in, which is
-// what decides the frames a guardrail block has to close the stream with.
 func streamFormat(ctx context.Context, endpoint string) guardrails.StreamFormat {
 	switch {
 	case translator.IsResponsesClient(ctx):
@@ -167,11 +138,6 @@ func streamFormat(ctx context.Context, endpoint string) guardrails.StreamFormat 
 	}
 }
 
-// requestKeyFromContext returns the authenticated client key for a request in
-// flight, or nil on a route with no API-key middleware.
-//
-// The metering path needs it to reconcile a token reservation against the key
-// that was charged, and the key is already on the context from RequireApiKey.
 func requestKeyFromContext(ctx context.Context) *models.APIKey {
 	if ctx == nil {
 		return nil
@@ -180,10 +146,6 @@ func requestKeyFromContext(ctx context.Context) *models.APIKey {
 	return key
 }
 
-// rateLimitDefaults reads the operator's global rate-limit fallback.
-//
-// The TPM settle hook needs the same limit the limiter charged against, or a
-// reconcile would compare the real usage to a different number.
 func (h *ChatHandler) rateLimitDefaults() middleware.Defaults {
 	if h == nil || h.Repo == nil {
 		return nil
@@ -197,13 +159,6 @@ func (h *ChatHandler) rateLimitDefaults() middleware.Defaults {
 	}
 }
 
-// newGuardrailTap wraps a streamed response's writer in an outbound tap.
-//
-// A stream is tapped at the writer, because there is no point after its first
-// byte at which the answer could be taken back. A non-streamed response is not
-// tapped: it is buffered whole before anything is written, so the response path
-// can judge it as a complete document and answer with a real status instead of
-// a cut stream nobody asked to be cut.
 func guardrailTap(ctx context.Context, w http.ResponseWriter, endpoint string, isStream bool) (http.ResponseWriter, *guardrails.Outbound) {
 	if !isStream {
 		return w, nil
@@ -269,7 +224,6 @@ func guardrailBlockedError() error {
 	}
 }
 
-// detectorsOf names every detector that contributed to a decision, deduplicated.
 func detectorsOf(d guardrails.Decision) string {
 	if len(d.Findings) == 0 {
 		return "unknown"
@@ -286,7 +240,6 @@ func detectorsOf(d guardrails.Decision) string {
 	return strings.Join(names, ",")
 }
 
-// worstSeverity reports the most severe finding on a decision.
 func worstSeverity(d guardrails.Decision) string {
 	rank := map[guardrails.Severity]int{
 		guardrails.SeverityLow:    1,

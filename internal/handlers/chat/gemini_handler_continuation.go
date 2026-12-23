@@ -18,17 +18,10 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// isLongDecodeModel reports whether a model supports long-decode
-// continuation hops. Currently only Gemini 4 Hydrogen models have the
-// continuationToken mechanism.
 func isLongDecodeModel(modelName string) bool {
 	return strings.Contains(strings.ToLower(modelName), "hydrogen")
 }
 
-// followLongDecodeContinuation follows finishReason=CONTINUATION responses by
-// chaining requests with continuationToken until the response is complete or
-// maxLongDecodeHops is reached. It returns the final *http.Response and an
-// error. On error the caller should return the error directly.
 func (h *ChatHandler) followLongDecodeContinuation(
 	ctx context.Context,
 	httpClient *http.Client,
@@ -129,10 +122,6 @@ func (h *ChatHandler) followLongDecodeContinuation(
 	return nil, fmt.Errorf("long-decode: no response after %d hops", maxLongDecodeHops)
 }
 
-// buildContinuationRequest injects the continuationToken into the request body
-// at the appropriate location. For Gemini native (non-Antigravity) requests
-// the token goes at the top level; for Antigravity requests it goes at
-// request.continuationToken.
 func buildContinuationRequest(body []byte, token string) (string, error) {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -209,8 +198,6 @@ func addGeminiUsage(total, usage map[string]any) map[string]any {
 	return out
 }
 
-// unwrapGeminiSSEFrame returns the Gemini response inside an Antigravity
-// envelope ({"response": {...}}) and reports whether the frame was wrapped.
 func unwrapGeminiSSEFrame(frame map[string]any) (map[string]any, bool) {
 	if _, ok := frame["candidates"]; ok {
 		return frame, false
@@ -221,7 +208,6 @@ func unwrapGeminiSSEFrame(frame map[string]any) (map[string]any, bool) {
 	return frame, false
 }
 
-// appendSSELine restores the newline the line reader strips.
 func appendSSELine(line []byte) []byte {
 	out := make([]byte, 0, len(line)+1)
 	out = append(out, line...)
@@ -261,7 +247,6 @@ type longDecodeStream struct {
 	hops         int
 }
 
-// newLongDecodeStream starts the follower on the first hop's response body.
 func newLongDecodeStream(ctx context.Context, httpClient *http.Client, cfg *providers.ProviderConfig, apiKey, apiKeyID, body, modelName, projectID string, first *http.Response) *longDecodeStream {
 	s := &longDecodeStream{
 		ctx:       ctx,
@@ -279,8 +264,6 @@ func newLongDecodeStream(ctx context.Context, httpClient *http.Client, cfg *prov
 	return s
 }
 
-// Read relays the transformed SSE bytes of the current hop, then the next
-// hop's bytes after it.
 func (s *longDecodeStream) Read(p []byte) (int, error) {
 	for len(s.buf) == 0 {
 		if s.eof {
@@ -295,9 +278,6 @@ func (s *longDecodeStream) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// fill buffers one transformed line, or advances to the next hop when the
-// current hop's stream ended. It returns an error only when it buffered
-// nothing.
 func (s *longDecodeStream) fill() error {
 	for {
 		line, err := s.scan.ReadBytes('\n')
@@ -338,10 +318,6 @@ func (s *longDecodeStream) fill() error {
 	}
 }
 
-// transformLine rewrites one SSE line: a data frame is unwrapped, its
-// continuationToken stripped, its intermediate CONTINUATION finish hidden, and
-// its usageMetadata offset by the hops before it. Anything else — comments,
-// blank lines, [DONE], unparseable payloads — passes through untouched.
 func (s *longDecodeStream) transformLine(line []byte) []byte {
 	trimmed := bytes.TrimRight(line, "\r\n")
 	if !bytes.HasPrefix(trimmed, []byte("data:")) {
@@ -418,8 +394,6 @@ func (s *longDecodeStream) truncated() error {
 	return nil
 }
 
-// Close releases the current hop's body. The handler's own defer closes the
-// first hop's body again, which an http response body makes a no-op.
 func (s *longDecodeStream) Close() error {
 	if s.src == nil {
 		return nil

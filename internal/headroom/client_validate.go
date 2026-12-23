@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// validateMessagesPreserved verifies that candidate messages preserve all inviolable structural
-// regions: message count, role ordering, tool call IDs, function signatures, thinking blocks, and images.
 func validateMessagesPreserved(srcMsgs, candMsgs []any) bool {
 	if len(candMsgs) != len(srcMsgs) {
 		return false
@@ -87,7 +85,6 @@ func validateMessagesPreserved(srcMsgs, candMsgs []any) bool {
 	return true
 }
 
-// validateContentBlocks ensures non-text blocks (thinking, images, tools) are preserved verbatim.
 func validateContentBlocks(srcContent, candContent any) bool {
 	if srcContent == nil && candContent == nil {
 		return true

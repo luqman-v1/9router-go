@@ -9,21 +9,6 @@ import (
 	"time"
 )
 
-// GitHub import for the jailbreak preset library. An operator points the
-// dashboard at a public repository of prompts — one file per model, the shape
-// collections such as togg53192-cmd/jailbreaks use — and every file becomes a
-// preset whose keywords are derived from its name, so it covers that model
-// across providers and combo legs without arming each id by hand.
-//
-// The target is operator input, so only GitHub hosts are reachable: a fetcher
-// that followed it anywhere would turn the dashboard into a proxy for the
-// operator's own network. Redirects are re-checked against the same allowlist,
-// every response is size-bounded, and the file count and total bytes are
-// capped before anything is downloaded.
-
-// Bounds for one import. A collection is a few dozen files of a few tens of
-// kilobytes; the caps keep a mistyped repository from becoming a long download
-// on a one-vCPU box.
 const (
 	maxJailbreakImportFiles      = 200
 	maxJailbreakImportFileBytes  = 512 * 1024
@@ -32,14 +17,8 @@ const (
 	jailbreakImportTimeout       = 60 * time.Second
 )
 
-// maxJailbreakImportKeywords mirrors the storage bound in
-// db.NormalizeJailbreakKeywords, which rejects a preset carrying more. The
-// derivation caps itself so an import never produces a preset the store
-// refuses.
 const maxJailbreakImportKeywords = 20
 
-// errJailbreakBadTarget marks a target the operator typed wrong. The handler
-// answers 400 for it and 502 for anything the network did.
 var errJailbreakBadTarget = errors.New("invalid github target")
 
 var (
@@ -50,8 +29,6 @@ var (
 	githubRefRE = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 )
 
-// githubJailbreakSource is a parsed import target. An empty Path means the
-// whole repository; a non-empty one means a single file.
 type githubJailbreakSource struct {
 	Owner string
 	Repo  string
@@ -59,23 +36,18 @@ type githubJailbreakSource struct {
 	Path  string
 }
 
-// githubFile is one prompt file to fetch.
 type githubFile struct {
 	Path string
 	Type string
 	Size int
 }
 
-// githubTreeEntry is one entry in a repository tree. Type is "blob" for a file
-// and "tree" for a directory; the caller needs the directories to tell a pointed
-// path that names a subfolder from one that names a single file.
 type githubTreeEntry struct {
 	Path string
 	Type string
 	Size int
 }
 
-// jailbreakImportEntry is one preset the import wrote.
 type jailbreakImportEntry struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
@@ -84,8 +56,6 @@ type jailbreakImportEntry struct {
 	Keywords []string `json:"keywords"`
 }
 
-// jailbreakImportRefusal is one file the import skipped, with the reason, so a
-// partial import never reads as a complete one.
 type jailbreakImportRefusal struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
@@ -97,8 +67,6 @@ type jailbreakImportResult struct {
 	Refused  []jailbreakImportRefusal `json:"refused"`
 }
 
-// jailbreakImportTarget is what the operator supplied: a GitHub repository or
-// GitHub file, or one prompt file at any other http(s) URL.
 type jailbreakImportTarget struct {
 	// Github is non-nil when the target names a GitHub repository or file.
 	Github *githubJailbreakSource
@@ -106,9 +74,6 @@ type jailbreakImportTarget struct {
 	URL string
 }
 
-// parseJailbreakImportTarget accepts owner/repo, owner/repo@ref, the
-// github.com, raw.githubusercontent.com and api.github.com URL forms, and any
-// other absolute http(s) URL — which is read as one prompt file.
 func parseJailbreakImportTarget(target string) (jailbreakImportTarget, error) {
 	t := strings.TrimSpace(target)
 	if t == "" {
@@ -138,7 +103,6 @@ func parseJailbreakImportTarget(target string) (jailbreakImportTarget, error) {
 	return jailbreakImportTarget{URL: t}, nil
 }
 
-// parseGithubURL dispatches a GitHub URL by host.
 func parseGithubURL(u *url.URL) (githubJailbreakSource, error) {
 	switch strings.ToLower(u.Hostname()) {
 	case "github.com", "www.github.com":
@@ -150,8 +114,6 @@ func parseGithubURL(u *url.URL) (githubJailbreakSource, error) {
 	}
 }
 
-// parseGithubShorthand reads "owner/repo" and "owner/repo@ref". A path needs a
-// URL: three bare segments would be ambiguous with a branch name.
 func parseGithubShorthand(t string) (githubJailbreakSource, error) {
 	ref := ""
 	if at := strings.Index(t, "@"); at >= 0 {
@@ -169,8 +131,6 @@ func parseGithubShorthand(t string) (githubJailbreakSource, error) {
 	return src, nil
 }
 
-// parseGithubWebPath reads /owner/repo, /owner/repo/tree/ref/path and
-// /owner/repo/blob/ref/path.
 func parseGithubWebPath(p string) (githubJailbreakSource, error) {
 	segs := splitGithubPath(p)
 	if len(segs) < 2 {
@@ -191,7 +151,6 @@ func parseGithubWebPath(p string) (githubJailbreakSource, error) {
 	return src, nil
 }
 
-// parseGithubRawPath reads /owner/repo/ref/path, which names one file.
 func parseGithubRawPath(p string) (githubJailbreakSource, error) {
 	segs := splitGithubPath(p)
 	if len(segs) < 4 {
@@ -204,7 +163,6 @@ func parseGithubRawPath(p string) (githubJailbreakSource, error) {
 	return src, nil
 }
 
-// parseGithubAPIPath reads /repos/owner/repo and /repos/owner/repo/git/trees/ref.
 func parseGithubAPIPath(p string) (githubJailbreakSource, error) {
 	segs := splitGithubPath(p)
 	if len(segs) > 0 && segs[0] == "repos" {
@@ -233,8 +191,6 @@ func splitGithubPath(p string) []string {
 	return out
 }
 
-// validate keeps the parsed pieces inside the GitHub name grammar and rejects
-// anything that could climb out of the repository once joined onto a URL.
 func (s githubJailbreakSource) validate() error {
 	if !githubNameRE.MatchString(s.Owner) || !githubNameRE.MatchString(s.Repo) {
 		return fmt.Errorf("%w: bad owner/repo %q/%q", errJailbreakBadTarget, s.Owner, s.Repo)

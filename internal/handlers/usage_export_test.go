@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// exportTestRepo builds a repository with the tables the export walks and a
-// handful of request-details rows spanning two days, so a windowed export can
-// be told apart from an unbounded one.
 func exportTestRepo(t *testing.T) (*db.Repo, func()) {
 	t.Helper()
 	database, cleanup := setupTestDB(t)

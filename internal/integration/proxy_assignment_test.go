@@ -16,10 +16,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// newCountingProxy returns a proxy that counts every request it is asked to
-// tunnel and refuses them all. A request that reached the provider directly
-// never passed through it, so the counter is the only honest way to assert an
-// assigned pool is actually used.
 func newCountingProxy(t *testing.T) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
 	var hits atomic.Int64
@@ -58,10 +54,6 @@ func assignPool(t *testing.T, env *Env, connID, poolID string) {
 	}
 }
 
-// addNoAuthConnection gives a no-auth provider a stored, credential-free
-// connection so it is served through the normal picker, which is what a real
-// no-auth deployment looks like. The assigned pool must be honoured exactly as
-// it is for a keyed connection.
 func addNoAuthConnection(t *testing.T, env *Env, id, provider, name string) {
 	t.Helper()
 	priority := 1

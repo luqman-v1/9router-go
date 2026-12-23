@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// buildPing builds a ping run: one header line, n echo replies, and the
-// statistics block a reader actually wants.
 func buildPing(echoes int) string {
 	var b strings.Builder
 	b.WriteString("PING example.com (93.184.216.34): 56 data bytes\n")

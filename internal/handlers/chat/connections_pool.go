@@ -12,7 +12,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// excludedFrom reads the exclusion set callers pass as an optional variadic.
 func excludedFrom(excludePools []map[string]bool) map[string]bool {
 	if len(excludePools) == 0 {
 		return nil
@@ -20,32 +19,15 @@ func excludedFrom(excludePools []map[string]bool) map[string]bool {
 	return excludePools[0]
 }
 
-// ResolveProviderProxyPoolID returns the provider-level pool one attempt should
-// use. excludePools carries the pools already refused during this turn, so a
-// rotated attempt never lands back on an egress that just failed.
-//
-// Callers inside the request path use resolveProviderProxyPoolID with the
-// request context, so the settings row is read once per request; this wrapper
-// is for callers that hold no context (dashboard probes, tests).
 func (h *ChatHandler) ResolveProviderProxyPoolID(provider string, excludePools ...map[string]bool) string {
 	id, _ := h.resolveProviderProxyPoolID(context.Background(), provider, excludedFrom(excludePools))
 	return id
 }
 
-// resolveProviderProxyPoolID is ResolveProviderProxyPoolID with the sentinel:
-// errNoUsablePool means the pool binding was dropped on purpose (direct
-// attempt), not that the provider is unusable.
 func (h *ChatHandler) resolveProviderProxyPoolID(ctx context.Context, provider string, excluded map[string]bool) (string, error) {
 	return h.resolveProviderProxyPoolIDFrom(provider, excluded, h.settingsForRequest(ctx))
 }
 
-// resolveProviderProxyPoolIDFrom is resolveProviderProxyPoolID against an
-// already-read settings row.
-//
-// The pool walk advances once per egress, and a bulk-imported pool is one
-// row per proxy, so re-reading settings per step is 1+N statements over a
-// pool that can hold hundreds of entries (AGENTS.md §4.A). The walk reads the
-// row once and passes it down.
 func (h *ChatHandler) resolveProviderProxyPoolIDFrom(
 	provider string,
 	excluded map[string]bool,
@@ -87,9 +69,6 @@ func (h *ChatHandler) resolveProviderProxyPoolIDFrom(
 	return singleID, nil
 }
 
-// poolRotationCursors holds one round-robin cursor per provider. A single
-// shared counter let one provider's traffic advance another's, so a provider
-// with a different number of active pools skipped positions.
 var poolRotationCursors sync.Map // map[string]*atomic.Uint64
 
 // rotatedActiveProxyPool picks the next pool for a provider under a rotation
@@ -104,9 +83,6 @@ func (h *ChatHandler) rotatedActiveProxyPool(provider, strategy string, excludeP
 	return id
 }
 
-// rotatedActiveProxyPoolWithin is rotatedActiveProxyPool with the exclusion set
-// applied before the cursor moves: an excluded pool is never a candidate, so
-// the rotation walks only egresses this turn has not tried yet.
 func (h *ChatHandler) rotatedActiveProxyPoolWithin(provider, strategy string, excluded map[string]bool) (string, error) {
 	if h.Repo == nil {
 		return "", nil
@@ -184,14 +160,6 @@ func (h *ChatHandler) rotatedActiveProxyPoolWithin(provider, strategy string, ex
 	return "", errNoUsablePool
 }
 
-// advancePoolCursorPast records that every position below target has been
-// considered, so the next request starts at the first pool this one did not
-// look at rather than re-scanning a run of parked egresses.
-//
-// It only ever moves the cursor forward. The claim above already advanced it by
-// one, and a slower caller whose scan landed earlier must not pull the cursor
-// back over positions a faster caller has since consumed — that would hand the
-// same pool out twice, which is the bug this exists to prevent.
 func advancePoolCursorPast(cursor *atomic.Uint64, target uint64) {
 	for {
 		current := cursor.Load()
@@ -229,15 +197,6 @@ func providerStrategyKeys(provider string) []string {
 	return keys
 }
 
-// connRotationStrategy resolves which connection-rotation strategy applies to a
-// provider, for the code paths that rotate accounts.
-//
-// A NoAuth provider is the case that needs care: its card writes pool rotation
-// to `rotateStrategy` and account rotation to `fallbackStrategy`, and both land
-// in the same stored entry. Reading RotateStrategy there would let the operator
-// rotate pools and silently start rotating connections too, so for those
-// providers only `fallbackStrategy` is trusted. Keyed providers keep the
-// original read, where `rotateStrategy` genuinely is the connection strategy.
 func connRotationStrategy(settings *db.SettingsData, provider string) db.ProviderStrategy {
 	strat := db.ProviderStrategy{}
 	hasStrat := false
@@ -271,11 +230,6 @@ func proxyPoolCounterpart(provider string) string {
 	return ""
 }
 
-// applyProviderProxyPool binds a provider-level pool to a connection that has
-// none of its own. An explicit per-connection binding wins unless that pool is
-// in the turn's exclusion set: the bound egress just refused, so retrying it
-// would loop. With every pool excluded the binding is dropped and the attempt
-// goes direct (errNoUsablePool), which keeps the failover loop moving.
 func (h *ChatHandler) applyProviderProxyPool(ctx context.Context, connData *ConnectionData, provider string, excludePools ...map[string]bool) {
 	if connData == nil {
 		return

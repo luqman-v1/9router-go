@@ -12,7 +12,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// opencodeACPStream holds the state of one streamed opencode-acp turn.
 type opencodeACPStream struct {
 	req        *Request
 	opts       opencode.TurnOptions
@@ -34,7 +33,6 @@ type opencodeACPStream struct {
 	toolCalls []map[string]any
 }
 
-// open writes the SSE headers once, on the first frame.
 func (s *opencodeACPStream) open() {
 	if !s.opened {
 		s.opened = true
@@ -42,8 +40,6 @@ func (s *opencodeACPStream) open() {
 	}
 }
 
-// emit writes one OpenAI chunk, translating it for a Claude client and
-// feeding the Responses bridge when the client speaks that shape.
 func (s *opencodeACPStream) emit(chunk map[string]any) error {
 	markTTFT(s.req.TTFT, s.req.StartTime)
 	b, err := json.Marshal(chunk)
@@ -74,7 +70,6 @@ func (s *opencodeACPStream) emit(chunk map[string]any) error {
 	return nil
 }
 
-// base builds one chat.completion.chunk envelope.
 func (s *opencodeACPStream) base(choices []map[string]any) map[string]any {
 	return map[string]any{
 		"id": s.responseID, "object": "chat.completion.chunk",
@@ -82,8 +77,6 @@ func (s *opencodeACPStream) base(choices []map[string]any) map[string]any {
 	}
 }
 
-// pump runs the turn, emitting the answer as it arrives, and closes the
-// stream.
 func (s *opencodeACPStream) pump(ctx context.Context) error {
 	first := true
 	streamErr := opencode.RunTurn(ctx, s.opts, s.model, s.prompt, func(ev opencode.TurnEvent) {
@@ -95,7 +88,6 @@ func (s *opencodeACPStream) pump(ctx context.Context) error {
 	return s.finish()
 }
 
-// onEvent mirrors one turn event into the stream.
 func (s *opencodeACPStream) onEvent(ev opencode.TurnEvent, first *bool) {
 	switch ev.Kind {
 	case acp.UpdateText:
@@ -130,9 +122,6 @@ func (s *opencodeACPStream) onEvent(ev opencode.TurnEvent, first *bool) {
 	}
 }
 
-// fail reports a turn failure. Nothing on the wire yet means the failure can
-// still be a status the router can act on; once a frame is out, the error
-// travels in-band.
 func (s *opencodeACPStream) fail(err error) error {
 	if !s.opened {
 		_ = s.hw.Close()
@@ -151,7 +140,6 @@ func (s *opencodeACPStream) fail(err error) error {
 	return nil // error already delivered in-band
 }
 
-// finish emits the tool calls and the finish reason, then closes the stream.
 func (s *opencodeACPStream) finish() error {
 	finish := "stop"
 	if len(s.toolCalls) > 0 {

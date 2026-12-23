@@ -31,15 +31,6 @@ const (
 	zenResponsesPath = "/responses"
 )
 
-// zenBaseURL resolves the API prefix of the request's base URL: the registry
-// default or a connection override. Free-tier models answer behind the keyless
-// v2 inference gate (keyed /zen/v1 requests for them 403), so the prefix follows
-// the model and the lane: the v2 gate only serves the OpenAI-compatible surface,
-// so the messages lane keeps the legacy prefix (see zenFreePrefix).
-//
-// A relayed connection needs no branch here. The relay moves the dial, not the
-// URL: cfg.BaseURL is the real opencode.ai endpoint either way, and the lane
-// path this returns is what the transport names in x-relay-path.
 func zenBaseURL(cfg *providers.ProviderConfig, cleanModel, lanePath string) string {
 	if cfg == nil {
 		return ""
@@ -55,10 +46,6 @@ func zenBaseURL(cfg *providers.ProviderConfig, cleanModel, lanePath string) stri
 	return strings.TrimSuffix(base, "/messages")
 }
 
-// isRelayConfig reports whether an edge relay fronts this connection. The relay
-// travels with the client, so the only thing an executor still needs to know is
-// whether to stand aside: opencode's stealth TLS client owns the socket and
-// would bypass the relay entirely.
 func isRelayConfig(cfg *providers.ProviderConfig) bool {
 	return cfg != nil && cfg.RelayURL != ""
 }
@@ -81,7 +68,6 @@ func ServesMessagesEndpoint(provider, model string) bool {
 	}
 }
 
-// zenTargetFormat reports which of the three lanes a request must travel on.
 func zenTargetFormat(ctx context.Context, model string) string {
 	formats, declared := providers.GetModelFormats("opencode-zen", model)
 	if !declared {
@@ -106,11 +92,6 @@ func clientFormatFor(ctx context.Context) string {
 	return providers.FormatOpenAI
 }
 
-// zenRequestMode reports whether a Claude-native request may stay in Messages
-// form instead of being converted to OpenAI, and which wire format the body is
-// currently in. A /v1/messages body is converted away from Claude format only
-// for providers without a Messages endpoint, so a model routed to that
-// endpoint must keep the client's own format end to end.
 func zenRequestMode(req *Request, model string) (claudeNative bool, sourceFormat string) {
 	ctx := reqCtx(req)
 	clientFormat := clientFormatFor(ctx)
@@ -167,15 +148,6 @@ func zenChatLaneBody(body []byte) ([]byte, error) {
 	return converted.Body, nil
 }
 
-// zenShapedBody applies the tool-name shaping the request's destination gate
-// expects, and returns the shaped body with the rename map the response side
-// needs to restore the caller's spelling.
-//
-// The shaper must follow the gate the request lands on, not the lane it arrived
-// from: a free id travels to the keyless /inference gate whichever lane carried
-// it, and that gate wants the genuine CLI 2.x read/shell definitions. Shaping a
-// free request with the legacy quartet — the /zen/v1 fingerprint — sends a body
-// the inference gate refuses, which is what the messages lane used to do.
 func zenShapedBody(body []byte, cleanModel string, free bool) ([]byte, map[string]string) {
 	if free {
 		return shapeOpenCodeFreeBody(body, false, cleanModel)
@@ -246,17 +218,6 @@ func zenHeaders(cfg *providers.ProviderConfig, session string, stream bool, free
 	}
 	return headers
 }
-
-// A free id on the messages lane keeps the legacy /inference/v1 prefix (see
-// opencodeMessagesInferenceBase). Measured 2026-11-18: both
-// /inference/v1/messages and /inference/anthropic/v1/messages?beta=true route
-// — each answers 429 FreeUsageLimitError, while a bogus path under the same
-// origin answers 404/405 — so the /anthropic route exists and is a candidate.
-// It is NOT adopted here because neither path could be driven to a 200 from the
-// probe egress: its free allowance was spent. Switching a working lane on
-// route-existence alone would trade a known-good path for an unverified one.
-// Revisit with a clean egress; the reference sends
-// anthropic-beta: interleaved-thinking-2025-05-14 alongside that route.
 
 func zenAuthHeaders(apiKey string) map[string]string {
 	return map[string]string{"x-api-key": apiKey}
@@ -356,8 +317,6 @@ func applyZenResponsesReasoning(m map[string]any) {
 	m["reasoning"] = reasoning
 }
 
-// withJSONFields merges top-level fields into a JSON object body, leaving it
-// untouched when it does not parse.
 func withJSONFields(body []byte, fields map[string]any) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {

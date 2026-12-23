@@ -19,26 +19,10 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Live tests reach the real gemini.google.com.
-//
-// The site is a third party, so the suite is opt-in: it is skipped unless
-// 9ROUTER_LIVE_TESTS=1 is set, and CI does not set it. The anonymous turn
-// needs no credential; the signed-in ones read one from the environment so it
-// never reaches the repository.
-//
-// Run them with:
-//
-//	9ROUTER_LIVE_TESTS=1 go test ./internal/proxy/executor/ -run TestGeminiWebLive -v
-//
-// The signed-in ones also need:
-//
-//	9ROUTER_LIVE_GEMINI_WEB_COOKIE='__Secure-1PSID=…; SAPISID=…; __Secure-1PSIDTS=…'
-
 // liveUpstreamEnv is the opt-in variable. The 9ROUTER_ prefix keeps it from
 // colliding with a real runtime setting and makes it greppable.
 const liveUpstreamEnv = "9ROUTER_LIVE_TESTS"
 
-// liveCookieEnv names the signed-in credential the live tests use.
 const liveCookieEnv = "9ROUTER_LIVE_GEMINI_WEB_COOKIE"
 
 // liveUpstreamEnabled reports whether live upstream tests were opted into.
@@ -64,12 +48,6 @@ func requireLiveUpstream(t *testing.T) {
 	}
 }
 
-// requireLiveCookie returns the signed-in credential the live tests use.
-//
-// A credential without __Secure-1PSIDTS is refused rather than used: that
-// cookie is what carries the session into the model registry, so a header
-// without it is answered as an anonymous visitor's and a run that passed
-// would prove nothing about a signed-in session.
 func requireLiveCookie(t *testing.T) string {
 	t.Helper()
 	cookie := strings.TrimSpace(os.Getenv(liveCookieEnv))
@@ -359,7 +337,6 @@ func TestGeminiWebLiveRotationLoop(t *testing.T) {
 	}
 }
 
-// geminiWebAnswerText reads the answer out of a streamed chat completion.
 func geminiWebAnswerText(body string) string {
 	var out strings.Builder
 	for line := range strings.Lines(body) {
@@ -384,7 +361,6 @@ func geminiWebAnswerText(body string) string {
 	return strings.TrimSpace(out.String())
 }
 
-// solidPNGBase64 renders a solid-colour PNG.
 func solidPNGBase64(width, height int, r, g, b byte) string {
 	var raw bytes.Buffer
 	for range height {
@@ -416,7 +392,6 @@ func solidPNGBase64(width, height int, r, g, b byte) string {
 	return base64.StdEncoding.EncodeToString(out.Bytes())
 }
 
-// compress deflates the PNG's pixel data.
 func compress(data []byte) []byte {
 	var out bytes.Buffer
 	writer, err := zlib.NewWriterLevel(&out, zlib.BestSpeed)

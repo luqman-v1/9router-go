@@ -21,8 +21,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// selfExecutable resolves the binary this process runs, so the tests can point
-// the swap at a temp file instead of the live test binary.
 var selfExecutable = os.Executable
 
 // RecoverInterruptedSwap restores the active binary when a previous
@@ -256,8 +254,6 @@ func extractExecutableBytes(data []byte, filenameOrURL string) ([]byte, error) {
 	return data, nil
 }
 
-// scoreArchiveEntry returns a confidence score for an archive entry being the
-// right binary. Higher = more likely to be the target executable.
 func scoreArchiveEntry(name string, content []byte) int {
 	score := 0
 	low := strings.ToLower(name)

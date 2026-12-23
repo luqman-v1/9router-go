@@ -73,7 +73,6 @@ func TestCursorUsageHeaders(t *testing.T) {
 	}
 }
 
-// pointCursorURLs redirects the three DashboardService calls at a test server.
 func pointCursorURLs(base string) func() {
 	period, plan, auth := cursorPeriodUsageURL, cursorPlanInfoURL, cursorAuthUsageURL
 	cursorPeriodUsageURL = base + "/GetCurrentPeriodUsage"

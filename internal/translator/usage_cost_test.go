@@ -6,14 +6,8 @@ import (
 	"testing"
 )
 
-// issue #2688: the usage the gateway writes back carries the per-request
-// cost, priced by the same internal/pricing pair the ledger records.
-
 const costStreamUsage = `"usage":{"prompt_tokens":1000,"completion_tokens":2000}`
 
-// seedStreamAndTranslate drives one usage-carrying finish chunk through the
-// translated lane with the pricing pair seeded, and returns the terminal
-// message_delta's usage member.
 func seedStreamAndTranslate(t *testing.T, provider, model string) map[string]any {
 	t.Helper()
 	key := NewSessionKey("cost-test")

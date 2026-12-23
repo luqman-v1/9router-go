@@ -13,11 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// One connection's model set: the operator's pinned list, the live catalogue,
-// or the static registry, merged with that provider's custom rows and alias
-// targets. It is the per-connection branch of the catalog build and stays
-// apart from the builders that decide which connections to visit.
-
 // appendConnectionModels reproduces the per-connection branch of upstream
 // buildModelsList: enabledModels override, else the static catalog, merged with
 // custom models and alias targets registered for that same provider.

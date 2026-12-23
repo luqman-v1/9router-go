@@ -224,8 +224,6 @@ func TestPrefixThenSuffixOrder(t *testing.T) {
 	}
 }
 
-// systemTextOf flattens whatever shape the system prompt ended up in, so the
-// ordering assertions do not depend on JSON key order.
 func systemTextOf(t *testing.T, body []byte, claudeNative bool) string {
 	t.Helper()
 	var req map[string]any

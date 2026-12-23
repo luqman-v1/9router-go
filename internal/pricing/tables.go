@@ -66,7 +66,8 @@ var (
 		"deepseek-v3.2-chat":         {InputPer1M: 0.14, OutputPer1M: 0.28, CachedPer1M: 0.0028, ReasoningPer1M: 0.28, CacheCreationPer1M: 0.14},
 		"deepseek-v3.2-reasoner":     {InputPer1M: 0.14, OutputPer1M: 0.28, CachedPer1M: 0.0028, ReasoningPer1M: 0.28, CacheCreationPer1M: 0.14},
 		"deepseek-v4-flash":          {InputPer1M: 0.14, OutputPer1M: 0.28, CachedPer1M: 0.0028, ReasoningPer1M: 0.28, CacheCreationPer1M: 0.14},
-		"deepseek-v4-pro":            {InputPer1M: 0.435, OutputPer1M: 0.87, CachedPer1M: 0.003625, ReasoningPer1M: 0.87, CacheCreationPer1M: 0.435},
+		// DeepSeek V4 Pro off-peak rates (peak is 2x); upstream decolua@1e690018.
+		"deepseek-v4-pro":            {InputPer1M: 0.66, OutputPer1M: 1.98, CachedPer1M: 0.022, ReasoningPer1M: 1.98, CacheCreationPer1M: 0.66},
 		"deepseek-v4.1-flash":        {InputPer1M: 0.14, OutputPer1M: 0.28, CachedPer1M: 0.0028, ReasoningPer1M: 0.28, CacheCreationPer1M: 0.14},
 		"gemini-2.5-flash":           {InputPer1M: 0.3, OutputPer1M: 2.5, CachedPer1M: 0.03, ReasoningPer1M: 3.75, CacheCreationPer1M: 0.3},
 		"gemini-2.5-flash-lite":      {InputPer1M: 0.15, OutputPer1M: 1.25, CachedPer1M: 0.015, ReasoningPer1M: 1.875, CacheCreationPer1M: 0.15},
@@ -458,7 +459,6 @@ var (
 	}
 )
 
-// patternPricingRow is one glob-priced family, checked in order.
 type patternPricingRow struct {
 	pattern string
 	pricing ModelPricing

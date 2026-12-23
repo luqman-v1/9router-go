@@ -30,7 +30,6 @@ import (
 // With stealth off the plain path's immediate delete stands, so the
 // comparison mode keeps the shape it always had.
 
-// deepSeekDeleteQueueEntry is one session waiting to be retired.
 type deepSeekDeleteQueueEntry struct {
 	// turn is the turn that used the session: it carries the client, the
 	// browser-fidelity transport and the connection's stealth options, which
@@ -42,10 +41,6 @@ type deepSeekDeleteQueueEntry struct {
 	sessionID string
 }
 
-// deepSeekDeleteQueue holds the sessions waiting to be retired.
-//
-// One queue serves every account: the entries carry their own credentials,
-// and a per-account queue would time out independently for no gain.
 type deepSeekDeleteQueue struct {
 	mu       sync.Mutex
 	pending  []deepSeekDeleteQueueEntry
@@ -55,11 +50,6 @@ type deepSeekDeleteQueue struct {
 
 var deepSeekSessionDeletes = &deepSeekDeleteQueue{}
 
-// The batch cadence, as functions so the test suite can drive a flush without
-// sitting out the production window. A human cleanup is a few conversations
-// at a time (6-10 here), beginning within a couple of minutes of the first
-// closed conversation (60-120s), with a short randomized pause between each
-// delete (150-450ms).
 var (
 	deepSeekDeleteBatchSize = func() int { return 6 + rand.IntN(5) }
 	deepSeekDeleteWindow    = func() time.Duration {
@@ -70,9 +60,6 @@ var (
 	}
 )
 
-// add queues one session for retirement. The batch flushes as soon as it
-// reaches the cycle's batch size, or on the cycle's window timer otherwise,
-// whichever comes first.
 func (q *deepSeekDeleteQueue) add(entry deepSeekDeleteQueueEntry) {
 	if entry.sessionID == "" {
 		return
@@ -91,15 +78,10 @@ func (q *deepSeekDeleteQueue) add(entry deepSeekDeleteQueueEntry) {
 	}
 }
 
-// flushAsync drains the queue off the caller's path. A delete is never
-// something the chat turn waits for.
 func (q *deepSeekDeleteQueue) flushAsync() {
 	go q.flush(context.Background())
 }
 
-// flush retires every queued session it can, re-queuing whatever could not
-// be retired yet. A flush already in flight absorbs the request: the entries
-// are picked up by the running one.
 func (q *deepSeekDeleteQueue) flush(ctx context.Context) {
 	q.mu.Lock()
 	if q.flushing {
@@ -168,12 +150,8 @@ func (q *deepSeekDeleteQueue) deleteOne(ctx context.Context, entry deepSeekDelet
 	return true
 }
 
-// deepSeekDeleteCallTimeout bounds one queued delete, token exchange
-// included. A cleanup call must never hold the account's slot for long.
 const deepSeekDeleteCallTimeout = 30 * time.Second
 
-// deepSeekCloseSession retires a session this turn will not continue: queued
-// and batched with stealth on, closed immediately on the plain path.
 func deepSeekCloseSession(ctx context.Context, turn deepSeekTurn, userToken, accessToken, sessionID string) {
 	if sessionID == "" {
 		return
@@ -189,14 +167,10 @@ func deepSeekCloseSession(ctx context.Context, turn deepSeekTurn, userToken, acc
 	turn.deleteSession(ctx, accessToken, sessionID)
 }
 
-// deepSeekFlushSessionDeletes retires every queued session now, on the
-// caller's path. The production queue drains on its own timers; this is the
-// synchronous handle for a diagnosis and for the test suite.
 func deepSeekFlushSessionDeletes(ctx context.Context) {
 	deepSeekSessionDeletes.flush(ctx)
 }
 
-// deepSeekResetSessionDeletes drops everything queued and disarms the timer.
 func deepSeekResetSessionDeletes() {
 	q := deepSeekSessionDeletes
 	q.mu.Lock()

@@ -10,11 +10,6 @@ import (
 	"time"
 )
 
-// geminiWebRotateFake is an accounts.google.com stand-in.
-//
-// One handler serves both rotation endpoints, so a test exercises the real
-// sequence: the sentinel POST, and the iframe page and the POST that follows
-// it. The frames are the ones a live session produced.
 type geminiWebRotateFake struct {
 	mu sync.Mutex
 

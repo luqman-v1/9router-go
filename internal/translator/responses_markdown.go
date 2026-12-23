@@ -39,10 +39,6 @@ var (
 	mdFenceInfoRun = regexp.MustCompile("(?m)^```[^`\r\n]+$")
 )
 
-// holdMarkdownBoundary splits text into an immediately-emittable prefix and a
-// held suffix that is an incomplete Markdown opener. The caller concatenates
-// the held suffix onto the next chunk; on stream end closeMessage emits
-// whatever is left so no text is lost.
 func holdMarkdownBoundary(text string) (emit, hold string) {
 	if text == "" {
 		return "", ""
@@ -81,9 +77,6 @@ func holdMarkdownBoundary(text string) (emit, hold string) {
 	return text, ""
 }
 
-// finalLineMatch returns the span of re's match on the last line of text, or
-// nil. Only that line can end mid-opener, so the match is anchored to the last
-// newline instead of scanning and keeping every earlier match.
 func finalLineMatch(re *regexp.Regexp, text string) []int {
 	start := strings.LastIndexByte(text, '\n') + 1
 	loc := re.FindStringIndex(text[start:])
@@ -93,8 +86,6 @@ func finalLineMatch(re *regexp.Regexp, text string) []int {
 	return []int{start + loc[0], len(text)}
 }
 
-// mdOpenerContext reports whether a delimiter run starting at suffixStart is an
-// opener rather than a closer: a preceding alphanumeric character means closing.
 func mdOpenerContext(text string, suffixStart int) bool {
 	if suffixStart <= 0 {
 		return true

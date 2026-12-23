@@ -2,11 +2,6 @@ package db
 
 import "testing"
 
-// The keyword layer is what lets one preset cover a model family across
-// providers and combo legs. These tests pin the three match modes, the
-// precedence order (exact binding, then keyword on the requested id, then a
-// leg id, longest keyword first), and the two deny lists.
-
 func newJailbreakTestRepo(t *testing.T) *Repo {
 	t.Helper()
 	database, cleanup := setupTestDB(t)

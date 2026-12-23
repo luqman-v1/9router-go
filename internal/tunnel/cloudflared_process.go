@@ -26,9 +26,6 @@ func IsRunning() bool {
 	return processAlive(LoadPID())
 }
 
-// killProcess terminates one PID. It is best-effort by design: the caller is
-// usually a disable or a restart, and neither should fail because the process
-// had already exited.
 func killProcess(pid int) {
 	if pid <= 0 {
 		return

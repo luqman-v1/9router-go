@@ -5,14 +5,6 @@ import (
 	"strings"
 )
 
-// Wire shapes for the wham/usage response.
-//
-// The endpoint has shipped three envelopes for the main window body
-// (rate_limit, rate_limits, rate_limits_by_limit_id.codex), and
-// getCodexRateLimitBody unwraps one further nested rate_limit level. All are
-// decoded here and resolved in that precedence order, so a new layout is a
-// field on wireUsage rather than a change to the parser.
-
 type wireWindow struct {
 	UsedPercent *float64 `json:"used_percent"`
 	PercentUsed *float64 `json:"percent_used"`
@@ -30,7 +22,6 @@ type wireRateLimit struct {
 	Secondary       *wireWindow    `json:"secondary"`
 }
 
-// body mirrors getCodexRateLimitBody: a nested rate_limit wins, else self.
 func (r *wireRateLimit) body() *wireRateLimit {
 	if r == nil {
 		return nil
@@ -61,7 +52,6 @@ func (r *wireRateLimit) primary() *wireWindow {
 	return r.Primary
 }
 
-// secondary resolves the 7d window, same precedence as primary.
 func (r *wireRateLimit) secondary() *wireWindow {
 	if r == nil {
 		return nil
@@ -115,8 +105,6 @@ func (u *wireUsage) mainRateLimit() *wireRateLimit {
 	return nil
 }
 
-// reviewRateLimit mirrors getCodexReviewRateLimit: direct keys, then
-// rate_limits_by_limit_id, then an additional_rate_limits scan.
 func (u *wireUsage) reviewRateLimit() *wireRateLimit {
 	if u.CodeReviewRateLimit != nil {
 		return u.CodeReviewRateLimit
@@ -134,7 +122,6 @@ func (u *wireUsage) reviewRateLimit() *wireRateLimit {
 	})
 }
 
-// sparkRateLimit mirrors getCodexSparkRateLimit.
 func (u *wireUsage) sparkRateLimit() *wireRateLimit {
 	if u.SparkRateLimit != nil {
 		return u.SparkRateLimit
@@ -152,8 +139,6 @@ func (u *wireUsage) sparkRateLimit() *wireRateLimit {
 	})
 }
 
-// findAdditional returns the first additional_rate_limits entry whose
-// limit_name / metered_feature / id matches.
 func findAdditional(entries []map[string]any, match func(id string) bool) *wireRateLimit {
 	for _, entry := range entries {
 		id := strings.ToLower(firstStr(entry, "limit_name", "metered_feature", "id"))
@@ -177,8 +162,6 @@ func firstStr(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// marshalEntry re-encodes a decoded additional_rate_limits entry so it can be
-// decoded into wireRateLimit without hand-copying every field.
 func marshalEntry(entry map[string]any) []byte {
 	b, err := json.Marshal(entry)
 	if err != nil {

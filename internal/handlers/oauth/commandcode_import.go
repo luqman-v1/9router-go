@@ -28,8 +28,6 @@ func commandcodeAuthCandidates() []string {
 	return paths
 }
 
-// readCommandcodeAuth reads the first readable candidate and reports its
-// contents. A missing file is not an error: the caller answers found:false.
 func readCommandcodeAuth() (map[string]any, string, bool) {
 	for _, candidate := range commandcodeAuthCandidates() {
 		raw, err := os.ReadFile(candidate)
@@ -88,7 +86,6 @@ func (h *OAuthHandler) HandleCommandcodeAutoImport(w http.ResponseWriter, r *htt
 	})
 }
 
-// stringField reads a string field from a decoded auth file, trimmed.
 func stringField(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return strings.TrimSpace(v)

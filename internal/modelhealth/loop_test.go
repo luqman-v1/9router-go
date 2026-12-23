@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// fakeStore is an in-memory Store for the loop tests. It records the disabled
-// lists it was asked to write, so a test can assert what the loop did rather
-// than what it logged.
 type fakeStore struct {
 	kv       map[string]string
 	disabled map[string][]string
@@ -42,7 +39,6 @@ func (s *fakeStore) SaveDisabledModels(provider string, ids []string) error {
 	return nil
 }
 
-// fixedClock makes the loop's timestamps deterministic.
 type fixedClock struct{ t time.Time }
 
 func (c fixedClock) now() time.Time { return c.t }
@@ -373,7 +369,6 @@ func TestLoopNilStoreIsInert(t *testing.T) {
 	}
 }
 
-// mustGet reads one KV row and decodes it as a Failures value.
 func mustGet(t *testing.T, store *fakeStore, scope, key string) any {
 	t.Helper()
 	raw, err := store.GetKV(scope, key)
@@ -480,9 +475,6 @@ func TestLoopStartsDisabledThenRuns(t *testing.T) {
 	waitFor(t, func() bool { return probes.Load() > 0 }, "probes to start after enabling")
 }
 
-// waitFor polls a condition for up to two seconds. A one-minute interval means
-// the loop's own cadence cannot be waited on directly, so these tests wait on
-// the observable effect instead of the tick.
 func waitFor(t *testing.T, cond func() bool, what string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

@@ -15,25 +15,8 @@ import (
 	"9router/proxy/internal/vault"
 )
 
-// auditStop stops the retention sweeper and the recorder (which drains its
-// queue). Bounded: a stuck batch insert must not hold the whole shutdown.
 type auditStop func()
 
-// startAuditTrail starts the tamper-evident audit trail for this process:
-// the recorder's writer goroutine, and — when a retention window is
-// configured — the hourly sweeper. It returns a stop function the caller
-// invokes on shutdown, after the HTTP server has stopped taking requests, so
-// the requests that were just served are still in the queue to be written.
-//
-// The chain-signing key must be stable across restarts or Verify would see a
-// different key than the one that signed the rows still in the database:
-// every row would read as "modified". Two sources, in order:
-//  1. ROUTER_MASTER_KEY, when set and valid: the key is derived from the
-//     credential master key, so the log is only re-computable by someone who
-//     can already read the credentials.
-//  2. Otherwise a random 32-byte key persisted in the settings table, created
-//     on first boot and reused after — a fresh install has no master key, but
-//     it still gets a stable chain.
 func startAuditTrail(repo *db.Repo) auditStop {
 	key, source, err := resolveAuditChainKey(repo)
 	if err != nil {
@@ -78,9 +61,6 @@ func startAuditTrail(repo *db.Repo) auditStop {
 	}
 }
 
-// auditInstanceID is the OTel service.instance.id resource attribute: the host
-// name, which is the conventional value and is what the dashboard already
-// reports. A blank hostname (sandboxed test) degrades to a stable local id.
 func auditInstanceID() string {
 	if h, err := os.Hostname(); err == nil && h != "" {
 		return h
@@ -88,9 +68,6 @@ func auditInstanceID() string {
 	return "9router-go"
 }
 
-// resolveAuditChainKey returns the chain-signing key and a short name of its
-// source ("master_key" or "settings"), or an error when neither source is
-// usable.
 func resolveAuditChainKey(repo *db.Repo) (key []byte, source string, err error) {
 	if k, err := masterKeyFromEnv(vault.MasterKeyEnv); err == nil {
 		return audit.DeriveKey(k), "master_key", nil
@@ -112,9 +89,6 @@ func resolveAuditChainKey(repo *db.Repo) (key []byte, source string, err error) 
 	return audit.DeriveKey(fresh), "settings", nil
 }
 
-// masterKeyFromEnv decodes ROUTER_MASTER_KEY exactly the vault does. It is
-// local rather than an export because the vault keeps its decode private and
-// the audit trail only needs the raw key, not the sealing machinery.
 func masterKeyFromEnv(name string) ([]byte, error) {
 	raw := os.Getenv(name)
 	if raw == "" {

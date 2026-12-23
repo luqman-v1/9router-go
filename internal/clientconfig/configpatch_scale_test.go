@@ -9,8 +9,6 @@ import (
 	toml "github.com/pelletier/go-toml/v2"
 )
 
-// buildLarge returns a sample of about target bytes for one format, with the
-// edited key last so the splice lands at the end of the document.
 func buildLarge(format Format, target int) ([]byte, Edit) {
 	var b strings.Builder
 	switch format {
@@ -82,9 +80,6 @@ func TestPatchScalesLinearly(t *testing.T) {
 	}
 }
 
-// benchPatch returns ns/op for one Patch call. testing.Benchmark is the
-// stdlib's own answer to "measure this properly"; hand-rolling the same loop is
-// how the timing gets written twice and calibrated once.
 func benchPatch(t *testing.T, format Format, src []byte, edit Edit) float64 {
 	t.Helper()
 	res := testing.Benchmark(func(b *testing.B) {

@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// Linux host reads for the system block of GET /api/monitoring. Everything
-// comes from /proc or statfs: no cgo, no exec of df.
-
 // systemSnapshot reads the host numbers. Free memory is Linux MemAvailable —
 // free plus reclaimable cache — because a plain "free" figure makes RAM look
 // nearly full on any busy VPS. A read that fails leaves its field zero rather

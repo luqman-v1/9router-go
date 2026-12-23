@@ -42,12 +42,6 @@ var directHTTPClient = &http.Client{
 	CheckRedirect: checkRedirectPublic,
 }
 
-// shouldRetryDirect reports whether a failed attempt may be retried straight
-// from the host's own IP: only when the connection carries no egress override
-// (proxy pool, resolved pool proxy, or legacy per-connection proxy), so a
-// proxy-assigned connection's credentials never leave from the host IP — the
-// rotation loop picks another connection instead. The connectionless
-// synthesizer lanes (bing/google/edge) keep the retry.
 func shouldRetryDirect(connData *chat.ConnectionData) bool {
 	if connData == nil {
 		return true

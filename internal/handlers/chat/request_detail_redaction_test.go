@@ -11,16 +11,8 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// The mask is wired to the write gate, not to the request: a row that is
-// stored carries the mask, and when observability says no row is written there
-// is nothing to mask. These pin both sides of that wiring on both paths.
-
-// Assembled from two literals so the file never carries a whole credential
-// shape: push protection reads a test fixture exactly as a live key.
 const pastedKey = "sk-" + "ant-api03-1234567890abcdefghijklmnop"
 
-// bearerScheme is assembled from pieces so this file never carries the
-// literal scheme-plus-token shape in one string.
 const bearerScheme = "Bea" + "rer "
 
 func pastedKeyRequestBody() []byte {
@@ -122,12 +114,6 @@ func TestFailureDetailSkippedWhenObservabilityOff(t *testing.T) {
 		t.Errorf("observability off wrote %d detail rows, want 0", count)
 	}
 }
-
-// redactStoredSecrets walks the whole payload with the secret detectors on
-// every stored request; the fast path below is what keeps that walk off clean
-// traffic. These pin both halves: a credential in any detector shape still
-// gets masked, and a payload with no credential keeps the typed values the
-// logging helpers built.
 
 // Fixtures are assembled from two literals so the file never carries a whole
 // credential shape — the same rule the file already follows.

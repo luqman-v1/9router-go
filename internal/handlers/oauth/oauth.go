@@ -45,8 +45,6 @@ func (h *OAuthHandler) callbackStore() *callbackRelay {
 	return defaultCallbackRelay
 }
 
-// HandleOAuthImport saves credentials from CLI token import (Codex, Cursor, GitLab, etc.).
-// POST /api/oauth/{provider}/import
 func (h *OAuthHandler) HandleOAuthImport(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
 	if provider == "" {
@@ -269,8 +267,6 @@ func (h *OAuthHandler) HandleOAuthKiroSocialExchange(w http.ResponseWriter, r *h
 	})
 }
 
-// HandleOAuthCodexBulkImport handles bulk Codex token import.
-// POST /api/oauth/codex/bulk-import
 func (h *OAuthHandler) HandleOAuthCodexBulkImport(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -316,8 +312,6 @@ func (h *OAuthHandler) HandleOAuthCodexBulkImport(w http.ResponseWriter, r *http
 	})
 }
 
-// createSealedConnection inserts a new provider connection through Repo's
-// vault-aware API so credentials are sealed at rest when ROUTER_MASTER_KEY is set.
 func (h *OAuthHandler) createSealedConnection(ctx context.Context, connID, provider, authType, connName string, dataBytes []byte) error {
 	if h.Repo == nil || h.Repo.RawDB() == nil {
 		return nil
@@ -326,8 +320,6 @@ func (h *OAuthHandler) createSealedConnection(ctx context.Context, connID, provi
 	return h.Repo.CreateProviderConnectionFull(ctx, connID, provider, authType, connName, &priority, string(dataBytes))
 }
 
-// upsertSealedConnection creates or updates a provider connection via Repo's
-// vault-aware API so existing rows stay sealed across re-imports and relogins.
 func (h *OAuthHandler) upsertSealedConnection(ctx context.Context, connID, provider, authType, connName string, dataBytes []byte) error {
 	if h.Repo == nil || h.Repo.RawDB() == nil {
 		return nil

@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// kiroPoolingResponse is the shape a KIRO_POOLING_SEAT answers: two CREDIT
-// rows, the NON_POOLED one carrying usage but no limit and the POOLED one
-// carrying the shared pool.
 const kiroPoolingResponse = `{
   "nextDateReset": 1796083200,
   "subscriptionInfo": {"subscriptionTitle": "KIRO CREDIT POOLING", "type": "KIRO_POOLING_SEAT"},

@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// importHandlerKey is a secret that passes the import shape check: `sk-` plus
-// 32 characters of the key alphabet.
 const importHandlerKey = "sk-handlerimport-0123456789abcdef"
 
 func postImport(t *testing.T, router http.Handler, body map[string]any) *httptest.ResponseRecorder {
@@ -191,9 +189,6 @@ func decodeImport(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	return out
 }
 
-// assertNoHashColumns is the disclosure guard: the verifier and the lookup
-// index are not values a client has any use for, and neither may appear in an
-// import response.
 func assertNoHashColumns(t *testing.T, body map[string]any) {
 	t.Helper()
 	for _, k := range []string{"keyHash", "lookupHash"} {

@@ -9,12 +9,8 @@ import (
 	"testing"
 )
 
-// reTruncationMarker matches the count a truncation marker reports:
-// "... (520 lines truncated by generic-output)".
 var reTruncationMarker = regexp.MustCompile(`\((\d+) lines truncated`)
 
-// rtkBodyLineCount counts the lines of a body, without counting the empty
-// string a trailing newline leaves behind.
 func rtkBodyLineCount(body string) int {
 	if body == "" {
 		return 0
@@ -22,12 +18,6 @@ func rtkBodyLineCount(body string) int {
 	return len(strings.Split(strings.TrimSuffix(body, "\n"), "\n"))
 }
 
-// rtkToolResult drives the public request path — CompressMessagesWithConfig,
-// the function the chat handler calls — with an OpenAI-shaped body: an
-// assistant tool call carrying the command, and the tool result it produced.
-//
-// The command matters: it is what a filter is chosen by, so a test that does
-// not carry one exercises the content-scoped path only.
 func rtkToolResult(t *testing.T, command string, content string) string {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
@@ -60,7 +50,6 @@ func rtkToolResult(t *testing.T, command string, content string) string {
 	return rtkToolContent(t, string(out))
 }
 
-// rtkToolContent extracts the tool result's text from a compressed body.
 func rtkToolContent(t *testing.T, body string) string {
 	t.Helper()
 	var decoded struct {
@@ -81,9 +70,6 @@ func rtkToolContent(t *testing.T, body string) string {
 	return ""
 }
 
-// rtkPackageJSON builds a package.json of the requested size, with the
-// "engines" object last so it carries no trailing comma — the line that a
-// filter keeping only named keys would drop.
 func rtkPackageJSON(entries int) string {
 	var b strings.Builder
 	b.WriteString("{\n")
@@ -101,10 +87,6 @@ func rtkPackageJSON(entries int) string {
 	return b.String()
 }
 
-// rtkLogBody builds a log body of the requested length with distinct lines,
-// so the deduplication step does not collapse them before the truncation.
-//
-// The line at index `at` is the diagnostic one.
 func rtkLogBody(lines int, at int, diagnostic string) string {
 	var b strings.Builder
 	for i := range lines {

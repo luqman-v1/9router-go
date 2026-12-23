@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// Claude states tool policy in two places: tool_choice.type carries "none"
-// (#4577), and tool_choice.disable_parallel_tool_use carries the
-// single-tool-call policy OpenAI writes as parallel_tool_calls:false (#4581).
-
 func TestConvertToolChoice_NoneIsPreserved(t *testing.T) {
 	got := convertToolChoice(rawPtr(`{"type":"none"}`))
 	if got != "none" {

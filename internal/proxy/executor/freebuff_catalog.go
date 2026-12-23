@@ -21,8 +21,6 @@ import (
 
 const freebuffCatalogPath = "/api/v1/freebuff/models"
 
-// freebuffCatalogTimeout bounds the catalog fetch. The CLI uses 10s; the
-// proxy's fallback table means a slow catalog must not delay a turn.
 const freebuffCatalogTimeout = 10 * time.Second
 
 // freebuffCatalog is the upstream model catalog.
@@ -30,14 +28,11 @@ type freebuffCatalog struct {
 	Rows []freebuffCatalogRow `json:"rows"`
 }
 
-// freebuffCatalogRow is one model the catalog publishes.
 type freebuffCatalogRow struct {
 	Key    string `json:"key"`
 	Handle string `json:"handle"`
 }
 
-// freebuffCatalogCache caches the catalog per token+model for the lifetime of
-// a session, so one turn does not refetch it.
 type freebuffCatalogCache struct {
 	mu    sync.Mutex
 	byKey map[string]*freebuffCatalogEntry
@@ -48,17 +43,10 @@ type freebuffCatalogEntry struct {
 	expiresAt time.Time
 }
 
-// freebuffCatalogTTL bounds how long a fetched catalog is trusted. The CLI
-// refetches on its own refresh schedule; one hour matches its default cache.
 const freebuffCatalogTTL = time.Hour
 
 var freebuffCatalogs = &freebuffCatalogCache{byKey: map[string]*freebuffCatalogEntry{}}
 
-// catalogFor returns the agent id the catalog publishes for a model.
-//
-// The lookup order is catalog first, hardcoded table second. The CLI always
-// uses the catalog, so a model the catalog knows but the table does not still
-// resolves here.
 func (c *freebuffCatalogCache) catalogFor(ctx context.Context, client *http.Client, baseURL, token, model string) string {
 	if agent := c.lookup(token, model); agent != "" {
 		return agent
@@ -72,8 +60,6 @@ func (c *freebuffCatalogCache) catalogFor(ctx context.Context, client *http.Clie
 	return rootAgentIdForModel(model)
 }
 
-// lookup returns the cached agent id for a token+model, if the entry is still
-// fresh.
 func (c *freebuffCatalogCache) lookup(token, model string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -84,7 +70,6 @@ func (c *freebuffCatalogCache) lookup(token, model string) string {
 	return agentIDFromCatalog(entry.catalog, model)
 }
 
-// store caches a fetched catalog for a token+model.
 func (c *freebuffCatalogCache) store(token, model string, catalog *freebuffCatalog) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -94,7 +79,6 @@ func (c *freebuffCatalogCache) store(token, model string, catalog *freebuffCatal
 	}
 }
 
-// agentIDFromCatalog finds the agent id the catalog publishes for a model.
 func agentIDFromCatalog(catalog *freebuffCatalog, model string) string {
 	if catalog == nil {
 		return ""
@@ -107,8 +91,6 @@ func agentIDFromCatalog(catalog *freebuffCatalog, model string) string {
 	return ""
 }
 
-// fetch retrieves the model catalog. A failure is not an error: the caller
-// falls back to the hardcoded mapping, which is what the proxy did before.
 func (c *freebuffCatalogCache) fetch(ctx context.Context, client *http.Client, baseURL, token, model string) *freebuffCatalog {
 	if client == nil {
 		client = http.DefaultClient

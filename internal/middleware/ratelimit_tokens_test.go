@@ -171,7 +171,6 @@ func TestRequireRateLimitDoesNotBufferWhenTPMUnset(t *testing.T) {
 	}
 }
 
-// countingBody counts how many times the limiter pulled from it.
 type countingBody struct {
 	inner io.ReadCloser
 	reads *int
@@ -184,7 +183,6 @@ func (c *countingBody) Read(p []byte) (int, error) {
 
 func (c *countingBody) Close() error { return c.inner.Close() }
 
-// withAPIKey installs an authenticated key on the request context.
 func withAPIKey(req *http.Request, k *models.APIKey) context.Context {
 	return context.WithValue(req.Context(), ApiKeyContextKey, k)
 }

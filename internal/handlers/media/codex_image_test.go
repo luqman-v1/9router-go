@@ -42,8 +42,6 @@ func newCodexImageUpstream(t *testing.T, events string, status int) *codexImageU
 	return up
 }
 
-// codexImageStream builds the event stream the Responses endpoint emits for a
-// generated image, with the usage object supplied by the caller.
 func codexImageStream(imageB64, usage string) string {
 	return "event: response.created\n" +
 		"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n" +
@@ -68,10 +66,6 @@ func overrideCodexProvider(t *testing.T, cfg providers.ProviderConfig) {
 	})
 }
 
-// codexUsageHistorySchema is the subset of usageHistory the image lane writes
-// to. The shared media test database creates the connection tables by hand and
-// never bootstraps the usage schema, so the row this lane is judged on would
-// otherwise have nowhere to land.
 const codexUsageHistorySchema = `CREATE TABLE usageHistory (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	timestamp TEXT NOT NULL,

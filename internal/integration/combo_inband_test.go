@@ -8,14 +8,8 @@ import (
 	"testing"
 )
 
-// inbandErrorChunk mimics a provider relaying its dead downstream inside the
-// event stream on HTTP 200: an empty choices array plus an error object, the
-// exact shape OpenRouter emitted for Stealth (`provider_unavailable`) that
-// surfaced to operators as "502 JSON error injected into SSE stream".
 const inbandErrorChunk = `data: {"id":"gen-sick-1","object":"chat.completion.chunk","created":1791132819,"model":"sick-model","provider":"Stealth","choices":[],"error":{"code":502,"message":"sick downstream unavailable","metadata":{"error_type":"provider_unavailable"}}}` + "\n\n"
 
-// sickStreamResponder answers 200 with only the provider error event, then
-// closes. No content, no terminal, no DONE: the turn never had an answer.
 func sickStreamResponder() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

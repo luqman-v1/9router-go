@@ -83,8 +83,6 @@ const (
 		ELSE 0 END`
 )
 
-// cacheScanRow is one usageHistory row reduced to the numbers the cache
-// analytics need, with the JSON token payloads already resolved in SQL.
 type cacheScanRow struct {
 	Provider       string
 	Model          string
@@ -93,7 +91,6 @@ type cacheScanRow struct {
 	CreationTokens int64
 }
 
-// cacheBucket accumulates one provider, model or provider/model group.
 type cacheBucket struct {
 	requests       int64
 	cachedRequests int64
@@ -112,21 +109,6 @@ func (b *cacheBucket) add(row cacheScanRow) {
 	}
 }
 
-// GetPromptCacheMetrics aggregates prompt cache statistics from usageHistory.
-//
-// This reads the ledger once and folds in Go rather than running a statement per
-// breakdown. The four statements it replaces — a totals aggregate, a pricing
-// aggregate grouped by (provider, model), and one aggregate each grouped by
-// provider and by model — each parsed and walked every row, so the provider and
-// model breakdowns alone re-read the tokens JSON a second and third time.
-// Measured against 82,143 rows of the production database's shape, the four
-// statements took 1,235 ms and this pass takes 269 ms.
-//
-// Pushing the grouping down to SQL instead does not help: a single GROUP BY over
-// (provider, model) still needs a temp B-tree per request (403 ms), and an index
-// leading with the group key removes that B-tree but turns the scan back into a
-// full table walk, which measured the same to within noise. GROUP BY is the
-// wrong shape for a table whose cardinality is a handful of providers.
 func (r *Repo) GetPromptCacheMetrics(ctx context.Context, win analyticsrange.Window) (*PromptCacheMetrics, error) {
 	metrics := &PromptCacheMetrics{
 		ByProvider:  make(map[string]PromptCacheProviderStats),
@@ -197,7 +179,6 @@ FROM usageHistory
 	return metrics, nil
 }
 
-// accumulate folds one row into the bucket for key, creating it on first sight.
 func accumulate[K comparable](buckets map[K]*cacheBucket, key K, row cacheScanRow) {
 	b, ok := buckets[key]
 	if !ok {
@@ -207,12 +188,6 @@ func accumulate[K comparable](buckets map[K]*cacheBucket, key K, row cacheScanRo
 	b.add(row)
 }
 
-// topProviderStats returns the limit largest contributors to the provider
-// breakdown, and how many were left out.
-//
-// Ties break on name so the same window always yields the same list: an
-// unstable cut makes the row an operator was looking at disappear between two
-// refreshes of identical data.
 func topProviderStats(buckets map[string]*cacheBucket, limit int) (map[string]PromptCacheProviderStats, int) {
 	names := rankedBucketNames(buckets, limit)
 	out := make(map[string]PromptCacheProviderStats, len(names))
@@ -222,8 +197,6 @@ func topProviderStats(buckets map[string]*cacheBucket, limit int) (map[string]Pr
 	return out, len(buckets) - len(names)
 }
 
-// topModelStats returns the limit largest contributors to the model breakdown,
-// and how many were left out.
 func topModelStats(buckets map[string]*cacheBucket, limit int) (map[string]PromptCacheModelStats, int) {
 	names := rankedBucketNames(buckets, limit)
 	out := make(map[string]PromptCacheModelStats, len(names))
@@ -233,8 +206,6 @@ func topModelStats(buckets map[string]*cacheBucket, limit int) (map[string]Promp
 	return out, len(buckets) - len(names)
 }
 
-// rankedBucketNames orders keys by cached tokens descending, name ascending,
-// and truncates to limit.
 func rankedBucketNames(buckets map[string]*cacheBucket, limit int) []string {
 	names := make([]string, 0, len(buckets))
 	for name := range buckets {
@@ -275,9 +246,6 @@ func modelStats(b *cacheBucket) PromptCacheModelStats {
 	}
 }
 
-// estimateCacheSavings prices cached tokens per (provider, model) pair. Pairs
-// with no cached tokens contribute nothing, which is what the HAVING clause the
-// query used to carry expressed.
 func estimateCacheSavings(byPair map[[2]string]*cacheBucket, totalCachedTokens int64) float64 {
 	var total float64
 	for pair, b := range byPair {
@@ -303,13 +271,6 @@ func estimateCacheSavings(byPair map[[2]string]*cacheBucket, totalCachedTokens i
 	return math.Round(savedDollars*100) / 100
 }
 
-// GetPromptCacheTrend returns hourly cache metrics bucketed over the window.
-//
-// It takes the same window as GetPromptCacheMetrics rather than an hour count
-// of its own: the trend and the cards above it sit on one screen, and a trend
-// over a different window than its own totals is the exact reading the page
-// cannot label away. The bucket is still an hour, so a window narrower than
-// one hour yields at most one point.
 func (r *Repo) GetPromptCacheTrend(ctx context.Context, win analyticsrange.Window) ([]CacheTrendPoint, error) {
 	if win.Unbounded() {
 		// "All time" is one hourly bucket per hour since the ledger began. The
@@ -380,13 +341,6 @@ ORDER BY bucket ASC`
 	return points, nil
 }
 
-// historyWindowWhere renders a window's cutoff as a WHERE fragment bound to its
-// argument, or an empty string for the unbounded window.
-//
-// One helper rather than a conditional at each of the dozen call sites: a
-// caller that inlined `if cutoff != ""` and then forgot to append the argument
-// produces a query that either fails or silently scans everything, and the
-// failure is invisible on an empty ledger.
 func historyWindowWhere(win analyticsrange.Window) (string, []any) {
 	if win.Unbounded() {
 		return "", nil

@@ -9,20 +9,11 @@ import (
 	"strings"
 )
 
-// isWikiPage reports whether a relative `.html` destination names a page the
-// site publishes, rather than some other repository file that happens to end in
-// `.html`. The distinction is what keeps an intra-wiki cross-reference relative
-// without claiming arbitrary `.html` links for the site.
 func isWikiPage(file string, known map[string]struct{}) bool {
 	_, ok := known[strings.TrimSuffix(file, ".html")]
 	return ok
 }
 
-// imageSize reads a raster image's pixel dimensions from its header, so the
-// generator can emit width and height and the browser can reserve the box before
-// the bytes arrive. Only the formats this wiki ships are decoded; anything else
-// returns false and the image renders without a reserved box rather than the
-// build failing over a screenshot.
 func imageSize(path string) (int, int, bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -70,19 +61,10 @@ func imageSize(path string) (int, int, bool) {
 	return 0, 0, false
 }
 
-// defaultRepo is the repository the wiki's repository-relative links resolve
-// against. The generator only has one repo to resolve against, so the wiki
-// pages do not need their own.
 const defaultRepo = "luqman-v1/9router-go"
 
-// tableWrapperAttr marks the element the generator adds around a table.
 const tableWrapperAttr = "data-table-scroll"
 
-// wrapTables wraps every top-level <table> in a scrollable <div>. It runs on the
-// rendered HTML rather than the AST: goldmark's own TextBlock carries no
-// attribute, so an AST wrapper cannot be marked and would be re-applied on every
-// build, nesting wrappers without bound. A regex over the finished HTML is
-// bounded and idempotent — a table already inside the wrapper is skipped.
 func wrapTables(html string) string {
 	var b strings.Builder
 	rest := html
@@ -115,15 +97,10 @@ func wrapTables(html string) string {
 	}
 }
 
-// outDirFor returns the directory a wiki page's assets are copied into. It
-// mirrors the page's own location in the wiki directory so a nested page keeps
-// its relative image paths.
 func outDirFor(pagePath, outDir string) string {
 	return filepath.Join(outDir, filepath.Dir(pagePath))
 }
 
-// splitFrontmatter separates a leading `---` delimited block from the body.
-// The block is the small key: value form the wiki pages use.
 func splitFrontmatter(src string) (frontmatter, string) {
 	var fm frontmatter
 	if !strings.HasPrefix(src, "---\n") {
@@ -168,13 +145,6 @@ func atoi(s string) int {
 	return n
 }
 
-// releaseCore reduces a version to the line it belongs to, so two versions can
-// be compared without a full semver parser. `1.9.15-exp.16` and `1.9.15` are
-// builds of the same release line and compare equal; `1.9.14` does not. The
-// wiki needs exactly this question — "does this page describe a release newer
-// than the one the wiki was built from?" — and a numeric comparison, because
-// equality is the wrong test: a wiki built from 1.9.15 must not flag pages
-// documented in 1.9.14.
 func releaseNewer(page, built string) bool {
 	a, okA := releaseParts(page)
 	b, okB := releaseParts(built)
@@ -192,11 +162,6 @@ func releaseNewer(page, built string) bool {
 	return false
 }
 
-// releaseParts splits a version into its release line and numeric parts,
-// dropping any prerelease suffix: `1.9.15-exp.16` is a build of `1.9.15`, so it
-// compares against another release line by its 1.9.15. It reports false when
-// the string is not three dot-separated numbers, which keeps a malformed value
-// from silently comparing as zero.
 func releaseParts(v string) ([3]int, bool) {
 	var out [3]int
 	core := v
@@ -234,5 +199,3 @@ func firstHeading(body string) string {
 	}
 	return ""
 }
-
-// renderSearchIndex writes the JSON the client-side search reads. It carries

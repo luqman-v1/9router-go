@@ -9,11 +9,6 @@ import (
 	"9router/proxy/internal/modelhealth"
 )
 
-// HandleGetModelHealth handles GET /api/models/health.
-//
-// It answers the configuration and the audit log in one round trip, because
-// the settings panel renders both: the switches and the history of what the
-// scheduler did. Two endpoints would mean two requests for one screen.
 func (h *DashboardHandler) HandleGetModelHealth(w http.ResponseWriter, r *http.Request) {
 	raw, err := h.Repo.GetSettingsRaw()
 	if err != nil {
@@ -42,12 +37,6 @@ func (h *DashboardHandler) HandleGetModelHealth(w http.ResponseWriter, r *http.R
 	})
 }
 
-// HandleSaveModelHealth handles PUT /api/models/health.
-//
-// The payload is merged into the stored value rather than replacing it, so a
-// client that knows one field cannot wipe the others — the same contract the
-// auto-ping settings use, and the reason a half-written payload used to
-// switch the loop off.
 func (h *DashboardHandler) HandleSaveModelHealth(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

@@ -11,9 +11,6 @@ import (
 	"testing"
 )
 
-// testEndpoint parses a URL the redirect tests already know is valid. They are
-// about CheckRedirect, so going through ValidateConnectURL would add steps that
-// are covered elsewhere.
 func testEndpoint(t *testing.T, raw string) ConnectEndpoint {
 	t.Helper()
 	u, err := url.Parse(raw)
@@ -23,9 +20,6 @@ func testEndpoint(t *testing.T, raw string) ConnectEndpoint {
 	return ConnectEndpoint{URL: u}
 }
 
-// allowAllPublic is the step-8 stub for tests whose servers are loopback
-// httptest instances. The real guard blocks loopback by design, which would
-// make every redirect test fail for the wrong reason.
 func allowAllPublic(string) error { return nil }
 
 func doWithCredential(t *testing.T, client *http.Client, raw string) error {
@@ -387,7 +381,6 @@ func TestConnectRedirect_RunsTargetThroughSSRFGuard(t *testing.T) {
 	}
 }
 
-// internalHostOf returns the host:port of a test server URL.
 func internalHostOf(t *testing.T, raw string) string {
 	t.Helper()
 	u, err := url.Parse(raw)
@@ -427,7 +420,6 @@ func TestConnectRedirect_ErrorsDoNotEchoUserinfo(t *testing.T) {
 	}
 }
 
-// evilHostOf returns the host:port of a test server URL, without a scheme.
 func evilHostOf(t *testing.T, raw string) string {
 	t.Helper()
 	u, err := url.Parse(raw)

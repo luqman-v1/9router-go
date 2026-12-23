@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// withOpencodeConsoleTokenServer points the refresher at an httptest server
-// and restores the vendor endpoint afterwards.
 func withOpencodeConsoleTokenServer(t *testing.T, h http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(h)

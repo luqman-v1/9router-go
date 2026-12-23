@@ -18,9 +18,6 @@ import (
 // history carries padded text and a repeated system prompt must reach the
 // upstream folded, and the default (saver off) must forward it byte for byte.
 
-// cleanupSaver boots the gateway with every other saver pinned off and only
-// the cleanup stage on, so the outbound body differs from the client's by the
-// fold alone.
 func cleanupSaver(repo *db.Repo) *handlers.TokenSaverConfig {
 	ts := app.ProvideTokenSaverConfig(repo, app.CLIParams{
 		RTK: false, RTKSet: true,

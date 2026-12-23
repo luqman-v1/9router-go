@@ -8,8 +8,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// --- OpenAI -> Claude (convertOpenAIToolsToClaude) ---
-
 // claudeToolStrict converts a Chat Completions tool list and returns the single
 // resulting Claude tool. A client strict mode must reach the Claude tool as a
 // real instruction; an unset one must leave no key behind, because a synthesised
@@ -68,10 +66,6 @@ func TestConvertOpenAIToolsToClaudeStrict(t *testing.T) {
 	}
 }
 
-// --- Codex Responses tool build ---
-
-// codexToolStrict runs a Chat Completions body through buildResponsesBody and
-// returns the forwarded Responses tool.
 func codexToolStrict(t *testing.T, tool string) map[string]any {
 	t.Helper()
 	req := buildCodexBody(t, `{"model":"gpt-5.6-terra","messages":[{"role":"user","content":"hi"}],"tools":[`+tool+`]}`)

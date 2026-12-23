@@ -69,7 +69,6 @@ func workbuddyRandomHex() string {
 	return hex.EncodeToString(b[:])
 }
 
-// workbuddySessionOf reads the session key a client pinned, if any.
 func workbuddySessionOf(body map[string]any) string {
 	if body == nil {
 		return ""
@@ -83,8 +82,6 @@ func workbuddySessionOf(body map[string]any) string {
 	return ""
 }
 
-// workbuddyConversationKey derives the conversation id input: the session id
-// when the client pinned one, else a signature of the first user message.
 func workbuddyConversationKey(body map[string]any) string {
 	if session := workbuddySessionOf(body); session != "" {
 		return "session:" + session
@@ -105,9 +102,6 @@ func workbuddyConversationKey(body map[string]any) string {
 	return ""
 }
 
-// workbuddySignatureOf fingerprints a message's content: text verbatim, and
-// a short hash for every non-text, non-tool-result part, so an image or a
-// file block still separates conversations without shipping its bytes.
 func workbuddySignatureOf(content any) string {
 	switch v := content.(type) {
 	case string:
@@ -138,9 +132,6 @@ func workbuddySignatureOf(content any) string {
 	}
 }
 
-// workbuddyTurnKey fingerprints the unanswered user turn: the last user
-// message whose preceding message is not a tool result and not an assistant
-// carrying tool_calls (that is, a turn the model has not answered yet).
 func workbuddyTurnKey(body map[string]any) string {
 	messages, _ := body["messages"].([]any)
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -159,8 +150,6 @@ func workbuddyTurnKey(body map[string]any) string {
 	return ""
 }
 
-// workbuddyAnsweredBefore reports whether the message before index answers
-// the turn at index (a tool result, or an assistant turn with tool_calls).
 func workbuddyAnsweredBefore(messages []any, index int) bool {
 	if index <= 0 {
 		return false

@@ -169,8 +169,6 @@ func TestOpenDatabaseMkdirAllCreatesPrivateDir(t *testing.T) {
 	assertMode(t, "fresh db file", path, 0o600)
 }
 
-// assertMode compares a path's mode against want, reporting the full
-// permission bits so a failure names what was actually found.
 func assertMode(t *testing.T, label, path string, want os.FileMode) {
 	t.Helper()
 	info, err := os.Stat(path)

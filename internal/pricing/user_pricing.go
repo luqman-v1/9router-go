@@ -5,15 +5,6 @@ import (
 	"sync"
 )
 
-// UserPricingOverrides is the operator price layer: provider -> model ->
-// per-million-token rates. Port of the OmniRoute user-pricing overlay
-// contract (src/lib/catalogUserPricing.ts over db/modelPricing.ts pricing
-// source `user`): an operator-set price must win over the models.dev /
-// LiteLLM synced catalog and the built-in tables, in cost accounting and in
-// GET /v1/models alike. The write surface is the settings row
-// (userModelPricing), which the dashboard's settings endpoint already
-// carries; there is no new endpoint.
-
 type UserPricingOverrides map[string]map[string]ModelPricing
 
 var (

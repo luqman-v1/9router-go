@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// pidAlive probes a PID with signal 0 (process.kill(pid, 0)) and reaps/checks zombies.
 func pidAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -45,28 +44,22 @@ func pidAlive(pid int) bool {
 	return true
 }
 
-// requestStop sends SIGTERM, the port's "drain in-flight work and exit" signal.
 func requestStop(pid int) error {
 	return syscall.Kill(pid, syscall.SIGTERM)
 }
 
-// forceKill sends SIGKILL.
 func forceKill(pid int) error {
 	return syscall.Kill(pid, syscall.SIGKILL)
 }
 
-// resolveLink expands symlinks so a respawn execs the real file.
 func resolveLink(path string) (string, error) {
 	return filepath.EvalSymlinks(path)
 }
 
-// detached puts the child in its own session so it survives the parent and the
-// closing of the terminal that started it.
 func detached() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setsid: true}
 }
 
-// waitExit polls until the PID is gone or the budget runs out.
 func waitExit(pid int, waitMS int) bool {
 	deadline := time.Now().Add(time.Duration(waitMS) * time.Millisecond)
 	for {

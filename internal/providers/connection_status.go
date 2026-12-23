@@ -54,8 +54,6 @@ func EffectiveStatus(isActive int, testStatus string, hasActiveCooldown bool) st
 	return EffectiveStatusWithError(isActive, testStatus, hasActiveCooldown, "")
 }
 
-// hasActiveCooldownInMap inspects an already-unmarshaled connection data map
-// for any unexpired modelLock_* or account-wide rateLimitedUntil timestamp.
 func hasActiveCooldownInMap(data map[string]any, now time.Time) bool {
 	for k, v := range data {
 		if k != "rateLimitedUntil" && !strings.HasPrefix(k, "modelLock_") {
@@ -112,8 +110,6 @@ func ConnectionStatus(isActive int, dataJSON string) (status string, effectively
 	return status, IsEffectivelyActiveWithError(isActive, testStatus, cooldown, lastError)
 }
 
-// errorTextOf flattens the two shapes lastError is stored in — a bare string
-// and {message,error,code} — into one comparable string.
 func errorTextOf(v any) string {
 	switch t := v.(type) {
 	case string:

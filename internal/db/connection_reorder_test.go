@@ -9,9 +9,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// seedOrderedConnections inserts connections in the given order. Each row gets
-// priority i+1 unless the priorities map overrides it; a nil override value
-// leaves the row NULL, which is how legacy/imported rows look.
 func seedOrderedConnections(t *testing.T, repo *Repo, provider string, seedOrder []string, priorities map[string]*int) {
 	t.Helper()
 	for i, id := range seedOrder {
@@ -31,8 +28,6 @@ func seedOrderedConnections(t *testing.T, repo *Repo, provider string, seedOrder
 	}
 }
 
-// rankedPool reads the pool back and asserts it carries a distinct contiguous
-// 1..N sequence — the invariant that makes a tied pair recoverable.
 func rankedPool(t *testing.T, repo *Repo, provider string) ([]string, map[string]int) {
 	t.Helper()
 	conns, err := repo.GetProviderConnections(provider, false)

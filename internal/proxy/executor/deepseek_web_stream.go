@@ -19,7 +19,6 @@ type deepSeekStreamEvent struct {
 	V jsontext.Value `json:"v"`
 }
 
-// deepSeekFragment is one streamed piece of a response.
 type deepSeekFragment struct {
 	Type    string `json:"type"`
 	Content string `json:"content"`
@@ -36,7 +35,6 @@ type deepSeekResponsePayload struct {
 	} `json:"response"`
 }
 
-// deepSeekSearchResult is one citation behind a search-enabled answer.
 type deepSeekSearchResult struct {
 	URL       string `json:"url"`
 	Title     string `json:"title"`
@@ -45,8 +43,6 @@ type deepSeekSearchResult struct {
 	CiteIndex int    `json:"cite_index"`
 }
 
-// deepSeekCitePatch is the batched operation that stamps a final citation index
-// onto a result the stream already delivered.
 type deepSeekCitePatch struct {
 	P string `json:"p"`
 	V int    `json:"v"`
@@ -60,7 +56,6 @@ const (
 	deepSeekFragmentResponse = "RESPONSE"
 )
 
-// Channel labels, used when a fragment has not named one yet.
 const (
 	deepSeekChannelThinking = "thinking"
 	deepSeekChannelContent  = "content"
@@ -98,7 +93,6 @@ type deepSeekStreamAccumulator struct {
 	enforcement *deepSeekEnforcement
 }
 
-// newDeepSeekStreamAccumulator returns an accumulator for one requested model.
 func newDeepSeekStreamAccumulator(model string) *deepSeekStreamAccumulator {
 	return &deepSeekStreamAccumulator{
 		model:        model,
@@ -232,9 +226,6 @@ func (a *deepSeekStreamAccumulator) apply(event deepSeekStreamEvent) {
 	}
 }
 
-// applyTopicless handles the shape the answer arrives in: a bare string is text,
-// and an object carrying a `response` key is a payload the topic switch never
-// sees.
 func (a *deepSeekStreamAccumulator) applyTopicless(value jsontext.Value) {
 	if s, ok := decodeJSONString(value); ok {
 		a.append(s)
@@ -246,9 +237,6 @@ func (a *deepSeekStreamAccumulator) applyTopicless(value jsontext.Value) {
 	}
 }
 
-// applyResponseTopic handles the "response" topic, which arrives in two shapes:
-// an array of entries that announces the reasoning mode and carries fragments,
-// and a single object doing the same.
 func (a *deepSeekStreamAccumulator) applyResponseTopic(value jsontext.Value) {
 	var entries []deepSeekResponsePayload
 	if err := json.Unmarshal(value, &entries); err == nil && len(entries) > 0 {
@@ -280,7 +268,6 @@ func (a *deepSeekStreamAccumulator) applyResponsePayload(payload deepSeekRespons
 	}
 }
 
-// applyFragments folds a fragments array, or a single fragment object.
 func (a *deepSeekStreamAccumulator) applyFragments(value jsontext.Value) {
 	var fragments []deepSeekFragment
 	if err := json.Unmarshal(value, &fragments); err == nil && len(fragments) > 0 {
@@ -296,8 +283,6 @@ func (a *deepSeekStreamAccumulator) applyFragments(value jsontext.Value) {
 	}
 }
 
-// appendFragment folds one fragment in. A fragment's own type selects the
-// channel, and that choice persists for every fragment after it.
 func (a *deepSeekStreamAccumulator) appendFragment(fragment deepSeekFragment) {
 	switch strings.ToUpper(fragment.Type) {
 	case deepSeekFragmentThink:
@@ -311,7 +296,6 @@ func (a *deepSeekStreamAccumulator) appendFragment(fragment deepSeekFragment) {
 	a.append(fragment.Content)
 }
 
-// append routes one piece of text to the active channel.
 func (a *deepSeekStreamAccumulator) append(text string) {
 	text = deepSeekFormatStreamContent(text, a.model)
 	switch a.channel {
@@ -328,8 +312,6 @@ func (a *deepSeekStreamAccumulator) append(text string) {
 	}
 }
 
-// applySearchResults records the citations behind a search-enabled answer, and
-// folds in the batched index patches that follow to renumber them.
 func (a *deepSeekStreamAccumulator) applySearchResults(event deepSeekStreamEvent) {
 	if event.O == "BATCH" {
 		var patches []deepSeekCitePatch
@@ -351,8 +333,6 @@ func (a *deepSeekStreamAccumulator) applySearchResults(event deepSeekStreamEvent
 	}
 }
 
-// deepSeekParseCiteIndex reads the "<n>/cite_index" operation path a batched
-// search-results patch is keyed by.
 func deepSeekParseCiteIndex(path string) (int, bool) {
 	const suffix = "/cite_index"
 	if !strings.HasSuffix(path, suffix) {
@@ -401,20 +381,14 @@ func (a *deepSeekStreamAccumulator) citations() string {
 	return "\n\n" + strings.Join(lines, "\n")
 }
 
-// contentText is the visible answer with any citations appended.
 func (a *deepSeekStreamAccumulator) contentText() string {
 	return a.content.String() + a.citations()
 }
 
-// thinkingText is the reasoning channel, when the model produced one.
 func (a *deepSeekStreamAccumulator) thinkingText() string {
 	return a.thinking.String()
 }
 
-// deepSeekDeltaFrom returns the part of text that follows what the caller has
-// already emitted, plus the new sent offset. The accumulator keeps the whole
-// answer and the caller tracks how much of it it has sent, because contentText
-// has to be readable again for the citations that trail the visible text.
 func deepSeekDeltaFrom(text string, sent int) (string, int) {
 	if sent >= len(text) {
 		return "", len(text)
@@ -422,8 +396,6 @@ func deepSeekDeltaFrom(text string, sent int) (string, int) {
 	return text[sent:], len(text)
 }
 
-// decodeJSONString decodes a JSON string value, reporting false for anything
-// else so a structured payload is never mistaken for text.
 func decodeJSONString(value jsontext.Value) (string, bool) {
 	if len(value) == 0 {
 		return "", false

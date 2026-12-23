@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// ─── Gemini Response → OpenAI ───
-
 // TranslateGeminiResponseToOpenAI converts a non-stream Gemini response to OpenAI format.
 func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, error) {
 	var geminiResp GeminiResponse

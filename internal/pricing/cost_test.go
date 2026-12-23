@@ -257,8 +257,6 @@ func TestMatchPricingPattern(t *testing.T) {
 	}
 }
 
-// matchPricingPatternSplit is the implementation this function replaced, kept
-// only to prove the in-place walk answers identically.
 func matchPricingPatternSplit(pattern, model string) bool {
 	parts := strings.Split(pattern, "*")
 	if len(parts) == 1 {
@@ -478,9 +476,6 @@ func TestGetPricingForModel_SuffixFallback(t *testing.T) {
 	}
 }
 
-// modelpricingFor resolves a base id through the exact path so the expected
-// value is the table entry itself, not a hand-copied literal that can drift
-// from tables.go.
 func modelpricingFor(model string) ModelPricing {
 	p, ok := resolvePricingExact("openai", model)
 	if !ok {
@@ -679,5 +674,18 @@ func TestCalculateCost_WithoutLongContext(t *testing.T) {
 	tokens := TokenCounts{PromptTokens: 1_000_000, CompletionTokens: 1_000_000, CachedTokens: 250_000, CacheCreationTokens: 50_000, ReasoningTokens: 100_000}
 	if got, want := CalculateCost(tokens, p), 18.8625; math.Abs(got-want) > 1e-9 {
 		t.Errorf("cost = %v, want %v", got, want)
+	}
+}
+
+// TestDeepSeekV4ProOffPeakPricing pins the refreshed canonical row
+// (decolua@1e690018): $0.66 in / $1.98 out / $0.022 cached per 1M tokens.
+func TestDeepSeekV4ProOffPeakPricing(t *testing.T) {
+	p, ok := GetPricingForModel("nvidia", "deepseek-ai/deepseek-v4-pro")
+	if !ok {
+		t.Fatal("deepseek-v4-pro missing from the canonical pricing table")
+	}
+	if p.InputPer1M != 0.66 || p.OutputPer1M != 1.98 || p.CachedPer1M != 0.022 ||
+		p.ReasoningPer1M != 1.98 || p.CacheCreationPer1M != 0.66 {
+		t.Errorf("deepseek-v4-pro rates = %+v, want in 0.66 / out 1.98 / cached 0.022 / reasoning 1.98 / cache_creation 0.66", p)
 	}
 }

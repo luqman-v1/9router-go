@@ -12,30 +12,12 @@ import (
 	"time"
 )
 
-// genTeam regenerates wiki/team.md from the GitHub API. It exists because the
-// page was written once, by hand, from a snapshot of the contributors list:
-// every commit since then moved the real numbers further from the ones on the
-// page, and people who landed after the snapshot were simply missing. The
-// gate pattern fixed the providers page the same way — the source of truth and
-// the page are kept together by a command that runs where the data is.
-//
-// The owner card is written by hand and this generator leaves it alone: the
-// owner is stable, the card carries a curated title no API returns, and the
-// page reads better for it. Everything below the owner card is generated.
-
-// ownerLogin is the repository owner. The generator renders this card itself
-// so the commit count moves with the repository: a hand-written count is how
-// the page went stale in the first place. The title is the one field no API
-// returns, and the page reads better for it, so it is curated here.
 const ownerLogin = "luqman-v1"
 
-// ownerTitle is the owner card's byline.
 const ownerTitle = "Backend Engineer with Positive Mental Attitude"
 
-// teamPath is the page this generator writes.
 const teamPath = "wiki/team.md"
 
-// contributor is the slice of the GitHub contributors API this page needs.
 type contributor struct {
 	Login         string `json:"login"`
 	Contributions int    `json:"contributions"`
@@ -44,17 +26,11 @@ type contributor struct {
 	HTMLURL       string `json:"html_url"`
 }
 
-// ghUser is the slice of the users API needed for a card's display name.
 type ghUser struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
 }
 
-// ghClient is the HTTP client for the GitHub API. The token is optional: an
-// unauthenticated request is rate-limited to 60 per hour per IP, which a
-// contributor list of this size can exhaust on a shared runner, so the Pages
-// workflow always passes GITHUB_TOKEN and a local run without one still works
-// when the API is reachable.
 type ghClient struct {
 	http  *http.Client
 	token string
@@ -88,8 +64,6 @@ func (c *ghClient) get(ctx context.Context, url string, into any) error {
 	return nil
 }
 
-// fetchContributors returns the repository's contributors, paginated until the
-// API reports a short page.
 func (c *ghClient) fetchContributors(ctx context.Context, repo string) ([]contributor, error) {
 	var out []contributor
 	for page := 1; ; page++ {
@@ -106,8 +80,6 @@ func (c *ghClient) fetchContributors(ctx context.Context, repo string) ([]contri
 	return out, nil
 }
 
-// fetchName resolves a display name. A user with no name set falls back to
-// the login, which is what the card shows anyway.
 func (c *ghClient) fetchName(ctx context.Context, login string) (string, error) {
 	var u ghUser
 	if err := c.get(ctx, "https://api.github.com/users/"+login, &u); err != nil {
@@ -119,8 +91,6 @@ func (c *ghClient) fetchName(ctx context.Context, login string) (string, error) 
 	return u.Name, nil
 }
 
-// ownerCard is the owner's card: larger avatar, the curated title, and the
-// commit count filled in from the API. The %s/%d order matches the template.
 const ownerCard = `  <div class="contrib-card owner">
     <img src="%s&s=400" alt="%s" loading="lazy" decoding="async" width="88" height="88" />
     <div>
@@ -132,8 +102,6 @@ const ownerCard = `  <div class="contrib-card owner">
   </div>
 `
 
-// card renders one contributor card, matching the markup the page's CSS
-// already styles: avatar (lazy, sized), name, login, commit count.
 func card(c contributor, name string) string {
 	var b strings.Builder
 	b.WriteString("  <div class=\"contrib-card\">\n")
@@ -150,9 +118,6 @@ func card(c contributor, name string) string {
 	return b.String()
 }
 
-// generateTeam builds the page's contributor section and writes wiki/team.md,
-// preserving everything up to the end of the owner card (the static head) and
-// everything from the "## Not listed" heading (the static tail).
 func generateTeam(repo string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()

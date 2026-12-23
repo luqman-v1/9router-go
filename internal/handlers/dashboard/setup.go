@@ -15,12 +15,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// setupCompleted reports whether the first-run wizard has nothing left to ask.
-// Three ways to be done: a stored hash, a configured INITIAL_PASSWORD, or an
-// explicit "no password here" (requireLogin false, written by the wizard's Skip
-// and by Settings > Security). The third is a decision, not an absence — a
-// gateway whose operator turned login off must not be shown a setup form that
-// would turn it back on.
 func setupCompleted(raw map[string]any) bool {
 	if hasStoredPassword(raw) || config.LoadConfig().InitialPassword != "" {
 		return true
@@ -31,30 +25,8 @@ func setupCompleted(raw map[string]any) bool {
 	return false
 }
 
-// personalModeHiddenNav is the sidebar hide list written when the operator
-// picks Personal. Plans and Persona are the two surfaces that only matter when
-// someone else is spending the quota. The token saver stays visible on purpose:
-// it compresses every request the single operator makes too, and the wizard
-// copy ("Plans, budgets and prompt presets are hidden") never promised to hide
-// it. The list is advisory: the routes stay reachable, because the dashboard is
-// single-operator behind a password and Plans only arranges the operator's own
-// keys.
 var personalModeHiddenNav = []string{"plans", "jailbreak"}
 
-// First-run setup wizard
-// A fresh install sets the dashboard password from the
-// browser before the first login, instead of making the operator type the
-// well-known default first.
-//
-// The gate is the same one mustChangeDefaultPassword uses: the write is only
-// accepted while no password hash is stored and the request arrives from the
-// loopback interface. A stored hash, or a remote peer, answers 403 — the
-// endpoint must never become a password reset for an already-configured
-// gateway.
-
-// HandleGetSetup handles GET /api/setup: whether the first-run wizard applies,
-// and which database engine backs this instance (the wizard's state
-// shape: status plus database_type).
 func (h *DashboardHandler) HandleGetSetup(w http.ResponseWriter, r *http.Request) {
 	raw := settingsOrEmpty(h)
 	noStore(w)
@@ -69,9 +41,6 @@ func (h *DashboardHandler) HandleGetSetup(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// HandlePostSetup handles POST /api/setup with {"password": "..."}: it stores
-// the bcrypt hash and signs the session in, so the operator lands in the
-// dashboard they just unlocked. Only a fresh, local install qualifies.
 func (h *DashboardHandler) HandlePostSetup(w http.ResponseWriter, r *http.Request) {
 	raw := settingsOrEmpty(h)
 	if setupCompleted(raw) {
@@ -214,10 +183,6 @@ func (h *DashboardHandler) HandlePostSetup(w http.ResponseWriter, r *http.Reques
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-// readSetupBody reads the setup POST body with a hard bound. The sibling
-// reset-password handler bounds its body the same way: a fresh install has no
-// reason to accept an unbounded read from an anonymous route, and
-// readJSONBody's io.ReadAll would.
 func readSetupBody(r *http.Request) (map[string]any, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 4096))
 	if err != nil {

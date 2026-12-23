@@ -27,7 +27,6 @@ const (
 	pbWireLen     = 2
 )
 
-// pbAppendVarint appends a base-128 varint.
 func pbAppendVarint(dst []byte, v uint64) []byte {
 	for v >= 0x80 {
 		dst = append(dst, byte(v)|0x80)
@@ -36,21 +35,17 @@ func pbAppendVarint(dst []byte, v uint64) []byte {
 	return append(dst, byte(v))
 }
 
-// pbLenField encodes a length-delimited field.
 func pbLenField(field int, payload []byte) []byte {
 	out := pbAppendVarint(nil, uint64(field)<<3|pbWireLen)
 	out = pbAppendVarint(out, uint64(len(payload)))
 	return append(out, payload...)
 }
 
-// pbVarintField encodes a varint field.
 func pbVarintField(field int, v uint64) []byte {
 	out := pbAppendVarint(nil, uint64(field)<<3|pbWireVarint)
 	return pbAppendVarint(out, v)
 }
 
-// pbFixed64Field encodes a fixed64 field (little-endian bits, as protobuf
-// writes double values).
 func pbFixed64Field(field int, bits uint64) []byte {
 	out := pbAppendVarint(nil, uint64(field)<<3|pbWireFixed64)
 	var buf [8]byte
@@ -58,23 +53,18 @@ func pbFixed64Field(field int, bits uint64) []byte {
 	return append(out, buf[:]...)
 }
 
-// pbStrField encodes a string field.
 func pbStrField(field int, s string) []byte {
 	return pbLenField(field, []byte(s))
 }
 
-// pbField is one decoded protobuf field. Val holds the raw bytes for LEN
-// fields and the encoded varint for varint fields.
 type pbField struct {
 	Num  int
 	Wire int
 	Val  []byte
 }
 
-// Str renders a LEN field's bytes as UTF-8 text.
 func (f pbField) Str() string { return string(f.Val) }
 
-// pbFirst returns the first field with the given number.
 func pbFirst(fields []pbField, num int) (pbField, bool) {
 	for _, f := range fields {
 		if f.Num == num {
@@ -84,7 +74,6 @@ func pbFirst(fields []pbField, num int) (pbField, bool) {
 	return pbField{}, false
 }
 
-// pbFirstStr renders the first field with the given number as text.
 func pbFirstStr(fields []pbField, num int) string {
 	if f, ok := pbFirst(fields, num); ok && f.Wire == pbWireLen {
 		return string(f.Val)
@@ -92,7 +81,6 @@ func pbFirstStr(fields []pbField, num int) string {
 	return ""
 }
 
-// pbFirstVarint reads the first varint field with the given number.
 func pbFirstVarint(fields []pbField, num int) uint64 {
 	if f, ok := pbFirst(fields, num); ok && f.Wire == pbWireVarint {
 		v, _ := pbReadVarint(f.Val)
@@ -160,8 +148,6 @@ func pbDecode(data []byte) []pbField {
 	return fields
 }
 
-// ─── Connect RPC framing ────────────────────────────────────────────────────
-
 // Frame flags (upstream COMPRESS_FLAG).
 const (
 	cursorFlagGZIP    = 0x01
@@ -179,7 +165,6 @@ func cursorWrapFrame(payload []byte) []byte {
 	return out
 }
 
-// cursorFrame is one decoded envelope frame.
 type cursorFrame struct {
 	Flags   byte
 	Payload []byte
@@ -207,8 +192,6 @@ func cursorDecodeFrames(buf []byte) (frames []cursorFrame, rest []byte) {
 	return frames, buf
 }
 
-// cursorGunzip inflates a gzip member, returning ok=false on a non-gzip
-// payload (a decode guard, mirroring the JS try/catch).
 func cursorGunzip(b []byte) ([]byte, bool) {
 	r, err := gzip.NewReader(bytes.NewReader(b))
 	if err != nil {
@@ -260,8 +243,6 @@ func cursorRawInflate(b []byte) ([]byte, bool) {
 	}
 	return out, true
 }
-
-// ─── Chat lane (aiserver.v1.ChatService/StreamUnifiedChatWithTools) ─────────
 
 // Field numbers, upstream FIELD map in cursorProtobuf.js.
 const (
@@ -383,7 +364,6 @@ const (
 	cursorClientToolMCP = 19
 )
 
-// cursorTool is one OpenAI-shaped tool definition.
 type cursorTool struct {
 	Type     string `json:"type"`
 	Function struct {
@@ -406,7 +386,6 @@ type cursorToolResult struct {
 	Index         int    `json:"index"`
 }
 
-// cursorToolCall is one assistant tool call echo.
 type cursorToolCall struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
@@ -427,7 +406,6 @@ type cursorChatMessage struct {
 	Name        string             `json:"name"`
 }
 
-// cursorChatRequest is the OpenAI-shaped request body the lane serves.
 type cursorChatRequest struct {
 	Model           string              `json:"model"`
 	Messages        []cursorChatMessage `json:"messages"`
@@ -685,7 +663,6 @@ func cursorEncodeSetting() []byte {
 	return append(out, pbVarintField(cursorSettingUnknown9, 1)...)
 }
 
-// cursorGOOS maps runtime.GOOS onto Cursor's client-os spelling.
 func cursorGOOS() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -851,7 +828,6 @@ func cursorBuildChatRequest(msgs []cursorChatMessage, model string, tools []curs
 	return append(out, pbStrField(cursorReqModeName, modeName)...)
 }
 
-// cursorBuildChatBody frames the chat request for the Connect endpoint.
 func cursorBuildChatBody(msgs []cursorChatMessage, model string, tools []cursorTool, reasoningEffort string, forceAgentMode bool, uuidFn func() string, now time.Time) []byte {
 	req := cursorBuildChatRequest(msgs, model, tools, reasoningEffort, forceAgentMode, uuidFn, now)
 	return cursorWrapFrame(pbLenField(cursorReqRequest, req))
@@ -859,7 +835,6 @@ func cursorBuildChatBody(msgs []cursorChatMessage, model string, tools []cursorT
 
 // ─── Response decoding (upstream extractTextFromResponse) ───────────────────
 
-// cursorToolCallEvent is one decoded ClientSideToolV2Call.
 type cursorToolCallEvent struct {
 	ID     string
 	Name   string
@@ -867,7 +842,6 @@ type cursorToolCallEvent struct {
 	IsLast bool
 }
 
-// cursorFrameResult is one decoded response frame.
 type cursorFrameResult struct {
 	Text     string
 	Thinking string
@@ -951,8 +925,6 @@ type cursorFrameError struct {
 	} `json:"error"`
 }
 
-// cursorFrameErrorMessage extracts the message and rate-limit flag from an
-// error frame payload.
 func cursorFrameErrorMessage(payload []byte) (string, bool, bool) {
 	var doc cursorFrameError
 	if err := jsonv2.Unmarshal(payload, &doc); err != nil || doc.Error.Message == "" && len(doc.Error.Details) == 0 {

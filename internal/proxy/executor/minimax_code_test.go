@@ -32,8 +32,6 @@ func TestMinimaxCodeHeadersAgentIdDefaultsToMain(t *testing.T) {
 	}
 }
 
-// minimaxDelayedHeaderServer holds the response headers for delay, the shape
-// of a MiniMax Code region that waits for generation before answering.
 func minimaxDelayedHeaderServer(t *testing.T, delay time.Duration) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

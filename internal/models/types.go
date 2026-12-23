@@ -59,9 +59,6 @@ type ProviderNode struct {
 	UpdatedAt string  `json:"updatedAt"`
 }
 
-// IsMediaActive reports whether the connection is active and eligible for media routing.
-// When serviceKind is provided, it also checks against disabledKinds.
-// Defaults to true when unspecified for backward compatibility.
 func (c *ProviderConnection) IsMediaActive(serviceKind ...string) bool {
 	if c == nil || c.IsActive != 1 {
 		return false
@@ -69,8 +66,6 @@ func (c *ProviderConnection) IsMediaActive(serviceKind ...string) bool {
 	return IsConnectionMediaActive(c.Data, serviceKind...)
 }
 
-// IsMediaActive reports whether the provider node is eligible for media routing.
-// Defaults to true when unspecified for backward compatibility.
 func (n *ProviderNode) IsMediaActive(serviceKind ...string) bool {
 	if n == nil {
 		return false

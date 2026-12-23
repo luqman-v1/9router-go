@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"9router/proxy/internal/providers"
 )
 
 const qoderRSAPublicKeyPEM = `-----BEGIN PUBLIC KEY-----
@@ -158,7 +160,7 @@ func buildQoderCosyHeaders(body []byte, requestURL string, creds QoderCosyCreds,
 		"version":     "v1",
 		"requestId":   reqID,
 		"info":        infoB64,
-		"cosyVersion": "1.0.0",
+		"cosyVersion": providers.QoderCLIVersion(),
 		"ideVersion":  "",
 	})
 	payloadB64 := base64.StdEncoding.EncodeToString(payloadJSON)
@@ -189,7 +191,7 @@ func buildQoderCosyHeaders(body []byte, requestURL string, creds QoderCosyCreds,
 		"Cosy-Key":               cosyKeyB64,
 		"Cosy-User":              userID,
 		"Cosy-Date":              timestamp,
-		"Cosy-Version":           "1.0.0",
+		"Cosy-Version":           providers.QoderCLIVersion(),
 		"Cosy-Machineid":         machineID,
 		"Cosy-Machinetoken":      machineID,
 		"Cosy-Machinetype":       "5",

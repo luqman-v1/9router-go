@@ -6,10 +6,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// maxCompletionNeedle and jsonEscapeNeedle gate the normalizer decode below.
-// The normalizer only ever changes a body that declares BOTH max_tokens and
-// max_completion_tokens: a body that cannot declare max_completion_tokens
-// cannot declare both, so the decode is skipped when that key cannot appear.
 var (
 	maxCompletionNeedle = []byte(`"max_completion_tokens"`)
 	jsonEscapeNeedle    = []byte(`\u`)
@@ -59,22 +55,6 @@ func normalizeChatTokenFields(body []byte) []byte {
 	return out
 }
 
-// mayCarryCompletionTokens reports whether body may declare
-// max_completion_tokens in any legal JSON spelling.
-//
-// The normalizer only ever changes a body that declares BOTH token keys. A
-// request that cannot declare max_completion_tokens therefore cannot be
-// changed by the parse, and that is the vast majority of requests: legacy
-// clients send max_tokens only, and clients that send no budget at all keep the
-// provider default.
-//
-// A JSON member name may be written with \u escapes, so the decoded key can
-// differ from its bytes on the wire: {"\u006dax_completion_tokens":1} declares
-// the key without carrying the literal byte sequence. Every body carrying any
-// escape therefore falls through to the parse. That is deliberate: matching
-// only the literal spelling would skip the normalizer on an escaped body and
-// put both fields back on the wire, which is the bug this function exists to
-// prevent.
 func mayCarryCompletionTokens(body []byte) bool {
 	if bytes.Contains(body, jsonEscapeNeedle) {
 		return true

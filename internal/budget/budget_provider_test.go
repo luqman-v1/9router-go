@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-// Per-provider spend budget (issue #2689). The engine is period-agnostic, so
-// these tests pin the provider-side entry points against the same contract the
-// per-key budget holds: refuse only on a hard cutoff, alert otherwise, integer
-// micros everywhere, fail open on a read error.
-
-// fakeProviderReader is a ProviderReader whose spend is scripted per test.
 type fakeProviderReader struct {
 	spend Spend
 	err   error

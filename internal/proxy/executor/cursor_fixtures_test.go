@@ -66,14 +66,12 @@ func loadCursorFixtures(t *testing.T) cursorFixtures {
 	return f
 }
 
-// cursorPinFixtureClock pins the lane clock to the fixture generation time.
 func cursorPinFixtureClock(t *testing.T, ms int64) {
 	t.Helper()
 	cursorLaneTime = func() time.Time { return time.UnixMilli(ms) }
 	t.Cleanup(func() { cursorLaneTime = time.Now })
 }
 
-// cursorPinFixtureUUIDs pins the uuid source to the fixture sequence.
 func cursorPinFixtureUUIDs(t *testing.T) {
 	t.Helper()
 	seq := []string{

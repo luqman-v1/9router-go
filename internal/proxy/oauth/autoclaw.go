@@ -19,9 +19,6 @@ func init() {
 	Register("autoclaw", refreshAutoclaw)
 }
 
-// Every identity_gateway call, including refresh, requires the desktop
-// client's MD5 envelope. A signed request with an unknown token answers
-// 400000 "not logged in"; an unsigned one answers 400002 "sign error".
 const (
 	autoclawAppID     = "100003"
 	autoclawAppKey    = "38d2391985e2369a5fb8227d8e6cd5e5"

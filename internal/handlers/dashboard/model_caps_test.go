@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// fetchCaps calls GET /api/models/caps?provider=<provider> and returns the
-// decoded caps map keyed by model id.
 func fetchCaps(t *testing.T, provider string) (int, map[string]modelCaps) {
 	t.Helper()
 	return fetchCapsWithRepo(t, setupTestRepoForCaps(t), provider)

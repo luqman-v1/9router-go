@@ -8,14 +8,8 @@ import (
 	"testing"
 )
 
-// ptrTo is the pointer form the optional ceiling axes need: an axis the test
-// leaves out must be absent, which reads as "no cap on this axis" rather
-// than a ceiling of zero.
 func ptrTo(v float64) *float64 { return &v }
 
-// maxPricePrefs renders the OpenRouter price-ceiling object, in USD per
-// million tokens, so the test names the axis it is exercising at the call
-// site instead of through an unlabelled float.
 func maxPricePrefs(prompt, completion *float64) map[string]any {
 	ceiling := map[string]any{}
 	if prompt != nil {

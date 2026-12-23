@@ -279,8 +279,6 @@ var pendingUpstreamDivergences = map[string]map[string][]string{
 	},
 }
 
-// divergentFromPending reports whether a mismatch is one of the documented
-// pending-PR divergences, in which case it is expected rather than a failure.
 func divergentFromPending(provider, model string, got []string) bool {
 	want, ok := pendingUpstreamDivergences[provider][model]
 	return ok && slices.Equal(got, want)

@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// Y1–Y12: the YAML half of §7.3.
-
 func TestPatchYAMLValues(t *testing.T) {
 	tests := []struct {
 		name string

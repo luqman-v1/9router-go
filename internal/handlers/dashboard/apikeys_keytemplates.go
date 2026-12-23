@@ -16,17 +16,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// Key Templates (issue #2707) — the named-template lifecycle beside the
-// per-key policy editor, ported from OmniRoute's key-templates: an operator
-// snapshots a live key's governance columns into a named template, previews
-// what a policy normalizes to, and creates templates from a policy body or
-// from a key. A template is a value, not a link: editing or deleting a key
-// never changes a template, and creating a template never touches a key.
-//
-// Like plans.go, this file is a sibling of apikeys_policy.go on purpose: the
-// policy columns a key carries are edited there, the named snapshots live
-// here, and the two must not collide.
-
 const (
 	// maxKeyTemplateNameLen and maxKeyTemplateDescriptionLen are OmniRoute's
 	// template bounds: the name rides on every listing, the description is
@@ -39,18 +28,12 @@ const (
 	keyTemplateMaxTTLOnceSeconds = 315_360_000
 )
 
-// keyTemplateWarning is one non-fatal observation about a snapshot: what it
-// means, and whether the operator must acknowledge it before a create
-// carrying it is accepted (409 ACKNOWLEDGEMENT_REQUIRED otherwise).
 type keyTemplateWarning struct {
 	Code                    string `json:"code"`
 	Message                 string `json:"message"`
 	RequiresAcknowledgement bool   `json:"requiresAcknowledgement"`
 }
 
-// keyTemplateIssue is one structured problem with a policy: where it sits,
-// what it is, and whether it blocks. Reference issues (a planId the plan
-// table no longer resolves) are reported, never a 500.
 type keyTemplateIssue struct {
 	Path     string `json:"path"`
 	Code     string `json:"code"`
@@ -66,9 +49,6 @@ func keyTemplateIssuef(path, code, message string, blocking bool) keyTemplateIss
 	return keyTemplateIssue{Path: path, Code: code, Message: message, Blocking: blocking}
 }
 
-// keyTemplatePolicyDoc is the template policy shape: every axis
-// HandleUpdateApiKey edits, all fields present so a policy is always complete
-// and never depends on server-side defaults. schemaVersion gates the shape.
 type keyTemplatePolicyDoc struct {
 	SchemaVersion  int                     `json:"schemaVersion"`
 	RateLimit      keyTemplatePolicyRate   `json:"rateLimit"`
@@ -103,18 +83,11 @@ type keyTemplatePolicyBudget struct {
 	HardCutoff  bool   `json:"hardCutoff"`
 }
 
-// keyTemplatePolicyExpiry is OmniRoute's relative-lifetime shape: a stored
-// fixed date is stale the moment it passes, so a snapshot converts it to a
-// lifetime counted from creation and warns about the conversion.
 type keyTemplatePolicyExpiry struct {
 	Mode       string `json:"mode"` // "none" | "relative"
 	TTLSeconds int64  `json:"ttlSeconds,omitempty"`
 }
 
-// keyTemplateView is the wire shape of one stored template. Policy is the
-// parsed document: a stored row that does not parse (or names a version this
-// build does not speak) errors before it becomes a view, which the LIST
-// handler turns into an `unreadable` entry instead of a 500.
 type keyTemplateView struct {
 	ID          string               `json:"id"`
 	Name        string               `json:"name"`
@@ -132,11 +105,6 @@ func derefInt(p *int) int {
 	return *p
 }
 
-// snapshotKeyTemplatePolicy captures one key's governance columns into a
-// template policy, port of OmniRoute's snapshotToTemplatePolicy for the axes
-// this fork carries. Expiry becomes a relative lifetime with warnings; the
-// key's name, note and metadata are annotations about that key, not policy,
-// and are deliberately not captured (OmniRoute's never-captured list).
 func snapshotKeyTemplatePolicy(key *models.APIKey, allowedModels []string, now time.Time) (keyTemplatePolicyDoc, []keyTemplateWarning) {
 	warnings := []keyTemplateWarning{}
 	doc := keyTemplatePolicyDoc{
@@ -206,10 +174,6 @@ func snapshotKeyTemplatePolicy(key *models.APIKey, allowedModels []string, now t
 	return doc, warnings
 }
 
-// normalizeKeyTemplatePolicy validates a submitted policy and returns the
-// normalized document plus its issues. A blocking issue refuses the request
-// (400 VALIDATION_FAILED); a non-blocking one (a stale reference) rides
-// along in the response body.
 func (h *DashboardHandler) normalizeKeyTemplatePolicy(doc keyTemplatePolicyDoc) (keyTemplatePolicyDoc, []keyTemplateIssue) {
 	issues := []keyTemplateIssue{}
 	add := func(path, message string) {
@@ -273,10 +237,6 @@ func (h *DashboardHandler) normalizeKeyTemplatePolicy(doc keyTemplatePolicyDoc) 
 	return doc, issues
 }
 
-// keyTemplateReferenceIssues reports the stale references a normalized or
-// snapshotted policy carries. The validation path already checks planId for
-// submitted policies; snapshots skip the blocking checks (the key's stored
-// columns were validated when they were written) and only need the refs.
 func (h *DashboardHandler) keyTemplateReferenceIssues(doc keyTemplatePolicyDoc) []keyTemplateIssue {
 	issues := []keyTemplateIssue{}
 	if doc.PlanID != "" {
@@ -288,9 +248,6 @@ func (h *DashboardHandler) keyTemplateReferenceIssues(doc keyTemplatePolicyDoc) 
 	return issues
 }
 
-// keyTemplateToView parses a stored row into the wire shape. A corrupt or
-// unsupported policy is an error the LIST caller turns into an `unreadable`
-// entry, so one bad row never hides the others.
 func keyTemplateToView(stored db.KeyTemplate) (keyTemplateView, error) {
 	var doc keyTemplatePolicyDoc
 	if err := json.Unmarshal([]byte(stored.Policy), &doc); err != nil {
@@ -310,8 +267,6 @@ func keyTemplateToView(stored db.KeyTemplate) (keyTemplateView, error) {
 	}, nil
 }
 
-// writeKeyTemplateError emits the structured error body OmniRoute's template
-// failure shape carries: {error, code, warnings?, issues?}.
 func writeKeyTemplateError(w http.ResponseWriter, status int, code, message string, warnings []keyTemplateWarning, issues []keyTemplateIssue) {
 	body := map[string]any{"error": message, "code": code}
 	if warnings != nil {
@@ -323,7 +278,6 @@ func writeKeyTemplateError(w http.ResponseWriter, status int, code, message stri
 	handlerutil.WriteJSON(w, status, body)
 }
 
-// HandleListKeyTemplates handles GET /api/key-templates → {templates, unreadable}.
 func (h *DashboardHandler) HandleListKeyTemplates(w http.ResponseWriter, r *http.Request) {
 	stored, err := h.Repo.ListKeyTemplates()
 	if err != nil {
@@ -345,9 +299,6 @@ func (h *DashboardHandler) HandleListKeyTemplates(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"templates": templates, "unreadable": unreadable})
 }
 
-// HandlePreviewKeyTemplate handles POST /api/key-templates/preview. A policy
-// body comes back normalized with its issues; a fromKeyId comes back as the
-// snapshot a create would take. No key is created and no template stored.
 func (h *DashboardHandler) HandlePreviewKeyTemplate(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -384,8 +335,6 @@ func (h *DashboardHandler) HandlePreviewKeyTemplate(w http.ResponseWriter, r *ht
 	}
 }
 
-// previewKeyTemplateFromKey answers the snapshot a create-from-key would
-// take, including its warnings and reference issues.
 func (h *DashboardHandler) previewKeyTemplateFromKey(w http.ResponseWriter, r *http.Request, keyID string) {
 	doc, warnings, status, code, err := h.snapshotKeyPolicyForTemplate(keyID)
 	if err != nil {
@@ -399,9 +348,6 @@ func (h *DashboardHandler) previewKeyTemplateFromKey(w http.ResponseWriter, r *h
 	})
 }
 
-// snapshotKeyPolicyForTemplate loads one key and snapshots its policy.
-// status/code carry the HTTP answer for the two refusable shapes: an unknown
-// key (404 KEY_NOT_FOUND) and a storage failure (500).
 func (h *DashboardHandler) snapshotKeyPolicyForTemplate(keyID string) (keyTemplatePolicyDoc, []keyTemplateWarning, int, string, error) {
 	key, err := h.Repo.GetApiKeyByID(keyID)
 	if err != nil {
@@ -418,10 +364,6 @@ func (h *DashboardHandler) snapshotKeyPolicyForTemplate(keyID string) (keyTempla
 	return doc, warnings, 0, "", nil
 }
 
-// HandleCreateKeyTemplate handles POST /api/key-templates. The body either
-// carries a policy or names a source key (fromKeyId) to snapshot; exactly one
-// of the two. acknowledge lists the warning codes the operator has accepted,
-// and a from-key create holding unacknowledged warnings is refused with 409.
 func (h *DashboardHandler) HandleCreateKeyTemplate(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -543,10 +485,6 @@ func pendingCodes(warnings []keyTemplateWarning) []string {
 	return codes
 }
 
-// storeKeyTemplate inserts the row and reads it back as the wire shape. The
-// name conflict is the typed 409-class storage error. message carries the
-// HTTP body text (not an error value, so the display wording is free to be
-// a sentence).
 func (h *DashboardHandler) storeKeyTemplate(name, description, policyJSON, sourceKeyID string) (keyTemplateView, int, string, string) {
 	id := uuid.New().String()
 	err := h.Repo.CreateKeyTemplate(db.KeyTemplate{

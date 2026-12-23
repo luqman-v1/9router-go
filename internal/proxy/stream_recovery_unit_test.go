@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// The unit tests pin the pure primitives; the executor tests
-// (internal/proxy/executor/stream_recovery_test.go) drive the wire contract.
-
 func TestHoldbackBufferCommitsOnClock(t *testing.T) {
 	now := time.Unix(0, 0)
 	h := NewHoldbackBuffer(func() time.Time { return now })
@@ -135,8 +132,6 @@ func TestRecoverableStreamGivesUpAfterBudget(t *testing.T) {
 	}
 }
 
-// replayReader serves each chunk once, then EOF — a reader that returns
-// data+EOF on separate calls the way a socket does.
 type replayReader struct {
 	chunks [][]byte
 	i      int

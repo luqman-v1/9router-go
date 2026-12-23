@@ -40,9 +40,6 @@ func NewLoop(checker Checker, config func() Config, accounts AccountSource, ledg
 	return &Loop{checker: checker, config: config, accounts: accounts, ledger: ledger, now: time.Now}
 }
 
-// Run blocks until ctx is cancelled. The first tick runs immediately on boot
-// so a claim missed while the gateway was down is recovered without waiting a
-// full interval.
 func (l *Loop) Run(ctx context.Context) {
 	if l == nil || l.checker == nil {
 		return

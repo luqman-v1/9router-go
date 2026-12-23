@@ -70,8 +70,6 @@ func freebuffThirdPartyRefusal(body []byte) bool {
 	return false
 }
 
-// newThirdPartyClientError reports that Freebuff refuses this client on
-// anti-abuse grounds and records the attempt against the account.
 func newThirdPartyClientError(w http.ResponseWriter, strikes, limit int) *proxy.UpstreamError {
 	msg := "Freebuff refuses third-party clients: its free mode only serves the official Freebuff CLI, Freebuff Desktop and freebuff.com."
 	if strikes > 0 {
@@ -101,7 +99,6 @@ func newThirdPartyClientError(w http.ResponseWriter, strikes, limit int) *proxy.
 	}
 }
 
-// newCountryBlockedError reports that Freebuff refuses this region.
 func newCountryBlockedError(w http.ResponseWriter, countryCode, reason string) *proxy.UpstreamError {
 	msg := "Freebuff refuses this region for this account."
 	if reason != "" {
@@ -136,16 +133,6 @@ func requestFreebuffSession(ctx context.Context, client *http.Client, baseURL, t
 	return requestFreebuffSessionWithStore(ctx, nil, client, baseURL, token, model, headers)
 }
 
-// requestFreebuffSessionWithStore admits exactly one session per token+model
-// across all processes sharing the lease store:
-//
-//  1. Re-read the lease inside the claim mutex: a sibling process may have
-//     admitted while we waited — then follow its instanceId, POST nothing.
-//  2. Otherwise POST one admission, then Acquire the lease. Losing the
-//     acquire race means a sibling won concurrently: drop our admission?
-//     No — the server keeps the LAST admitted instance, so the loser must
-//     re-read and follow the winner instead of using its own instanceId.
-//  3. With a nil store the lease steps are skipped (single-process mode).
 func requestFreebuffSessionWithStore(ctx context.Context, store LeaseStore, client *http.Client, baseURL, token, model string, headers map[string]string) (*freebuffSession, error) {
 	if store != nil {
 		freebuffClaimMu.Lock()
@@ -172,8 +159,6 @@ func requestFreebuffSessionWithStore(ctx context.Context, store LeaseStore, clie
 	return sess, nil
 }
 
-// newFreebuffInstanceID mints the id an admission carries: the CLI builds
-// `cli:` + a uuid v4 per attempt, and the server binds the purchase to it.
 func newFreebuffInstanceID() string {
 	return freebuffInstancePrefix + uuid.NewString()
 }

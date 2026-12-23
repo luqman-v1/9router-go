@@ -16,19 +16,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Issue #121: every Qoder chat request answered
-//
-//	400 [FAIL]node:agent_router msg:None flow nodes found for router agent_router
-//
-// because ForwardQoder signed and forwarded the client's OpenAI body verbatim.
-// Qoder's agent_chat_generation routes to a node that has no flow for an
-// OpenAI request. These tests pin the rewrite that fixes it, and the wire
-// details that have to hold or the gateway fails the same way in a new guise:
-// the Qoder payload shape, the Encode=1 flag, the header set, and — most
-// importantly — that the COSY signature covers the *encoded* bytes.
-
-// qoderSeedCatalog installs a model_config for creds, so a test does not have
-// to stand up a model list.
 func qoderSeedCatalog(t *testing.T, creds QoderCosyCreds, region QoderRegion, configs map[string]map[string]any) {
 	t.Helper()
 	qoderCatalogMu.Lock()
@@ -49,7 +36,6 @@ func qoderSeedCatalog(t *testing.T, creds QoderCosyCreds, region QoderRegion, co
 	})
 }
 
-// qoderRecordingServer captures the outbound request and answers with sse.
 type qoderCapture struct {
 	Body    []byte
 	Query   string
@@ -69,10 +55,6 @@ func qoderCaptureServer(t *testing.T, sse string) (*httptest.Server, *qoderCaptu
 	return srv, got
 }
 
-// qoderDecodeCaptured reverses QoderEncodeBody so a test can assert on the
-// payload Qoder actually receives. It is the inverse of the encode step, not a
-// reimplementation of the standard alphabet mapping: the substituted bytes are
-// mapped back through the same table.
 func qoderDecodeCaptured(t *testing.T, encoded []byte) map[string]any {
 	t.Helper()
 	// Rebuild the inverse substitution table.
@@ -230,13 +212,10 @@ func TestForwardQoder_SendsQoderPayloadNotOpenAIBody(t *testing.T) {
 	}
 }
 
-// Qoder routes the chat by model_config.source: the catalog's "system" puts
-// the request in the managed lane, which answers 10605 (queued, p3) for a
-// free model whenever that lane is busy — measured live, the identical
-// payload with the field absent (or "user") is served immediately. The echoed
-// entry must therefore carry everything EXCEPT source, while X-Model-Source
-// keeps reporting the catalog value.
-func TestForwardQoder_StripsSourceFromChatModelConfig(t *testing.T) {
+// Qoder routes by model_config.source: without the catalog's "system" field
+// it ignores the selected model_config and falls back to Qwen3-Max, so the
+// echoed entry keeps source while X-Model-Source still reports the catalog value.
+func TestForwardQoder_KeepsSourceInChatModelConfig(t *testing.T) {
 	creds := QoderCosyCreds{UserID: "user-1", AuthToken: "auth-token", MachineID: "machine-1"}
 	qoderSeedCatalog(t, creds, QoderRegionIntl, map[string]map[string]any{
 		"dfmodel": {"key": "dfmodel", "source": "system", "display_name": "DeepSeek-Flash", "is_free": true, "max_input_tokens": 1000000.0, "is_reasoning": true},
@@ -258,8 +237,8 @@ func TestForwardQoder_StripsSourceFromChatModelConfig(t *testing.T) {
 
 	payload := qoderDecodeCaptured(t, got.Body)
 	modelConfig, _ := payload["model_config"].(map[string]any)
-	if _, present := modelConfig["source"]; present {
-		t.Errorf(`model_config still carries "source" — Qoder routes source:"system" into the managed queue lane`)
+	if got := modelConfig["source"]; got != "system" {
+		t.Errorf("model_config source = %v, want system (missing source falls back to Qwen3-Max)", got)
 	}
 	if modelConfig["key"] != "dfmodel" || modelConfig["is_free"] != true || modelConfig["max_input_tokens"] != 1000000.0 {
 		t.Errorf("model_config lost catalog fields: %v", modelConfig)
@@ -311,7 +290,6 @@ func TestForwardQoder_DerivesStableIdentities(t *testing.T) {
 	}
 }
 
-// qoderIdentities is the subset of a built payload the identity test asserts on.
 type qoderIdentities struct {
 	QoderKey  string
 	RequestID string

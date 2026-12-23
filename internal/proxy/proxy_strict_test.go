@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// newPoolTransport builds the transport shape the chat handler caches per
-// proxy URL: one pooled client that dials the assigned proxy.
 func newPoolTransport(proxyURL string) *http.Transport {
 	tr := constants.DefaultHTTPTransportConfig.NewTransport()
 	u, err := url.Parse(proxyURL)
@@ -119,7 +117,6 @@ func TestDoRequestStrictProxyRefusesWhenProxyIsUnreachable(t *testing.T) {
 	}
 }
 
-// closedProxyPort returns an address nothing listens on.
 func closedProxyPort(t *testing.T) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

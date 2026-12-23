@@ -12,14 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// The usage dashboard serves the Details section (issue #280): lifetime cards,
-// the activity heatmap, and the node-health table. The heatmap is a fixed
-// trailing-year window, node health a fixed trailing 7 days, and the cards are
-// lifetime totals except the cache-hit rate, which reuses the same trailing
-// 7-day history the Top Model card reads — ported from techysy/10router's
-// getUsageDashboard.
-
-// dashboardDailyPoint is one heatmap cell.
 type dashboardDailyPoint struct {
 	Date     string  `json:"date"`
 	Requests int64   `json:"requests"`
@@ -27,14 +19,12 @@ type dashboardDailyPoint struct {
 	Cost     float64 `json:"cost"`
 }
 
-// dashboardTopModel is the "Most Used Model" card payload.
 type dashboardTopModel struct {
 	Model    string `json:"model"`
 	Provider string `json:"provider,omitempty"`
 	Tokens   int64  `json:"tokens"`
 }
 
-// dashboardLifetime carries the lifetime cards' numbers.
 type dashboardLifetime struct {
 	TotalRequests int64              `json:"totalRequests"`
 	TotalTokens   int64              `json:"totalTokens"`
@@ -47,9 +37,6 @@ type dashboardLifetime struct {
 	SuccessRate   *float64           `json:"successRate"`
 }
 
-// dashboardNode is one node-health row (a provider, or a model under it).
-// Score is null when the row has no latency sample at all: missing data is
-// not a neutral score, it is no score, and such rows stay out of the ranking.
 type dashboardNode struct {
 	Name             string   `json:"name,omitempty"`
 	Model            string   `json:"model,omitempty"`
@@ -109,8 +96,6 @@ func speedScoreFromTps(tps float64) int {
 	}
 }
 
-// computeScore weighs success 60%, latency 20%, speed 20%. A missing axis
-// takes a neutral 50 rather than being rewarded with the success rate.
 func computeScore(successRate float64, latencyScore, speedScore *int) int {
 	ls := 50
 	if latencyScore != nil {
@@ -123,8 +108,6 @@ func computeScore(successRate float64, latencyScore, speedScore *int) int {
 	return int(math.Round(successRate*0.6 + float64(ls)*0.2 + float64(ss)*0.2))
 }
 
-// dashboardDaily parses the usageDaily rollup into the trailing-year heatmap
-// window and the lifetime aggregates over every recorded day.
 func dashboardDaily(rows []db.UsageDailyRow, now time.Time) ([]dashboardDailyPoint, *dashboardLifetime) {
 	type dayData struct {
 		Requests         int64   `json:"requests"`
@@ -210,7 +193,6 @@ func dashboardDaily(rows []db.UsageDailyRow, now time.Time) ([]dashboardDailyPoi
 	return points, lifetime
 }
 
-// dayDiff is the whole-day distance between two YYYY-MM-DD keys.
 func dayDiff(later, earlier string) int {
 	a, err1 := time.Parse("2006-01-02", later)
 	b, err2 := time.Parse("2006-01-02", earlier)
@@ -220,18 +202,12 @@ func dayDiff(later, earlier string) int {
 	return int(a.Sub(b) / (24 * time.Hour))
 }
 
-// perfAgg accumulates latency observations per provider (and per model).
 type perfAgg struct {
 	sum, count          int64
 	ttftSum, ttftCount  int64
 	tokensSum, durMsSum int64
 }
 
-// detailPerf is the requestDetails observation the perf feed reads. The
-// numbers arrive from the repository, which reads them out of the stored
-// payload: the payload itself carries the request messages and the response
-// body, and shipping it for every retained request made this read scale with
-// the size of the stored traffic.
 type detailPerf struct {
 	Latency struct {
 		TTFT  int64 `json:"ttft"`
@@ -243,7 +219,6 @@ type detailPerf struct {
 	} `json:"tokens"`
 }
 
-// detailPerfFromRow turns a stored observation into the shape the fold reads.
 func detailPerfFromRow(row db.RequestDetailPerfRow) detailPerf {
 	var p detailPerf
 	p.Latency.TTFT = row.TTFTMs
@@ -253,11 +228,6 @@ func detailPerfFromRow(row db.RequestDetailPerfRow) detailPerf {
 	return p
 }
 
-// foldPerf adds one latency observation to an accumulator, deriving the
-// streaming duration. A burst faster than 300 tok/s is a buffered flush (the
-// whole answer arrived at once), so the end-to-end total is the honest
-// duration there — dampening that keeps fast-but-honest streams from
-// triggering false alerts.
 func foldPerf(agg *perfAgg, p detailPerf) {
 	if p.Latency.Total <= 0 {
 		return
@@ -315,9 +285,6 @@ func (a *perfAgg) avgSpeed() *float64 {
 	return &v
 }
 
-// dashboardPerf indexes the requestDetails ring by provider and by
-// provider|model. The ring is the gateway's only per-request latency source
-// (usageHistory meta carries none), so health covers the retained window.
 func dashboardPerf(rows []db.RequestDetailPerfRow) (node, model map[string]*perfAgg) {
 	node, model = map[string]*perfAgg{}, map[string]*perfAgg{}
 	fold := func(m map[string]*perfAgg, k string, p detailPerf) {
@@ -336,9 +303,6 @@ func dashboardPerf(rows []db.RequestDetailPerfRow) (node, model map[string]*perf
 	return node, model
 }
 
-// buildDashboardNodes turns group rows into scored node rows, keeping only
-// entries with at least minRequests of traffic. Rows without a health score
-// (no latency sample) sort last and the frontend drops them from the list.
 func buildDashboardNodes(rows []db.UsageGroupRow, perf map[string]*perfAgg, minRequests int, asModel bool) []dashboardNode {
 	var out []dashboardNode
 	for _, row := range rows {

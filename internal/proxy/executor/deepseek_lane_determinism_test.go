@@ -10,10 +10,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// The deepseek rewrite chains must serialize deterministically end to end, or
-// DeepSeek's byte-prefix prompt cache misses on every request. These tests call
-// the real functions on the real lane order; no provider is contacted.
-
 func distinctBodies(t *testing.T, n int, build func() []byte) int {
 	t.Helper()
 	seen := map[string]struct{}{}

@@ -6,17 +6,6 @@ import (
 	"sync/atomic"
 )
 
-// Live switches for the transparent stream-recovery stack (issue #2713).
-// Both default OFF: holding the opening SSE window adds up to a holdback
-// window of time-to-first-token latency on every streaming request, so a
-// feature only runs when an operator opts in.
-//
-// Precedence is env-wins: a set STREAM_RECOVERY_ENABLED /
-// STREAM_LENGTH_CONTINUATION_ENABLED overrides the database setting in either
-// direction, so an operator can force a feature on or off without a settings
-// write. The database values arrive through UpdateStreamRecoverySettings at
-// boot and on every dashboard settings write, so a toggle applies to the next
-// request without a restart.
 var (
 	streamRecoveryLive     atomic.Bool
 	lengthContinuationLive atomic.Bool

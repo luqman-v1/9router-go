@@ -20,8 +20,6 @@ import (
 // exchange are JSON (not form-encoded) and every request carries the CLI's
 // own User-Agent, which the Console rejects the default Go agent without.
 
-// opencodeConsoleAPIBase is a var, not a const, so tests can point the flow
-// at an httptest server instead of the vendor host.
 var opencodeConsoleAPIBase = "https://opencode.ai/console"
 
 const (
@@ -41,9 +39,6 @@ const (
 	opencodeConsolePollIntervalSeconds = 5
 )
 
-// opencodeConsoleStart asks the Console for a device code. The request body
-// carries supports_org_scope so an organization member signs in with the
-// workspace scope the CLI requests.
 func opencodeConsoleStart(ctx context.Context) (map[string]any, error) {
 	data, status, err := opencodeConsolePostJSON(ctx, "/auth/device/code", map[string]any{
 		"client_id":          opencodeConsoleClientID,
@@ -83,9 +78,6 @@ func opencodeConsoleStart(ctx context.Context) (map[string]any, error) {
 	}, nil
 }
 
-// opencodeConsolePoll trades the device code for the Console token pair.
-// authorization_pending / slow_down keep the modal polling; a rejected or
-// expired grant surfaces under the names the modal already stops on.
 func opencodeConsolePoll(ctx context.Context, code string) (deviceTokens, error) {
 	var t deviceTokens
 	data, status, err := opencodeConsolePostJSON(ctx, "/auth/device/token", map[string]any{
@@ -146,15 +138,12 @@ func opencodeConsolePoll(ctx context.Context, code string) (deviceTokens, error)
 	return t, nil
 }
 
-// opencodeConsolePostJSON issues one JSON POST carrying the CLI agent; the
-// shared helpers already set the JSON content and accept types.
 func opencodeConsolePostJSON(ctx context.Context, path string, body any) (map[string]any, int, error) {
 	return postJSON(ctx, opencodeConsoleAPIBase+path, body, map[string]string{
 		"User-Agent": opencodeConsoleUserAgent,
 	})
 }
 
-// opencodeConsoleGetJSON issues one authenticated member read.
 func opencodeConsoleGetJSON(ctx context.Context, path, accessToken string) (map[string]any, int, error) {
 	return getJSON(ctx, opencodeConsoleAPIBase+path, map[string]string{
 		"Authorization": "Bearer " + accessToken,
@@ -197,9 +186,6 @@ func opencodeConsoleOrg(ctx context.Context, accessToken, wantID string) (string
 	return strVal(orgs[0], "id"), strVal(orgs[0], "name")
 }
 
-// opencodeConsoleOrgs reads the member's workspaces. The Console answers the
-// orgs route as a bare array; an {"orgs":[…]} envelope is tolerated so a
-// wrapper change cannot silently drop the workspace scope.
 func opencodeConsoleOrgs(ctx context.Context, accessToken string) []map[string]any {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, opencodeConsoleAPIBase+"/api/orgs", nil)
 	if err != nil {

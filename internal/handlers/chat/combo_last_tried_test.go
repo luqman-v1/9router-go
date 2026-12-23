@@ -101,10 +101,6 @@ func TestComboTimeoutSparesLastTriedCandidate(t *testing.T) {
 	}
 }
 
-// seedComboLastEntryLocked builds the #776 fixture: a three-member combo whose
-// final entry belongs to a provider whose only connection is model-locked, so
-// the loop skips that entry entirely and the second member is the last one it
-// actually tries.
 func seedComboLastEntryLocked(t *testing.T, comboName, fastURL, slowURL string) *db.Repo {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)
@@ -223,10 +219,6 @@ func TestComboTimeoutTracksMembersThePassPutsOutOfReach(t *testing.T) {
 	}
 }
 
-// seedComboReach builds a combo over the given models with one deepseek
-// connection that answers 429 and one groq connection that answers slowly. A
-// provider named in the combo with no seeded connection exercises the
-// no-connection shape.
 func seedComboReach(t *testing.T, comboName string, models []string, limitedURL, slowURL string) *db.Repo {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)

@@ -9,8 +9,6 @@ func hasLookaround(p string) bool {
 	return strings.Contains(p, "(?=") || strings.Contains(p, "(?!") || strings.Contains(p, "(?<=") || strings.Contains(p, "(?<!")
 }
 
-// isValidRegex reports whether pattern is a valid regex constraint without lookarounds
-// (lookarounds are rejected by OpenAI, DeepSeek, and strict JSON Schema validators).
 func isValidRegex(pattern string) bool {
 	if hasLookaround(pattern) {
 		return false
@@ -19,8 +17,6 @@ func isValidRegex(pattern string) bool {
 	return err == nil
 }
 
-// stripPatterns recursively strips invalid pattern regex constraints from a JSON Schema node.
-// Properties is special-cased because its keys are arbitrary property names.
 func stripPatterns(schema any, removed *int) any {
 	switch v := schema.(type) {
 	case []any:
@@ -152,10 +148,6 @@ func NormalizeToolSchemasForProvider(provider string, tools []any) ([]any, int) 
 	return normalized, removed
 }
 
-// stripAgentIsolation removes the "isolation" property from the Agent tool schema
-// for non-Anthropic providers (Codex, OpenAI, DeepSeek, etc.).
-// Models outside Anthropic frequently over-interpret the "worktree" enum and defensive
-// instructions, leading to recursive no-op/blocked probing loops.
 func stripAgentIsolation(schema any, removed *int) any {
 	m, ok := schema.(map[string]any)
 	if !ok {

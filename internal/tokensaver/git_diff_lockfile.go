@@ -7,12 +7,8 @@ import (
 	"strings"
 )
 
-// lockfileMinBodyLines is the longest hunk body the filter leaves verbatim:
-// hunks with more body lines than this collapse to the +/- counter.
 const lockfileMinBodyLines = 20
 
-// lockfileBasenames are the dependency lockfiles whose diff bodies are never
-// actionable line by line — only the shape (+N/−M) is.
 var lockfileBasenames = map[string]bool{
 	"package-lock.json":   true,
 	"npm-shrinkwrap.json": true,
@@ -38,16 +34,6 @@ func isLockfilePath(p string) bool {
 	return lockfileBasenames[strings.ToLower(path.Base(p))]
 }
 
-// collapseGitDiffLockfile replaces the body of every lockfile hunk longer than
-// lockfileMinBodyLines lines with one counter per hunk:
-//
-//	... (lockfile: +N −M lines elided)
-//
-// diff --git headers, @@ hunk headers and every hunk of a non-lockfile file
-// pass through verbatim; hunks at or under the threshold pass through
-// untouched, and a diff with no qualifying lockfile hunk is returned
-// byte-identical. It runs before git-diff.json's line cap, so the collapse —
-// not the cap — decides what a lockfile-heavy diff costs.
 func collapseGitDiffLockfile(s string) (string, bool) {
 	if !strings.Contains(s, "diff --git ") {
 		return s, false

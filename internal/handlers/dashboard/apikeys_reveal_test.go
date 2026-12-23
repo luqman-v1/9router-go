@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// createTestKey mints a key through the handler and returns its id and the
-// plaintext the create call disclosed.
 func createTestKey(t *testing.T, router http.Handler, name string) (id, full string) {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{"name": name})
@@ -33,9 +31,6 @@ func createTestKey(t *testing.T, router http.Handler, name string) (id, full str
 	return id, full
 }
 
-// listKeys reads GET /api/keys and returns the single row, failing when the
-// list is not exactly one key — an absent key would make the assertions below
-// pass for the wrong reason.
 func listKeys(t *testing.T, router http.Handler) map[string]any {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/keys", nil)

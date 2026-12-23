@@ -21,7 +21,6 @@ import (
 	"9router/proxy/internal/proxy/cursorsession"
 )
 
-// cursorTestDpopJWK builds a fresh P-256 private JWK and its signer.
 func cursorTestDpopJWK(t *testing.T) (cursorsession.DPoPJWK, *ecdsa.PrivateKey) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -352,14 +351,12 @@ func cursorGzipBytes(t *testing.T, b []byte) []byte {
 	return buf.Bytes()
 }
 
-// cursorJWKAsAny presents a JWK the way a connection row stores it.
 func cursorJWKAsAny(jwk cursorsession.DPoPJWK) map[string]any {
 	return map[string]any{
 		"kty": jwk.Kty, "crv": jwk.Crv, "x": jwk.X, "y": jwk.Y, "d": jwk.D,
 	}
 }
 
-// cursorVerifyRawSig checks a JOSE raw R||S ES256 signature.
 func cursorVerifyRawSig(t *testing.T, pub *ecdsa.PublicKey, digest, sig []byte) bool {
 	t.Helper()
 	if len(sig) != 64 {

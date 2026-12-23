@@ -29,8 +29,6 @@ import (
 // is read from the response a real client of that endpoint would see rather
 // than from a private copy of the forwarding logic.
 
-// testModelTimeout bounds one probe. A provider that never answers (no chat
-// lane, a STT model handed an upload it cannot read) must not hold the button.
 const testModelTimeout = 45 * time.Second
 
 const (
@@ -74,17 +72,6 @@ func (h *MediaHandler) HandleTestModel(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, h.probeModel(r, req.Model, req.Kind))
 }
 
-// ProbeModelForHealth runs one probe for the model-health scheduler.
-//
-// It is the same probe the dashboard's Test button runs, reached through a
-// method rather than the HTTP handler so the scheduler does not have to build
-// a request and parse a response to ask one question. The verdict is
-// identical, which is the point: a model the scheduler judges dead is a model
-// the operator would also see fail.
-//
-// The kind is always the LLM default. The scheduler watches chat models —
-// image, audio and video rows are filtered out before they become candidates
-// — so there is no kind to dispatch on here.
 func (h *MediaHandler) ProbeModelForHealth(ctx context.Context, model string) testModelResult {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/models/test", nil)
 	if err != nil {
@@ -120,7 +107,6 @@ func (h *MediaHandler) probeModel(r *http.Request, model, kind string) testModel
 	return result
 }
 
-// dispatchProbe hands the probe to the handler that owns the kind.
 func (h *MediaHandler) dispatchProbe(rec *httptest.ResponseRecorder, probe *http.Request, kind string) {
 	switch kind {
 	case "embedding":
@@ -153,8 +139,6 @@ func isProbeKind(kind string) bool {
 	return false
 }
 
-// probePath names the endpoint a probe is dispatched through, so a failure
-// reads as "the wrong lane" instead of an anonymous probe.
 func probePath(kind string) string {
 	switch kind {
 	case "embedding":
@@ -173,16 +157,11 @@ func probePath(kind string) string {
 	return "/chat/completions"
 }
 
-// probePayload is a probe body plus the content type it must be sent with.
-// Multipart probes carry their own type, which is why it is not a constant.
 type probePayload struct {
 	body        io.Reader
 	contentType string
 }
 
-// probeFor builds the request the named kind would receive from a real client.
-// The payloads ask something the provider can actually answer: a probe that
-// asks for nothing answers a working credential with a false failure.
 func probeFor(kind, model string) probePayload {
 	switch kind {
 	case "embedding":
@@ -250,9 +229,6 @@ func jsonProbe(payload map[string]any) probePayload {
 	return probePayload{body: bytes.NewReader(encoded), contentType: "application/json"}
 }
 
-// silentWAV builds a 250 ms silent 16 kHz mono WAV. A provider rejects an
-// empty or wrong-format upload, and that rejection would report the credential
-// as broken when the model itself is fine.
 func silentWAV() []byte {
 	const (
 		sampleRate    = 16000
@@ -293,7 +269,6 @@ type testModelResult struct {
 	ResetAt   string `json:"resetAt,omitempty"`
 }
 
-// readProbeResult decides pass or fail from the probe response.
 func readProbeResult(rec *httptest.ResponseRecorder, kind string) testModelResult {
 	status := rec.Code
 	body, _ := io.ReadAll(io.LimitReader(rec.Body, probeBodyReadCap))

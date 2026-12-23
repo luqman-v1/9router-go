@@ -16,8 +16,6 @@ func toolsPrefs() map[string]any {
 	return map[string]any{"require_parameters": true}
 }
 
-// toolsBody is a chat request that sends a tool declaration, so the gateway's
-// own detection reports a `tools` requirement.
 func toolsBody(model string, prefs map[string]any) map[string]any {
 	return map[string]any{
 		"model":    model,
@@ -146,11 +144,6 @@ func TestRequireParametersAbsentLeavesTheRequestAlone(t *testing.T) {
 	}
 }
 
-// anthropicToolsBody is a Claude-Code-shaped /v1/messages request: the tool
-// array carries the native Anthropic shape — a name and an input_schema,
-// with neither a "type":"function" wrapper nor an OpenAI function member.
-// The capability detector once skipped that shape entirely, so a steer sent
-// on this surface filtered nothing.
 func anthropicToolsBody(model string, prefs map[string]any) map[string]any {
 	body := claudeMessagesBody(model, false)
 	body["tools"] = []map[string]any{{
@@ -198,7 +191,6 @@ func TestRequireParametersCoversNativeAnthropicTools(t *testing.T) {
 	}
 }
 
-// containsAll reports whether s carries every substring.
 func containsAll(s string, subs ...string) bool {
 	for _, sub := range subs {
 		if sub != "" && !strings.Contains(s, sub) {

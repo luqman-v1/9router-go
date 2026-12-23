@@ -26,12 +26,6 @@ import (
 // completion first, so what gets parsed is always whole JSON — the same guarantee
 // the native API gives, since it does not stream tool arguments either.
 
-// deepSeekToolSpec is one declared tool.
-//
-// `Parameters` is raw JSON because clients disagree about it: the OpenAI shape
-// sends a JSON Schema object, while several SDKs stringify it first. Typing it as
-// a string would reject the common form outright, so both are accepted and
-// normalised where the schema is rendered.
 type deepSeekToolSpec struct {
 	Type     string `json:"type"`
 	Function struct {
@@ -41,17 +35,6 @@ type deepSeekToolSpec struct {
 	} `json:"function"`
 }
 
-// UnmarshalJSON accepts both tool declaration spellings and folds them into the
-// same shape, so nothing downstream has to know which one arrived.
-//
-// OpenAI wraps the declaration: {"type":"function","function":{...}}. The
-// Claude/Anthropic spelling puts name, description and input_schema at the top
-// level with no wrapper, and clients send it just as readily.
-//
-// The flat shape used to parse into a spec whose Function.Name was empty. The
-// prompt builder skips those, so the model was told about no tools at all,
-// reached for its native DSML instead, and the markup reached the client as if
-// it were the answer — the client had no call to run and no question answered.
 func (s *deepSeekToolSpec) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Type     string `json:"type"`
@@ -91,7 +74,6 @@ func (s *deepSeekToolSpec) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// deepSeekToolRequest is one call recovered from the model's answer.
 type deepSeekToolRequest struct {
 	Name      string
 	Arguments string
@@ -100,10 +82,6 @@ type deepSeekToolRequest struct {
 	Raw string
 }
 
-// deepSeekSchemaText renders a declared schema for the prompt, accepting either
-// shape and falling back to a permissive one. A schema that cannot be read is
-// replaced rather than dropped: a less constrained call is recoverable, while a
-// tool the model was never told about is not.
 func deepSeekSchemaText(raw jsontext.Value) string {
 	if len(raw) == 0 {
 		return `{"type":"object","properties":{}}`
@@ -163,17 +141,6 @@ func deepSeekBoundSchemaText(raw jsontext.Value, nonce ...string) string {
 	return string(encoded)
 }
 
-// deepSeekRenderTools folds the declared tools into prompt text.
-//
-// The schema is emitted as JSON rather than prose because a model reproducing a
-// schema it has only seen in prose returns a differently-shaped object more often
-// than not.
-//
-// Every schema carries a `_nonce` property bound to this request's nonce, and the
-// instructions require it in the reply. The binding is the difference between a
-// tool call and a quoted one: a client that pastes an example envelope into the
-// chat has shown the model a shape it must not repeat, and only a value the
-// client never sees tells the parser which envelope is the model's own.
 func deepSeekRenderTools(tools []deepSeekToolSpec, nonce ...string) string {
 	var b strings.Builder
 	b.WriteString("You have access to the following tools.\n\n<tools>\n")
@@ -236,22 +203,6 @@ func deepSeekRenderTools(tools []deepSeekToolSpec, nonce ...string) string {
 	return b.String()
 }
 
-// deepSeekExtractToolCalls recovers every tool call from the model's answer.
-//
-// The prompt asks for JSON and the model usually complies, but these models also
-// have a native tool syntax they reach for on their own. Both are read here, and
-// DSML is tried first: it is unambiguous, where a JSON-shaped object sitting in
-// prose has to be guessed at.
-//
-// A plural answer, not a singular one: a model asked about two cities writes two
-// invokes in a single reply. Returning only the first would cost the client a
-// round trip per call and leave the rest of the block in the answer as markup.
-//
-// It is deliberately conservative. Every call must name one of the tools the
-// client declared, in either dialect. Anything else — prose, an undeclared name,
-// malformed JSON — returns nothing and reaches the client as ordinary content.
-// Guessing here would turn a failed parse into an invocation the client then
-// acts on.
 func deepSeekExtractToolCalls(text string, tools []deepSeekToolSpec, nonce ...string) []deepSeekToolRequest {
 	binding := ""
 	if len(nonce) > 0 {
@@ -281,7 +232,6 @@ func deepSeekExtractToolCalls(text string, tools []deepSeekToolSpec, nonce ...st
 	return cleaned
 }
 
-// deepSeekJSONToolCalls reads every JSON object in the answer as a tool call.
 func deepSeekJSONToolCalls(answer string, tools []deepSeekToolSpec) []deepSeekToolRequest {
 	objects := deepSeekFindJSONObjects(answer)
 	calls := make([]deepSeekToolRequest, 0, len(objects))
@@ -296,7 +246,6 @@ func deepSeekJSONToolCalls(answer string, tools []deepSeekToolSpec) []deepSeekTo
 	return calls
 }
 
-// deepSeekParseJSONCall reads one JSON object as a tool call.
 func deepSeekParseJSONCall(obj string, tools []deepSeekToolSpec) (deepSeekToolRequest, bool) {
 	var call struct {
 		Name      string         `json:"name"`
@@ -327,9 +276,6 @@ func deepSeekParseJSONCall(obj string, tools []deepSeekToolSpec) (deepSeekToolRe
 	return deepSeekToolRequest{Name: call.Name, Arguments: encoded, Raw: obj}, true
 }
 
-// deepSeekToolDeclared reports whether the client asked for this tool. A model
-// inventing a tool name is the most damaging failure mode here, so it is
-// rejected rather than forwarded.
 func deepSeekToolDeclared(name string, tools []deepSeekToolSpec) bool {
 	for _, tool := range tools {
 		if tool.Function.Name == name {
@@ -339,51 +285,17 @@ func deepSeekToolDeclared(name string, tools []deepSeekToolSpec) bool {
 	return false
 }
 
-// deepSeekValidJSON reports whether s is one complete JSON value.
-//
-// There is no exported validity predicate, so this round-trips through a scratch
-// value. It matters because a truncated tool call is the failure this file exists
-// to prevent: a streaming reader accepts `{"name":"x","arguments":{"` and
-// silently yields a half-built call.
 func deepSeekValidJSON(s string) bool {
 	var scratch jsontext.Value
 	return json.Unmarshal([]byte(s), &scratch) == nil
 }
 
-// deepSeekToolCallID mints a call id that is unique within the process.
-//
-// The clock is not a source of uniqueness here. The previous version derived the
-// id from time.Now().UnixNano() % 1_000_000, and two calls minted in the same
-// turn landed on the same value every time: a Windows clock advances in coarse
-// steps of hundreds of microseconds, so both calls were stamped identically. A
-// client that groups parallel calls by id — which is the natural reading of a
-// field called `id` — then merged two tool calls into one, and the concatenated
-// argument objects were rejected before any of them ran ("Unexpected trailing
-// characters at position 2, Raw JSON: {}{}").
-//
-// A counter is the right tool: it cannot repeat, and the name is kept in the id
-// so a log line names the tool that was called.
 func deepSeekToolCallID(name string) string {
 	return "call_" + name + "_" + strconv.FormatUint(deepSeekToolCallSeq.Add(1), 10)
 }
 
-// deepSeekToolCallSeq numbers every call the process mints. Monotonic, so an id
-// is never reused even across requests.
 var deepSeekToolCallSeq atomic.Uint64
 
-// deepSeekSurroundingText returns what the model wrote before and after the tool
-// calls, with the calls themselves removed.
-//
-// This is what stops an agent from seeing an empty stop. A model that says "Let me
-// check that for you." and then emits its call has answered twice over; the
-// wrapper used to keep only the second half, so the client received
-// `content: null` and concluded the model had said nothing.
-//
-// Only text is meant to come back. The model writes its calls wrapped — a DSML
-// answer puts the invokes inside a `calls` element — and that wrapper is markup,
-// not a preamble. Leaving it in is how a client ends up showing the user an empty
-// `<｜｜DSML｜｜ calls></｜｜DSML｜｜ calls>` under their own question: the calls ran
-// correctly and the tags that enclosed them were handed over as assistant text.
 func deepSeekSurroundingText(answer string, raws ...string) string {
 	if answer == "" || len(raws) == 0 {
 		return ""
@@ -410,16 +322,6 @@ func deepSeekSurroundingText(answer string, raws ...string) string {
 	return strings.TrimSpace(strings.TrimPrefix(surrounding, "json"))
 }
 
-// deepSeekFindJSONObjects returns every balanced top-level JSON object in s.
-//
-// Balanced rather than greedy, because a fenced answer holds braces in the prose
-// ("use {x} here") and a regex would run from the first one to the last. Each
-// returned slice is one object alone, so the caller can keep everything outside
-// them as the model's prose.
-//
-// All of them, because a model that was asked about two things writes two
-// objects: returning one left the other in the answer as a fragment the user
-// reads as a leak.
 func deepSeekFindJSONObjects(s string) []string {
 	var objects []string
 	for i := 0; i < len(s); i++ {
@@ -442,9 +344,6 @@ func deepSeekFindJSONObjects(s string) []string {
 	return objects
 }
 
-// deepSeekMatchBrace returns the index of the '}' closing the '{' at start, or
-// -1. Quotes and escapes are tracked so a brace inside a string does not end
-// the object early.
 func deepSeekMatchBrace(s string, start int) int {
 	depth := 0
 	inString := false

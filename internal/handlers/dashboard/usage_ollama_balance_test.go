@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// stubOllamaBalance repoints the /api/balance endpoint at a test server.
 func stubOllamaBalance(t *testing.T, balanceURL string) {
 	t.Helper()
 	previous := ollamaBalanceURL

@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// withOpencodeConsoleServer points the Console flow at an httptest server and
-// restores the vendor base afterwards.
 func withOpencodeConsoleServer(t *testing.T, h http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(h)

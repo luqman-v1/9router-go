@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// zedProbeServer stands in for cloud.zed.dev and records the auth headers it
-// was shown, so the test can assert the credential travelled verbatim.
 type zedProbeServer struct {
 	srv       *httptest.Server
 	seenAuth  []string
@@ -47,7 +45,6 @@ func newZedProbeServer(t *testing.T) *zedProbeServer {
 	return z
 }
 
-// withZedBase points the client at the stub for the duration of the test.
 func withZedBase(t *testing.T, url string) {
 	t.Helper()
 	previous := providers.ZedCloudBaseURL()

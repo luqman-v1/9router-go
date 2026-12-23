@@ -51,10 +51,6 @@ import (
 // hands the request to the shared transport, which is exactly what ran before
 // this file existed.
 
-// --- the captured ClientHello ---
-
-// claudeCodeWireCiphers is the captured cipher list, in order: the TLS 1.3
-// trio, then the ECDHE suites, then the static RSA ones.
 var claudeCodeWireCiphers = []uint16{
 	tls.TLS_AES_128_GCM_SHA256,
 	tls.TLS_AES_256_GCM_SHA384,
@@ -75,9 +71,6 @@ var claudeCodeWireCiphers = []uint16{
 	tls.TLS_RSA_WITH_AES_256_CBC_SHA,
 }
 
-// claudeCodeWireCurves is the captured supported-groups order: the post-quantum
-// hybrid first, then X25519 and the two classical NIST curves. P-521 is absent
-// from the capture.
 var claudeCodeWireCurves = []tls.CurveID{
 	tls.X25519MLKEM768,
 	tls.X25519,
@@ -85,9 +78,6 @@ var claudeCodeWireCurves = []tls.CurveID{
 	tls.CurveP384,
 }
 
-// claudeCodeWireSigAlgs is the captured signature_algorithms list: ECDSA-P256,
-// the three PSSRSAE/PKCS1 SHA-256 schemes, then the 384 and 512 pairs, then
-// Ed25519, ECDSA-P521 and PKCS1-SHA1 last.
 var claudeCodeWireSigAlgs = []tls.SignatureScheme{
 	tls.ECDSAWithP256AndSHA256,
 	tls.PSSWithSHA256,
@@ -102,10 +92,6 @@ var claudeCodeWireSigAlgs = []tls.SignatureScheme{
 	tls.PKCS1WithSHA1,
 }
 
-// claudeCodeWireHeaderOrder is Claude Code 2.1.337's /v1/messages header order
-// and casing, captured on the wire. A name the capture writes lower-case
-// (every x-*) stays lower-case here, because that casing is part of what the
-// edge reads; Go's map canonicalization would Title-Case it otherwise.
 var claudeCodeWireHeaderOrder = []string{
 	"Accept",
 	"Authorization",
@@ -136,8 +122,6 @@ var claudeCodeWireHeaderOrder = []string{
 	"Content-Length",
 }
 
-// claudeCodeWireCasing is the casing each ordered name is written in, and the
-// casing an unknown header keeps when the capture does not name it.
 var claudeCodeWireCasing = func() map[string]string {
 	casing := make(map[string]string, len(claudeCodeWireHeaderOrder))
 	for _, name := range claudeCodeWireHeaderOrder {
@@ -146,28 +130,8 @@ var claudeCodeWireCasing = func() map[string]string {
 	return casing
 }()
 
-// claudeCodeWireAcceptEncoding is the captured Accept-Encoding value. The
-// shared path pins identity for a streamed answer, and an explicit value always
-// wins, so a stream keeps the identity pin this gateway has always sent: the
-// ordering never overrides a header the lane set itself.
 const claudeCodeWireAcceptEncoding = "gzip, deflate, br, zstd"
 
-// claudeCodeWireSpec builds the captured ClientHello.
-//
-// The extension permutation is the captured one — server_name,
-// extended_master_secret, renegotiation_info, supported_groups,
-// ec_point_formats, session_ticket, alpn, status_request,
-// signature_algorithms, signed_certificate_timestamp, key_share,
-// psk_key_exchange_modes, supported_versions — and ALPN offers HTTP/1.1 only,
-// which is what Claude Code's own transport negotiates. No GREASE is sent
-// because the capture carries none.
-//
-// The capture's remaining flags map onto the extensions below rather than onto
-// options of their own: renegotiation_info carries
-// RenegotiateOnceAsClient, session_ticket plus TLS 1.3 resumption covers
-// sessionTicket/preSharedKey/pskDheKe, status_request is the OCSP staple and
-// the SCT extension the signed timestamps, and supported_versions bounds the
-// handshake at 1.2–1.3.
 func claudeCodeWireSpec() tls.ClientHelloSpec {
 	extensions := []tls.TLSExtension{
 		&tls.SNIExtension{},
@@ -197,9 +161,6 @@ func claudeCodeWireSpec() tls.ClientHelloSpec {
 	}
 }
 
-// claudeCodeWireProfile binds that spec to a client profile. The HTTP/2
-// settings are inert under an HTTP/1.1-only ALPN, the same reasoning the
-// opencode lane documents for its reference layout.
 func claudeCodeWireProfile() profiles.ClientProfile {
 	return profiles.NewClientProfile(
 		tls.ClientHelloID{
@@ -225,16 +186,10 @@ func claudeCodeWireProfile() profiles.ClientProfile {
 	)
 }
 
-// --- the lazy client ---
-
-// claudeWireTransport is one built wire client.
 type claudeWireTransport struct {
 	client tls_client.HttpClient
 }
 
-// claudeWireBuild is the constructor the lazy loader runs in the background. A
-// var so a test can make the build slow and prove the chat path never waits on
-// it.
 var claudeWireBuild = newClaudeWireTransport
 
 func newClaudeWireTransport() (*claudeWireTransport, error) {
@@ -276,8 +231,6 @@ var (
 	claudeWireCurrent atomic.Pointer[claudeWireTransport]
 )
 
-// armClaudeWire starts the background build once. It never blocks: the caller
-// is told whether the client is ready, not made to wait for it.
 func armClaudeWire() bool {
 	claudeWireMu.Lock()
 	if claudeWireDisabled.Load() {
@@ -327,8 +280,6 @@ func ClaudeWireReady() bool {
 	return armClaudeWire()
 }
 
-// disableClaudeWire retires the wire for this process: the built client is
-// dropped and the shared transport takes every request from here on.
 func disableClaudeWire(reason string) {
 	if claudeWireDisabled.Swap(true) {
 		return
@@ -350,21 +301,12 @@ func ResetClaudeWireForTest() {
 	}
 }
 
-// --- the request ---
-
 // WireHeader is one request header line in the order the client writes it.
 type WireHeader struct {
 	Name  string
 	Value string
 }
 
-// claudeCodeWireHeaders orders headers the way Claude Code writes them.
-//
-// Every name the capture orders is written in its casing, at its position;
-// anything else keeps its own name and follows the ordered set (sorted, because
-// a map carries no order to preserve). Host comes from the target, and
-// Connection and Accept-Encoding default to Claude Code's values only when the
-// lane did not set them itself.
 func claudeCodeWireHeaders(headers map[string]string, targetURL string) []WireHeader {
 	byName := make(map[string][2]string, len(headers)+3)
 	for name, value := range headers {
@@ -414,7 +356,6 @@ func claudeCodeWireHeaders(headers map[string]string, targetURL string) []WireHe
 	return ordered
 }
 
-// wireHost is the host a request to targetURL carries.
 func wireHost(targetURL string) string {
 	parsed, err := url.Parse(targetURL)
 	if err != nil {
@@ -423,7 +364,6 @@ func wireHost(targetURL string) string {
 	return parsed.Host
 }
 
-// claudeCodeWireOrder is the fhttp order key for an already-ordered header set.
 func claudeCodeWireOrder(headers []WireHeader) []string {
 	order := make([]string, len(headers))
 	for i, header := range headers {
@@ -432,8 +372,6 @@ func claudeCodeWireOrder(headers []WireHeader) []string {
 	return order
 }
 
-// claudeWireSend writes one request through transport and answers with the
-// response in the shape the shared code reads.
 func claudeWireSend(ctx context.Context, targetURL string, headers map[string]string, body []byte, transport *claudeWireTransport) (*http.Response, error) {
 	ordered := claudeCodeWireHeaders(headers, targetURL)
 	request, err := fhttp.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
@@ -464,14 +402,6 @@ func claudeWireSend(ctx context.Context, targetURL string, headers map[string]st
 	return nil, &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header, ReadErr: readErr}
 }
 
-// The Accept-Encoding the capture writes is gzip, deflate, br, zstd, and an edge
-// that answers with any of them has already been decoded: the transport the wire
-// client runs on sees a request whose Accept-Encoding mentions gzip and
-// transparently unwraps gzip, deflate, br and zstd, deleting the header and
-// content-length on the way. Nothing here re-reads a Content-Encoding, so this
-// lane is not one decoder short of a broken answer.
-
-// claudeWireResponse converts a wire-stack response into the shared shape.
 func claudeWireResponse(response *fhttp.Response) *http.Response {
 	header := make(http.Header, len(response.Header))
 	for name, values := range response.Header {
@@ -486,10 +416,6 @@ func claudeWireResponse(response *fhttp.Response) *http.Response {
 	}
 }
 
-// claudeWireCertError reports whether err is a TLS chain verification failure —
-// the corporate proxy and antivirus middleboxes that re-sign TLS. utls answers
-// with its own verification error and unwraps to the x509 causes, so the chain
-// is walked rather than the outer text matched.
 func claudeWireCertError(err error) bool {
 	var verification *tls.CertificateVerificationError
 	if errors.As(err, &verification) {

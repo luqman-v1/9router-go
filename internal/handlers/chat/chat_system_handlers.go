@@ -13,31 +13,20 @@ import (
 	"time"
 )
 
-// HandleHealth responds with a simple health check status.
 func (h *ChatHandler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// HandleVersion responds with the proxy version details and update status.
 func (h *ChatHandler) HandleVersion(w http.ResponseWriter, r *http.Request) {
 	info := updater.GetCachedInfo()
 	handlerutil.WriteJSON(w, http.StatusOK, info)
 }
 
-// HandleVersionStatus responds with the full updater engine status and auto-update configuration.
 func (h *ChatHandler) HandleVersionStatus(w http.ResponseWriter, r *http.Request) {
 	status := updater.GetStatus()
 	handlerutil.WriteJSON(w, http.StatusOK, status)
 }
 
-// HandleChangelog serves the changelog the dashboard renders: the released
-// CHANGELOG.md plus the pending per-PR fragments in .changes/, so work merged
-// but not yet released is still visible. See internal/changelogfrag for why
-// entries live in fragments rather than at the top of CHANGELOG.md.
-//
-// Each candidate directory is tried in turn because the binary runs from the
-// repository root in a dev checkout but from its own directory once installed;
-// the remote copy stays the last resort for a packaged build that ships neither.
 func (h *ChatHandler) HandleChangelog(w http.ResponseWriter, r *http.Request) {
 	for _, dir := range changelogDirs() {
 		result := changelogfrag.Assemble(dir)
@@ -77,15 +66,10 @@ func (h *ChatHandler) HandleChangelog(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSONError(w, http.StatusNotFound, "changelog not found")
 }
 
-// changelogDirs lists the directories that may hold CHANGELOG.md and .changes/,
-// nearest first. It stays relative to the working directory rather than
-// resolving from the executable path, which is what lets a dev run started
-// from a subdirectory find the repository root.
 func changelogDirs() []string {
 	return []string{".", "..", "../.."}
 }
 
-// HandleToggleAutoUpdate enables or disables automatic updates in settings and runtime.
 func (h *ChatHandler) HandleToggleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled bool `json:"enabled"`
@@ -108,7 +92,6 @@ func (h *ChatHandler) HandleToggleAutoUpdate(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// HandleCheckUpdate fetches fresh update info from remote release server.
 func (h *ChatHandler) HandleCheckUpdate(w http.ResponseWriter, r *http.Request) {
 	info, err := updater.CheckUpdate(r.Context())
 	if err != nil {
@@ -118,7 +101,6 @@ func (h *ChatHandler) HandleCheckUpdate(w http.ResponseWriter, r *http.Request) 
 	handlerutil.WriteJSON(w, http.StatusOK, info)
 }
 
-// HandleTriggerUpdate performs immediate self-updating if an update is available and restarts gracefully.
 func (h *ChatHandler) HandleTriggerUpdate(w http.ResponseWriter, r *http.Request) {
 	info, err := updater.CheckUpdate(r.Context())
 	if err != nil {
@@ -151,8 +133,6 @@ func (h *ChatHandler) HandleTriggerUpdate(w http.ResponseWriter, r *http.Request
 	}()
 }
 
-// HandleCountTokens estimates Anthropic-format token count.
-// POST /v1/messages/count_tokens
 func (h *ChatHandler) HandleCountTokens(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -172,8 +152,6 @@ func EstimateAnthropicTokens(body []byte) int {
 	return estimateAnthropicTokens(body)
 }
 
-// estimateAnthropicTokens estimates input token count from Claude-format body.
-// Matches JS estimateAnthropicInputTokens in count_tokens/route.js.
 func estimateAnthropicTokens(body []byte) int {
 	var req struct {
 		System   any   `json:"system"`

@@ -12,27 +12,8 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// ---------- commandcode-go: Command Code CLI OAuth ----------
-//
-// The Command Code CLI signs in through commandcode.ai/studio: the studio
-// redirects the browser back to the CLI's callback with the issued API key
-// (user_...) and a state value. The cmdcode2api reference implements the same
-// contract, and this is its port:
-//
-//   - authorize: build the studio URL with callback=<dashboard /callback> and
-//     the CSRF state; the dashboard opens it in a tab and the user pastes the
-//     redirect URL back (or the /callback page hands it over automatically).
-//   - exchange: parse apiKey/state/userId/userName/keyName out of the pasted
-//     URL locally (never fetch it), check state in constant time, and store the
-//     key as the connection credential.
-//
-// The credential is an API key, not a token pair, so there is nothing to
-// refresh: the connection is a bearer key the /v1/generate lane dials with.
-
 const commandCodeGoStudioBase = "https://commandcode.ai"
 
-// commandCodeGoCallback is the parsed studio redirect payload
-// (cmdcode2api oauthCallback).
 type commandCodeGoCallback struct {
 	APIKey   string
 	State    string
@@ -41,8 +22,6 @@ type commandCodeGoCallback struct {
 	KeyName  string
 }
 
-// HandleCommandCodeGoAuthorize returns the studio sign-in URL.
-// GET /api/oauth/commandcode-go/authorize
 func (h *OAuthHandler) HandleCommandCodeGoAuthorize(w http.ResponseWriter, r *http.Request) {
 	redirectURI := callbackRedirectURI(r)
 	state := r.URL.Query().Get("state")
@@ -57,9 +36,6 @@ func (h *OAuthHandler) HandleCommandCodeGoAuthorize(w http.ResponseWriter, r *ht
 	})
 }
 
-// isBareQueryString reports whether s is a stripped query string
-// (`apiKey=...&state=...`) rather than a URL or path: every `&`-separated part
-// must be a `key=value` pair, and there must be no path separator or fragment.
 func isBareQueryString(s string) bool {
 	s = strings.TrimPrefix(s, "?")
 	if s == "" || strings.ContainsAny(s, "/# ") {
@@ -73,11 +49,6 @@ func isBareQueryString(s string) bool {
 	return true
 }
 
-// parseCommandCodeGoCallbackURL reads a callback payload out of the URL the
-// browser was redirected to. The payload is extracted locally: the gateway
-// never fetches the pasted URL, so an attacker-supplied link cannot turn this
-// into a request forgery, and the state check in the exchange still applies.
-// Mirrors cmdcode2api ParseCallbackURL.
 func parseCommandCodeGoCallbackURL(rawURL string) (commandCodeGoCallback, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -123,9 +94,6 @@ func parseCommandCodeGoCallbackURL(rawURL string) (commandCodeGoCallback, error)
 	return cb, nil
 }
 
-// HandleCommandCodeGoExchange validates the pasted callback link and stores the
-// issued API key as a connection.
-// POST /api/oauth/commandcode-go/exchange
 func (h *OAuthHandler) HandleCommandCodeGoExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code  string `json:"code"`

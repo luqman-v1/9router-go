@@ -7,13 +7,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// Gemini validates functionCall id uniqueness over the WHOLE history and answers
-// 400 INVALID_ARGUMENT when one repeats. An OpenAI tool_call_id is only unique
-// within its own assistant turn, so a long agent session can legitimately reuse
-// one. These cases are the shapes that reach Gemini in practice.
-
-// functionCallIDs and functionResponseIDs collect the ids the translator emitted,
-// in document order, so a case can assert the pairing rather than just the set.
 func geminiCallIDs(t *testing.T, body []byte) (calls, responses []string) {
 	t.Helper()
 	var req GeminiRequest

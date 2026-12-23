@@ -40,7 +40,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -ldflags="-s -w -X '9router/proxy/internal/updater.CurrentVersion=${VERSION}'" -o 9router-go ./cmd/9router-go/
 
 # Stage 3: Minimal runtime image for target platform
-FROM alpine:3.21
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=builder /app/9router-go /usr/local/bin/9router-go
 EXPOSE 20130

@@ -32,13 +32,8 @@ import (
 // rather than endpoint congestion, so they exclude the node before a candidate is
 // chosen (PR 3).
 
-// providerLimitScope labels the refusals these limits produce, in the limiter's
-// own metrics namespace.
 const providerLimitScope = "provider"
 
-// providerLimitAttempt is one candidate the provider limits refused. It is both
-// the log line's payload and the body field a client can read to see which
-// providers were tried and why each was skipped.
 type providerLimitAttempt struct {
 	Provider string `json:"provider"`
 	// Axis is the limit that refused: "rpm", "tpm", "concurrency", "contract",
@@ -57,17 +52,6 @@ type providerLimitAttempt struct {
 	Period      string `json:"period,omitempty"`
 }
 
-// providerLimitState is what one request learns about provider limits.
-//
-// It is per request, not per process, because a refusal is a fact about this
-// moment: the next request must be free to try the same provider rather than
-// inherit a block. Two things live here:
-//
-//   - limits, memoised per provider, so a combo that tries three models on one
-//     node reads the policy once instead of once per attempt;
-//   - refused, the providers that already turned this request away. Without it a
-//     request with several accounts under the same saturated node would wait out
-//     the full queue timeout once per account to learn the same thing.
 type providerLimitState struct {
 	mu       sync.Mutex
 	limits   map[string]db.ProviderLimits
@@ -87,12 +71,6 @@ type providerLimitState struct {
 
 type providerLimitStateKey struct{}
 
-// withProviderLimitState installs the per-request state if none is present.
-//
-// It is idempotent so a nested entry point (a combo member, a retry) inherits the
-// state its request already carries instead of starting a fresh one — which is
-// what lets one request remember that provider A was full when it moves on to
-// provider B, and back.
 func withProviderLimitState(ctx context.Context) context.Context {
 	if ctx == nil {
 		return ctx
@@ -108,8 +86,6 @@ func withProviderLimitState(ctx context.Context) context.Context {
 	})
 }
 
-// providerLimitStateFrom returns the request's state, or nil when the request
-// entered through a path that did not install one.
 func providerLimitStateFrom(ctx context.Context) *providerLimitState {
 	if ctx == nil {
 		return nil
@@ -147,8 +123,6 @@ func (s *providerLimitState) refusedAttempt(provider string) (providerLimitAttem
 	return attempt, ok
 }
 
-// recordRefusal remembers a refusal and returns every attempt this request has
-// seen, so the response body can name all of them.
 func (s *providerLimitState) recordRefusal(attempt providerLimitAttempt) []providerLimitAttempt {
 	if s == nil {
 		return []providerLimitAttempt{attempt}
@@ -183,9 +157,6 @@ func (s *providerLimitState) cacheVerdict(provider string, verdict *providerLimi
 	s.verdicts[provider] = verdict
 }
 
-// markBudgetAlert remembers that this node is serving while past its budget's
-// alert threshold, and budgetAlerting reports it back. Both no-op without a
-// state, the way every other accessor here does.
 func (s *providerLimitState) markBudgetAlert(provider string) {
 	if s == nil {
 		return
@@ -204,24 +175,12 @@ func (s *providerLimitState) budgetAlerting(provider string) bool {
 	return s.budgetAlerts[provider]
 }
 
-// writeProviderBudgetAlert sets the warning header on the response the node is
-// about to serve, when that node's spend budget is past its alert threshold
-// (#2689). It is the provider-side counterpart of the key budget's
-// X-Budget-Status: a soft ceiling never refuses, it only warns. Called once
-// the attempt is admitted, before any byte of the response is written.
 func writeProviderBudgetAlert(w http.ResponseWriter, ctx context.Context, provider string) {
 	if providerLimitStateFrom(ctx).budgetAlerting(provider) {
 		w.Header().Set("X-Budget-Status", "approaching")
 	}
 }
 
-// providerLimitsFor reads a provider's policy, memoised for the request.
-//
-// A failed read answers "unlimited" rather than refusing: a storage blip must not
-// take an endpoint offline, which is the same fail-open rule the key-side token
-// quota reader follows. The alternative — treating an unreadable policy as
-// exhausted — turns a transient database error into a gateway-wide outage for
-// every custom provider at once.
 func (h *ChatHandler) providerLimitsFor(ctx context.Context, state *providerLimitState, provider string) db.ProviderLimits {
 	if limits, ok := state.cachedLimits(provider); ok {
 		return limits
@@ -239,17 +198,6 @@ func (h *ChatHandler) providerLimitsFor(ctx context.Context, state *providerLimi
 	return limits
 }
 
-// providerNodeBlocked decides whether a node is unusable for this whole request
-// from its own state rather than from its congestion: an expired contract, a
-// lifetime token quota that is spent, or a spend budget at a hard cutoff.
-//
-// It is the ONE place that decides this, and both the candidate selection
-// (connections.go) and the dispatch path (acquireProviderAttempt) ask it, so a node
-// skipped while choosing a candidate cannot be admitted at dispatch, or the other
-// way round.
-//
-// A failed usage read answers "usable", the same fail-open rule the policy read
-// follows: a storage blip must not take a node out of rotation.
 func (h *ChatHandler) providerNodeBlocked(ctx context.Context, state *providerLimitState, provider string, limits db.ProviderLimits) (providerLimitAttempt, bool) {
 	if cached, ok := state.cachedVerdict(provider); ok {
 		if cached == nil {
@@ -267,11 +215,6 @@ func (h *ChatHandler) providerNodeBlocked(ctx context.Context, state *providerLi
 	return providerLimitAttempt{}, false
 }
 
-// providerNodeVerdict reads the three node-state facts — the contract expiry,
-// the lifetime token quota and the per-period spend budget (#2689) — or returns
-// nil when the node is usable. The second return reports that the node's
-// budget is alerting: the request still goes through, and the response it is
-// served with carries the warning header.
 func (h *ChatHandler) providerNodeVerdict(ctx context.Context, provider string, limits db.ProviderLimits) (*providerLimitAttempt, bool) {
 	if limits.Expired(time.Now()) {
 		return &providerLimitAttempt{Provider: provider, Axis: axisContract}, false
@@ -319,7 +262,6 @@ func (h *ChatHandler) providerNodeVerdict(ctx context.Context, provider string, 
 	return nil, false
 }
 
-// middlewareLimits maps the stored policy onto the limiter's own type.
 func middlewareLimits(limits db.ProviderLimits) middleware.Limits {
 	return middleware.Limits{
 		RPM:          limits.RPM,
@@ -392,16 +334,6 @@ func (h *ChatHandler) acquireProviderAttempt(ctx context.Context, provider, mode
 	return nil, h.providerLimitError(ctx, provider, attempt)
 }
 
-// recordProviderLimit writes the four layers of debug trail a refusal owes an
-// operator (docs/provider-limits-plan.md D7.1): a structured log line that names
-// the provider, the axis and the numbers; the existing rejection counter under
-// the provider scope; a lastError row the dashboard's node-health table shows;
-// and, through the error body, the same facts for a client that cannot read the
-// server's logs.
-//
-// Deliberately NOT written: a cooldown. LockConnectionRateLimit would park a
-// healthy account because the endpoint behind it was busy for one second, which
-// is the opposite of what a capacity limit is for.
 func (h *ChatHandler) recordProviderLimit(ctx context.Context, state *providerLimitState, provider, model, connectionID string, attempt providerLimitAttempt) {
 	windowCount, active := h.RateLimiter.Snapshot(middleware.ProviderScopeKey(provider))
 	keyID := ""
@@ -430,9 +362,6 @@ func (h *ChatHandler) recordProviderLimit(ctx context.Context, state *providerLi
 	}
 }
 
-// snapshotAttempts returns every refusal this request has recorded, in the order
-// they happened. It exists for the debug assertion: a test can prove the trail
-// accumulated rather than the response body being the only witness.
 func (s *providerLimitState) snapshotAttempts() []providerLimitAttempt {
 	if s == nil {
 		return nil

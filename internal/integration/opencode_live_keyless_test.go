@@ -48,12 +48,8 @@ func liveOpenCodeEnabled() bool {
 	}
 }
 
-// liveOpenCodeEndpoint is the keyless inference gate for chat completions.
 const liveOpenCodeEndpoint = "https://opencode.ai/inference/v1/chat/completions"
 
-// liveRequest builds the request the gateway would emit for a free model: the
-// 2.x CLI identity, the mirrored session headers, the public credential, and no
-// x-opencode-request (which the gate rejects).
 func liveRequest(t *testing.T, model string, tools []map[string]any) *http.Request {
 	t.Helper()
 	headers := proxy.BuildOpenCodeHeaders(nil, "", true)
@@ -85,20 +81,11 @@ func liveRequest(t *testing.T, model string, tools []map[string]any) *http.Reque
 	return req
 }
 
-// liveStatus is a classified outcome of one live attempt.
 type liveStatus struct {
 	code int
 	body string
 }
 
-// liveVerdict classifies a live response by what it *contains*, not by its
-// status line.
-//
-// This matters more than it sounds: the gate answers some refusals inside an
-// SSE body that still carries HTTP 200, so a check on StatusCode alone reports
-// a closed tier as healthy. During the investigation that produced this file,
-// twenty "200 OK" responses were in fact 175-byte FreeTierError frames. Any
-// assertion here has to read the payload.
 type liveVerdict int
 
 const (
@@ -125,7 +112,6 @@ func classifyLive(res liveStatus) (liveVerdict, string) {
 	return liveOK, ""
 }
 
-// doLive performs one call and returns its status and body.
 func doLive(t *testing.T, req *http.Request) liveStatus {
 	t.Helper()
 	client := &http.Client{Timeout: 90 * time.Second}

@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// parseToolsForTest unmarshals a tools[] array the way the executor does.
 func parseToolsForTest(t *testing.T, body string) []deepSeekToolSpec {
 	t.Helper()
 	var tools []deepSeekToolSpec

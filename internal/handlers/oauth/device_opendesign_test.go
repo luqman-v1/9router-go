@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// withOpenDesignServer points the OpenDesign flow at an httptest server and
-// restores the vendor base afterwards.
 func withOpenDesignServer(t *testing.T, h http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(h)

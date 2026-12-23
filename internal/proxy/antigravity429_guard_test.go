@@ -15,8 +15,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// antigravityBare429Body is the detail-free refusal the Antigravity backend
-// answers when it flags the request content itself.
 const antigravityBare429Body = `{"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED"}}`
 
 func antigravityResetGuard(t *testing.T) {

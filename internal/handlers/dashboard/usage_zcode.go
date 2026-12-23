@@ -11,17 +11,6 @@ import (
 	"unicode"
 )
 
-// ZCode plan-lane usage — the start-plan grant buckets behind the two plan
-// models, read the way the standalone zcode bridge reads them
-// (zcode-bridge/quota.js). GET /api/v1/zcode-plan/billing/balance answers
-// both the plan definitions and the per-entitlement balances with daily /
-// one-time periods; billing/current is the definitions-only fallback.
-//
-// The balance endpoint refuses any request without a `x-device-mid` UUID
-// (code 3001 parameter error) and the `app_version`/`platform` query —
-// verified live 2026-11-01. `current` wants bare auth only: the control
-// face empties its payload.
-
 const (
 	zcodeBalancePath = "/api/v1/zcode-plan/billing/balance"
 	zcodeCurrentPath = "/api/v1/zcode-plan/billing/current"
@@ -38,14 +27,8 @@ const (
 // version against its latest release and refuses claims from stale clients.
 const zcodePlanAppVersion = "3.16.3"
 
-// zcodeBillingOrigin is a var, not a const, so a test can point the fetcher at
-// an httptest server. Same shape as antigravityDashboardBaseURL: the paths
-// above stay constants, only the host moves.
 var zcodeBillingOrigin = "https://zcode.z.ai"
 
-// fetchZcodeUsage reads one connection's grant buckets and renders the
-// normalized {plan, quotas} shape the dashboard parser consumes: one row
-// per model, plans summed the way bridge quota.js byModel() does.
 func fetchZcodeUsage(ctx context.Context, jwt, deviceID string) usageResult {
 	jwt = strings.TrimSpace(jwt)
 	if jwt == "" {
@@ -112,7 +95,6 @@ func fetchZcodeUsage(ctx context.Context, jwt, deviceID string) usageResult {
 	return res
 }
 
-// zcodeClaimablePlan is one plan the account may claim right now.
 type zcodeClaimablePlan struct {
 	PlanID       string  `json:"planId"`
 	Name         string  `json:"name"`
@@ -123,11 +105,6 @@ type zcodeClaimablePlan struct {
 	Period       string  `json:"period,omitempty"`
 }
 
-// zcodeClaimable reads the claim preview and flattens it to the plans with a
-// plan id. The preview answers {server_time, plans:[{plan_id, name,
-// description, priority, entitlements:[{grant_units, capabilities,
-// allowance_day, period}]}]}; only the first entitlement's figures are shown
-// because the dashboard card needs one headline number per plan.
 func zcodeClaimable(ctx context.Context, jwt, deviceID string) ([]zcodeClaimablePlan, error) {
 	q := "?app_version=" + zcodePlanAppVersion + "&platform=linux-amd64"
 	body, _, err := zcodeBillingGet(ctx, zcodePreviewPath+q, jwt, zcodeDeviceMid(deviceID))
@@ -173,7 +150,6 @@ func zcodeClaimable(ctx context.Context, jwt, deviceID string) ([]zcodeClaimable
 	return out, nil
 }
 
-// zcodeClaimResult is the dashboard-facing outcome of one claim.
 type zcodeClaimResult struct {
 	Claimed bool   `json:"claimed"`
 	PlanID  string `json:"planId"`
@@ -181,10 +157,6 @@ type zcodeClaimResult struct {
 	Message string `json:"message,omitempty"`
 }
 
-// zcodeClaim posts one claim and maps the envelope to a result. The release
-// app's terminal failure codes are 1001-1005 (not found, unavailable, already
-// claimed, ineligible, daily quota exhausted), so they are reported verbatim
-// with the server's own message rather than retried.
 func zcodeClaim(ctx context.Context, jwt, deviceID, planID string) (zcodeClaimResult, int, error) {
 	res := zcodeClaimResult{PlanID: planID}
 	planID = strings.TrimSpace(planID)
@@ -238,9 +210,6 @@ func zcodeClaim(ctx context.Context, jwt, deviceID, planID string) (zcodeClaimRe
 	return res, status, nil
 }
 
-// zcodePlanLabel normalizes a plan name for display: drops the ZCODE vendor
-// prefix and title-cases an all-caps label ("ZCODE WEEKEND BUILD" -> "Weekend
-// Build") so the preview card and the quota rows read the same.
 func zcodePlanLabel(name string) string {
 	name = strings.TrimSpace(name)
 	for _, prefix := range []string{"ZCODE ", "ZCode "} {
@@ -252,9 +221,6 @@ func zcodePlanLabel(name string) string {
 	return name
 }
 
-// zcodeBillingGet performs one billing GET with the auth (and optional
-// control) face, unwrapping the {code,msg,data} envelope. A non-zero code
-// inside a 200 is an error carrying the envelope's own message.
 func zcodeBillingGet(ctx context.Context, path, jwt, deviceMid string) (map[string]any, int, error) {
 	headers := map[string]string{
 		"Authorization": "Bearer " + jwt,
@@ -285,8 +251,6 @@ func zcodeBillingGet(ctx context.Context, path, jwt, deviceMid string) (map[stri
 	return data, status, nil
 }
 
-// zcodePlanRows splits a balance/current payload into its plan definitions
-// and per-entitlement balance rows.
 func zcodePlanRows(data map[string]any) ([]map[string]any, []map[string]any) {
 	if data == nil {
 		return nil, nil
@@ -305,9 +269,6 @@ func zcodePlanRows(data map[string]any) ([]map[string]any, []map[string]any) {
 	return toMaps(plans), toMaps(balances)
 }
 
-// zcodeQuotaRows merges plan entitlements and balance rows into per-model
-// dashboard rows — the Go twin of bridge quota.js mergeRows + byModel:
-// every grant is kept, keyed by model id, usage summed across plans.
 func zcodeQuotaRows(plans, balances []map[string]any) map[string]any {
 	// Entitlement metadata keyed by entitlement_id: show_name, grant and
 	// period for rows the balance list does not carry.
@@ -484,8 +445,6 @@ func zcodeTitleCase(s string) string {
 	return strings.Join(words, " ")
 }
 
-// zcodeCapabilityModels reads the `model:` prefixed capability entries —
-// the model ids an entitlement bills.
 func zcodeCapabilityModels(row map[string]any) []string {
 	caps, _ := row["capabilities"].([]any)
 	models := make([]string, 0, len(caps))
@@ -501,10 +460,6 @@ func zcodeCapabilityModels(row map[string]any) []string {
 	return models
 }
 
-// zcodeDeviceMid picks the billing device UUID: the connection's stored
-// deviceId when present, else a stable per-connection fallback. The gateway
-// uuid.parse's the value — it must look like a UUID, which the fallback
-// guarantees by seeding a hex string from the caller's id.
 func zcodeDeviceMid(deviceID string) string {
 	if id := strings.TrimSpace(deviceID); id != "" {
 		return id

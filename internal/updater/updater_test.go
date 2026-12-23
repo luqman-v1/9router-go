@@ -315,8 +315,6 @@ func TestAutoUpdate_StatusAndToggle(t *testing.T) {
 	}
 }
 
-// platformBinaryAsset is the release asset name for the platform the tests run
-// on, which is the entry the checksum manifest has to carry.
 func platformBinaryAsset() string {
 	name := fmt.Sprintf("9router-go_%s_%s", runtime.GOOS, runtime.GOARCH)
 	if runtime.GOOS == "windows" {
@@ -325,8 +323,6 @@ func platformBinaryAsset() string {
 	return name
 }
 
-// releaseServer serves the release endpoints the cycle needs; the handlers
-// capture `base` after the call, so the asset URLs can point back here.
 func releaseServer(t *testing.T, handler func(w http.ResponseWriter, r *http.Request)) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(handler))
@@ -494,9 +490,6 @@ func TestAssetFileName(t *testing.T) {
 	}
 }
 
-// updateAssetTarGz packs payload as the single entry of a .tar.gz, so the
-// checksum a release publishes for the archive is the digest of the extracted
-// binary PerformSelfUpdate compares against.
 func updateAssetTarGz(t *testing.T, payload []byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -517,9 +510,6 @@ func updateAssetTarGz(t *testing.T, payload []byte) []byte {
 	return buf.Bytes()
 }
 
-// stubRunningBinary stands in for the executable PerformSelfUpdate swaps, so the
-// tests can observe the file it leaves behind without renaming the running test
-// binary itself.
 func stubRunningBinary(t *testing.T, payload []byte) string {
 	t.Helper()
 	stub := filepath.Join(t.TempDir(), "9router-go")

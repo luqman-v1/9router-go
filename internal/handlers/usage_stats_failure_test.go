@@ -9,13 +9,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// The usage handler read its three sources behind `if err == nil { ... }` with no
-// else branch, so any failure — a dropped table, an unreadable file, a scan error
-// — produced a 200 carrying all-zero aggregates. The dashboard rendered that as
-// "no traffic in this period" and nothing anywhere logged the fault. A reader
-// failure must be a 500 instead.
-
-// statsRequest runs the stats handler and returns the recorder.
 func statsRequest(t *testing.T, repo *db.Repo, period string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -24,7 +17,6 @@ func statsRequest(t *testing.T, repo *db.Repo, period string) *httptest.Response
 	return rec
 }
 
-// assertStatsRejected fails when the handler reports success for a broken read.
 func assertStatsRejected(t *testing.T, period string, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	if rec.Code != http.StatusInternalServerError {

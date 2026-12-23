@@ -9,13 +9,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// fsyncDir flushes the directory entry the rename just changed, so a power
-// loss after a successful write cannot lose the name.
-//
-// Best effort by design: a platform that reports ENOTSUP/EINVAL for a directory
-// sync has nothing more to give, and failing the write over it would turn a
-// working save into an error. A real I/O error is different — that is a dying
-// disk, and the user needs to see it.
 func fsyncDir(r rootFS, dir string) {
 	f, err := r.Open(dir)
 	if err != nil {

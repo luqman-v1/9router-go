@@ -1,9 +1,5 @@
 package middleware
 
-// The effective limit set for one key: what the operator's global fallback,
-// the key's plan and the key's own columns resolve to, and the precedence
-// that decides between them.
-
 import (
 	"context"
 	"time"
@@ -46,15 +42,6 @@ type Limits struct {
 	Budget budget.Limits
 }
 
-// limitsFor resolves the effective limits for a key.
-//
-// Precedence, least specific first: the operator's global default, the plan
-// assigned to the key, then the key's own column. That ordering is what keeps
-// a global default from quietly capping a key that was deliberately given a
-// higher budget, and lets a plan cap many keys while a single key still
-// escapes its plan without editing the plan for everyone on it.
-//
-// The plan layer comes from policy.Resolve, the one place that merge happens.
 func limitsFor(ctx context.Context, apiKey *models.APIKey, d Defaults, plans policy.PlanSource) Limits {
 	// A nil Defaults means the operator configured no global fallback, which
 	// is the same as a fallback of zero. Every install without the settings

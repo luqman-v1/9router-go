@@ -23,7 +23,6 @@ import (
 	"9router/proxy/internal/thinking"
 )
 
-// Dashboard client headers, matching the Next dashboard settings/database route.
 const (
 	cliTokenHeader  = "x-9r-cli-token"
 	passwordHeader  = "x-9r-password"
@@ -35,25 +34,14 @@ const (
 	defaultInitialPassword = "123456"
 )
 
-// protectedSettingKeys may never be written by the dashboard client — matches
-// Next's PROTECTED_SETTING_KEYS (the hashed password lives in settings too).
-// tokenVersion is the session revocation epoch: a client that could write it
-// could resurrect every token a password change revoked, which is the one
-// property the epoch exists to guarantee.
 var protectedSettingKeys = []string{"password", "tokenVersion", "mitmSudoEncrypted", "ssoLastTestOk"}
 
-// writePlainError answers with Next's flat { error: "message" } shape instead of
-// the OpenAI-style envelope, because the dashboard UI reads data.error as text.
 func writePlainError(w http.ResponseWriter, status int, message string) {
 	handlerutil.WriteJSON(w, status, map[string]any{"error": message})
 }
 
-// secretSettingKeys are stripped from responses so credentials never leave the
-// server (Next strips password + oidcClientSecret from GET /api/settings).
 var secretSettingKeys = []string{"password", "oidcClientSecret", "webhookSecret"}
 
-// HandleGetSettings handles GET /api/settings.
-// Reads raw settings data map minus secret keys, mirroring the Next dashboard.
 func (h *DashboardHandler) HandleGetSettings(w http.ResponseWriter, r *http.Request) {
 	raw, err := h.Repo.GetSettingsRaw()
 	if err != nil {
@@ -63,8 +51,6 @@ func (h *DashboardHandler) HandleGetSettings(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, sanitizeSettings(raw))
 }
 
-// HandleUpdateSettings handles PUT/PATCH /api/settings.
-// Password changes are hashed here so the plaintext never reaches storage.
 func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -269,10 +255,6 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	handlerutil.WriteJSON(w, http.StatusOK, sanitizeSettings(updated))
 }
 
-// changeDashboardPassword verifies currentPassword against the stored hash (or
-// accepts an empty value on first-time set, plus the well-known "123456" the
-// way Next's PATCH /api/settings does) and stores a bcrypt hash of the new
-// one.
 func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword string) error {
 	raw, err := h.Repo.GetSettingsRaw()
 	if err != nil || raw == nil {
@@ -330,18 +312,10 @@ func (h *DashboardHandler) verifyDashboardPassword(password string) bool {
 	return subtle.ConstantTimeCompare([]byte(initial), []byte(password)) == 1
 }
 
-// trustedRequest reports whether the caller is a local CLI client, which the
-// Next dashboard trusts without re-prompting for the password. The header
-// value is checked against the derived machine token — never trusted by
-// presence — so remote callers cannot bypass with an arbitrary value.
 func trustedRequest(r *http.Request) bool {
 	return auth.ValidCLIToken(r.Header.Get(cliTokenHeader))
 }
 
-// exportAuthorized gates the backup download. A dashboard session is enough on
-// its own, matching every other dashboard read; the re-typed password header and
-// the local CLI token remain valid ways in for a caller that is not carrying a
-// session, and an instance with no password set at all has nothing to protect.
 func (h *DashboardHandler) exportAuthorized(r *http.Request) bool {
 	if trustedRequest(r) {
 		return true
@@ -352,12 +326,6 @@ func (h *DashboardHandler) exportAuthorized(r *http.Request) bool {
 	return auth.SessionValid(r) || !auth.RequireLogin(h.Repo)
 }
 
-// sanitizeSettings copies settings and drops secrets, exposing `hasPassword`
-// the way the Next dashboard does.
-// validateProviderThinking rejects a per-provider reasoning override whose
-// mode is outside the allowed vocabulary. The mode reaches reasoning_effort on
-// the wire, and a provider answers an unknown effort with a 400 — so a mode
-// that cannot be honoured is refused at the boundary instead.
 func validateProviderThinking(v any) error {
 	if v == nil {
 		return nil
@@ -379,11 +347,6 @@ func validateProviderThinking(v any) error {
 	return nil
 }
 
-// validateHookSettings refuses an operator hook list the runner cannot
-// honour (issue #2715). A hook without a URL could only ever fail its dial,
-// and a timeout stored as a string would silently read as the default while
-// the settings page showed what was typed — so both are refused here, before
-// anything is stored.
 func validateHookSettings(updates map[string]any) error {
 	for _, key := range []string{"preCallHooks", "postCallHooks"} {
 		v, ok := updates[key]
@@ -417,12 +380,6 @@ func validateHookSettings(updates map[string]any) error {
 	return nil
 }
 
-// numericSettingKeys are the settings the dashboard writes as numbers.
-//
-// A value of another type is refused at the boundary: the reader coerces
-// anything that is not a positive number to zero, and zero is "no limit" on
-// the rate limiter. A quota written as a string would therefore read back as
-// unlimited while the rate limiter stays on.
 var numericSettingKeys = []string{
 	"defaultRpm", "defaultTpm", "defaultConcurrency", "rateWindowSeconds",
 	"perIpRpm", "perIpRph", "perIpRpd", "perIpConcurrency",
@@ -452,9 +409,6 @@ func validateNumericSettings(updates map[string]any) error {
 	return nil
 }
 
-// normalizeProviderThinking rewrites the stored modes into the vocabulary the
-// enforcement uses, so the dashboard echoes back the mode that is enforced
-// rather than the spelling the operator typed.
 func normalizeProviderThinking(updates map[string]any) {
 	pt, ok := updates["providerThinking"].(map[string]any)
 	if !ok {
@@ -472,8 +426,6 @@ func normalizeProviderThinking(updates map[string]any) {
 	}
 }
 
-// sanitizeSettings copies settings and drops secrets, exposing `hasPassword`
-// the way the Next dashboard does.
 func sanitizeSettings(raw map[string]any) map[string]any {
 	if raw == nil {
 		raw = map[string]any{}
@@ -499,10 +451,6 @@ func sanitizeSettings(raw map[string]any) map[string]any {
 	return out
 }
 
-// stripSecretSettings copies settings and drops every secret key, reusing
-// secretSettingKeys so the list stays single-sourced. Unlike sanitizeSettings
-// it adds no derived `hasPassword` field: the backup payload is read back by
-// importDatabase, so it must carry stored settings only.
 func stripSecretSettings(raw map[string]any) map[string]any {
 	out := make(map[string]any, len(raw))
 	for k, v := range raw {
@@ -514,9 +462,6 @@ func stripSecretSettings(raw map[string]any) map[string]any {
 	return out
 }
 
-// readSettingsSecrets returns the current value of every secret setting, read
-// inside the caller's transaction before the settings row is wiped. Imports
-// need it because a backup no longer carries these keys.
 func readSettingsSecrets(tx *sql.Tx) (map[string]any, error) {
 	var data string
 	err := tx.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&data)

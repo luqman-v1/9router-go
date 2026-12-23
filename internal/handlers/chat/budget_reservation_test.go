@@ -12,12 +12,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// In-flight budget reservation holds (#2720, LiteLLM budget reservation): a
-// request about to dispatch holds its estimated cost against every budget
-// dimension armed for it, clamped to the room that remains, and releases the
-// hold when the turn ends. The ledger alone under-counts everything in
-// flight; the hold is what a concurrent request sees.
-
 const reservationModel = "deepseek-chat"
 
 func reservationKey(raw string) *models.APIKey {

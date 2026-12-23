@@ -164,8 +164,6 @@ const DefaultConnectTimeout = 45 * time.Second
 // purpose; see ResolveMinimaxCodeResponseHeaderTimeout.
 const MinimaxCodeResponseHeaderTimeoutEnv = "MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS"
 
-// maxResponseHeaderTimeout keeps a typo from turning the dead-connection guard
-// into an effectively unbounded wait.
 const maxResponseHeaderTimeout = 30 * time.Minute
 
 // DefaultHTTPTransportConfig defines the high-throughput production defaults for
@@ -181,10 +179,6 @@ var DefaultHTTPTransportConfig = HTTPTransportConfig{
 	HTTP2PingTimeout:      resolveHTTP2PingTimeout(),
 }
 
-// envTimeoutMS reads a whole number of milliseconds from name and returns
-// (value, true) when it holds a positive one. An unset, empty, non-numeric or
-// non-positive value means "use the caller's own default", and a value above
-// the ceiling is clamped rather than honoured.
 func envTimeoutMS(name string) (time.Duration, bool) {
 	raw := os.Getenv(name)
 	if raw == "" {
@@ -205,10 +199,6 @@ func envTimeoutMS(name string) (time.Duration, bool) {
 	return time.Duration(ms) * time.Millisecond, true
 }
 
-// resolveResponseHeaderTimeout reads FETCH_CONNECT_TIMEOUT_MS (milliseconds)
-// and returns (value, true) when it holds a positive whole number. An unset,
-// empty, non-numeric or non-positive value means "use the config field", and a
-// value above the ceiling is clamped rather than honoured.
 func resolveResponseHeaderTimeout() (time.Duration, bool) {
 	return envTimeoutMS(ResponseHeaderTimeoutEnv)
 }
@@ -239,14 +229,10 @@ func resolveHTTP2PingIdleTimeout() time.Duration {
 	return secondsEnvDuration("RELAY_HTTP2_PING_IDLE_TIMEOUT", 0)
 }
 
-// resolveHTTP2PingTimeout reads RELAY_HTTP2_PING_TIMEOUT (seconds), the wait
-// for a PING acknowledgement once a probe is sent.
 func resolveHTTP2PingTimeout() time.Duration {
 	return secondsEnvDuration("RELAY_HTTP2_PING_TIMEOUT", int(defaultHTTP2PingTimeout/time.Second))
 }
 
-// secondsEnvDuration reads a duration in whole seconds from name, returning
-// fallback when the variable is unset, empty, negative, or not an integer.
 func secondsEnvDuration(name string, fallbackSeconds int) time.Duration {
 	raw := os.Getenv(name)
 	if raw == "" {
@@ -259,7 +245,6 @@ func secondsEnvDuration(name string, fallbackSeconds int) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// Configure applies the connection pool and timeout settings to an existing *http.Transport.
 func (c HTTPTransportConfig) Configure(t *http.Transport) {
 	if t == nil {
 		return
@@ -293,7 +278,6 @@ func (c HTTPTransportConfig) Configure(t *http.Transport) {
 	t.TLSClientConfig.CurvePreferences = TLSCurvePreferences()
 }
 
-// NewTransport instantiates a fresh *http.Transport with these settings applied and Proxy: nil.
 func (c HTTPTransportConfig) NewTransport() *http.Transport {
 	t := &http.Transport{
 		Proxy: nil,

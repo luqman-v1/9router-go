@@ -71,7 +71,6 @@ func (u *freePiOwnerUpstream) served(token string) int {
 	return u.servedBy[token]
 }
 
-// hits reports every chat call an account received, refused ones included.
 func (u *freePiOwnerUpstream) hits(token string) int {
 	u.mu.Lock()
 	defer u.mu.Unlock()

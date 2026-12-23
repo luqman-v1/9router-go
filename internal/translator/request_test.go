@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// --- stripAnthropicBillingHeader ---
-
 func TestStripAnthropicBillingHeader(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -28,8 +26,6 @@ func TestStripAnthropicBillingHeader(t *testing.T) {
 		}
 	}
 }
-
-// --- parseSystemPrompt ---
 
 func TestParseSystemPrompt(t *testing.T) {
 	tests := []struct {
@@ -54,8 +50,6 @@ func TestParseSystemPrompt(t *testing.T) {
 	}
 }
 
-// --- systemReminderText ---
-
 func TestSystemReminderText(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -73,8 +67,6 @@ func TestSystemReminderText(t *testing.T) {
 		}
 	}
 }
-
-// --- collapseTextParts ---
 
 func TestCollapseTextParts(t *testing.T) {
 	// Single text part → string
@@ -119,8 +111,6 @@ func TestCollapseTextParts(t *testing.T) {
 	}
 }
 
-// --- convertToolChoice ---
-
 func TestConvertToolChoice(t *testing.T) {
 	auto := jsontext.Value(`"auto"`)
 
@@ -164,8 +154,6 @@ func rawPtr(s string) *jsontext.Value {
 	r := jsontext.Value(s)
 	return &r
 }
-
-// --- fixMissingToolResponsesOpenAI edge cases ---
 
 func TestFixMissingToolResponsesOpenAI(t *testing.T) {
 	t.Run("no tool calls — unchanged", func(t *testing.T) {
@@ -255,8 +243,6 @@ func TestEnsureToolCallIDs_MissingIDRepaired(t *testing.T) {
 		}
 	})
 }
-
-// --- convertClaudeMessage tool_result edge ---
 
 func TestConvertClaudeMessage_ToolResultArrayContent(t *testing.T) {
 	msg := ClaudeMessage{
@@ -400,8 +386,6 @@ func TestBudgetToLevel(t *testing.T) {
 	}
 }
 
-// --- Thinking block in ConvertClaudeMessage ---
-
 func TestConvertClaudeMessage_ThinkingBlock(t *testing.T) {
 	t.Run("thinking block with text and tool_use", func(t *testing.T) {
 		msg := ClaudeMessage{
@@ -472,8 +456,6 @@ func TestConvertClaudeMessage_ThinkingBlock(t *testing.T) {
 		}
 	})
 }
-
-// --- TranslateClaudeToOpenAI with thinking config ---
 
 func TestTranslateClaudeToOpenAI_ThinkingConfig(t *testing.T) {
 	t.Run("thinking config → high reasoning_effort", func(t *testing.T) {

@@ -8,9 +8,6 @@ import (
 	"9router/proxy/internal/vault"
 )
 
-// reconnectEnv is a Repo over a throwaway file database with a vault attached,
-// the same shape migrationEnv builds. The vault is on because the reconnect
-// merge's sealed-column guard is its whole point.
 func reconnectEnv(t *testing.T) *Repo {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "data.sqlite")
@@ -25,10 +22,6 @@ func reconnectEnv(t *testing.T) *Repo {
 	return repo
 }
 
-// seedReconnectRow stores one OAuth row whose payload carries the operator-owned
-// fields a reconnect must not touch (proxyPoolId, testStatus) plus a saved
-// refresh token, and returns the row id. It creates first, then renews, so the
-// credentials go through the real seal path exactly as a fresh import does.
 func seedReconnectRow(t *testing.T, repo *Repo, connID, email string) {
 	t.Helper()
 	priority := 50
@@ -194,5 +187,4 @@ func TestMergeReconnectOAuthData_Vaultless(t *testing.T) {
 	}
 }
 
-// sealedSnapshot holds one row's three sealed column pairs.
 type sealedSnapshot [6]string

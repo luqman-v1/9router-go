@@ -35,7 +35,6 @@ func WithTotalRequestDeadline(ctx context.Context, d time.Duration) (context.Con
 	return context.WithValue(ctx, totalRequestDeadlineKey{}, true), cancel
 }
 
-// isRequestDeadline reports whether ctx carries the gateway's own deadline.
 func isRequestDeadline(ctx context.Context) bool {
 	marked, _ := ctx.Value(totalRequestDeadlineKey{}).(bool)
 	return marked
@@ -45,12 +44,6 @@ func isRequestDeadline(ctx context.Context) bool {
 // the parser reads it.
 const TotalRequestTimeoutSetting = db.TotalRequestTimeoutSetting
 
-// totalRequestTimeout resolves the configured bound. Zero (or a failed settings
-// read) means off: an unbounded request is the behaviour that existed before
-// this setting, and turning a new bound on by default would cut generations
-// that are merely long.
-// totalRequestTimeout reads the operator's end-to-end bound from the request's
-// settings row. It returns 0 when there is none.
 func (h *ChatHandler) totalRequestTimeout(ctx context.Context) time.Duration {
 	if h == nil || h.Repo == nil {
 		return 0

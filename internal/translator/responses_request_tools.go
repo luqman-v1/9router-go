@@ -4,8 +4,6 @@ import (
 	"strings"
 )
 
-// applyTools rewrites the Responses tool declarations into Chat function
-// declarations, plus any additional_tools the input carried.
 func (c *responsesRequestConv) applyTools(envelope map[string]any) {
 	declared, _ := envelope["tools"].([]any)
 	all := make([]any, 0, len(declared)+len(c.additionalTools))
@@ -45,10 +43,6 @@ func (c *responsesRequestConv) unpackTool(raw any, out *[]any) {
 	}
 }
 
-// convertResponsesTool maps one Responses tool declaration to a Chat function
-// declaration, returning nil for hosted tools that carry no name and so cannot
-// be expressed as a function. Sending those through reaches providers such as
-// Gemini, which validate function names strictly.
 func convertResponsesTool(tool map[string]any, c *responsesRequestConv) map[string]any {
 	// Already in Chat Completions form: { type:"function", function:{...} }.
 	if _, ok := tool["function"]; ok {
@@ -103,8 +97,6 @@ func functionDeclaration(name, description string, parameters map[string]any, st
 	return map[string]any{"type": openaiBlockFunction, "function": fn}
 }
 
-// normalizeToolParameters guarantees an object schema always carries a
-// properties field, which the Codex Responses API requires.
 func normalizeToolParameters(raw any) map[string]any {
 	params, ok := raw.(map[string]any)
 	if !ok || params == nil {
@@ -118,10 +110,6 @@ func normalizeToolParameters(raw any) map[string]any {
 	return params
 }
 
-// hostedToolChoiceTypes are the hosted (server-side) tool kinds a Responses
-// tool_choice may pin. Chat Completions has no hosted tools, so a choice
-// pinning one cannot be expressed there and must relax to "auto" — the same
-// drop convertResponsesTool applies to the nameless hosted declarations.
 var hostedToolChoiceTypes = map[string]bool{
 	"web_search": true, "web_search_preview": true,
 	"web_search_2025_08_26": true, "web_search_preview_2025_03_11": true,

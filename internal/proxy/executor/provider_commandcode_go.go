@@ -62,7 +62,6 @@ func ForwardCommandCodeGo(w http.ResponseWriter, req *Request) error {
 	}
 }
 
-// forwardCommandCodeGoOnce sends one attempt to the /v1/generate lane.
 func forwardCommandCodeGoOnce(ctx context.Context, w http.ResponseWriter, req *Request, reqBody []byte, threadID, model string) error {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, req.Config.BaseURL, bytes.NewReader(reqBody))
 	if err != nil {
@@ -97,15 +96,8 @@ func forwardCommandCodeGoOnce(ctx context.Context, w http.ResponseWriter, req *R
 	return handleCommandcodeStream(w, req, resp.Body, model)
 }
 
-// commandCodeGoCLIVersion is the CLI version reported to the /v1/generate lane.
-// It tracks the version the cmdcode2api reference was verified against (1.96.2,
-// tool-call and reasoning event shapes included); the registry entry carries
-// the same value as a static header for the catalogue feed.
 const commandCodeGoCLIVersion = "1.96.2"
 
-// setCommandCodeGoHeaders applies the identity headers command-code@1.96.2
-// sends on /v1/generate: the bearer key, the CLI user agent and version, the
-// environment, and the per-conversation routing/caching headers.
 func setCommandCodeGoHeaders(h http.Header, apiKey, sessionID string) {
 	h.Set("Content-Type", "application/json")
 	h.Set("Authorization", "Bearer "+apiKey)

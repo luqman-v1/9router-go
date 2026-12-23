@@ -10,19 +10,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Model access groups (#2717): named sets of model patterns an API key's
-// allowlist references as `group:<name>`. Membership resolves at request time
-// inside GetAllowedModelsContext, so editing a group re-scopes every key
-// holding it without rewriting any allowlist row — the LiteLLM
-// model_access_group promise, one namespace beside the per-key patterns.
-//
-// Group bodies reuse parseModelAllowlist (the flat models editor's parser), so
-// a group's members are validated, bounded and cleaned exactly like a key's
-// allowlist: the same 200-entry / 256-character limits, the same trimming.
-
-// validateModelGroupName applies the repository's name rules at the door, so
-// the operator gets a 400 that names the fix instead of a 500 blaming
-// storage. The repo re-checks (it is a trust boundary of its own).
 func validateModelGroupName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -34,8 +21,6 @@ func validateModelGroupName(name string) (string, error) {
 	return name, nil
 }
 
-// validateModelGroupMembers rejects a member the comma-joined storage could
-// not round-trip, for the same reason.
 func validateModelGroupMembers(models []string) error {
 	for _, m := range models {
 		if strings.Contains(m, ",") {
@@ -45,7 +30,6 @@ func validateModelGroupMembers(models []string) error {
 	return nil
 }
 
-// HandleListModelGroups handles GET /api/model-groups.
 func (h *DashboardHandler) HandleListModelGroups(w http.ResponseWriter, r *http.Request) {
 	groups, err := h.Repo.GetModelAccessGroups()
 	if err != nil {
@@ -66,9 +50,6 @@ func (h *DashboardHandler) HandleListModelGroups(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"groups": out})
 }
 
-// HandleSetModelGroup handles PUT /api/model-groups/{name}. Upserts the
-// group; an empty `models` list stores a group that resolves to nothing,
-// which fails closed for every key holding it.
 func (h *DashboardHandler) HandleSetModelGroup(w http.ResponseWriter, r *http.Request) {
 	name, err := validateModelGroupName(getURLParam(r, "name"))
 	if err != nil {
@@ -106,9 +87,6 @@ func (h *DashboardHandler) HandleSetModelGroup(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// HandleDeleteModelGroup handles DELETE /api/model-groups/{name}. Idempotent:
-// deleting an unknown group is still ok, and keys still referencing it fail
-// closed from that moment.
 func (h *DashboardHandler) HandleDeleteModelGroup(w http.ResponseWriter, r *http.Request) {
 	name, err := validateModelGroupName(getURLParam(r, "name"))
 	if err != nil {

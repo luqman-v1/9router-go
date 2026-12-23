@@ -19,9 +19,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// trustEventSinkTimeout bounds the best-effort login-fail event write: it
-// runs without a request context, so a wedged store delays the login response
-// by at most this.
 const trustEventSinkTimeout = 2 * time.Second
 
 // Default probe URLs for proxy pool health checks.
@@ -120,19 +117,10 @@ func NewDashboardHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *Dashboa
 	return h
 }
 
-// refreshSessionEpoch reinstalls the in-memory revocation state from the stored
-// settings, the way boot does. Every handler that writes a password outside
-// `changeDashboardPassword` — the reset that clears the hash, the setup wizard
-// that writes the first one — must call this, or a token captured before the
-// write keeps verifying against the stale fingerprint until a restart.
 func (h *DashboardHandler) refreshSessionEpoch() {
 	auth.LoadSessionEpoch(h.Repo)
 }
 
-// SetJailbreakSync installs the running worker behind the sync endpoints. The
-// app calls it from OnStart, after the database is up and before the server
-// accepts traffic, so a "Sync now" press on a freshly booted gateway reaches a
-// live worker rather than a handler with no loop behind it.
 func (h *DashboardHandler) SetJailbreakSync(s *jailbreakSync) {
 	if h == nil || s == nil {
 		return
@@ -140,7 +128,6 @@ func (h *DashboardHandler) SetJailbreakSync(s *jailbreakSync) {
 	h.jailbreakSync = s
 }
 
-// importer returns the configured GitHub importer, or the production one.
 func (h *DashboardHandler) importer() *jailbreakImporter {
 	if h.jailbreakImport != nil {
 		return h.jailbreakImport
@@ -148,7 +135,6 @@ func (h *DashboardHandler) importer() *jailbreakImporter {
 	return defaultJailbreakImporter
 }
 
-// getURLParam retrieves a route parameter from Chi URLParam or standard PathValue.
 func getURLParam(r *http.Request, key string) string {
 	if v := chi.URLParam(r, key); v != "" {
 		return v

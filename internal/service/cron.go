@@ -10,20 +10,12 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// cronMarker tags the @reboot line this package owns, so install stays
-// idempotent and uninstall never touches the user's own crontab entries.
 const cronMarker = "# 9router-go-autostart"
 
-// renderCronLine renders the @reboot entry: cron has no supervisor, so it
-// launches the existing `start` daemon which detaches and owns its pid file.
 func renderCronLine(exe string, args []string) string {
 	return "@reboot " + commandLine(exe, appendSubcommand(args, "start")) + " " + cronMarker
 }
 
-// renderAutostartDesktop renders the XDG autostart entry, a companion for
-// graphical logins on distros where cron is not enabled by default. The
-// ownership marker travels as a comment line so uninstall recognizes the file
-// even when the binary was renamed.
 func renderAutostartDesktop(exe string, args []string) string {
 	return "[Desktop Entry]\n" +
 		"Type=Application\n" +
@@ -65,11 +57,6 @@ func uninstallCron() (Info, bool) {
 	return Info{Backend: BackendCron, Path: "crontab (@reboot)"}, true
 }
 
-// removeOwnedDesktopEntry deletes the autostart .desktop file, but only when
-// this package wrote it, and it reports removal as the source of truth — the
-// rule the launchd and OpenRC backends already follow. A file that survived
-// (locked, permission denied) still fires at the next graphical login, so
-// reporting it as removed told the user something untrue.
 func removeOwnedDesktopEntry() bool {
 	path := autostartDesktopPath()
 	if path == "" {
@@ -99,8 +86,6 @@ func statusCron() (Info, bool) {
 	return Info{Backend: BackendCron, Path: "crontab (@reboot)", Enabled: true}, true
 }
 
-// readCrontab and writeCrontab shell out to the real crontab(1). They are vars
-// so tests can drive the cron backend without a crontab binary present.
 var (
 	readCrontab = func() string {
 		cmd := exec.Command("crontab", "-l")
@@ -138,8 +123,6 @@ func addCronEntry(line string) error {
 	return writeCrontab(merged)
 }
 
-// mergeCronEntry appends line to the crontab content unless the exact line is
-// already present. It reports whether the entry already existed.
 func mergeCronEntry(existing, line string) (string, bool) {
 	for _, l := range strings.Split(existing, "\n") {
 		if strings.TrimSpace(l) == strings.TrimSpace(line) {
@@ -168,8 +151,6 @@ func removeCronEntry() bool {
 	return true
 }
 
-// stripCronEntries removes every line this package owns from the crontab
-// content, preserving the user's own entries byte for byte.
 func stripCronEntries(existing string) (string, bool) {
 	kept := []string{}
 	removed := false

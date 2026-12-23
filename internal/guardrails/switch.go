@@ -17,7 +17,6 @@ import "context"
 // A nil Switch means on.
 type Switch func(ctx context.Context) bool
 
-// Enabled reports whether the taps should act. A nil switch is on.
 func (s Switch) Enabled(ctx context.Context) bool {
 	return s == nil || s(ctx)
 }

@@ -11,7 +11,6 @@ import (
 	"9router/proxy/internal/modelbreaker"
 )
 
-// fakeStore is an in-memory Store for engine tests.
 type fakeStore struct {
 	rows  map[string]*ModelAssessment
 	saved []ModelAssessment
@@ -34,7 +33,6 @@ func (s *fakeStore) UpsertAssessment(_ context.Context, a ModelAssessment) error
 	return nil
 }
 
-// fakeDispatch answers every probe with the canned status and body, counting calls.
 type fakeDispatch struct {
 	status int
 	body   string

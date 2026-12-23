@@ -37,7 +37,6 @@ var (
 	errInvalidProfilePath = errors.New("invalid Hermes profile path")
 )
 
-// hermesHome is a resolved profile directory plus the two files we edit.
 type hermesHome struct {
 	Name       string `json:"name"`
 	Dir        string `json:"dir"`
@@ -46,7 +45,6 @@ type hermesHome struct {
 	EnvPath    string `json:"-"`
 }
 
-// hermesProfile is one entry of the dashboard's profile picker.
 type hermesProfile struct {
 	Name        string  `json:"name"`
 	Dir         string  `json:"dir"`
@@ -59,9 +57,6 @@ type hermesProfile struct {
 	Has9Router  bool    `json:"has9Router"`
 }
 
-// hermesRoot is the install root. HERMES_HOME wins over the home directory so
-// an operator (and every test) can point at a scratch tree instead of the real
-// ~/.hermes.
 func hermesRoot() string {
 	if root := strings.TrimSpace(os.Getenv("HERMES_HOME")); root != "" {
 		return root
@@ -75,17 +70,10 @@ func hermesRoot() string {
 
 func hermesProfilesRoot() string { return filepath.Join(hermesRoot(), "profiles") }
 
-// isValidProfileName reports whether name may be used as a profile directory.
-// "default" is reserved: it always means the install root.
 func isValidProfileName(name string) bool {
 	return profileNameRE.MatchString(name) && !strings.EqualFold(name, "default")
 }
 
-// resolveHermesHome maps a profile name to its home directory.
-//
-// Empty or "default" is the install root; anything else must pass the name
-// check AND land inside <root>/profiles — the containment check is the
-// backstop that keeps a crafted ?profile= from reaching ~/.ssh.
 func resolveHermesHome(profile string) (hermesHome, error) {
 	base := hermesRoot()
 	name := strings.TrimSpace(profile)
@@ -121,13 +109,11 @@ func resolveHermesHome(profile string) (hermesHome, error) {
 	}, nil
 }
 
-// dirExists reports whether path is an existing directory.
 func dirExists(dir string) bool {
 	st, err := os.Stat(dir)
 	return err == nil && st.IsDir()
 }
 
-// isProfileHome reports whether dir carries at least one Hermes identity file.
 func isProfileHome(dir string) bool {
 	for _, file := range hermesIdentityFiles {
 		if _, err := os.Stat(filepath.Join(dir, file)); err == nil {
@@ -137,8 +123,6 @@ func isProfileHome(dir string) bool {
 	return false
 }
 
-// readHermesText reads a file, treating "not found" as empty. A fresh profile
-// has no config.yaml and that is not an error.
 func readHermesText(file string) (string, error) {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -150,7 +134,6 @@ func readHermesText(file string) (string, error) {
 	return string(b), nil
 }
 
-// buildHermesEntry assembles the picker entry for one profile home.
 func buildHermesEntry(home hermesHome) (hermesProfile, error) {
 	yaml, err := readHermesText(home.ConfigPath)
 	if err != nil {
@@ -189,9 +172,6 @@ func buildHermesEntry(home hermesHome) (hermesProfile, error) {
 	return entry, nil
 }
 
-// listHermesProfiles returns the default home plus every recognised directory
-// under profiles/. A missing install is not an error: the result is just the
-// default entry, so the dashboard can still render a profile picker.
 func listHermesProfiles() ([]hermesProfile, error) {
 	home, err := resolveHermesHome("")
 	if err != nil {
@@ -224,8 +204,6 @@ func listHermesProfiles() ([]hermesProfile, error) {
 	return entries, nil
 }
 
-// profileDirNames lists the valid profile directory names under root, sorted.
-// A missing root yields no names.
 func profileDirNames(root string) ([]string, error) {
 	items, err := os.ReadDir(root)
 	if err != nil {

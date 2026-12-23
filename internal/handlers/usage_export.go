@@ -13,28 +13,8 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// Usage log export.
-//
-// The dashboard shows requestDetails one page at a time, which is the right
-// shape for looking at traffic and the wrong one for keeping it: an operator
-// reconciling a month of spend, or handing a slice of history to someone else,
-// wants a file. This handler streams the same rows the Details table pages
-// through, as CSV or JSON.
-//
-// It reads the ledger through the same paged reader the dashboard uses, so the
-// export cannot disagree with what the UI showed. The page size is the export
-// chunk, not a row limit: a window with more rows than one page is walked in
-// pages until the ledger is exhausted, and the response is streamed so a large
-// window never has to fit in memory.
-
-// exportPageSize is how many rows are read per ledger pass. It matches the
-// dashboard's own page size so a window the UI can display is exported in the
-// same units, and it bounds the memory one pass holds.
 const exportPageSize = 100
 
-// exportMaxRows bounds one export. A window with more rows than this is
-// truncated rather than streamed forever: the response says so, because an
-// export that silently stops early is worse than one that says it stopped.
 const exportMaxRows = 100_000
 
 // HandleUsageExport streams the request-details ledger as CSV or JSON.
@@ -72,8 +52,6 @@ func HandleUsageExport(repo *db.Repo) http.HandlerFunc {
 	}
 }
 
-// writeUsageCSV streams the ledger as CSV. The header row is written first so a
-// truncated export is still a well-formed file.
 func writeUsageCSV(w http.ResponseWriter, r *http.Request, repo *db.Repo, since string) {
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{
@@ -107,8 +85,6 @@ func writeUsageCSV(w http.ResponseWriter, r *http.Request, repo *db.Repo, since 
 	}
 }
 
-// writeUsageJSON streams the ledger as a JSON array, one object per row, so a
-// large window never has to be buffered to be encoded.
 func writeUsageJSON(w http.ResponseWriter, r *http.Request, repo *db.Repo, since string) {
 	_, _ = w.Write([]byte("["))
 	first := true
@@ -138,12 +114,6 @@ func writeUsageJSON(w http.ResponseWriter, r *http.Request, repo *db.Repo, since
 	_ = truncated
 }
 
-// streamRows walks the ledger in pages and hands each row to emit. It returns
-// the number of rows handed over and whether the export hit the row ceiling.
-//
-// The offset advances by the number of rows actually returned rather than by
-// the page size, so a short page — the last one — cannot be re-read as an
-// infinite loop of empty passes.
 func streamRows(r *http.Request, repo *db.Repo, since string, emit func(db.RequestDetailListRow) error) (int, bool) {
 	if repo == nil {
 		return 0, false
@@ -172,10 +142,6 @@ func streamRows(r *http.Request, repo *db.Repo, since string, emit func(db.Reque
 	}
 }
 
-// exportTokensField reads one token count out of the row's stored tokens JSON.
-// The ledger keeps the whole usage object there; the export surfaces the two
-// counts an operator reconciles against. A row whose JSON is unreadable yields
-// "0" rather than failing the whole export.
 func exportTokensField(tokensJSON, field string) string {
 	if tokensJSON == "" {
 		return "0"

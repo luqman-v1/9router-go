@@ -10,12 +10,6 @@ import (
 	"testing"
 )
 
-// AutoClaw answers a spent points bucket inside its 200 SSE stream
-// (business code 810000 / "Insufficient points"), not as an HTTP status.
-// The non-stream lane folded that frame into a 200 {"error": ...} body
-// and returned success, so the turn recorded as served, the account was
-// never parked, and the dashboard showed no error while every retry hit
-// the same wall.
 func autoclawInsufficientPointsServer(t *testing.T, frame string) {
 	t.Helper()
 	oauth.ResetRefreshCache()

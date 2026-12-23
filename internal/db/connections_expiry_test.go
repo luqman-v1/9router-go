@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// addDaysUTC is an RFC3339 timestamp days from now, the shape
-// UpdateConnectionExpiry stores and ConnectionExpiryStatus parses.
 func addDaysUTC(days int) string {
 	return time.Now().UTC().Add(time.Duration(days) * 24 * time.Hour).Format(time.RFC3339)
 }

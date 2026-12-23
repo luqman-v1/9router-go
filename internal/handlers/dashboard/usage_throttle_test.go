@@ -15,14 +15,8 @@ import (
 	"9router/proxy/internal/fetchgate"
 )
 
-// usageFetchGap is the floor these tests assert on. The production gate is
-// 250ms; a test-sized gap keeps the suite fast while still sitting far above
-// the scheduler noise a zero-gap burst would show.
 const usageFetchGap = 40 * time.Millisecond
 
-// hitRecorder timestamps every request a fake provider receives, labelled by
-// the endpoint that received it. The gap between consecutive hits on one
-// endpoint is the observable the gate exists to widen.
 type hitRecorder struct {
 	mu      sync.Mutex
 	entries []hit
@@ -39,7 +33,6 @@ func (h *hitRecorder) mark(label string) {
 	h.entries = append(h.entries, hit{label: label, at: time.Now()})
 }
 
-// times returns the hit instants for one endpoint, earliest first.
 func (h *hitRecorder) times(label string) []time.Time {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -65,10 +58,6 @@ func (h *hitRecorder) count(label string) int {
 	return n
 }
 
-// fastQuotaGate swaps the production gate for a test-sized one and restores it
-// afterwards. The gate is process-wide on purpose — that is what bounds a burst
-// spanning several connections — so tests asserting on it must not run in
-// parallel with each other.
 func fastQuotaGate(t *testing.T) {
 	t.Helper()
 	prev := quotaFetchGate
@@ -76,22 +65,6 @@ func fastQuotaGate(t *testing.T) {
 	t.Cleanup(func() { quotaFetchGate = prev })
 }
 
-// assertSpaced fails when the reads were not paced — the exact shape that got
-// ten accounts on one IP rate-limited in issue #30.
-//
-// It asserts on the MEAN gap (span / (n-1)), not on each gap in isolation. A
-// per-gap check measures wall-clock wake-ups, and the previous goroutine's
-// wake-up lateness is charged to the next gap: under -race with the rest of the
-// suite loaded, a correctly-behaving gate reads 33ms against a 40ms floor (and
-// 29.77ms against a 30ms one), at indices following no pattern. Averaging
-// cancels that noise instead of buying margin against it.
-//
-// The floor sits between the two outcomes rather than at the configured gap.
-// Measured on this machine with the 40ms gate: paced reads average ~39.8ms
-// apart, unpaced ones ~4.3ms. 20ms clears the unpaced case by ~5x and clears
-// the paced one by ~2x, so the assertion survives a loaded scheduler in either
-// direction. Requiring the exact 40ms would assert the timer fired on time,
-// which is not what the gate promises.
 func assertSpaced(t *testing.T, hits []time.Time, minGap time.Duration) {
 	t.Helper()
 	if len(hits) < 2 {
@@ -237,7 +210,7 @@ func TestHandleGetConnectionUsage_QueuedClientGoneFetchesNothing(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	t.Cleanup(cleanup)
 
-	if err := repo.CreateProviderConnectionFull(context.Background(), 
+	if err := repo.CreateProviderConnectionFull(context.Background(),
 		"ag-cancel", "antigravity", "oauth", "ag-cancel", nil, `{"accessToken":"tok","projectId":"proj"}`,
 	); err != nil {
 		t.Fatalf("seed connection: %v", err)

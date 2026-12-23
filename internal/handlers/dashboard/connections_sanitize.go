@@ -20,16 +20,6 @@ func maskConnectionName(name string) string {
 	return name
 }
 
-// maskConnectionSecret renders a stored credential as a non-reversible hint for
-// the edit-connection form (issue #154): enough to confirm *which* key is on
-// file, never enough to replay it. Same shape as maskClientKey, which the
-// dashboard already uses for client API keys.
-//
-// The mask keeps the credential's exact length. Collapsing the middle to a
-// single ellipsis told the reader two things it had no business knowing: that
-// the secret was longer than twelve characters, and roughly how much longer. A
-// mask whose length tracks the thing it hides is not a mask — it is a length
-// oracle.
 func maskConnectionSecret(secret string) string {
 	n := handlerutil.RuneCount(secret)
 	if n <= 12 {
@@ -42,9 +32,6 @@ func maskConnectionSecret(secret string) string {
 		handlerutil.RuneSuffix(secret, suffix)
 }
 
-// connectionSecretHint returns the credential a connection actually
-// authenticates with, in the precedence the runtime uses: the OAuth access
-// token first (falling back to the mirrored apiKey), then the plain apiKey.
 func connectionSecretHint(data map[string]any) string {
 	for _, field := range []string{"accessToken", "apiKey"} {
 		if v, ok := data[field].(string); ok && v != "" {

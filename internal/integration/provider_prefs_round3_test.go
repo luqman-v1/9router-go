@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// imageBody is a chat request whose current turn carries an image, which is
-// what arms the capacity adapter pool.
 func imageBody(model string) map[string]any {
 	return map[string]any{
 		"model":  model,
@@ -165,7 +163,6 @@ func TestProviderPreferencesOnTheResponsesLane(t *testing.T) {
 	}
 }
 
-// withPrefs attaches a provider object to a body map.
 func withPrefs(body map[string]any, prefs map[string]any) map[string]any {
 	body["provider"] = prefs
 	return body

@@ -52,9 +52,6 @@ func scanUsageGroupRows(rows interface {
 	return res, nil
 }
 
-// GetUsageGroupByProviderSince aggregates usageHistory per provider since the
-// cutoff. The model column is a constant empty string: provider rows have no
-// single model, and the shared scanner expects both key columns.
 func (r *Repo) GetUsageGroupByProviderSince(since string) ([]UsageGroupRow, error) {
 	rows, err := r.db.Query( //nolint:noctx,rowserrcheck
 		`SELECT COALESCE(provider, ''), '', `+usageGroupStats+`
@@ -66,8 +63,6 @@ func (r *Repo) GetUsageGroupByProviderSince(since string) ([]UsageGroupRow, erro
 	return scanUsageGroupRows(rows, "provider")
 }
 
-// GetUsageGroupByModelSince aggregates usageHistory per provider+model since
-// the cutoff.
 func (r *Repo) GetUsageGroupByModelSince(since string) ([]UsageGroupRow, error) {
 	rows, err := r.db.Query( //nolint:noctx,rowserrcheck
 		`SELECT COALESCE(provider, ''), COALESCE(model, ''), `+usageGroupStats+`
@@ -96,17 +91,6 @@ type UsageClientKeyRow struct {
 	LastUsed         string
 }
 
-// usageClientKeyCachedTokens sums the cached prompt tokens of a group of rows.
-//
-// The counters live in the row's tokens JSON, so the read has to reach the
-// row. The shapes and their precedence mirror translator.CachedTokensFromJSON,
-// which is what wrote the row: the first shape that is PRESENT wins, and a
-// JSON null is not a value. A shape that is present and zero still wins, which
-// is why the test is "is it there" and not "is it non-zero".
-//
-// Every shape is guarded by json_valid because a row written by an older build
-// may hold no JSON at all, and json_extract on a non-JSON value is an error
-// rather than a zero.
 const usageClientKeyCachedTokens = `
 	COALESCE(SUM(
 		CASE WHEN json_valid(tokens) THEN
@@ -128,22 +112,9 @@ const usageClientKeyCachedTokens = `
 	), 0)
 `
 
-// usageGroupByClientKeyQuery is the statement GetUsageGroupByClientKeySince
-// runs.
-//
-// It is a named constant for the reason the three usageHistory reads above
-// are: the query-plan test runs EXPLAIN QUERY PLAN against it, and a copy of
-// the SQL in the test would pin the copy rather than the read — the day the
-// two drifted, the test would still be green while the read scanned the
-// ledger.
 const usageGroupByClientKeyQuery = `SELECT COALESCE(clientKey, ''), ` + usageGroupStats + `, ` + usageClientKeyCachedTokens +
 	` FROM usageHistory WHERE timestamp >= ? GROUP BY COALESCE(clientKey, '')`
 
-// GetUsageGroupByClientKeySince aggregates usageHistory per client key since
-// the cutoff.
-//
-// This is a different axis from the provider/model groups: those describe
-// where the spend went, this describes who caused it.
 func (r *Repo) GetUsageGroupByClientKeySince(since string) ([]UsageClientKeyRow, error) {
 	rows, err := r.db.Query( //nolint:noctx,rowserrcheck
 		usageGroupByClientKeyQuery, since)
@@ -223,10 +194,6 @@ func TopUsageGroupByTokens(rows []UsageGroupRow) (provider, model string, tokens
 	return provider, model, tokens, ok
 }
 
-// GetUsageTopModelSince returns the model that consumed the most tokens since
-// the cutoff, with the provider it ran on. The aggregate runs in SQL: reading
-// the window's rows into the process to fold them there cost a transfer of
-// every row in the window for two numbers.
 func (r *Repo) GetUsageTopModelSince(since string) (provider, model string, tokens int64, ok bool, err error) {
 	err = r.db.QueryRow( //nolint:noctx
 		`SELECT COALESCE(provider, ''), COALESCE(model, ''),
@@ -245,23 +212,6 @@ func (r *Repo) GetUsageTopModelSince(since string) (provider, model string, toke
 	return provider, model, tokens, true, nil
 }
 
-// GetUsageCacheHitTotalsSince returns the cached and total input tokens of the
-// window, as the cache-hit rate counts them.
-//
-// The counters live in the row's tokens JSON, so the read has to reach the
-// row; it does that in SQL instead of in the process, because the process
-// version shipped every row of the window — including the JSON payload — into
-// memory to fold it there.
-//
-// The rules mirror the ones the row-level fold used:
-//   - cached tokens are `cached_tokens`, and `cache_read_input_tokens` when
-//     the first is zero;
-//   - the input is the row's own promptTokens, and the JSON's prompt_tokens
-//     when that column is zero;
-//   - a request whose whole input is a cache read with no write is a
-//     distorted import and stays out of both sums;
-//   - the denominator is max(input, cached + writes), so a cache-exclusive
-//     row counts its cached part.
 func (r *Repo) GetUsageCacheHitTotalsSince(since string) (hit, total int64, err error) {
 	// SQLite's MAX(a, b) is a scalar function; PostgreSQL only has the
 	// aggregate, with GREATEST as its two-argument counterpart — the shared
@@ -315,10 +265,6 @@ type RequestDetailPerfRow struct {
 	OutputTokens     int64
 }
 
-// requestDetailPerfSelect reads the latency and output numbers out of the
-// stored payload. json_valid guards the extraction: a row whose payload is
-// not JSON makes json_extract fail, and a broken row must read as "no
-// observation" rather than take the whole read down.
 const requestDetailPerfSelect = `
 	SELECT COALESCE(provider, ''), COALESCE(model, ''),
 	       CASE WHEN json_valid(data) THEN CAST(COALESCE(CAST(json_extract(data, '$.latency.ttft') AS INTEGER), 0) AS INTEGER) ELSE 0 END,
@@ -327,9 +273,6 @@ const requestDetailPerfSelect = `
 	       CASE WHEN json_valid(data) THEN CAST(COALESCE(CAST(json_extract(data, '$.tokens.output_tokens') AS INTEGER), 0) AS INTEGER) ELSE 0 END
 	FROM requestDetails`
 
-// GetRequestDetailPerf returns the latency observation of every request
-// detail. The ring is retention-bounded, so this stays cheap; it is the
-// gateway's only source of per-request latency for the node-health table.
 func (r *Repo) GetRequestDetailPerf() ([]RequestDetailPerfRow, error) {
 	rows, err := r.db.Query(requestDetailPerfSelect) //nolint:noctx
 	if err != nil {
@@ -363,16 +306,6 @@ type ModelLatencyAgg struct {
 	Samples  int64
 }
 
-// GetModelLatency aggregates the requestDetails ring into one mean-latency row
-// per provider/model pair. It lives beside the read it summarises so the two
-// cannot disagree about what a buffered flush means: the node-health table
-// folds the same rows in the handler, and a second implementation of that fold
-// would drift the moment either changed its mind.
-//
-// The aggregation is done in Go rather than SQL because the fold has a rule a
-// query cannot express cheaply — a burst faster than 300 tok/s is a buffered
-// flush, so the end-to-end total is the honest duration there, and dampening it
-// keeps fast-but-honest streams from reading as slow ones.
 func (r *Repo) GetModelLatency() ([]ModelLatencyAgg, error) {
 	rows, err := r.GetRequestDetailPerf()
 	if err != nil {
@@ -422,8 +355,6 @@ func (r *Repo) GetModelLatency() ([]ModelLatencyAgg, error) {
 	return out, nil
 }
 
-// GetModelTPSSince computes the aggregate generation throughput (tokens per second)
-// for each model from successful requestDetails rows recorded since cutoff.
 func (r *Repo) GetModelTPSSince(ctx context.Context, since string) (map[string]float64, error) {
 	if r == nil || r.db == nil {
 		return nil, nil

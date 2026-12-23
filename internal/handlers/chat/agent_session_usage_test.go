@@ -11,11 +11,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// The chat lane wiring for agent-session usage (#2710): logUsage reads the
-// session id it already carries on the request context and hands the session
-// upsert to the bundle, so the counters move in the same transaction as the
-// usage row. The db-level tests pin the SQL; this one pins the wiring.
-
 func TestLogUsageRecordsAgentSessionFromContext(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()

@@ -15,7 +15,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// handleUcWebImage serves /v1/images/generations for uc-web.
 func (h *MediaHandler) handleUcWebImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	var req struct {
 		Prompt     string `json:"prompt"`
@@ -87,9 +86,6 @@ func (h *MediaHandler) handleUcWebImage(w http.ResponseWriter, r *http.Request, 
 	return writeUcMediaJSON(w, b64, mime)
 }
 
-// handleUcWebVideo serves /v1/videos/generations for uc-web. Text-to-video
-// posts a null media blob; image-to-video uploads the input image through the
-// signed-URL endpoint first.
 func (h *MediaHandler) handleUcWebVideo(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	var req struct {
 		Prompt     string   `json:"prompt"`
@@ -224,7 +220,6 @@ func (h *MediaHandler) handleUcWebVideo(w http.ResponseWriter, r *http.Request, 
 	return writeUcMediaJSON(w, b64, mime)
 }
 
-// ucVideoAspect picks the video aspect for the model's allowed list.
 func ucVideoAspect(spec ucVideoModel) string {
 	for _, aspect := range spec.Aspects {
 		if aspect == "auto" {
@@ -237,7 +232,6 @@ func ucVideoAspect(spec ucVideoModel) string {
 	return "9:16"
 }
 
-// writeUcMediaJSON answers in the OpenAI media shape with one b64 artifact.
 func writeUcMediaJSON(w http.ResponseWriter, b64, mime string) error {
 	entry := map[string]any{"b64_json": b64}
 	if mime != "" {
@@ -274,8 +268,6 @@ func toPositiveInt(v any) (int, error) {
 	return 0, errors.New("not a positive number")
 }
 
-// writeUcMediaError answers with the typed status a ucMediaError carries, or
-// 502 for any other failure shape.
 func writeUcMediaError(w http.ResponseWriter, err error) {
 	var ucErr *ucMediaError
 	if errors.As(err, &ucErr) {

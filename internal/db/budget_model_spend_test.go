@@ -8,9 +8,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// writeModelUsage lands one ledger row through the bundle writer, the path
-// the request path uses, so the per-model read tests exercise exactly the
-// shape the engine will be served.
 func writeModelUsage(t *testing.T, r *Repo, clientKey, model string, cost float64) {
 	t.Helper()
 	if err := r.WriteUsageBundle(UsageBundleWrite{

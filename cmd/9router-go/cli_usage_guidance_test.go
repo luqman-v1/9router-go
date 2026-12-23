@@ -109,8 +109,6 @@ func TestInstallUsageGuidanceCoversSubcommands(t *testing.T) {
 	}
 }
 
-// errString adapts a plain message to the error the hook is handed, without
-// pulling a sentinel or an error constructor into the test.
 type errString string
 
 func (e errString) Error() string { return string(e) }

@@ -44,17 +44,12 @@ type createConnectionRequest struct {
 	AllowPrivateNetworking bool `json:"allowPrivateNetworking"`
 }
 
-// isCompatibleNodeProviderID reports whether providerID names a custom
-// provider node rather than a registry provider.
 func isCompatibleNodeProviderID(providerID string) bool {
 	return strings.HasPrefix(providerID, "openai-compatible-") ||
 		strings.HasPrefix(providerID, "anthropic-compatible-") ||
 		strings.HasPrefix(providerID, "custom-embedding-")
 }
 
-// HandleCreateConnection handles POST /api/connections.
-// Builds the connection data payload (apiKey + providerSpecificData +
-// testStatus + proxyPoolId) and inserts the row with an explicit priority.
 func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -291,9 +286,6 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	})
 }
 
-// decodeConnectionData normalises the legacy `data` field into a mutable map
-// plus the raw string form for payloads that are not a JSON object (those are
-// stored verbatim, as before).
 func decodeConnectionData(data any) (map[string]any, string) {
 	switch d := data.(type) {
 	case nil:
