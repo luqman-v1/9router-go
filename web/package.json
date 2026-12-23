@@ -33,7 +33,7 @@
     "oxlint": "^1.81.0",
     "playwright": "^1.64.0",
     "postcss": "^8.5.28",
-    "subset-font": "^2.9.0",
+    "subset-font": "^2.10.0",
     "svelte": "^5.57.0",
     "svelte-check": "^4.7.6",
     "tailwindcss": "^4.3.3",
