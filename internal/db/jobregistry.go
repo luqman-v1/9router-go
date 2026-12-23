@@ -8,12 +8,6 @@ import (
 	"time"
 )
 
-// Persistence for the background job registry (issue #2708, OmniRoute
-// src/lib/db/jobRegistryDb.ts): the `jobs` descriptor rows and the `job_runs`
-// history. All statements are portable SQL — no INSERT OR IGNORE, no
-// datetime('now'), timestamps computed in Go — so the same code runs on
-// SQLite and PostgreSQL.
-
 const jobRowColumns = `id, type, cron, interval_ms, enabled, env_flag, config, created_at, updated_at`
 const jobRunRowColumns = `id, job_id, started_at, finished_at, status, error_message, records_affected, duration_ms`
 
@@ -90,8 +84,6 @@ ON CONFLICT(id) DO UPDATE SET
 	return nil
 }
 
-// UpdateJobEnabled persists the operator's enable toggle. It is the only
-// writer of that column besides the first registration seed.
 func (r *Repo) UpdateJobEnabled(ctx context.Context, id string, enabled bool) error {
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE jobs SET enabled = ?, updated_at = ? WHERE id = ?`,
@@ -103,7 +95,6 @@ func (r *Repo) UpdateJobEnabled(ctx context.Context, id string, enabled bool) er
 	return nil
 }
 
-// GetJob reads one job descriptor, nil when the id is unknown.
 func (r *Repo) GetJob(ctx context.Context, id string) (*JobRow, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT `+jobRowColumns+` FROM jobs WHERE id = ?`, id,
@@ -118,7 +109,6 @@ func (r *Repo) GetJob(ctx context.Context, id string) (*JobRow, error) {
 	return j, nil
 }
 
-// ListJobs returns every registered job ordered by id.
 func (r *Repo) ListJobs(ctx context.Context) ([]JobRow, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+jobRowColumns+` FROM jobs ORDER BY id`)
 	if err != nil {
@@ -139,9 +129,6 @@ func (r *Repo) ListJobs(ctx context.Context) ([]JobRow, error) {
 	return out, nil
 }
 
-// RecordJobRun inserts one completed run. The id is assigned by the store;
-// finished_at is NULL only for status='running' rows, which this registry
-// never writes (runs are recorded once, completed).
 func (r *Repo) RecordJobRun(ctx context.Context, run JobRunRow) error {
 	_, err := r.db.ExecContext(ctx, `
 INSERT INTO job_runs (job_id, started_at, finished_at, status, error_message, records_affected, duration_ms, created_at)
@@ -154,8 +141,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 	return nil
 }
 
-// LatestJobRun returns the most recent run for a job, nil when the job has
-// never run — the DTO maps that to lastRun: null.
 func (r *Repo) LatestJobRun(ctx context.Context, jobID string) (*JobRunRow, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT `+jobRunRowColumns+` FROM job_runs WHERE job_id = ? ORDER BY started_at DESC, id DESC LIMIT 1`,
@@ -171,9 +156,6 @@ func (r *Repo) LatestJobRun(ctx context.Context, jobID string) (*JobRunRow, erro
 	return run, nil
 }
 
-// PruneJobRuns keeps the most recent maxRuns rows per job AND anything
-// younger than olderThan: a run is deleted only when it is outside both, so
-// a job that runs rarely keeps its full history.
 func (r *Repo) PruneJobRuns(ctx context.Context, jobID string, maxRuns int, olderThan time.Time) error {
 	threshold := olderThan.UTC().Format(time.RFC3339)
 	_, err := r.db.ExecContext(ctx, `

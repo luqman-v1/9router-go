@@ -15,7 +15,6 @@ func chatCtx() context.Context {
 	return translator.WithClientFormat(context.Background(), translator.ClientFormatChat)
 }
 
-// responsesCtx is the context a native /v1/responses relay runs with.
 func responsesCtx() context.Context {
 	return translator.WithClientFormat(context.Background(), translator.ClientFormatResponses)
 }
@@ -219,7 +218,6 @@ func TestSSEStreamResponsesNativeUntouched(t *testing.T) {
 	}
 }
 
-// accountingBuf captures raw reads on the sseStream accounting seam.
 type accountingBuf struct{ fn func([]byte) }
 
 func (b accountingBuf) Write(p []byte) (int, error) { b.fn(p); return len(p), nil }

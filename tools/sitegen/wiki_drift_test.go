@@ -11,29 +11,6 @@ import (
 	"testing"
 )
 
-// The wiki documents what the gateway does. Nothing else forced the two to
-// agree: a provider added to the registry, or a route registered in a handler,
-// shipped without a wiki edit, and the docs described the previous release as
-// if it were the contract. These tests are the enforcement. They read the real
-// registry and the real wiki/ directory from the repository — not fixtures —
-// so a change to either side that drops coverage fails the deploy, which runs
-// them through `go test ./tools/sitegen/...` (see .github/workflows/pages.yml).
-//
-// The provider half is a ratchet, in the shape of web/scripts/
-// svelte-check-ratchet.ts: the baseline file pins how many visible providers
-// the wiki does not yet mention, and the count may only shrink. A provider
-// added to the registry without a wiki mention raises the number and fails;
-// fixing the wiki lets the baseline drop.
-
-// `9router-go/wiki` mirrors these files and runs the same `go test
-// ./tools/sitegen/...` gate in its sync workflow — without the gateway source
-// tree around them. There, the paths below do not exist, and the tests would
-// fail that mirror on every run. The gateway tree is detected the same way the
-// paths are read (relative to this file), so a skip there cannot hide a
-// failure here.
-
-// inGatewayTree reports whether this checkout is the gateway repository —
-// the only place the paths these tests read can exist.
 func inGatewayTree() bool {
 	// The directory, not provider_registry.go: a refactor that splits or renames
 	// that file must not silently turn the ratchets into skips. internal/ is the
@@ -49,8 +26,6 @@ func skipOutsideGateway(t *testing.T) {
 	}
 }
 
-// baselinePath is the ratchet file, read relative to this test's directory so
-// the test works from any working directory.
 const baselineFileName = "wiki-baseline.json"
 
 type wikiBaseline struct {
@@ -59,8 +34,6 @@ type wikiBaseline struct {
 	UnmentionedProviders int `json:"unmentionedProviders"`
 }
 
-// providerEntry is one parsed registry entry: the ID and display Name a wiki
-// page may mention, and whether the provider is hidden from the dashboard.
 type providerEntry struct {
 	id     string
 	name   string
@@ -81,12 +54,8 @@ var commentLineRe = regexp.MustCompile(`(?m)^	*//.*\n`)
 var registryEntryRe = regexp.MustCompile(
 	`"([a-z0-9-]+)": \{\s*\n\s*ID:\s+"([^"]+)",\s*\n\s*Name:\s+"([^"]+)",`)
 
-// hiddenRe matches the Hidden flag inside one entry's body.
 var hiddenRe = regexp.MustCompile(`Hidden:\s*true`)
 
-// wordBoundaryRe builds a case-insensitive matcher for a provider ID or name
-// that must not be a substring of a longer identifier. "kimi" must not match
-// "kimi-coding"; "claude" must not match "claude-code".
 func mentionRe(needle string) *regexp.Regexp {
 	quoted := regexp.QuoteMeta(strings.ToLower(needle))
 	// IDs may contain hyphens; names may contain spaces and punctuation. The
@@ -94,8 +63,6 @@ func mentionRe(needle string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)(^|[^a-z0-9])` + quoted + `([^a-z0-9]|$)`)
 }
 
-// parseProvidersBody is the single-pass parser: entries with their bodies, so
-// the Hidden flag can be read per entry.
 func parseProvidersBody(t *testing.T) []providerEntry {
 	t.Helper()
 	path := filepath.Join("..", "..", "internal", "providers", "provider_registry.go")
@@ -128,8 +95,6 @@ func parseProvidersBody(t *testing.T) []providerEntry {
 	return out
 }
 
-// wikiText concatenates every wiki page's markdown, lowercased, so a mention
-// anywhere in the wiki counts.
 func wikiText(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join("..", "..", "wiki")
@@ -152,8 +117,6 @@ func wikiText(t *testing.T) string {
 	return strings.ToLower(b.String())
 }
 
-// unmentionedProviders returns the visible registry providers the wiki never
-// mentions, sorted so the failure output is stable.
 func unmentionedProviders(t *testing.T) []string {
 	t.Helper()
 	providers := parseProvidersBody(t)
@@ -211,30 +174,20 @@ func TestWikiMentionsProviders(t *testing.T) {
 	}
 }
 
-// wikiRouteRe extracts the (method, path) pairs the wiki's API surface table
-// documents, in the `GET /api/keys` shape the page uses.
 var wikiRouteRe = regexp.MustCompile(`(?m)^(GET|POST|PUT|DELETE|PATCH)\s+(/[a-zA-Z0-9/{}._-]+)`)
 
-// codeRouteRe extracts a route registration from Go source. chi registers
-// routes as r.Get("/path", ...); HandleFunc is method-agnostic.
 var codeRouteRe = regexp.MustCompile(
 	`\br\.(Get|Post|Put|Delete|Patch|HandleFunc)\("([^"]+)"`)
 
-// routeWildcardRe matches a chi wildcard segment, which the wiki writes as a
-// named parameter: /v1/models/* and /v1/models/{id} are the same route.
 var routeWildcardRe = regexp.MustCompile(`/\*$`)
 
-// routeParamRe matches a wiki-style parameter segment.
 var routeParamRe = regexp.MustCompile(`\{[^}]+\}`)
 
-// normalizeRoute maps both spellings onto one shape so the comparison is about
-// the route, not the notation: every parameter or wildcard becomes "{}".
 func normalizeRoute(p string) string {
 	p = routeParamRe.ReplaceAllString(p, "{}")
 	return routeWildcardRe.ReplaceAllString(p, "/{}")
 }
 
-// codeRoutes walks the handler tree and collects every registered route.
 func codeRoutes(t *testing.T) map[methodPath]bool {
 	t.Helper()
 	root := filepath.Join("..", "..", "internal")
@@ -268,18 +221,11 @@ func codeRoutes(t *testing.T) map[methodPath]bool {
 	return routes
 }
 
-// methodPath is one (HTTP method, normalized path) pair.
 type methodPath struct {
 	method string
 	path   string
 }
 
-// routeMatches reports whether the wiki's route is served by the code. A
-// literal route matches itself. A parameterized route ({id}) matches when the
-// code registers a route with the same shape — either a wildcard or a literal
-// in that position, because the wiki generalizes per-resource literals
-// (/api/media-providers/tts/minimax/voices) into one parameterized line
-// (/api/media-providers/tts/{provider}/voices).
 func routeMatches(wikiMethod, wikiPath string, code map[methodPath]bool) bool {
 	pn := normalizeRoute(wikiPath)
 	if code[methodPath{method: wikiMethod, path: pn}] ||

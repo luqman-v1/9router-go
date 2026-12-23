@@ -130,9 +130,6 @@ func UsesToolNameHash(provider string) bool {
 	return toolNameMaxLength(provider) > 0
 }
 
-// toolNameMaxLength is the single source of truth for which providers enforce
-// the 64-char tool name limit. Both the fallback handler and the executor
-// consult it, so the set cannot drift between them.
 func toolNameMaxLength(provider string) int {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "openai", "azure", "azure-openai", "azure-ai":
@@ -141,8 +138,6 @@ func toolNameMaxLength(provider string) int {
 	return 0
 }
 
-// toolNameHashLen is the number of hex chars of sha256(original) that
-// terminate every hash alias (OmniRoute #20258: sha256(name).slice(0, 12)).
 const toolNameHashLen = 12
 
 // sanitizeToolName replaces every char outside OpenAI's function-name class
@@ -160,16 +155,11 @@ func sanitizeToolName(name string) string {
 	}, name)
 }
 
-// toolNamePrefix truncates a sanitized name to the prefix budget the alias
-// format leaves: MaxToolNameLength minus the hash, minus the separator.
-// The min guard is what keeps the slice inside len(safe) — the bare-hash
-// fallback alias is shorter than the budget, so a bare [:51] panicked.
 func toolNamePrefix(safe string) string {
 	maxPrefixLen := MaxToolNameLength - toolNameHashLen - 1
 	return safe[:min(len(safe), maxPrefixLen)]
 }
 
-// toolNameHash is the first toolNameHashLen hex chars of sha256(original).
 func toolNameHash(orig string) string {
 	sum := sha256.Sum256([]byte(orig))
 	return hex.EncodeToString(sum[:])[:toolNameHashLen]
@@ -260,8 +250,6 @@ func collectToolNames(req map[string]any, hash bool) (map[string]bool, []string)
 	return existing, fitted
 }
 
-// isOpenAICompatibleToolName reports whether name already satisfies OpenAI's
-// function-name constraint, so no alias is needed.
 func isOpenAICompatibleToolName(name string) bool {
 	return len(name) <= MaxToolNameLength && sanitizeToolName(name) == name
 }

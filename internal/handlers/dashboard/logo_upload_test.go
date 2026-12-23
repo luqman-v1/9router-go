@@ -13,9 +13,6 @@ import (
 	"testing"
 )
 
-// uploadLogoRequest builds a multipart POST carrying one file under the field
-// name the handler reads. filename is used verbatim so a traversal attempt can
-// be posted as-is.
 func uploadLogoRequest(t *testing.T, filename, content string) *http.Request {
 	t.Helper()
 	var buf bytes.Buffer

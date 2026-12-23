@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// pairLane flattens a message lane into ordered "role:text" entries, so an
-// injection-order assertion never depends on JSON key order.
 func pairLane(t *testing.T, body []byte, key string) []string {
 	t.Helper()
 	var req map[string]any

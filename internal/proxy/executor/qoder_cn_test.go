@@ -6,8 +6,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// RegisterAll runs at server startup, not at package init, so the test has to
-// populate the registry itself before asserting on it.
 func init() { RegisterAll() }
 
 // Qoder and Qoder CN are separate deployments with separate gateways and

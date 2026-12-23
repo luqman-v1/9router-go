@@ -13,34 +13,12 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// Probes for the browser-login providers, mirroring OmniRoute's
-// src/lib/providers/validation/webProvidersA.ts and webProvidersB.ts.
-//
-// Neither probe issues a real completion. Both call the cheapest endpoint that
-// still distinguishes a valid session from a dead one, because a probe that
-// spends a model's worth of tokens to test a credential makes "Check" a
-// billable action the operator did not ask for.
-
 const deepSeekUsersCurrentURL = "https://chat.deepseek.com/api/v0/users/current"
 
-// deepSeekWebHeaders is the executor's own fingerprint, not a copy of it.
-//
-// A probe is only evidence about the credential if it sends what the real turn
-// sends: a header set maintained separately drifts, and a probe that passes with
-// a stale `X-Client-Version` — or without the client-attestation headers —
-// reports a credential usable when the executor would be judged differently.
-// So the fingerprint comes from the one place that defines it.
 func deepSeekWebHeaders() map[string]string {
 	return executor.DeepSeekBrowserHeaders()
 }
 
-// validateDeepSeekWeb checks a pasted userToken against /api/v0/users/current,
-// the one call that answers whether the credential can be exchanged for a
-// working session.
-//
-// The site's own session cookie is sent along when there is one: the WAF
-// reads it, and a probe that omits it judges the credential under different
-// conditions than the turn will meet.
 func validateDeepSeekWeb(ctx context.Context, apiKey string, providerData map[string]any) validateOutcome {
 	token := executor.DeepSeekUserToken(apiKey)
 	if token == "" {
@@ -104,13 +82,8 @@ func validateDeepSeekWeb(ctx context.Context, apiKey string, providerData map[st
 	return validateOutcome{valid: true, supported: true}
 }
 
-// deepSeekAuthFailedCode is the code chat.deepseek.com returns for a rejected
-// credential, alongside HTTP 200.
 const deepSeekAuthFailedCode = 40003
 
-// deepSeekEnvelope reads the {code, msg, data} envelope every chat.deepseek.com
-// endpoint answers with. An unparseable body reads as code 0 with an empty
-// message, so an unreadable answer is never mistaken for a rejected credential.
 func deepSeekEnvelope(body []byte) (code int, msg string, data jsontext.Value) {
 	var envelope struct {
 		Code int            `json:"code"`
@@ -128,9 +101,6 @@ func deepSeekEnvelopeCode(body []byte) (int, string) {
 	return code, msg
 }
 
-// deepSeekEnvelopeHasToken reports whether the exchange produced a usable
-// access token. The web API nests it under data.biz_data, with a flat
-// data.token as the other shape seen in the wild.
 func deepSeekEnvelopeHasToken(body []byte) bool {
 	_, _, data := deepSeekEnvelope(body)
 	if len(data) == 0 {
@@ -152,23 +122,6 @@ func deepSeekEnvelopeHasToken(body []byte) bool {
 	return json.Unmarshal(data, &flat) == nil && flat.Token != ""
 }
 
-// validateGeminiWeb checks a pasted cookie against the site's model registry.
-//
-// `otAQ7b` is the RPC the page itself calls on load to ask which models the
-// session may use, so it answers the credential question and nothing else: a
-// valid session returns a model list, a rejected one returns the site's
-// unauthenticated code. That keeps "Check" read-only rather than a billable
-// completion — the same constraint the deepseek-web probe is built to.
-//
-// The probe is signed the way the executor signs its own registry call, so a
-// probe that passes is evidence about the credential rather than about the
-// header set. The signature is not what decides the served set — measured
-// live on 2026-10-21, the site accepted the unsigned call too — but a signed
-// call is the request a signed-in page makes, so it is the one sent.
-//
-// With no cookie there is nothing to check and nothing to complain about: the
-// site answers an anonymous visitor, which is why the executor does not
-// require a credential at all.
 func validateGeminiWeb(ctx context.Context, apiKey string) validateOutcome {
 	cookie := executor.GeminiWebCookieHeader(apiKey)
 	if strings.TrimSpace(cookie) == "" {
@@ -213,25 +166,13 @@ func validateGeminiWeb(ctx context.Context, apiKey string) validateOutcome {
 	return validateOutcome{valid: true, supported: true}
 }
 
-// geminiWebUnsignedCookieAdvice names the credential that cannot reach the
-// signed-in models.
-//
-// The cookie that decides it is `__Secure-1PSIDTS`: it is the one the site
-// rotates every few minutes, and the one that carries a session into the
-// model registry. A header without it answers as an anonymous visitor.
 const geminiWebUnsignedCookieAdvice = "this cookie carries no __Secure-1PSIDTS, so gemini.google.com answers it " +
 	"as an anonymous visitor and the session reaches one model only — copy the whole cookie header of the " +
 	"signed-in tab, including __Secure-1PSIDTS"
 
-// geminiWebStaleCookieAdvice is the one wording for a cookie the site refuses.
 const geminiWebStaleCookieAdvice = "gemini.google.com refused this cookie — re-copy the whole cookie header " +
 	"(__Secure-1PSID, SAPISID and __Secure-1PSIDTS when present) from a signed-in gemini.google.com tab"
 
-// geminiWebProbeHeaders mirrors what the executor sends, so a probe that passes
-// is evidence about the credential rather than about the header set.
-//
-// The cookie argument is the rendered header, not the raw credential, so the
-// probe and the executor read the same value.
 func geminiWebProbeHeaders(cookie string) map[string]string {
 	headers := map[string]string{
 		"Content-Type":  "application/x-www-form-urlencoded;charset=UTF-8",

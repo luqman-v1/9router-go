@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// maskingHeldTailStore is the one policy capability the masking middleware
-// needs, returned in its unexported shape so the test does not need a database.
 type maskingHeldTailStore struct{}
 
 func (maskingHeldTailStore) ListGuardrailPolicies(scope, scopeID string) ([]policy, error) {

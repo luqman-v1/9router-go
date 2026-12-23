@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// and tool-result blocks.
 func kiroUserContent(msg map[string]any) (string, []any, []any) {
 	var textParts []string
 	var images, toolResults []any
@@ -122,8 +121,6 @@ func kiroAssistantText(msg map[string]any) string {
 	return ""
 }
 
-// kiroAssistantToolUses normalizes OpenAI tool_calls (and Claude tool_use
-// blocks) into Kiro toolUses.
 func kiroAssistantToolUses(msg map[string]any) []any {
 	var out []any
 	add := func(id, name string, input any) {
@@ -175,8 +172,6 @@ func kiroAssistantToolUses(msg map[string]any) []any {
 	return out
 }
 
-// kiroParseToolInput decodes a JSON-encoded arguments string, tolerating the
-// malformed payloads real clients emit.
 func kiroParseToolInput(raw any) any {
 	s, ok := raw.(string)
 	if !ok {
@@ -222,8 +217,6 @@ func kiroImageBlock(mediaType, base64Data string) map[string]any {
 	}
 }
 
-// kiroStampModelIDs backfills modelId on history user turns (Kiro rejects
-// turns without it) and drops empty tool contexts.
 func kiroStampModelIDs(history []map[string]any, model string) {
 	for _, turn := range history {
 		uim, ok := turn["userInputMessage"].(map[string]any)
@@ -239,8 +232,6 @@ func kiroStampModelIDs(history []map[string]any, model string) {
 	}
 }
 
-// kiroApplyContentPrefix prepends the system/time context to the current user
-// turn, because a top-level systemPrompt is rejected by the gateway.
 func kiroApplyContentPrefix(current map[string]any, prefix string) string {
 	if prefix == "" {
 		if s, ok := current["content"].(string); ok {
@@ -252,9 +243,6 @@ func kiroApplyContentPrefix(current map[string]any, prefix string) string {
 	return prefix + "\n\n" + existing
 }
 
-// mergeKiroConsecutiveUsers folds adjacent user turns into one; Kiro requires
-// strict user/assistant alternation. Tool results and images are carried over
-// so nothing is silently dropped.
 func mergeKiroConsecutiveUsers(history []map[string]any) []map[string]any {
 	var merged []map[string]any
 	for _, turn := range history {

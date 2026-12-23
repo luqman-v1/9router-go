@@ -36,19 +36,14 @@ const (
 	downloadTimeout = 10 * time.Minute
 )
 
-// releaseBaseURL is where the official binaries live. It is a variable so a
-// test can point at a local file server instead of GitHub.
 var releaseBaseURL = "https://github.com/cloudflare/cloudflared/releases/latest/download"
 
-// Seams so tests never download a real binary or spawn a real process.
 var (
 	binLookPathFn = exec.LookPath
 	spawnFn       = spawnCloudflared
 	killByPortFn  = killCloudflaredByPort
 )
 
-// binaryName is the platform-specific file name: cloudflared.exe on Windows,
-// cloudflared everywhere else.
 func binaryName() string {
 	if runtime.GOOS == "windows" {
 		return binBaseName + ".exe"
@@ -109,10 +104,6 @@ func assetName() (string, error) {
 	return "", fmt.Errorf("tunnel.assetName: unsupported platform %s/%s", goos, goarch)
 }
 
-// magicFor returns the leading bytes that identify a valid executable for the
-// running platform: MZ for PE, the Mach-O magic pair for darwin, ELF for
-// linux. A file that is present but starts with anything else is a failed
-// download that was renamed, and must not be executed.
 func magicFor() [][]byte {
 	switch runtime.GOOS {
 	case "windows":
@@ -125,9 +116,6 @@ func magicFor() [][]byte {
 	}
 }
 
-// isValidBinary reports whether path holds a complete, executable file for
-// this platform. Size alone is not enough: a truncated download is large, and
-// an HTML error page can be too.
 func isValidBinary(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() || info.Size() < minBinarySize {
@@ -168,9 +156,6 @@ func FindCloudflared() string {
 	return ""
 }
 
-// downloadMu serialises downloads so two concurrent enables cannot write the
-// same temp file. A singleflight would also work; a mutex is the boring option
-// and the download is not on a hot path.
 var downloadMu sync.Mutex
 
 // EnsureCloudflared returns a usable binary path, downloading one when needed.
@@ -220,10 +205,6 @@ func EnsureCloudflared(ctx context.Context) (string, error) {
 	return p, nil
 }
 
-// downloadBinary streams the asset to a temp file next to its destination and
-// renames it into place. Writing beside the target keeps the rename on one
-// filesystem, so it is atomic rather than a copy that can be interrupted
-// half-written.
 func downloadBinary(ctx context.Context, url, dest string) (string, error) {
 	tmp, err := os.CreateTemp(binDir(), ".cloudflared-*.tmp")
 	if err != nil {
@@ -253,9 +234,6 @@ func downloadBinary(ctx context.Context, url, dest string) (string, error) {
 	return dest, nil
 }
 
-// downloadAndExtract handles the macOS .tgz release, which wraps the binary in
-// a tarball. The archive is streamed rather than buffered, and only the
-// cloudflared member is written out.
 func downloadAndExtract(ctx context.Context, url string) (string, error) {
 	tmp, err := os.CreateTemp(binDir(), ".cloudflared-*.tgz.tmp")
 	if err != nil {
@@ -324,9 +302,6 @@ func downloadAndExtract(ctx context.Context, url string) (string, error) {
 	return dest, nil
 }
 
-// fetchToFile streams url into w, following redirects (the GitHub release URL
-// redirects to the CDN) and reporting the byte count on failure so a truncated
-// transfer is diagnosable.
 func fetchToFile(ctx context.Context, url string, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()

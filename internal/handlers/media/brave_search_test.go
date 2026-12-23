@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// seedBraveConn seeds a brave-search connection with a raw auth header,
-// matching the registry entry (X-Subscription-Token, raw).
 func seedBraveConn(t *testing.T, database *sql.DB, apiKey string) {
 	t.Helper()
 	data, _ := json.Marshal(map[string]any{"apiKey": apiKey})
@@ -24,8 +22,6 @@ func seedBraveConn(t *testing.T, database *sql.DB, apiKey string) {
 	}
 }
 
-// pointBraveAtTestServer aims the brave-search registry entry at url and
-// restores it when the test ends.
 func pointBraveAtTestServer(t *testing.T, url string) {
 	t.Helper()
 	brave := providers.KnownProviders["brave-search"]

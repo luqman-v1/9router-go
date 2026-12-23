@@ -1,13 +1,5 @@
 package headroom
 
-// Gateway-level MCP tools: they let an MCP client (Cursor, Claude Desktop,
-// etc.) inspect the router without opening the dashboard. The tools are
-// read-only by design — an MCP client should never mutate gateway state.
-//
-// All tools accept a context-free JSON-RPC call and query the db.Repo that
-// NewMCPServer receives. If the repo is nil (unit tests create the server
-// without one), every tool returns a clear "not configured" error.
-
 import (
 	"context"
 	"fmt"
@@ -20,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// gatewayToolDefs are the tool definitions added to mcpTools when a Repo is
-// available. They are appended by init() so the tools/list answer stays a
-// single var.
 var gatewayToolDefs = []mcpTool{
 	{
 		Name: "gateway_list_combos",
@@ -72,7 +61,6 @@ func init() {
 	}{Tools: mcpTools}
 }
 
-// toolListCombos returns every configured combo with its members.
 func (s *MCPServer) toolListCombos(ctx context.Context) (any, *mcpRPCError) {
 	if s.repo == nil {
 		return nil, rpcError(mcpErrInternal, "gateway database not configured")
@@ -107,7 +95,6 @@ func (s *MCPServer) toolListCombos(ctx context.Context) (any, *mcpRPCError) {
 	return mcpToolsCallResult{Content: []mcpTextContent{{Type: "text", Text: string(text)}}}, nil
 }
 
-// toolListProviders returns providers with active connection counts.
 func (s *MCPServer) toolListProviders(ctx context.Context) (any, *mcpRPCError) {
 	if s.repo == nil {
 		return nil, rpcError(mcpErrInternal, "gateway database not configured")
@@ -133,7 +120,6 @@ func (s *MCPServer) toolListProviders(ctx context.Context) (any, *mcpRPCError) {
 	return mcpToolsCallResult{Content: []mcpTextContent{{Type: "text", Text: string(text)}}}, nil
 }
 
-// toolUsageSummary returns per-provider usage stats since a given timestamp.
 func (s *MCPServer) toolUsageSummary(args jsontext.Value) (any, *mcpRPCError) {
 	if s.repo == nil {
 		return nil, rpcError(mcpErrInternal, "gateway database not configured")
@@ -187,7 +173,6 @@ func (s *MCPServer) toolUsageSummary(args jsontext.Value) (any, *mcpRPCError) {
 	return mcpToolsCallResult{Content: []mcpTextContent{{Type: "text", Text: string(text)}}}, nil
 }
 
-// toolGatewayHealth returns a health snapshot.
 func (s *MCPServer) toolGatewayHealth(ctx context.Context) (any, *mcpRPCError) {
 	connected := 0
 	combos := 0
@@ -216,11 +201,6 @@ func (s *MCPServer) toolGatewayHealth(ctx context.Context) (any, *mcpRPCError) {
 	return mcpToolsCallResult{Content: []mcpTextContent{{Type: "text", Text: string(text)}}}, nil
 }
 
-// normalizeSince parses an ISO-8601 date or datetime and returns it as UTC
-// RFC3339. usageHistory timestamps are stored as UTC RFC3339 TEXT and SQLite
-// compares them lexicographically, so a local-offset cutoff like
-// "2026-11-29T17:00:00+07:00" would silently compare wrong against
-// "2026-11-29T10:00:00Z" and drop every row.
 func normalizeSince(s string) (string, error) {
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		return t.UTC().Format(time.RFC3339), nil
@@ -231,6 +211,4 @@ func normalizeSince(s string) (string, error) {
 	return "", fmt.Errorf("not an ISO-8601 date or datetime: %q", s)
 }
 
-// repoFor is a compile-time anchor that ties gateway_tools.go to the db
-// package. If the import path changes, this fails to build.
 var _ *db.Repo

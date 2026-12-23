@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// seedPerfRow writes one requestDetails row carrying a latency payload.
 func seedPerfRow(t *testing.T, database *sql.DB, id, provider, model, payload string) {
 	t.Helper()
 	if _, err := database.Exec(

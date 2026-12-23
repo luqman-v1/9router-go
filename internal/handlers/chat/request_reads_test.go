@@ -20,8 +20,6 @@ import (
 	"9router/proxy/internal/dbtest"
 )
 
-// requestReads counts the exact SQL statements a request path pays for, so a
-// test turns "was it faster?" into "how many times did we ask?".
 var requestReads struct {
 	mu     sync.Mutex
 	counts map[string]*atomic.Int64
@@ -102,8 +100,6 @@ func (c *requestReadsConn) ExecContext(ctx context.Context, query string, args [
 
 func init() { sql.Register("sqlite_request_reads", &requestReadsDriver{inner: &sqlite.Driver{}}) }
 
-// setupRequestReadsDB builds the chat test schema on a database whose driver
-// counts the request-path reads, seeds one key and one mock-backed connection.
 func setupRequestReadsDB(t *testing.T) (*sql.DB, *httptest.Server, func()) {
 	t.Helper()
 	database, err := sql.Open("sqlite_request_reads", t.TempDir()+"/reads.sqlite")
@@ -133,8 +129,6 @@ func setupRequestReadsDB(t *testing.T) (*sql.DB, *httptest.Server, func()) {
 	return database, upstream, func() { upstream.Close(); database.Close() }
 }
 
-// runOneChatRequest drives one full non-streaming HandleChatCompletions call
-// and reports success.
 func runOneChatRequest(t *testing.T, h *ChatHandler) {
 	t.Helper()
 	reqBody := `{"model":"deepseek/deepseek-chat","messages":[{"role":"user","content":"hello"}],"stream":false}`
@@ -288,8 +282,6 @@ func TestRequestReadsConnectionListOncePerProvider(t *testing.T) {
 	}
 }
 
-// runOneChatRequestModel drives one full non-streaming chat request for the
-// given model id.
 func runOneChatRequestModel(t *testing.T, h *ChatHandler, model string) {
 	t.Helper()
 	reqBody := `{"model":"` + model + `","messages":[{"role":"user","content":"hello"}],"stream":false}`

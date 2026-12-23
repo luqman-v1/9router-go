@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// schemaRequestBody is a chat completion request asking for a structured
-// answer: response_format json_schema with a one-property object schema.
 func schemaRequestBody(model string) string {
 	body, _ := json.Marshal(map[string]any{
 		"model":    model,
@@ -43,9 +41,6 @@ func schemaCompletion(content string) string {
 	return fmt.Sprintf(`{"choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`, encoded)
 }
 
-// seedSchemaTarget seeds one openai connection behind a one-member combo and,
-// when policyConfig is non-empty, a global guardrail policy carrying it. It
-// returns the repo and the raw database handle for log assertions.
 func seedSchemaTarget(t *testing.T, upstreamURL, policyConfig string) (*db.Repo, *sql.DB) {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)
@@ -81,8 +76,6 @@ func seedSchemaTarget(t *testing.T, upstreamURL, policyConfig string) (*db.Repo,
 	return repo, database
 }
 
-// schemaLogActions lists the actions of the outbound guardrail log rows the
-// schema check wrote.
 func schemaLogActions(t *testing.T, database *sql.DB) []string {
 	t.Helper()
 	rows, err := database.Query(`SELECT action FROM guardrail_logs WHERE detector = 'json_schema' AND direction = 'outbound'`)

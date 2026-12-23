@@ -15,22 +15,12 @@ import (
 	"9router/proxy/internal/budget"
 )
 
-// The axes a node-state refusal reports. They share the attempt shape with the
-// congestion limits so one debug trail carries both, and they are distinct values
-// because what a client must do differs: waiting fixes a busy endpoint, and only an
-// operator ends a contract or lifts a spent quota.
 const (
 	axisContract   = "contract"
 	axisTokenQuota = "token_quota"
 	axisBudget     = "budget"
 )
 
-// providerRefusalStatus derives the HTTP status from the axis. Congestion is a 429:
-// wait and retry. Node state is a 403: no amount of waiting ends an expired
-// contract, so Retry-After would promise something that cannot happen. A spent
-// budget is a 402, the same payment-adjacent code the per-key budget refuses
-// with — the request is well-formed and the node healthy, it simply has no
-// spend left this period.
 func providerRefusalStatus(axis string) int {
 	switch axis {
 	case axisContract, axisTokenQuota:
@@ -42,7 +32,6 @@ func providerRefusalStatus(axis string) int {
 	}
 }
 
-// providerRefusalType is the error type a client branches on.
 func providerRefusalType(axis string) string {
 	switch axis {
 	case axisContract:
@@ -56,13 +45,6 @@ func providerRefusalType(axis string) string {
 	}
 }
 
-// providerLimitedBody is the refusal body for a request whose candidates were all
-// refused, whether by their own congestion limits or by a node's own state.
-//
-// It carries every attempt, not just the last: the client's actionable choice is
-// between waiting for the provider named first and reconfiguring, and it cannot
-// make that choice from a single refusal. `response.error.attempts` is the
-// documented shape (docs/provider-limits-plan.md §7).
 func providerLimitedBody(attempts []providerLimitAttempt) []byte {
 	last := attempts[len(attempts)-1]
 	payload := map[string]any{
@@ -114,10 +96,6 @@ func (h *ChatHandler) providerLimitError(ctx context.Context, provider string, a
 	}
 }
 
-// providerRefusalMessage is the one line the dashboard's node-health row shows.
-// The two families need different wording because their remedies differ: a
-// congestion refusal clears itself, and a node-state refusal waits for an
-// operator.
 func providerRefusalMessage(provider string, attempt providerLimitAttempt) string {
 	switch attempt.Axis {
 	case axisContract:
@@ -132,12 +110,6 @@ func providerRefusalMessage(provider string, attempt providerLimitAttempt) strin
 	}
 }
 
-// providerLimitRefusal reports whether err is a refusal produced by a provider's
-// own limits, and which attempt it names.
-//
-// The failover loops need the distinction because a provider refusal is neither an
-// account fault nor a bad model: it must not cost the connection a cooldown, and
-// it must not end the pass while another candidate is untried.
 func providerLimitRefusal(err error) (providerLimitAttempt, bool) {
 	var refusal *providerLimitError
 	if !errors.As(err, &refusal) || refusal == nil {

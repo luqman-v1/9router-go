@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// emittedNames translates an OpenAI body and returns the functionCall names
-// and functionResponse names, in document order.
 func emittedNames(t *testing.T, body string) (calls, resps []string) {
 	t.Helper()
 	out, err := TranslateOpenAIToGemini([]byte(body))

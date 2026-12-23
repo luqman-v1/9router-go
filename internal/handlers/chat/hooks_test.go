@@ -14,12 +14,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// Operator HTTP hooks (issue #2715): settings-defined URLs that receive the
-// request or response JSON around every dispatch — the LiteLLM custom-callback
-// surface adapted to HTTP callouts. Every test here drives the real
-// HandleChatCompletions path with hooks configured through the same settings
-// store the dashboard writes, so the contract pinned is the one a client sees.
-
 const hookUpstreamAnswer = `{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"deepseek-chat","choices":[{"index":0,"message":{"role":"assistant","content":"upstream-ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
 
 type recordingUpstream struct {
@@ -57,8 +51,6 @@ func hookUpstream() *recordingUpstream {
 	return u
 }
 
-// hookEndpoint is a stand-in pre/post-call hook. It records every payload it
-// receives and answers with the case's scripted status and body.
 type hookEndpoint struct {
 	*httptest.Server
 	mu       sync.Mutex

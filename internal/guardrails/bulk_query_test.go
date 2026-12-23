@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// bulkCapableStore is a counting store that implements the optional bulk
-// capability, so the query count is observable.
 type bulkCapableStore struct {
 	perScopeCalls int
 	bulkCalls     int
@@ -46,9 +44,6 @@ func TestResolveUsesOneBulkQueryForTheWholeChain(t *testing.T) {
 	}
 }
 
-// TestResolveWithoutTheBulkCapabilityStillWorks keeps the fallback: a store that
-// does not implement the optional interface is resolved one scope at a time,
-// which is what the test fakes and any external store get.
 type perScopeOnlyStore struct {
 	calls int
 	rows  map[scopeKey][]policy

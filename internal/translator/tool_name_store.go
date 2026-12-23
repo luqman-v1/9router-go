@@ -5,16 +5,6 @@ import (
 	"time"
 )
 
-// toolNameStore remembers which tool a tool_call id belongs to. The streaming
-// translator mints the id for Gemini, so the name is otherwise only known to
-// the code that emitted it; a client that echoes back role:"tool" messages
-// without repeating the assistant tool_calls leaves the reverse direction with
-// nothing but the id to go on.
-//
-// This exists because the id is opaque. Gemini 3.x sends its own
-// functionCall.id (a token like "call_abc123"), so a name parsed back out of
-// the id is not a name. Storing the pairing sidesteps that entirely and mirrors
-// globalThoughtSigStore, which already keys the thought signature the same way.
 type toolNameStore struct {
 	mu      sync.RWMutex
 	entries map[string]toolNameEntry
@@ -31,11 +21,6 @@ var globalToolNameStore = &toolNameStore{
 	order:   make([]string, 0, maxMemorySignatures),
 }
 
-// pruneLocked drops expired entries and rebuilds order so it never holds a key
-// that entries no longer has. The rebuild is gated on `pruned`, not only on
-// capacity: an id that expires and is later reused is appended again, so without
-// it order accumulates duplicates forever whenever traffic stays under the cap
-// and the capacity branch never runs. Invariant: len(order) <= len(entries).
 func (s *toolNameStore) pruneLocked(now time.Time) {
 	pruned := false
 	for k, v := range s.entries {
@@ -61,10 +46,6 @@ func (s *toolNameStore) pruneLocked(now time.Time) {
 	s.order = newOrder
 }
 
-// toolCallStoreKeys returns every key a tool_call id resolves under: the raw
-// id, the id stripped of its "__ts__" transport suffix, and both of those
-// scoped to the stream session. Mirrors StoreGeminiThoughtSignature so the two
-// stores agree on where an entry lives.
 func toolCallStoreKeys(toolCallID, sessionID string) []string {
 	cleanID := geminiCleanToolCallID(toolCallID)
 

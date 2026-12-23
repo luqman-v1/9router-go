@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// billingQuotaLine mimics a provider whose account is out of credit
-// answering HTTP 200 with a structured billing-quota frame as the stream's
-// first event (issue #1774). The stream was never committed, so the failure
-// is credential-scoped and reversible.
 const billingQuotaLine = `data: {"id":"gen-sick","object":"chat.completion.chunk","created":1,"model":"sick-model","choices":[],"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}`
 
 // TestSSECopy_PreOutputBillingQuotaIsSwallowedAndReversible pins the

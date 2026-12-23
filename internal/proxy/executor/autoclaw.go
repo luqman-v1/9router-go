@@ -18,9 +18,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// Client identifiers captured from the installed AutoClaw desktop client
-// (v2.6.1: KNc appId/appKey and app.getVersion()). They identify the client
-// build; the app key is the constant used for the MD5 request signature.
 const (
 	autoclawAppID       = "100003"
 	autoclawVersion     = "2.6.1"
@@ -29,11 +26,8 @@ const (
 	autoclawBaseURL     = "https://autoglm-api.autoglm.ai"
 )
 
-// now returns unix seconds; a test seam so the signer can be frozen.
 var now = func() int64 { return time.Now().Unix() }
 
-// autoclawExecutorBaseURL is the default; a connection's own data.baseUrl
-// (req.Config.BaseURL) takes precedence, so a custom node is honoured.
 var autoclawExecutorBaseURL = autoclawBaseURL
 
 // autoclawBase resolves the upstream base for this request. The chat path
@@ -271,11 +265,6 @@ func autoclawRequestedModel(req *Request) string {
 	return model
 }
 
-// splitAutoclawCredential splits "refresh_token|device_id|app_key" into its
-// parts. The app key is the desktop client's signing secret: the operator
-// supplies it, so this tree carries no third-party secret. A bare refresh
-// token (no device id, no app key) is accepted as far as the refresh call,
-// but the request cannot be signed without the app key.
 func splitAutoclawCredential(cred string) (refreshToken, deviceID, appKey string) {
 	parts := strings.SplitN(cred, "|", 3)
 	refreshToken = strings.TrimSpace(parts[0])
@@ -288,13 +277,6 @@ func splitAutoclawCredential(cred string) (refreshToken, deviceID, appKey string
 	return
 }
 
-// autoclawBody normalises the request to the shape a captured AutoClaw 2.6.1
-// chat sends. The managed gateway rejects a bare OpenAI body (max_tokens,
-// stream:false) with an empty 406; it requires stream:true,
-// stream_options.include_usage, store:false, max_completion_tokens and a
-// reasoning_effort. Caller-supplied values win; only missing keys are filled.
-// tools/messages/model pass through untouched. Stream folding for a
-// non-stream client happens in ForwardAutoclaw after the SSE is received.
 func autoclawBody(raw []byte, isStream bool) ([]byte, error) {
 	var envelope map[string]any
 	if err := json.Unmarshal(raw, &envelope); err != nil {
@@ -339,10 +321,6 @@ func autoclawBody(raw []byte, isStream bool) ([]byte, error) {
 	return json.Marshal(envelope)
 }
 
-// autoclawHeaders builds the per-request signing envelope. The timestamp and
-// MD5 signature change on every call, so they are never StaticHeaders. The
-// app key comes from the operator's credential, never from a constant in
-// this tree.
 func autoclawHeaders(accessToken string, isStream bool, model, appKey string) map[string]string {
 	ts := fmt.Sprintf("%d", now())
 	sign := md5Sum(autoclawAppID + "&" + ts + "&" + appKey)
@@ -400,7 +378,6 @@ func md5Sum(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// mustUUID returns a random UUID string. uuid is a direct go.mod dependency.
 func mustUUID() string {
 	return uuid.New().String()
 }

@@ -16,7 +16,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// fetchEdgeTTSVoices returns edge-tts voices (24h in-process cache).
 func fetchEdgeTTSVoices(client *http.Client, ctx context.Context) ([]map[string]any, error) {
 	voiceCacheMu.Lock()
 	if edgeVoiceCache.voices != nil && time.Since(edgeVoiceCache.time) < voicesCacheTTL {
@@ -82,7 +81,6 @@ func fetchEdgeTTSVoices(client *http.Client, ctx context.Context) ([]map[string]
 	return voices, nil
 }
 
-// fetchElevenLabsVoices returns elevenlabs voices for apiKey (per-key 24h cache).
 func fetchElevenLabsVoices(client *http.Client, ctx context.Context, apiKey string) ([]map[string]any, error) {
 	if apiKey == "" {
 		return nil, errors.New("ElevenLabs API key required")
@@ -150,7 +148,6 @@ func fetchElevenLabsVoices(client *http.Client, ctx context.Context, apiKey stri
 	return voices, nil
 }
 
-// geminiPrebuilt mirrors the reference's prebuilt list (Gemini has no list API).
 var geminiPrebuilt = [][2]string{
 	{"Zephyr", "Female"}, {"Puck", "Male"}, {"Charon", "Male"}, {"Kore", "Female"},
 	{"Fenrir", "Male"}, {"Leda", "Female"}, {"Orus", "Male"}, {"Aoede", "Female"},
@@ -181,8 +178,6 @@ func fetchGeminiVoices() []map[string]any {
 
 var localVoiceLine = regexp.MustCompile(`^([^\s].*?)\s{2,}([a-z]{2}_[A-Z]{2})`)
 
-// fetchLocalDeviceVoices lists voices from the local `say` binary (macOS);
-// returns an empty list on any other platform or error, like the reference.
 func fetchLocalDeviceVoices(ctx context.Context) []map[string]any {
 	voiceCacheMu.Lock()
 	if localVoiceCache.voices != nil && time.Since(localVoiceCache.time) < voicesCacheTTL {

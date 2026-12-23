@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// piiEnvs arms or disarms the stored-payload pass for one test. Every knob the
-// test needs rides an env var, so the same file compiles — and fails
-// behaviourally — on a base tree without the feature.
 func piiEnvs(t *testing.T, on bool) {
 	t.Helper()
 	if on {

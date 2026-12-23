@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// determinismRuns mirrors the probe in #1167: 200 identical calls. json/v2
-// does not order map members by default, so a seam that marshals a map
-// without Deterministic(true) emits a different byte sequence within a couple
-// of calls; two hundred makes the assertion reliable without slowing the
-// suite.
 const determinismRuns = 200
 
 // TestDeepSeekBoundSchemaTextIsByteStable pins the deepSeek-web prompt seam:

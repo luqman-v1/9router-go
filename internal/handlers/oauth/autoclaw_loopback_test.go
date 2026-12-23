@@ -6,10 +6,6 @@ import (
 	"time"
 )
 
-// The regression cases bind their own server on an ephemeral port: the
-// listener's lifetime rules do not depend on the registered 18432 port, and a
-// live AutoClaw2 desktop daemon holding it would fail the suite for a reason
-// unrelated to what is under test. port 0 asks the kernel for a free port.
 func newTestLoopbackServer(idleFor time.Duration) *autoclawLoopbackServer {
 	return newAutoclawLoopbackServer(newCallbackRelay(), 0, idleFor)
 }

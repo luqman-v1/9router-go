@@ -12,10 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// Voice listing for the media-providers dashboard. Mirrors the Next.js
-// /api/media-providers/tts/voices route: ?provider= edge-tts (default) |
-// local-device | elevenlabs | gemini, ?lang=<code> filter, ?apiKey for elevenlabs.
-
 const (
 	elevenVoicesURL   = "https://api.elevenlabs.io/v1/voices"
 	deepgramModelsURL = "https://api.deepgram.com/v1/models"
@@ -44,8 +40,6 @@ var (
 	localVoiceCache    voiceCacheEntry
 )
 
-// ponytail: hardcoded subset of Intl.DisplayNames("en"); unknown codes fall
-// back to the raw code (the JS catch path). Add codes as needed.
 var countryNames = map[string]string{
 	"US": "United States", "GB": "United Kingdom", "AU": "Australia", "CA": "Canada",
 	"IN": "India", "IE": "Ireland", "NZ": "New Zealand", "PH": "Philippines",
@@ -116,7 +110,6 @@ func langName(code string) string {
 	return code
 }
 
-// HandleAudioVoices lists available audio voices per provider.
 func (h *MediaHandler) HandleAudioVoices(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	provider := q.Get("provider")

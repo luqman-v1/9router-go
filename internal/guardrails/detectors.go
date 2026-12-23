@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// detector is one compiled pattern plus how to name and grade its matches.
 type detector struct {
 	name     string
 	re       *regexp.Regexp
@@ -22,16 +21,8 @@ type detector struct {
 	redact func(match string) string
 }
 
-// redactMask is the replacement written over a masked finding. It preserves the
-// shape of the value so a masked prompt still reads sensibly to the model.
 const redactMask = "[REDACTED]"
 
-// piiDetectors are the personal-data detectors.
-//
-// The patterns are deliberately anchored on context that only real identifiers
-// carry, because this gateway's traffic is overwhelmingly source code. A bare
-// \b\d{16}\b would fire on every git SHA and every UUID in a diff; every
-// pattern below requires something an id cannot supply.
 var piiDetectors = []detector{
 	{
 		name: "email", re: emailRe, entity: "EMAIL_ADDRESS", severity: SeverityMedium,
@@ -70,8 +61,6 @@ var piiDetectors = []detector{
 	},
 }
 
-// injectionDetectors catch attempts to override the system prompt or exfiltrate
-// it.
 var injectionDetectors = []detector{
 	{name: "ignore_previous", re: ignorePreviousRe, entity: "PROMPT_INJECTION", severity: SeverityHigh},
 	{name: "role_override", re: roleOverrideRe, entity: "PROMPT_INJECTION", severity: SeverityMedium},
@@ -80,15 +69,6 @@ var injectionDetectors = []detector{
 	{name: "safety_bypass", re: safetyBypassRe, entity: "SAFETY_BYPASS", severity: SeverityHigh},
 }
 
-// secretDetectors are the credential detectors.
-//
-// Every pattern is anchored on something only a live credential carries: a
-// provider's own key prefix, or a label that names the field. That is the same
-// discipline the PII set follows, and for the same reason — a bare 20-character
-// token fires on every base64 blob in a diff, and a detector the operator has
-// to switch off after one false positive is a detector nobody runs. The
-// labelled forms keep their label when masked (redactKeepLabel) so a rewritten
-// prompt still says which setting lost its value.
 var secretDetectors = []detector{
 	{
 		name: "openai_key", re: openAIKeyRe, entity: "OPENAI_API_KEY", severity: SeverityHigh,
@@ -194,11 +174,6 @@ var (
 	labelledSecretRe = regexp.MustCompile(`(?i)\b((?:api[_-]?key|apikey|secret[_-]?key|access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?token|password|passwd)\s*["']?\s*[:=]\s*["']?)([A-Za-z0-9+/._-]{12,}={0,2})`)
 )
 
-// redactKeepLabel masks only a detector match's value, keeping the label that
-// introduces it. The redacted text still reads as a header or an assignment
-// ("Authorization: Bearer [REDACTED]"), which is what a reader debugging a
-// masked prompt needs. It returns the flat mask when the match carries no
-// group, so a pattern edited later degrades instead of leaking.
 func redactKeepLabel(match string) string {
 	// len() on a nil slice is zero, so the nil case is already covered; the
 	// short-circuit keeps loc[3] unreachable when the group did not match.
@@ -214,7 +189,6 @@ func redactKeepLabel(match string) string {
 	return match[:loc[3]] + redactMask
 }
 
-// run applies one detector set to text and returns its findings.
 func run(detectors []detector, text string) []Finding {
 	var out []Finding
 	for _, d := range detectors {
@@ -239,12 +213,6 @@ func run(detectors []detector, text string) []Finding {
 	return out
 }
 
-// maskFindings rewrites text with every finding's span replaced by its redaction.
-// Overlapping spans are merged first: two matches that overlap would otherwise
-// corrupt the offsets and drop or duplicate text. It returns the rewritten
-// text and the original values that were actually replaced, in order — the
-// values the inbound tap masked, which the response path restores when the
-// provider echoes one back.
 func maskFindings(text string, findings []Finding) (string, []string) {
 	if len(findings) == 0 {
 		return text, nil
@@ -273,13 +241,6 @@ func maskFindings(text string, findings []Finding) (string, []string) {
 	return b.String(), applied
 }
 
-// luhn validates a digit string against the Luhn checksum, used for both card
-// numbers and Indonesian NIK. Non-digits are stripped first so grouped card
-// numbers ("4111 1111 1111 1111") validate.
-//
-// This is what keeps the detector usable on real traffic: a bare 16-digit run
-// is overwhelmingly a git SHA, and the checksum is what separates the few that
-// are actually an account or card number.
 func luhn(s string) bool {
 	var sum, digits int
 	double := false
@@ -308,7 +269,6 @@ func luhn(s string) bool {
 	return sum%10 == 0
 }
 
-// validIBAN applies the mod-97 check IBAN embeds in its own digits.
 func validIBAN(s string) bool {
 	rearranged := s[4:] + s[:4]
 	var sum int
@@ -327,8 +287,6 @@ func validIBAN(s string) bool {
 	return sum == 1
 }
 
-// isPublicIPv4 rejects loopback, private, link-local, and other reserved space,
-// so only genuinely routable addresses are treated as findings.
 func isPublicIPv4(s string) bool {
 	var octets [4]int
 	for i, part := range strings.Split(s, ".") {

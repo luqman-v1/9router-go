@@ -6,11 +6,6 @@ import (
 	"strings"
 )
 
-// deepSeekDSMLMarker recognises the DSML namespace in any of its spellings:
-//
-//	<|DSML| ...>  <‖‖DSML‖‖ ...>  <｜｜DSML｜｜ ...>  <|‖DSML‖| ...>
-//
-// The bar may be ASCII or full-width, padded with spaces, one or two bars deep.
 var (
 	dsMLMarker = regexp.MustCompile(`[｜|‖]{1,2}\s*DSML\s*[｜|‖]{1,2}`)
 
@@ -65,7 +60,6 @@ func ExtractDSMLToolCalls(text string, toolNames []string) (prose string, calls 
 	return deepSeekStripDSML(text), calls
 }
 
-// dsmlInvokes returns every invoke element verbatim, including its tags.
 func dsmlInvokes(text string) []string {
 	var invokes []string
 	rest := text
@@ -92,7 +86,6 @@ func dsmlInvokes(text string) []string {
 	}
 }
 
-// parseDSMLInvoke turns one invoke element into a DSMLToolRequest.
 func parseDSMLInvoke(invoke string) (DSMLToolRequest, bool) {
 	attributes, body, found := strings.Cut(invoke, ">")
 	if !found {
@@ -112,7 +105,6 @@ func parseDSMLInvoke(invoke string) (DSMLToolRequest, bool) {
 	}, true
 }
 
-// dsmlAttribute reads one quoted attribute value, matched as a whole attribute.
 func dsmlAttribute(attributes, key string) string {
 	marker := key + "="
 	rest := attributes
@@ -145,8 +137,6 @@ func isAttrBreak(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-// dsmlArguments builds the JSON arguments object from parameter elements,
-// sorted by name for byte-identical output across identical turns.
 func dsmlArguments(body string) string {
 	params := dsmlParameters(body)
 	names := make([]string, 0, len(params))
@@ -169,7 +159,6 @@ func dsmlArguments(body string) string {
 	return b.String()
 }
 
-// dsmlParameters returns every parameter element's body, keyed by name.
 func dsmlParameters(body string) map[string]string {
 	params := make(map[string]string)
 	rest := body
@@ -198,7 +187,6 @@ func dsmlParameters(body string) map[string]string {
 	}
 }
 
-// dsmlValue renders one parameter body as a JSON string value.
 func dsmlValue(body string) string {
 	return jsonQuote(strings.TrimSpace(body))
 }
@@ -221,17 +209,11 @@ func sortStrings(names []string) {
 	}
 }
 
-// dsmlToolCallsDSML emits DSML tool calls found in a completed response's
-// content as OpenAI tool calls and strips DSML markup from the remaining
-// content text. Returns the cleaned content and the parsed calls.
 func extractDSMLFromContent(content string, toolNames []string) (string, []DSMLToolRequest) {
 	prose, calls := ExtractDSMLToolCalls(content, toolNames)
 	return prose, calls
 }
 
-// deepSeekStripDSML removes every DSML element from an answer. Used wherever
-// the markup could otherwise reach the user: a block that could not be turned
-// into a call, and the text around a block that could.
 func deepSeekStripDSML(text string) string {
 	if !dsMLMarker.MatchString(text) {
 		return text
@@ -241,14 +223,10 @@ func deepSeekStripDSML(text string) string {
 	return strings.TrimSpace(clean)
 }
 
-// dsmlScrubber strips DSML markup out of a character stream as it flows past,
-// keeping only the prose around it.
 type dsmlScrubber struct {
 	depth int
 }
 
-// scrub consumes as much of tail as is decidable and returns the clean text
-// along with the number of bytes consumed.
 func (s *dsmlScrubber) scrub(tail string) (string, int) {
 	var out strings.Builder
 	off := 0
@@ -363,13 +341,11 @@ func trimDSMLSpace(s string, max int) string {
 	return s
 }
 
-// dsmlDSMLTag is one complete DSML tag found in text.
 type dsmlDSMLTag struct {
 	openDelta int // +1 opening, -1 closing
 	end       int // offset just past the tag's `>`
 }
 
-// dsmlNextDSMLTag finds the next complete DSML tag — open or close — in text.
 func dsmlNextDSMLTag(text string) (dsmlDSMLTag, bool) {
 	open := dsmlAnyOpen.FindStringIndex(text)
 	close := dsmlAnyClose.FindStringIndex(text)

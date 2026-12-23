@@ -246,10 +246,6 @@ func convertGeminiClientContent(content GeminiContent) ([]any, error) {
 	return []any{msg}, nil
 }
 
-// writeContentBlocks puts the ordered blocks on the message, keeping a lone
-// text block as a plain string the way a text-only message has always
-// travelled. It reports whether it wrote anything, so a turn carrying only a
-// tool call or only reasoning still omits the content key.
 func writeContentBlocks(msg map[string]any, blocks []any) bool {
 	if len(blocks) == 0 {
 		return false
@@ -296,8 +292,6 @@ func toolResultBody(resp *GeminiFunctionResp) string {
 	return "{}"
 }
 
-// truthyJSON mirrors JavaScript truthiness for the decoded `result` value:
-// null, false, zero, empty string, empty array and empty object are falsy.
 func truthyJSON(v any) bool {
 	switch t := v.(type) {
 	case nil:
@@ -318,7 +312,6 @@ func truthyJSON(v any) bool {
 	return true
 }
 
-// geminiPartsText joins the text parts of a turn.
 func geminiPartsText(parts []GeminiPart) string {
 	var b strings.Builder
 	for _, p := range parts {
@@ -327,7 +320,6 @@ func geminiPartsText(parts []GeminiPart) string {
 	return b.String()
 }
 
-// geminiFinishReasons maps OpenAI finish reasons onto Gemini's vocabulary.
 var geminiFinishReasons = map[string]string{
 	"stop":           "STOP",
 	"length":         "MAX_TOKENS",
@@ -510,10 +502,6 @@ func ChatChunkToGemini(chunk []byte, model string) ([]byte, bool) {
 	return raw, true
 }
 
-// maxInlineTextBytes bounds a decoded text/JSON inline attachment. The request
-// body already carries the global JSON ceiling (middleware.DefaultMaxBodySize),
-// but a base64 payload expands 4/3 on the wire, so a body that fits the ceiling
-// can still decode to more than the caller expects to hold in memory at once.
 const maxInlineTextBytes = 1 << 20 // 1 MiB decoded
 
 // appendInlineDataPart converts one inlineData part into either an image_url
@@ -562,8 +550,6 @@ func appendInlineDataPart(in *GeminiInlineData, blocks *[]any) error {
 	return nil
 }
 
-// isTextMIME reports whether a normalized (lowercase, parameter-free) MIME is
-// in the bounded H1 scope: UTF-8 text and JSON.
 func isTextMIME(mime string) bool {
 	return strings.HasPrefix(mime, "text/") ||
 		mime == "application/json" || strings.HasSuffix(mime, "+json")

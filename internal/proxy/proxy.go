@@ -82,11 +82,6 @@ var directProxyClient = &http.Client{
 	Transport: NewDirectSafeTransport(),
 }
 
-// insecureClientCache memoises one InsecureSkipVerify client per proxy URL,
-// mirroring the proxyClients cache in the chat handler: a transport pins a
-// connection pool, so a client built per retry would leak one pool per
-// intercepted request. Only pools an operator actually assigns land here, so
-// the map is as small as the connection table and needs no eviction.
 var (
 	insecureClientsMu sync.RWMutex
 	insecureClients   = make(map[string]*http.Client)
@@ -153,7 +148,6 @@ func isProxyFailure(err error, resp *http.Response) bool {
 	return false
 }
 
-// strictProxyCtxKey carries the strict-proxy decision down to DoRequest.
 type strictProxyCtxKey struct{}
 
 // WithStrictProxy marks ctx so DoRequest refuses to replay a failed proxy
@@ -168,7 +162,6 @@ func WithStrictProxy(ctx context.Context, intended bool) context.Context {
 	return context.WithValue(ctx, strictProxyCtxKey{}, intended)
 }
 
-// strictOnly reports whether ctx forbids the direct replay.
 func strictOnly(ctx context.Context) bool {
 	intended, ok := ctx.Value(strictProxyCtxKey{}).(bool)
 	return ok && intended
@@ -179,9 +172,6 @@ func strictOnly(ctx context.Context) bool {
 // caller with a direct replay.
 func StrictProxy(ctx context.Context) bool { return strictOnly(ctx) }
 
-// newJSONRequest builds one replayable request. body is a []byte, so
-// http.NewRequestWithContext installs a GetBody and no replay has to buffer a
-// body the first attempt already consumed.
 func newJSONRequest(ctx context.Context, method, url string, headers map[string]string, body []byte) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
@@ -200,11 +190,6 @@ func newJSONRequest(ctx context.Context, method, url string, headers map[string]
 	return req, nil
 }
 
-// idleConnClosedError is the wording net/http reports when the peer closed a
-// pooled connection under a request that was already being written — Go replays
-// that itself only for idempotent methods, and this router sends POSTs. The
-// sentinel is unexported, so its text is the only handle on it; no other error
-// carries that phrase.
 const idleConnClosedError = "http: server closed idle connection"
 
 // isDeadKeepAliveSocket reports whether err is a pooled connection the upstream
@@ -282,7 +267,6 @@ func send(client *http.Client, req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// replayDirect retries the request once through directProxyClient.
 func replayDirect(ctx context.Context, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
 	directReq, err := newJSONRequest(ctx, method, url, headers, body)
 	if err != nil {
@@ -291,8 +275,6 @@ func replayDirect(ctx context.Context, method, url string, headers map[string]st
 	return send(directProxyClient, directReq)
 }
 
-// replayInsecureTLS retries the request once through the cached client that
-// skips certificate verification.
 func replayInsecureTLS(ctx context.Context, proxyURL, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
 	retryReq, err := newJSONRequest(ctx, method, url, headers, body)
 	if err != nil {
@@ -301,11 +283,6 @@ func replayInsecureTLS(ctx context.Context, proxyURL, method, url string, header
 	return send(InsecureClientFor(proxyURL), retryReq)
 }
 
-// unwrapHTTPTransport strips router transport wrappers (ForbidDirectReplay and
-// FallbackTransport) to recover the underlying *http.Transport. Without this,
-// a strict-proxy client's forbidDirectReplayTransport hid its Proxy func from
-// stealth TLS clients and insecure-TLS retries, causing strict pools to dial
-// direct instead of through the assigned proxy.
 func unwrapHTTPTransport(rt http.RoundTripper) *http.Transport {
 	for rt != nil {
 		switch t := rt.(type) {
@@ -342,7 +319,6 @@ func ProxyURLForTarget(client *http.Client, target *url.URL) string {
 	return u.String()
 }
 
-// proxyURLFor reports the proxy a client dials, or "" when it dials directly.
 func proxyURLFor(client *http.Client) string {
 	// A fixed Proxy func is an *url.URL under the hood, so asking it about a
 	// throwaway URL reveals the destination without touching the network.
@@ -376,15 +352,10 @@ func isCertificateFailure(err error) bool {
 
 }
 
-// directReplayForbidder is implemented by the transport a strict pool is
-// handed, which is how the decision travels with a cached client: proxy
-// clients are pooled per URL, so two connections can name the same URL and
-// disagree about strict, and no caller should have to know which it holds.
 type directReplayForbidder interface {
 	forbidsDirectReplay() bool
 }
 
-// forbidDirectReplayTransport is the wrapper ForbidDirectReplay installs.
 type forbidDirectReplayTransport struct{ base http.RoundTripper }
 
 func (t forbidDirectReplayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -401,7 +372,6 @@ func ForbidDirectReplay(client *http.Client) *http.Client {
 	return &clone
 }
 
-// forbidsDirectReplay reports whether a pooled client asked for the marker.
 func forbidsDirectReplay(client *http.Client) bool {
 	if client == nil {
 		return false
@@ -430,7 +400,6 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 	return doPreparedRequest(ctx, client, method, url, headers, canonicalChatBody(body))
 }
 
-// All retries must reuse the prepared bytes, including any signature or content encoding.
 func doPreparedRequest(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
 	return retryTransientUpstream(ctx, func(c context.Context) (*http.Response, error) {
 		return doRequestOnce(c, client, method, url, headers, body)
@@ -456,7 +425,6 @@ func SendOnce(ctx context.Context, client *http.Client, method, url string, head
 	return resp, nil
 }
 
-// doRequestOnce performs a single attempt.
 func doRequestOnce(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
 	req, err := newJSONRequest(ctx, method, url, headers, body)
 	if err != nil {

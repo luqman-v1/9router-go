@@ -13,21 +13,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// The background rotation of a Gemini Web session.
-//
-// The `__Secure-1PSIDTS` cookie the site rotates every few minutes is what
-// carries a session into the model registry, so a credential that is not
-// renewed falls back to one model within minutes and the operator has to
-// paste the cookie again. This loop renews it.
-//
-// The loop is the same shape as the OAuth token refresher's: a guarded start,
-// an initial delay, a ticker, and a fail-open tick. Fail-open means a
-// rotation that fails is logged and skipped, never fatal — a third party's
-// refusal must not take the gateway down.
-//
-// Reference: azrinaldi/gemini-stealth-bridge internal/cookies/rotate.go, and
-// the reference's own background worker that drives it.
-
 const (
 	// geminiWebRotationInitialDelay is how long the loop waits before its
 	// first pass. The cookie outlives it, so there is nothing to rush.
@@ -96,15 +81,8 @@ func StartGeminiWebRotation(ctx context.Context, repo *db.Repo) {
 	}()
 }
 
-// geminiWebRotationEnv is the setting that turns the renewal off.
 const geminiWebRotationEnv = "GEMINI_WEB_ROTATION"
 
-// geminiWebRotationEnabled reports whether the renewal runs.
-//
-// Only an explicit "off" turns it off. Anything else — including an unset
-// variable — leaves it on, because a credential that is never renewed falls
-// back to one model within minutes, which is the failure the loop exists to
-// prevent.
 func geminiWebRotationEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(geminiWebRotationEnv))) {
 	case "off", "0", "false", "no", "disabled":
@@ -114,7 +92,6 @@ func geminiWebRotationEnabled() bool {
 	}
 }
 
-// geminiWebRotationTick renews every Gemini Web connection that is due.
 func geminiWebRotationTick(ctx context.Context, repo *db.Repo) {
 	if repo == nil {
 		return
@@ -141,11 +118,6 @@ func geminiWebRotationTick(ctx context.Context, repo *db.Repo) {
 	}
 }
 
-// geminiWebRotateConnection renews one connection's session cookie.
-//
-// A connection with no credential, or one whose credential carries no
-// session timestamp, is left alone: there is nothing to renew, and the
-// anonymous path needs no renewal.
 func geminiWebRotateConnection(ctx context.Context, repo *db.Repo, conn *models.ProviderConnection) {
 	if conn == nil {
 		return
@@ -193,12 +165,6 @@ func geminiWebRotateConnection(ctx context.Context, repo *db.Repo, conn *models.
 	log.Info("gemini-web", "renewed the session cookie", "conn", conn.ID, "status", result.Status)
 }
 
-// geminiWebRotationIsDue reports whether an account is due for a renewal.
-//
-// The gap is the one the site asked for, and the grace is added on top of
-// it: the site answers a second call within the same minute with HTTP 429, so
-// an account is left alone for a moment after its renewal even when the site
-// asks for a shorter gap.
 func geminiWebRotationIsDue(connectionID string) bool {
 	geminiWebRotationMu.Lock()
 	defer geminiWebRotationMu.Unlock()
@@ -209,7 +175,6 @@ func geminiWebRotationIsDue(connectionID string) bool {
 	return time.Now().After(next)
 }
 
-// geminiWebRotationNote records when an account is next due for a renewal.
 func geminiWebRotationNote(connectionID string, interval time.Duration) {
 	if interval <= 0 {
 		interval = geminiWebRotateDefaultInterval
@@ -219,17 +184,12 @@ func geminiWebRotationNote(connectionID string, interval time.Duration) {
 	geminiWebRotationDue[connectionID] = time.Now().Add(interval + geminiWebRotationGrace)
 }
 
-// geminiWebRotationForget drops an account's schedule, so a connection that
-// is deleted or deactivated stops being renewed.
 func geminiWebRotationForget(connectionID string) {
 	geminiWebRotationMu.Lock()
 	defer geminiWebRotationMu.Unlock()
 	delete(geminiWebRotationDue, connectionID)
 }
 
-// geminiWebRotationDueKeys lists the accounts the loop is keeping a schedule
-// for. It exists so the map cannot grow without bound: a connection that is
-// deleted leaves its entry behind otherwise.
 func geminiWebRotationDueKeys(live map[string]bool) []string {
 	geminiWebRotationMu.Lock()
 	defer geminiWebRotationMu.Unlock()

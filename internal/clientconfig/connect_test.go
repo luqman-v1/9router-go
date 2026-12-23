@@ -14,15 +14,6 @@ import (
 	"testing"
 )
 
-// `9router connect <server-url>` drives the pieces this package already owns —
-// URL validation, the redirect policy, the password prompt, the nine adapters —
-// from one entry point. These tests pin what the operator observes: the files
-// written under an isolated home, the credential that never reaches stdout, and
-// the zero-write/zero-request guarantee of --dry-run.
-
-// connectFixture is one fake 9router server: a dashboard login, a key list and
-// the per-tool settings reads. Everything is loopback, so no test reaches a
-// real host or a real credential.
 type connectFixture struct {
 	srv      *httptest.Server
 	password string
@@ -138,8 +129,6 @@ func (f *connectFixture) handleToolSettings(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// cookiesWithoutSession counts settings reads that carried a cookie in a run
-// that never logged in, so no session existed to attach.
 func (f *connectFixture) cookiesWithoutSession() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -149,8 +138,6 @@ func (f *connectFixture) cookiesWithoutSession() int {
 	return f.cookieWrites
 }
 
-// newConnectOptions returns options aimed at an isolated home with the password
-// supplied, so a test never needs a terminal.
 func newConnectOptions(t *testing.T, home string) ConnectOptions {
 	t.Helper()
 	return ConnectOptions{

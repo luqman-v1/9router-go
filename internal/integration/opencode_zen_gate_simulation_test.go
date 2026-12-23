@@ -45,12 +45,8 @@ const (
 	inferenceDuplicate     = `{"error":{"type":"server_error","message":"duplicate tool names"}}`
 )
 
-// inferenceUARegex is the 2.x client shape the inference gate requires.
 var inferenceUARegex = regexp.MustCompile(`^opencode/[a-z0-9-]+/\d+\.\d+\.\d+/[a-z0-9-]+$`)
 
-// inferenceGate is a fake /inference/v1 endpoint that only answers 200 to a
-// request the real gate would accept. It records why it refused so a failure
-// names the rule that was broken.
 type inferenceGate struct {
 	refusals []string
 }
@@ -59,8 +55,6 @@ func (g *inferenceGate) refuse(reason string) {
 	g.refusals = append(g.refusals, reason)
 }
 
-// status validates one request against the gate contract, records the first
-// rule it violates, and reports the status the real gate would answer.
 func (g *inferenceGate) status(r *http.Request, body []byte) int {
 	ua := r.Header.Get("User-Agent")
 	if !inferenceUARegex.MatchString(ua) || !hasMajorAtLeastTwo(ua) {
@@ -138,12 +132,6 @@ func (g *inferenceGate) status(r *http.Request, body []byte) int {
 	return http.StatusOK
 }
 
-// validateReadDefinition enforces the part of the gate the legacy lane ignores:
-// the read tool must carry the genuine CLI 2.x definition, not a stub.
-//
-// A Chat-lane tool nests everything under "function"; a flat Responses or
-// Messages tool keeps it at the top level. The gate checks whichever shape it
-// was handed, exactly as the real one does.
 func (g *inferenceGate) validateReadDefinition(read map[string]any) (string, bool) {
 	definition := read
 	if fn, ok := read["function"].(map[string]any); ok {
@@ -166,8 +154,6 @@ func (g *inferenceGate) validateReadDefinition(read map[string]any) (string, boo
 	return "", true
 }
 
-// hasMajorAtLeastTwo reports whether the UA claims an OpenCode 2.x-or-later
-// client. The gate rejects a v1 identity outright.
 func hasMajorAtLeastTwo(ua string) bool {
 	parts := strings.Split(ua, "/")
 	if len(parts) < 3 {
@@ -177,7 +163,6 @@ func hasMajorAtLeastTwo(ua string) bool {
 	return major == "2" || (len(major) > 1 && major[0] >= '3')
 }
 
-// gateToolName reads a tool name from either declaration shape.
 func gateToolName(m map[string]any) string {
 	if fn, ok := m["function"].(map[string]any); ok {
 		if n, ok := fn["name"].(string); ok {
@@ -190,7 +175,6 @@ func gateToolName(m map[string]any) string {
 	return ""
 }
 
-// respond validates one request and answers 200 only when every rule holds.
 func (g *inferenceGate) respond(w http.ResponseWriter, r *http.Request, body []byte) {
 	switch g.status(r, body) {
 	case http.StatusOK:
@@ -212,27 +196,22 @@ func writeGateRefusal(w http.ResponseWriter, status int, body string) {
 	_, _ = w.Write([]byte(body))
 }
 
-// inferenceChatStream is a minimal complete SSE completion.
 const inferenceChatStream = "data: {\"id\":\"chatcmpl-zen\",\"object\":\"chat.completion.chunk\",\"model\":\"deepseek-v4-flash-free\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n" +
 	"data: {\"id\":\"chatcmpl-zen\",\"object\":\"chat.completion.chunk\",\"model\":\"deepseek-v4-flash-free\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"free-tier-200\"},\"finish_reason\":null}]}\n\n" +
 	"data: {\"id\":\"chatcmpl-zen\",\"object\":\"chat.completion.chunk\",\"model\":\"deepseek-v4-flash-free\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\n" +
 	"data: [DONE]\n\n"
 
-// gateRequest is one request the fake gate validated.
 type gateRequest struct {
 	path   string
 	header http.Header
 	body   []byte
 }
 
-// gateRequests is the gate's request log, returned by pointer because a slice
-// header returned by value would not observe later appends.
 type gateRequests struct {
 	mu   sync.Mutex
 	list []*gateRequest
 }
 
-// last returns the most recent request the fake gate saw.
 func (l *gateRequests) last(t *testing.T) *gateRequest {
 	t.Helper()
 	l.mu.Lock()
@@ -294,9 +273,6 @@ func containsName(names []string, want string) bool {
 	return false
 }
 
-// claudeCodeToolset is the harness shape: capitalised built-in tools that the
-// paid lane would rename and the free lane must replace with the exact CLI
-// fingerprint.
 func claudeCodeToolset() []map[string]any {
 	return []map[string]any{
 		{"type": "function", "function": map[string]any{"name": "Bash", "parameters": map[string]any{"type": "object"}}},
@@ -305,8 +281,6 @@ func claudeCodeToolset() []map[string]any {
 	}
 }
 
-// freeTierBody names a genuine -free id: every fixture here targets the keyless
-// inference gate.
 func freeTierBody(tools []map[string]any) map[string]any {
 	body := ChatBody("ocz/deepseek-v4-flash-free", true)
 	if tools != nil {

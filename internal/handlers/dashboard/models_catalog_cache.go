@@ -34,9 +34,6 @@ import (
 // upstream and reopens the panel expects to see it within the minute.
 const modelsCatalogTTL = 60 * time.Second
 
-// modelsCatalogMaxEntries bounds the cache. One entry per connection, so this
-// only matters to a node with an unusual number of connections; the cap keeps a
-// long-lived process from accumulating entries for deleted connections.
 const modelsCatalogMaxEntries = 64
 
 type modelsCatalogEntry struct {
@@ -44,14 +41,6 @@ type modelsCatalogEntry struct {
 	expiresAt time.Time
 }
 
-// modelsCatalog is the process-wide cache and de-duplicator. Package-level like
-// liveCatalogFlight in the chat handler: the dashboard is a singleton, and a
-// per-instance cache would miss across route rebuilds.
-//
-// gen guards the in-flight window: a fetch that started before invalidate must
-// not re-store the body it was already reading, or a sync would be answered from
-// the very cache it just cleared. The fetcher captures gen before calling
-// produce and store refuses the write when it has moved.
 type modelsCatalog struct {
 	mu      sync.Mutex
 	entries map[string]modelsCatalogEntry
@@ -64,10 +53,6 @@ var liveModelsCatalog = &modelsCatalog{
 	gens:    make(map[string]uint64),
 }
 
-// serve answers a models request from the cache, or runs produce once for every
-// concurrent caller. The handler's own ResponseWriter is swapped for a capture,
-// so the existing branch chain (antigravity, zed, live aggregators, compatible
-// nodes…) is reused unchanged instead of a second copy that could drift.
 func (c *modelsCatalog) serve(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -120,8 +105,6 @@ func (c *modelsCatalog) serve(
 	writeModelsBody(w, body, false)
 }
 
-// modelsHTTPError carries a non-200 response out of the singleflight so the
-// caller replays it unchanged rather than receiving a generic failure.
 type modelsHTTPError struct {
 	code int
 	body []byte
@@ -140,9 +123,6 @@ func writeModelsBody(w http.ResponseWriter, body []byte, hit bool) {
 	_, _ = w.Write(body)
 }
 
-// generationLocked returns the current generation for a connection, creating
-// the map and slot on first use so a zero-value modelsCatalog (tests construct
-// one directly) behaves like the package-level instance.
 func (c *modelsCatalog) generationLocked(connID string) uint64 {
 	if c.gens == nil {
 		c.gens = make(map[string]uint64)
@@ -150,7 +130,6 @@ func (c *modelsCatalog) generationLocked(connID string) uint64 {
 	return c.gens[connID]
 }
 
-// bumpGenerationLocked advances the generation for a connection.
 func (c *modelsCatalog) bumpGenerationLocked(connID string) {
 	if c.gens == nil {
 		c.gens = make(map[string]uint64)
@@ -158,17 +137,12 @@ func (c *modelsCatalog) bumpGenerationLocked(connID string) {
 	c.gens[connID]++
 }
 
-// store records a body, evicting expired entries and, when still over the cap,
-// the entry nearest expiry.
 func (c *modelsCatalog) store(connID string, body []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.storeLocked(connID, body)
 }
 
-// storeIfCurrent stores only when no invalidate landed for this connection since
-// the fetch began. An invalidation means a sync is re-reading the catalogue, so
-// the body this fetch read belongs to the generation before it.
 func (c *modelsCatalog) storeIfCurrent(connID string, gen uint64, body []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -201,12 +175,6 @@ func (c *modelsCatalog) storeLocked(connID string, body []byte) {
 	c.entries[connID] = modelsCatalogEntry{body: body, expiresAt: now.Add(modelsCatalogTTL)}
 }
 
-// invalidate drops one connection's cached body. Model sync calls it because
-// its purpose is to re-read the catalogue, and it must not be answered from the
-// cache it is trying to refresh. The generation bump is what stops a fetch that
-// was already in flight from writing the pre-sync body back into the cache, and
-// forgetting the key is what stops a request that arrives *after* the sync from
-// joining that same in-flight fetch and receiving the pre-sync body.
 func (c *modelsCatalog) invalidate(connID string) {
 	c.mu.Lock()
 	delete(c.entries, connID)
@@ -215,9 +183,6 @@ func (c *modelsCatalog) invalidate(connID string) {
 	c.flight.Forget(connID)
 }
 
-// captureWriter records what a handler writes so the body can be cached and
-// replayed. It exists instead of httptest.ResponseRecorder to keep the test
-// package out of the shipped binary.
 type captureWriter struct {
 	header      http.Header
 	body        byteSlice
@@ -225,8 +190,6 @@ type captureWriter struct {
 	wroteHeader bool
 }
 
-// byteSlice is a minimal growable buffer; bytes.Buffer would be fine, but this
-// keeps the type local to where it is used.
 type byteSlice struct {
 	b []byte
 }

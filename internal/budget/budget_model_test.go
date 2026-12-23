@@ -8,9 +8,6 @@ import (
 	"time"
 )
 
-// modelSpendMap is a fake ModelReader: the ledger is a map keyed by
-// "rawKey|model spelling". A model the map does not name reads as zero
-// spend, the same answer a fresh model gets from the real ledger.
 type modelSpendMap map[string]Spend
 
 func (m modelSpendMap) SpendForModelSince(_ context.Context, rawKey string, models []string, _ string) (Spend, error) {

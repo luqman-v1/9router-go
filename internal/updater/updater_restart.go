@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/shutdown"
 )
 
-// resolveSelfExecutable is the binary the replacement process re-execs, with
-// symlinks resolved so a version-manager shim does not spawn the old target.
 func resolveSelfExecutable() (string, error) {
 	execPath, err := selfExecutable()
 	if err != nil {
@@ -72,12 +70,8 @@ func RestartSelf() {
 	shutdown.RestartAfterStop(spawn)
 }
 
-// restartSelf is the indirection the cycle restarts through; a test swaps it so
-// an applied update cannot take the test process down with it.
 var restartSelf = RestartSelf
 
-// restartArgs drops the background flag: the replacement process is the
-// daemon already, and re-honouring the flag would make it spawn another one.
 func restartArgs() []string {
 	out := make([]string, 0, len(os.Args))
 	for _, a := range os.Args[1:] {

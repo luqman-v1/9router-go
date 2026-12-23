@@ -14,10 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// liveCatalogModel is one entry of a live catalogue as the dashboard serves it.
-// The capability keys are the contract the pickers read, so they are decoded
-// into typed fields rather than a map: a wrong type (a string where a number
-// belongs) has to fail the decode instead of being stringified.
 type liveCatalogModel struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
@@ -29,8 +25,6 @@ type liveCatalogModel struct {
 	Warning         string   `json:"warning"`
 }
 
-// fetchLiveCatalog calls GET /api/providers/{id}/models and decodes the models
-// array with their capability fields.
 func fetchLiveCatalog(t *testing.T, repo *db.Repo, connID string) []liveCatalogModel {
 	t.Helper()
 	r := chi.NewRouter()

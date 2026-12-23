@@ -102,8 +102,6 @@ func cfRequest(ctx context.Context, method, path, token string, body any, out an
 	return nil
 }
 
-// readLimited caps the response body so a misbehaving endpoint cannot exhaust
-// memory while the enable request is waiting on it.
 func readLimited(r interface{ Read([]byte) (int, error) }) []byte {
 	var buf bytes.Buffer
 	chunk := make([]byte, 32*1024)
@@ -119,13 +117,6 @@ func readLimited(r interface{ Read([]byte) (int, error) }) []byte {
 	return buf.Bytes()
 }
 
-// appendPage merges one page of results into the caller's slice pointer.
-//
-// The envelope's result arrives as `any`, so the page is re-encoded and decoded
-// into a fresh slice of the destination's element type, then appended. That
-// round trip is the cost of encoding/json/v2 having no RawMessage to hold an
-// undecoded payload; it happens once per page, on a path that already made a
-// network call.
 func appendPage(page any, out any) (int, error) {
 	if page == nil {
 		return 0, nil
@@ -155,19 +146,10 @@ func appendPage(page any, out any) (int, error) {
 	return pageVal.Elem().Len(), nil
 }
 
-// cfPageSize is the page size used for list lookups. Cloudflare's default is
-// 25, which silently truncates an account with more zones than that: the zone
-// the operator wants is on page 2 and the lookup reports it as missing.
 const cfPageSize = 100
 
-// cfMaxPages bounds the pagination walk. A malformed total_count must not turn
-// into an unbounded loop against a rate-limited API.
 const cfMaxPages = 100
 
-// listAllPages walks a paginated Cloudflare list endpoint and returns every
-// result. The envelope carries the total in result_info, so the loop stops when
-// it has collected that many, when a page appends zero items, or when no
-// pagination metadata indicates a partial page.
 func listAllPages(ctx context.Context, token, path string, out any) error {
 	sep := "?"
 	if strings.Contains(path, "?") {
@@ -201,7 +183,3 @@ func listAllPages(ctx context.Context, token, path string, out any) error {
 	}
 	return nil
 }
-
-// ResolveAccountID finds the account a token can act on. An explicit id is
-// preferred; otherwise the first reachable account is used, because asking the
-// operator for an id they have to look up is friction the API can remove.

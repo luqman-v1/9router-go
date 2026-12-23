@@ -15,8 +15,6 @@ import "strings"
 // rejects params.max_tokens above 200000 (upstream decolua/9router#5268), so
 // commandCodeMaxTokens clamps to commandCodeMaxTokensLimit.
 
-// isCommandCodeGoProvider reports whether provider is Command Code Go under
-// either its id or its uiAlias.
 func isCommandCodeGoProvider(provider string) bool {
 	p := strings.ToLower(strings.TrimSpace(provider))
 	return p == "commandcode-go" || p == "cmc-go"

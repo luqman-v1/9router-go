@@ -22,9 +22,6 @@ import (
 
 var kiroWaitHeaders = []string{"x-amzn-kiro-ratelimit-retry-after", "x-amz-retry-after"}
 
-// kiroWaitDelay reports the longest wait Kiro named, or false when it named
-// none. The 24h cap is shared with other relative hints: a malformed or
-// hostile value must not park an account for a week.
 func kiroWaitDelay(ue *upstreamError) (time.Duration, bool) {
 	if ue == nil {
 		return 0, false
@@ -42,9 +39,6 @@ func kiroWaitDelay(ue *upstreamError) (time.Duration, bool) {
 	return longest, longest > 0
 }
 
-// parseKiroMilliseconds reads a bare millisecond count. RFC9110's
-// parseRetryAfterHeader must not be used here: it would read "12500" as
-// 12500 seconds, turning a 12.5s Kiro wait into a 3.5h account park.
 func parseKiroMilliseconds(v string) (time.Duration, bool) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -61,10 +55,6 @@ func parseKiroMilliseconds(v string) (time.Duration, bool) {
 	return d, true
 }
 
-// kiroBodyWait reads retryAfterMilliseconds at the top level of Kiro's
-// refusal and inside its error object. The number grammar comes from the
-// shared retryAfterNumber, but the duration is read directly in milliseconds:
-// routing it through an RFC3339 instant would truncate a sub-second wait.
 func kiroBodyWait(body []byte) (time.Duration, bool) {
 	if len(body) == 0 {
 		return 0, false

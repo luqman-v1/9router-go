@@ -13,10 +13,6 @@ import (
 	sqlite "modernc.org/sqlite"
 )
 
-// queryCountDriver counts how many times each SQL text reaches the driver, so
-// a test can turn "was the row read once per request?" into an exact number.
-// It sits directly under database/sql (no stmt cache), so every one-shot
-// Query/Exec lands here exactly once per logical call.
 type queryCountDriver struct {
 	inner driver.Driver
 	dsn   string
@@ -38,7 +34,6 @@ func (d *queryCountDriver) Connect(context.Context) (driver.Conn, error) {
 
 func (d *queryCountDriver) Driver() driver.Driver { return d.inner }
 
-// countFor returns how many executed statements contain substr.
 func (d *queryCountDriver) countFor(substr string) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -78,8 +73,6 @@ func (c *queryCountConn) ExecContext(ctx context.Context, query string, args []d
 	return nil, driver.ErrSkip
 }
 
-// openCountingRepo opens a schema-complete database through the counting
-// driver and wraps it in a Repo.
 func openCountingRepo(t *testing.T) (*Repo, *queryCountDriver) {
 	t.Helper()
 	cd := newQueryCountDriver(filepath.Join(t.TempDir(), "data.sqlite"))

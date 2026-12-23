@@ -9,10 +9,6 @@ import (
 	"time"
 )
 
-// The registry tests drive a fake in-memory JobStore so the tick, gate and
-// recording behaviour is proven without a database. The SQL side has its own
-// tests in internal/db.
-
 type fakeJobStore struct {
 	mu         sync.Mutex
 	jobs       map[string]JobRecord
@@ -99,8 +95,6 @@ func (f *fakeJobStore) runsFor(jobID string) []JobRun {
 	return out
 }
 
-// fixedClock walks a scripted list of instants: the n-th call to Now returns
-// the n-th entry, and the last entry repeats afterwards.
 type fixedClock struct {
 	mu    sync.Mutex
 	steps []time.Time

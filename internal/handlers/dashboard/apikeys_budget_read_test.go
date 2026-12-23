@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// budgetRead is the shape budgetReadPayload renders, read back into a struct so
-// every case below asserts on explicit fields rather than "the body is
-// non-empty".
 type budgetRead struct {
 	Armed           bool   `json:"armed"`
 	LimitMicros     int64  `json:"limitMicros"`
@@ -27,7 +24,6 @@ type budgetRead struct {
 	Note            string `json:"note"`
 }
 
-// getBudget reads GET /api/keys/{id}/budget and decodes the payload.
 func getBudget(t *testing.T, router http.Handler, id string) (int, budgetRead) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/keys/"+id+"/budget", nil)
@@ -43,10 +39,6 @@ func getBudget(t *testing.T, router http.Handler, id string) (int, budgetRead) {
 	return rec.Code, got
 }
 
-// ensureLedger applies the core schema to the test database. The budget read
-// measures spend from the usageHistory ledger, so a spend assertion is only
-// honest against the real table and its indexes — the read-only tables a bare
-// setupTestDB creates leave every ledger read failing with "no such table".
 func ensureLedger(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	if err := db.EnsureCoreSchema(repo.RawDB()); err != nil {
@@ -54,9 +46,6 @@ func ensureLedger(t *testing.T, repo *db.Repo) {
 	}
 }
 
-// armKeyBudget sets a key's own budget columns through the PUT the dashboard
-// uses, so the read endpoint is tested against the same stored shape a real
-// configuration produces rather than a hand-written row.
 func armKeyBudget(t *testing.T, router http.Handler, id string, body map[string]any) {
 	t.Helper()
 	raw, _ := json.Marshal(body)
@@ -69,9 +58,6 @@ func armKeyBudget(t *testing.T, router http.Handler, id string, body map[string]
 	}
 }
 
-// insertSpend attributes one ledger row to the test key. It goes through the
-// masked key as clientKey, which is the spelling the live request path writes
-// (#365), so the read must find it exactly the same way the 402 decision does.
 func insertSpend(t *testing.T, repo *db.Repo, masked string, cost float64, prompt, completion int) {
 	t.Helper()
 	if err := repo.InsertUsageHistory("openai", "gpt-4o", "c1", masked, "/v1/chat/completions",

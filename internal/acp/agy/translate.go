@@ -6,15 +6,6 @@ import (
 	"9router/proxy/internal/acp"
 )
 
-// The prompt folding, the update parsing and the content types are shared
-// with the other CLI-backed ACP provider (internal/acp/opencode); the aliases
-// in transport.go expose them under the agy names.
-
-// gatewayPreamble is prepended to every folded prompt. agy 1.5.x sometimes
-// answers a turn with a single "checking model/config in background" status
-// line and then emits no further chunks, leaving the client waiting forever
-// with no answer. The preamble tells the agent to finish the answer in the
-// same turn; it is protocol data for this gateway, not a user message.
 const gatewayPreamble = `[9router gateway instruction]
 Answer the request below directly and completely in THIS turn. Do not reply
 with a status note such as "checking model and configuration in the
@@ -32,12 +23,6 @@ func BuildPrompt(req *ChatRequest) []PromptBlock {
 	return acp.BuildPrompt(req, gatewayPreamble)
 }
 
-// isDeferredStatus reports whether the whole turn is one of agy's "I'll check
-// the model/config in the background" status lines. agy 1.5.x emits these as
-// ordinary agent_message_chunk text and ends the turn with end_turn, with no
-// answer following — the client sees one line and the stream closes. Treat it
-// as a stalled turn so the router can surface an error instead of a fake
-// empty success (and so failover can try another account).
 func isDeferredStatus(text string) bool {
 	t := strings.ToLower(strings.TrimSpace(text))
 	if t == "" || len(t) > 300 || strings.Contains(t, "\n") {
@@ -53,10 +38,6 @@ func isDeferredStatus(text string) bool {
 	return hasCheck && hasBackground
 }
 
-// isAgentDiagnostic reports whether a whole turn's text is one of agy's
-// fatal fault banners rather than model output. agy prefixes these with
-// "⚠" and ends the turn with end_turn; the marker set is taken from the
-// agy binary's own diagnostic strings (1.5.x).
 func isAgentDiagnostic(text string) bool {
 	t := strings.TrimSpace(text)
 	if !strings.HasPrefix(t, "⚠") {
@@ -83,9 +64,6 @@ func isAgentDiagnostic(text string) bool {
 	return false
 }
 
-// isAgentDiagnosticPrefix reports whether buffered turn-leading text could
-// still become a fatal banner. Anything else means real model output has
-// started and streaming resumes unbuffered.
 func isAgentDiagnosticPrefix(buf string) bool {
 	t := strings.TrimSpace(buf)
 	if t == "" {

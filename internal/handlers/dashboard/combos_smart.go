@@ -19,21 +19,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Smart select combo: the pattern rules that keep a combo's membership in step
-// with the models the gateway knows about.
-//
-// The split of responsibilities is deliberate. internal/combos/smart owns the
-// matching and the diff and knows nothing about this process; this file owns
-// the two things only the dashboard can answer — which models exist, and which
-// of them a rule may put into a combo — plus the HTTP surface. The resolver
-// appears in neither, because a combo's stored model list stays the only thing
-// routing reads.
-
-// HandleComboSmartPreview handles POST /api/combos/{id}/smart/preview.
-//
-// It answers "what would this rule list do?" without writing anything, which is
-// what the rules editor calls as the operator types. The body carries the rule
-// list being edited; when the field is absent the stored one is previewed.
 func (h *DashboardHandler) HandleComboSmartPreview(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -97,19 +82,6 @@ func (h *DashboardHandler) HandleComboSmartPreview(w http.ResponseWriter, r *htt
 	})
 }
 
-// HandleComboSmartLoad handles POST /api/combos/{id}/smart/load.
-//
-// It is the write half of the preview: the operator has a rule list in the
-// editor, has seen what it would do, and presses the button to make it so.
-// The merge semantics are the point — the models the rules claim are added,
-// the models that are no longer claimed by any rule are removed, and the
-// models the operator pinned by hand are left exactly where they are. A
-// replace would silently drop those pins; an append would leave stale
-// rule-owned members behind, which is the very thing the rules exist to
-// prevent.
-//
-// The response reports the delta so the client can show what changed without
-// a second round trip.
 func (h *DashboardHandler) HandleComboSmartLoad(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -199,13 +171,6 @@ func (h *DashboardHandler) HandleComboSmartLoad(w http.ResponseWriter, r *http.R
 	})
 }
 
-// decodeComboRules reads the matchRules field of a combo write.
-//
-// hasRules reports whether the field was present at all: an absent field leaves
-// the stored list alone, while a present one replaces it — the same distinction
-// the models field already makes. The returned code is empty when the list is
-// usable, and a non-empty one names the first problem so the client can point
-// at it instead of showing a raw body.
 func decodeComboRules(v any) (encoded string, hasRules bool, code, msg string) {
 	if v == nil {
 		return "", false, "", ""
@@ -224,13 +189,6 @@ func decodeComboRules(v any) (encoded string, hasRules bool, code, msg string) {
 	return encoded, true, "", ""
 }
 
-// HandleReconcileSmartCombos handles POST /api/combos/reconcile.
-//
-// The rules are applied to every combo that has any, or to the one named by
-// ?id=. It is the manual half of the feature: the automatic half runs on every
-// model write, and this exists for the changes no write announces — a catalogue
-// sync that published new models, or an operator who wants to see the effect
-// right now.
 func (h *DashboardHandler) HandleReconcileSmartCombos(w http.ResponseWriter, r *http.Request) {
 	only := strings.TrimSpace(r.URL.Query().Get("id"))
 	res, err := h.reconcileSmartCombos(r.Context(), only)
@@ -246,20 +204,12 @@ func (h *DashboardHandler) HandleReconcileSmartCombos(w http.ResponseWriter, r *
 	})
 }
 
-// smartReconcileResult summarises one pass over the combos that carry rules.
 type smartReconcileResult struct {
 	Reconciled int      `json:"reconciled"`
 	Added      []string `json:"added"`
 	Removed    []string `json:"removed"`
 }
 
-// reconcileSmartCombos applies the rules of every combo that has any.
-//
-// The candidate list is built once and shared: it is the expensive half (a
-// connection read, the registry, the custom-model scope), and every combo is
-// reconciled against the same snapshot of the gateway. ReconcileCombo then
-// takes the write lock per combo, so the candidate building never happens while
-// one is held.
 func (h *DashboardHandler) reconcileSmartCombos(ctx context.Context, onlyID string) (smartReconcileResult, error) {
 	ids, err := h.Repo.ComboIDsWithRules(ctx)
 	if err != nil {
@@ -311,12 +261,6 @@ func (h *DashboardHandler) reconcileSmartCombos(ctx context.Context, onlyID stri
 	return res, nil
 }
 
-// reconcileSmartCombosBestEffort runs a pass after a model write.
-//
-// The write itself has already succeeded and been answered, so a failed
-// reconcile is logged and left for the next trigger or the manual button:
-// combo membership is a convenience and must never turn a saved model into a
-// 500 the operator has to retry.
 func (h *DashboardHandler) reconcileSmartCombosBestEffort(ctx context.Context, reason string) {
 	res, err := h.reconcileSmartCombos(ctx, "")
 	if err != nil {
@@ -331,21 +275,6 @@ func (h *DashboardHandler) reconcileSmartCombosBestEffort(ctx context.Context, r
 		"added", len(res.Added), "removed", len(res.Removed))
 }
 
-// smartComboCandidates builds the model set the rules may consider.
-//
-// Two flags per candidate, and they answer different questions:
-//
-//   - Live: the model still exists. A member that is not live is pruned
-//     whatever the pattern says — the row was deleted, the node was removed, or
-//     the operator turned the model off.
-//   - Addable: a rule may put it into a combo. Gated by reachability, so a
-//     provider that lost its connection stops contributing new members while
-//     keeping the ones it already put there.
-//
-// The registry is enumerated for every provider with an active connection, and
-// the custom-model scope for every alias that still resolves. Both spellings of
-// a registry model are carried (alias and canonical id) so a member is never
-// pruned for being written the other way round.
 func (h *DashboardHandler) smartComboCandidates(ctx context.Context) ([]smart.Candidate, error) {
 	conns, err := h.Repo.GetProviderConnections("", true)
 	if err != nil {
@@ -489,9 +418,6 @@ func (h *DashboardHandler) smartComboCandidates(ctx context.Context) ([]smart.Ca
 	return out, nil
 }
 
-// registryModelKind classifies a registry model the way the auto-family
-// generator does: the registry's own kind when it declares one, an embedding
-// when the id says so, and chat otherwise.
 func registryModelKind(providerID, modelID string) string {
 	if kind := providers.GetProviderModelKind(providerID, modelID); kind != "" {
 		return kind
@@ -502,8 +428,6 @@ func registryModelKind(providerID, modelID string) string {
 	return smart.KindLLM
 }
 
-// customModelKind maps a stored custom-model type onto a candidate kind. "llm"
-// and "chat" are the same thing here: both serve a chat turn.
 func customModelKind(mtype string) string {
 	kind := strings.ToLower(strings.TrimSpace(mtype))
 	switch kind {
@@ -514,7 +438,6 @@ func customModelKind(mtype string) string {
 	}
 }
 
-// splitCustomModelKey reads the "alias|model|type" key of a customModels row.
 func splitCustomModelKey(key string) (alias, modelID, mtype string) {
 	parts := strings.Split(key, "|")
 	switch len(parts) {
@@ -527,8 +450,6 @@ func splitCustomModelKey(key string) (alias, modelID, mtype string) {
 	}
 }
 
-// aliasReachable reports whether an alias can serve a request right now: a node
-// with an active connection, or a built-in provider with one.
 func aliasReachable(alias string, active map[string]bool, prefixToNode map[string]string) bool {
 	if nodeID, ok := prefixToNode[alias]; ok {
 		return active[nodeID]
@@ -539,9 +460,6 @@ func aliasReachable(alias string, active map[string]bool, prefixToNode map[strin
 	return active[alias]
 }
 
-// writeSmartRuleError emits a typed 400 in the shape the connection-name guard
-// established (PROVIDER_NAME_CONFLICT), so a client already handling that shape
-// handles a malformed rule the same way.
 func writeSmartRuleError(w http.ResponseWriter, code, detail string) {
 	handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{
 		"error":   detail,
@@ -550,8 +468,6 @@ func writeSmartRuleError(w http.ResponseWriter, code, detail string) {
 	})
 }
 
-// readJSONBody decodes a request body into a map. An empty body is an empty
-// map, which is how the preview endpoint is called with nothing to preview.
 func readJSONBody(r *http.Request) (map[string]any, error) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -568,7 +484,6 @@ func readJSONBody(r *http.Request) (map[string]any, error) {
 	return out, nil
 }
 
-// stringDiff reports what after has that before lacks, and the reverse.
 func stringDiff(before, after []string) (added, removed []string) {
 	for _, id := range after {
 		if !slices.Contains(before, id) {

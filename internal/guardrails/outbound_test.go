@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// chunk builds one OpenAI streaming delta event.
 func chunk(content string) string {
 	return `data: {"choices":[{"index":0,"delta":{"content":"` + content + `"},"finish_reason":null}]}` + "\n\n"
 }

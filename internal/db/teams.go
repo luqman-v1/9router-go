@@ -40,8 +40,6 @@ const (
 	TeamDuration30d = "30d"
 )
 
-// teamBudgetDurationMillis maps a duration to its window length. The zero
-// value is not in the map, which is how invalid durations are rejected.
 var teamBudgetDurationMillis = map[string]int64{
 	TeamDuration1d:  24 * 60 * 60 * 1000,
 	TeamDuration7d:  7 * 24 * 60 * 60 * 1000,
@@ -124,13 +122,8 @@ type TeamKeyOption struct {
 	TeamName *string `json:"teamName"`
 }
 
-// teamColumns is the single column list shared by every team read and write
-// so a scan and its SELECT can never drift apart.
 const teamColumns = `id, name, description, status, max_budget_usd, budget_duration, budget_reset_at, created_at, updated_at, archived_at`
 
-// teamColumnsQualified prefixes every team column with an alias, for the
-// joined read where history and teams share column names (id, created_at) —
-// an unqualified name is ambiguous there on both engines.
 func teamColumnsQualified(alias string) string {
 	cols := strings.Split(teamColumns, ", ")
 	for i, c := range cols {
@@ -139,15 +132,12 @@ func teamColumnsQualified(alias string) string {
 	return strings.Join(cols, ", ")
 }
 
-// billingColumns is the same for api_key_billing_team_history.
 const billingColumns = `id, api_key_id, team_id, valid_from, valid_to, created_at`
 
-// teamNow is the clock every team write stamps: millisecond ISO, UTC.
 func teamNow() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
-// validateTeamName trims and bounds-checks a team name.
 func validateTeamName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -227,8 +217,6 @@ func scanBilling(s interface{ Scan(...any) error }) (*ApiKeyBillingTeamHistory, 
 	return &h, nil
 }
 
-// isUniqueViolation reports whether an insert/update hit a unique index, on
-// either engine (SQLite: "UNIQUE constraint failed", PG: "duplicate key").
 func isUniqueViolation(err error) bool {
 	if err == nil {
 		return false
@@ -237,9 +225,6 @@ func isUniqueViolation(err error) bool {
 	return strings.Contains(msg, "unique constraint") || strings.Contains(msg, "duplicate key")
 }
 
-// CreateTeam inserts a team. Name is NOCASE-unique across active and archived
-// teams (the index both engines carry); the pre-check turns the common case
-// into the sentinel error and the index closes the create race.
 func (r *Repo) CreateTeam(t *Team) error {
 	if t == nil {
 		return fmt.Errorf("create team: nil team")
@@ -292,8 +277,6 @@ func (r *Repo) CreateTeam(t *Team) error {
 	return nil
 }
 
-// ListTeams returns teams ordered by creation. Archived teams are excluded
-// unless includeArchived is set.
 func (r *Repo) ListTeams(includeArchived bool) ([]*Team, error) {
 	query := `SELECT ` + teamColumns + ` FROM teams`
 	if !includeArchived {
@@ -325,7 +308,6 @@ func (r *Repo) ListTeams(includeArchived bool) ([]*Team, error) {
 	return out, nil
 }
 
-// GetTeam fetches one team by id. A missing team is (nil, nil).
 func (r *Repo) GetTeam(id string) (*Team, error) {
 	row := r.db.QueryRowContext(context.Background(), `SELECT `+teamColumns+` FROM teams WHERE id = ?`, id)
 	t, err := scanTeam(row)
@@ -338,10 +320,6 @@ func (r *Repo) GetTeam(id string) (*Team, error) {
 	return t, nil
 }
 
-// UpdateTeam applies a PATCH. Archived teams cannot be updated. A live soft
-// budget keeps its reset instant when the amount changes — editing the cap
-// must not restart the rolling cadence; only a newly enabled budget mints a
-// reset, and disabling clears all three budget fields together.
 func (r *Repo) UpdateTeam(id string, u *TeamUpdate) (*Team, error) {
 	if u == nil {
 		return nil, fmt.Errorf("update team: nil update")
@@ -420,11 +398,6 @@ func (r *Repo) UpdateTeam(id string, u *TeamUpdate) (*Team, error) {
 	return r.GetTeam(id)
 }
 
-// ArchiveTeam marks a team archived and closes every open binding of it.
-// Idempotent: archiving an archived team returns it unchanged. The close
-// clamps a degenerate interval (a key assigned in the same millisecond the
-// team is archived) to valid_from + 1ms so the interval stays non-empty
-// instead of surfacing as a spurious failure of an administrative action.
 func (r *Repo) ArchiveTeam(id string) (*Team, error) {
 	existing, err := r.GetTeam(id)
 	if err != nil {
@@ -477,12 +450,8 @@ func (r *Repo) ArchiveTeam(id string) (*Team, error) {
 	return r.GetTeam(id)
 }
 
-// openBinding is one open row of the billing history: which key, since when.
 type openBinding struct{ id, validFrom string }
 
-// openBindingsForTeam reads the team's open bindings and closes the rows
-// before returning, so the caller's writes on the same tx cannot deadlock a
-// still-open cursor on a single connection.
 func openBindingsForTeam(ctx context.Context, tx *sql.Tx, teamID string) ([]openBinding, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, valid_from FROM api_key_billing_team_history WHERE team_id = ? AND valid_to IS NULL`, teamID,
@@ -502,12 +471,6 @@ func openBindingsForTeam(ctx context.Context, tx *sql.Tx, teamID string) ([]open
 	return open, rows.Err()
 }
 
-// AssignApiKeyBillingTeam binds a key to a team, closing the key's previous
-// open binding at the same instant. Idempotent for an already-bound key.
-// expectedTeamID, when non-nil, is an optimistic-concurrency check: the
-// caller asserts the key's current billing team, and a mismatch is the
-// retryable ErrConcurrentAssignment rather than a silent overwrite. The
-// one-open-binding-per-key unique index is the backstop for a true race.
 func (r *Repo) AssignApiKeyBillingTeam(apiKeyID, teamID string, expectedTeamID *string) (*ApiKeyBillingTeamHistory, error) {
 	ctx := context.Background()
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -595,9 +558,6 @@ func (r *Repo) AssignApiKeyBillingTeam(apiKeyID, teamID string, expectedTeamID *
 	return binding, nil
 }
 
-// mapBindingInsertError converts an insert failure on the billing history
-// table into the sentinel the API contract promises: a unique collision is a
-// lost assignment race, reported as retryable — never a silent overwrite.
 func mapBindingInsertError(err error) error {
 	if isUniqueViolation(err) {
 		return ErrConcurrentAssignment
@@ -605,8 +565,6 @@ func mapBindingInsertError(err error) error {
 	return fmt.Errorf("assign billing team: insert binding: %w", err)
 }
 
-// latestClosedBindingEnd returns the newest valid_to among a key's closed
-// bindings, or "" when none are closed yet.
 func latestClosedBindingEnd(ctx context.Context, tx *sql.Tx, apiKeyID string) (string, error) {
 	var latest sql.NullString
 	if err := tx.QueryRowContext(ctx,
@@ -621,10 +579,6 @@ func latestClosedBindingEnd(ctx context.Context, tx *sql.Tx, apiKeyID string) (s
 	return latest.String, nil
 }
 
-// UnassignApiKeyBillingTeam closes the key's open binding when it belongs to
-// the named team and started no later than now. Reports whether a binding
-// was closed; a binding that starts after "now" (clock skew) is left alone
-// rather than closed into a negative interval.
 func (r *Repo) UnassignApiKeyBillingTeam(apiKeyID, teamID string) (bool, error) {
 	when := teamNow()
 	res, err := r.db.ExecContext(context.Background(),
@@ -642,7 +596,6 @@ func (r *Repo) UnassignApiKeyBillingTeam(apiKeyID, teamID string) (bool, error) 
 	return n > 0, nil
 }
 
-// ListTeamMembers returns the team's open bindings joined to key names.
 func (r *Repo) ListTeamMembers(teamID string) ([]*TeamMember, error) {
 	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT b.api_key_id, COALESCE(k.name, ''), b.valid_from
@@ -670,9 +623,6 @@ func (r *Repo) ListTeamMembers(teamID string) ([]*TeamMember, error) {
 	return out, nil
 }
 
-// ListTeamKeyOptions is the management projection behind the assignment UI:
-// every key with the active team it currently bills to. Never selects
-// credential columns.
 func (r *Repo) ListTeamKeyOptions() ([]*TeamKeyOption, error) {
 	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT k.id, k.name, t.id, t.name
@@ -713,8 +663,6 @@ func (r *Repo) ListTeamKeyOptions() ([]*TeamKeyOption, error) {
 	return out, nil
 }
 
-// ListApiKeyBillingHistory returns a key's full billing-team history, oldest
-// first — the audit trail behind "which team paid for this key's spend".
 func (r *Repo) ListApiKeyBillingHistory(apiKeyID string) ([]*ApiKeyBillingTeamHistory, error) {
 	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT `+billingColumns+` FROM api_key_billing_team_history WHERE api_key_id = ? ORDER BY valid_from ASC, id ASC`,
@@ -738,8 +686,6 @@ func (r *Repo) ListApiKeyBillingHistory(apiKeyID string) ([]*ApiKeyBillingTeamHi
 	return out, nil
 }
 
-// GetActiveBillingTeamForKey resolves the active team a key currently bills
-// to, or nil when the key is unassigned or its team is archived.
 func (r *Repo) GetActiveBillingTeamForKey(apiKeyID string) (*Team, error) {
 	row := r.db.QueryRowContext(context.Background(),
 		`SELECT `+teamColumnsQualified("t")+`
@@ -758,10 +704,6 @@ func (r *Repo) GetActiveBillingTeamForKey(apiKeyID string) (*Team, error) {
 	return t, nil
 }
 
-// AdvanceTeamBudgetWindow moves a team's reset instant forward by whole
-// windows so the anchored cadence survives reads that happen long after the
-// reset passed. The CAS on the old reset keeps two concurrent advancers from
-// double-shifting; the loser re-reads the winner's row.
 func (r *Repo) AdvanceTeamBudgetWindow(t *Team, now time.Time) (*Team, error) {
 	if t == nil || t.MaxBudgetUsd == nil || t.BudgetDuration == nil || t.BudgetResetAt == nil {
 		return t, nil
@@ -806,10 +748,6 @@ func (r *Repo) AdvanceTeamBudgetWindow(t *Team, now time.Time) (*Team, error) {
 	return &next, nil
 }
 
-// teamWindowBounds parses the window floor/ceiling into the ledger's own
-// second-precision RFC3339 shape. A millisecond ISO bound compared as a
-// string against a second-precision ledger timestamp would misorder the
-// fractional-second form, so the conversion happens here, once.
 func teamWindowBounds(since, until string) (string, string, error) {
 	s, err := time.Parse(time.RFC3339, since)
 	if err != nil {
@@ -822,12 +760,6 @@ func teamWindowBounds(since, until string) (string, string, error) {
 	return s.UTC().Format(time.RFC3339), u.UTC().Format(time.RFC3339), nil
 }
 
-// SpendForTeamSince sums the ledger spend of every binding of the team that
-// overlaps [since, until), each bounded to the interval it was actually the
-// billing team for. That per-binding bound is the attribution rule: a key
-// reassigned mid-window contributes its earlier rows to the old team and its
-// later rows to the new one, with no snapshot column on the ledger. The cost
-// expression is the engine-portable one budgetSpendQuery uses.
 func (r *Repo) SpendForTeamSince(ctx context.Context, teamID, since, until string) (budget.Spend, error) {
 	if r == nil || r.db == nil || teamID == "" {
 		return budget.Spend{}, nil

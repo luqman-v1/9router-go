@@ -10,18 +10,14 @@ import (
 	"strings"
 )
 
-// blockedHostnames are exact-match hostnames that are never allowed.
 var blockedHostnames = map[string]bool{
 	"localhost":     true,
 	"ip6-localhost": true,
 	"ip6-loopback":  true,
 }
 
-// blockedSuffixes are hostname suffixes that are never allowed.
 var blockedSuffixes = []string{".internal", ".local", ".localhost"}
 
-// blockedIPv4Ranges defines private/reserved IPv4 ranges in CIDR-like form.
-// Each entry is (network_int, maskBits).
 var blockedIPv4Ranges = []struct {
 	network uint32
 	mask    uint8
@@ -110,10 +106,6 @@ func parseHextets(s string) ([]int, bool) {
 
 var ipv4TailRegexp = regexp.MustCompile(`(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$`)
 
-// parseIPv6ToGroups parses any textual IPv6 representation (including embedded dotted-IPv4 tail,
-// "::" compression, full/partial forms) into 8 16-bit groups. Returns nil if not valid IPv6.
-// Reasoning about numeric groups rather than string pattern makes it immune to textual-form bypasses
-// ("::ffff:127.0.0.1" vs "::ffff:7f00:1").
 func parseIPv6ToGroups(rawHost string) []int {
 	host := strings.ToLower(rawHost)
 	// Handle embedded dotted IPv4 tail
@@ -303,9 +295,6 @@ func isCloudMetadataIP(ip net.IP) bool {
 	return false
 }
 
-// cloudMetadataAddrs are the published metadata endpoints of the clouds this
-// gateway's providers run on, held as single-address networks so the check is
-// one Contains loop rather than a chain of comparisons.
 var cloudMetadataAddrs = func() []*net.IPNet {
 	specs := []string{
 		"169.254.0.0/16",     // IPv4 link-local: AWS/GCP/Azure/DigitalOcean IMDS, AWS ECS (169.254.170.2)

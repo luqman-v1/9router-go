@@ -25,17 +25,10 @@ import (
 // so the head is the member that served in the common case and the approximation
 // is stated in the strategy's doc comment rather than pretended away.
 
-// orderStateTTL bounds how long per-combo order state survives an idle combo.
-// Same rationale as pruneComboStickyLocked: the map is keyed by conversation
-// fingerprints when one is present, which is client-driven and unbounded.
 const orderStateTTL = 30 * time.Minute
 
-// orderStateMax is the entry count at which idle entries are evicted. A combo
-// chain holds tens of members, so this is thousands of live orderings.
 const orderStateMax = 512
 
-// comboOrderState is the per-key state behind lkgp, least-used and
-// strict-random.
 type comboOrderState struct {
 	// LastGood is the member that led the previous order (lkgp).
 	LastGood string
@@ -48,8 +41,6 @@ type comboOrderState struct {
 	LastUsed time.Time
 }
 
-// orderStateKey identifies one combo's ordering state. "" combo reads as the
-// default key rather than colliding every unnamed combo.
 func orderStateKey(comboName, convKey string) string {
 	key := comboName
 	if key == "" {
@@ -61,8 +52,6 @@ func orderStateKey(comboName, convKey string) string {
 	return key
 }
 
-// orderStateFor returns the state for key, creating it and pruning idle
-// entries first. The caller holds strategyMu.
 func (h *ChatHandler) orderStateForLocked(key string) *comboOrderState {
 	if h.strategyState == nil {
 		h.strategyState = make(map[string]*comboOrderState)
@@ -77,11 +66,6 @@ func (h *ChatHandler) orderStateForLocked(key string) *comboOrderState {
 	return s
 }
 
-// pruneOrderStateLocked evicts idle order state. The caller holds
-// strategyMu. The shape mirrors pruneComboStickyLocked: a combo's ordering is
-// only needed while the combo is live, idle entries drop at the TTL once the
-// map reaches the cap, and deleting the oldest quarter keeps the cost amortised
-// instead of a prune on every request.
 func (h *ChatHandler) pruneOrderStateLocked() {
 	if len(h.strategyState) < orderStateMax {
 		return
@@ -109,8 +93,6 @@ func (h *ChatHandler) pruneOrderStateLocked() {
 	}
 }
 
-// orderLkgp puts the member that led the previous order first: the
-// last-known-good path. The rest keep their stored order.
 func (h *ChatHandler) orderLkgp(key string, models []string) []string {
 	h.strategyMu.Lock()
 	defer h.strategyMu.Unlock()
@@ -130,10 +112,6 @@ func (h *ChatHandler) orderLkgp(key string, models []string) []string {
 	return out
 }
 
-// orderLeastUsed ranks members by how often each was scheduled to lead, so a
-// combo spreads requests across its chain instead of hammering the first
-// member. Ties keep the stored order, and the new head's count is charged on
-// scheduling, not on a confirmed success (see the package comment).
 func (h *ChatHandler) orderLeastUsed(key string, models []string) []string {
 	h.strategyMu.Lock()
 	defer h.strategyMu.Unlock()
@@ -148,22 +126,8 @@ func (h *ChatHandler) orderLeastUsed(key string, models []string) []string {
 	return out
 }
 
-// usageRoutingWindow is the rolling window the usage-based strategy reads:
-// long enough to smooth a single request's spike, short enough that a member
-// left idle recovers its rank within the hour.
 const usageRoutingWindow = time.Hour
 
-// orderUsageBased ranks members by measured consumption — tokens, cost as the
-// tiebreak — inside usageRoutingWindow: the LiteLLM usage-based-routing
-// adaptation for a gateway with no per-member TPM/RPM limits to compute
-// headroom against. Zero-usage members keep the stored order first, so a
-// fresh member leads, and sort.SliceStable keeps ties in the operator's
-// arrangement. The read is the ledger as it stands at ordering time: usage
-// rows land on a background writer (usage_writer.go), so the request that
-// just finished is not in the window yet — an approximation stated here
-// rather than pretended away, like the schedule-count approximation
-// orderLeastUsed makes. A read failure falls back to the stored order: a
-// ranking read must not fail the request it was meant to order.
 func (h *ChatHandler) orderUsageBased(ctx context.Context, models []string) []string {
 	out := slices.Clone(models)
 	if h.Repo == nil {
@@ -192,17 +156,12 @@ func (h *ChatHandler) orderUsageBased(ctx context.Context, models []string) []st
 	return out
 }
 
-// orderRandom shuffles the chain per request.
 func orderRandom(models []string) []string {
 	out := slices.Clone(models)
 	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out
 }
 
-// orderStrictRandom deals from a shuffled deck: every member leads the chain
-// once before any member leads again. A membership change reshuffles the deck,
-// so a combo edited between requests does not deal cards for models it no
-// longer holds.
 func (h *ChatHandler) orderStrictRandom(key string, models []string) []string {
 	h.strategyMu.Lock()
 	defer h.strategyMu.Unlock()

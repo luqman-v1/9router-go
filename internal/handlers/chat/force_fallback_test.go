@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// seedForceFallback writes the dashboard toggle the operator flipped in
-// Settings -> Default Routing Strategy.
 func seedForceFallback(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if _, err := database.Exec(

@@ -118,9 +118,6 @@ func (b *ResponsesBridge) Feed(payload []byte) {
 	b.feed(payload)
 }
 
-// feed is Feed without the lock, for callers that already hold it. A nil
-// payload flushes the stream, which is how Close and the watchdog both emit
-// the terminal event.
 func (b *ResponsesBridge) feed(payload []byte) {
 	if b.err != nil || b.finished {
 		return
@@ -136,8 +133,6 @@ func (b *ResponsesBridge) feed(payload []byte) {
 	b.watchdog.arm()
 }
 
-// CompletionPending reports that the terminal event is owed to the client and
-// the watchdog is what will deliver it.
 func (b *ResponsesBridge) CompletionPending() bool {
 	return b.completionPending.Load()
 }
@@ -152,10 +147,6 @@ func (b *ResponsesBridge) StopCompletionWatchdog() {
 	b.watchdog.stop()
 }
 
-// FeedFrames translates a buffer of ready-made Chat Completions SSE frames
-// ("data: {...}\n\n", possibly several back to back). The Claude translation
-// emits its output in that shape rather than one payload at a time, so the
-// bridge accepts both framings instead of each producer re-implementing it.
 func (b *ResponsesBridge) FeedFrames(frames []byte) {
 	for _, frame := range bytes.Split(frames, []byte("\n\n")) {
 		frame = bytes.TrimSpace(frame)
@@ -274,9 +265,6 @@ func StreamChatToResponses(ctx context.Context, w http.ResponseWriter, upstream 
 	return err
 }
 
-// responsesWriter wraps the client writer with the bookkeeping every translated
-// stream does: stamp TTFT on the first frame, keep the response log buffer in
-// step, and flush per event so the client sees them as they arrive.
 func responsesWriter(o sseStreamOpts, hw *proxy.HeartbeatWriter, flusher http.Flusher, startTime time.Time) func([]byte) error {
 	return func(frame []byte) error {
 		markTTFT(o.TTFT, startTime)
@@ -367,10 +355,6 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 	return nil
 }
 
-// jsonResponseAsResponses writes a non-streaming Chat Completions body to a
-// /v1/responses client in the Response shape it expects. A body the converter
-// rejects is relayed unchanged rather than dropped: a body in the wrong shape
-// still lets the client report the failure, an empty 200 tells it nothing.
 func jsonResponseAsResponses(ctx context.Context, w http.ResponseWriter, body []byte) error {
 	converted, err := translator.ChatResponseToResponses(body)
 	if err == nil {

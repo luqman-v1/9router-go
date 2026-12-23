@@ -11,19 +11,10 @@ import (
 	"strings"
 )
 
-// ResolveModel resolves a model string through aliases, combos, and provider/model parsing.
-// Exported so other handlers (media, responses, etc.) can resolve model names.
-// ctx carries the request's per-request memos; nil resolves without them.
 func (h *ChatHandler) ResolveModel(ctx context.Context, modelStr string) (*ModelInfo, error) {
 	return h.resolveModel(ctx, modelStr)
 }
 
-// resolveModelWithPrefs is resolveModel plus the request-level provider
-// preferences (the OpenRouter-style "provider" object): a combo's member
-// list is filtered and reordered by the caller's steer, and a single-model
-// request is rejected when its one provider is excluded. The zero-value
-// preferences are a no-op wrapper, so the dispatch paths that carry none
-// behave exactly as resolveModel does.
 func (h *ChatHandler) resolveModelWithPrefs(ctx context.Context, modelStr string, prefs providerPreferences) (*ModelInfo, error) {
 	info, err := h.resolveModel(ctx, modelStr)
 	if err != nil || info == nil || !prefs.active() {
@@ -61,7 +52,6 @@ func (h *ChatHandler) resolveModelWithPrefs(ctx context.Context, modelStr string
 	return info, nil
 }
 
-// resolveProviderAlias resolves a provider alias to its canonical ID.
 func resolveProviderAlias(alias string) string {
 	if canonical, ok := providers.ProviderAliasMap[alias]; ok {
 		return canonical
@@ -69,19 +59,10 @@ func resolveProviderAlias(alias string) string {
 	return alias
 }
 
-// resolveModelEntry parses a single "provider/model" string into a ModelInfo
-// without combo or alias resolution (used when iterating combo entries).
-// If the entry has no "/" (i.e. it's a combo name), it resolves the combo
-// and returns its first concrete model with the combined model list.
 func (h *ChatHandler) resolveModelEntry(ctx context.Context, entry string) *ModelInfo {
 	return h.resolveModelEntryGuarded(ctx, entry, nil, nil)
 }
 
-// resolveModelEntryGuarded is resolveModelEntry with the set of combo names
-// already being expanded on this path. A combo that lists itself (directly or
-// through another combo) otherwise re-enters the branch below forever and
-// takes the whole process down with a stack overflow — every single-name hop
-// re-queries the database, so nothing else bounds it.
 func (h *ChatHandler) resolveModelEntryGuarded(ctx context.Context, entry string, visiting map[string]bool, connMap map[string]*ModelInfo) *ModelInfo {
 	if !strings.Contains(entry, "/") {
 		if h.Repo == nil || visiting[entry] {
@@ -164,8 +145,6 @@ func (h *ChatHandler) resolveModelEntryGuarded(ctx context.Context, entry string
 	return &ModelInfo{Provider: provider, Model: model}
 }
 
-// resolveModel resolves a model string through aliases, combos, and provider/model parsing.
-// Returns the first concrete ModelInfo found, or an error.
 func (h *ChatHandler) resolveModel(ctx context.Context, modelStr string) (*ModelInfo, error) {
 	if modelStr == "" {
 		return nil, fmt.Errorf("missing model")
@@ -357,8 +336,6 @@ func (h *ChatHandler) resolveModel(ctx context.Context, modelStr string) (*Model
 	return nil, fmt.Errorf("could not resolve model: %s", modelStr)
 }
 
-// resolvePrefixProvider checks if a provider name is a providerNode prefix.
-// If so, it finds the matching connection and returns a pinned ModelInfo.
 func (h *ChatHandler) resolvePrefixProvider(ctx context.Context, prefix string, model string) *ModelInfo {
 	if h.Repo == nil {
 		return nil
@@ -416,8 +393,6 @@ func (h *ChatHandler) wireModelForNode(provider, model string) string {
 	return model
 }
 
-// resolveComboRouting retrieves the routing strategy, sticky limit, and judge model
-// for a combo, prioritizing per-combo settings, then global combo settings, then combo.Strategy.
 func (h *ChatHandler) resolveComboRouting(ctx context.Context, comboName string, fallbackStrategy string) (strategy string, stickyLimit int, judgeModel string) {
 	strategy = fallbackStrategy
 	if strategy == "" {

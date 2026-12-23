@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// getModelHealth reads GET /api/models/health and decodes the envelope.
 func getModelHealth(t *testing.T, router http.Handler) map[string]any {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/models/health", nil)
@@ -24,7 +23,6 @@ func getModelHealth(t *testing.T, router http.Handler) map[string]any {
 	return body
 }
 
-// putModelHealth sends one PUT and returns the recorder.
 func putModelHealth(t *testing.T, router http.Handler, payload map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(payload)

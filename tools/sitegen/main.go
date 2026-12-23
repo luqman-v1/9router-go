@@ -1,23 +1,3 @@
-// Command sitegen renders the project page published at
-// https://luqman-v1.github.io/9router-go.
-//
-// The homepage is the README, not a second copy of it: a landing page written
-// separately drifts from the README within a release, and every fix then has to
-// be made twice. So the build reads README.md, renders it, and wraps it in the
-// small amount of chrome a hosted page needs (a header with the links a visitor
-// actually wants, a footer, a stylesheet).
-//
-// Next to the README it renders the wiki/ directory into the same site, so a
-// visitor reads one thing and not two. Each wiki page keeps the relative link
-// treatment the README gets: repository-relative links become github.com blob
-// URLs, and the wiki's own page links stay relative so they resolve inside the
-// site.
-//
-// Relative links inside the README are the other half of the problem. On
-// github.com `docs/screenshots/providers.png` resolves against the repository;
-// on the Pages site it resolves against the site root and 404s. Images are
-// copied into the output, and prose links to repository files are rewritten to
-// their github.com blob URL.
 package main
 
 import (
@@ -152,9 +132,6 @@ func renderMarkdown(readmePath, outDir, repo string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// rewriteRelativeLinks points every repository-relative link at github.com and
-// records the image ones for copying. Anchors, absolute URLs and site-absolute
-// paths are left untouched.
 func rewriteRelativeLinks(doc ast.Node, repo string, images map[string]struct{}) {
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -181,8 +158,6 @@ func rewriteRelativeLinks(doc ast.Node, repo string, images map[string]struct{})
 	})
 }
 
-// blobURL turns `docs/DATABASE.md#section` into its github.com blob URL. Input
-// that does not name a repository file is returned unchanged.
 func blobURL(repo string, dest []byte) []byte {
 	raw := string(dest)
 	if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "/") || hasScheme(raw) {

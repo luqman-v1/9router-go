@@ -14,14 +14,11 @@ import (
 	"time"
 )
 
-// sha256Sum is the digest the PKCE challenge is computed from.
 func sha256Sum(s string) []byte {
 	sum := sha256.Sum256([]byte(s))
 	return sum[:]
 }
 
-// timeAt is a fixed instant, so the millisecond-epoch case does not depend on
-// when the suite runs.
 func timeAt(t *testing.T) time.Time {
 	t.Helper()
 	base, err := time.Parse(time.RFC3339, "2026-01-02T03:04:05Z")
@@ -31,10 +28,8 @@ func timeAt(t *testing.T) time.Time {
 	return base
 }
 
-// itoa renders an int64 for the JSON fixtures above.
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 
-// parseJSONMap decodes a fixture body.
 func parseJSONMap(t *testing.T, body string) map[string]any {
 	t.Helper()
 	var m map[string]any
@@ -44,8 +39,6 @@ func parseJSONMap(t *testing.T, body string) map[string]any {
 	return m
 }
 
-// mcodeServer answers both halves of the mcode device grant and records the
-// form each one received.
 type mcodeServer struct {
 	srv *httptest.Server
 	// deviceForm is the POST to /oauth2/device/code.

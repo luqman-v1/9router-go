@@ -167,8 +167,6 @@ func codexNestedErrorMessage(obj map[string]any, key string) string {
 	return ""
 }
 
-// codexResponseItem decodes the frame body and returns the item it carries,
-// whether the event nests it or carries it flat.
 func codexResponseItem(payload string) map[string]any {
 	var frame struct {
 		Item     map[string]any `json:"item"`
@@ -192,8 +190,6 @@ func codexResponseItem(payload string) map[string]any {
 	return nested.Item
 }
 
-// codexResponseUsage returns the usage object of a completion frame, whether it
-// sits under response or at the top level.
 func codexResponseUsage(payload string) any {
 	var frame struct {
 		Usage    any            `json:"usage"`
@@ -281,8 +277,6 @@ func codexCompletionImage(payload string) string {
 	return codexLastImageInOutput(nested.Output)
 }
 
-// codexLastImageInOutput walks an output array and returns the result of the
-// last image_generation_call item that carried one.
 func codexLastImageInOutput(raw jsontext.Value) string {
 	if len(raw) == 0 {
 		return ""
@@ -360,9 +354,6 @@ func codexTokenCount(obj map[string]any, keys ...string) (int, bool) {
 	return 0, false
 }
 
-// codexJSONInt accepts the shapes a decoded counter can take: a JSON number, a
-// numeric string, or the verbatim jsontext form a partial re-marshal leaves
-// behind.
 func codexJSONInt(raw any) (int, bool) {
 	switch value := raw.(type) {
 	case float64:

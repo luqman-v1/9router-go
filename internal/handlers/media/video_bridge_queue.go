@@ -6,12 +6,6 @@ import (
 	"sync"
 )
 
-// videoExtractionQueue is the bounded extraction queue from OmniRoute's
-// videoBridgeBrokerQueue: at most `concurrency` extractions run at once, at
-// most `maxPending` wait, and the waiting bytes may not exceed
-// `maxQueuedBytes` — a request that would exceed any bound is refused
-// immediately (errVideoQueueCapacity → 503) instead of piling up.
-
 var errVideoQueueCapacity = errors.New("video extraction queue capacity exceeded")
 
 type videoExtractionQueue struct {
@@ -35,9 +29,6 @@ func newVideoExtractionQueue(concurrency, maxPending int, maxQueuedBytes int64) 
 	}
 }
 
-// Run enqueues fn under the queue's bounds and blocks until it ran (or the
-// request went away, or the queue was full). fn receives ctx so a long
-// extraction observes the same deadline/abort the caller does.
 func (q *videoExtractionQueue) Run(ctx context.Context, byteSize int64, fn func(context.Context) error) error {
 	if byteSize < 0 {
 		return errors.New("video extraction byte size is invalid")

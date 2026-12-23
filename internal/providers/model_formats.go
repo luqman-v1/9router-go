@@ -90,11 +90,6 @@ type ModelFormats struct {
 	SupportedFormats []string
 }
 
-// DynamicModelFormats holds lane contracts a provider feed itself declared
-// (OpenCode's `api` + `recommended_api`, for example). Routing consults it
-// before the static registry so a newly released Responses-only model does
-// not need a code change. Keys are canonical provider ids; values are keyed
-// by bare model id. The map is replaced wholesale on every refresh.
 var (
 	dynamicFormatsMu sync.RWMutex
 	dynamicFormats   = map[string]map[string]ModelFormats{}
@@ -314,8 +309,6 @@ func isOpenCodeProvider(aliasOrID string) bool {
 	return false
 }
 
-// baseModelID strips the 9router thinking suffix "model(level)" so catalog
-// lookups hit the base id (open-sse config/providerModels.js findModel).
 func baseModelID(modelID string) string {
 	if idx := strings.LastIndexByte(modelID, '('); idx > 0 && strings.HasSuffix(modelID, ")") {
 		modelID = modelID[:idx]
@@ -435,7 +428,6 @@ func IsOpencodeFreeTierModel(provider, baseModelID string) bool {
 	return false
 }
 
-// SupportsFormat reports whether the model serves a client format directly.
 func (m ModelFormats) SupportsFormat(format string) bool {
 	for _, f := range m.SupportedFormats {
 		if f == format {
@@ -445,11 +437,6 @@ func (m ModelFormats) SupportsFormat(format string) bool {
 	return false
 }
 
-// Open Design Cloud's OpenAI-compatible model plane serves every model on all
-// three lanes; each model's declared lane is only its default (amr-link
-// answers chat completions, Responses and Anthropic messages for any id).
-// claude-haiku-5.5 and deepseek-v4-pro default to Responses; glm-5.3-flash
-// defaults to Anthropic's messages; everything else defaults to chat.
 var opendesignModelFormats = map[string]ModelFormats{
 	"claude-haiku-5.5": openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses),
 	"deepseek-v4-pro":  openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses),

@@ -8,12 +8,10 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// dbStrategy is the stored strategy shape the dispatch path reads.
 func dbStrategy(name string) db.ProviderStrategy {
 	return db.ProviderStrategy{RotateStrategy: name}
 }
 
-// newTestTracker returns a tracker on a clock the test drives.
 func newTestTracker(now *time.Time) *LeastBusyTracker {
 	t := NewLeastBusyTracker()
 	t.now = func() time.Time { return *now }

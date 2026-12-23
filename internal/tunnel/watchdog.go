@@ -29,18 +29,11 @@ const (
 	networkCheckInterval = 5 * time.Second
 )
 
-// virtualIfacePrefixes names the interfaces that flap constantly without
-// meaning the network changed: tailscale's utun, AirDrop's awdl, Docker's
-// bridges. Treating those as a network change would restart the tunnel every
-// time a container starts.
 var virtualIfacePrefixes = []string{
 	"utun", "awdl", "llw", "anpi", "bridge", "br-", "gif", "stf",
 	"ipsec", "ap", "tun", "tap", "vmnet", "veth", "docker",
 }
 
-// forceRestartReasons bypass the cooldown. These are one-shot transitions —
-// the machine woke up, the network came back — where waiting two minutes
-// leaves the operator with a dead tunnel for no benefit.
 var forceRestartReasons = map[string]bool{
 	"startup":         true,
 	"netchange":       true,
@@ -93,12 +86,6 @@ func NewWatchdog(enabled func() bool) *Watchdog {
 	}
 }
 
-// WithTailscale wires the Tailscale recovery path.
-//
-// The watchdog gate and the tailscale gate are separate on purpose: an operator
-// may want the Cloudflare tunnel supervised while leaving Tailscale to the OS
-// service manager, or the reverse. A single gate would force both on or both
-// off, and the dashboard would show two switches that were really one.
 func (w *Watchdog) WithTailscale(
 	enabled func() bool,
 	daemonUp func(ctx context.Context) bool,
@@ -114,27 +101,18 @@ func (w *Watchdog) WithTailscale(
 	return w
 }
 
-// SetWatchdogEnabled replaces the Cloudflare gate. It is called on every tick
-// rather than captured at construction so toggling the setting in the dashboard
-// takes effect on the next tick without a gateway restart.
 func (w *Watchdog) SetWatchdogEnabled(enabled func() bool) {
 	w.enabled = enabled
 }
 
-// SetTailscaleEnabled replaces the Tailscale gate, independently of the
-// Cloudflare one.
 func (w *Watchdog) SetTailscaleEnabled(enabled func() bool) {
 	w.tailscaleEnabled = enabled
 }
 
-// Start launches the watchdog loops. It returns immediately; the goroutines
-// exit when Stop is called or the context is done.
 func (w *Watchdog) Start(ctx context.Context) {
 	go w.run(ctx)
 }
 
-// Stop shuts the watchdog down and waits for its goroutines to finish, so a
-// gateway shutdown does not leave a tick in flight against a closing database.
 func (w *Watchdog) Stop() {
 	select {
 	case <-w.stop:
@@ -202,16 +180,6 @@ func (w *Watchdog) run(ctx context.Context) {
 	}
 }
 
-// urlAnswers reports whether the running tunnel's endpoint actually serves
-// traffic. It probes the URL the state file records, which is the address the
-// operator handed out — not the process state, which says nothing about whether
-// anything is reachable.
-//
-// A probe failure is not proof of a dead tunnel: DNS for a freshly rotated
-// quick-tunnel hostname can lag, and a quick tunnel mid-reconnect answers
-// nothing for a few seconds. The cooldown already limits how often a restart
-// can fire, so one bad probe costs a minute of waiting rather than a wrong
-// teardown.
 func (w *Watchdog) urlAnswers(ctx context.Context) bool {
 	st := LoadState()
 	if st == nil || st.TunnelURL == "" {
@@ -294,16 +262,6 @@ func (w *Watchdog) restart(ctx context.Context, reason string) {
 	_ = port
 }
 
-// tailscalePortStale reports whether the running funnel dials a port other
-// than the one the gateway listens on now.
-//
-// The comparison is against the port the funnel was last established on, not
-// against the daemon's reported origin: `tailscale funnel status` names the
-// funnel but not the service behind it, so the only record of what it points at
-// is the one this watchdog keeps. A zero value means no funnel has been
-// established by this process yet, which is not staleness — it is a funnel
-// someone else made, and re-establishing it would take ownership of a
-// configuration the operator set up by hand.
 func (w *Watchdog) tailscalePortStale(ctx context.Context, port int) bool {
 	if svc.tailscalePort == 0 || svc.tailscalePort == port {
 		return false
@@ -317,13 +275,6 @@ func (w *Watchdog) tailscalePortStale(ctx context.Context, port int) bool {
 	return true
 }
 
-// restartTailscale recovers a dropped Tailscale funnel.
-//
-// The daemon is deliberately never restarted: it is an OS-level service with
-// its own reconnect logic and its own login state, and killing it would throw
-// both away to solve a problem it does not have. Only the funnel — the part
-// that drops silently — is re-established, and only when the daemon is
-// confirmed alive to accept it.
 func (w *Watchdog) restartTailscale(ctx context.Context, reason string) {
 	if w.tailscaleEnabled == nil || !w.tailscaleEnabled() {
 		return
@@ -375,8 +326,6 @@ func (w *Watchdog) restartTailscale(ctx context.Context, reason string) {
 	log.Info("tunnel", "watchdog: tailscale funnel recovered", "reason", reason)
 }
 
-// networkFingerprint summarises the non-virtual IPv4 addresses. A change in
-// this string is what "the network changed" mean here.
 func networkFingerprint() string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -416,8 +365,6 @@ func isVirtualIface(name string) bool {
 	return false
 }
 
-// checkInternet reports whether the machine can reach the internet at all.
-// Restarting a tunnel on a machine that is offline just burns a cooldown.
 func checkInternet(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -431,6 +378,4 @@ func checkInternet(ctx context.Context) bool {
 	return true
 }
 
-// platformNote records the OS for diagnostics; a watchdog that behaves
-// differently per platform is otherwise invisible in a bug report.
 var _ = runtime.GOOS

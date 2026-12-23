@@ -53,7 +53,6 @@ func normalizeTopLevelReasoning(reqMap map[string]any) bool {
 	return true
 }
 
-// deepSeekV4Pro is the wire id the deepseek -max/-none catalog aliases map to.
 const deepSeekV4Pro = "deepseek-v4-pro"
 
 var deepSeekV4ProAlias = map[string][2]string{
@@ -77,7 +76,6 @@ func applyDeepSeekV4ProAlias(reqMap map[string]any, modelLower string) bool {
 	return true
 }
 
-// Closed value set gets a named type (repo AGENTS.md §4.C).
 type reasoningInjectScope int
 
 const (
@@ -183,9 +181,6 @@ func InjectReasoningContent(body []byte, provider string) []byte {
 	return newBody
 }
 
-// stripAgentIsolationFromArgs removes "isolation" from the JSON arguments of an Agent tool call
-// in conversation history, breaking in-context repetition loops where a model mimics prior
-// worktree probe calls.
 func stripAgentIsolationFromArgs(raw string) string {
 	if !strings.Contains(raw, "isolation") {
 		return raw

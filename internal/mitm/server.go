@@ -17,7 +17,6 @@ import (
 	"9router/proxy/internal/mitm/handlers"
 )
 
-// toolDomains maps SNI hostname → handler function.
 var toolHandlers = map[string]func(http.ResponseWriter, *http.Request, []byte){
 	"cloudcode-pa.googleapis.com":       handlers.HandleAntigravity,
 	"daily-cloudcode-pa.googleapis.com": handlers.HandleAntigravity,
@@ -29,7 +28,6 @@ var toolHandlers = map[string]func(http.ResponseWriter, *http.Request, []byte){
 	"runtime.us-east-1.kiro.dev":        handlers.HandleKiro,
 }
 
-// getHandler returns the handler for a given hostname, or nil if not intercepted.
 func getHandler(host string) func(http.ResponseWriter, *http.Request, []byte) {
 	host = strings.TrimSuffix(host, ":443")
 	host = strings.ToLower(host)
@@ -39,8 +37,6 @@ func getHandler(host string) func(http.ResponseWriter, *http.Request, []byte) {
 	return nil
 }
 
-// maxBodyBounds caps a single intercepted request body so an attacker cannot
-// exhaust memory with an unbounded upload.
 const maxBodyBounds = 10 << 20 // 10 MiB
 
 // Server is the MITM TLS proxy server.
@@ -70,10 +66,6 @@ func NewServer(baseDir string) (*Server, error) {
 	}, nil
 }
 
-// leafCertificate returns the TLS leaf certificate for an SNI domain, serving
-// it from the in-memory cache after the first load. The on-disk cert cache
-// (GetOrCreateLeafCert) stays the cold path, so a handshake no longer pays
-// 2 file reads + 4 parses + 1 marshal per ClientHello (#2945).
 func (s *Server) leafCertificate(domain string, caCert *x509.Certificate, caKey crypto.PrivateKey) (*tls.Certificate, error) {
 	if getHandler(domain) == nil {
 		return nil, fmt.Errorf("domain not intercepted: %s", domain)
@@ -94,7 +86,6 @@ func (s *Server) leafCertificate(domain string, caCert *x509.Certificate, caKey 
 	return cert, nil
 }
 
-// Start begins listening on port 443 with TLS SNI.
 func (s *Server) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,7 +148,6 @@ func (s *Server) acceptLoop() {
 	}
 }
 
-// isRunning reads s.running under the mutex (acceptLoop runs on Stop's caller).
 func (s *Server) isRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -202,9 +192,6 @@ func (s *Server) handleConn(conn net.Conn) {
 	handler(rw, req, body)
 }
 
-// Stop gracefully shuts down the MITM server. It closes the listener so
-// acceptLoop exits, closes any live connections (so blocked reads/handshakes
-// return), then waits for in-flight handlers so their goroutines are not leaked.
 func (s *Server) Stop() {
 	s.mu.Lock()
 	s.running = false
@@ -219,14 +206,12 @@ func (s *Server) Stop() {
 	s.conns.Wait()
 }
 
-// IsRunning returns whether the server is active.
 func (s *Server) IsRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running
 }
 
-// responseWriter wraps a net.Conn as an http.ResponseWriter.
 type responseWriter struct {
 	conn        net.Conn
 	header      http.Header
@@ -264,12 +249,10 @@ func (w *responseWriter) WriteHeader(code int) {
 	fmt.Fprint(w.conn, "\r\n")
 }
 
-// certToPEM returns the PEM-encoded bytes of an x509 certificate.
 func certToPEM(cert *x509.Certificate) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
 }
 
-// privateKeyToPEM returns the PEM-encoded bytes of a private key.
 func privateKeyToPEM(key crypto.PrivateKey) []byte {
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {

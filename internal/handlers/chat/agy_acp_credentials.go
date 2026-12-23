@@ -12,13 +12,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// resolveACPCredentials returns the OAuth token pair an agy-acp turn should
-// write into its isolated account dir. Two modes are supported:
-//
-//   - reference: providerSpecificData.sourceConnection names an existing
-//     antigravity connection; the token is read from that connection (and
-//     refreshed on expiry) so one account can back many ACP connections.
-//   - copy: the agy-acp connection itself carries accessToken/refreshToken.
 func (h *ChatHandler) resolveACPCredentials(ctx context.Context, connData map[string]any, connectionID string) (string, string, time.Time, error) {
 	source := ""
 	if v, ok := connData["sourceConnection"]; ok {
@@ -61,9 +54,6 @@ func (h *ChatHandler) resolveACPCredentials(ctx context.Context, connData map[st
 	return h.refreshACPConnectionOAuth(source, "source", data, oauth)
 }
 
-// ownACPCredentials resolves the connection's own token pair. It returns an
-// unexpired inline copy immediately when present, otherwise reads the stored
-// row by id and refreshes expired tokens so rotated grants reach the CLI.
 func (h *ChatHandler) ownACPCredentials(connData map[string]any, connectionID string) (string, string, time.Time, error) {
 	inline := providers.ParseOAuthConnection(connData)
 	hasInline := inline != nil && inline.AccessToken != "" && inline.RefreshToken != ""

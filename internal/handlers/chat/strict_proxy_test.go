@@ -10,8 +10,6 @@ import (
 	internalproxy "9router/proxy/internal/proxy"
 )
 
-// setupProxyPools gives the handler a repo that can store proxy pools and
-// returns it.
 func setupProxyPools(t *testing.T) *db.Repo {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)
@@ -30,9 +28,6 @@ func setupProxyPools(t *testing.T) *db.Repo {
 	return db.NewRepo(database)
 }
 
-// directCounter answers 200 and counts the traffic that reached it without a
-// proxy. A strict connection that answers here has published the operator's
-// real IP, which is the whole thing the setting exists to prevent.
 func directCounter(t *testing.T) (*httptest.Server, *int) {
 	t.Helper()
 	hits := 0
@@ -222,8 +217,6 @@ func TestStrictAndLaxPoolsDoNotShareACachedClient(t *testing.T) {
 	}
 }
 
-// isStrictRefusal reports whether err is the strict-proxy refusal. It goes
-// through errors.Is so the test pins the sentinel rather than a message.
 func isStrictRefusal(err error) bool {
 	return errors.Is(err, internalproxy.ErrStrictProxyRequired)
 }

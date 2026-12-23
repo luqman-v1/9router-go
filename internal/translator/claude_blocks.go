@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// Block types the Claude Messages API accepts in a message content array.
 const (
 	claudeBlockText       = "text"
 	claudeBlockThinking   = "thinking"
@@ -15,20 +14,6 @@ const (
 	claudeBlockContainerUpload = "container_upload"
 )
 
-// knownEmptyBlock reports a block that carries nothing Anthropic will accept.
-// The rule is a denylist: only shapes the gateway can prove empty are dropped.
-// Anything else — container_upload, an inline-tools block, a type this release
-// has never seen — is content, because silently deleting it hides the failure
-// from both the caller and the log (design D1/D2).
-//
-// Text is empty when blank: Anthropic 400s on empty text, and a whitespace-only
-// turn carries nothing either.
-// Thinking is empty unless it carries a valid Claude signature, so unsigned
-// thinking is dropped while valid blank thinking survives.
-// A tool_result answers an assistant tool_use, so it keeps its turn alive
-// whatever it carries: dropping it would leave the tool_use unanswered and the
-// API rejects that pairing. A tool_use is never empty either, whatever its
-// input holds.
 func knownEmptyBlock(block map[string]any) bool {
 	bType, _ := block["type"].(string)
 	switch bType {
@@ -46,12 +31,8 @@ func knownEmptyBlock(block map[string]any) bool {
 	return false
 }
 
-// isContentfulBlock reports whether one content block keeps its message alive.
 func isContentfulBlock(block map[string]any) bool { return !knownEmptyBlock(block) }
 
-// isContentfulContent reports whether a message's `content` holds anything
-// worth forwarding. Both wire shapes count: a bare string and a single content
-// block object sent in place of the array.
 func isContentfulContent(content any) bool {
 	switch c := content.(type) {
 	case string:
@@ -68,9 +49,6 @@ func isContentfulContent(content any) bool {
 	return false
 }
 
-// markLastCacheableBlock puts a 5-minute ephemeral breakpoint on the last
-// cache-eligible block of a message and reports whether one was found.
-// thinking/redacted_thinking blocks do not accept cache_control.
 func markLastCacheableBlock(content []any) bool {
 	for i := len(content) - 1; i >= 0; i-- {
 		block, ok := content[i].(map[string]any)
@@ -86,20 +64,6 @@ func markLastCacheableBlock(content []any) bool {
 	return false
 }
 
-// markFinalToolResults caches the tail of the conversation.
-//
-// A request ends after the head breakpoints (last system block, last tool), so
-// its tail — the tool loop's final results, or a user's latest message — sits
-// past the last breakpoint and is billed as uncached input. While the 4-marker
-// budget has room, a 5m breakpoint on the final user turn writes that tail now
-// so the next request reads it instead of paying for it again. A turn that
-// already holds a marker is left alone, so re-anchoring stays idempotent.
-//
-// A typed user tail is normally left alone: it holds one message, and paying
-// for that at full price beats writing it at 1.25x. On a long conversation the
-// tail is the conversation, though — a session that wakes after the 5m window
-// re-bills its whole history at full price on every request that ends in text.
-// Past typedTailCacheMinBody the tail earns the breakpoint too.
 const typedTailCacheMinBody = 200_000
 
 func markFinalToolResults(req map[string]any, bodyLen int) bool {

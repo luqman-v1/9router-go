@@ -32,14 +32,6 @@ func ClampDisableToMinimalJSON(body []byte, caps providers.Capabilities) []byte 
 	return out
 }
 
-// clampDisableValue rewrites a disable request to the lowest level the
-// provider accepts and reports whether it changed anything.
-//
-// Every dialect the package reads a disable from is covered: the Chat dialect
-// (reasoning_effort), the Responses dialect (reasoning.effort and
-// reasoning.enabled) and the Claude dialect (thinking.type "disabled"). A
-// dialect left out here is a disable that reaches a provider that forbids
-// disabling, which answers 400.
 func clampDisableValue(m map[string]any) bool {
 	changed := false
 	if v, ok := m["reasoning_effort"].(string); ok && isDisableEffort(v) {
@@ -69,7 +61,6 @@ func clampDisableValue(m map[string]any) bool {
 	return changed
 }
 
-// isDisableEffort reports whether an effort value asks for no reasoning.
 func isDisableEffort(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "none", "off":

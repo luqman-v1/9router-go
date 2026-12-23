@@ -11,13 +11,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// HandleReorderConnection handles POST /api/connections/{id}/reorder.
-// Body: {"direction": "up"|"down"}.
-//
-// The whole swap plus the 1..N renumbering happens in one SQLite transaction,
-// so the pool can never end up with two rows sharing a priority. See
-// Repo.ReorderProviderConnections for why the previous two-PUT client swap was
-// not safe.
 func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -200,9 +193,6 @@ func (h *DashboardHandler) HandleExportProviderKeys(w http.ResponseWriter, r *ht
 	})
 }
 
-// HandleDeleteConnection handles DELETE /api/connections/{id}.
-// Calls DeleteProviderConnectionWithCount and prunes combos when the last
-// connection for a non-keyless provider is removed.
 func (h *DashboardHandler) HandleDeleteConnection(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {

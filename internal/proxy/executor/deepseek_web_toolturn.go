@@ -170,26 +170,18 @@ func deepSeekAccumulateInto(accumulator *deepSeekStreamAccumulator, upstream io.
 	return accumulator, nil
 }
 
-// deepSeekToolPlainText returns the answer with the tool-call scaffolding
-// removed when there is one, so the fallback prose path does not show the user a
-// raw JSON object the extractor merely rejected for a trivial reason.
 func deepSeekToolPlainText(accumulator *deepSeekStreamAccumulator) string {
 	return deepSeekStripToolScaffold(accumulator.contentText())
 }
 
-// deepSeekWriteToolCall answers with an OpenAI tool_calls message, keeping any
-// text the model wrote around the calls.
 func deepSeekWriteToolCall(w http.ResponseWriter, req *Request, model string, call deepSeekToolRequest, preamble string) error {
 	return deepSeekWriteToolCalls(w, req, model, []deepSeekToolRequest{call}, preamble)
 }
 
-// deepSeekWriteToolCalls answers with an OpenAI tool_calls message.
 func deepSeekWriteToolCalls(w http.ResponseWriter, req *Request, model string, calls []deepSeekToolRequest, preamble string) error {
 	return deepSeekWriteJSON(w, req, model, deepSeekToolCallMessage(calls, preamble))
 }
 
-// deepSeekWritePlainAnswer answers with the model's text when no declared tool
-// was called.
 func deepSeekWritePlainAnswer(w http.ResponseWriter, req *Request, model string, accumulator *deepSeekStreamAccumulator, text string) error {
 	message := map[string]any{"role": "assistant", "content": text}
 	if thinking := accumulator.thinkingText(); thinking != "" {
@@ -198,7 +190,6 @@ func deepSeekWritePlainAnswer(w http.ResponseWriter, req *Request, model string,
 	return deepSeekWriteJSON(w, req, model, message)
 }
 
-// deepSeekWriteJSON writes one chat.completion.
 func deepSeekWriteJSON(w http.ResponseWriter, req *Request, model string, message map[string]any) error {
 	content, _ := message["content"].(string)
 	if content != "" && req.ResponseBuf != nil {
@@ -229,10 +220,6 @@ func deepSeekWriteJSON(w http.ResponseWriter, req *Request, model string, messag
 	return nil
 }
 
-// deepSeekWriteStreamedAnswer emits the buffered answer as SSE. The turn is
-// whole by the time this runs, so the text goes out as one delta rather than
-// being re-split: a client reassembles deltas in order regardless, so splitting
-// would only cost allocations.
 func deepSeekWriteStreamedAnswer(w http.ResponseWriter, req *Request, model string, accumulator *deepSeekStreamAccumulator, text string) error {
 	return deepSeekWriteStreamedMessage(w, req, model, map[string]any{
 		"role":    "assistant",
@@ -240,17 +227,6 @@ func deepSeekWriteStreamedAnswer(w http.ResponseWriter, req *Request, model stri
 	}, deepSeekReasoningDelta(accumulator))
 }
 
-// deepSeekWriteStreamedToolCalls emits every recovered call as SSE. The arguments
-// go out whole rather than per-character: the point of buffering was to get them
-// whole, and a client reassembles them from the final frame correctly.
-//
-// Each call travels in its own frame, with its `index`. That field is what tells a
-// client that two calls are two calls: the OpenAI stream protocol numbers every
-// parallel call, and a client keys its accumulator by that number. Sending both in
-// one frame left them with no index to separate them, so the client concatenated
-// the two argument objects into `{}{}` — a tool call whose arguments are not
-// JSON, rejected before the first command ran. The bug looked like a client fault
-// and was ours.
 func deepSeekWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model string, calls []deepSeekToolRequest, preamble string) error {
 	hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
 	defer hw.Close()
@@ -329,13 +305,6 @@ func deepSeekWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model s
 	return nil
 }
 
-// deepSeekWriteStreamedMessage writes one buffered message in the SSE shape a
-// streaming client expects, and closes the stream properly.
-//
-// This path existed and always wrote a single chat.completion document, whatever
-// the client asked for. A client that sent stream:true received an object with no
-// `data:` frames at all and waited forever for a terminator that was never going
-// // to arrive — which is what a hanging request is, from the client's side.
 func deepSeekWriteStreamedMessage(w http.ResponseWriter, req *Request, model string, message map[string]any, reasoning map[string]any) error {
 	hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
 	defer hw.Close()
@@ -397,8 +366,6 @@ func deepSeekWriteStreamedMessage(w http.ResponseWriter, req *Request, model str
 	return err
 }
 
-// deepSeekToolCallMessage builds the tool_calls message, keeping any text the
-// model wrote around the calls.
 func deepSeekToolCallMessage(calls []deepSeekToolRequest, preamble string) map[string]any {
 	list := make([]any, 0, len(calls))
 	for _, call := range calls {
@@ -422,7 +389,6 @@ func deepSeekToolCallMessage(calls []deepSeekToolRequest, preamble string) map[s
 	return message
 }
 
-// deepSeekReasoningDelta returns the reasoning channel when the model used one.
 func deepSeekReasoningDelta(accumulator *deepSeekStreamAccumulator) map[string]any {
 	thinking := accumulator.thinkingText()
 	if thinking == "" {
@@ -431,8 +397,6 @@ func deepSeekReasoningDelta(accumulator *deepSeekStreamAccumulator) map[string]a
 	return map[string]any{"reasoning_content": thinking}
 }
 
-// deepSeekFinishReason reports "tool_calls" only when a call is present, which
-// is what tells a client to run the tool rather than print the text.
 func deepSeekFinishReason(message map[string]any) string {
 	if calls, ok := message["tool_calls"]; ok {
 		if list, ok := calls.([]any); ok && len(list) > 0 {
@@ -442,13 +406,6 @@ func deepSeekFinishReason(message map[string]any) string {
 	return "stop"
 }
 
-// deepSeekStripToolScaffold removes a leading instruction echo.
-//
-// The prompt tells the model to reply with a single JSON object, and models
-// sometimes echo that instruction back before complying. When the answer is not
-// a declared tool call, the echoed scaffolding is noise the user would read, so
-// it is dropped — but only when what follows still has content, so an answer
-// that is *only* the echo is never emptied.
 func deepSeekStripToolScaffold(text string) string {
 	trimmed := strings.TrimSpace(text)
 	if !strings.HasPrefix(trimmed, "{") {

@@ -27,9 +27,6 @@ import (
 // across frames is held open while the text is still a prefix of a known
 // lead-in, so the stream is not committed on the first fragment.
 
-// errorBannerMaxChars bounds "short". A fault banner is a sentence or two; an
-// answer is longer. Keeping the cap small is what stops the matcher from ever
-// classifying a real reply as a banner.
 const errorBannerMaxChars = 2000
 
 // bannerTail is what a banner may continue with after its opening phrase: a
@@ -43,8 +40,6 @@ const errorBannerMaxChars = 2000
 // split into one optional leading separator plus a run of sentence-free text.
 const bannerTail = `(?:\s*[:;,(\-]\s*|\s+)?[^.!?;]*$`
 
-// errorBannerPatterns are the exact banner shapes seen in a 200 body. Each is
-// anchored at both ends: the text must BE the banner, not merely open with one.
 var errorBannerPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^agent\s+(execution\s+)?terminated\s+due\s+to\s+error` + bannerTail),
 	regexp.MustCompile(`(?i)^agent\s+(execution\s+)?terminated$`),
@@ -62,10 +57,6 @@ var errorBannerPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^(the\s+)?(model|upstream)\s+(is\s+)?(currently\s+)?(overloaded|unavailable)` + bannerTail),
 }
 
-// bannerLeadIns are the prefixes a split banner may arrive in. A frame whose
-// text is a strict prefix of one of these is held open: the next frame may
-// complete the banner, and committing now would show the client half a fault
-// message as an answer.
 var bannerLeadIns = []string{
 	"agent",
 	"agent execution",
@@ -113,9 +104,6 @@ var bannerLeadIns = []string{
 	"server error",
 }
 
-// normalizeBannerText collapses whitespace so a banner split across frames (or
-// wrapped) still matches, and bounds the length so a long text is cheap to
-// reject.
 func normalizeBannerText(text string) string {
 	text = strings.TrimSpace(text)
 	if len(text) > errorBannerMaxChars*2 {
@@ -140,14 +128,6 @@ func IsErrorBannerText(text string) bool {
 	return false
 }
 
-// fastBannerText pulls the first assistant-text string out of a raw SSE chunk
-// without decoding JSON. It returns ok=false when the chunk needs the full
-// parser (an escaped string, or no recognisable text key), so the caller falls
-// back rather than guessing.
-//
-// The banner decision runs on every content write of every streaming turn, and
-// the JSON decode measured ~1.7 µs against ~0.18 µs for this scan. The scan is
-// only a PREFILTER: a hit is not a verdict, it only means "worth classifying".
 func fastBannerText(chunk []byte) ([]byte, bool) {
 	for _, key := range bannerTextKeys {
 		j := bytes.Index(chunk, key)
@@ -168,9 +148,6 @@ func fastBannerText(chunk []byte) ([]byte, bool) {
 	return nil, false
 }
 
-// bannerTextKeys are the opening delimiters of every text-bearing field the
-// banner shapes use: OpenAI content/reasoning, Anthropic text, the Responses
-// bare delta, and bare text.
 var bannerTextKeys = [][]byte{
 	[]byte(`"content":"`),
 	[]byte(`"text":"`),
@@ -180,9 +157,6 @@ var bannerTextKeys = [][]byte{
 	[]byte(`"thinking":"`),
 }
 
-// chunkNeedsBannerCheck reports whether a complete SSE frame might carry a
-// banner, and the text to classify when it does. It is the peeker's fast path:
-// a frame whose text cannot be a banner returns false without any JSON decode.
 func chunkNeedsBannerCheck(chunk []byte) (string, bool) {
 	raw, ok := fastBannerText(chunk)
 	if !ok {
@@ -230,11 +204,6 @@ func IsBannerSuspect(text string) bool {
 	return false
 }
 
-// startsWithBannerLetter reports whether the first letter of text (skipping
-// whitespace and an opening quote/bracket) can begin a banner shape or a
-// banner lead-in. The set is the union of the first letters in
-// errorBannerPatterns and bannerLeadIns: a, r, f, q, c, p, s, i, b, g, u, t,
-// e, m, d, 5, 4, 3.
 func startsWithBannerLetter(text string) bool {
 	for i := 0; i < len(text); i++ {
 		c := text[i]
@@ -325,8 +294,6 @@ var (
 	doneMarker = []byte("[DONE]")
 )
 
-// frameComplete reports whether payload holds one balanced JSON object. A
-// string still open, or braces still open, means the frame is mid-arrival.
 func frameComplete(payload []byte) bool {
 	depth := 0
 	inStr, esc := false, false
@@ -362,13 +329,6 @@ func frameComplete(payload []byte) bool {
 	return false
 }
 
-// bannerFrame is the typed view of one SSE frame the banner decision needs.
-// A struct instead of map[string]any: the decision runs on every content write
-// of every streaming request, and the map shape measured 1.2 us / 16 allocs per
-// frame against 0.4 us / 5 for the struct (the reviewer's finding), for exactly
-// the same answer. Fields the three wire shapes use: OpenAI choices and their
-// delta/message, Anthropic's delta/content_block text, and the Responses API's
-// bare-string `delta` / `text`.
 type bannerFrame struct {
 	Choices []struct {
 		Delta struct {
@@ -389,7 +349,6 @@ type bannerFrame struct {
 	Text *string `json:"text"`
 }
 
-// appendJSONText walks the text-bearing fields of one JSON frame.
 func appendJSONText(sb *strings.Builder, payload []byte) {
 	var frame bannerFrame
 	if err := json.Unmarshal(payload, &frame, handlerutil.UpstreamBody); err != nil {
@@ -423,9 +382,6 @@ func appendJSONText(sb *strings.Builder, payload []byte) {
 	}
 }
 
-// appendContentText handles a content value that is either a string or an array
-// of `{type:"text", text:"..."}` parts. Tool-call content contributes nothing:
-// a tool call is an answer even when it carries no prose.
 func appendContentText(sb *strings.Builder, content jsontext.Value) {
 	trimmed := bytes.TrimSpace(content)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {

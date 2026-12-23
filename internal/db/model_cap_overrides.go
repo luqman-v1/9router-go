@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// modelCapOverrideTable is declared in keiRouterTables and mirrored in
-// postgresTables; these constants keep the readers and writers from drifting
-// on the spelling.
 const (
 	modelCapOverrideTable       = "model_cap_overrides"
 	modelCapOverrideProviderCol = "provider"
@@ -27,10 +24,6 @@ type ModelCapOverrideRow struct {
 	CapsOverride jsontext.Value
 }
 
-// GetModelCapOverride returns the stored override for provider+model, or nil
-// when the row does not exist. An empty/malformed stored object reads as nil:
-// "nothing pinned" is the same answer as "no row", so callers need no special
-// case and a corrupt row cannot pin garbage.
 func (r *Repo) GetModelCapOverride(provider, model string) (*ModelCapOverrideRow, error) {
 	if provider == "" || model == "" {
 		return nil, nil
@@ -54,9 +47,6 @@ func (r *Repo) GetModelCapOverride(provider, model string) (*ModelCapOverrideRow
 	return &ModelCapOverrideRow{Provider: provider, Model: model, CapsOverride: jsontext.Value(trimmed)}, nil
 }
 
-// AllModelCapOverrides returns every stored override as "provider|model" ->
-// raw JSON, which is the shape the capability loader consumes. A read error is
-// returned rather than swallowed so the loader can fail open deliberately.
 func (r *Repo) AllModelCapOverrides() (map[string]string, error) {
 	rows, err := r.db.Query( //nolint:noctx
 		"SELECT " + modelCapOverrideProviderCol + ", " + modelCapOverrideModelCol + ", " +
@@ -84,9 +74,6 @@ func (r *Repo) AllModelCapOverrides() (map[string]string, error) {
 	return out, nil
 }
 
-// SetModelCapOverride upserts one override. A nil or empty object deletes the
-// row, so "clear this model" needs no separate endpoint: the payload already
-// says "nothing pinned".
 func (r *Repo) SetModelCapOverride(provider, model string, override jsontext.Value) error {
 	if provider == "" || model == "" {
 		return fmt.Errorf("model caps override: provider and model are required")
@@ -109,9 +96,6 @@ func (r *Repo) SetModelCapOverride(provider, model string, override jsontext.Val
 	return nil
 }
 
-// DeleteModelCapOverride removes the row. Deleting an absent row is not an
-// error: a clear on a model that never had an override is already the desired
-// state.
 func (r *Repo) DeleteModelCapOverride(provider, model string) error {
 	if provider == "" || model == "" {
 		return fmt.Errorf("model caps override: provider and model are required")

@@ -91,8 +91,6 @@ func TestExchangeRedirectURIFor_matchesAuthorizeLeg(t *testing.T) {
 	}
 }
 
-// makeIDToken builds an unsigned JWT whose payload is claims. Only the payload
-// is exercised by the decoder, so the header and signature are placeholders.
 func makeIDToken(t *testing.T, claims map[string]any) string {
 	t.Helper()
 	raw, err := json.Marshal(claims)

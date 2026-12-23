@@ -44,7 +44,6 @@ func TestMarkTTFT_PointerGuards(t *testing.T) {
 	}
 }
 
-// streamResponseBuf is a minimal writer that collects SSE bytes for the test.
 type streamResponseBuf struct{ bytes.Buffer }
 
 func TestHandleCommandcodeStream_SetsTTFT(t *testing.T) {

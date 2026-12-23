@@ -13,7 +13,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// putConnectionExpiry PUTs a partial update body against /api/connections/{id}.
 func putConnectionExpiry(t *testing.T, router http.Handler, id string, body map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(body)
@@ -27,7 +26,6 @@ func putConnectionExpiry(t *testing.T, router http.Handler, id string, body map[
 	return rec
 }
 
-// getExpirations GETs the expiration-health summary.
 func getExpirations(t *testing.T, router http.Handler) (rows []map[string]any, summary map[string]any) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/connections/expiration", nil)
@@ -46,8 +44,6 @@ func getExpirations(t *testing.T, router http.Handler) (rows []map[string]any, s
 	return body.Rows, body.Summary
 }
 
-// seedExpiryConnections creates one connection per status, using the repo the
-// way the rotation code does.
 func seedExpiryConnections(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	ctx := context.Background()

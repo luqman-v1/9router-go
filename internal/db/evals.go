@@ -13,12 +13,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// Eval runner persistence (issue #2682): user-defined golden-set suites and
-// one row per suite run. Builtin suites live in the binary
-// (internal/handlers/dashboard/evals_builtin.go) and are never stored here, so
-// a custom suite id can never shadow one — the dashboard handler refuses the
-// builtin ids before this layer is reached.
-
 // EvalMessage is one turn of a case's input.
 type EvalMessage struct {
 	Role    string `json:"role"`
@@ -159,9 +153,6 @@ func scanEvalRunRow(s interface{ Scan(...any) error }) (*EvalRun, error) {
 	return &run, nil
 }
 
-// validateEvalCases applies the shared case contract (the port of OmniRoute's
-// evalCaseBuilderSchema): a case needs a name, at least one message, and a
-// wire-executable strategy with a value. index is 1-based for the message.
 func validateEvalCases(cases []EvalCase) error {
 	if len(cases) == 0 {
 		return fmt.Errorf("at least one eval case is required")
@@ -218,10 +209,6 @@ func validateEvalCases(cases []EvalCase) error {
 	return nil
 }
 
-// SaveCustomEvalSuite inserts or updates a custom suite in one transaction:
-// the suite row is upserted and the case rows are rewritten from the payload,
-// so an update can never leave a stale case behind. Case ids are generated
-// when absent. The caller owns the builtin-id shadow check.
 func (r *Repo) SaveCustomEvalSuite(id, name, description string, cases []EvalCase) (*EvalSuite, error) {
 	ctx := context.Background()
 	id = strings.TrimSpace(id)
@@ -291,8 +278,6 @@ func (r *Repo) SaveCustomEvalSuite(id, name, description string, cases []EvalCas
 	return r.GetCustomEvalSuite(id)
 }
 
-// GetCustomEvalSuite reads one custom suite with its cases in suite order.
-// (nil, nil) means the id is not a custom suite.
 func (r *Repo) GetCustomEvalSuite(id string) (*EvalSuite, error) {
 	ctx := context.Background()
 	su, err := scanEvalSuiteRow(r.db.QueryRowContext(ctx,
@@ -312,7 +297,6 @@ func (r *Repo) GetCustomEvalSuite(id string) (*EvalSuite, error) {
 	return su, nil
 }
 
-// ListCustomEvalSuites reads every custom suite, newest update first.
 func (r *Repo) ListCustomEvalSuites() ([]*EvalSuite, error) {
 	ctx := context.Background()
 	rows, err := r.db.QueryContext(ctx, `SELECT `+evalSuiteColumns+` FROM eval_suites ORDER BY updated_at DESC, created_at DESC`)
@@ -366,8 +350,6 @@ func (r *Repo) listEvalCases(suiteID string) ([]EvalCase, error) {
 	return out, nil
 }
 
-// DeleteCustomEvalSuite removes a suite and its cases; it reports whether the
-// suite row existed.
 func (r *Repo) DeleteCustomEvalSuite(id string) (bool, error) {
 	ctx := context.Background()
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -393,7 +375,6 @@ func (r *Repo) DeleteCustomEvalSuite(id string) (bool, error) {
 	return n > 0, nil
 }
 
-// SaveEvalRun persists one suite run, stamping id and created_at when absent.
 func (r *Repo) SaveEvalRun(run *EvalRun) error {
 	ctx := context.Background()
 	if run == nil {
@@ -425,8 +406,6 @@ func (r *Repo) SaveEvalRun(run *EvalRun) error {
 	return nil
 }
 
-// ListEvalRuns reads the newest runs first, at most limit of them (bounded to
-// 200 so a dashboard listing can never scan the whole table).
 func (r *Repo) ListEvalRuns(limit int) ([]*EvalRun, error) {
 	ctx := context.Background()
 	if limit <= 0 || limit > 200 {

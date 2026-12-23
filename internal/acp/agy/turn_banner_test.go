@@ -17,9 +17,6 @@ import (
 	"9router/proxy/internal/acp"
 )
 
-// fakeBannerACP builds a fake agy that answers session/prompt with a single
-// "⚠ …" diagnostic chunk followed by stopReason end_turn — exactly how the
-// real agy 1.5.x reports a fatal fault (dead credentials, unusable model).
 func fakeBannerACP(t *testing.T, banner string) string {
 	t.Helper()
 	dir := t.TempDir()

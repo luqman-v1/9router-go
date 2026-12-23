@@ -459,7 +459,6 @@ var (
 	}
 )
 
-// patternPricingRow is one glob-priced family, checked in order.
 type patternPricingRow struct {
 	pattern string
 	pricing ModelPricing

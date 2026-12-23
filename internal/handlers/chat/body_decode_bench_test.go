@@ -10,9 +10,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// mbClassChatBody builds a fixed ~1MB chat request body: a long multi-turn
-// conversation with tools, the shape real /v1/chat/completions traffic
-// carries. Deterministic content so before/after runs measure the same input.
 func mbClassChatBody() []byte {
 	var sb strings.Builder
 	sb.WriteString(`{"model":"mock/mock-model","stream":false,"temperature":0.7,"max_tokens":4096,"tools":[`)

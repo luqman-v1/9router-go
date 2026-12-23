@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// The dashboard's Qoder model list must advertise each confirmed key under
-// its sanitized display_name as well, so importing the catalog offers
-// `qfmodel` and `qwen3.8-flash` as one model's two ids — the same ids chat
-// resolves through the executor's catalog.
-
 func stubQoderProbe(t *testing.T, body string) {
 	t.Helper()
 	orig := validateProbeDo

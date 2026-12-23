@@ -2,14 +2,6 @@ package proxy
 
 import "testing"
 
-// NewSafeTransportForProxy is the one place a caller-supplied proxy URL becomes
-// a transport. It installed http.ProxyURL for any URL url.Parse accepted, so an
-// undialable scheme produced a transport that looked configured but failed at
-// dial time — after the request had already been committed to that proxy.
-//
-// The dialable set is what Go's transport actually speaks: HTTP CONNECT
-// (http/https) and, natively, SOCKS5 (socks5/socks5h).
-
 func TestDialableProxyScheme(t *testing.T) {
 	tests := []struct {
 		name   string

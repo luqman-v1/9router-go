@@ -10,20 +10,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// Codex plan order is an operator opt-in: when it is on, the Codex candidate
-// list is ranked by the configured tier order and the rotation strategy is
-// skipped for Codex, because round-robin/random/least-busy all reorder across
-// tiers and would undo the ranking. Everything that runs before this point
-// (quota filter, pins, affinity) and after it (per-model locks, cooldowns,
-// allowlists) is untouched, and no other provider reaches the helper at all.
-//
-// Ranking is (tier rank, manual priority), stable, and never rewrites a stored
-// row: priority is read, not written.
-
-// codexPlanRank returns the position of plan in tiers, or len(tiers) when the
-// plan is unknown, unlisted or workspace-mismatched. Every unranked plan shares
-// the one bucket, so those connections keep their manual order behind the
-// listed tiers instead of being invented a tier.
 func codexPlanRank(tiers []string, plan string) int {
 	plan = strings.ToLower(strings.TrimSpace(plan))
 	if plan == "" {
@@ -35,8 +21,6 @@ func codexPlanRank(tiers []string, plan string) int {
 	return len(tiers)
 }
 
-// codexPlanOrderTiers is the operator's tier list, normalized the way it is
-// stored: lower-cased, trimmed, deduplicated, first occurrence wins.
 func codexPlanOrderTiers(settings *db.SettingsData) []string {
 	if settings == nil {
 		return nil
@@ -52,10 +36,6 @@ func codexPlanOrderTiers(settings *db.SettingsData) []string {
 	return out
 }
 
-// rankCodexCandidatesByPlan orders the Codex candidate list by
-// (tier rank, manual priority) and reports whether it did. False means the
-// caller must run the rotation strategy exactly as it does today: the setting
-// is off, the provider is not Codex, or the list holds nothing to rank.
 func (h *ChatHandler) rankCodexCandidatesByPlan(provider string, conns []*models.ProviderConnection, settings *db.SettingsData) ([]*models.ProviderConnection, bool) {
 	if settings == nil || !settings.CodexPlanOrderEnabled || provider != "codex" {
 		return conns, false
@@ -92,10 +72,6 @@ func (h *ChatHandler) rankCodexCandidatesByPlan(provider string, conns []*models
 	return out, true
 }
 
-// codexPlanOrderTier resolves the tier plan order ranks on: the live token
-// claim first, the stored chatgptPlanType second, and an empty string when the
-// token belongs to a different workspace than the row was created for — the
-// gateway must not borrow another seat's entitlement to place a connection.
 func codexPlanOrderTier(conn *models.ProviderConnection) string {
 	data := connDataForRanking(conn)
 	if data == nil {
@@ -115,8 +91,6 @@ func codexPlanOrderTier(conn *models.ProviderConnection) string {
 	return claim
 }
 
-// connDataForRanking decodes the connection row the ranking reads. A row whose
-// data will not parse ranks as unknown rather than dropping out of the list.
 func connDataForRanking(conn *models.ProviderConnection) *ConnectionData {
 	if conn == nil || conn.Data == "" {
 		return nil
@@ -128,8 +102,6 @@ func connDataForRanking(conn *models.ProviderConnection) *ConnectionData {
 	return &data
 }
 
-// storedAccountID is the workspace the row was created for, in the spelling the
-// OAuth importer writes (providerSpecificData.chatgptAccountId).
 func storedAccountID(data *ConnectionData) string {
 	if data == nil {
 		return ""
@@ -140,8 +112,6 @@ func storedAccountID(data *ConnectionData) string {
 	return ""
 }
 
-// codexPlanPriority is the manual order inside a tier. Rows with no priority
-// sort last, the same rule connectionSortOrder applies when it reads them.
 func codexPlanPriority(conn *models.ProviderConnection) int {
 	if conn == nil || conn.Priority == nil {
 		return 999999

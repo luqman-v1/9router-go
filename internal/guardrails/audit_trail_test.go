@@ -6,19 +6,13 @@ import (
 	"testing"
 )
 
-// piiBody is one chat completion carrying an address, the shape every tap
-// judges. The email detector fires on it under any action.
 const piiBody = `{"choices":[{"message":{"content":"mail billing@acme-corp.com"}}]}`
 
-// audited is one decision as the sink saw it, together with the target it was
-// reported for.
 type audited struct {
 	decision Decision
 	target   Target
 }
 
-// policyWithSink returns a context carrying a pii policy with the given action
-// and a sink that records every decision handed to it.
 func policyWithSink(t *testing.T, action Action) (context.Context, *[]audited) {
 	t.Helper()
 	var seen []audited

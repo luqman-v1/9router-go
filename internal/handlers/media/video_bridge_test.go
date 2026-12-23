@@ -18,16 +18,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// The Video Bridge broker is the internal endpoint that extracts subtitles,
-// audio, or sampled frames from uploaded video so a text-only model can serve
-// a video request. Contract (issue #2711, OmniRoute
-// src/app/api/modality-bridge/video/extract/route.ts): one authenticated
-// loopback path, three mutually exclusive modes, hard limits (50 MiB input,
-// 600 s duration, queue concurrency 1 / maxPending 4 / maxQueuedBytes
-// 100 MiB, bounded wall clock), oversize input refused before any extraction,
-// and best-effort failure (the caller sees the failure, never a silent
-// degradation).
-
 func bridgeAuthedRequest(t *testing.T, target string, body []byte) *http.Request {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(body))
@@ -48,8 +38,6 @@ func newTestVideoBridge(t *testing.T, hooks *videoBridgeTestHooks) *VideoBridgeH
 	return h
 }
 
-// videoBridgeTestHooks swaps the extractors for fakes; nil funcs keep the
-// default (which needs ffmpeg and is covered separately).
 type videoBridgeTestHooks struct {
 	frames    func(ctx context.Context, input []byte, frameCount int, policy string, focus *videoFocusBounds) (*videoFramesResult, error)
 	audio     func(ctx context.Context, input []byte) (*videoAudioEnvelope, error)

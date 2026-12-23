@@ -1,14 +1,5 @@
 package media
 
-// The Codex image payload builders: turning a /v1/images/generations request
-// into the Responses-API body Codex expects, in both its plain and its native
-// edit form.
-//
-// They live apart from the connection loop because they touch no handler, no
-// client and no connection: given a request struct and a model name they return
-// bytes. That makes a payload bug readable without the retry and usage-accounting
-// code around it.
-
 import (
 	json "encoding/json/v2"
 	"fmt"
@@ -27,8 +18,6 @@ func codexImageModels(model string) (cleanModel, responsesModel, toolModel strin
 	return stripped, stripped, ""
 }
 
-// codexImageRefs normalizes the caller's reference images into data URLs or
-// remote URLs the Responses content array accepts.
 func codexImageRefs(req *codexImageRequest) []string {
 	refs := make([]string, 0, len(req.Images)+1)
 	for _, img := range req.Images {
@@ -42,9 +31,6 @@ func codexImageRefs(req *codexImageRequest) []string {
 	return refs
 }
 
-// codexImageDataURL passes an already-addressable input through untouched and
-// wraps a bare base64 payload, which is what the dashboard and most clients
-// post.
 func codexImageDataURL(input string) string {
 	input = strings.TrimSpace(input)
 	if input == "" {
@@ -59,9 +45,6 @@ func codexImageDataURL(input string) string {
 	return "data:image/png;base64," + input
 }
 
-// codexImageContent builds the Responses message content: each reference is
-// bracketed by a text marker so the model can tell the images apart, then the
-// prompt.
 func codexImageContent(prompt string, refs []string, detail string) []any {
 	content := make([]any, 0, len(refs)*3+1)
 	for i, ref := range refs {
@@ -125,9 +108,6 @@ func codexImageBody(req *codexImageRequest, responsesModel, toolModel string) ([
 	return out, nil
 }
 
-// codexEditScope is one Codex image attempt: the endpoint it dials and the
-// request body it sends, chosen once per connection from the request's model
-// and output controls.
 type codexEditScope struct {
 	native bool
 	model  string
@@ -200,11 +180,6 @@ func codexNativeEditBody(model string, req *codexImageRequest) ([]byte, error) {
 	return out, nil
 }
 
-// codexEditScopeFor resolves which transport and model a Codex image attempt
-// uses. The native edit path carries the image-model id and dials images/edits;
-// every other request keeps the Responses path and resolves its model through
-// codexImageModels. The model is fixed here, outside the retry loop, so the
-// unsupported-model fallback cannot re-route a native request.
 func codexEditScopeFor(model string, req *codexImageRequest) codexEditScope {
 	if codexUseNativeEdit(model, req) {
 		return codexEditScope{native: true, model: model}
@@ -243,8 +218,6 @@ func codexNativeEditJSON(payload []byte) (imageB64 string, err error) {
 	return "", fmt.Errorf("codex images API returned no image")
 }
 
-// codexNativeUsage reads the token row a native Images response carried. A
-// native turn may report no usage at all, in which case nothing is recorded.
 func codexNativeUsage(payload []byte) *codexImageUsage {
 	var body struct {
 		Usage any `json:"usage"`
@@ -261,8 +234,3 @@ func isCodexGpt6SolUnsupported(body []byte) bool {
 	text := strings.ToLower(string(body))
 	return strings.Contains(text, "gpt-6-sol") && (strings.Contains(text, "not supported") || strings.Contains(text, "unsupported"))
 }
-
-// tryCodexImageConn performs one Codex image attempt and writes the response.
-// A native edit (scope.native) dials the Images edits endpoint with a plain
-// JSON body and reads a plain JSON answer; every other request keeps the
-// Responses SSE path, including the gpt-6-sol unsupported fallback.

@@ -10,7 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// customModelsScope is the kv scope custom model rows live in.
 const customModelsScope = "customModels"
 
 // ExtraBodyProvider is the only canonical provider whose custom models carry an
@@ -61,22 +60,15 @@ func ParseExtraBody(raw []byte) (map[string]jsontext.Value, error) {
 	return members, nil
 }
 
-// extraBodyIndex maps canonical provider id -> model id -> extraBody members.
 type extraBodyIndex map[string]map[string]map[string]jsontext.Value
 
-// extraBodySnapshot is an index plus the invalidation generation it was read
-// under; a snapshot older than the current generation is never served.
 type extraBodySnapshot struct {
 	gen uint64
 	idx extraBodyIndex
 }
 
-// afterExtraBodyRead is a test seam run between the rows read and the snapshot
-// store, where a concurrent invalidation would otherwise be lost.
 var afterExtraBodyRead func()
 
-// CustomModelExtraBody returns the extraBody declared for provider/model, or
-// nil. It reads an in-memory snapshot, so the request path never queries.
 func (r *Repo) CustomModelExtraBody(provider, model string) map[string]jsontext.Value {
 	if r == nil {
 		return nil
@@ -84,8 +76,6 @@ func (r *Repo) CustomModelExtraBody(provider, model string) map[string]jsontext.
 	return r.loadExtraBodyIndex()[provider][model]
 }
 
-// InvalidateCustomModelExtraBody retires the snapshot. Every customModels
-// write that bypasses SetKV/SetKVMany/DeleteKV (a database import) must call it.
 func (r *Repo) InvalidateCustomModelExtraBody() {
 	r.extraBodyGen.Add(1)
 }
@@ -113,8 +103,6 @@ func (r *Repo) loadExtraBodyIndex() extraBodyIndex {
 	return idx
 }
 
-// buildExtraBodyIndex reads every row once. A row that fails validation (an
-// imported backup can carry anything) is skipped rather than half-applied.
 func (r *Repo) buildExtraBodyIndex() (extraBodyIndex, error) {
 	idx := extraBodyIndex{}
 	customs, err := r.GetCustomModels()

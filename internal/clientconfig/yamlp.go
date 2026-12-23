@@ -11,16 +11,6 @@ import (
 	yaml "go.yaml.in/yaml/v3"
 )
 
-// YAML is decoded into Node trees and never marshalled back. Encoding a tree
-// returns the file with normalised whitespace — measured: `key:    "v"` and
-// `-   one` both come back reformatted (§4.3.2) — so the only way to keep a
-// file byte-identical outside the edit is to replace one scalar's bytes and
-// copy everything else verbatim.
-//
-// Node.Column counts runes, not bytes, so it is converted rather than used as
-// an offset. That conversion is also what makes a multi-byte key work: the
-// column still names the right rune, and the rune maps to the right byte.
-
 func decodeYAML(src []byte) ([]*yaml.Node, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(src))
 	var docs []*yaml.Node
@@ -37,7 +27,6 @@ func decodeYAML(src []byte) ([]*yaml.Node, error) {
 	}
 }
 
-// yamlLineStarts maps every 1-based line number to its byte offset.
 func yamlLineStarts(src []byte) []int {
 	starts := []int{0}
 	for i, b := range src {
@@ -48,8 +37,6 @@ func yamlLineStarts(src []byte) []int {
 	return starts
 }
 
-// runeColumnToByte converts a 1-based rune column within a line to a byte
-// offset in src. It stops at the end of the line when the column runs past it.
 func runeColumnToByte(src []byte, lineStart, column int) int {
 	i := lineStart
 	for n := 1; n < column && i < len(src) && src[i] != '\n'; n++ {
@@ -59,9 +46,6 @@ func runeColumnToByte(src []byte, lineStart, column int) int {
 	return i
 }
 
-// findYAMLScalar returns the node at path, refusing a file whose mappings hold
-// a duplicate key: silently picking one of two same-named keys is how a config
-// gets edited in the wrong place.
 func findYAMLScalar(docs []*yaml.Node, path []string) (*yaml.Node, error) {
 	var found []*yaml.Node
 	for _, d := range docs {
@@ -110,8 +94,6 @@ func yamlDescend(n *yaml.Node, path []string) (*yaml.Node, error) {
 	return n, nil
 }
 
-// yamlScalarRange returns the byte range of a scalar's representation. It
-// refuses anything it cannot delimit exactly.
 func yamlScalarRange(src []byte, n *yaml.Node, starts []int) (int, int, error) {
 	if n.Kind != yaml.ScalarNode {
 		return 0, 0, fmt.Errorf("%w: target is not a scalar", ErrUnsupportedStructure)
@@ -152,7 +134,6 @@ func yamlScalarRange(src []byte, n *yaml.Node, starts []int) (int, int, error) {
 	return start, end, nil
 }
 
-// yamlScalarEnd finds the end of the scalar that begins at start.
 func yamlScalarEnd(src []byte, start int) (int, error) {
 	if start >= len(src) {
 		return 0, fmt.Errorf("%w: scalar runs past the end of input", ErrUnsupportedStructure)
@@ -164,7 +145,6 @@ func yamlScalarEnd(src []byte, start int) (int, error) {
 	return plainYAMLEnd(src, start), nil
 }
 
-// scanYAMLQuoted returns the index just past the closing quote.
 func scanYAMLQuoted(src []byte, start, to int, quote byte) (int, error) {
 	for i := start + 1; i < to; i++ {
 		switch src[i] {
@@ -183,8 +163,6 @@ func scanYAMLQuoted(src []byte, start, to int, quote byte) (int, error) {
 	return 0, fmt.Errorf("%w: unterminated quoted scalar", ErrParseFailure)
 }
 
-// plainYAMLEnd finds the end of a plain scalar. A '#' starts a comment only at
-// the start of the value or after whitespace — a '#' inside a URL is data.
 func plainYAMLEnd(src []byte, start int) int {
 	end := len(src)
 	for i := start; i < len(src); i++ {
@@ -249,11 +227,6 @@ func patchYAML(src []byte, e Edit) ([]byte, error) {
 	return verifyYAML(splice(src, start, end, repl), Edit{KeyPath: e.KeyPath, Value: e.Value})
 }
 
-// yamlNodeLineRange brackets a collection by the line its key sits on.
-//
-// Only flow and single-line block collections are replaced this way: a block
-// collection spanning lines would need its indentation re-derived, which this
-// package refuses to guess.
 func yamlNodeLineRange(src []byte, n *yaml.Node) (int, int, error) {
 	starts := yamlLineStarts(src)
 	if n.Line <= 0 || n.Line > len(starts) {
@@ -295,8 +268,6 @@ func yamlNodeLineRange(src []byte, n *yaml.Node) (int, int, error) {
 	return start, end, nil
 }
 
-// yamlLineEnd returns the byte offset just past the last non-blank byte of the
-// line that contains `start`, stopping before a trailing comment.
 func yamlLineEnd(src []byte, start int) int {
 	end := start
 	for i := start; i < len(src); i++ {
@@ -314,7 +285,6 @@ func yamlLineEnd(src []byte, start int) int {
 	return end
 }
 
-// replaceYAMLWithFlow substitutes caller-supplied flow text for a collection.
 func replaceYAMLWithFlow(src []byte, start, end int, e Edit) ([]byte, error) {
 	flow := strings.TrimSpace(e.ValueJSON)
 	if !strings.HasPrefix(flow, "[") && !strings.HasPrefix(flow, "{") {
@@ -326,9 +296,6 @@ func replaceYAMLWithFlow(src []byte, start, end int, e Edit) ([]byte, error) {
 	return verifyYAMLReplaced(splice(src, start, end, []byte(flow)), e)
 }
 
-// verifyYAMLReplaced confirms the file still parses after a collection was
-// swapped. It cannot use verifyYAML, which insists the target reads back as a
-// scalar equal to e.Value.
 func verifyYAMLReplaced(out []byte, e Edit) ([]byte, error) {
 	if _, err := decodeYAML(out); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInternalInconsistency, err)
@@ -336,17 +303,6 @@ func verifyYAMLReplaced(out []byte, e Edit) ([]byte, error) {
 	return out, nil
 }
 
-// deleteYAMLKey removes a key and, when it holds a block collection, every line
-// that belongs to it.
-//
-// The node's Line is the line its key starts on. A block collection's children
-// are more indented than that key, so the block ends at the first later line
-// whose indentation is at or above the key's own — or at end of input. That is
-// the whole rule, and it is why this can delete a subtree where the JSON path
-// cannot: there is no comma to keep in step.
-//
-// A flow collection is rejected rather than half-handled: its children are on
-// the same line, and the caller replacing one has ValueJSON for it.
 func deleteYAMLKey(src []byte, target *yaml.Node, e Edit) ([]byte, error) {
 	starts := yamlLineStarts(src)
 	if target.Line <= 0 || target.Line > len(starts) {
@@ -381,9 +337,6 @@ func deleteYAMLKey(src []byte, target *yaml.Node, e Edit) ([]byte, error) {
 	return verifyYAMLRemoved(splice(src, start, end, nil), e)
 }
 
-// yamlKeyLine finds the line holding the key of a block value: the nearest line
-// above the node whose indentation is less than the node's, and which ends in
-// a colon.
 func yamlKeyLine(src []byte, starts []int, target *yaml.Node) (int, int) {
 	childIndent := target.Column - 1
 	for line := target.Line - 1; line >= 1; line-- {
@@ -404,7 +357,6 @@ func yamlKeyLine(src []byte, starts []int, target *yaml.Node) (int, int) {
 	return 1, 0
 }
 
-// yamlBlockEnd extends endLine past every line indented deeper than the key.
 func yamlBlockEnd(src []byte, starts []int, keyLine, keyIndent, end int) int {
 
 	for line := keyLine + 1; line <= len(starts); line++ {
@@ -436,9 +388,6 @@ func yamlBlockEnd(src []byte, starts []int, keyLine, keyIndent, end int) int {
 	return end
 }
 
-// verifyYAMLRemoved confirms the key is gone and the file still parses.
-// verifyYAML asserts the key is present with the written value, so it cannot
-// stand in for a delete.
 func verifyYAMLRemoved(out []byte, e Edit) ([]byte, error) {
 	docs, err := decodeYAML(out)
 	if err != nil {
@@ -453,10 +402,6 @@ func verifyYAMLRemoved(out []byte, e Edit) ([]byte, error) {
 	return out, nil
 }
 
-// appendYAMLTopKey adds one top-level key to the last document. Only a
-// single-element path is created: nesting would need an indentation policy this
-// patcher has no grounds to infer, and guessing one is how a config ends up
-// structurally wrong.
 func appendYAMLTopKey(src []byte, docs []*yaml.Node, path []string, value string) ([]byte, error) {
 	if len(docs) == 0 || len(docs[len(docs)-1].Content) == 0 {
 		return nil, fmt.Errorf("%w: no document to extend", ErrUnsupportedStructure)
@@ -485,9 +430,6 @@ func appendYAMLTopKey(src []byte, docs []*yaml.Node, path []string, value string
 	return verifyYAMLValue(out, Edit{KeyPath: path, Value: value})
 }
 
-// verifyYAMLValue confirms the created path reads back as the value asked for.
-// It exists because verifyYAML compares against e.Value on a scalar lookup, and
-// this path builds the file rather than splicing one.
 func verifyYAMLValue(out []byte, e Edit) ([]byte, error) {
 	docs, err := decodeYAML(out)
 	if err != nil {
@@ -504,9 +446,6 @@ func verifyYAMLValue(out []byte, e Edit) ([]byte, error) {
 	return out, nil
 }
 
-// verifyYAML re-decodes the output and confirms the target now reads back as
-// the value asked for. The re-decode proves the file still parses; the value
-// check proves the splice landed on the scalar and not on part of it.
 func verifyYAML(out []byte, e Edit) ([]byte, error) {
 	docs, err := decodeYAML(out)
 	if err != nil {

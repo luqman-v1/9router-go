@@ -10,10 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Issue #90: a custom model on an OpenAI-compatible provider node had no way to
-// declare its real context window, so /v1/models published whatever the
-// substring table guessed (128000/4096 for anything it did not recognise).
-
 func findModelInfo(t *testing.T, body []byte, id string) map[string]any {
 	t.Helper()
 	var resp struct {

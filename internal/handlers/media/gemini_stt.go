@@ -20,21 +20,11 @@ import (
 	"9router/proxy/internal/usagetracker"
 )
 
-// Gemini STT on the whole-file REST path: the audio goes up as an inlineData
-// part of a generateContent request and the transcript comes back as the
-// first text part. This is the non-realtime counterpart of the Live socket
-// lane (gemini_live_stt.go); dispatch reaches it for every Gemini STT model
-// that carries no Live transport marker. The generic forward dialled the
-// OpenAI multipart route (…/openai/v1/audio/transcriptions), which Google
-// answers 404 — the same invalid key on the native route answers the
-// invalid-key 400.
-
 // The non-retryable refusal marker (antigravityNonRetryableError, declared in
 // antigravity_image.go) marks an upstream refusal every account would meet
 // identically (a 400 on the payload), so the rotation loop stops instead of
 // spending every connection on the same answer.
 
-// handleGeminiSTT transcribes one audio file through the native REST lane.
 func (h *MediaHandler) handleGeminiSTT(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	audio, audioContentType, model, form, err := parseLiveSTTForm(body, r.Header.Get("Content-Type"))
 	if err != nil {

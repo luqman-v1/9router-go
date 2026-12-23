@@ -8,8 +8,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// guardrailTestRepo is a real SQLite database with the full core schema, the
-// same bootstrap the gateway runs.
 func guardrailTestRepo(t *testing.T) *Repo {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "guardrails.sqlite")
@@ -24,9 +22,6 @@ func guardrailTestRepo(t *testing.T) *Repo {
 	return NewRepo(conn)
 }
 
-// seedGuardrailPolicy writes one policy row through the production path. The
-// unique key is (tenant, scope, scope_id), so the disabled twin gets its own
-// scope_id: the enabled one is the scope-wide policy the resolver asks for.
 func seedGuardrailPolicy(t *testing.T, repo *Repo, scope, scopeID, name string, enabled bool) string {
 	t.Helper()
 	p := &GuardrailPolicy{

@@ -4,22 +4,6 @@ import (
 	"sync"
 )
 
-// Single-flight refresh coordination.
-//
-// WHY THIS EXISTS
-// Refresh tokens are single-use at most providers: once a refresh token is
-// exchanged, the old one is invalidated. If two goroutines refresh the SAME
-// connection concurrently — e.g. a chat request and a "Test Connection" click
-// landing in the same second — both send the same refresh token, the loser gets
-// `refresh_token_reused` / `invalid_grant`, and a healthy account is bricked
-// until the user signs in again.
-//
-// This file provides a per-connection slot: a mutex that serialises the whole
-// read → refresh → persist sequence, plus a generation counter so a caller
-// that waited learns that someone else completed the work while it queued.
-//
-// The slot is per connection, not global: refreshing account A never blocks
-// account B.
 type refreshFlightCall struct {
 	done  chan struct{}
 	token string

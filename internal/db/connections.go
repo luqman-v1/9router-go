@@ -11,20 +11,10 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// providerConnectionColumns is the single column list every connection read
-// selects, so a schema addition lands in one place instead of three literals
-// that have to stay in step by hand. The expiry registry columns (issue
-// #2679) ride the same EnsureAdditiveColumns pass as lastUsedAt, so a
-// database that has one has the others.
 const providerConnectionColumns = `id, provider, authType, name, email, priority, isActive, data, lastUsedAt, consecutiveUseCount, createdAt, updatedAt, expiresAt, expiryType, alertDays, lastChecked, note`
 
-// connectionSortOrder mirrors the JavaScript ordering: rows with no priority sort
-// last, ties break on the most recently updated row.
 const connectionSortOrder = `ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC`
 
-// scanConnection fills a connection from a row shaped like
-// providerConnectionColumns. Both *sql.Row and *sql.Rows satisfy it, so the
-// single-row and list readers cannot drift apart in column order.
 func scanConnection(scan func(dest ...any) error, conn *models.ProviderConnection) error {
 	var isActive any
 	var expiresAtVal, expiryTypeVal, lastCheckedVal, noteVal sql.NullString
@@ -56,10 +46,6 @@ func scanConnection(scan func(dest ...any) error, conn *models.ProviderConnectio
 	return nil
 }
 
-// applyConnectionExpiryScan moves the expiry registry columns onto the model.
-// An empty string is the column default for "nothing tracked", which stays
-// unset on the model so JSON reads it as absent — the unknown status, never
-// a faked date.
 func applyConnectionExpiryScan(conn *models.ProviderConnection, expiresAtVal, expiryTypeVal sql.NullString, alertDaysVal sql.NullInt64, lastCheckedVal, noteVal sql.NullString) {
 	if expiresAtVal.Valid && expiresAtVal.String != "" {
 		conn.ExpiresAt = &expiresAtVal.String
@@ -79,8 +65,6 @@ func applyConnectionExpiryScan(conn *models.ProviderConnection, expiresAtVal, ex
 	}
 }
 
-// CreateProviderConnection inserts a new provider connection carrying just an
-// API key, the shape OAuth imports and CLI provisioning use.
 func (r *Repo) CreateProviderConnection(ctx context.Context, id, provider, authType, name string, apiKey string) error {
 	data, err := json.Marshal(map[string]string{"apiKey": apiKey})
 	if err != nil {
@@ -145,8 +129,6 @@ func (r *Repo) CreateProviderConnectionFull(ctx context.Context, id, provider, a
 	return nil
 }
 
-// ResolveDefaultPriority returns the next sequential priority for a provider
-// (max(existing priority) + 1), or 1 if no connections exist yet.
 func (r *Repo) ResolveDefaultPriority(ctx context.Context, provider string) int {
 	if r == nil || r.db == nil {
 		return 1
@@ -157,8 +139,6 @@ func (r *Repo) ResolveDefaultPriority(ctx context.Context, provider string) int 
 	return 1
 }
 
-// NextConnectionPriority returns max(priority) + 1 for a provider, or 1 when the
-// provider has no connections yet.
 func (r *Repo) NextConnectionPriority(ctx context.Context, provider string) (int, error) {
 	var maxPriority sql.NullInt64
 	if err := r.db.QueryRowContext(ctx,
@@ -172,10 +152,6 @@ func (r *Repo) NextConnectionPriority(ctx context.Context, provider string) (int
 	return int(maxPriority.Int64) + 1, nil
 }
 
-// GetProviderConnectionByName returns the apikey connection carrying this
-// (provider, authType, name), or nil when the name is free. Apikey connections
-// are the ones deduped by name: oauth and access_token rows are identified by
-// their account, and the user manages their duplicates by hand.
 func (r *Repo) GetProviderConnectionByName(provider, authType, name string) (*models.ProviderConnection, error) {
 	if name == "" {
 		return nil, nil
@@ -196,8 +172,6 @@ func (r *Repo) GetProviderConnectionByName(provider, authType, name string) (*mo
 	return &conn, nil
 }
 
-// GetProviderConnectionByID retrieves a single provider connection by primary
-// key. Returns nil, nil when no row matches.
 func (r *Repo) GetProviderConnectionByID(id string) (*models.ProviderConnection, error) {
 	var conn models.ProviderConnection
 	err := scanConnection(r.db.QueryRow(
@@ -214,9 +188,6 @@ func (r *Repo) GetProviderConnectionByID(id string) (*models.ProviderConnection,
 	return &conn, nil
 }
 
-// ResolveConnectionRoutingByPrefix looks up an active provider connection by primary key (id)
-// or name (case-insensitive and space/dash normalized) returning (provider, id, ok).
-// It does not select data or perform vault decryption / hydration, keeping resolution fast.
 func (r *Repo) ResolveConnectionRoutingByPrefix(prefix string) (provider string, connID string, ok bool) {
 	if r == nil || r.db == nil || prefix == "" {
 		return "", "", false
@@ -250,10 +221,6 @@ func (r *Repo) ResolveConnectionRoutingByPrefix(prefix string) (provider string,
 	return "", "", false
 }
 
-// ReplaceProviderConnectionPayload rewrites an existing connection's name and
-// data in place, keeping its id and position in the rotation. This is what an
-// explicit overwrite does: the caller asked to change the key behind a name
-// they already own, not to add a second row with the same name.
 func (r *Repo) ReplaceProviderConnectionPayload(ctx context.Context, id, name, dataJSON string) error {
 	// Seal first: this is the dashboard's overwrite path, so the new key must
 	// never land in `data` in the clear even for the moment between the two
@@ -276,19 +243,6 @@ func (r *Repo) ReplaceProviderConnectionPayload(ctx context.Context, id, name, d
 	return nil
 }
 
-// MergeReconnectOAuthData persists an OAuth reconnect's refreshed credentials
-// in one guarded statement. It re-reads the row at write time (never the
-// snapshot taken when the popup opened), merges the OAuth-owned fields into
-// the fresh payload, seals the credentials without writing anything, and
-// persists the redacted JSON plus the sealed columns together. The UPDATE pins
-// provider, authType, the stored account email and the exact data and sealed
-// column values the merge was prepared against, so a concurrent operator edit
-// that lands between the read and the write matches zero rows and the merge is
-// rejected with an error instead of silently clobbering the row.
-//
-// fields carries only the OAuth-owned values; a nil value leaves the stored
-// field untouched, so an omitted refresh token is preserved. identity is the
-// stored account identity the flow was authorized against.
 func (r *Repo) MergeReconnectOAuthData(ctx context.Context, id, provider, authType, identity string, fields map[string]any) error {
 	snapshot, snapshotPair, err := r.rawConnectionSnapshot(ctx, id)
 	if err != nil {
@@ -337,9 +291,6 @@ func (r *Repo) MergeReconnectOAuthData(ctx context.Context, id, provider, authTy
 	return nil
 }
 
-// GetConnectedProviders returns the set of provider ids that have at least one
-// connection row. Used to seed the auto free-tier combo with models that are
-// actually reachable from the user's configured providers.
 func (r *Repo) GetConnectedProviders(ctx context.Context) (map[string]struct{}, error) {
 	rows, err := r.db.QueryContext(ctx, "SELECT DISTINCT provider FROM providerConnections")
 	if err != nil {
@@ -360,7 +311,6 @@ func (r *Repo) GetConnectedProviders(ctx context.Context) (map[string]struct{}, 
 	return out, rows.Err()
 }
 
-// GetProviderConnections retrieves provider connections. If activeOnly is true, only returns active ones.
 func (r *Repo) GetProviderConnections(provider string, activeOnly bool) ([]*models.ProviderConnection, error) {
 	query := "SELECT " + providerConnectionColumns + " FROM providerConnections "
 	var args []any
@@ -399,11 +349,6 @@ func (r *Repo) GetProviderConnections(provider string, activeOnly bool) ([]*mode
 	return connections, nil
 }
 
-// listProviderConnections drains a providerConnections query and closes
-// its rows before returning. Callers that hydrate or write per row must
-// go through a drain-first helper like this one: a nested pool checkout
-// while the SELECT rows are still open can deadlock the whole pool once
-// four concurrent callers pile up (MaxOpenConns is 4).
 func (r *Repo) listProviderConnections(query string, args []any) ([]*models.ProviderConnection, error) {
 	rows, err := r.db.QueryContext(context.Background(), query, args...)
 	if err != nil {
@@ -431,7 +376,6 @@ func IsConnectionMediaActive(dataJSON string, serviceKind ...string) bool {
 	return models.IsConnectionMediaActive(dataJSON, serviceKind...)
 }
 
-// SetConnectionMediaEnabled updates the mediaEnabled flag in the connection's data JSON blob.
 func (r *Repo) SetConnectionMediaEnabled(id string, mediaEnabled bool) error {
 	conn, err := r.GetProviderConnectionByID(id)
 	if err != nil {
@@ -455,7 +399,6 @@ func (r *Repo) SetConnectionMediaEnabled(id string, mediaEnabled bool) error {
 	return err
 }
 
-// SetConnectionDisabledKinds updates providerSpecificData.disabledKinds in the connection's data JSON blob.
 func (r *Repo) SetConnectionDisabledKinds(id string, disabledKinds []string) error {
 	conn, err := r.GetProviderConnectionByID(id)
 	if err != nil {
@@ -483,7 +426,6 @@ func (r *Repo) SetConnectionDisabledKinds(id string, disabledKinds []string) err
 	return err
 }
 
-// GetMediaConnections retrieves provider connections eligible for media requests.
 func (r *Repo) GetMediaConnections(provider string, activeOnly bool, serviceKind ...string) ([]*models.ProviderConnection, error) {
 	conns, err := r.GetProviderConnections(provider, activeOnly)
 	if err != nil {

@@ -11,10 +11,6 @@ import (
 	"testing"
 )
 
-// The tests in this file each pin a defect the verify pass measured on the
-// first draft of the prefetcher. They are grouped here rather than in
-// image_prefetch_wiring_test.go so the defect and its guard stay together.
-
 // TestPrefetch_PreservesUntouchedNumbers stops the rewrite from quietly
 // changing a request it was only supposed to add images to. A plain
 // map[string]any round-trip reads every number as float64, which turned

@@ -108,8 +108,6 @@ func TranslateOpenAIToResponses(chunk *OpenAIChunk, s *ResponsesState) []Respons
 	return out
 }
 
-// translateContent turns the answer text of one chunk into events, splitting any
-// inline <think> block out as reasoning on the way through.
 func (s *ResponsesState) translateContent(out *[]ResponsesEvent, choice OpenAIChoice, delta OpenAIDelta) {
 	content := deltaContentString(delta.Content)
 	if content == "" {
@@ -165,14 +163,6 @@ func FlushResponses(s *ResponsesState) []ResponsesEvent {
 	return out
 }
 
-// sendCompleted emits the terminal event carrying the finished Response object.
-//
-// A turn whose tool call closed with arguments that do not parse is reported as
-// response.incomplete, not response.completed: the arguments the client is
-// about to run were cut mid-token, and a `status: "completed"` terminal is what
-// told callers of #747 that nothing had gone wrong. The event name and the
-// status both change, because a Responses client reads the event type first and
-// the status on the object second.
 func (s *ResponsesState) sendCompleted(out *[]ResponsesEvent) {
 	if s.Completed {
 		return

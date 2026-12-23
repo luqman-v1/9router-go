@@ -103,10 +103,6 @@ type PreviewResult struct {
 	Rules   []RulePreview `json:"rules"`
 }
 
-// ruleWire is the decode shape of a rule. The fields that carry a default are
-// pointers so an absent key can be told apart from an explicit zero: "enabled"
-// omitted means enabled, and "maxMembers" omitted means the default cap rather
-// than unlimited.
 type ruleWire struct {
 	ID         string   `json:"id"`
 	Pattern    string   `json:"pattern"`

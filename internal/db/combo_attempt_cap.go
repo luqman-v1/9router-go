@@ -39,9 +39,6 @@ func ComboMemberAttemptCapFor(settings *SettingsData, provider string) int {
 	return clampComboMemberAttemptCap(settings.ComboMemberAttemptCap)
 }
 
-// clampComboMemberAttemptCap keeps a stored value inside the range the loops
-// can honour. Negative reads as off rather than as a zero-attempt member,
-// which would send no request at all.
 func clampComboMemberAttemptCap(cap int) int {
 	if cap <= 0 {
 		return 0

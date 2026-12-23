@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// Live @openai/codex version for the codex_cli_rs/x.y.z identity, resolved from
-// npm like chat.ClaudeCLIVersion. It is never applied below the bundled
-// CodexCLIVersion, and a failed lookup keeps the last known value.
 const (
 	codexCLINPMURL     = "https://registry.npmjs.org/@openai/codex/latest"
 	codexCLIVersionTTL = 6 * time.Hour
@@ -30,7 +27,6 @@ var (
 	codexNPMURL = codexCLINPMURL
 )
 
-// semverNewer reports whether a > b for plain x.y.z triples; invalid input is never newer.
 func semverNewer(a, b string) bool {
 	if !semverRE.MatchString(a) || !semverRE.MatchString(b) {
 		return false

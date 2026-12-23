@@ -300,16 +300,10 @@ func visitInput(req map[string]any, record func(string)) {
 	})
 }
 
-// replaceInInput mirrors visitInput: every name it could have recorded is
-// rewritten here, so the fitted request stays internally consistent.
 func replaceInInput(req map[string]any, mutate func(string) string) {
 	forEachInputName(req, mutate)
 }
 
-// forEachInputName applies fn to every tool name reachable from the Responses
-// `input` array. One walker serves both directions so a name the collect pass
-// records is always a name the replace pass rewrites — the asymmetry that let
-// the declaration and the history drift apart.
 func forEachInputName(req map[string]any, fn func(string) string) {
 	items, _ := req["input"].([]any) // the API also accepts a bare string
 	for _, item := range items {
@@ -339,8 +333,6 @@ func forEachInputName(req map[string]any, fn func(string) string) {
 	}
 }
 
-// applyName rewrites holder["name"] in place when it holds a string. A nil or
-// non-map holder is skipped, so the same call is safe for optional shapes.
 func applyName(mutate func(string) string, holder any) {
 	hm, ok := holder.(map[string]any)
 	if !ok {

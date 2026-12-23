@@ -16,12 +16,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// The tests here pin the ways the caps could still be walked around after the
-// first pass, and the decisions that replaced caps which refused the workload
-// this repository documents. Each is red before its fix.
-
-// liveHeap returns the heap in use right now, after collecting garbage twice so
-// what is left is reachable data rather than the previous measurement's litter.
 func liveHeap(t *testing.T) uint64 {
 	t.Helper()
 	runtime.GC()
@@ -31,10 +25,6 @@ func liveHeap(t *testing.T) uint64 {
 	return m.HeapAlloc
 }
 
-// malformedTailMultipart builds a body whose file part is well-formed and is
-// followed by a part whose header block cannot be parsed. The media lanes break
-// out of their own parse loop on exactly this error and forward the file they
-// already read, so the guard has to refuse the body instead of measuring zero.
 func malformedTailMultipart(t *testing.T, payload []byte) (*bytes.Buffer, string) {
 	t.Helper()
 	const boundary = "9routerTestBoundary"
@@ -338,8 +328,6 @@ func TestMediaInputCap_AccessIsCheckedBeforeTheCap(t *testing.T) {
 	}
 }
 
-// requestWithAPIKey attaches an authenticated key the way RequireApiKey does,
-// so a handler's EnforceModelAccess reads a real allowlist.
 func requestWithAPIKey(r *http.Request, key *models.APIKey) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), middleware.ApiKeyContextKey, key))
 }

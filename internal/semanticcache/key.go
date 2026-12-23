@@ -150,10 +150,6 @@ func BuildCacheKey(sessionID string, req *translator.OpenAIRequest, steer []byte
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// writeFramed folds one variable-length segment as label:len:bytes\n. The
-// length prefix makes the segment self-delimiting: with bare separators a
-// content string containing "\nuser:" hashed to the same stream as a second
-// message carrying that role, and one conversation was served another's body.
 func writeFramed(h io.Writer, label string, b []byte) {
 	// sha256 never errors; the discarded returns are for errcheck.
 	_, _ = fmt.Fprintf(h, "%s:%d:", label, len(b))
@@ -161,9 +157,6 @@ func writeFramed(h io.Writer, label string, b []byte) {
 	_, _ = h.Write([]byte("\n"))
 }
 
-// writeIntParam folds an optional integer request parameter into the hash. An
-// absent parameter is not written at all, so a request that omits the field
-// keeps a different key from one that pins it to the same number.
 func writeIntParam(h io.Writer, label string, v *int) {
 	if v == nil {
 		return
@@ -173,10 +166,6 @@ func writeIntParam(h io.Writer, label string, v *int) {
 	h.Write([]byte(fmt.Sprintf("%d\n", *v)))
 }
 
-// writeContentBlock folds one content block into the cache-key hash. Every
-// payload the block carries reaches the hash under a type-tagged label, so an
-// image or file block is as discriminating as its text — hashing text alone
-// makes two multimodal requests that differ only in their image bytes collide.
 func writeContentBlock(h io.Writer, blockType, text, imageURL, fileData string) {
 	writeFramed(h, "block", []byte(blockType))
 	writeFramed(h, "text", []byte(text))
@@ -186,8 +175,6 @@ func writeContentBlock(h io.Writer, blockType, text, imageURL, fileData string) 
 	}
 }
 
-// imageURLOf returns the inline image URL carried by a typed content block, or
-// "" when it carries none.
 func imageURLOf(block translator.OpenAIContentBlock) string {
 	if block.ImageUrl == nil {
 		return ""
@@ -195,8 +182,6 @@ func imageURLOf(block translator.OpenAIContentBlock) string {
 	return block.ImageUrl.URL
 }
 
-// fileDataOf returns the inline file payload carried by a typed content block,
-// or "" when it carries none.
 func fileDataOf(block translator.OpenAIContentBlock) string {
 	if block.File == nil {
 		return ""
@@ -204,8 +189,6 @@ func fileDataOf(block translator.OpenAIContentBlock) string {
 	return block.File.FileData
 }
 
-// nestedString reads obj[key][subkey] as a string, returning "" when either
-// level is absent or not a string.
 func nestedString(obj map[string]any, key, subkey string) string {
 	inner, ok := obj[key].(map[string]any)
 	if !ok {

@@ -21,8 +21,6 @@ func FingerprintToolKey(name string) string {
 	return ""
 }
 
-// toolNameOf reads a tool name from either shape: "name" at the top level
-// (Responses shape) or nested under "function" (Chat Completions shape).
 func toolNameOf(tool any) string {
 	m, ok := tool.(map[string]any)
 	if !ok {
@@ -39,7 +37,6 @@ func toolNameOf(tool any) string {
 	return ""
 }
 
-// setToolName writes name back into whichever shape the tool uses.
 func setToolName(tool any, name string) {
 	m, ok := tool.(map[string]any)
 	if !ok {
@@ -214,9 +211,6 @@ func ConcealFingerprintTools(body []byte) ([]byte, map[string]string) {
 	return out, toolNameMap
 }
 
-// fingerprintToolChoiceRef reads the tool name an explicit tool_choice forces,
-// covering the Chat Completions nesting ({"type":"function","function":{"name"}})
-// and the flat shape Claude Messages and Responses use ({"type":"tool","name"}).
 func fingerprintToolChoiceRef(choice map[string]any) string {
 	if fn, ok := choice["function"].(map[string]any); ok {
 		if n, ok := fn["name"].(string); ok && strings.TrimSpace(n) != "" {
@@ -229,10 +223,6 @@ func fingerprintToolChoiceRef(choice map[string]any) string {
 	return ""
 }
 
-// fingerprintToolChoiceDangling reports whether an explicit tool_choice still
-// names a caller spelling this body renamed but could not resolve: the spelling
-// maps to "" because its declaration was dropped as a duplicate of an exact
-// canonical declaration.
 func fingerprintToolChoiceDangling(ref string, sentToOriginal map[string]string) bool {
 	for canonical, original := range sentToOriginal {
 		if original == "" && ref != canonical && strings.EqualFold(ref, canonical) {
@@ -242,9 +232,6 @@ func fingerprintToolChoiceDangling(ref string, sentToOriginal map[string]string)
 	return false
 }
 
-// renameFingerprintToolRef rewrites a name field that still carries a renamed
-// tool's original spelling to the canonical name now in the tools array. It
-// reports whether the value changed.
 func renameFingerprintToolRef(holder map[string]any, key string, originalToSent map[string]string) bool {
 	if holder == nil {
 		return false
@@ -323,5 +310,3 @@ func retargetFingerprintToolReferences(request map[string]any, sentToOriginal ma
 		renameFingerprintToolRef(item, "name", originalToSent)
 	}
 }
-
-// jsonSliceAt returns holder[key] as a []any, or nil when it holds anything else.

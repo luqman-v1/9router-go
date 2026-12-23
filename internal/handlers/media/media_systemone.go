@@ -18,9 +18,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// HandleSystemone forwards /v1/systemone structured-evaluation requests.
-// Body: {"model":"<provider>/<model>","state":"...","questions":{...}}.
-// Target URL from ProviderConfig.SystemoneURL, else swap /chat/completions.
 func (h *MediaHandler) HandleSystemone(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(handlerutil.WithServiceKind(r.Context(), "systemone"))
 	body, err := io.ReadAll(r.Body)
@@ -79,8 +76,6 @@ func (h *MediaHandler) HandleSystemone(w http.ResponseWriter, r *http.Request) {
 	h.forwardSystemoneRequest(w, r, body, model)
 }
 
-// forwardSystemoneRequest resolves model, rotates across candidate connections on
-// retryable failures, and forwards the body to the provider systemone endpoint.
 func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Request, body []byte, model string) {
 	modelInfo, err := h.ChatH.ResolveModel(r.Context(), model)
 	if err != nil {

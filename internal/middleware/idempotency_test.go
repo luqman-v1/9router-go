@@ -14,8 +14,6 @@ import (
 
 func idempotencyWindow() time.Duration { return DefaultIdempotencyWindow }
 
-// withCaller stamps an authenticated API key into the request — the same value
-// RequireApiKey installs and the store-key scoping reads.
 func withCaller(r *http.Request, id string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), ApiKeyContextKey, &models.APIKey{ID: id}))
 }

@@ -20,7 +20,6 @@ type Window struct {
 	ResetAt     *time.Time
 }
 
-// Remaining is the percentage of the window still available.
 func (w *Window) Remaining() float64 {
 	if w == nil {
 		return 0
@@ -45,8 +44,6 @@ type Usage struct {
 	SparkWeekly   *Window
 	ResetCredits  int
 }
-
-// ---- parsing ---------------------------------------------------------------
 
 // ParseUsage decodes a wham/usage response body.
 func ParseUsage(body []byte) (*Usage, error) {

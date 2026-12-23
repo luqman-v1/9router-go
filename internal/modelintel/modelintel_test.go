@@ -14,9 +14,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Pure transform/matching tests first, then the sync pipeline driven through
-// the FetchLeaderboards seam — no test here dials the network.
-
 func TestNormalizeModelName(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"Anthropic/claude-opus-4-6", "claude-opus-4-6"},
@@ -182,7 +179,6 @@ func TestTransformHandlesEmptyAndSingleModelBoards(t *testing.T) {
 	}
 }
 
-// withFetch swaps the fetch seam for a fixture and restores it after.
 func withFetch(t *testing.T, fixture func(ctx context.Context) (ArenaLeaderboardMap, error)) {
 	t.Helper()
 	prev := FetchLeaderboards
@@ -190,9 +186,6 @@ func withFetch(t *testing.T, fixture func(ctx context.Context) (ArenaLeaderboard
 	t.Cleanup(func() { FetchLeaderboards = prev })
 }
 
-// newSyncTestDB opens a throwaway SQLite file carrying just the tables the
-// sync touches: model_intelligence (via the exported ensure) and kv (the
-// backoff bookkeeping).
 func newSyncTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	d, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "intel.db"))

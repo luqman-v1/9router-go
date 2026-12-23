@@ -7,9 +7,6 @@ import (
 	"strings"
 )
 
-// ─── Helpers ───
-
-// extractContentString extracts a string from OpenAI message content (string or array).
 func extractContentString(content any) string {
 	switch v := content.(type) {
 	case string:
@@ -29,7 +26,6 @@ func extractContentString(content any) string {
 	}
 }
 
-// convertContentToGeminiParts converts OpenAI message content to Gemini parts.
 func convertContentToGeminiParts(content any) []GeminiPart {
 	switch v := content.(type) {
 	case string:
@@ -122,12 +118,6 @@ func convertContentToGeminiParts(content any) []GeminiPart {
 	return nil
 }
 
-// geminiToolMediaParts picks the binary blocks out of a tool result so they can
-// ride along with the functionResponse. A browser or screenshot tool returns
-// binary, and Gemini only lets the model look at bytes that arrive as an
-// inlineData part — stringifying the screenshot into the result payload hides
-// the very pixels the model was called to read. Text is deliberately left out:
-// it already travels inside functionResponse.response.result.
 func geminiToolMediaParts(content any) []GeminiPart {
 	all := convertContentToGeminiParts(content)
 	var media []GeminiPart
@@ -207,9 +197,6 @@ func NormalizeGeminiContentsForModel(contents []GeminiContent, model string) []G
 	return out
 }
 
-// geminiTerminalUserParts answers a terminal model turn: one functionResponse
-// per unanswered functionCall, carrying the call's id so Gemini can match it,
-// or a plain nudge when the model was talking rather than calling a tool.
 func geminiTerminalUserParts(modelParts []GeminiPart) []GeminiPart {
 	var calls []*GeminiFunctionCall
 	for _, p := range modelParts {

@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// A 3,000-line npm ls --all listing: ten depth-1 packages, each with three
-// depth-2 deps, each carrying a 100-line healthy subtree; the problem markers
-// and the ELSPROBLEMS tail ride at the end.
 func npmLsFixture() string {
 	var b strings.Builder
 	b.WriteString("my-app@1.0.0 /repo\n")

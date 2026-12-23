@@ -44,13 +44,8 @@ const (
 	maxClaudeRateLimitWindowMs = (7*24*60*60 + 60*60) * 1000
 )
 
-// claudeFingerprintPositions are the character positions sampled from the
-// first user message text for the build hash.
 var claudeFingerprintPositions = []int{4, 7, 20}
 
-// claudeRequestForwardHeaders are the per-request ids a native Claude Code
-// client attaches. Device identity (UA, Stainless versions) is never
-// forwarded: one OAuth account always presents the gateway fingerprint.
 var claudeRequestForwardHeaders = []string{
 	"x-client-request-id",
 	"x-claude-code-agent-id",
@@ -107,8 +102,6 @@ var (
 	claudeTransportResetRE      = regexp.MustCompile(`(?i)ECONNRESET|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|ETIMEDOUT|socket hang up|other side closed|did not send response headers`)
 )
 
-// --- xxHash64 (pure Go, no native dependency) ---
-
 const (
 	xxhMask64    = (1 << 64) - 1
 	xxhPrime64_1 = 0x9E3779B185EBCA87
@@ -138,7 +131,6 @@ func xxRead32(b []byte, i int) uint64 {
 	return uint64(b[i]) | uint64(b[i+1])<<8 | uint64(b[i+2])<<16 | uint64(b[i+3])<<24
 }
 
-// xxHash64Bytes computes the 64-bit xxHash over data with the given seed.
 func xxHash64Bytes(data []byte, seed uint64) uint64 {
 	n := len(data)
 	var h uint64
@@ -186,8 +178,6 @@ func xxHash64Bytes(data []byte, seed uint64) uint64 {
 	h ^= h >> 32
 	return h
 }
-
-// --- billing header ---
 
 // extractFirstUserMessageText returns the text of the first user turn,
 // skipping <system-reminder> preamble blocks a harness injects. Mirrors
@@ -248,23 +238,17 @@ func computeClaudeBuildHash(messageText, version string) string {
 	return sum[:3]
 }
 
-// sha256Sum returns the hex SHA-256 digest of s.
 func sha256Sum(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
 
-// buildClaudeBillingText renders the billing block for the request, with the
-// cch placeholder still unsigned — signClaudeBilling fills it once the final
-// body is known.
 func buildClaudeBillingText(req map[string]any, version string) string {
 	build := computeClaudeBuildHash(extractFirstUserMessageText(req), version)
 	return fmt.Sprintf("%s cc_version=%s.%s; cc_entrypoint=%s; cch=%s;",
 		claudeBillingPrefix, version, build, claudeEntrypoint, claudeCchPlaceholder)
 }
 
-// findClaudeBillingText locates the billing text in a system block, the
-// system string, or the legacy top-level key.
 func findClaudeBillingText(req map[string]any) string {
 	if sys, ok := req["system"].([]any); ok {
 		for _, block := range sys {
@@ -339,8 +323,6 @@ func stripClaudeBillingBlock(req map[string]any) bool {
 	return changed
 }
 
-// prependClaudeSystemBlock puts a text block at the head of the system field,
-// preserving whatever the client sent.
 func prependClaudeSystemBlock(req map[string]any, block map[string]any) {
 	switch sys := req["system"].(type) {
 	case []any:
@@ -402,8 +384,6 @@ var (
 	claudeMaxTokensViewRE = regexp.MustCompile(`"max_tokens":\d+,|,?"max_tokens":\d+`)
 )
 
-// --- official-Anthropic base check ---
-
 // isOfficialAnthropicBase reports whether a base URL is first-party Anthropic.
 // A custom gateway must not receive the CLI fingerprint just because its URL
 // contains the Anthropic hostname. Upstream isOfficialAnthropicBase.
@@ -420,8 +400,6 @@ func isOfficialAnthropicBase(baseURL string) bool {
 		(u.Port() == "" || u.Port() == "443")
 }
 
-// --- Claude Code request detection ---
-
 // claudeCodeDetection is the strong-signal verdict upstream
 // detectClaudeCodeRequest returns. It decides fingerprint handling only,
 // never auth.
@@ -435,9 +413,6 @@ type claudeCodeDetection struct {
 	UserID            bool
 }
 
-// detectClaudeCodeRequest recognises a native Claude Code client: X-App: cli
-// plus a real claude-cli/<version> (external, <entrypoint>) UA, a claude-code
-// beta or a billing header, metadata.user_id, and a native entrypoint.
 func detectClaudeCodeRequest(headers http.Header, req map[string]any) claudeCodeDetection {
 	userAgent := headers.Get("User-Agent")
 	entrypoint := ""
@@ -487,8 +462,6 @@ func splitBetaFlags(value string) []string {
 	}
 	return flags
 }
-
-// --- per-request beta assembly ---
 
 type claudeBetaOptions struct {
 	OAuth      bool
@@ -790,8 +763,6 @@ func claudeThinkingActive(req map[string]any) bool {
 	return false
 }
 
-// --- request param sanitisation ---
-
 // sanitizeClaudeRequestParams drops the parameter combinations Anthropic
 // answers with HTTP 400: a forced tool_choice while thinking is on, the
 // deprecated top_k, and top_p below 0.95 while thinking is on or next to
@@ -848,9 +819,6 @@ func modelOf(req map[string]any) string {
 	return model
 }
 
-// --- fingerprint request headers ---
-
-// claudeStainlessArch maps the server's GOARCH to the Stainless spelling.
 func claudeStainlessArch() string {
 	if runtime.GOARCH == "arm64" {
 		return "arm64"
@@ -858,7 +826,6 @@ func claudeStainlessArch() string {
 	return "x64"
 }
 
-// claudeStainlessOs maps the server's GOOS to the Stainless spelling.
 func claudeStainlessOs() string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -886,8 +853,6 @@ func applyClaudeFingerprintHeaders(dst map[string]string, client http.Header, re
 		}
 	}
 }
-
-// --- unified rate-limit classification ---
 
 type claudeErrorVerdict struct {
 	// RequestScoped marks a failure that belongs to this request: rotating
@@ -1018,8 +983,6 @@ func classifyClaudeError(status int, errorText string, header http.Header) *clau
 	}
 	return &claudeErrorVerdict{RequestScoped: true, ErrorScope: scope}
 }
-
-// --- small helpers ---
 
 func sliceHas(values []string, want string) bool {
 	for _, v := range values {

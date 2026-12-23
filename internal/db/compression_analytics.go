@@ -13,7 +13,6 @@ import (
 	"9router/proxy/internal/pricing"
 )
 
-// InsertCompressionAnalytics inserts a telemetry record of a compression run.
 func (r *Repo) InsertCompressionAnalytics(ctx context.Context, rec CompressionAnalyticsRecord) error {
 	if rec.Timestamp == "" {
 		rec.Timestamp = time.Now().UTC().Format(time.RFC3339)
@@ -63,13 +62,6 @@ func (r *Repo) InsertCompressionAnalytics(ctx context.Context, rec CompressionAn
 	return nil
 }
 
-// GetCompressionAnalyticsSummary returns aggregated metrics from
-// compressionAnalytics (or a usageHistory backfill) over the given window.
-//
-// win rather than a since string: the window is decided once, in
-// analyticsrange, so the two analytics sections and the Usage Overview cannot
-// disagree about what "7d" means. Every statement below reads the same window,
-// so the trend chart and the cards above it always describe one period.
 func (r *Repo) GetCompressionAnalyticsSummary(ctx context.Context, win analyticsrange.Window) (*CompressionAnalyticsSummary, error) {
 	summary := &CompressionAnalyticsSummary{
 		ByMode:       make(map[string]CompressionModeStats),
@@ -101,8 +93,6 @@ func (r *Repo) GetCompressionAnalyticsSummary(ctx context.Context, win analytics
 	return r.queryUsageHistoryBackfill(ctx, summary, win)
 }
 
-// windowPredicate renders a window's lower bound as a WHERE fragment, or the
-// empty string for the unbounded window.
 func windowPredicate(win analyticsrange.Window) string {
 	if win.Unbounded() {
 		return ""
@@ -110,10 +100,6 @@ func windowPredicate(win analyticsrange.Window) string {
 	return " WHERE timestamp >= ?"
 }
 
-// windowArgs returns the bound arguments for a windowPredicate fragment. It
-// returns nil for the unbounded window, which pairs with an empty predicate —
-// passing an argument to a query that has no placeholder is an error, and
-// omitting one that has a placeholder reads every row instead of none.
 func windowArgs(win analyticsrange.Window) []any {
 	if win.Unbounded() {
 		return nil
@@ -121,18 +107,6 @@ func windowArgs(win analyticsrange.Window) []any {
 	return []any{win.Cutoff().Format(time.RFC3339)}
 }
 
-// countGroups counts the distinct groups a breakdown query would produce, so
-// the response can say what a LIMIT left out.
-//
-// It re-runs the breakdown without the LIMIT and wraps it in an outer
-// COUNT(*). Wrapping rather than folding the breakdown's own columns is
-// deliberate: its first column is the group's aggregate, so summing what comes
-// back would answer a different question.
-//
-// Call this only once a breakdown has actually come back full. An uncapped
-// count is a second grouped pass over the same rows for a number that is only
-// ever read when something was dropped, and measured against a 300k-run ledger
-// it duplicated the whole cost of the breakdown it was counting.
 func countGroups(ctx context.Context, database *sql.DB, query string, args ...any) int {
 	uncapped := query
 	if i := strings.LastIndex(uncapped, "\nLIMIT "); i >= 0 {
@@ -145,10 +119,6 @@ func countGroups(ctx context.Context, database *sql.DB, query string, args ...an
 	return n
 }
 
-// droppedGroups reports how many groups a capped breakdown left out, paying for
-// the count only when the cap was actually reached: a breakdown that came back
-// short dropped nothing, and a count on that path is a second pass over the
-// window for an answer already known to be zero.
 func droppedGroups(ctx context.Context, database *sql.DB, query string, args []any, kept int) int {
 	if kept < maxBreakdownGroups {
 		return 0
@@ -476,10 +446,6 @@ LIMIT 10`, whereClause)
 	return summary, nil
 }
 
-// queryRTKCategoryCounts folds the per-filter counters of the window's rows
-// into summary.ByRTKCategory. One row's counters were written by the tokensaver
-// accumulator, so a corrupt or absent blob is skipped rather than failing the
-// whole summary: the totals above are still exact without them.
 func (r *Repo) queryRTKCategoryCounts(ctx context.Context, summary *CompressionAnalyticsSummary, whereClause string, args []any) error {
 	query := fmt.Sprintf(`SELECT rtkCategoryCounts FROM compressionAnalytics %s`, whereClause)
 	rows, err := r.db.QueryContext(ctx, query, args...)

@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// asyncModeForTest flips the package into the production asynchronous mode and
-// restores the suite's inline mode afterwards. Every async test uses it.
 func asyncModeForTest(t *testing.T) {
 	t.Helper()
 	SetUsageWritesSynchronousForTest(false)

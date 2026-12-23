@@ -69,8 +69,6 @@ func ConcealOpenCodeV2FingerprintTools(body []byte, flat bool, forceAutoChoice b
 	return out, map[string]string{}
 }
 
-// openCodeGenuineToolNames lists the CLI built-ins the gate accepts, in
-// declaration order.
 var openCodeGenuineToolNames = []string{
 	"edit",
 	"glob",
@@ -86,8 +84,6 @@ var openCodeGenuineToolNames = []string{
 	"execute",
 }
 
-// openCodeGenuineToolSet lists the built-in names the gate accepts as
-// declarations.
 var openCodeGenuineToolSet = func() map[string]bool {
 	set := make(map[string]bool, len(openCodeGenuineToolNames))
 	for _, name := range openCodeGenuineToolNames {
@@ -96,9 +92,6 @@ var openCodeGenuineToolSet = func() map[string]bool {
 	return set
 }()
 
-// isOpenCodeClaudeShapedRequest reports whether the body is a Claude Messages
-// request: those carry a top-level "system" and input_schema tools, and must
-// keep that wire format (nested chat tools would not validate).
 func isOpenCodeClaudeShapedRequest(request map[string]any) bool {
 	if _, ok := request["system"]; ok {
 		return true
@@ -115,11 +108,6 @@ func isOpenCodeClaudeShapedRequest(request map[string]any) bool {
 	return false
 }
 
-// openCodeGenuineTools are the CLI's built-in definitions parsed once from the
-// verbatim capture. They are injected byte-exact, not as stubs: the gate
-// validates the "read" definition against the CLI 2.x text and answers a stub
-// with 403 FreeTierError (internal/integration: the inference-gate fake encodes
-// the same rule).
 var openCodeGenuineTools = func() []map[string]any {
 	var tools []map[string]any
 	if err := json.Unmarshal([]byte(openCodeGenuineToolsJSON), &tools); err != nil {
@@ -128,14 +116,6 @@ var openCodeGenuineTools = func() []map[string]any {
 	return tools
 }()
 
-// installCallerToolsWithInertBuiltins keeps the caller's own tool declarations
-// and appends the built-in definitions the gate requires. Dropping the built-in
-// names entirely is refused (429 FreeUsageLimitError), and replacing the
-// caller's declarations outright loses the turn: the preamble's Code Mode
-// section tells the model the built-ins are the only tools, so it narrates or
-// calls a built-in instead of the caller's tool. Declared natively side by side
-// with the Code Mode section stripped and the direct-call note appended, the
-// model picks the caller's tools (measured live: 6/6 caller tool emitted).
 func installCallerToolsWithInertBuiltins(request map[string]any, flat, claude bool) {
 	tools, _ := request["tools"].([]any)
 	out := make([]any, 0, len(tools)+len(openCodeGenuineToolNames))
@@ -186,8 +166,6 @@ func dropHostedToolDeclarations(request map[string]any) {
 	}
 }
 
-// opencodeToolDeclarationName reads a declared tool's name in the lane's own
-// spelling.
 func opencodeToolDeclarationName(tool any, flat, claude bool) string {
 	m, ok := tool.(map[string]any)
 	if !ok {
@@ -207,8 +185,6 @@ func opencodeToolDeclarationName(tool any, flat, claude bool) string {
 	}
 }
 
-// opencodeGenuineToolDefinition re-shapes one captured built-in definition into
-// the lane's wire format. The chat lane gets the captured object verbatim.
 func opencodeGenuineToolDefinition(name string, flat, claude bool) any {
 	for _, def := range openCodeGenuineTools {
 		fn, _ := def["function"].(map[string]any)
@@ -237,9 +213,6 @@ func opencodeGenuineToolDefinition(name string, flat, claude bool) any {
 	return nil
 }
 
-// ensureOpencodeToolSchema gives a caller tool declaration an empty object
-// schema when it has none: the gate validates every declared tool against an
-// object parameters/input_schema, and caller tools pass through verbatim now.
 func ensureOpencodeToolSchema(tool any, flat, claude bool) any {
 	empty := map[string]any{"type": "object", "properties": map[string]any{}}
 	m, ok := tool.(map[string]any)
@@ -265,9 +238,6 @@ func ensureOpencodeToolSchema(tool any, flat, claude bool) any {
 	return tool
 }
 
-// openCodeHarnessPrefix is the part of a rendered harness that a stripped
-// system prompt keeps byte-exact: everything before the first section whose
-// instructions assume the built-in tools are the ones to call.
 func openCodeHarnessPrefix(harness string) string {
 	cut := len(harness)
 	for _, marker := range openCodeStrippedMarkers {
@@ -278,10 +248,6 @@ func openCodeHarnessPrefix(harness string) string {
 	return harness[:cut]
 }
 
-// injectStrippedHarnessSystem sets the system prompt to the rendered harness
-// minus its Code Mode section (which instructs the model to route all tool
-// use through the built-ins — inert placeholders here), followed by the
-// caller's own system text and the direct-call note.
 func injectStrippedHarnessSystem(request map[string]any, flat, claude bool, origSystem, harness string) {
 	preamble := strings.TrimRight(stripOpencodeCodeMode(harness), " \t\r\n")
 	suffix := "\n\n" + opencodeDirectCallNote
@@ -291,19 +257,10 @@ func injectStrippedHarnessSystem(request map[string]any, flat, claude bool, orig
 	replacePreambleSuffix(request, flat, claude, preamble, suffix)
 }
 
-// injectOpenCodeHarnessSuffix prepends the full harness preamble and appends
-// suffix after the caller's own text. The preamble itself is not optional: the
-// gate fingerprints it, and a request without it is refused regardless of
-// lane. It is what a title request and an agent turn share; they differ only
-// in suffix.
 func injectOpenCodeHarnessSuffix(request map[string]any, flat, claude bool, harness, suffix string) {
 	injectPreambleSuffix(request, flat, claude, harness, suffix)
 }
 
-// replacePreambleSuffix sets the system prompt to preamble+suffix, discarding
-// whatever caller text the request carried. The stripped path already carries
-// that text inside suffix, so prepending the original as well would send it
-// twice — doubling every caller system prompt on the wire.
 func replacePreambleSuffix(request map[string]any, flat, claude bool, preamble, suffix string) {
 	switch {
 	case claude:
@@ -319,14 +276,6 @@ func replacePreambleSuffix(request map[string]any, flat, claude bool, preamble, 
 	}
 }
 
-// injectFlatDeveloperSystem installs the harness as the first input item
-// with role developer — the shape the shipped CLI sends on the Responses
-// lane. Measured live on 2026-12-10, the gate fingerprints that developer
-// message: the same bytes in the instructions field, or under role system,
-// answer 429 FreeUsageLimitError. Existing developer/system input items are
-// folded into the text so no caller instruction is lost, and the
-// instructions field is removed (folded here only when foldInstructions is
-// set, i.e. the title path where it is not already inside suffix).
 func injectFlatDeveloperSystem(request map[string]any, preamble, suffix string, foldInstructions bool) {
 	var texts []string
 	if foldInstructions {
@@ -453,9 +402,6 @@ func injectChatSystem(request map[string]any, preamble, suffix string) {
 	}
 }
 
-// dropNamelessOpenCodeV2FunctionCalls removes prior-turn function_call items
-// with no name; the Responses validator rejects them and a harness history
-// can carry one.
 func dropNamelessOpenCodeV2FunctionCalls(request map[string]any) {
 	input, ok := request["input"].([]any)
 	if !ok {
@@ -474,16 +420,6 @@ func dropNamelessOpenCodeV2FunctionCalls(request map[string]any) {
 	request["input"] = out
 }
 
-// normalizeOpenCodeV2ToolChoice keeps tool_choice inside what the gate can
-// validate. A "none" choice is dropped on every lane (the gate answers it
-// with 403 FreeTierError; tool suppression lives in the prompt). On the
-// Responses lane an explicit choice becomes "auto" on auto-only models, and a
-// forced choice naming no genuine name is dropped (reporting the drop so the
-// caller does not refill "auto" over it). On the chat and Claude lanes a
-// forced choice naming anything else becomes "required": the name cannot
-// travel, but the intent to force a tool call can.
-//
-// It reports whether a forced choice was dropped on the Responses lane.
 func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice bool, genuine map[string]bool) bool {
 	if choice, present := request["tool_choice"]; present && isOpenCodeNoneToolChoice(choice) {
 		delete(request, "tool_choice")
@@ -534,9 +470,6 @@ func normalizeOpenCodeV2ToolChoice(request map[string]any, flat, forceAutoChoice
 	return false
 }
 
-// openCodeChoiceName reads the function/tool name from either forced-choice
-// spelling: {"type":"function","function":{"name"}}, the Claude
-// {"type":"tool","name"} and the Responses {"type":"function","name"}.
 func openCodeChoiceName(m map[string]any) string {
 	if name, _ := m["name"].(string); name != "" {
 		return name
@@ -548,9 +481,6 @@ func openCodeChoiceName(m map[string]any) string {
 	return ""
 }
 
-// isOpenCodeNoneToolChoice reports whether a tool_choice value asks for no
-// tools, in either spelling the wire formats use: the string "none" or the
-// object form {"type":"none"}.
 func isOpenCodeNoneToolChoice(choice any) bool {
 	switch c := choice.(type) {
 	case string:
@@ -562,8 +492,6 @@ func isOpenCodeNoneToolChoice(choice any) bool {
 	return false
 }
 
-// opencodeSystemString extracts the caller's own system text across the three
-// wire shapes (Responses instructions, Claude system, chat system message).
 func opencodeSystemString(request map[string]any) string {
 	if s, ok := request["instructions"].(string); ok {
 		return s
@@ -598,11 +526,6 @@ func opencodeSystemString(request map[string]any) string {
 	return ""
 }
 
-// openCodeStrippedMarkers are the preamble passages that only make sense when
-// the built-ins are the live tool set: the Code Mode section and the worktree
-// guidance after it. The harness bullets are deliberately absent: they are
-// part of every genuine CLI prompt, and removing them made the prefix diverge
-// from a real request at the third bullet.
 var openCodeStrippedMarkers = []string{
 	"# Code Mode",
 	"When you create a worktree",

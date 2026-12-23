@@ -10,9 +10,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// sqlPolicyStoreTestRepo is a real SQLite database with the full core schema:
-// the store under test is a raw *sql.DB adapter, so this is the same handle
-// shape the router and the outbound guardrail hand the store in production.
 func sqlPolicyStoreTestRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	conn, err := db.OpenDatabase(filepath.Join(t.TempDir(), "guardrails.sqlite"))

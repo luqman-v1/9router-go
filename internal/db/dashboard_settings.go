@@ -8,13 +8,10 @@ import (
 	"fmt"
 )
 
-// GetKVScope retrieves all key-value pairs for a given scope.
 func (r *Repo) GetKVScope(scope string) (map[string]string, error) {
 	return r.GetKVScopeContext(context.Background(), scope)
 }
 
-// GetKVScopeContext retrieves all key-value pairs for a given scope using the
-// caller's context, so an abandoned request stops its scan.
 func (r *Repo) GetKVScopeContext(ctx context.Context, scope string) (map[string]string, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM kv WHERE scope = ?`, scope)
 	if err != nil {
@@ -36,13 +33,10 @@ func (r *Repo) GetKVScopeContext(ctx context.Context, scope string) (map[string]
 	return result, nil
 }
 
-// GetKV retrieves a single key-value pair for a given scope and key.
-// Returns an empty string and nil error if the key does not exist.
 func (r *Repo) GetKV(scope, key string) (string, error) {
 	return r.GetKVContext(context.Background(), scope, key)
 }
 
-// GetKVContext retrieves a single key-value pair with context.
 func (r *Repo) GetKVContext(ctx context.Context, scope, key string) (string, error) {
 	var val string
 	err := r.db.QueryRowContext(ctx, `SELECT value FROM kv WHERE scope = ? AND key = ?`, scope, key).Scan(&val)
@@ -55,7 +49,6 @@ func (r *Repo) GetKVContext(ctx context.Context, scope, key string) (string, err
 	return val, nil
 }
 
-// SetKV inserts or updates a key-value pair for a given scope.
 func (r *Repo) SetKVContext(ctx context.Context, scope, key, value string) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -91,14 +84,6 @@ type KVEntry struct {
 	Value string
 }
 
-// SetKVMany writes every entry of one scope in a single transaction.
-//
-// The bulk custom-model save is one request by design
-// (docs/provider-limits-plan.md D9), and a response that reports "8 added" must
-// not leave three of them written because the process stopped halfway: either the
-// batch lands or none of it does. The per-line reasons in that response explain
-// the lines the caller dropped before the write, which is where a genuinely
-// rejected line belongs — not in a half-applied table.
 func (r *Repo) SetKVMany(ctx context.Context, scope string, entries []KVEntry) error {
 	if len(entries) == 0 {
 		return nil
@@ -124,7 +109,6 @@ func (r *Repo) SetKVMany(ctx context.Context, scope string, entries []KVEntry) e
 	return nil
 }
 
-// DeleteKV removes a key-value pair for a given scope.
 func (r *Repo) DeleteKV(scope, key string) error {
 	_, err := r.db.ExecContext(context.Background(), `DELETE FROM kv WHERE scope = ? AND key = ?`, scope, key)
 	if err != nil {
@@ -134,20 +118,12 @@ func (r *Repo) DeleteKV(scope, key string) error {
 	return nil
 }
 
-// invalidateKVScope drops any snapshot built from scope.
 func (r *Repo) invalidateKVScope(scope string) {
 	if scope == customModelsScope {
 		r.InvalidateCustomModelExtraBody()
 	}
 }
 
-// GetSettingsRaw reads settings row id=1 data JSON into map[string]any.
-// Returns an empty map if no settings row exists.
-//
-// The returned map is a shallow copy: the parse itself is cached on the row's
-// raw string and shared with the request-path readers, so a caller that writes
-// into what it is handed — the settings writers merge updates into it — cannot
-// corrupt the cache every other reader sees.
 func (r *Repo) GetSettingsRaw() (map[string]any, error) {
 	shared, err := r.readSettingsRawRow()
 	if err != nil {
@@ -160,12 +136,6 @@ func (r *Repo) GetSettingsRaw() (map[string]any, error) {
 	return out, nil
 }
 
-// readSettingsRawRow is GetSettingsRaw's body, split out so the per-request
-// raw memo (SettingsRawForRequest) and the plain reader share one code path.
-// The parse is cached on the row's raw string exactly like the typed settings
-// parse, so a caller without a request holder still pays one unmarshal per row
-// content, not one per call. What it returns is shared, so a caller that writes
-// must go through GetSettingsRaw's copy.
 func (r *Repo) readSettingsRawRow() (map[string]any, error) {
 	var rawData string
 	err := r.db.QueryRowContext(context.Background(), `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
@@ -192,12 +162,6 @@ func (r *Repo) readSettingsRawRow() (map[string]any, error) {
 	return raw, nil
 }
 
-// UpdateSettingsRaw reads settings row id=1 data JSON into map[string]any,
-// merges updates into it, re-marshals, and updates settings row id=1.
-//
-// The merge runs under the settings write lock, and a row that cannot be read
-// is not replaced: writing back only the updates would drop every other
-// setting the operator had set.
 func (r *Repo) UpdateSettingsRaw(updates map[string]any) error {
 	return r.updateSettings(func(existing map[string]any) error {
 		for k, v := range updates {

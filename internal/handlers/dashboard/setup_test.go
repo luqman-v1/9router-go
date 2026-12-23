@@ -12,11 +12,6 @@ import (
 	"9router/proxy/internal/auth"
 )
 
-// The setup endpoint is anonymous by necessity (a fresh install has no
-// session), so the tests pin the two gates that make that safe: a stored
-// password hash and a non-loopback peer must both be refused, and the local
-// fresh-install path must leave a working login behind.
-
 func postSetup(t *testing.T, h *DashboardHandler, password string) *httptest.ResponseRecorder {
 	t.Helper()
 	body := `{"password":` + mustJSON(t, password) + `}`
@@ -144,11 +139,6 @@ func TestHandleGetSetup_ReportsFreshAndConfigured(t *testing.T) {
 		t.Fatalf("configured install reported status=true")
 	}
 }
-
-// INITIAL_PASSWORD is a configured password path: when it is set, the
-// operator already chose how the first login authenticates, so the wizard
-// must not appear and the POST must be refused (it would otherwise override
-// the operator's chosen password with a browser-typed one).
 
 func TestHandleGetSetup_ReportsFreshWhenInitialPasswordUnset(t *testing.T) {
 	authTestEnv(t)

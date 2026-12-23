@@ -220,9 +220,6 @@ var modelCapabilities = map[string]Capabilities{
 // inheriting the base model's.
 const codexExtendedContextWindow = 872000
 
-// codexGpt56Caps builds the shared Codex capability block at a given context
-// window. Every codex model reports vision, reasoning, search and tools with
-// OpenAI-style reasoning_effort; only the window differs between families.
 func codexGpt56Caps(contextWindow int) Capabilities {
 	return Capabilities{
 		Vision: true, Reasoning: true, Search: true, Tools: true,
@@ -237,12 +234,6 @@ var devinCLIGPTCaps = Capabilities{
 	ThinkingFormat: "openai", ContextWindow: 200000, MaxOutput: 128000,
 }
 
-// qoderCapabilities is the Qoder model capability table. The model ids are
-// opaque (dmodel, kmodel, qmodel_38max), so the name heuristics in the
-// pattern table match none of them — without this every Qoder model is
-// reported text-only and an image sent by a client is replaced by a
-// placeholder before it ever reaches the model. Context/output limits mirror
-// what /algo/api/v2/model/list reports.
 var qoderCapabilities = map[string]Capabilities{
 	// Tier aliases resolve to a variable target upstream; keep them text-only
 	// and on the default window rather than guessing.
@@ -1004,22 +995,6 @@ func init() {
 	initPatternIndex()
 }
 
-// providerTokenLimits holds per-provider limit declarations for gateways whose
-// figures differ from what the provider-blind substring table would guess.
-//
-// The substring table answers from the model name alone, so it has to pick one
-// number for every gateway serving that name. Where a gateway publishes its own
-// catalog — CodeBuddy declares 393216 output for deepseek-v4.1-flash — the
-// provider-qualified figure belongs here instead of in the shared table.
-//
-// Entries here are consulted by GetCapabilitiesDetailForModel before the
-// models.dev catalog and the substring table, and they carry limits only: the
-// capability flags and thinking shape still resolve through the normal chain,
-// which is why this is not expressed as a providerCapabilities row (those win
-// over patterns and would drag their thinking format along).
-//
-// The table is read on the caps path and written by live-catalogue
-// registration (RegisterProviderTokenLimits), so both sides take this lock.
 var (
 	providerTokenLimitsMu sync.RWMutex
 	providerTokenLimits   = map[string]map[string][2]int{

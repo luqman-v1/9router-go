@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// qoderTestServer answers with the given raw SSE body, and accepts any path
-// Qoder builds onto its configured endpoint.
 func qoderTestServer(t *testing.T, sse string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,10 +24,6 @@ func qoderTestServer(t *testing.T, sse string) *httptest.Server {
 	return srv
 }
 
-// qoderRequest builds a request that satisfies the COSY signer: Qoder verifies
-// the signature against the real account, so a request without a user id can
-// never be sent. It also seeds the model catalogue, because chat resolves
-// model_config from the live model list before it will send anything.
 func qoderRequest(t *testing.T, srv *httptest.Server) *Request {
 	t.Helper()
 	creds := QoderCosyCreds{UserID: "user-1", AuthToken: "auth-token"}
@@ -47,11 +41,6 @@ func qoderRequest(t *testing.T, srv *httptest.Server) *Request {
 	}
 }
 
-// qoderSSE writes frames the way Qoder does: each `data:` line is a
-// {statusCodeValue, body} envelope whose `body` is a JSON *string* holding the
-// chunk. Each chunk is passed in already serialized, so the map must carry it
-// as a Go string — marshaling it again would escape it twice and produce an
-// envelope no decoder can peel.
 func qoderSSE(chunks ...string) string {
 	var b strings.Builder
 	for _, chunk := range chunks {
@@ -71,8 +60,6 @@ func qoderSSE(chunks ...string) string {
 	return b.String()
 }
 
-// qoderEnvelopeError writes one non-200 envelope, the shape Qoder uses to
-// report a failure inside an otherwise-successful stream.
 func qoderEnvelopeError(status int, body string) string {
 	frame, _ := json.Marshal(map[string]any{
 		"headers":         map[string]any{"Content-Type": []string{"application/json"}},
@@ -83,7 +70,6 @@ func qoderEnvelopeError(status int, body string) string {
 	return "data: " + string(frame) + "\n\n"
 }
 
-// qoderChunk is one OpenAI chat-completion chunk, to be wrapped by qoderSSE.
 func qoderChunk(delta, finish string) string {
 	return fmt.Sprintf(
 		`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":%s,"finish_reason":%s}]}`,

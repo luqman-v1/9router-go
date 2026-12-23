@@ -12,13 +12,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Health probe timings. The quick tunnel's DNS propagates in seconds, so the
-// poll is tight and the budget generous: a tunnel that has not come up in 60s
-// is not coming up, and waiting longer only holds the dashboard's spinner.
-//
-// healthTimeout is a variable rather than a constant so a test can pin it: the
-// real budget is a minute, and a unit test that waits out a real minute to
-// prove a cancellation path is a minute of CI spent on nothing.
 var healthTimeout = 60 * time.Second
 
 const (
@@ -27,15 +20,8 @@ const (
 	healthDNS      = 2 * time.Second
 )
 
-// publicDNSServers are queried before the OS resolver. The OS negative cache
-// (mDNSResponder on macOS, systemd-resolved on Linux) holds an NXDOMAIN for a
-// freshly minted *.trycloudflare.com host, so a tunnel that is actually up
-// reads as unreachable until that entry expires.
 var publicDNSServers = []string{"1.1.1.1:53", "1.0.0.1:53", "8.8.8.8:53"}
 
-// resolveDNS reports whether hostname resolves, trying the public resolvers
-// first and the OS resolver last. A hostname only some resolvers know (a
-// *.ts.net name, say) still resolves through the fallback.
 func resolveDNS(ctx context.Context, hostname string) bool {
 	return len(resolveHostAddrs(ctx, hostname)) > 0
 }
@@ -76,10 +62,6 @@ func lookupResolverAddrs(ctx context.Context, server, hostname string) []string 
 	return addrs
 }
 
-// dialWithPublicDNSFallback resolves external hosts through resolveHostAddrs
-// before dialling so HTTP probes and worker registration keep working when the
-// process default resolver is unconfigured (such as Android without /etc/resolv.conf)
-// or holds stale negative cache entries.
 func dialWithPublicDNSFallback(ctx context.Context, network, addr string) (net.Conn, error) {
 	d := net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 	host, port, err := net.SplitHostPort(addr)
@@ -110,9 +92,6 @@ func newPublicDNSTransport() *http.Transport {
 	return &http.Transport{DialContext: dialWithPublicDNSFallback}
 }
 
-// hostFromURL extracts the hostname a probe should resolve. It is a helper
-// rather than an inline url.Parse because every caller needs the same
-// tolerance for a URL missing its scheme.
 func hostFromURL(rawURL string) (string, error) {
 	u, err := neturl.Parse(rawURL)
 	if err != nil {
@@ -182,8 +161,6 @@ func ProbeURLAlive(ctx context.Context, url string) bool {
 	return false
 }
 
-// probePath requests one health path. Each attempt gets its own timeout so a
-// hanging first path cannot consume the budget the second one needs.
 func probePath(ctx context.Context, baseURL, path string) bool {
 	ctx, cancel := context.WithTimeout(ctx, healthFetch)
 	defer cancel()
@@ -200,8 +177,6 @@ func probePath(ctx context.Context, baseURL, path string) bool {
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
-// healthClient is shared so repeated probes reuse connections instead of
-// paying a TCP handshake per tick.
 var healthClient = &http.Client{
 	Timeout:   healthFetch,
 	Transport: newPublicDNSTransport(),

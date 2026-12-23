@@ -22,8 +22,6 @@ import (
 	"9router/proxy/internal/updater"
 )
 
-// binaryName lets the same executable answer to `opencode-go`, so a renamed
-// copy (or symlink) shows the matching name in help and errors.
 func binaryName() string {
 	if base := filepath.Base(os.Args[0]); strings.HasPrefix(base, "opencode-go") {
 		return "opencode-go"
@@ -31,14 +29,6 @@ func binaryName() string {
 	return "9router-go"
 }
 
-// guideMisplacedRootFlag rewrites the "flag provided but not defined" message
-// for the flags that do exist, one level up.
-//
-// urfave/cli reports an unknown flag by name only, so `9router-go start
-// --rtk=false` prints "flag provided but not defined: -rtk" about a flag the
-// binary does define — which sends the reader looking for a missing feature
-// rather than at the order of their own arguments. The hook moves the flag
-// ahead of the sub-command instead.
 func guideMisplacedRootFlag(_ *cli.Context, err error, isSubcommand bool) error {
 	if !isSubcommand {
 		return err
@@ -58,8 +48,6 @@ func guideMisplacedRootFlag(_ *cli.Context, err error, isSubcommand bool) error 
 		name, binaryName(), name, "<command>")
 }
 
-// rootFlagNames is the set the hook may rewrite, kept beside the app
-// definition so a flag added there cannot silently lose its guidance.
 var rootFlagNames = map[string]bool{
 	"rtk":                 true,
 	"caveman":             true,
@@ -78,16 +66,6 @@ func main() {
 	}
 }
 
-// newApp builds the CLI app with the misplaced-root-flag guidance installed on
-// every sub-command.
-//
-// App.OnUsageError alone does not cover this: urfave/cli copies it onto the
-// root command only, and a flag that fails to parse does so inside the
-// sub-command, whose own (nil) hook is the one consulted. Each command
-// therefore gets the hook explicitly.
-
-// installUsageGuidance walks the command tree, giving every command the
-// guidance hook unless it already carries its own.
 func installUsageGuidance(commands []*cli.Command) {
 	for _, c := range commands {
 		if c.OnUsageError == nil {
@@ -97,8 +75,6 @@ func installUsageGuidance(commands []*cli.Command) {
 	}
 }
 
-// newApp builds the CLI app with the misplaced-root-flag guidance installed
-// on every sub-command.
 func newApp(self string) *cli.App {
 	app := buildApp(self)
 	installUsageGuidance(app.Commands)
@@ -293,23 +269,6 @@ func buildApp(self string) *cli.App {
 	}
 }
 
-// newApp builds the CLI app with the misplaced-root-flag guidance installed on
-// every sub-command.
-//
-// App.OnUsageError alone does not cover this: urfave/cli copies it onto the
-// root command only, and a flag that fails to parse does so inside the
-// sub-command, whose own (nil) hook is the one consulted. Each command
-// therefore gets the hook explicitly.
-
-// foregroundOrBackground is the flag-free entry point: with --background (or
-// -d, or the `start` sub-command) it detaches and returns, otherwise it runs
-// the server in this terminal exactly as before.
-//
-// Any positional argument reaching here matched no command, so it is a typo
-// or a stale name — never boot the server on it. Booting on unknown input is
-// what trapped users behind `bind: address already in use`: typing a
-// renamed command while the supervised unit already held the port started a
-// second gateway instead of running the intended subcommand.
 func foregroundOrBackground(cCtx *cli.Context) error {
 	if args := cCtx.Args(); args.Len() > 0 {
 		return unknownCommandError(args.Slice())
@@ -325,8 +284,6 @@ func foregroundOrBackground(cCtx *cli.Context) error {
 	return runServer(cCtx)
 }
 
-// unknownCommandError turns a missed command dispatch into guidance instead
-// of a boot.
 func unknownCommandError(args []string) error {
 	return fmt.Errorf("unknown command %q — see '%s help'", args[0], binaryName())
 }

@@ -15,26 +15,6 @@ import (
 	"9router/proxy/internal/pricing"
 )
 
-// In-flight budget reservation holds (#2720, LiteLLM budget reservation).
-//
-// The ledger's SUM enforcement measures only settled rows, so two concurrent
-// requests can both pass a budget ceiling that their combined cost exceeds —
-// each check reads the spend of everything that already finished. A hold
-// closes that window: after model resolution and before dispatch the request
-// estimates its cost (prompt tokens, output capped at max_tokens, priced with
-// the stored cost data), holds it against every budget dimension armed for
-// it, and releases the hold when the turn ends. The next request's budget
-// check measures ledger plus active holds, so in-flight spend is visible
-// before it is billable.
-//
-// The estimate rides the same price pair the ledger row will (pricing.
-// EstimateCost in logUsage), so the hold overshoots only where the estimate
-// does. A model nothing prices takes no hold and falls back to the
-// recorded-spend checks exactly as before.
-
-// budgetReservationDisabledLogged keeps the disabled notice to one line per
-// process: the toggle is read per request, and a line per request would be
-// spam for a state that changes only when an operator flips it.
 var budgetReservationDisabledLogged atomic.Bool
 
 // reserveBudget measures and holds the request's estimated cost. It returns

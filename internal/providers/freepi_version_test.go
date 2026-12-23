@@ -36,8 +36,6 @@ func TestCompareFreePiVersions(t *testing.T) {
 	}
 }
 
-// stubVersionEndpoint points the refresh at an httptest server returning body
-// and restores the real endpoint when the test ends.
 func stubVersionEndpoint(t *testing.T, body string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

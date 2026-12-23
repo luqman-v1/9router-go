@@ -65,8 +65,6 @@ func runCodebuddyStream(t *testing.T, parts ...string) (string, error) {
 	return rec.Body.String(), err
 }
 
-// cbDataPayloads returns every `data:` payload on the downstream wire, plus
-// the number of [DONE] sentinel lines.
 func cbDataPayloads(t *testing.T, out string) (payloads []string, doneCount int) {
 	t.Helper()
 	for _, line := range strings.Split(out, "\n") {
@@ -87,9 +85,6 @@ func cbDataPayloads(t *testing.T, out string) (payloads []string, doneCount int)
 	return payloads, doneCount
 }
 
-// cbParsePayloads asserts every relayed data payload is valid JSON: a
-// malformed frame on the downstream wire is exactly the defect this suite
-// pins. Returns the parsed chunks.
 func cbParsePayloads(t *testing.T, payloads []string) []cbSSEChunk {
 	t.Helper()
 	var chunks []cbSSEChunk

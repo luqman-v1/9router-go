@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// Real `uv pip install requests` output captured on this host: the resolved
-// requirements summary is the payload, the per-package "+ pkg==ver" progress
-// lines are the noise.
 const uvInstallFixture = "Using Python 3.14.6 environment at: v3\n" +
 	"Resolved 24 packages in 428ms\n" +
 	"Prepared 3 packages in 176ms\n" +
@@ -37,7 +34,6 @@ const uvInstallFixture = "Using Python 3.14.6 environment at: v3\n" +
 	" + urllib3==2.8.0\n" +
 	" + werkzeug==3.1.9\n"
 
-// Real `uv pip install` resolution failure captured on this host.
 const uvErrorFixture = "error: No solution found when resolving dependencies\n" +
 	"  cause: Because definitely-not-a-real-package-xyz was not found in the package registry and you require definitely-not-a-real-package-xyz, we can conclude that your requirements are unsatisfiable.\n"
 

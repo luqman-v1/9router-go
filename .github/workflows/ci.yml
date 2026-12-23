@@ -241,7 +241,13 @@ jobs:
             exit 0
           fi
 
-          if ! printf '%s\n' "${CHANGED}" | grep -qE '^\.changes/[^/]+\.md$'; then
+          # grep -q exits at the first match; with a changed-file list larger
+          # than the pipe buffer that SIGPIPEs the producer, and under
+          # pipefail the pipeline reports 141 — inverting the match into a
+          # false "no fragment" for any large PR. grep -c consumes the whole
+          # stream, so the count is SIGPIPE-safe.
+          FRAG_COUNT="$(printf '%s\n' "${CHANGED}" | grep -cE '^\.changes/[^/]+\.md$' || true)"
+          if [ "${FRAG_COUNT}" -eq 0 ]; then
             echo "::error::no changelog fragment in .changes/."
             echo "Add one named after this PR, containing the entry as it would"
             echo "appear under ## [Unreleased]:"

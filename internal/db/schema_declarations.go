@@ -162,12 +162,6 @@ var goOnlyColumns = [][3]string{
 	{"apiKeys", "tempBudgetExpiry", "TEXT DEFAULT ''"},
 }
 
-// trustEventTables is the Go-only table backing the trust inbox (issue #2664,
-// 9router-pro v0.5.109-pro.38 trustEvents): one durable operator-visible event
-// per condition (quota pressure, repeated failed sign-ins), deduplicated while
-// unread and re-armed by clearing. Declared apart from keiRouterTables because
-// it is a ported Pro feature with its own producer set; the column shape
-// mirrors Pro's CREATE TABLE so a future Pro-facing tool reads it unchanged.
 var trustEventTables = []tableDef{
 	{
 		name: "trustEvents",
@@ -193,13 +187,6 @@ var trustEventTables = []tableDef{
 	},
 }
 
-// spamTableDef is the per-request spam capture (issue #2661, behaviour from
-// 9router-pro v0.5.109-pro.29). One row per served /v1 request naming the
-// caller, so the ranking can tell the operator who to block — the piece this
-// fork's blocklist always lacked. ts is a unix-micros integer, the audit_log
-// convention, so the windowed aggregation compares integers on both engines.
-// Lives in keiRouterTables so it is created wherever the other Go-only
-// feature tables are.
 var spamTableDef = tableDef{
 	name: "spam_requests",
 	columns: [][2]string{
@@ -217,7 +204,6 @@ var spamTableDef = tableDef{
 	},
 }
 
-// keiRouterTables are Go-only tables for KeiRouter port features.
 var keiRouterTables = []tableDef{
 	spamTableDef,
 	{
@@ -385,25 +371,6 @@ var keiRouterTables = []tableDef{
 	},
 }
 
-// usageLedgerTables are Go-only tables backing the ledger retention in
-// usage_retention_ledger.go. They are declared apart from keiRouterTables
-// because they are not a ported feature: they exist so an opt-in prune of the
-// billing ledger cannot refund a per-key token budget.
-//
-// usageLedgerCarryover is one row per client key and is read by exactly one
-// statement (tokenUsageSince). It is deliberately NOT a synthetic row inside
-// usageHistory: a marker row there would be indistinguishable from real traffic
-// for every other ledger consumer — the sub-day usage window, the daily chart's
-// per-family split, the analytics scans, the topology map — each of which would
-// then need its own filter, and any one of them forgetting it reports spend that
-// never happened.
-//
-// providerLedgerCarryover is the same mechanism for a custom provider's token
-// quota: usageHistory.provider holds the node id for every request routed
-// through it (resolution.go returns node.ID), so a node's spend is one indexed
-// equality — and therefore one more budget a prune could silently refund if the
-// tokens it deletes were not carried somewhere. One row per node, read by
-// ProviderTokenUsage.
 var usageLedgerTables = []tableDef{
 	{
 		name: "usageLedgerCarryover",

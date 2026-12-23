@@ -4,11 +4,6 @@ import (
 	"testing"
 )
 
-// The reservation toggle (issue #2720) is a plain settings bool. The settings
-// row is parsed through the per-section applies, so a field on SettingsData
-// without an apply case reads back as its default even though the raw write
-// stored it — this round-trip is what pins the parse case.
-
 func TestBudgetReservationDisabledRoundTrips(t *testing.T) {
 	database, cleanup := setupTestDB(t)
 	defer cleanup()

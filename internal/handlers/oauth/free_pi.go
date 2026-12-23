@@ -45,9 +45,6 @@ var freePiAuthBaseURL = providers.FreePiOrigin
 // login off *before* upstream would.
 const freePiPendingTTL = 20 * time.Minute
 
-// freePiPendingEntries caps the pending-login table. Each entry is a few dozen
-// bytes and lives at most freePiPendingTTL, so the cap is a backstop rather than
-// a working limit (AGENTS.md section 4.G).
 const freePiPendingEntries = 64
 
 type freePiPendingLogin struct {
@@ -64,9 +61,6 @@ var (
 	freePiPending = make(map[string]freePiPendingLogin, freePiPendingEntries)
 )
 
-// freePiPendingStore records a login awaiting GitHub authorisation. expiresIn is
-// the device code's lifetime in seconds as reported by the server; a
-// non-positive value falls back to freePiPendingTTL.
 func freePiPendingStore(sessionID string, interval, expiresIn int) {
 	freePiPendingMu.Lock()
 	defer freePiPendingMu.Unlock()
@@ -116,24 +110,18 @@ func freePiPendingKnown(sessionID string) bool {
 	return true
 }
 
-// freePiPendingForget drops a completed or abandoned login.
 func freePiPendingForget(sessionID string) {
 	freePiPendingMu.Lock()
 	defer freePiPendingMu.Unlock()
 	delete(freePiPending, sessionID)
 }
 
-// freePiResetPendingForTest clears the table so tests stay independent.
 func freePiResetPendingForTest() {
 	freePiPendingMu.Lock()
 	defer freePiPendingMu.Unlock()
 	freePiPending = make(map[string]freePiPendingLogin, freePiPendingEntries)
 }
 
-// --- HTTP -----------------------------------------------------------------
-
-// HandleFreePiInitiate starts the GitHub device login.
-// POST /api/oauth/free-pi/initiate
 func (h *OAuthHandler) HandleFreePiInitiate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -192,9 +180,6 @@ func (h *OAuthHandler) HandleFreePiInitiate(w http.ResponseWriter, r *http.Reque
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// HandleFreePiPoll polls the login until a token is issued, then saves the
-// connection.
-// POST /api/oauth/free-pi/poll
 func (h *OAuthHandler) HandleFreePiPoll(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -262,9 +247,6 @@ func (h *OAuthHandler) HandleFreePiPoll(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// HandleFreePiSessionReset force-releases the account's other sessions on
-// demand — the dashboard equivalent of free-pi-cli's /close-other-session.
-// POST /api/oauth/free-pi/session/reset
 func (h *OAuthHandler) HandleFreePiSessionReset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// BytesPerPush reports how many bytes one push allocates in the steady state.
-// A full 50-entry ring array is ~7.2KB, so that is the number the fix removes;
-// what legitimately remains is the broadcast timer (hundreds of bytes).
 func bytesPerPush(t *testing.T, warmup, runs int, push func()) float64 {
 	t.Helper()
 	for range warmup {

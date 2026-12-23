@@ -64,14 +64,6 @@ func (h *OAuthHandler) HandleZedAuthorize(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// decodeZedBase64 decodes base64url that may or may not carry padding.
-//
-// Zed's native_app_signin redirect hands back the ciphertext as padded
-// base64url ("...==" at the end for a 2048-bit RSA block), while the
-// verifier we mint is unpadded. base64.RawURLEncoding rejects the "="
-// padding outright ("illegal base64 data at input byte N"), so decoding
-// only the raw form made every real browser callback fail. Try the padded
-// form first and fall back to the raw one.
 func decodeZedBase64(s string) ([]byte, error) {
 	if b, err := base64.URLEncoding.DecodeString(s); err == nil {
 		return b, nil
@@ -177,8 +169,6 @@ func plausibleZedToken(s string) bool {
 	return true
 }
 
-// HandleZedExchange decrypts the callback token and stores the connection.
-// POST /api/oauth/zed/exchange
 func (h *OAuthHandler) HandleZedExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code         string `json:"code"`

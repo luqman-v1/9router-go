@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// deepSeekProbeBody builds the users/current envelope the probe reads. The web
-// API nests the access token under data.biz_data.
 func deepSeekProbeBody(token string) []byte {
 	return mustMarshalJSON(map[string]any{
 		"code": 0,
@@ -19,11 +17,6 @@ func deepSeekProbeBody(token string) []byte {
 	})
 }
 
-// deepSeekProbeErrorBody builds the HTTP-200-with-a-code rejection this API uses
-// for a dead credential.
-
-// deepSeekProbeMuteBody is the account-level enforcement, which this API answers
-// with HTTP 200: the credential is fine and the account is punished.
 func deepSeekProbeMuteBody() []byte {
 	return mustMarshalJSON(map[string]any{
 		"code": 0,
@@ -34,8 +27,6 @@ func deepSeekProbeMuteBody() []byte {
 	})
 }
 
-// deepSeekProbeErrorBody builds the HTTP-200-with-a-code rejection this API uses
-// for a dead credential.
 func deepSeekProbeErrorBody(code int) []byte {
 	return mustMarshalJSON(map[string]any{"code": code, "msg": "Authorization Failed"})
 }
@@ -435,8 +426,6 @@ func TestValidateDeepSeekWebNormalizesJSONCookieExport(t *testing.T) {
 	}
 }
 
-// quoteJSON renders a Go string as a JSON string literal, for the raw request
-// bodies these tests post.
 func quoteJSON(s string) string {
 	encoded, err := json.Marshal(s)
 	if err != nil {

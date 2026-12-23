@@ -59,8 +59,6 @@ func echoUpstream(t *testing.T, captured *string) *httptest.Server {
 	}))
 }
 
-// capturedOpenAISystemText extracts the system message text from an OpenAI
-// chat-completions request body.
 func capturedOpenAISystemText(body string) string {
 	var req map[string]any
 	if err := json.Unmarshal([]byte(body), &req); err != nil {

@@ -105,7 +105,6 @@ func requireLiveOK(t *testing.T, code int, body string) {
 	}
 }
 
-// requireLiveSSE asserts a streamed live response carried real SSE frames.
 func requireLiveSSE(t *testing.T, code int, body string) {
 	t.Helper()
 	requireLiveOK(t, code, body)

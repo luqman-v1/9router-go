@@ -14,14 +14,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Regression coverage for the Gemini media 404s: every stored baseUrl
-// spelling must resolve to the native …/v1beta root (image/TTS/STT) or the
-// OpenAI-compatible …/v1beta/openai/embeddings lane, with the x-goog-api-key
-// header. Before this fix a bare-host or /v1 base dialled /models/… or
-// /v1/models/…, TTS/STT dialled …/openai/v1/audio/…, and the native lane sent
-// Bearer — Google answers those spellings 404/401 where the correct spelling
-// answers the invalid-key 400 (probed live against the production host).
-
 func TestGeminiNativeBaseNormalization(t *testing.T) {
 	cases := []struct {
 		name string

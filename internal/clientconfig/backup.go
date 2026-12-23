@@ -24,14 +24,6 @@ const (
 	backupStamp = "20060102T150405.000000000Z"
 )
 
-// writeExclusiveBackup writes content to a new "<target>.bak.<stamp>" and
-// returns its relative name. It never overwrites: a taken name is skipped, so
-// two runs in the same nanosecond produce two files.
-//
-// content comes from the caller's already-parsed buffer, not from re-reading
-// the target. That closes the window between "read to parse" and "read to back
-// up", and means a backup can never be captured from a file that changed
-// underneath the parser.
 func writeExclusiveBackup(r rootFS, relTarget string, content []byte, now func() time.Time) (string, error) {
 	stamp := now().UTC().Format(backupStamp)
 	for i := 0; i < backupAttempts; i++ {

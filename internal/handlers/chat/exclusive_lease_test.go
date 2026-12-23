@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// buildLeaseRequest assembles the request an exclusive-lease client sends:
-// the lease headers plus the authenticated key the middleware resolved.
 func buildLeaseRequest(t *testing.T, key *models.APIKey, owner, generation string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)

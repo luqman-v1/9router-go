@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// seedProbePool inserts one active proxy pool the way the dashboard's create
-// route does, so proxy resolution reads a realistic row.
 func seedProbePool(t *testing.T, repo *db.Repo, id, proxyURL string) {
 	t.Helper()
 	data := `{"name":"` + id + `","proxyUrl":"` + proxyURL + `"}`
@@ -23,8 +21,6 @@ func seedProbePool(t *testing.T, repo *db.Repo, id, proxyURL string) {
 	}
 }
 
-// stubProbeDoWithClient replaces the probe HTTP call and records the client
-// the probe context carried — that is where the resolved proxy lives.
 func stubProbeDoWithClient(t *testing.T, fn func(client *http.Client) (int, []byte)) {
 	t.Helper()
 	orig := validateProbeDo

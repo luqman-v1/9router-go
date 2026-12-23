@@ -1,9 +1,5 @@
 package executor
 
-// Zed's request building: the envelope that wraps the provider-native body,
-// and the per-provider bodies (Anthropic Messages, OpenAI Responses, Gemini)
-// that go inside it.
-
 import (
 	"bytes"
 	"fmt"
@@ -79,13 +75,6 @@ func BuildZedCompletionBody(openAIRequest []byte, wire ZedWireModel, threadID st
 	return payload, nil
 }
 
-// zedClaudeProviderRequest builds the Anthropic Messages body nested in the
-// envelope. The OpenAI→Claude request conversion is the repo's own
-// (EnsureClaudeMessagesFor), so tools, tool_choice, system extraction and the
-// alternating-role invariant behave exactly as they do on every other
-// Claude-shaped lane. The lane id "zed" (not the wire provider "anthropic") is
-// the one consulted for the thinking shape: capabilities pins claude-haiku-5-5
-// to adaptive thinking on this lane, which another provider's row would not see.
 func zedClaudeProviderRequest(openAIBody []byte, model string) (map[string]any, error) {
 	claudeBody := openAIBody
 	if !zedBodyIsClaude(openAIBody) {
@@ -125,9 +114,6 @@ func zedClaudeProviderRequest(openAIBody []byte, model string) (map[string]any, 
 	return body, nil
 }
 
-// zedBodyIsClaude reports whether a body is already a Claude Messages request
-// rather than an OpenAI chat one. A /v1/messages client's body reaches the
-// executor untouched, and converting it again would double-encode it.
 func zedBodyIsClaude(body []byte) bool {
 	var probe map[string]any
 	if err := json.Unmarshal(body, &probe); err != nil {
@@ -140,8 +126,6 @@ func zedBodyIsClaude(body []byte) bool {
 	return ok
 }
 
-// zedNormalizeClaudeContent rewrites a message's content into the block array
-// the Messages API requires.
 func zedNormalizeClaudeContent(msg map[string]any) {
 	content, ok := msg["content"]
 	if !ok || content == nil {

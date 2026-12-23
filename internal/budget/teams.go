@@ -7,18 +7,10 @@ import (
 	"time"
 )
 
-// Team budget cadence (issue #2676): the 1d/7d/30d shared windows a team
-// spends against. Unlike the per-key periods above, a team window is anchored
-// at the instant the budget was enabled — not a calendar boundary — and rolls
-// by whole durations from there, so editing the cap mid-window never restarts
-// the window. The reset instant lives on the team row; this file only shapes
-// the interval and reads it forward.
-
 // TeamDurations are the accepted team budget durations, in the shape the
 // teams table stores.
 var TeamDurations = []string{"1d", "7d", "30d"}
 
-// teamDurationMillis maps a duration to its window length in milliseconds.
 var teamDurationMillis = map[string]int64{
 	"1d":  24 * 60 * 60 * 1000,
 	"7d":  7 * 24 * 60 * 60 * 1000,
@@ -78,7 +70,6 @@ type TeamLimits struct {
 	LimitMicros int64
 }
 
-// Armed reports whether a team budget is configured.
 func (l TeamLimits) Armed() bool { return l.LimitMicros > 0 }
 
 // USDToMicros converts a USD amount to integer micros, saturating rather

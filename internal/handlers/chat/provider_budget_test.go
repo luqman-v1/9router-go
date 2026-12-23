@@ -11,11 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Per-provider spend budget (issue #2689), request side. The budget is the
-// third node-state fact beside the contract expiry and the lifetime token
-// quota: a hard cutoff excludes the node (402 once no candidate is left), a
-// soft ceiling only warns on the response the node serves.
-
 func seedProviderBudgetSpend(t *testing.T, repo *db.Repo, provider string, cost float64, prompt, completion int) {
 	t.Helper()
 	if err := repo.InsertUsageHistory(

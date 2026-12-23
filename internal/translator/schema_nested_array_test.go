@@ -191,9 +191,6 @@ func TestCleanParametersSchema_NestedArrayItems(t *testing.T) {
 	}
 }
 
-// assertNoUntypedArrayItems walks every schema node and fails on an array whose
-// items schema is missing, not an object, or carries no type — the three shapes
-// Gemini reports as "...items: missing field." / "...items.items: missing field."
 func assertNoUntypedArrayItems(t *testing.T, node any) {
 	t.Helper()
 	switch v := node.(type) {

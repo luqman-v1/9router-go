@@ -11,13 +11,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// freePiConnectionForAd resolves a free-pi connection and its credential.
-//
-// The session id comes back too: free-pi's ad endpoints are part of the same
-// logical session as the completions, and the official CLI sends x-session-id on
-// /ads/next and /ads/impression for exactly that reason (free-pi-cli
-// src/vendor/pi-ads/api.ts). Sending an ad request without it leaves the
-// impression attributed to no session at all.
 func (h *DashboardHandler) freePiConnectionForAd(connID string) (baseURL, token, sessionID string, ok bool) {
 	if h.Repo == nil || connID == "" {
 		return "", "", "", false
@@ -39,26 +32,10 @@ func (h *DashboardHandler) freePiConnectionForAd(connID string) (baseURL, token,
 	return base, token, freePiAdSessionID(token, data), true
 }
 
-// freePiAdSessionID is the session id the ad endpoints must carry.
-//
-// It is the same derivation the executor uses, via executor.FreePiSessionID, so
-// the creative is fetched under the session the completions use. An ad fetched
-// under a different id would be attributed to a session that never ran the
-// conversation.
-//
-// Derived unconditionally, never read from connection data: the executor no
-// longer honours a stored id, so preferring one here would report an impression
-// under a session the completions are not using.
 func freePiAdSessionID(token string, _ map[string]any) string {
 	return executor.FreePiSessionID(token)
 }
 
-// HandleGetFreePiAd serves the current banner creative for one connection.
-//
-// GET /api/free-pi/ad?connectionId=…
-//
-// Serving it stores it, which is what lets the impression endpoint verify that
-// the ad it is asked to report is one it actually handed out.
 func (h *DashboardHandler) HandleGetFreePiAd(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -99,13 +76,6 @@ func (h *DashboardHandler) HandleGetFreePiAd(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ad": ad})
 }
 
-// HandleFreePiImpression records that a served creative was actually painted.
-//
-// POST /api/free-pi/ad/impression {connectionId, adId}
-//
-// This is the only path that reports an impression, it requires the id of an ad
-// this server served, and it consumes that serving — so a client cannot report
-// an ad it was never shown, nor report the same view twice.
 func (h *DashboardHandler) HandleFreePiImpression(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

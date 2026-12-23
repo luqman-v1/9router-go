@@ -88,8 +88,6 @@ var (
 	agWeeklyAt    = make(map[string]time.Time)
 )
 
-// applyActiveStrikeBlocks re-asserts active 15m strike blocks into quotas so a fresh
-// optimistic quota reading cannot resurrect a pair we just circuit-broke (#3714).
 func applyActiveStrikeBlocks(connectionID string, quotas map[string]AntigravityModelQuota) map[string]AntigravityModelQuota {
 	now := time.Now().UTC()
 	agStrikeMu.Lock()
@@ -207,8 +205,6 @@ func NoteAntigravityModelNotFound(connectionID, model string) {
 	log.Warn("ag_quota", "upstream does not serve model", "connection", shortConnID(connectionID), "model", model)
 }
 
-// sweepAgRosterMissLocked drops parks whose window has passed. The caller holds
-// the write lock.
 func sweepAgRosterMissLocked(now time.Time) {
 	for key, until := range agRosterMissBlocked {
 		if !until.After(now) {
@@ -341,8 +337,6 @@ func IsAntigravityModelBlocked(connectionID, model string) bool {
 	return false
 }
 
-// quotaEntryExhausted reports whether a cached quota entry means "do not route
-// here until reset".
 func quotaEntryExhausted(q AntigravityModelQuota, now time.Time) bool {
 	return q.RemainingPercentage <= 0 && !q.ResetAt.IsZero() && q.ResetAt.After(now)
 }

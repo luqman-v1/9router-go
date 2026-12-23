@@ -1,9 +1,5 @@
 package executor
 
-// Zed's Gemini lane: the provider body nested in the envelope, and the
-// aggregation of a Gemini event stream into the single document a
-// non-streaming client expects.
-
 import (
 	"bytes"
 	"fmt"
@@ -14,12 +10,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// zedAggregateGeminiSSE folds a Gemini event stream into the single document
-// a non-streaming client expects.
-//
-// The text is concatenated across the events, not taken from the last one:
-// a thinking model emits the answer first and then a terminal event whose
-// part carries no text, so keeping the last event would drop the answer.
 func zedAggregateGeminiSSE(raw []byte) []byte {
 	var (
 		texts    []string
@@ -96,11 +86,6 @@ func zedAggregateGeminiSSE(raw []byte) []byte {
 	return out
 }
 
-// zedGoogleProviderRequest builds the Google (Gemini) body nested in the
-// envelope. Zed's google provider speaks the Gemini dialect — "contents" with
-// "parts", and the generation settings under "generationConfig" — which the
-// repository's own OpenAI→Gemini converter already produces. apiKeyID scopes
-// the thought-signature lookup; Zed sends no session header of its own.
 func zedGoogleProviderRequest(openAIBody []byte, model string, apiKeyID string) (map[string]any, error) {
 	converted, err := translator.TranslateOpenAIToGeminiWithSession(openAIBody, "", apiKeyID)
 	if err != nil {

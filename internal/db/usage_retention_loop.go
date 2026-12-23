@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// Retention runs on a timer rather than per request: pruning is a disk-space
-// concern, and a request-path prune would put a write transaction in front of
-// every inference call.
 const (
 	retentionInitialDelay = 60 * time.Second
 	retentionInterval     = 6 * time.Hour
@@ -70,14 +67,6 @@ func StartRetentionLoop(ctx context.Context, repo *Repo, retention time.Duration
 	}()
 }
 
-// runRetentionPass runs one tick of the retention loop: requestDetails always,
-// the usage ledger only when the operator has asked for it.
-//
-// Both prunes share a deadline and one PRAGMA optimize, so a pass that removes
-// rows leaves the planner's statistics describing the tables it now serves. Keep
-// that call here rather than inside either prune: the prune methods are also
-// called from the dashboard, and optimising once per table would analyse twice
-// for one deletion.
 func runRetentionPass(ctx context.Context, repo *Repo, defaultRetention time.Duration) {
 	passCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -111,9 +100,6 @@ func runRetentionPass(ctx context.Context, repo *Repo, defaultRetention time.Dur
 	}
 }
 
-// pruneRequestDetailRows runs the diagnostics prune and reports whether it
-// removed anything. A failure is logged and reported as "no work", because one
-// failing table must not stop the pass from reaching the other.
 func pruneRequestDetailRows(passCtx, ctx context.Context, repo *Repo, retention time.Duration, maxRows int) bool {
 	result, err := repo.PruneRequestDetails(passCtx, retention, maxRows)
 	if err != nil {
@@ -130,12 +116,6 @@ func pruneRequestDetailRows(passCtx, ctx context.Context, repo *Repo, retention 
 	return true
 }
 
-// pruneUsageLedgerRows runs the ledger prune when the operator has configured a
-// window for it. days <= 0 means the ledger is kept forever, which is the
-// default: nothing is read and nothing is deleted.
-//
-// The count is taken before the delete so the common case — a window that holds
-// nothing yet — costs one indexed COUNT and stays silent in the log.
 func pruneUsageLedgerRows(passCtx, ctx context.Context, repo *Repo, days int) bool {
 	if days <= 0 {
 		return false
@@ -163,10 +143,6 @@ func pruneUsageLedgerRows(passCtx, ctx context.Context, repo *Repo, days int) bo
 	return result.Rows > 0
 }
 
-// pruneSpamRequests prunes the per-request spam capture (issue #2661). Always
-// on: the table exists to serve the ranking's windows, the longest of which is
-// 30 days, so rows past DefaultSpamRequestRetention can never serve a read and
-// would only grow the database on the small box this targets.
 func pruneSpamRequests(passCtx, ctx context.Context, repo *Repo) bool {
 	cutoff := time.Now().Add(-DefaultSpamRequestRetention)
 	removed, err := repo.PruneSpamRequests(passCtx, cutoff)

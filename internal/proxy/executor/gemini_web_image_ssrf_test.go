@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// geminiWebTestImage is a byte string that reads as a PNG to both the upload
-// and a content sniff, so a resolved image is never rejected for its shape.
 var geminiWebTestImage = []byte("\x89PNG\r\n\x1a\n" + "0000000000")
 
 // TestGeminiWebResolveImageRefusesPrivateAddresses pins the pre-flight.

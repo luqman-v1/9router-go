@@ -21,8 +21,6 @@ func NewFileHandler(repo *db.Repo) *FileHandler {
 	return &FileHandler{repo: repo}
 }
 
-// HandleCreateFile handles POST /v1/files and POST /files
-// Accepts multipart/form-data with "file" field and optional "purpose" field.
 func (h *FileHandler) HandleCreateFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -84,7 +82,6 @@ func (h *FileHandler) HandleCreateFile(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusCreated, response)
 }
 
-// HandleListFiles handles GET /v1/files and GET /files
 func (h *FileHandler) HandleListFiles(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -116,7 +113,6 @@ func (h *FileHandler) HandleListFiles(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, response)
 }
 
-// HandleGetFile handles GET /v1/files/{file_id} and GET /files/{file_id}
 func (h *FileHandler) HandleGetFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -151,7 +147,6 @@ func (h *FileHandler) HandleGetFile(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, response)
 }
 
-// HandleGetFileContent handles GET /v1/files/{file_id}/content and GET /files/{file_id}/content
 func (h *FileHandler) HandleGetFileContent(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -178,7 +173,6 @@ func (h *FileHandler) HandleGetFileContent(w http.ResponseWriter, r *http.Reques
 	_, _ = w.Write(content)
 }
 
-// HandleDeleteFile handles DELETE /v1/files/{file_id} and DELETE /files/{file_id}
 func (h *FileHandler) HandleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 

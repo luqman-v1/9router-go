@@ -13,7 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// longDecodeOpenAIBody is the request the follower re-sends on every hop.
 const longDecodeOpenAIBody = `{"model":"gemini-4-hydrogen-high","messages":[{"role":"user","content":"prove it"}],"max_tokens":262144}`
 
 // relayLongDecodeStream runs one turn through the streaming hop follower against
@@ -83,7 +82,6 @@ func relayLongDecodeStream(t *testing.T, hops [][]string) (events []map[string]a
 	return parsed, wire
 }
 
-// longDecodeEventText joins the text of every candidate part of one event.
 func longDecodeEventText(event map[string]any) string {
 	var text strings.Builder
 	cands, _ := event["candidates"].([]any)
@@ -101,7 +99,6 @@ func longDecodeEventText(event map[string]any) string {
 	return text.String()
 }
 
-// longDecodeEventReason returns the first candidate's finishReason.
 func longDecodeEventReason(event map[string]any) string {
 	cands, _ := event["candidates"].([]any)
 	if len(cands) == 0 {
@@ -308,7 +305,6 @@ func TestLongDecodeStreamHopFailureTruncates(t *testing.T) {
 	}
 }
 
-// mustMarshalJSON renders a value for a substring assertion.
 func mustMarshalJSON(t *testing.T, v any) string {
 	t.Helper()
 	out, err := json.Marshal(v, json.Deterministic(true))

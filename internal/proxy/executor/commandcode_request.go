@@ -172,11 +172,6 @@ func commandcodeToolResultMessage(msg map[string]any, toolCallNames map[string]s
 	}
 }
 
-// commandcodeIsFailedToolResult reads the two spellings a failed tool
-// execution carries: the boolean is_error flag (Claude Code) and the
-// status:"error" marker (OpenAI-agents style). Both are written by clients
-// this gateway fronts; a truthy string spelling is accepted alongside the
-// bool because the field rides arbitrary client JSON.
 func commandcodeIsFailedToolResult(msg map[string]any) bool {
 	if v, ok := msg["is_error"]; ok {
 		switch t := v.(type) {
@@ -374,9 +369,6 @@ func commandcodeConvertMessages(rawMsgs []any) (messages []any, system string) {
 	return converted, strings.Join(systemTexts, "\n\n")
 }
 
-// commandCodeMaxTokensLimit is the ceiling the live /alpha/generate endpoint
-// enforces on params.max_tokens. A larger budget is rejected with a 400, so
-// an over-limit client budget is clamped down to it rather than forwarded.
 const commandCodeMaxTokensLimit = 200000
 
 // commandcodeMaxTokens mirrors upstream `body.max_tokens ?? body.max_output_tokens

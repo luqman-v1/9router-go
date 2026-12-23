@@ -8,12 +8,8 @@ import (
 	"testing"
 )
 
-// mdLinkRe matches an inline markdown link and captures its destination, so a
-// test can audit where a link points without a markdown parser.
 var mdLinkRe = regexp.MustCompile(`\[[^\]]*\]\(([^)\s]+)\)`)
 
-// projectCSS is the stylesheet shared with the project page. The tests read it
-// to keep a wiki-only rule from leaking into a page that has no sidebar.
 var projectCSS = func() string {
 	b, err := os.ReadFile(filepath.Join("..", "..", "site", "style.css"))
 	if err != nil {
@@ -22,8 +18,6 @@ var projectCSS = func() string {
 	return string(b)
 }()
 
-// teamMarkdown is the contributors page, read by the test that checks the roster
-// is complete and real.
 var teamMarkdown = func() string {
 	b, err := os.ReadFile(filepath.Join("..", "..", "wiki", "team.md"))
 	if err != nil {
@@ -733,7 +727,6 @@ func TestShellDoesNotBoundTheStickySidebar(t *testing.T) {
 	}
 }
 
-// cssRule returns the body of the first CSS rule whose selector is exactly sel.
 func cssRule(t *testing.T, css, sel string) string {
 	t.Helper()
 	at := strings.Index(css, sel+" {")
@@ -907,8 +900,6 @@ func TestSearchDialogIsOutsideTheSidebar(t *testing.T) {
 	}
 }
 
-// renderCalls returns every `render(...)` call site in the template, so a test
-// can audit them without pinning the exact spelling of the argument.
 var renderCallRe = regexp.MustCompile(`render\([^)]*\)`)
 
 func renderCalls(tmpl string) []string {
@@ -923,9 +914,6 @@ func renderCalls(tmpl string) []string {
 	return calls
 }
 
-// The wiki-main rule is the one that decides the article column's width, so the
-// test looks for its declarations rather than a formatted block — a comment
-// between the selector and min-width would otherwise read as a missing rule.
 func wikiMainRule(t *testing.T) string {
 	t.Helper()
 	start := strings.Index(wikiTemplate, ".wiki-main {")
@@ -1214,14 +1202,6 @@ func TestAnchorIDMatchesGoldmarkOutput(t *testing.T) {
 		t.Errorf("index anchor does not match published id %q", publishedID)
 	}
 }
-
-// The desktop nav is taller than a short window, so it has to scroll on its
-// own. Without a height bound plus overflow, the sticky sidebar spills past
-// the fold with no way to reach the lower links — the page scrolls, the sidebar
-// does not, and the last entries are simply gone.
-// Measured before the fix: 21 links, sidebar 1103px tall against a 600px
-// viewport, overflow-y visible. After the first attempt it still failed: the
-// box was 680px against a 700px column, so it stopped 20px short of the bottom.
 
 // The wiki's "new" badge marks pages that document a release newer than the one
 // the wiki was built from, so a reader does not take an experimental flag as the

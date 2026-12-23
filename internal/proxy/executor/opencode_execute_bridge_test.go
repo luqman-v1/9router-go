@@ -10,7 +10,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// chunkLine serializes one SSE data frame from a decoded value.
 func chunkLine(t *testing.T, v any) string {
 	t.Helper()
 	encoded, err := json.Marshal(v)
@@ -20,7 +19,6 @@ func chunkLine(t *testing.T, v any) string {
 	return "data: " + string(encoded) + "\n\n"
 }
 
-// callDelta builds a tool_calls delta for chunkLine.
 func callDelta(frags ...map[string]any) map[string]any {
 	anyFrags := make([]any, len(frags))
 	for i, f := range frags {

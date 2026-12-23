@@ -104,9 +104,6 @@ func IsLocalByDesign(provider string) bool {
 	return false
 }
 
-// ResolveStallTimeout returns the stall timeout for this provider config.
-// If c != nil && c.StallTimeoutMs > 0, returns time.Duration(c.StallTimeoutMs) * time.Millisecond.
-// Otherwise returns defaultTimeout.
 func (c *ProviderConfig) ResolveStallTimeout(defaultTimeout time.Duration) time.Duration {
 	if c != nil && c.StallTimeoutMs > 0 {
 		return time.Duration(c.StallTimeoutMs) * time.Millisecond

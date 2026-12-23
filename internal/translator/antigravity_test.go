@@ -112,7 +112,6 @@ func TestCloakAntigravityRequest_WebSearchGetsRenamed(t *testing.T) {
 	}
 }
 
-// num extracts a float64 from a JSON-decoded number (int or float64).
 func num(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
@@ -1617,9 +1616,6 @@ func TestIsBareResourceExhausted(t *testing.T) {
 	}
 }
 
-// isBareResourceExhaustedTestHelper mirrors the logic of isBareResourceExhausted
-// in the proxy package, since that function is unexported. This test lives in
-// the translator package to verify the gate contract.
 func isBareResourceExhaustedTestHelper(body []byte) bool {
 	s := string(body)
 	if !strings.Contains(s, "RESOURCE_EXHAUSTED") {
@@ -1687,10 +1683,6 @@ func TestHardenAntigravityRequest_HydrogenCapLift(t *testing.T) {
 	}
 }
 
-// hardenAntigravityRequestForTest calls hardenAntigravityRequest (unexported)
-// via the exported WrapForAntigravity path, which is the only public entry
-// point. This helper wraps the body in an Antigravity envelope, extracts the
-// inner request, and verifies the cap.
 func hardenAntigravityRequestForTest(t *testing.T, geminiBody string, modelName string) []byte {
 	t.Helper()
 	wrapped, err := translator.WrapForAntigravity([]byte(geminiBody), "proj-1", modelName)

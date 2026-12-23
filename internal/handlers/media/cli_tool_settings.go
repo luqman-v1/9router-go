@@ -27,9 +27,6 @@ import (
 // id is resolved through clientconfig.Resolve so an unknown name is a 404 that
 // lists what is accepted rather than a silent no-op.
 
-// cliToolSettingsRequest is the POST body every adapter accepts. Tiers carries
-// the per-tier model overrides only claude uses; an adapter that has no tiers
-// ignores it.
 type cliToolSettingsRequest struct {
 	BaseURL           string            `json:"baseUrl"`
 	APIKey            string            `json:"apiKey"`
@@ -66,7 +63,6 @@ func NewCLIToolHandler(chat *chathandlers.ChatHandler, repo *db.Repo) *CLIToolHa
 	return &CLIToolHandler{chat: chat, repo: repo}
 }
 
-// toolFromPath pulls the client id out of "/api/cli-tools/<tool>-settings".
 func toolFromPath(path string) string {
 	const prefix = "/api/cli-tools/"
 	i := strings.Index(path, prefix)
@@ -78,7 +74,6 @@ func toolFromPath(path string) string {
 	return strings.TrimSuffix(rest, "/")
 }
 
-// resolveTool turns the path segment into an adapter.
 func (h *CLIToolHandler) resolveTool(w http.ResponseWriter, r *http.Request) (clientconfig.Adapter, bool) {
 	name := toolFromPath(r.URL.Path)
 	if name == "" {
@@ -95,11 +90,6 @@ func (h *CLIToolHandler) resolveTool(w http.ResponseWriter, r *http.Request) (cl
 	return adapter, true
 }
 
-// installedFor reports whether the client is present on this machine: its
-// binary is on PATH, or its config file already exists. Paths() only says where
-// the file *would* be — it resolves a path without touching the disk — so
-// treating a non-empty list as "installed" reported every client as installed
-// on a clean machine.
 func installedFor(adapter clientconfig.Adapter) bool {
 	if _, err := exec.LookPath(adapter.ID()); err == nil {
 		return true
@@ -116,12 +106,6 @@ func installedFor(adapter clientconfig.Adapter) bool {
 	return false
 }
 
-// HandleCLIToolGet serves GET /api/cli-tools/{tool}-settings: what the adapter
-// would write, resolved against the operator's home directory.
-//
-// It reports Plan rather than reading the client's file back, because the
-// adapters own the write direction; a read-back would need a second parser per
-// dialect and would disagree with Apply the first time they drifted.
 func (h *CLIToolHandler) HandleCLIToolGet(w http.ResponseWriter, r *http.Request) {
 	adapter, ok := h.resolveTool(w, r)
 	if !ok {
@@ -178,9 +162,6 @@ func (h *CLIToolHandler) HandleCLIToolGet(w http.ResponseWriter, r *http.Request
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// planFiles serializes the plan's edits without leaking the credential: the
-// API key is a value the plan carries, and this route is served to a caller
-// that may only be reading.
 func planFiles(plan []clientconfig.FilePlan) []map[string]any {
 	out := make([]map[string]any, 0, len(plan))
 	for _, fp := range plan {
@@ -198,7 +179,6 @@ func planFiles(plan []clientconfig.FilePlan) []map[string]any {
 	return out
 }
 
-// HandleCLIToolPost serves POST /api/cli-tools/{tool}-settings.
 func (h *CLIToolHandler) HandleCLIToolPost(w http.ResponseWriter, r *http.Request) {
 	adapter, ok := h.resolveTool(w, r)
 	if !ok {
@@ -248,7 +228,6 @@ func (h *CLIToolHandler) HandleCLIToolPost(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// HandleCLIToolDelete serves DELETE /api/cli-tools/{tool}-settings.
 func (h *CLIToolHandler) HandleCLIToolDelete(w http.ResponseWriter, r *http.Request) {
 	adapter, ok := h.resolveTool(w, r)
 	if !ok {
@@ -290,8 +269,6 @@ func (h *CLIToolHandler) HandleCLIToolDelete(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// optionsFromQuery builds the read-only options GET needs: a caller may point
-// the resolution at another home directory for a preview.
 func optionsFromQuery(r *http.Request) clientconfig.Options {
 	q := r.URL.Query()
 	return clientconfig.Options{
@@ -302,12 +279,6 @@ func optionsFromQuery(r *http.Request) clientconfig.Options {
 	}
 }
 
-// attachModelLimits resolves the token capacity the gateway publishes for each
-// named model and stores it on the options. The lookup runs against the same
-// catalog /v1/models serves (catalog mode: static registry plus custom models,
-// no live-catalog network round trips), matched by exact id first and then by
-// bare model name, so "glm/glm-5.3" and "glm-5.3" both land. A model the
-// catalog does not know simply stays absent: the adapters fall back.
 func (h *CLIToolHandler) attachModelLimits(ctx context.Context, opts *clientconfig.Options, models ...string) {
 	if h.chat == nil {
 		return
@@ -375,8 +346,6 @@ func (h *CLIToolHandler) attachModelLimits(ctx context.Context, opts *clientconf
 	}
 }
 
-// trimLevelSuffix removes the "(level)" intent suffix a model id may carry
-// ("glm-5.3(high)"): it is a request override, not part of the catalog id.
 func trimLevelSuffix(model string) string {
 	open := strings.LastIndexByte(model, '(')
 	if open <= 0 || !strings.HasSuffix(model, ")") {

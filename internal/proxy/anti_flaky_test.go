@@ -119,7 +119,6 @@ func TestFlakyResponseErrorReason(t *testing.T) {
 	}
 }
 
-// jsonString quotes text as a JSON string literal for a test body.
 func jsonString(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')

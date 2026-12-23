@@ -82,10 +82,6 @@ func deriveOpencodeSession(rawSession, clientTool, connID string) string {
 	return proxy.TranslateOpenCodeSessionID(raw, clientTool)
 }
 
-// museSparkOutputBudgetFields are the three spellings an OpenAI-shaped request
-// may use for its output cap: Chat Completions' max_tokens, Responses'
-// max_output_tokens, and the OpenAI-compatible max_completion_tokens. A request
-// may arrive on either lane, so all three are clamped.
 var museSparkOutputBudgetFields = []string{"max_tokens", "max_output_tokens", "max_completion_tokens"}
 
 // clampMuseSparkOutputBudget raises a caller-set output budget to the floor for
@@ -103,10 +99,6 @@ func clampMuseSparkOutputBudget(m map[string]any, cleanModel string) []string {
 	return clampOutputBudget(m, true, providers.GetCapabilitiesForModel("opencode", cleanModel).MaxOutput)
 }
 
-// outputBudgetOf reads the numeric shape an output cap decodes to. A JSON
-// integer may arrive as int64, int or float64 depending on how the body was
-// decoded, so all three are accepted; a string ("1024") is not a budget and a
-// non-finite float is not one either.
 func outputBudgetOf(v any) (int64, bool) {
 	switch n := v.(type) {
 	case int64:
@@ -123,10 +115,6 @@ func outputBudgetOf(v any) (int64, bool) {
 	}
 }
 
-// museSparkEffortSuffix returns the reasoning effort a caller encoded in the
-// model id, e.g. "muse-spark-1.3(high)". The parenthesised level is 9router
-// request notation and never part of the wire id — which is why the callers
-// strip it before dispatch — but the intent it carried is still the caller's.
 func museSparkEffortSuffix(rawModel string) string {
 	open := strings.LastIndex(rawModel, "(")
 	if open == -1 || !strings.HasSuffix(rawModel, ")") {
@@ -141,8 +129,6 @@ func museSparkEffortSuffix(rawModel string) string {
 	}
 }
 
-// museSparkCleanModel reduces the model as the client asked for it to the
-// catalog id: no client prefix and no parenthesised request override.
 func museSparkCleanModel(model string) string {
 	id := strings.TrimPrefix(model, "oc/")
 	id = strings.TrimPrefix(id, "opencode-go/")
@@ -162,11 +148,6 @@ func opencodeGoDropsStop(model string) bool {
 	return strings.EqualFold(stripOpenCodePrefix(model), "muse-ember-1.1-free")
 }
 
-// normalizeMuseSparkResponsesBody reshapes an OpenAI Responses body for the
-// opencode /responses lanes: the Muse Spark ids it is named for, plus every
-// other model the go lane routes there (deepseek-v4*, grok-4.x, gpt-*-luna).
-// model is the id exactly as the client sent it (prefix and
-// "(level)" override included) so the request modifier survives the cleaning.
 func normalizeMuseSparkResponsesBody(body []byte, model string) ([]byte, error) {
 	cleanModel := museSparkCleanModel(model)
 
@@ -262,10 +243,6 @@ func normalizeMuseSparkResponsesBody(body []byte, model string) ([]byte, error) 
 	return marshalStable(m)
 }
 
-// ForwardOpencodeGo handles requests for opencode-go (paid tier).
-// opencodeGoInferenceBase rewrites a go-layout base URL to the v2 inference
-// gate's /inference/v1 prefix, mirroring opencodeInferenceBase for the
-// /zen/go/v1 layout. Custom endpoints pass through untouched.
 func opencodeGoInferenceBase(base string) string {
 	base = strings.TrimRight(base, "/")
 	base = strings.TrimSuffix(base, "/chat/completions")
@@ -285,12 +262,6 @@ func opencodeGoInferenceBase(base string) string {
 	}
 }
 
-// forwardOpencodeGoFree serves free-tier ids on the paid go lane. Keyed
-// requests for them 403, so they travel exactly like free-executor requests:
-// the inference gate, v2 fingerprint, public credentials. The gate prefix is
-// shared with the free executor (opencodeGoInferenceBase rewrites the go
-// layout onto /inference/openai/v1), so a free model the rosters publish as
-// Responses-only takes the same /responses lane.
 func forwardOpencodeGoFree(w http.ResponseWriter, req *Request, cleanModel string) error {
 	if isOpencodeResponsesModel(cleanModel) {
 		return forwardOpencodeResponses(w, req, "public", cleanModel, cleanModel,

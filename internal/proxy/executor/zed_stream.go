@@ -1,18 +1,5 @@
 package executor
 
-// Zed's completion stream is JSON Lines, not Server-Sent Events.
-//
-// Each line is one complete JSON object — the provider's native event
-// ("message_start", "content_block_delta", …) — and the lines are separated
-// by a single "\n". There is no "data:" prefix and no blank-line event
-// terminator, so the repository's SSE scanner reads the whole stream as one
-// payload and every translation fails on it.
-//
-// The adapter below rewrites the JSON Lines stream into the SSE framing the
-// existing bridges expect, without changing a single byte of the event
-// payloads themselves. The provider-native events are then translated by the
-// stock Claude and Codex bridges.
-
 import (
 	"bufio"
 	"bytes"
@@ -166,9 +153,6 @@ func firstZedStatusString(status map[string]any, keys ...string) string {
 	return ""
 }
 
-// zedLooksLikeJSONL reports whether a body is a JSON Lines stream rather than
-// an SSE one. A JSON Lines body starts with a JSON object; an SSE body starts
-// with "data:" or "event:".
 func zedLooksLikeJSONL(body []byte) bool {
 	trimmed := bytes.TrimLeft(body, " \t\r\n")
 	if len(trimmed) == 0 {
@@ -180,7 +164,6 @@ func zedLooksLikeJSONL(body []byte) bool {
 	return trimmed[0] == '{' || trimmed[0] == '['
 }
 
-// readAllFramed re-frames a complete JSON Lines body as SSE.
 func readAllFramed(body []byte) []byte {
 	framed, err := io.ReadAll(zedJSONLToSSE(bytes.NewReader(body)))
 	if err != nil {

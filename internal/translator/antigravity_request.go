@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// stripParenthesisedSuffix removes a trailing "(level)" from an id, if any.
 func stripParenthesisedSuffix(id string) string {
 	if idx := strings.Index(id, "("); idx != -1 && strings.HasSuffix(id, ")") {
 		return strings.TrimSpace(id[:idx])
@@ -20,9 +19,6 @@ func stripParenthesisedSuffix(id string) string {
 	return id
 }
 
-// antigravityUUIDFromSeed derives a deterministic RFC-4122-style UUID (v5-like)
-// from a seed string, matching the Next.js uuidFromSeed helper so trajectory and
-// conversation IDs are stable per session.
 func antigravityUUIDFromSeed(seed string) string {
 	h := sha256.Sum256([]byte(seed))
 	b := h[:16]
@@ -32,7 +28,6 @@ func antigravityUUIDFromSeed(seed string) string {
 	return fmt.Sprintf("%s-%s-%s-%s-%s", hex[0:8], hex[8:12], hex[12:16], hex[16:20], hex[20:32])
 }
 
-// antigravityNumericSessionID matches an id that is already an integer literal.
 var antigravityNumericSessionID = regexp.MustCompile(`^-?\d+$`)
 
 // AntigravityNumericSessionID ports upstream toNumericSessionId
@@ -64,8 +59,6 @@ func AntigravityNumericSessionID(sessionID string) string {
 // reject; the native client never sends them (upstream stripGemini4SamplingParams).
 var antigravitySamplingParams = [...]string{"temperature", "topP", "topK"}
 
-// antigravityBuildRequestID builds the IDE request ID in the same shape as the
-// Next.js reference: agent/<conversationId>/<ts>/<trajectoryId>/<step>.
 func antigravityBuildRequestID(sessionID, model, requestType string, contentCount int) string {
 	if sessionID == "" {
 		sessionID = "anonymous"
@@ -107,18 +100,10 @@ func antigravityIdentityForID(requestID, model string) (map[string]string, bool)
 	return antigravityIdentityLabels(parts[3], step, strings.Contains(strings.ToLower(model), "claude")), true
 }
 
-// isHydrogenModel reports whether modelName identifies a Gemini 4 Hydrogen
-// model. Hydrogen models have a 1M unified context window and can produce
-// completions well beyond the Antigravity cap, so they get a lifted
-// output-token ceiling and long-decode continuation hops.
 func isHydrogenModel(modelName string) bool {
 	return strings.Contains(strings.ToLower(modelName), "hydrogen")
 }
 
-// antigravityCanonicalThinkingLevel spells thinkingLevel with the enum casing
-// the official agy CLI uses ("HIGH", not "high"). It is a scoped byte-level
-// substitution on the JSON value only: re-marshalling the whole body here would
-// re-encode thought signatures on functionCall/thought parts and corrupt them.
 func antigravityCanonicalThinkingLevel(body []byte) []byte {
 	for _, level := range [...]string{"minimal", "low", "medium", "high", "xhigh"} {
 		old := []byte(`"thinkingLevel":"` + level + `"`)
@@ -130,13 +115,6 @@ func antigravityCanonicalThinkingLevel(body []byte) []byte {
 	return body
 }
 
-// hardenAntigravityRequest strips blacklisted thinking/reasoning fields Google
-// rejects and caps maxOutputTokens at the model-specific limit. For Hydrogen
-// (Gemini 4) models the cap is lifted to maxHydrogenOutputTokens to prevent
-// truncation of long decode responses. For all other
-// models it caps at maxAntigravityOutputTokens. It leaves the request
-// byte-for-byte intact when nothing needs changing so thought signatures
-// on functionCall/thought parts are never re-encoded (which would corrupt them).
 func hardenAntigravityRequest(geminiBody []byte, modelName string) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(geminiBody, &m); err != nil {
@@ -379,8 +357,6 @@ func fixAntigravityContents(req *GeminiRequest, model string) bool {
 	return false
 }
 
-// ensureAntigravityIdentity prepends the official Antigravity 2.33.0 identity to
-// systemInstruction.parts unless it is already present.
 func ensureAntigravityIdentity(req *GeminiRequest) {
 	if req == nil {
 		return

@@ -60,7 +60,7 @@ func TestProbe2789_ToolCallsThroughCombo(t *testing.T) {
 
 	t.Run("claude lane", func(t *testing.T) {
 		res := env.Post(t, "/v1/messages", map[string]any{
-			"model":     "probe-combo",
+			"model":      "probe-combo",
 			"max_tokens": 256,
 			"messages": []map[string]any{
 				{"role": "user", "content": "list the files"},

@@ -21,7 +21,6 @@ const (
 	maxHeadroomDashboardHTMLBytes = 8 << 20
 )
 
-// hopByHopHeaders are stripped from both forwarded requests and responses.
 var hopByHopHeaders = map[string]bool{
 	"connection":          true,
 	"keep-alive":          true,
@@ -33,8 +32,6 @@ var hopByHopHeaders = map[string]bool{
 	"upgrade":             true,
 }
 
-// proxyLoopbackHosts is the narrower loopback set used by the reverse-proxy
-// SSRF guard (0.0.0.0 is loopback for start/status, but still strips creds).
 var proxyLoopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
 
 // HeadroomHandler manages the external Headroom (token compression) proxy
@@ -75,7 +72,6 @@ func NewHeadroomHandler(repo *db.Repo) *HeadroomHandler {
 	}
 }
 
-// writeHeadroomError writes the flat {error, code} shape the dashboard parses.
 func writeHeadroomError(w http.ResponseWriter, status int, message, code string) {
 	body := map[string]any{"error": message}
 	if code != "" {
@@ -84,8 +80,6 @@ func writeHeadroomError(w http.ResponseWriter, status int, message, code string)
 	handlerutil.WriteJSON(w, status, body)
 }
 
-// HandleMCP serves the built-in headroom engine's MCP endpoint (POST /mcp):
-// JSON-RPC 2.0 tools for compression and stats.
 func (h *HeadroomHandler) HandleMCP(w http.ResponseWriter, r *http.Request) {
 	h.mcp.HandlePOST(w, r)
 }
@@ -112,12 +106,10 @@ func (h *HeadroomHandler) headroomFlags() (codeAware, kompress bool) {
 	return s.HeadroomCodeAware, s.HeadroomKompress
 }
 
-// HandleHeadroomStart starts the Headroom proxy (POST /headroom/start).
 func (h *HeadroomHandler) HandleHeadroomStart(w http.ResponseWriter, r *http.Request) {
 	h.handleHeadroomStart(w, r, false)
 }
 
-// HandleHeadroomRestart stops and restarts the proxy (POST /headroom/restart).
 func (h *HeadroomHandler) HandleHeadroomRestart(w http.ResponseWriter, r *http.Request) {
 	h.handleHeadroomStart(w, r, true)
 }
@@ -158,7 +150,6 @@ func (h *HeadroomHandler) handleHeadroomStart(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// HandleHeadroomStop stops the proxy (POST /headroom/stop).
 func (h *HeadroomHandler) HandleHeadroomStop(w http.ResponseWriter, r *http.Request) {
 	res, err := headroom.StopHeadroomProxy(h.DataDir)
 	if err != nil {
@@ -172,12 +163,6 @@ func (h *HeadroomHandler) HandleHeadroomStop(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, status, res)
 }
 
-// HandleHeadroomStatus reports proxy install/running state (GET /headroom/status).
-//
-// engine reports which engine compression will actually use, read from settings
-// rather than inferred from install state: the built-in engine works whether or
-// not a Python proxy is installed, so an "installed: false" line must not read
-// as "compression is off".
 func (h *HeadroomHandler) HandleHeadroomStatus(w http.ResponseWriter, r *http.Request) {
 	hurl := h.headroomURL()
 	status := headroom.GetHeadroomStatus(hurl)
@@ -192,8 +177,6 @@ func (h *HeadroomHandler) HandleHeadroomStatus(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, status)
 }
 
-// headroomEngine reads the configured engine, defaulting to built-in when the
-// settings row is absent or the field is unset.
 func (h *HeadroomHandler) headroomEngine() string {
 	if h.Repo == nil {
 		return headroom.EngineBuiltin
@@ -205,7 +188,6 @@ func (h *HeadroomHandler) headroomEngine() string {
 	return headroom.NormalizeEngine(settings.HeadroomEngine)
 }
 
-// HandleHeadroomExtras handles GET/POST/DELETE /headroom/extras.
 func (h *HeadroomHandler) HandleHeadroomExtras(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -257,7 +239,6 @@ func (h *HeadroomHandler) HandleHeadroomExtras(w http.ResponseWriter, r *http.Re
 	}
 }
 
-// HandleHeadroomProxy reverse-proxies the Headroom dashboard (all methods).
 func (h *HeadroomHandler) HandleHeadroomProxy(w http.ResponseWriter, r *http.Request) {
 	target, err := url.Parse(h.headroomURL())
 	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {

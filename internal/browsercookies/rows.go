@@ -40,12 +40,6 @@ type Cookie struct {
 	ExpiresAt int64
 }
 
-// longLivedSessionCookies are the cookies that say a profile was really
-// signed in.
-//
-// The short-lived rotating ones are left out on purpose: `__Secure-1PSIDTS`
-// is rotated every few minutes, so treating a rotation as a sign of a dead
-// session would cry wolf on every read.
 var longLivedSessionCookies = []string{
 	"SID", "HSID", "SSID", "APISID", "SAPISID",
 	"__Secure-1PSID", "__Secure-3PSID",
@@ -78,7 +72,6 @@ func ExpiringSessionCookies(result *Result, within time.Duration) []string {
 	return out
 }
 
-// chromiumRow is one row of the cookie table, still sealed.
 type chromiumRow struct {
 	host        string
 	name        string
@@ -88,12 +81,6 @@ type chromiumRow struct {
 	expiresUnix int64
 }
 
-// readChromiumRows reads the cookies of one domain out of an open database.
-//
-// The domain is a LIKE pattern rather than an exact host, because Chromium
-// stores a cookie for `.example.com` and for `www.example.com` alike, and
-// the session cookie the caller is after is on one of them and not the
-// other.
 func readChromiumRows(ctx context.Context, db *sql.DB, domainPattern string) ([]chromiumRow, error) {
 	rows, err := db.QueryContext(ctx, `SELECT host_key, name, encrypted_value, value, COALESCE(has_expires, 0), COALESCE(expires_utc, 0)
 		FROM cookies WHERE host_key LIKE ?`, "%"+domainPattern+"%")

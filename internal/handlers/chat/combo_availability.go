@@ -17,9 +17,6 @@ func allComboModelsUnavailableError() *upstreamError {
 	}
 }
 
-// comboAvailability holds a per-dispatch snapshot of disabled models and
-// provider connection activation status so filtering a combo never issues per-
-// entry database queries inside a loop.
 type comboAvailability struct {
 	disabled       map[string]map[string]bool
 	providerActive map[string]bool
@@ -54,9 +51,6 @@ func (h *ChatHandler) loadComboAvailability(ctx context.Context) *comboAvailabil
 	return avail
 }
 
-// isEntryAvailable reports whether one combo entry ("<provider>/<model>")
-// belongs to an enabled provider and is not in disabledModels, matching purely
-// on that provider's own exact identities without cross-provider aliasing.
 func (a *comboAvailability) isEntryAvailable(entry string) bool {
 	if a == nil {
 		return true
@@ -133,8 +127,6 @@ func (a *comboAvailability) filterModels(entries []string) ([]string, []string) 
 	return kept, skipped
 }
 
-// filterAvailableComboModels drops disabled/inactive entries from comboModels
-// and adapterModels using a single batched availability snapshot.
 func (h *ChatHandler) filterAvailableComboModels(ctx context.Context, comboModels []string, adapterModels []string) ([]string, []string) {
 	if h.Repo == nil || len(comboModels) == 0 {
 		return comboModels, adapterModels

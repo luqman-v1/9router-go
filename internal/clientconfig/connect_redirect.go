@@ -9,12 +9,8 @@ import (
 	"time"
 )
 
-// connectTimeout bounds the whole redirect chain, not one hop: the client's
-// Timeout covers every request it makes on the caller's behalf.
 const connectTimeout = 15 * time.Second
 
-// maxConnectRedirects is the hop ceiling of §4.4. Five is already unusual for
-// an API endpoint, and every hop is one more chance for the origin to change.
 const maxConnectRedirects = 5
 
 // origin is the trust boundary for a connect request: scheme, canonical
@@ -114,14 +110,6 @@ func ConnectRedirectPolicy(allowed Origin, assertPublic AssertPublicFunc) func(r
 	}
 }
 
-// reqHasBody reports whether the request carries a body that could hold a
-// credential.
-//
-// It is deliberately conservative: any non-empty body counts. The connect flow
-// sends exactly one body — the login JSON — and the only requests it makes
-// without one are GETs that carry nothing secret. A body that might be a
-// credential is treated as one, because the cost of a false positive is one
-// refused redirect, and the cost of a false negative is the password.
 func reqHasBody(reqs ...*http.Request) bool {
 	for _, r := range reqs {
 		if r == nil {
@@ -137,9 +125,6 @@ func reqHasBody(reqs ...*http.Request) bool {
 	return false
 }
 
-// redactURL renders a URL without its userinfo, for an error message. The
-// password must never be printed (§3.4); the rest of the URL is what tells the
-// user where the server sent them.
 func redactURL(u *url.URL) string {
 	if u == nil {
 		return ""
@@ -188,10 +173,6 @@ func RedactConnectError(err error) error {
 	return err
 }
 
-// reqHasCredential reports whether the request that is about to be sent carries
-// a cookie or a bearer token. net/http strips both only when the hostname
-// changes; a port change and a scheme downgrade leave them in place, which is
-// exactly what rule (b) has to catch.
 func reqHasCredential(req *http.Request) bool {
 	if req == nil {
 		return false

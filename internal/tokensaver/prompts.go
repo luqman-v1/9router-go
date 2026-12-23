@@ -301,9 +301,6 @@ func newResponsesSystemItem(prompt string) map[string]any {
 	}
 }
 
-// responsesItemType reads an item's `type`. A missing type means a bare Chat
-// turn, which this injector must never adopt: it has no item contract, and
-// rewriting it is what produced the 400 in issue #307.
 func responsesItemType(item map[string]any) string {
 	t, _ := item["type"].(string)
 	return t
@@ -329,9 +326,6 @@ func responsesContentHasPrompt(content any, prompt string) bool {
 	return false
 }
 
-// appendResponsesPrompt adds the prompt to a message item's content, accepting
-// either shape the item may already carry and always leaving a block array
-// behind — a bare string is what Codex rejects as `input[0].content`.
 func appendResponsesPrompt(item map[string]any, prompt string) map[string]any {
 	block := map[string]any{"type": "input_text", "text": prompt}
 	switch content := item["content"].(type) {
@@ -348,8 +342,6 @@ func appendResponsesPrompt(item map[string]any, prompt string) map[string]any {
 	return item
 }
 
-// claudeCodeIdentityPrefix opens every Claude Code identity line, in both the
-// CLI and the Agent SDK spelling.
 const claudeCodeIdentityPrefix = "You are Claude Code"
 
 // InjectSystemPromptClaude adds a system prompt to a Claude Messages-format

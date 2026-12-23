@@ -8,9 +8,6 @@ import (
 	"strings"
 )
 
-// jailbreakSyncRepoStore is the production store: the operator's sources live in
-// the kv scope, the presets in the jailbreak scope, and the files come from the
-// GitHub importer the dashboard already trusts.
 type jailbreakSyncRepoStore struct {
 	repo *db.Repo
 }
@@ -67,11 +64,6 @@ func (s *jailbreakSyncRepoStore) FetchFiles(ctx context.Context, src JailbreakSy
 	return files, skipped, ref, err
 }
 
-// FetchText reads one file's body at the ref the pass resolved. The ref comes in
-// from the caller rather than being guessed: the default branch resolved during
-// the listing is the one whose files were chosen, and reading a file at "HEAD"
-// instead can miss a rename that happened mid-pass — on a mirror or a fork, that
-// is a 404 the operator reads as "this file has no content".
 func (s *jailbreakSyncRepoStore) FetchText(ctx context.Context, src JailbreakSyncSource, ref, filePath string) (string, error) {
 	parsed, err := parseJailbreakImportTarget(src.Target)
 	if err != nil {

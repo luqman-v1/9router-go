@@ -39,9 +39,6 @@ const (
 
 const chatgptPortString = "1456"
 
-// chatgptIssuedClientID returns the value when it is an OpenAI-issued SIWC
-// client id, and "" otherwise. An unvalidated id must never reach the token
-// endpoint: the exchange would burn the one-time code.
 func chatgptIssuedClientID(v string) string {
 	v = strings.TrimSpace(v)
 	if !strings.HasPrefix(v, chatgptIssuedIDPrefix) {
@@ -60,9 +57,6 @@ func chatgptIssuedClientID(v string) string {
 	return v
 }
 
-// chatgptAuthorizeURL builds the authorize URL. The agent_name_hint only
-// applies to a fresh registration: OpenAI ignores it once the account
-// already knows this client.
 func chatgptAuthorizeURL(authorizeURL, issuedClientID, redirectURI, state, challenge, nonce, scope, resource string) string {
 	clientID := chatgptIssuedClientID(issuedClientID)
 	if clientID == "" {
@@ -85,9 +79,6 @@ func chatgptAuthorizeURL(authorizeURL, issuedClientID, redirectURI, state, chall
 	return authorizeURL + "?" + params.Encode()
 }
 
-// retainedChatGptClientID reads the issued client id an existing chatgpt
-// connection stored. A retained id lets a fresh sign-in reuse this host's
-// registration instead of registering a new one on every login.
 func retainedChatGptClientID(h *OAuthHandler) string {
 	if h == nil || h.Repo == nil {
 		return ""
@@ -112,9 +103,6 @@ func retainedChatGptClientID(h *OAuthHandler) string {
 	return ""
 }
 
-// chatgptNonce mints the nonce that binds the returned id_token to this
-// attempt. It is the one SIWC claim the gateway can verify without network
-// access, because it minted the value itself.
 func chatgptNonce() string {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
@@ -123,8 +111,6 @@ func chatgptNonce() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// chatgptScopes splits a token response's scope string into the scope list
-// stored on the connection.
 func chatgptScopes(scope string) []string {
 	if strings.TrimSpace(scope) == "" {
 		return nil
@@ -141,13 +127,6 @@ func chatgptHasPlanScope(scopes []string) bool {
 	return false
 }
 
-// chatgptVerifyIdentity checks the id_token's issuer, audience, expiry and
-// nonce, and returns the account identity the connection is filed under.
-//
-// The signature is deliberately not verified: the id_token arrives over TLS
-// from the provider's own token endpoint, exactly the trust boundary the
-// codex login already relies on (codex_account.go, decodeJWTClaims). What
-// SIWC adds over codex is a nonce minted here, and that is checked.
 func chatgptVerifyIdentity(idToken, clientID, nonce string) (subject, email string, err error) {
 	claims, ok := decodeJWTClaims(idToken)
 	if !ok {
@@ -170,8 +149,6 @@ func chatgptVerifyIdentity(idToken, clientID, nonce string) (subject, email stri
 	return stringClaim(claims, "sub"), stringClaim(claims, "email"), nil
 }
 
-// numberClaim reads a numeric JWT claim, tolerating both the JSON number
-// and the string spelling some issuers use for exp/iat.
 func numberClaim(claims map[string]any, key string) float64 {
 	switch v := claims[key].(type) {
 	case float64:

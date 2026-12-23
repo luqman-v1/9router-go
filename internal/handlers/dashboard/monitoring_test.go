@@ -15,17 +15,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Operator system-status summary (issue #2662, ported from 9router-pro
-// v0.5.109-pro.29's /api/monitoring route): one GET that aggregates host
-// stats, entity counts, 7-day usage, the fastest provider and breaker/DB
-// health. Names and numbers only — a raw key value must never leave the
-// server.
-
-// seedMonitoringFixture creates the tables the summary reads that the shared
-// fixture lacks, then seeds one small install: three connections (two live),
-// a custom provider node, two proxy pools, a combo, one client key, 7-day
-// usage on two providers and latency observations on three. It returns an
-// exec helper so a test can seed more rows after the first read.
 func seedMonitoringFixture(t *testing.T, repo *db.Repo) func(string, ...any) {
 	t.Helper()
 	exec := func(q string, args ...any) {
@@ -125,9 +114,6 @@ func seedMonitoringFixture(t *testing.T, repo *db.Repo) func(string, ...any) {
 	return exec
 }
 
-// monitoringGet performs GET /api/monitoring and decodes the response,
-// asserting the 200 and the no-store cache header every answer must carry.
-// The raw body rides along for assertions on the exact bytes.
 func monitoringGet(t *testing.T, router chi.Router) (map[string]any, string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/monitoring", nil)
@@ -146,8 +132,6 @@ func monitoringGet(t *testing.T, router chi.Router) (map[string]any, string) {
 	return payload, rec.Body.String()
 }
 
-// monitoringNum walks a dotted path of the decoded payload and returns the
-// number found there (json/v2 decodes every number as float64 into any).
 func monitoringNum(t *testing.T, payload map[string]any, path ...string) float64 {
 	t.Helper()
 	cur := any(payload)

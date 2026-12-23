@@ -19,7 +19,6 @@ import (
 	"time"
 )
 
-// cloudflareAIUsageURL is a var so tests can point it at an httptest server.
 var cloudflareAIUsageURL = "https://api.cloudflare.com/client/v4/graphql"
 
 const cloudflareAIFreeDailyNeurons = 10000

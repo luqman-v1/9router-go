@@ -35,7 +35,6 @@ const (
 	wsReadSize = 32 << 10
 )
 
-// wsModelAliases maps dashboard catalog model names to Windsurf wire names.
 func wsModelAliases() map[string]string {
 	return map[string]string{
 		"swe-1.6-fast": "swe-1-6-fast", "swe-1.6": "swe-1-6",
@@ -90,8 +89,6 @@ func resolveWsModelID(model string) string {
 	}
 	return model
 }
-
-// ─── Minimal protobuf encoder (wire types 0=varint, 2=length-delimited) ─────
 
 func ForwardWindsurf(w http.ResponseWriter, req *Request) error {
 	var oreq struct {
@@ -278,5 +275,3 @@ func ForwardWindsurf(w http.ResponseWriter, req *Request) error {
 	_, err = w.Write(b)
 	return err
 }
-
-// wsGRPCStatus parses a gRPC-web trailer frame payload; returns "" when OK.

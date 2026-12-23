@@ -7,15 +7,6 @@ import (
 	"time"
 )
 
-// Idempotency-key deduplication for the gateway's write requests.
-//
-// Ported from the OmniRoute contract (src/lib/idempotencyLayer.ts): a request
-// carrying an idempotency key is answered from the stored response while the
-// replay window is open, so a client retry does not call the provider twice.
-// Only the behaviour is ported — the in-memory store, its bounds and the
-// streaming carve-out below are this repo's own (§4.A stream instead of
-// buffering, §4.G bound everything that grows).
-
 const (
 	// DefaultIdempotencyWindow is the replay window used when the operator set
 	// nothing. It is the cited contract's own default.
@@ -38,10 +29,6 @@ const (
 	IdempotencyWaitCeiling = 30 * time.Second
 )
 
-// idempotentMethods are the write verbs the layer honours. OmniRoute arms it on
-// /v1 writes; a read carries no response worth replaying. A request that sends
-// neither header is untouched, so the layer is inert for every client that does
-// not opt in — including the dashboard SPA, which stamps neither.
 var idempotentMethods = map[string]bool{
 	http.MethodPost: true,
 	http.MethodPut:  true,
@@ -60,7 +47,6 @@ func IdempotencyKey(r *http.Request) string {
 	return strings.TrimSpace(r.Header.Get("X-Request-Id"))
 }
 
-// idempotencyEntry is one stored response.
 type idempotencyEntry struct {
 	status      int
 	contentType string
@@ -68,8 +54,6 @@ type idempotencyEntry struct {
 	expiresAt   time.Time
 }
 
-// idempotencyCall is a write currently running under a key. A duplicate that
-// arrives while it runs waits on done and is then answered by its result.
 type idempotencyCall struct {
 	done  chan struct{}
 	entry *idempotencyEntry
@@ -85,7 +69,6 @@ func newIdempotencyStore() *idempotencyStore {
 	return &idempotencyStore{live: map[string]*idempotencyCall{}, done: map[string]idempotencyEntry{}}
 }
 
-// pruneDone drops expired entries and reports whether one more fits.
 func (s *idempotencyStore) pruneDone(now time.Time) bool {
 	for k, e := range s.done {
 		if !now.Before(e.expiresAt) {
@@ -95,10 +78,6 @@ func (s *idempotencyStore) pruneDone(now time.Time) bool {
 	return len(s.done) < IdempotencyMaxEntries
 }
 
-// idempotencyRecorder captures a response so it can be stored. It never
-// buffers an event stream: a replayed SSE stream would be a second, different
-// stream than the one the provider produced, and buffering it whole is the
-// thing §4.A exists to prevent.
 type idempotencyRecorder struct {
 	http.ResponseWriter
 	status      int
@@ -138,15 +117,12 @@ func (r *idempotencyRecorder) Flush() {
 	}
 }
 
-// Unwrap lets http.NewResponseController reach the wrapped writer (hijack,
-// deadlines, ReadFrom), so wrapping does not silently downgrade the handler.
 func (r *idempotencyRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func isEventStream(contentType string) bool {
 	return strings.Contains(strings.ToLower(contentType), "text/event-stream")
 }
 
-// replayable reports whether the captured response may be stored and replayed.
 func (r *idempotencyRecorder) replayable() bool {
 	return !r.stream && !r.oversize && r.body != nil
 }
@@ -249,8 +225,6 @@ func Idempotency(window func() time.Duration) func(http.Handler) http.Handler {
 	}
 }
 
-// replayIdempotent writes a stored response back verbatim, so a retry sees the
-// status and body its first attempt saw.
 func replayIdempotent(w http.ResponseWriter, e idempotencyEntry) {
 	if e.contentType != "" {
 		w.Header().Set("Content-Type", e.contentType)

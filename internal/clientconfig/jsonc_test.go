@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// J1–J9: the JSONC half of §7.1. Each case is one file shape and one claim
-// about the patch, so a failure names the rule that broke.
-
 func TestPatchJSONCValues(t *testing.T) {
 	tests := []struct {
 		name   string

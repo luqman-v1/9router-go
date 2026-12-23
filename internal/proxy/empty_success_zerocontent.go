@@ -241,13 +241,6 @@ func probeHasReasoning(raw jsontext.Value) bool {
 	return false
 }
 
-// probeHasReasoningDetails accepts the array form gateways modelled on
-// OpenRouter stream a model's thinking under (`reasoning_details: [{type,
-// text}]`), plus the bare string form. The singular `reasoning_content` probe
-// deliberately rejects arrays because that field is specified as a string;
-// `reasoning_details` is the array field, so without this a reasoning-only
-// reply reads as silence and the peek refuses a healthy turn with
-// NoCompletionInStream.
 func probeHasReasoningDetails(raw jsontext.Value) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {

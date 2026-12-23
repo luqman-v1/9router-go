@@ -18,15 +18,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// isolateDataDir points the package's data dir at a temp directory for the
-// duration of the test. Without it these tests read and write the developer's
-// real ~/.9router/tunnel, and a state.json written here would make the next
-// dashboard start believe a tunnel exists.
-//
-// Only DATA_DIR is pinned. The paths inside the package resolve from it on
-// every call, so there is nothing else to redirect — and a test that assigned
-// the path variables directly would stop compiling the moment they became
-// functions.
 func isolateDataDir(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATA_DIR", t.TempDir())

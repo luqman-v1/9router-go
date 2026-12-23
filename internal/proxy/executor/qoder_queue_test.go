@@ -344,11 +344,6 @@ func qoderDecodeBodyForTest(b []byte) []byte {
 
 func boolPtr(b bool) *bool { return &b }
 
-// silentWatchdogServer answers with 200 headers and then blocks until the
-// client hangs up — it never closes the body itself, so only the watchdog can
-// end the call. The handler closes closedCh (via sync.Once, because the
-// watchdog closes the body from its own goroutine) when it sees the
-// connection end.
 func silentWatchdogServer(t *testing.T) (*httptest.Server, <-chan struct{}) {
 	t.Helper()
 	closedCh := make(chan struct{})

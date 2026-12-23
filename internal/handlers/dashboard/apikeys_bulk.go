@@ -15,18 +15,11 @@ import (
 // not an upstream-parity claim.
 const maxBulkDeleteIDs = 50
 
-// keyFailure is one id the batch refused, with the reason the dashboard shows
-// next to it.
 type keyFailure struct {
 	ID    string `json:"id"`
 	Error string `json:"error"`
 }
 
-// HandleBulkDeleteApiKeys handles DELETE /api/keys/bulk (issue #2659, from the
-// Pro source). The body is {ids: [...]}; the answer is per-key — successes in
-// `deleted`, failures in `failed` — so one bad id never aborts the rest, and an
-// operator deleting N keys learns exactly which ones landed instead of a bare
-// ok that hid half the batch.
 func (h *DashboardHandler) HandleBulkDeleteApiKeys(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		IDs []string `json:"ids"`

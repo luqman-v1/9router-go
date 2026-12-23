@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// longLivedPID spawns a child that sleeps long enough to be terminated on
-// purpose, and is killed on cleanup if the test failed to stop it.
 func longLivedPID(t *testing.T) int {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=TestProcSleepHelper")

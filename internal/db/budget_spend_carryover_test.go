@@ -9,8 +9,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// seedCostLedgerRow inserts one usageHistory row with an exact cost, the way
-// the budget reader converts it to micros.
 func seedCostLedgerRow(t *testing.T, repo *Repo, id int64, clientKey, provider string, cost float64, prompt, compl int, at time.Time) {
 	t.Helper()
 	ts := at.UTC().Truncate(time.Second).Format(time.RFC3339)

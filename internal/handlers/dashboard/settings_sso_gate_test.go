@@ -15,9 +15,6 @@ import (
 	"9router/proxy/internal/handlers/sso"
 )
 
-// wantSSOFingerprint mirrors the gate's hash independently: SHA-256 over the
-// normalized field values joined by newlines, so the seeded expectation is
-// derived here rather than reusing the code under test.
 func wantSSOFingerprint(parts ...string) string {
 	normalized := make([]string, 0, len(parts))
 	for _, part := range parts {
@@ -27,9 +24,6 @@ func wantSSOFingerprint(parts ...string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// newFakeOIDC serves a discovery document plus a token endpoint that rejects
-// the fake code with invalid_grant, which is how the probe reads "the client
-// secret was accepted".
 func newFakeOIDC(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -48,8 +42,6 @@ func newFakeOIDC(t *testing.T) *httptest.Server {
 	return server
 }
 
-// ssoGateRouter mounts the settings routes plus the OIDC test route the gate
-// trusts, so a test can prove the full operator flow: test, then save.
 func ssoGateRouter(repo *db.Repo, h *DashboardHandler) chi.Router {
 	r := setupTestRouterWith(repo, h)
 	r.Post("/api/auth/oidc/test", sso.NewHandler(repo).HandleOidcTest)

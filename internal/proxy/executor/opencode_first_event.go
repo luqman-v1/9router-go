@@ -12,18 +12,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// The OpenCode free-tier gate is unusual in two ways that only matter before
-// the response head is committed:
-//
-//   - it sometimes answers a refusal inside an HTTP 200 SSE frame instead of a
-//     4xx status, so a status-code check sees success;
-//   - it can stall, or drop at EOF, before emitting any frame at all.
-//
-// Both arrive after 200 OK has been written by default, and once those bytes are
-// on the wire the router's failover machinery can no longer act: the client is
-// left holding either a hung stream or a "successful" turn containing an error
-// frame. This file closes that window by reading exactly one SSE frame first.
-
 const (
 	// openCodeFirstEventTimeout bounds how long the gate waits for the first
 	// complete data frame. Well inside a caller's patience but long enough to
@@ -83,8 +71,6 @@ func awaitOpenCodeFirstEvent(ctx context.Context, resp *http.Response, timeout t
 	return replayBody{Reader: io.MultiReader(bytes.NewReader(head), guarded), Closer: guarded}, nil
 }
 
-// readFirstOpenCodeFrame accumulates bytes until one data frame is complete, the
-// prelude cap is hit, or the reader fails.
 func readFirstOpenCodeFrame(r io.Reader) ([]byte, error) {
 	head := make([]byte, 0, 4096)
 	buf := make([]byte, 4096)
@@ -110,8 +96,6 @@ func readFirstOpenCodeFrame(r io.Reader) ([]byte, error) {
 	}
 }
 
-// openCodeFrameComplete reports whether head holds a terminated data frame: a
-// `data:` line followed by the blank line that ends the frame.
 func openCodeFrameComplete(head []byte) bool {
 	idx := bytes.Index(head, []byte("data:"))
 	if idx < 0 {
@@ -120,9 +104,6 @@ func openCodeFrameComplete(head []byte) bool {
 	return bytes.Contains(head[idx:], []byte("\n\n"))
 }
 
-// openCodeInBandRefusal lifts a gate refusal out of the prelude. The status is
-// the one the token implies, not the one the HTTP response carried — the whole
-// point is that the response said 200.
 func openCodeInBandRefusal(head []byte) *proxy.UpstreamError {
 	switch {
 	case bytes.Contains(head, []byte(openCodeUsageLimitToken)):

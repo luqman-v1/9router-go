@@ -25,9 +25,6 @@ var ErrVariantExists = errors.New("variant name already exists")
 // does not exist. Callers surface it as 404.
 var ErrVariantNotFound = errors.New("variant not found")
 
-// jailbreakVariantScope holds the variant records in the kv store. It is a
-// scope of its own so a variant never reads as a preset, a model binding or an
-// exclude row: those queries are prefix-scoped inside the jailbreak scope.
 const jailbreakVariantScope = "variant"
 
 // JailbreakVariant is one prompt-injection variant: a custom name that answers
@@ -41,10 +38,6 @@ type JailbreakVariant struct {
 	Prompt  string `json:"prompt"`
 }
 
-// CreateVariant writes a variant and its generated combo in one transaction:
-// a combo row (name, kind "variant", exactly one member) plus the variant
-// record. Either both land or neither does, so the request path can never see
-// a variant without its combo or the reverse.
 func (r *Repo) CreateVariant(ctx context.Context, name, backingModel, prompt string) error {
 	if err := validateVariantWrite(name, prompt); err != nil {
 		return err
@@ -97,10 +90,6 @@ func (r *Repo) CreateVariant(ctx context.Context, name, backingModel, prompt str
 	return nil
 }
 
-// UpdateVariant edits a variant in place. Empty fields mean "leave alone": a
-// rename moves the name (and the combo it answers to), a new backing rewrites
-// the combo's single member, a new prompt replaces the injected text. Every
-// part lands in one transaction with the combo row it must stay in sync with.
 func (r *Repo) UpdateVariant(ctx context.Context, currentName, name, backingModel, prompt string) error {
 	v, err := r.GetVariant(ctx, currentName)
 	if err != nil {
@@ -190,9 +179,6 @@ func (r *Repo) UpdateVariant(ctx context.Context, currentName, name, backingMode
 	return nil
 }
 
-// DeleteVariant drops a variant and its generated combo in one transaction.
-// The combo is removed by the id the record carries, so a combo renamed by
-// another path cannot leave the variant's row behind.
 func (r *Repo) DeleteVariant(ctx context.Context, name string) error {
 	v, err := r.GetVariant(ctx, name)
 	if err != nil {
@@ -222,8 +208,6 @@ func (r *Repo) DeleteVariant(ctx context.Context, name string) error {
 	return nil
 }
 
-// GetVariant reads one variant by name. A missing variant is (nil, nil): the
-// caller decides whether that is an error.
 func (r *Repo) GetVariant(ctx context.Context, name string) (*JailbreakVariant, error) {
 	if name == "" {
 		return nil, nil
@@ -257,7 +241,6 @@ func (r *Repo) variantByName(ctx context.Context, name string) (*JailbreakVarian
 	return &v, nil
 }
 
-// listVariants returns every variant record, for the ruleset snapshot.
 func (r *Repo) listVariants(ctx context.Context) ([]*JailbreakVariant, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT key, value FROM kv WHERE scope = ?`,
@@ -285,10 +268,6 @@ func (r *Repo) listVariants(ctx context.Context) ([]*JailbreakVariant, error) {
 	return out, rows.Err()
 }
 
-// variantDoc converts a variant record into the injection document the request
-// path already knows how to apply. Empty Position and Mode are the defaults:
-// the prompt lands as a prepended system prompt, exactly like a preset written
-// before those knobs existed.
 func (v *JailbreakVariant) variantDoc() *JailbreakDoc {
 	if v == nil || v.Prompt == "" {
 		return nil
@@ -296,7 +275,6 @@ func (v *JailbreakVariant) variantDoc() *JailbreakDoc {
 	return &JailbreakDoc{ID: v.Name, Name: v.Name, Prompt: v.Prompt}
 }
 
-// validateVariantWrite checks the parts that are not the backing model.
 func validateVariantWrite(name, prompt string) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("variant name is empty")
@@ -307,10 +285,6 @@ func validateVariantWrite(name, prompt string) error {
 	return nil
 }
 
-// validateVariantBacking checks that backingModel is exactly one
-// provider/model of a provider this install can reach. A combo name is refused:
-// a variant that backs onto another combo would make the injected prompt
-// depend on a second expansion nobody reading the variant can predict.
 func (r *Repo) validateVariantBacking(ctx context.Context, name, backingModel string) error {
 	provider, model, ok := strings.Cut(strings.TrimSpace(backingModel), "/")
 	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)

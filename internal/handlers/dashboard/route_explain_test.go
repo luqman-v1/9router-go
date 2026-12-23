@@ -13,10 +13,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// Issue #2709: GET /api/routing/decisions/{requestId} explains one recorded
-// request from the factors the dispatch path stored with its detail row —
-// never recomputed from live state.
-
 func seedRouteExplainTable(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	if _, err := repo.RawDB().Exec(`CREATE TABLE IF NOT EXISTS usageHistory (

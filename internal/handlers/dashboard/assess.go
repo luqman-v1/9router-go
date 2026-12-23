@@ -15,16 +15,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// The assessment endpoint (issue #2683, OmniRoute src/app/api/assess/route.ts):
-// POST /api/assess runs one probe/categorize/self-heal sweep over a scope and
-// GET /api/assess returns every stored verdict. The probes travel the same
-// chat dispatch real traffic uses, so the measured verdict — and the breaker
-// charge a model-scoped failure earns — is the one the public lane would
-// record, not a private copy. A sweep is operator-triggered and paced, never
-// request-path work.
-
-// assessRunMu serialises sweeps: one run at a time, so two dashboard tabs
-// cannot double-probe the same pairs concurrently.
 var assessRunMu sync.Mutex
 
 func (h *DashboardHandler) probeDispatch() assessment.ProbeDispatch {
@@ -57,8 +47,6 @@ type assessRequest struct {
 	Trigger string          `json:"trigger"`
 }
 
-// HandleAssess handles POST /api/assess: {scope:{type: all|provider|model,
-// providerId?, modelId?}, level: quick|standard|deep, trigger?}.
 func (h *DashboardHandler) HandleAssess(w http.ResponseWriter, r *http.Request) {
 	if (h.assessDispatch == nil && h.ChatH == nil) || h.Repo == nil {
 		handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "chat engine unavailable")
@@ -144,11 +132,6 @@ func (req assessRequest) validate() error {
 	}
 }
 
-// assessTargets resolves the run's provider/model pairs. The catalogue source
-// is the custom-model table — the rows an operator actually routes — because
-// probing a static catalog nobody asked about is exactly the cost the
-// model-health loop exists to avoid. A model scope naming no provider covers
-// every provider alias that serves that model id.
 func (h *DashboardHandler) assessTargets(scope assessScopeBody) ([]assessment.Target, error) {
 	customs, err := h.Repo.GetCustomModels()
 	if err != nil {
@@ -186,8 +169,6 @@ func (h *DashboardHandler) assessTargets(scope assessScopeBody) ([]assessment.Ta
 	return targets, nil
 }
 
-// isLLMCustomType keeps image/audio/video rows out of a chat probe, matching
-// the model-health scheduler's candidate filter.
 func isLLMCustomType(modelType string) bool {
 	switch strings.TrimSpace(modelType) {
 	case "", "llm", "chat", "completion":
@@ -196,8 +177,6 @@ func isLLMCustomType(modelType string) bool {
 	return false
 }
 
-// HandleGetAssessments handles GET /api/assess: every stored verdict, so the
-// dashboard renders measured health instead of catalog promises.
 func (h *DashboardHandler) HandleGetAssessments(w http.ResponseWriter, r *http.Request) {
 	if h.Repo == nil {
 		handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "repository unavailable")

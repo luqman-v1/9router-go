@@ -7,10 +7,6 @@ import (
 	"time"
 )
 
-// The jobs/job_runs persistence layer must be portable SQL (both engines) and
-// preserve the operator's enabled toggle and the original createdAt across
-// re-registration, the way OmniRoute's upsertJob does.
-
 func setupJobStoreDB(t *testing.T) *Repo {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "data.sqlite")

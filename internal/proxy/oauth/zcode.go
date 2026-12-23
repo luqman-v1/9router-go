@@ -16,7 +16,6 @@ func init() {
 	Register("zcode", RefreshZcode)
 }
 
-// zcodeOAuthBase is the Z.ai OAuth endpoint.
 const zcodeOAuthBase = "https://zcode.z.ai"
 
 // RefreshZcode refreshes a ZCode plan JWT using the stored device-flow refresh

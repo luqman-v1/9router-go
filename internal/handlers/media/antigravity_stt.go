@@ -43,7 +43,6 @@ func detectAudioMime(filename string) string {
 	}
 }
 
-// handleAntigravitySTT transcribes audio via Gemini/Antigravity multimodal input.
 func (h *MediaHandler) handleAntigravitySTT(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	var fileBytes []byte
 	var filename string

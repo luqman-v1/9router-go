@@ -37,16 +37,12 @@ const (
 	smartDefaultThreshold = 0.8
 )
 
-// smartChoice is one parsed System One routing decision.
 type smartChoice struct {
 	Choice        string
 	Confidence    *float64
 	Probabilities map[string]float64
 }
 
-// smartRouteState rides the request context so the combo failure loop can
-// clear a pinned model that just failed, without threading the smart fields
-// through every signature between dispatch and the per-entry error path.
 type smartRouteState struct {
 	comboName   string
 	sessionID   string
@@ -198,9 +194,6 @@ func parseSmartRouteAnswer(raw []byte) *smartChoice {
 	return out
 }
 
-// orderModelsBySmartChoice puts the chosen model first and orders the rest by
-// their probabilities descending; models without a probability keep their
-// relative order at the end. A choice outside the combo changes nothing.
 func orderModelsBySmartChoice(models []string, choice *smartChoice) []string {
 	out := make([]string, len(models))
 	copy(out, models)
@@ -385,13 +378,10 @@ func (h *ChatHandler) applySmartRouting(ctx context.Context, body []byte, comboM
 	return withSmartRouteState(ctx, &smartRouteState{comboName: comboName, sessionID: sessionID, activeModel: choice.Choice, via: "smart-choice", confidence: conf}), orderModelsBySmartChoice(models, choice)
 }
 
-// withSmartRouteState attaches the smart routing state to the context.
 func withSmartRouteState(ctx context.Context, state *smartRouteState) context.Context {
 	return context.WithValue(ctx, smartRouteStateKey{}, state)
 }
 
-// smartRouteStateFrom returns the request's smart routing state, nil when the
-// smart strategy made no decision for this request.
 func smartRouteStateFrom(ctx context.Context) *smartRouteState {
 	if ctx == nil {
 		return nil

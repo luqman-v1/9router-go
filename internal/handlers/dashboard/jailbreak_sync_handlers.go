@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// HandleListJailbreakSyncSources lists the operator's preset sync sources.
-// GET /api/jailbreak/sync/sources.
 func (h *DashboardHandler) HandleListJailbreakSyncSources(w http.ResponseWriter, r *http.Request) {
 	sources, err := h.syncStore().ListSources(r.Context())
 	if err != nil {
@@ -24,13 +22,6 @@ func (h *DashboardHandler) HandleListJailbreakSyncSources(w http.ResponseWriter,
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"sources": sources})
 }
 
-// HandleSaveJailbreakSyncSources replaces the whole source list.
-// PUT /api/jailbreak/sync/sources with {"sources":[…]}.
-//
-// The list is replaced rather than patched, so the panel can reorder and
-// remove in one request. An entry with an empty target is refused rather than
-// dropped silently: a source that never fetched and never said why is the
-// failure mode this avoids.
 func (h *DashboardHandler) HandleSaveJailbreakSyncSources(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64*1024))
 	if err != nil {
@@ -68,8 +59,6 @@ func (h *DashboardHandler) HandleSaveJailbreakSyncSources(w http.ResponseWriter,
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"sources": out, "ok": true})
 }
 
-// HandleRunJailbreakSync runs one pass immediately and reports what it did.
-// POST /api/jailbreak/sync/run — the "Sync now" button.
 func (h *DashboardHandler) HandleRunJailbreakSync(w http.ResponseWriter, r *http.Request) {
 	s := h.syncWorker()
 	if s == nil {
@@ -106,11 +95,6 @@ func StartJailbreakSync(repo *db.Repo, ctx context.Context) *jailbreakSync {
 	return presetSyncWorker
 }
 
-// syncStore returns the store the source endpoints read and write. It is the
-// running worker's store when one exists, so a save lands where the next pass
-// reads from; with no loop started (a handler built outside a boot) it opens one
-// over the same repository, which is what lets the panel manage sources before
-// the background loop starts.
 func (h *DashboardHandler) syncStore() jailbreakSyncStore {
 	if presetSyncWorker != nil {
 		return presetSyncWorker.store
@@ -118,19 +102,8 @@ func (h *DashboardHandler) syncStore() jailbreakSyncStore {
 	return &jailbreakSyncRepoStore{repo: h.Repo}
 }
 
-// jailbreakGithubTokenKey is the kv key of the GitHub token the operator pasted
-// into the persona page. It lives beside the sync sources rather than in the
-// settings schema, because it is a credential for one feature and the settings
-// row would be a wider surface for it than the persona card needs.
 const jailbreakGithubTokenKey = "githubToken"
 
-// HandleGetJailbreakGithub reports whether a GitHub token is in force, and where
-// it came from. GET /api/jailbreak/github.
-//
-// The token itself is never returned: a panel that needs to show "token set"
-// does not need the value, and a response body carrying it would land in browser
-// storage, in screenshots and in the request log. The source field is what tells
-// the operator which of the two knobs to turn — the env var, or the field.
 func (h *DashboardHandler) HandleGetJailbreakGithub(w http.ResponseWriter, r *http.Request) {
 	envToken := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")) != ""
 	stored, err := h.Repo.GetKVContext(r.Context(), jailbreakSyncScope, jailbreakGithubTokenKey)
@@ -167,13 +140,6 @@ func (h *DashboardHandler) HandleGetJailbreakGithub(w http.ResponseWriter, r *ht
 	})
 }
 
-// HandleSaveJailbreakGithubToken stores or clears the GitHub token.
-// PUT /api/jailbreak/github/token with {"token":"ghp_…"} — an empty string
-// clears it and falls back to the env var.
-//
-// Clearing is the important case: an operator who pastes a token and later
-// revokes it has to be able to take it back out, and a panel that could only
-// write would leave a dead credential in place reporting itself as active.
 func (h *DashboardHandler) HandleSaveJailbreakGithubToken(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8*1024))
 	if err != nil {

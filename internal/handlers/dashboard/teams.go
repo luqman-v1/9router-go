@@ -16,16 +16,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Teams with shared budgets and per-key billing history (issue #2676). The
-// CRUD surface mirrors OmniRoute's /api/teams routes: create/list/get/patch/
-// archive, member assignment with a retryable conflict on a lost race, and
-// the per-key billing history read. Every mutation is audit-logged by the
-// dashboard's AuditMiddleware off the route pattern (teams.create,
-// teams.members.update, ...).
-
-// isRetryableAssignment maps the sentinel errors of the assignment path to
-// the status codes the dashboard routes use: 404 for missing rows, 409 for
-// archived teams and for the retryable concurrent-assignment conflict.
 func teamErrorStatus(err error) int {
 	switch {
 	case err == nil:
@@ -57,13 +47,10 @@ func isTeamConflict(err error) bool {
 	return false
 }
 
-// isTeamInvalid reports whether the error is a validation failure (400).
 func isTeamInvalid(err error) bool {
 	return errors.Is(err, db.ErrInvalidTeam)
 }
 
-// decodeTeamBody decodes the JSON request body into req, answering 400 on a
-// malformed payload.
 func decodeTeamBody(w http.ResponseWriter, r *http.Request, req any) bool {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -77,8 +64,6 @@ func decodeTeamBody(w http.ResponseWriter, r *http.Request, req any) bool {
 	return true
 }
 
-// writeTeamError answers with the status the sentinel maps to, 400 for
-// validation failures, 500 otherwise.
 func writeTeamError(w http.ResponseWriter, err error, action string) {
 	status := teamErrorStatus(err)
 	if status == http.StatusInternalServerError && !isTeamInvalid(err) {
@@ -93,7 +78,6 @@ func writeTeamError(w http.ResponseWriter, err error, action string) {
 	handlerutil.WriteJSONError(w, status, err.Error())
 }
 
-// HandleListTeams handles GET /api/teams?includeArchived=true&includeKeyOptions=true.
 func (h *DashboardHandler) HandleListTeams(w http.ResponseWriter, r *http.Request) {
 	includeArchived := r.URL.Query().Get("includeArchived") == "true"
 	teams, err := h.Repo.ListTeams(includeArchived)
@@ -121,9 +105,6 @@ func (h *DashboardHandler) HandleListTeams(w http.ResponseWriter, r *http.Reques
 	handlerutil.WriteJSON(w, http.StatusOK, body)
 }
 
-// HandleCreateTeam handles POST /api/teams → 201 with the team. A duplicate
-// name (case-insensitive) is a 409, matching the NOCASE-unique index both
-// engines carry.
 func (h *DashboardHandler) HandleCreateTeam(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name           *string  `json:"name"`
@@ -147,8 +128,6 @@ func (h *DashboardHandler) HandleCreateTeam(w http.ResponseWriter, r *http.Reque
 	handlerutil.WriteJSON(w, http.StatusCreated, map[string]any{"team": team})
 }
 
-// HandleGetTeam handles GET /api/teams/{id}: the team, its open members, and
-// the budget status computed exactly as the window machinery shapes it.
 func (h *DashboardHandler) HandleGetTeam(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -245,8 +224,6 @@ func (h *DashboardHandler) HandleUpdateTeam(w http.ResponseWriter, r *http.Reque
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"team": team})
 }
 
-// HandleArchiveTeam handles DELETE /api/teams/{id}. Archiving is soft: the
-// team keeps its history, stops accepting keys, and stops being listed.
 func (h *DashboardHandler) HandleArchiveTeam(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -261,7 +238,6 @@ func (h *DashboardHandler) HandleArchiveTeam(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"team": team})
 }
 
-// HandleListTeamMembers handles GET /api/teams/{id}/members.
 func (h *DashboardHandler) HandleListTeamMembers(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	members, err := h.teamMembers(w, id)
@@ -271,8 +247,6 @@ func (h *DashboardHandler) HandleListTeamMembers(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"members": members})
 }
 
-// teamMembers reads the member list after the 404 check, shared by the
-// members and assignment handlers.
 func (h *DashboardHandler) teamMembers(w http.ResponseWriter, id string) ([]*db.TeamMember, error) {
 	team, err := h.Repo.GetTeam(id)
 	if err != nil {
@@ -296,9 +270,6 @@ func (h *DashboardHandler) teamMembers(w http.ResponseWriter, id string) ([]*db.
 	return members, nil
 }
 
-// HandleAssignTeamMember handles PUT /api/teams/{id}/members with
-// {apiKeyId, expectedTeamId?}. A lost assignment race is a retryable 409,
-// never a silent overwrite.
 func (h *DashboardHandler) HandleAssignTeamMember(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -337,7 +308,6 @@ func (h *DashboardHandler) HandleAssignTeamMember(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"assignment": assignment})
 }
 
-// HandleUnassignTeamMember handles DELETE /api/teams/{id}/members?apiKeyId=.
 func (h *DashboardHandler) HandleUnassignTeamMember(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -372,8 +342,6 @@ func (h *DashboardHandler) HandleUnassignTeamMember(w http.ResponseWriter, r *ht
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-// HandleGetApiKeyBillingHistory handles GET /api/keys/{id}/billing-history:
-// the key's full billing-team audit trail, oldest first.
 func (h *DashboardHandler) HandleGetApiKeyBillingHistory(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -392,11 +360,6 @@ func (h *DashboardHandler) HandleGetApiKeyBillingHistory(w http.ResponseWriter, 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"history": history})
 }
 
-// HandleGetTeamBudget handles GET /api/teams/{id}/budget: the shared budget
-// read. It advances the anchored window first (the same call the operator's
-// next read would make), then measures the spend over the window with the
-// per-binding attribution rule, so what the dashboard shows as exhausted is
-// exactly what a wire-path check would refuse on.
 func (h *DashboardHandler) HandleGetTeamBudget(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -434,8 +397,6 @@ func (h *DashboardHandler) HandleGetTeamBudget(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// teamBudgetStatus computes the shared-budget read for a team, or nil when
-// no budget is armed.
 func (h *DashboardHandler) teamBudgetStatus(r *http.Request, team *db.Team) map[string]any {
 	if team.MaxBudgetUsd == nil || team.BudgetDuration == nil || team.BudgetResetAt == nil {
 		return nil

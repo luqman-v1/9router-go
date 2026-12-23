@@ -13,7 +13,6 @@ type svcCall struct {
 	args []string
 }
 
-// stubRun records supervisor calls instead of invoking the real init system.
 func stubRun(t *testing.T) *[]svcCall {
 	t.Helper()
 	previous := run

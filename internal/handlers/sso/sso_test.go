@@ -59,7 +59,6 @@ func newTestRouter(repo *db.Repo) chi.Router {
 	return r
 }
 
-// selfSignedPEM returns a PEM-encoded certificate the SAML validator accepts.
 func selfSignedPEM(t *testing.T) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -221,7 +220,6 @@ func TestSSOUtils(t *testing.T) {
 	}
 }
 
-// toJSONString renders a string as a JSON literal for hand-built bodies.
 func toJSONString(s string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`)
 	return `"` + replacer.Replace(s) + `"`

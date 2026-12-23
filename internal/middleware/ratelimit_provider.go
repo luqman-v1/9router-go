@@ -62,9 +62,6 @@ type ProviderSlot struct {
 	held     bool
 }
 
-// Settle reconciles the TPM charge with what the turn actually cost. Only an
-// under-estimate is corrected, exactly as for a key: refunding a surplus would
-// let a caller bank headroom by over-stating its prompt.
 func (s *ProviderSlot) Settle(actual int) {
 	if s == nil || s.rl == nil {
 		return
@@ -94,15 +91,6 @@ func (s *ProviderSlot) Release() {
 	}
 }
 
-// AcquireProvider admits one attempt against a provider's limits.
-//
-// A nil slot with a nil refusal means the provider declares no limits: the
-// attempt proceeds and there is nothing to release, which is why every caller can
-// hand the slot to a deferred Release unconditionally.
-//
-// A refusal is not an error to report to the client yet. It names this candidate
-// as full; the caller moves to the next candidate and only answers 429 when none
-// is left (docs/provider-limits-plan.md D7).
 func (rl *RateLimiter) AcquireProvider(ctx context.Context, providerID string, limits Limits, promptTokens int) (*ProviderSlot, *ProviderRefusal) {
 	if rl == nil || providerID == "" {
 		return nil, nil

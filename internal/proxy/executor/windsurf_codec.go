@@ -1,14 +1,5 @@
 package executor
 
-// The Windsurf wire codec: a hand-rolled protobuf encoder and decoder for
-// Codeium's gRPC-web GetChatMessage exchange, plus the gRPC-web framing
-// (0x00 data frames, 0x80 trailer frames) it travels in.
-//
-// This lives apart from ForwardWindsurf because it shares nothing with it but
-// the message shapes: no http.Request, no client, no provider config. A bug in
-// the varint encoder and a bug in the request path are different problems, and
-// they read better in different files.
-
 import (
 	"bufio"
 	"bytes"
@@ -74,8 +65,6 @@ func wsGetChatMessageRequest(apiKey, model string, messages [][]byte) []byte {
 	return bytes.Join(parts, nil)
 }
 
-// wsGRPCWebFrame wraps a protobuf payload in a gRPC-web frame:
-// 1 flag byte (0x00 = no compression) + big-endian 32-bit length + payload.
 func wsGRPCWebFrame(payload []byte) []byte {
 	frame := make([]byte, 5+len(payload))
 	frame[0] = 0x00
@@ -86,8 +75,6 @@ func wsGRPCWebFrame(payload []byte) []byte {
 	copy(frame[5:], payload)
 	return frame
 }
-
-// ─── Protobuf CompletionChunk decoder ───────────────────────────────────────
 
 type wsChunk struct {
 	kind             string // "content" | "done" | "error" | "unknown"
@@ -112,8 +99,6 @@ func wsReadVarint(buf []byte, off int) (uint64, int) {
 	return result, off
 }
 
-// wsDecodeStringField walks a message buffer looking for the first field with
-// fieldNum==target, returning its string payload. Empty/absent → "".
 func wsDecodeStringField(buf []byte, target int) string {
 	off := 0
 	for off < len(buf) {
@@ -145,7 +130,6 @@ func wsDecodeStringField(buf []byte, target int) string {
 	return ""
 }
 
-// wsDecodeDoneChunk parses DoneChunk{field 1 = UsageStats{1=prompt, 2=completion}}.
 func wsDecodeDoneChunk(buf []byte) (int, int) {
 	off := 0
 	var usage []byte
@@ -201,8 +185,6 @@ func wsDecodeDoneChunk(buf []byte) (int, int) {
 	return prompt, completion
 }
 
-// wsDecodeCompletionChunk decodes one CompletionChunk (oneof: 1=ContentChunk,
-// 2=ToolCallChunk skipped, 3=DoneChunk, 4=ErrorChunk).
 func wsDecodeCompletionChunk(buf []byte) wsChunk {
 	off := 0
 	for off < len(buf) {
@@ -246,7 +228,6 @@ func wsDecodeCompletionChunk(buf []byte) wsChunk {
 	return wsChunk{kind: "unknown"}
 }
 
-// wsRandHex returns n random bytes hex-encoded (session/cascade ids).
 func wsRandHex(n int) string {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
@@ -257,7 +238,6 @@ func wsRandHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// wsOpenAIMessagesToWs converts OpenAI messages to the wire form Windsurf needs.
 func wsOpenAIMessagesToWs(messages []jsontext.Value) [][]byte {
 	out := [][]byte{}
 	for _, m := range messages {
@@ -290,8 +270,6 @@ func wsOpenAIMessagesToWs(messages []jsontext.Value) [][]byte {
 	}
 	return out
 }
-
-// ForwardWindsurf implements the Executor signature.
 
 func wsGRPCStatus(trailer []byte) string {
 	s := string(trailer)
@@ -346,8 +324,6 @@ func wsReadFrames(ctx context.Context, body io.Reader, onFrame func(flag byte, p
 	return nil
 }
 
-// wsDrainFrames pulls every complete frame from pending (5-byte header + payload),
-// returning the leftover bytes and false if onFrame said stop.
 func wsDrainFrames(pending []byte, onFrame func(flag byte, payload []byte) bool) ([]byte, bool) {
 	off := 0
 	for off+5 <= len(pending) {

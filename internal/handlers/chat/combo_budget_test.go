@@ -10,7 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// budgetComboDB builds a repo whose settings carry one combo budget.
 func budgetComboDB(t *testing.T, budgetJSON string) *db.Repo {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)
@@ -128,8 +127,6 @@ func TestComboBudgetPruneUsesEachEntryOwnWindow(t *testing.T) {
 		t.Fatal("slow must keep its spend: it is 10s into its own hour, not expired")
 	}
 }
-
-// TestComboBudgetPruneStillCollectsExpiredEntries pins that the prune still
 
 // TestComboBudgetPruneStillCollectsExpiredEntries is the negative control for
 // the fix above: the prune still does its job, so carrying each entry's own

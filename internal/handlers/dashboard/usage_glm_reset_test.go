@@ -16,7 +16,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// setupTestRouterForGLM creates a test router with the GLM reset cards routes mounted.
 func setupTestRouterForGLM(repo *db.Repo) chi.Router {
 	r := chi.NewRouter()
 	h := NewDashboardHandler(repo)
@@ -25,7 +24,6 @@ func setupTestRouterForGLM(repo *db.Repo) chi.Router {
 	return r
 }
 
-// wrapZaiResponse wraps the payload in Z.ai response format.
 func wrapZaiResponse(data any) map[string]any {
 	return map[string]any{
 		"success": true,

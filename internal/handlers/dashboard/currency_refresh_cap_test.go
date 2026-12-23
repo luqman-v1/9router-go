@@ -8,13 +8,9 @@ import (
 	"testing"
 )
 
-// fullRateTable is a table at maxCurrencyRates that ends alphabetically in VND,
-// so the cap's sorted truncation names a rate the operator typed by hand.
 var fullRateTable = []string{"AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR",
 	"ILS", "INR", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "SEK", "SGD", "VND"}
 
-// storeRateTable writes a display-currency table through the real settings
-// handler, so the stored state is the one a refresh actually reads back.
 func storeRateTable(t *testing.T, handler http.Handler, codes []string, manual map[string]float64) {
 	t.Helper()
 	rates := make(map[string]any, len(codes))

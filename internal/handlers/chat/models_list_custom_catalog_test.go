@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// seedCustomGateway seeds one OpenAI-compatible provider node (prefix
-// "kenari"), its connection, and one custom model row for it — the shape a
-// custom catalog gateway has in production.
 func seedCustomGateway(t *testing.T, database *sql.DB, prefix, modelID string) {
 	t.Helper()
 	nodeData := `{"prefix":"` + prefix + `","apiType":"openai-compatible","baseUrl":"https://kenari.example.com/v1/chat/completions"}`

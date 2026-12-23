@@ -1,16 +1,5 @@
 //go:build windows || tray
 
-// The build constraint is what keeps `go vet ./...`, `go test ./...` and
-// golangci-lint green on a Linux box. getlantern/systray compiles through
-// pkg-config for ayatana-appindicator3-0.1 on Linux and through Cocoa on
-// macOS, so an unconstrained import would make every workspace command fail on
-// a machine that has no GUI toolkit — for a dependency none of those commands
-// exercise (docs/specs/tray-companion-architecture.md §X2).
-//
-// Windows is in the constraint without a tag because systray reaches the Win32
-// API directly there: no cgo, no pkg-config, nothing to install. Requiring a
-// tag on the one platform that builds out of the box would mean a plain
-// `go build ./cmd/9router-tray/` silently produces the stub instead.
 package main
 
 import (
@@ -32,23 +21,10 @@ import (
 //go:embed tray.ico
 var trayIcon []byte
 
-// trayBranding carries the two settings the tray renders: the menu/tooltip
-// title and the icon it was told to use. Both fall back to the project's own,
-// because a tray that shows nothing is worse than one that shows the default.
 type trayBranding struct {
 	Title string
 }
 
-// loadTrayBranding reads trayAppName from the gateway's settings row.
-//
-// The gateway is the only place the setting lives, and this process may start
-// before it, so every failure path is the default title rather than an empty
-// one: a missing port, an unreachable gateway, or an unreadable body all mean
-// "9Router Go". C5 applies — an unreadable state renders the default, never
-// nothing.
-//
-// The icon is not fetched: tray.ico stays embedded, so a local file or a
-// broken URL can never leave the tray with no mark at all.
 func loadTrayBranding(port int) trayBranding {
 	if port <= 0 {
 		return trayBranding{Title: defaultTrayTitle}
@@ -74,9 +50,6 @@ func loadTrayBranding(port int) trayBranding {
 	return trayBranding{Title: settings.TrayAppName}
 }
 
-// menu holds the items once they are built. systray has no "menu about to
-// open" callback, so the menu is created once and then refreshed in place:
-// rebuilding is impossible, hiding the stale truth is not.
 type menu struct {
 	status    *systray.MenuItem
 	start     *systray.MenuItem
@@ -84,9 +57,6 @@ type menu struct {
 	autostart *systray.MenuItem
 }
 
-// defaultTrayTitle is the tooltip and menu title the tray uses before the
-// gateway answers its settings read. trayAppName overrides it; an unreadable
-// setting means the default, never an empty title bar.
 const defaultTrayTitle = "9Router Go"
 
 func runGUI(actions tray.Actions, port int) error {
@@ -104,13 +74,6 @@ func runGUI(actions tray.Actions, port int) error {
 	return nil
 }
 
-// runMenu builds the items once, then keeps them current.
-//
-// The refresh loop is the whole point: a tray that draws its state at startup
-// and never again says "Running" forever, which is exactly the lie C5 forbids.
-// One second is fast enough that a user who starts the gateway from the CLI
-// sees the menu agree before they can open it, and cheap enough that reading a
-// pid file plus a non-blocking service probe costs nothing.
 func runMenu(actions tray.Actions, port int, title string) {
 	m := &menu{
 		status: systray.AddMenuItem(title, ""),
@@ -170,8 +133,6 @@ func runMenu(actions tray.Actions, port int, title string) {
 	}
 }
 
-// refresh redraws the items from a fresh snapshot. Every branch is a state the
-// user can act from, and nothing is inferred past what the snapshot proved.
 func refresh(m *menu, actions tray.Actions) {
 	snap := actions.Snapshot()
 	systray.SetTooltip(snap.Title())

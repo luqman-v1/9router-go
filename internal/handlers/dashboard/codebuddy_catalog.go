@@ -31,8 +31,6 @@ var codebuddyNonChatTokens = []string{
 	"image", "imagen", "audio", "tts", "embedding", "embed", "video", "veo", "rerank",
 }
 
-// isCodebuddyFamily reports whether a provider id (canonical or alias) addresses
-// any CodeBuddy variant or WorkBuddy.
 func isCodebuddyFamily(providerID string) bool {
 	switch strings.ToLower(strings.TrimSpace(providerID)) {
 	case "codebuddy-cn", "codebuddy-intl", "cbcn", "cbai":
@@ -42,10 +40,6 @@ func isCodebuddyFamily(providerID string) bool {
 	}
 }
 
-// isDiscoverableCodebuddyModel reports whether a catalogue id should be offered
-// in Import. It rejects the non-chat surfaces above, for the same reason the
-// Antigravity filter does: a model a chat client can never call is a row that
-// fails on first use.
 func isDiscoverableCodebuddyModel(modelID string) bool {
 	id := strings.TrimSpace(modelID)
 	if id == "" {
@@ -63,8 +57,6 @@ func isDiscoverableCodebuddyModel(modelID string) bool {
 	return true
 }
 
-// codebuddyCatalogModels resolves the importable catalogue for a CodeBuddy-family
-// connection, filtered through the discoverability rule.
 func codebuddyCatalogModels(providerID string) []string {
 	canonical := providers.ResolveAlias(providerID)
 	if canonical == "" {

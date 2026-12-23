@@ -32,8 +32,6 @@ func jsonErrorBody(message, errType string, code int) []byte {
 	return body
 }
 
-// ---- Provider-specific executors ----
-
 // ForwardGrokCLI forwards to grok-cli using Responses API format.
 // Transforms Chat Completions body → Responses API body before forwarding.
 func ForwardGrokCLI(w http.ResponseWriter, req *Request) error {
@@ -52,6 +50,3 @@ func ForwardGrokCLI(w http.ResponseWriter, req *Request) error {
 	defer func() { _ = resp.Body.Close() }()
 	return handleCodexStream(w, req, resp.Body)
 }
-
-// ForwardCodex forwards to codex using Responses API format.
-// Transforms Chat Completions body → Responses API body before forwarding.

@@ -16,7 +16,6 @@ const (
 	CacheTTL = 5 * time.Second
 )
 
-// entry is one cached verification result.
 type entry struct {
 	key     any
 	expires time.Time
@@ -50,7 +49,6 @@ func NewCache(ttl time.Duration, capacity int) *Cache {
 	}
 }
 
-// Get returns the cached value for lookupHash when present and unexpired.
 func (c *Cache) Get(lookupHash string) (any, bool) {
 	if c == nil || lookupHash == "" {
 		return nil, false
@@ -68,8 +66,6 @@ func (c *Cache) Get(lookupHash string) (any, bool) {
 	return e.key, true
 }
 
-// Set stores key under lookupHash, dropping expired entries and, when still
-// over capacity, the oldest entries.
 func (c *Cache) Set(lookupHash string, key any) {
 	if c == nil || lookupHash == "" {
 		return
@@ -83,7 +79,6 @@ func (c *Cache) Set(lookupHash string, key any) {
 	c.evictLocked()
 }
 
-// Len returns the number of entries currently held, expired ones included.
 func (c *Cache) Len() int {
 	if c == nil {
 		return 0
@@ -93,8 +88,6 @@ func (c *Cache) Len() int {
 	return len(c.entries)
 }
 
-// evictLocked drops expired entries first, then the oldest ones until the
-// cache is back within capacity.
 func (c *Cache) evictLocked() {
 	now := time.Now()
 	live := c.order[:0]
@@ -117,7 +110,6 @@ func (c *Cache) evictLocked() {
 	}
 }
 
-// removeLocked deletes a single entry.
 func (c *Cache) removeLocked(lookupHash string) {
 	delete(c.entries, lookupHash)
 	for i, k := range c.order {
@@ -128,21 +120,11 @@ func (c *Cache) removeLocked(lookupHash string) {
 	}
 }
 
-// defaultAuthCache backs RequireApiKey. A package-level cache avoids
-// threading another constructor parameter through every middleware caller;
-// its TTL bounds how long a revoked key can still authenticate.
 var defaultAuthCache = NewCache(CacheTTL, CacheCapacity)
 
 // DefaultAuthCache returns the process-wide verification cache.
 func DefaultAuthCache() *Cache { return defaultAuthCache }
 
-// InvalidateByID drops every cached row belonging to one API key id.
-//
-// The cache is keyed by the secret's lookup hash, which the dashboard cannot
-// compute, so invalidation matches on the row id instead. A policy write calls
-// this because a stale cached row would keep an expired or newly limited key
-// authenticating for the rest of its TTL — a governance change has to take
-// effect now, not in a few seconds.
 func (c *Cache) InvalidateByID(apiKeyID string) {
 	if c == nil || apiKeyID == "" {
 		return

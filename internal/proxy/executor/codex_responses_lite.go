@@ -29,16 +29,8 @@ func codexLiteRequested(ctx context.Context) bool {
 	return requested
 }
 
-// codexResponsesLiteDefaultEffort is the effort a lite model gets when the
-// client asked for none; the classic models default to low instead.
 const codexResponsesLiteDefaultEffort = "medium"
 
-// responseInputItems coerces an input/tools array to []any. The two build paths
-// produce different concrete slices — []any for a body that already arrives in
-// Responses shape, []map[string]any for one converted from Chat Completions —
-// and the lite rewrite has to see whichever it is handed. A type it cannot read
-// is reported so the caller can leave that body alone rather than silently
-// replacing the conversation with the prefix.
 func responseInputItems(items any) ([]any, bool) {
 	switch v := items.(type) {
 	case nil:
@@ -56,11 +48,6 @@ func responseInputItems(items any) ([]any, bool) {
 	}
 }
 
-// applyCodexResponsesLite rewrites a Codex request into the responses-lite
-// shape: the top-level tools and instructions move into the input array as a
-// developer prefix, and the top-level fields are cleared. Existing prefixes
-// remain intact; distinct top-level tools gain a separate prefix. It reports
-// false when the input shape cannot be read.
 func applyCodexResponsesLite(req map[string]any) bool {
 	input, ok := responseInputItems(req["input"])
 	if !ok {
@@ -134,10 +121,6 @@ func finishCodexLiteFields(req map[string]any) {
 	req["parallel_tool_calls"] = false
 }
 
-// applyCodexLiteReasoning gives a lite model the reasoning block it accepts:
-// an effort (defaulting higher than the classic models, which sit on low) and
-// the all_turns context, but no "summary":"auto" — lite returns the reasoning
-// itself and rejects the summary field.
 func applyCodexLiteReasoning(req map[string]any) {
 	reasoning, _ := req["reasoning"].(map[string]any)
 	if reasoning == nil {

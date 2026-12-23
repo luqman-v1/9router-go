@@ -59,8 +59,6 @@ func HFImageMappingFor(model string) (HFImageMapping, bool) {
 	return HFImageMapping{}, false
 }
 
-// HFImageEditField is the body field fal takes the source image in: the entry's
-// own field, or image_urls.
 func (m HFImageMapping) EditField() string {
 	if m.ImageField != "" {
 		return m.ImageField
@@ -68,5 +66,4 @@ func (m HFImageMapping) EditField() string {
 	return "image_urls"
 }
 
-// IsHFImageToImage reports whether the entry is an image-to-image model.
 func (m HFImageMapping) IsImageToImage() bool { return m.Task == "image-to-image" }

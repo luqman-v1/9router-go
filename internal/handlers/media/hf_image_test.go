@@ -14,10 +14,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// seedHFConn registers one huggingface connection with the fake router as its
-// provider image URL (the provider config, not a connection base URL — a
-// connection base URL marks a self-hosted endpoint, which keeps the legacy
-// payload).
 func seedHFConn(t *testing.T, database *sql.DB, routerURL string) {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"apiKey": "hf-test"})
@@ -38,8 +34,6 @@ func seedHFConn(t *testing.T, database *sql.DB, routerURL string) {
 	})
 }
 
-// newHFRouter answers with the fal JSON shape (images[].url as a data URI) and
-// records the request it received.
 func newHFRouter(t *testing.T, reply string) (*httptest.Server, *struct {
 	path string
 	body map[string]any

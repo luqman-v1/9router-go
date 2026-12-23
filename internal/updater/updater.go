@@ -320,11 +320,6 @@ func CompareVersions(v1, v2 string) int {
 	return compareSemver(parseSemver(v1), parseSemver(v2))
 }
 
-// autoApplyAllowed decides whether the background cycle may install latest over
-// current without a human in the loop. A prerelease never replaces a final
-// release unattended: 1.9.7 must not silently become 1.9.8-rc1. Someone already
-// running a prerelease is opted in, so prereleases keep rolling forward there,
-// and a final release is always welcome.
 func autoApplyAllowed(current, latest string) bool {
 	return parseSemver(current).hasPrerelease() || !parseSemver(latest).hasPrerelease()
 }

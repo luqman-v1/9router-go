@@ -87,12 +87,8 @@ var (
 	freebuffClaimMu sync.Mutex
 )
 
-// freebuffLeaseScope namespaces Freebuff session leases, aliased from db
-// (no cycle: db imports only models). One source of truth, no drift.
 const freebuffLeaseScope = db.LeaseScopeFreebuffSession
 
-// freebuffLeaseKey hashes the token into a non-sensitive lookup key.
-// The raw token never touches the leases table.
 func freebuffLeaseKey(token, model string) string {
 	sum := sha256.Sum256([]byte(token + "::" + model))
 	return fmt.Sprintf("%x", sum)
@@ -154,10 +150,6 @@ func getFreebuffSession(token, model string) (*freebuffSession, bool) {
 	return getFreebuffSessionWithStore(nil, token, model)
 }
 
-// getFreebuffSessionWithStore resolves a session from memory (L1), then the
-// cross-process lease table (L2) when a store is wired. A lease hit is
-// copied into memory so the next lookup stays local. Expired entries on
-// either layer read as absent.
 func getFreebuffSessionWithStore(store LeaseStore, token, model string) (*freebuffSession, bool) {
 	key := token + "::" + model
 	freebuffSessionMu.RLock()
@@ -202,9 +194,6 @@ func clearFreebuffSession(token, model string) {
 	delete(freebuffSessionCache, key)
 }
 
-// clearFreebuffSessionsForToken drops every cached session for a token. Called
-// after an explicit release: the instance ids we cached are dead server-side,
-// so keeping them would send chat requests with a stale freebuff_instance_id.
 func clearFreebuffSessionsForToken(token string) {
 	prefix := token + "::"
 	freebuffSessionMu.Lock()
@@ -216,9 +205,6 @@ func clearFreebuffSessionsForToken(token string) {
 	}
 }
 
-// dropFreebuffLease releases one lease row, but only when the stored value is
-// still ours (compare-and-delete). A re-claim by another process meanwhile
-// must survive: deleting its fresh row would resurrect the hijack war.
 func dropFreebuffLease(store LeaseStore, token, model, instanceID string) {
 	if store == nil || instanceID == "" {
 		return
@@ -226,13 +212,6 @@ func dropFreebuffLease(store LeaseStore, token, model, instanceID string) {
 	_ = store.ReleaseLease(freebuffLeaseScope, freebuffLeaseKey(token, model), instanceID)
 }
 
-// releaseFreebuffSession ends the session bound to instanceID and returns the
-// Freebucks refund the server credited, if any.
-//
-// Ending a session is what frees the account's model binding: Freebuff serves
-// one model per session, so a switch has to release the held instance before
-// admitting a new one. A 404 means the row is already gone — the slot is free,
-// which is the outcome the caller wanted, so it is not an error.
 func releaseFreebuffSession(ctx context.Context, client *http.Client, baseURL, token, instanceID string, headers map[string]string) (int64, error) {
 	if instanceID == "" {
 		return 0, errors.New("freebuff session release requires an instance id")

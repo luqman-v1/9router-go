@@ -43,11 +43,6 @@ type jailbreakImporter struct {
 
 var defaultJailbreakImporter = newJailbreakImporter()
 
-// SetGithubToken installs or clears the token used for api.github.com calls.
-// It is called by the settings save and by the boot path that reads the stored
-// value, and it takes effect on the next request rather than requiring a
-// restart, so an operator pasting a token into the persona page sees the quota
-// change without a reboot.
 func (imp *jailbreakImporter) SetGithubToken(token string) {
 	if imp == nil {
 		return
@@ -57,7 +52,6 @@ func (imp *jailbreakImporter) SetGithubToken(token string) {
 	imp.tokenMu.Unlock()
 }
 
-// GithubToken reports the token in force, or "" when none is configured.
 func (imp *jailbreakImporter) GithubToken() string {
 	if imp == nil {
 		return ""
@@ -67,14 +61,6 @@ func (imp *jailbreakImporter) GithubToken() string {
 	return imp.token
 }
 
-// newJailbreakImporter builds the production importer. One client serves the
-// whole import, with a redirect policy and a dial guard that keep every hop
-// where the operator is allowed to reach.
-//
-// The GitHub endpoint and the token are both configurable: the endpoint because
-// an operator can put a mirror in front of api.github.com when the gateway's
-// network cannot reach it directly, and the token because the anonymous quota is
-// small enough that following several collections exhausts it within an hour.
 func newJailbreakImporter() *jailbreakImporter {
 	imp := &jailbreakImporter{
 		apiBase: "https://api.github.com",
@@ -113,9 +99,6 @@ func newJailbreakImporter() *jailbreakImporter {
 	return imp
 }
 
-// checkRedirect refuses a hop that leaves the allowlist. GitHub is always
-// allowed; anything else must still be a well-formed http(s) URL, and the dial
-// guard enforces the address rule on the next hop.
 func (imp *jailbreakImporter) checkRedirect(req *http.Request) error {
 	if isGithubHost(req.URL.Hostname()) {
 		return nil
@@ -123,9 +106,6 @@ func (imp *jailbreakImporter) checkRedirect(req *http.Request) error {
 	return validateJailbreakImportURL(req.URL)
 }
 
-// dialControl is the network guard. It sees the resolved address, so a
-// hostname that resolves to a private address is refused here rather than
-// after the connection exists.
 func (imp *jailbreakImporter) dialControl(_, address string, _ syscall.RawConn) error {
 	if imp.allowPrivate {
 		return nil
@@ -144,10 +124,6 @@ func (imp *jailbreakImporter) dialControl(_, address string, _ syscall.RawConn) 
 	return nil
 }
 
-// jailbreakImportPublicIP reports whether ip is routable on the public
-// internet. Everything a gateway can reach about itself or its neighbourhood
-// is excluded: loopback, the private ranges, link-local (which is where cloud
-// metadata lives), carrier-grade NAT, multicast, and the unspecified address.
 func jailbreakImportPublicIP(ip net.IP) bool {
 	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() ||
 		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() {
@@ -184,8 +160,6 @@ func jailbreakImportPublicIP(ip net.IP) bool {
 	return ip.IsGlobalUnicast()
 }
 
-// validateJailbreakImportURL checks the scheme and host of a non-GitHub URL.
-// The address itself is checked at dial time, where the resolved IP is known.
 func validateJailbreakImportURL(u *url.URL) error {
 	if u == nil {
 		return fmt.Errorf("%w: empty url", errJailbreakBadTarget)
@@ -209,11 +183,6 @@ func isGithubHost(host string) bool {
 	return false
 }
 
-// sameHost reports whether a request URL points at the configured base. The
-// token must go to the API base and nowhere else, so the comparison is against
-// that base rather than against a list of GitHub hosts: an operator pointing
-// apiBase at a mirror still has the token honoured, and a mirrored request is
-// the only other place it can appear.
 func sameHost(base string, u *url.URL) bool {
 	b, err := url.Parse(base)
 	if err != nil {
@@ -231,9 +200,6 @@ func sameHost(base string, u *url.URL) bool {
 	return normalizedPort(b) == normalizedPort(u)
 }
 
-// normalizedPort resolves an empty port to the scheme's default, so
-// "https://api.github.com" and "https://api.github.com:443" are the same base
-// and a mirror typed either way does not silently stop receiving the token.
 func normalizedPort(u *url.URL) string {
 	if p := u.Port(); p != "" {
 		return p
@@ -244,10 +210,6 @@ func normalizedPort(u *url.URL) string {
 	return "80"
 }
 
-// importPresets parses an operator target and imports it. name is an optional
-// custom file name the operator typed (e.g. "my-prompt.md"); when it is set it
-// overrides the name derived from a URL's last path segment, so an operator can
-// give a preset a meaningful name regardless of where the prompt lives.
 func (imp *jailbreakImporter) importPresets(ctx context.Context, repo *db.Repo, target string, name string) (*jailbreakImportResult, error) {
 	parsed, err := parseJailbreakImportTarget(target)
 	if err != nil {
@@ -259,9 +221,6 @@ func (imp *jailbreakImporter) importPresets(ctx context.Context, repo *db.Repo, 
 	return imp.importURL(ctx, repo, parsed.URL, name)
 }
 
-// importURL fetches one prompt file from an arbitrary address and writes it as
-// a preset. When the operator supplies a name, it overrides the derived filename;
-// otherwise the last path segment (SOUL.md → SOUL) is used.
 func (imp *jailbreakImporter) importURL(ctx context.Context, repo *db.Repo, rawURL string, overrideName string) (*jailbreakImportResult, error) {
 	body, contentType, err := imp.fetchBytes(ctx, rawURL, maxJailbreakImportFileBytes)
 	if err != nil {
@@ -283,9 +242,6 @@ func (imp *jailbreakImporter) importURL(ctx context.Context, repo *db.Repo, rawU
 	}, nil
 }
 
-// jailbreakURLName is the file name a URL points at, used as the preset name.
-// A URL with no usable path segment falls back to the host, so
-// https://paste.example.com/abc123 still names its preset something.
 func jailbreakURLName(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -298,9 +254,6 @@ func jailbreakURLName(rawURL string) string {
 	return base
 }
 
-// jailbreakImportText turns a fetched body into prompt text. A page served as
-// HTML is reduced to its readable text, because pasting a documentation URL
-// should not store the markup as the prompt.
 func jailbreakImportText(body []byte, contentType string) string {
 	if strings.Contains(strings.ToLower(contentType), "html") {
 		return htmlToText(string(body))
@@ -308,9 +261,6 @@ func jailbreakImportText(body []byte, contentType string) string {
 	return string(body)
 }
 
-// importSource downloads a GitHub repository or file and writes its prompt
-// files as presets. Every file is attempted on its own: a single refusal never
-// aborts the rest, and the result names what was skipped and why.
 func (imp *jailbreakImporter) importSource(ctx context.Context, repo *db.Repo, src githubJailbreakSource) (*jailbreakImportResult, error) {
 	files, skipped, ref, err := imp.collectFiles(ctx, src)
 	if err != nil {
@@ -355,8 +305,6 @@ func (imp *jailbreakImporter) importSource(ctx context.Context, repo *db.Repo, s
 	return res, nil
 }
 
-// collectFiles lists the repository, or returns the single named file, and
-// reports the candidates it dropped for size or count before any download.
 func (imp *jailbreakImporter) collectFiles(ctx context.Context, src githubJailbreakSource) ([]githubFile, []jailbreakImportRefusal, string, error) {
 	ref := src.Ref
 	if ref == "" {
@@ -410,10 +358,6 @@ func (imp *jailbreakImporter) collectFiles(ctx context.Context, src githubJailbr
 	return files, skipped, ref, nil
 }
 
-// treeHasSubtree reports whether a tree entry at p is a directory in the
-// listing. A blob at p means the path named one file; a directory means it named
-// a subtree, and the caller collects everything under it instead of fetching the
-// directory (which no raw endpoint serves).
 func treeHasSubtree(entries []githubTreeEntry, p string) bool {
 	for _, e := range entries {
 		if e.Path == p && e.Type == "tree" {
@@ -423,9 +367,6 @@ func treeHasSubtree(entries []githubTreeEntry, p string) bool {
 	return false
 }
 
-// restrictToSubtree keeps only the entries inside the directory p, so a pointed
-// subfolder imports its own files and not the repository's README along with
-// them. A blob named exactly p is kept too, because a path may name either.
 func restrictToSubtree(entries []githubTreeEntry, p string) []githubTreeEntry {
 	prefix := strings.TrimSuffix(p, "/") + "/"
 	out := make([]githubTreeEntry, 0, len(entries))
@@ -437,7 +378,6 @@ func restrictToSubtree(entries []githubTreeEntry, p string) []githubTreeEntry {
 	return out
 }
 
-// importOne downloads one file from GitHub and writes it as a preset.
 func (imp *jailbreakImporter) importOne(ctx context.Context, repo *db.Repo, src githubJailbreakSource, ref string, f githubFile, claimed map[string]bool) (*jailbreakImportEntry, *jailbreakImportRefusal) {
 	text, err := imp.fetchText(ctx, imp.rawURL(src, ref, f.Path), maxJailbreakImportFileBytes)
 	if err != nil {
@@ -450,9 +390,6 @@ func (imp *jailbreakImporter) importOne(ctx context.Context, repo *db.Repo, src 
 	return entry, nil
 }
 
-// importJailbreakDocument writes one prompt as a preset. It is the shared tail
-// of every import path, so a file fetched from GitHub and a file uploaded from
-// the dashboard derive the same id, name, source and keyword chain.
 func importJailbreakDocument(repo *db.Repo, filePath, source, text string, claimed map[string]bool) (*jailbreakImportEntry, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, fmt.Errorf("%w: %s", errJailbreakEmptyPrompt, filePath)

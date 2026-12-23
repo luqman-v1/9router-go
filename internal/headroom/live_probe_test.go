@@ -1,8 +1,5 @@
 package headroom
 
-// Live probe against a real Headroom proxy. Skipped unless NINEROUTER_HEADROOM_LIVE
-// is set, because it needs a proxy process the test cannot start.
-
 import (
 	"context"
 	"encoding/json"

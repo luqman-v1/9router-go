@@ -25,11 +25,6 @@ var unixTailscaleCandidates = []string{
 	"/snap/bin/tailscale",
 }
 
-// Package-level seams so tests can pin the host instead of depending on what
-// is installed on the machine running them. A dashboard test that shells out
-// to the developer's real tailscale is not a unit test: it reads whatever
-// state that daemon happens to be in and, via `tailscale up --reset`, mutates
-// it.
 var (
 	tailscaleBinFn = findTailscaleBin
 	tailscaleExec  = func(ctx context.Context, bin string, args ...string) ([]byte, error) {
@@ -37,7 +32,6 @@ var (
 	}
 )
 
-// findTailscaleBin searches for the tailscale executable across PATH and well-known locations.
 func (h *DashboardHandler) HandleTunnelStatus(w http.ResponseWriter, r *http.Request) {
 	raw, err := h.Repo.GetSettingsRaw()
 	if err != nil || raw == nil {
@@ -112,8 +106,6 @@ func (h *DashboardHandler) HandleTunnelStatus(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// tunnelEnableRequest is the optional body of POST /api/tunnel/enable. Every
-// field is optional so a caller that posts nothing still gets a quick tunnel.
 type tunnelEnableRequest struct {
 	ShortID      string `json:"shortId"`
 	Token        string `json:"token"`
@@ -236,10 +228,6 @@ func (h *DashboardHandler) HandleTunnelEnable(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// modeOf reports which tunnel mode a request asks for, for logging. An empty
-// token means quick tunnel, which is the default; a Cloudflare API token means
-// auto-provisioning, which takes precedence because it creates the tunnel the
-// connector token would otherwise name.
 func modeOf(req tunnelEnableRequest) string {
 	switch {
 	case strings.TrimSpace(req.CFAPIToken) != "":
@@ -251,9 +239,6 @@ func modeOf(req tunnelEnableRequest) string {
 	}
 }
 
-// tunnelSafetyGate refuses to expose the gateway while login or the API key is
-// unconfigured. An internet-reachable dashboard on its default password is the
-// one configuration that must never happen by accident.
 func tunnelSafetyGate(raw map[string]any) error {
 	requireLogin := true
 	if v, ok := raw["requireLogin"].(bool); ok {
@@ -272,7 +257,6 @@ func tunnelSafetyGate(raw map[string]any) error {
 	return nil
 }
 
-// HandleTunnelDisable handles POST /api/tunnel/disable.
 func (h *DashboardHandler) HandleTunnelDisable(w http.ResponseWriter, r *http.Request) {
 	if err := tunnel.Disable(); err != nil {
 		writePlainError(w, http.StatusInternalServerError, err.Error())
@@ -284,12 +268,6 @@ func (h *DashboardHandler) HandleTunnelDisable(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-// tailscaleLoginWithKey authenticates this node with an auth key.
-//
-// `--authkey` is passed as an argument rather than through the environment
-// because tailscaled reads it from the command line on `up`. The key is not
-// logged: it appears in the process table either way, but putting it in the
-// console log as well would leave it in a file anyone with log access can read.
 func (h *DashboardHandler) HandleTunnelRepairOrigin(w http.ResponseWriter, r *http.Request) {
 	raw, err := h.Repo.GetSettingsRaw()
 	if err != nil || raw == nil {

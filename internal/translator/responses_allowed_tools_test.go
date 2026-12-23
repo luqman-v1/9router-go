@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// allowedToolsBody is the common declaration set the allowed_tools cases filter.
 const allowedToolsBody = `[
 	{"type":"function","name":"get_weather","parameters":{"type":"object"}},
 	{"type":"function","name":"delete_db","parameters":{"type":"object"}},

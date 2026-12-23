@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// tagBudgetGateCtx assembles the context the gate reads on a real request:
-// the request-settings holder, the parsed routing tags and the authenticated
-// key, in the same wiring the handlers install.
 func tagBudgetGateCtx(ctx context.Context, tags []string, key *models.APIKey) context.Context {
 	ctx = db.WithRequestSettings(ctx)
 	if len(tags) > 0 {

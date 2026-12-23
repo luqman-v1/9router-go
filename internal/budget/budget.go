@@ -1,28 +1,3 @@
-// Package budget enforces a per-period spend ceiling for one API key.
-//
-// It is the enforcement half of the F-2 work: the plans table and the
-// apiKeys columns have carried LimitMicros, LimitTokens, Period, AlertPct and
-// HardCutoff since F-3 landed, and policy.Resolve has resolved them since the
-// same commit, but nothing read them. This package is the reader.
-//
-// The measurement is a SUM over usageHistory inside the period window, which
-// is the same source the Usage dashboard reads. That is a deliberate choice
-// over a reservation counter: a counter needs a reset job per period and a
-// write on every request, while the ledger already holds every row with its
-// cost and its client attribution. The trade-off is that the ceiling is
-// enforced at request start rather than continuously, so a key can overshoot
-// by the cost of the requests already in flight when the ceiling is crossed.
-// The reservation hold (#2720, reservation.go) closes most of that window: a
-// request holds its estimated cost against the same dimensions before
-// dispatch, so a concurrent request's Check measures ledger plus holds. The
-// ledger read stays the source of truth; the hold is an estimate that
-// releases when the turn ends.
-// For a personal gateway that is the right trade: the alternative spends a
-// write per request on the hot path to close a window measured in cents.
-//
-// Money is integer micros everywhere. usageHistory.cost is a float in USD, so
-// the conversion happens exactly once, in SpendFor, and no float reaches the
-// comparison that refuses a request.
 package budget
 
 import (
@@ -84,8 +59,6 @@ type Limits struct {
 	HardCutoff  bool
 }
 
-// Armed reports whether any budget axis is configured. A key with no budget
-// on either axis costs one short-circuit and no database read at all.
 func (l Limits) Armed() bool {
 	return l.LimitMicros > 0 || l.LimitTokens > 0
 }
@@ -226,8 +199,6 @@ func CheckProvider(ctx context.Context, r ProviderReader, provider string, limit
 	return decide(spend, limits, w.ResetAt)
 }
 
-// decide applies the measured spend to the configured limits. It is separate
-// from Check so the thresholds can be tested without a database.
 func decide(spend Spend, limits Limits, resetAt time.Time) Decision {
 	out := Decision{Spend: spend, Limits: limits, ResetAt: resetAt}
 	if limits.LimitMicros > 0 && spend.Micros >= limits.LimitMicros {
@@ -258,8 +229,6 @@ func decide(spend Spend, limits Limits, resetAt time.Time) Decision {
 	return out
 }
 
-// pctReached reports whether spent has reached pct percent of limit. A limit
-// of zero means the axis is not configured, so it never alerts.
 func pctReached(spent, limit int64, pct int) bool {
 	if limit <= 0 || pct <= 0 {
 		return false

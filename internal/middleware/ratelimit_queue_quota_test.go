@@ -196,7 +196,6 @@ func TestRequireRateLimitQueueTimeoutReturns429(t *testing.T) {
 	<-done
 }
 
-// stubUsage is a TokenUsageReader with a fixed reading.
 type stubUsage struct {
 	tokens int
 	err    error

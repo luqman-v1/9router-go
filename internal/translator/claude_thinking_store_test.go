@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// buildCaisSignature builds a CAIS/CAQS-envelope signature like the newest
-// Anthropic models emit: base64( protobuf{1: "claude.ai 2026-01-08", 2: protobuf{1: "CAQS", ...} } ).
 func buildCaisSignature(t *testing.T, magic string, caqs bool) string {
 	t.Helper()
 	inner := []byte{0x0a, 0x04, 'C', 'A', 'Q', 'S'} // field 1, len 4, "CAQS"

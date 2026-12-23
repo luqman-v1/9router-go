@@ -59,31 +59,13 @@ func pidFile(dataDir string) string {
 	return filepath.Join(headroomDir(dataDir), "proxy.pid")
 }
 
-// The pid file carries the image of the headroom proxy process alongside its
-// PID, on one line:
-//
-//	20130 /home/user/.local/bin/headroom
-//
-// A bare PID is not a claim on the proxy: the OS recycles those numbers, so a
-// file left behind by a proxy that exited can name an unrelated program by the
-// time `stop` runs, and Terminate would signal that stranger. The image is
-// read from the spawned child at start time — a pip/uv console script execs
-// its interpreter, and only the live image can tie the PID to this proxy — and
-// it stops matching the moment the PID lands on something else. A claim with no
-// image (a bare number an older build wrote) cannot be verified, so an
-// unverifiable claim is not a running proxy: nothing is signalled on its word.
 const pidFieldSep = " "
 
-// pidClaim is what proxy.pid asserts. A zero exePath is a bare number: it still
-// parses, but it cannot be verified.
 type pidClaim struct {
 	pid     int
 	exePath string
 }
 
-// parseProxyClaim reads the on-disk line: PID, then optionally the executable,
-// tolerating the bare-number form an older build wrote. The separator is the
-// first space or tab so a path with spaces survives.
 func parseProxyClaim(raw string) pidClaim {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -105,9 +87,6 @@ func parseProxyClaim(raw string) pidClaim {
 	return pidClaim{pid: pid, exePath: exePath}
 }
 
-// owner reports whether the process behind this claim is still this proxy:
-// alive, and running the image the claim recorded. A claim whose image cannot
-// be read is unverifiable, never a match.
 func (c pidClaim) owner() bool {
 	if c.pid <= 0 || c.exePath == "" {
 		return false
@@ -122,9 +101,6 @@ func (c pidClaim) owner() bool {
 	return exe == c.exePath || resolvedProxyPath(exe) == resolvedProxyPath(c.exePath)
 }
 
-// resolvedProxyPath expands symlinks on whichever side the filesystem allows
-// it; a path that no longer exists cannot be expanded on either, so it compares
-// as itself.
 func resolvedProxyPath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved
@@ -155,9 +131,6 @@ func GetManagedPid(dataDir string) int {
 	return c.pid
 }
 
-// writePid records the running proxy PID and the image it runs. A bare number
-// is written when the child's image could not be read at spawn time: an
-// unverifiable claim, which stop then refuses rather than guessing.
 func writePid(dataDir string, pid int, exePath string) error {
 	if err := os.MkdirAll(headroomDir(dataDir), constants.FilePermDir); err != nil {
 		return err
@@ -332,8 +305,6 @@ func filterValidExtras(extras []string) []string {
 	return out
 }
 
-// runPip runs a python -m pip command with stdio → install.log (truncated) and
-// returns its exit code.
 func runPip(dataDir, python string, args []string) (int, error) {
 	if err := os.MkdirAll(headroomDir(dataDir), constants.FilePermDir); err != nil {
 		return -1, err

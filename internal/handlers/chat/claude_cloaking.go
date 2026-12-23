@@ -35,10 +35,6 @@ var (
 	claudeVersionRegex   = regexp.MustCompile(`(?i)version\s+(\d+\.\d+\.\d+)\s+or\s+newer\s+is\s+required`)
 )
 
-// ClaudeCLIVersion is defined in claude_cli_version.go: the env pin
-// CLAUDE_CODE_VERSION, then an adopted claude_code_version_too_old rejection,
-// then the npm-resolved live version, then defaultClaudeCLIVersion.
-
 // AdoptRequiredClaudeCodeVersion parses an Anthropic 400 rejection for
 // claude_code_version_too_old and adopts the required version for the rest
 // of the process, avoiding repeated rejections when our static constant ages out.
@@ -69,8 +65,6 @@ func AdoptRequiredClaudeCodeVersion(errBody []byte) bool {
 	return false
 }
 
-// deriveUuid mirrors the JS deriveUuid: deterministic UUID-v4-shaped string
-// from a seed (stable per account).
 func deriveUuid(seed string) string {
 	h := sha256.Sum256([]byte(seed))
 	d := hex.EncodeToString(h[:])
@@ -98,8 +92,6 @@ const (
 	claudeProfileTimeout       = 5 * time.Second
 )
 
-// claudeAccountProfileURL is the OAuth profile endpoint that carries the real
-// account uuid. A var so tests can point it at a stand-in.
 var claudeAccountProfileURL = "https://api.anthropic.com/api/oauth/profile"
 
 var claudeAccountUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -114,9 +106,6 @@ type claudeAccountIdentityEntry struct {
 	fetchedAt time.Time
 }
 
-// claudeAccountUUID returns the real account uuid for an OAuth connection,
-// looked up once per TTL. It never blocks the request: a miss keeps the
-// stable per-token fallback and is retried after the pause.
 func claudeAccountUUID(connectionID, accessToken string) string {
 	if connectionID == "" || !strings.Contains(accessToken, "sk-ant-oat") {
 		return ""
@@ -146,7 +135,6 @@ func claudeAccountUUID(connectionID, accessToken string) string {
 	return uuid
 }
 
-// fetchClaudeAccountUUID reads account.uuid from Anthropic's OAuth profile.
 func fetchClaudeAccountUUID(accessToken string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), claudeProfileTimeout)
 	defer cancel()
@@ -220,8 +208,6 @@ func generateFakeUserID(sessionID, apiKey, connectionID string) string {
 	return fmt.Sprintf(`{"device_id":%q,"account_uuid":%q,"session_id":%q}`, deviceID, accountUUID, sessionID)
 }
 
-// claudeSessionUUID maps any session key to a UUID: a real one is kept, a
-// gateway key is derived deterministically, and an empty key becomes random.
 func claudeSessionUUID(sessionID string) string {
 	sessionID = cleanClaudeSessionID(sessionID)
 	if sessionID == "" {
@@ -298,9 +284,6 @@ func systemHasClaudeIdentity(system any) bool {
 	return false
 }
 
-// ensureClaudeIdentityPrompt puts the Claude Code identity line at the head
-// of system when the client sent none. Nothing is stripped — a client that
-// brought its own identity keeps it.
 func ensureClaudeIdentityPrompt(req map[string]any) {
 	if systemHasClaudeIdentity(req["system"]) {
 		return
@@ -359,7 +342,6 @@ func signClaudeBillingBody(body []byte) []byte {
 // sees is the bare id.
 const claudeSessionPrefix = "claude:"
 
-// cleanClaudeSessionID strips the CLI's "claude:" prefix and surrounding space.
 func cleanClaudeSessionID(sessionID string) string {
 	if len(sessionID) >= len(claudeSessionPrefix) &&
 		strings.EqualFold(sessionID[:len(claudeSessionPrefix)], claudeSessionPrefix) {
@@ -400,9 +382,6 @@ func randomUUID() string {
 
 // --- Tool cloaking (anti-ban parity with the dashboard) ---
 
-// claudeToolSuffix is appended to client tool names so the request looks
-// like a Claude Code session (which exposes "_ide" tools), and CC_DECOY_TOOLS
-// pad the tool list to the Claude Code native set.
 const claudeToolSuffix = "_ide"
 
 func suffixClaudeToolName(name string) string {
@@ -412,8 +391,6 @@ func suffixClaudeToolName(name string) string {
 	return name + claudeToolSuffix
 }
 
-// renameToolReferenceBlock suffixes tool_name (and name, if present) on a tool_reference block
-// if the referenced tool was renamed.
 func renameToolReferenceBlock(block map[string]any, clientToolNames map[string]bool) {
 	if toolName, ok := block["tool_name"].(string); ok && clientToolNames[toolName] {
 		block["tool_name"] = suffixClaudeToolName(toolName)
@@ -423,13 +400,6 @@ func renameToolReferenceBlock(block map[string]any, clientToolNames map[string]b
 	}
 }
 
-// cloakClaudeTools mirrors cloakClaudeTools: renames client tools (those
-// without a "type" — server-side built-ins keep reserved names) with the
-// _ide suffix in tools[] and every tool_use block in messages[], leaves
-// CC native names the client declares verbatim, and appends the Claude Code
-// decoy tools. Returns the suffixed→original name map; a CC native name the
-// client declares is recorded as an identity entry so the response decloaker
-// does not read its call as a decoy. nil when nothing was cloaked.
 func cloakClaudeTools(req map[string]any) map[string]string {
 	tools, ok := req["tools"].([]any)
 	if !ok || len(tools) == 0 {
@@ -587,11 +557,6 @@ func cloakClaudeTools(req map[string]any) map[string]string {
 	return toolNameMap
 }
 
-// declaresClaudeCodeTools reports whether the client declares enough of Claude
-// Code's own tool names to be Claude Code itself. Three is enough to tell it
-// apart from a client that happens to have one tool of the same name. Native
-// names now arrive unsuffixed, so the count spans the renamed and the native
-// spellings.
 func declaresClaudeCodeTools(renamed, native map[string]bool) bool {
 	matches := 0
 	for _, name := range executor.CCDecoyTools {

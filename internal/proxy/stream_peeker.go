@@ -21,8 +21,6 @@ var ErrStreamingZeroContent = errors.New("streaming upstream finished without co
 // fail over to the next combo member.
 var ErrStreamingInbandError = errors.New("streaming upstream carried an in-band error")
 
-// inbandFinishError wraps ErrStreamingInbandError while keeping the provider's
-// message for logging. errors.Is against ErrStreamingInbandError reports true.
 type inbandFinishError struct {
 	msg string
 }
@@ -348,10 +346,6 @@ func (p *StreamContentPeeker) Write(b []byte) (int, error) {
 	return p.ResponseWriter.Write(b)
 }
 
-// writeIncomplete handles a write that holds no complete frame: the first
-// half of a split frame (hold it — the next write completes it), or a
-// keep-alive/[DONE]-only write (drop it — holding it would leave bytes that
-// Finish would relay as if they were content).
 func (p *StreamContentPeeker) writeIncomplete(b []byte) (int, error) {
 	if !hasOpenFrame(b) {
 		// No data frame is even started: keep-alives, comments, [DONE]. They
@@ -371,8 +365,6 @@ func (p *StreamContentPeeker) writeIncomplete(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// writeHeld appends b to the held buffer and classifies the join. It is the
-// only path a split frame takes, whichever half the split lands in.
 func (p *StreamContentPeeker) writeHeld(b []byte) (int, error) {
 	chunk := append(p.buf.Bytes(), b...)
 	p.buf.Reset()
@@ -423,9 +415,6 @@ func (p *StreamContentPeeker) writeHeld(b []byte) (int, error) {
 	}
 }
 
-// hasOpenFrame reports whether b holds a `data:` line that started a JSON
-// object which has not finished — the first half of a split frame. A write
-// whose data lines are all [DONE], or that has none, has nothing to hold.
 func hasOpenFrame(b []byte) bool {
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		trimmed := bytes.TrimSpace(line)

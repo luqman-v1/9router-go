@@ -5,8 +5,6 @@ import (
 	"time"
 )
 
-// epochReset restores the package epoch after a test, so one test's revocation
-// cannot leak into the next.
 func epochReset(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() { SetSessionEpoch(0, "") })

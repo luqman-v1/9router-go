@@ -164,11 +164,6 @@ func compressProtectedText(text string) (string, bool) {
 	return out, true
 }
 
-// compressProtectedParts applies compressProtectedText to the text parts of
-// an array-shaped payload and reports whether anything changed.
-//
-// The accepted part types are the ones the caller would compress on the
-// generic path; a part of any other type is left alone.
 func compressProtectedParts(parts []any, acceptedTypes ...string) bool {
 	changed := false
 	for _, part := range parts {
@@ -194,12 +189,6 @@ func compressProtectedParts(parts []any, acceptedTypes ...string) bool {
 	return changed
 }
 
-// compressProtectedBlock applies compressProtectedText to a Claude
-// tool_result block and reports whether anything changed.
-//
-// A tool_result carries its payload under "text" or under "content", and
-// "content" may itself be an array of text blocks — the three shapes the
-// generic path handles.
 func compressProtectedBlock(block map[string]any) bool {
 	changed := false
 	if text, ok := block["text"].(string); ok {

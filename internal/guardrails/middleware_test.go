@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// stubStore serves fixed policies per scope, so the middleware can be tested
-// without a database.
 type stubStore struct {
 	byScope map[string][]policy
 }
@@ -27,8 +25,6 @@ func jsonStore(cfg string) stubStore {
 	}}
 }
 
-// runMiddleware pushes a body through the tap and reports what the next
-// handler saw.
 func runMiddleware(t *testing.T, store PolicyStore, body string) (status int, seen string, audits int) {
 	t.Helper()
 
@@ -300,7 +296,6 @@ func TestInboundSwitchOnByDefault(t *testing.T) {
 	}
 }
 
-// runMiddlewareWithSwitch is runMiddleware with the global kill-switch attached.
 func runMiddlewareWithSwitch(t *testing.T, store PolicyStore, body string, sw Switch) (status int, seen string, audits int) {
 	t.Helper()
 

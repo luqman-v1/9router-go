@@ -9,14 +9,8 @@ import (
 	"time"
 )
 
-// billingQuotaChunk mimics a provider whose account is out of credit
-// answering HTTP 200 with a structured billing-quota frame as the stream's
-// first event (issue #1774). The stream was never committed, so the failure
-// is credential-scoped and reversible.
 const billingQuotaChunk = `data: {"id":"gen-sick-2","object":"chat.completion.chunk","created":1791132819,"model":"sick-model","choices":[],"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}` + "\n\n"
 
-// quotaStreamResponder answers 200 with only the billing-quota event, then
-// closes: no content, no [DONE], the turn never had an answer.
 func quotaStreamResponder() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -29,9 +23,6 @@ func quotaStreamResponder() http.HandlerFunc {
 	}
 }
 
-// midStreamQuotaResponder answers 200 with a content delta first and the
-// billing-quota event second: the turn is committed before the refusal, so
-// the failure is no longer reversible.
 func midStreamQuotaResponder() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

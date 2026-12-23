@@ -12,15 +12,10 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// ---------- qoder: GET openapi quota/usage ----------
-
 func fetchQoderUsage(ctx context.Context, accessToken string) usageResult {
 	return fetchQoderUsageAt(ctx, accessToken, "https://openapi.qoder.sh/api/v2/quota/usage")
 }
 
-// fetchQoderUsageAt hits the provider's own openapi host, so Qoder and
-// Qoder CN each read their own quota instead of sharing one endpoint.
-// qoderQuotaJobTokenURL returns the PAT exchange endpoint matching the quota host.
 var qoderQuotaJobTokenURL = func(usageURL string) string {
 	if strings.Contains(usageURL, "qoder.com.cn") {
 		return executor.QoderEndpointsFor("qoder-cn").JobTokenExchangeURL
@@ -123,8 +118,6 @@ func fetchQoderUsageAt(ctx context.Context, accessToken, usageURL string) usageR
 	}
 	return usageResult{quotas: quotas, extra: extra}
 }
-
-// ---------- codebuddy-intl: POST billing meter ----------
 
 var codebuddyIntlHeaders = map[string]string{
 	"User-Agent":          "IDE/2.108.1 CodeBuddy/2.108.1",

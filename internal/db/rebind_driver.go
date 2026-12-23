@@ -10,17 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-// pgxRebindConnector wraps the pgx stdlib connector and rewrites every
-// query's `?` placeholders to PostgreSQL's `$n` form before pgx sees it.
-// The gateway's query layer was written against SQLite's `?` convention;
-// this wrapper lets it run unchanged on PostgreSQL (PRD §4.1 option a).
 type pgxRebindConnector struct {
 	inner driver.Connector
 }
 
-// pgxRebindConnector builds a Connector that opens pgx connections and
-// wraps each one so queries get their placeholders rebinding before they
-// reach pgx.
 func newPgxRebindConnector(dsn string) (driver.Connector, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -40,7 +33,6 @@ func (c *pgxRebindConnector) Connect(ctx context.Context) (driver.Conn, error) {
 
 func (c *pgxRebindConnector) Driver() driver.Driver { return c.inner.Driver() }
 
-// rebindConn wraps a pgx driver.Conn and rewrites queries before delegation.
 type rebindConn struct{ inner driver.Conn }
 
 func (c *rebindConn) Prepare(query string) (driver.Stmt, error) {
@@ -114,8 +106,6 @@ type rebindStmt struct {
 	jsonSet bool
 }
 
-// normalizeJSONSetArgs converts non-string args to strings for pg_json_set,
-// whose VARIADIC TEXT[] signature cannot implicitly encode ints from Go.
 func normalizeJSONSetArgs(args []driver.NamedValue) []driver.NamedValue {
 	out := make([]driver.NamedValue, len(args))
 	copy(out, args)
@@ -181,13 +171,6 @@ func (s rebindStmt) QueryContext(ctx context.Context, args []driver.NamedValue) 
 	return qc.QueryContext(ctx, args)
 }
 
-// rebindQuery rewrites `?` placeholders to `$1`, `$2`, … in order. It scans
-// characters and skips `?` inside string literals ('…'), dollar-quoted
-// strings ($$…$$, $tag$…$tag$), and comments — the only places a literal `?`
-// can appear in the queries this gateway issues. SQLite's json_set is also
-// rewritten to a PG-compatible shim call before placeholders are numbered,
-// as are SQLite's lenient CAST and case-insensitive LIKE, which PostgreSQL
-// either rejects or answers differently.
 func rebindQuery(query string) string {
 	// PG has a json_set shim that takes TEXT arguments only; SQLite callers
 	// pass ints, jsonb and NULL. Rewrite those calls to pg_json_set and cast
@@ -249,9 +232,6 @@ func isIdentByte(c byte) bool {
 	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// dollarQuoteEnd returns the index just past the closing dollar-quote that
-// opens at query[i] (query[i] == '$'). For $$…$$ it scans for "$$"; for
-// $tag$…$tag$ it scans for the matching "$tag$".
 func dollarQuoteEnd(query string, i int) int {
 	j := i + 1
 	for j < len(query) && query[j] != '$' {

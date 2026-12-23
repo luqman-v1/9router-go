@@ -27,14 +27,6 @@ import (
 // rather than being free.
 var intentClassifier func(body []byte, vocabulary []string) (reply []byte, err error)
 
-// parseIntentLabel reads one label out of a classifier reply, from the vocabulary
-// the operator defined.
-//
-// The reply is scanned for the first vocabulary label that appears in it, so a
-// classifier that answers in prose ("this is a quick question, route it cheap")
-// still works, and a fixed-vocabulary answer works too. Anything outside the
-// vocabulary is not a label, so a classifier that invents a word cannot route a
-// turn somewhere nothing serves.
 func parseIntentLabel(reply []byte, vocabulary []string) (string, bool) {
 	if len(reply) == 0 || len(vocabulary) == 0 {
 		return "", false
@@ -51,17 +43,6 @@ func parseIntentLabel(reply []byte, vocabulary []string) (string, bool) {
 	return "", false
 }
 
-// narrowMembersByIntent keeps the combo's members that serve the classified
-// label, and reports whether the narrowing changed anything.
-//
-// Two rules carry the safety:
-//
-//   - A member that declares no labels serves every label. An unlabelled member
-//     is a member an operator has not scoped, and dropping it would remove a
-//     candidate the combo relied on.
-//   - A label no member serves returns the full list unchanged. A classifier
-//     that invents a word, or a vocabulary no member declares, must fail open to
-//     today's routing rather than fail the turn.
 func narrowMembersByIntent(members []string, labelsByMember map[string][]string, label string) ([]string, bool) {
 	if label == "" || len(members) <= 1 || len(labelsByMember) == 0 {
 		return members, false
@@ -84,7 +65,6 @@ func narrowMembersByIntent(members []string, labelsByMember map[string][]string,
 	return narrowed, true
 }
 
-// servesLabel reports whether a member's declared labels cover one label.
 func servesLabel(labels []string, label string) bool {
 	for _, l := range labels {
 		if strings.EqualFold(strings.TrimSpace(l), label) {
@@ -94,11 +74,6 @@ func servesLabel(labels []string, label string) bool {
 	return false
 }
 
-// labelsFromMembersJSON reads the per-member label declarations a combo carries.
-//
-// The shape is a JSON object mapping a combo entry ("provider/model") to the
-// list of labels it serves: {"openai/gpt-4o":["strong"],"deepseek/v3":["cheap"]}.
-// A member absent from it declares no labels and serves every label.
 func labelsFromMembersJSON(raw string) (map[string][]string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
@@ -110,9 +85,6 @@ func labelsFromMembersJSON(raw string) (map[string][]string, error) {
 	return out, nil
 }
 
-// intentBodyForClassifier builds the turn a classifier reads: the request's
-// messages plus the vocabulary it must answer from, so a classifier that only
-// sees the label list cannot route a turn outside it.
 func intentBodyForClassifier(body []byte, vocabulary []string) ([]byte, error) {
 	var req struct {
 		Messages []jsontext.Value `json:"messages"`
@@ -127,8 +99,6 @@ func intentBodyForClassifier(body []byte, vocabulary []string) ([]byte, error) {
 	return json.Marshal(prompt)
 }
 
-// intentVocabulary is the fixed set of labels an operator defines per combo, in
-// the order the classifier is shown them.
 func intentVocabulary(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -145,14 +115,6 @@ func intentVocabulary(raw string) []string {
 	return out
 }
 
-// applyIntentRouting narrows a combo's members to those serving the label a
-// classifier gives this turn, and reports the label and whether it narrowed.
-//
-// It runs on the combo path before the strategy orders the members, so the
-// existing strategies choose among what is left rather than among the whole combo.
-// A combo with no classifier configured, a classifier that fails, and a label no
-// member serves all return the members unchanged — the turn is routed exactly as
-// it is today.
 func (h *ChatHandler) applyIntentRouting(ctx context.Context, comboName string, members []string, body []byte) ([]string, string, bool) {
 	if h == nil || h.Repo == nil || comboName == "" || len(members) <= 1 {
 		return members, "", false
@@ -185,12 +147,6 @@ func (h *ChatHandler) applyIntentRouting(ctx context.Context, comboName string, 
 	return narrowed, label, changed
 }
 
-// intentConfigFor reads the classifier model, the vocabulary and the per-member
-// labels a combo carries.
-//
-// It reads the same settings row every other combo setting does, so an operator
-// configures intent routing beside the strategy they already set. A combo with no
-// intent block is unconfigured rather than misconfigured.
 func (h *ChatHandler) intentConfigFor(ctx context.Context, comboName string) (model string, vocabulary []string, labelsByMember map[string][]string) {
 	if h.Repo == nil {
 		return "", nil, nil

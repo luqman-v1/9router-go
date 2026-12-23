@@ -11,9 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// statusTransport answers every request with the given status/body; err
-// non-nil simulates the transport failure itself (a dropped packet, a DNS
-// timeout), which is what fail-soft exists for.
 type statusTransport struct {
 	status int
 	body   string

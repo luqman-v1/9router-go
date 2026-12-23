@@ -28,14 +28,11 @@ const maxFreebuffBodyBytes = 1 << 20
 var freebuffAuthBaseURL = "https://freebuff.com"
 var freebuffPendingSessions sync.Map
 
-// shortHash returns a 12-character hex SHA-256 hash of the input.
 func shortHash(s string) string {
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])[:12]
 }
 
-// firstString returns the first non-empty string stored under any of keys.
-// A nil map is safe and yields "".
 func firstString(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if v, ok := m[k].(string); ok && v != "" {
@@ -45,9 +42,6 @@ func firstString(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// HandleFreebuffInitiate initiates the Freebuff device authorization flow by
-// generating a secure auth code, fingerprint hash, and login URL.
-// POST /api/oauth/freebuff/initiate
 func (h *OAuthHandler) HandleFreebuffInitiate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -133,9 +127,6 @@ func (h *OAuthHandler) HandleFreebuffInitiate(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// HandleFreebuffPoll polls Freebuff authorization status and creates/updates provider connection in DB.
-// Calls https://freebuff.com/api/auth/cli/status with method POST.
-// POST /api/oauth/freebuff/poll
 func (h *OAuthHandler) HandleFreebuffPoll(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

@@ -2,11 +2,6 @@ package db
 
 import "strings"
 
-// rewriteJSONSetQuery rewrites SQLite's json_set(data, path, value, ...) into
-// a call to the PG shim pg_json_set, whose value arguments are all TEXT.
-// Every value argument is wrapped in `(...)::text`; json($x) becomes
-// to_jsonb($x::text) first so the polymorphic call has a concrete input.
-// The first argument (the JSON document) is left alone.
 func rewriteJSONSetQuery(query string) string {
 	const name = "json_set("
 	idx := findJSONSetCall(query, name, 0)
@@ -41,8 +36,6 @@ func rewriteJSONSetQuery(query string) string {
 	return b.String()
 }
 
-// findJSONSetCall finds the next standalone json_set( call at or after from.
-// A preceding identifier byte means pg_json_set( or similar — leave it alone.
 func findJSONSetCall(query, name string, from int) int {
 	for {
 		idx := strings.Index(query[from:], name)
@@ -58,10 +51,6 @@ func findJSONSetCall(query, name string, from int) int {
 	}
 }
 
-// copyJSONSetArg copies one top-level argument starting at pos, respecting
-// nested parentheses and single-quoted strings. With castJSON, json(...) is
-// rewritten to to_jsonb(...::text) so the caller's ::text cast yields the
-// JSON text rather than a Go-formatted value.
 func copyJSONSetArg(b *strings.Builder, query string, pos int, castJSON bool) int {
 	start := pos
 	depth := 0

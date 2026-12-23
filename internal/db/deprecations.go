@@ -10,10 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// deprecationScope is the kv scope the gateway files model deprecations under.
-// It is kv rather than a table because the set is small, entirely machine
-// written, and read as a whole map on every dashboard load — the same shape as
-// the operator-managed modelAliases/customModels scopes next to it.
 const deprecationScope = "modelDeprecations"
 
 // ErrModelNotDeprecated is returned when a model carries no recorded
@@ -54,10 +50,6 @@ func (r *Repo) RecordModelDeprecation(dep providers.ModelDeprecation) error {
 	return nil
 }
 
-// RecordModelCooldown files a transient cooldown for a model: it is unavailable
-// for a fixed window (modelCooldownSec) but is expected to recover. Unlike a
-// permanent deprecation it carries no successor and must not be confused with
-// a model that is gone for good.
 func (r *Repo) RecordModelCooldown(provider, model string) error {
 	if provider == "" || model == "" {
 		return fmt.Errorf("record model cooldown: provider and model are required")
@@ -72,7 +64,6 @@ func (r *Repo) RecordModelCooldown(provider, model string) error {
 	return r.RecordModelDeprecation(dep)
 }
 
-// GetModelDeprecation returns what is recorded for one provider/model pair.
 func (r *Repo) GetModelDeprecation(provider, model string) (*providers.ModelDeprecation, error) {
 	var raw string
 	err := r.db.QueryRow(
@@ -94,10 +85,6 @@ func (r *Repo) GetModelDeprecation(provider, model string) (*providers.ModelDepr
 	return &dep, nil
 }
 
-// ListModelDeprecations returns every recorded deprecation, optionally scoped
-// to one provider ("" for all). The rows are read as a map keyed by the
-// "<provider>/<model>" key so the dashboard can look up a whole model list in
-// one pass.
 func (r *Repo) ListModelDeprecations(provider string) (map[string]providers.ModelDeprecation, error) {
 	rows, err := r.db.Query(
 		"SELECT key, value FROM kv WHERE scope = ? ORDER BY key", deprecationScope,
@@ -131,11 +118,6 @@ func (r *Repo) ListModelDeprecations(provider string) (map[string]providers.Mode
 	return out, nil
 }
 
-// ClearModelDeprecation forgets one model. A served request calls it so a
-// provider that brought a model back stops showing a stale badge.
-//
-// An active cooldown is not erased here: a model that is cooling down from a
-// live failure must keep its badge until the window lapses on its own.
 func (r *Repo) ClearModelDeprecation(provider, model string) error {
 	dep, err := r.GetModelDeprecation(provider, model)
 	if err != nil {
@@ -144,15 +126,6 @@ func (r *Repo) ClearModelDeprecation(provider, model string) error {
 	return r.ClearModelDeprecationFiling(provider, model, dep)
 }
 
-// ClearModelDeprecationFiling drops the badge for a deprecation record the
-// caller has already read. The request path reads the row itself — to decide
-// whether there is a badge to retract and to log what it was — and the read is
-// the expensive half, so a caller holding the record must not pay for a second
-// one for the same (provider, model). ClearModelDeprecation keeps reading for
-// callers that have not.
-//
-// A nil record means there was nothing recorded, which is the same verdict the
-// read-returning-nothing path reached.
 func (r *Repo) ClearModelDeprecationFiling(provider, model string, dep *providers.ModelDeprecation) error {
 	if dep == nil {
 		return nil

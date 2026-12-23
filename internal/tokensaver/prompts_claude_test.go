@@ -110,8 +110,6 @@ func TestInjectSystemPromptClaudePreservesCacheControl(t *testing.T) {
 	}
 }
 
-// claudeCodeIdentity is the Claude Code identity line every OAuth-backed
-// Anthropic node requires at system[0]; anything above it draws a bare 429.
 const claudeCodeIdentity = "You are Claude Code, Anthropic's official CLI for Claude."
 
 func TestInjectSystemPromptClaudeKeepsIdentityBlockFirst(t *testing.T) {

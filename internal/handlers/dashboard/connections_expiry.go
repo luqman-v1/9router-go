@@ -17,11 +17,6 @@ const (
 	maxConnectionAlertDays = 365
 )
 
-// HandleGetConnectionExpirations handles GET /api/connections/expiration.
-// One row per connection in OmniRoute's ProviderExpiration shape (issue
-// #2679), sorted expired first, plus the aggregate counts and the soonest
-// future expiry a header badge can show. The rows carry no credential data —
-// the same surfaces the connections list already serves to this caller class.
 func (h *DashboardHandler) HandleGetConnectionExpirations(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.Repo.ListConnectionExpirations(r.Context())
 	if err != nil {

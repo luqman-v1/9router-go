@@ -12,17 +12,11 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// glmQuotaPayload is a GLM quota read whose single window keeps 100-usedPercent
-// of its quota; GLM reports the used share.
 func glmQuotaPayload(usedPercent float64) string {
 	return fmt.Sprintf(`{"code":200,"msg":"ok","data":{"limits":[{"type":"TOKENS_LIMIT","percentage":%g,"nextResetTime":%d}],"level":"lite"},"success":true}`,
 		usedPercent, time.Now().UTC().Add(time.Hour).UnixMilli())
 }
 
-// seedLockedGLMConnection writes a connection the chat path parked after an
-// error: an account cooldown, a per-model lock and the error that caused them.
-// status 0 leaves lastError off the row entirely; 401 stands for a strike that
-// came from the credential rather than from the quota.
 func seedLockedGLMConnection(t *testing.T, repo *db.Repo, connID string, status int, model string) {
 	t.Helper()
 	now := time.Now().UTC()

@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// --- TranslateClaudeToOpenAI: strict survives Claude -> OpenAI ---
-
 // An explicit tool strict is a client instruction, so it must reach the OpenAI
 // function verbatim; an unset one must stay unset, because emitting `false`
 // there would silently opt a lenient call into strict validation.

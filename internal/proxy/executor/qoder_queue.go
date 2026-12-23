@@ -83,8 +83,6 @@ const (
 	qoderQueueStatusHintFloor = 30_000
 )
 
-// qoderQueueInfo is a normalized queue descriptor parsed out of an inference
-// refusal.
 type qoderQueueInfo struct {
 	Code             string
 	SubCode          string
@@ -97,7 +95,6 @@ type qoderQueueInfo struct {
 	WaitTime         *float64
 }
 
-// qoderQueueNestedKeys are the envelope keys the queue object hides behind.
 var qoderQueueNestedKeys = []string{"error", "data", "body", "message", "cause", "result", "payload"}
 
 var qoderNumberShape = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
@@ -114,10 +111,6 @@ func qoderTryParse(value string) any {
 	return parsed
 }
 
-// qoderWalkObjects walks nested objects and JSON-encoded string fields
-// breadth-first, returning every plain object reachable from root. Parsed
-// JSON is acyclic by construction, so the walk terminates on its own; the
-// object cap only bounds the work a pathological payload could force.
 func qoderWalkObjects(root any) []map[string]any {
 	const maxObjects = 512
 	var out []map[string]any
@@ -264,14 +257,6 @@ func ParseQoderQueueInfo(input any) *qoderQueueInfo {
 	return info
 }
 
-// computeQoderQueueDelayMs picks the delay before the next attempt. Two
-// sources feed this and they are not equally trustworthy: the inference
-// refusal carries waitTime/retryAfterSeconds for the queue the request
-// actually sits in, so its hint is honoured; the queue-status endpoint has
-// been observed answering isQueued:false, retryAfterSeconds:2 while the
-// inference call is still refused, so a status-derived delay never drops
-// below qoderQueueStatusHintFloor. Both are clamped into
-// qoderQueueRetryMin..qoderQueueRetryMax.
 func computeQoderQueueDelayMs(info *qoderQueueInfo, fromStatus bool) int {
 	hint := info.RetryAfterSec
 	if hint == nil {
@@ -287,8 +272,6 @@ func computeQoderQueueDelayMs(info *qoderQueueInfo, fromStatus bool) int {
 	return int(min(qoderQueueRetryMax, max(qoderQueueRetryMin, ms)))
 }
 
-// qoderQueueMaxWaitMs is the total budget for holding a request open while
-// its model is queued.
 func qoderQueueMaxWaitMs() int {
 	if raw, err := strconv.Atoi(strings.TrimSpace(os.Getenv(QoderModelQueueMaxWaitEnv))); err == nil && raw > 0 {
 		return raw
@@ -296,8 +279,6 @@ func qoderQueueMaxWaitMs() int {
 	return qoderQueueMaxWaitDefault
 }
 
-// qoderQueueStatusURL is the queue-status endpoint qodercli polls. All three
-// parameters are required — omitting one answers HTTP 400.
 func qoderQueueStatusURL(baseURL, requestSetID, modelKey, queueType string) string {
 	params := url.Values{}
 	if requestSetID != "" {
@@ -312,7 +293,6 @@ func qoderQueueStatusURL(baseURL, requestSetID, modelKey, queueType string) stri
 	return fmt.Sprintf("%s/algo/api/v2/service/ask/queue/status?%s", strings.TrimRight(baseURL, "/"), params.Encode())
 }
 
-// qoderQueueStatus is a parsed queue-status response.
 type qoderQueueStatus struct {
 	IsQueued         *bool
 	ServiceAvailable *bool
@@ -323,9 +303,6 @@ type qoderQueueStatus struct {
 	WaitTime         *float64
 }
 
-// parseQoderQueueStatus parses the queue-status response. Returns nil when
-// the body is not the expected shape, which the caller treats as "status
-// endpoint unusable" and falls back to timed replays.
 func parseQoderQueueStatus(input any) *qoderQueueStatus {
 	root := input
 	if s, ok := input.(string); ok {
@@ -349,5 +326,3 @@ func parseQoderQueueStatus(input any) *qoderQueueStatus {
 		WaitTime:         qoderInfoNumber(obj, "waitTime", nil),
 	}
 }
-
-// qoderEnvelopeFirstFrame parses one SSE data payload as a Qoder envelope.

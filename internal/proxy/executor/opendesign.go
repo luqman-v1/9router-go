@@ -13,24 +13,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// Open Design OpenDesign Cloud (open-design.ai) / AMR.
-//
-// Two planes on two hosts: model traffic rides the runtime key (`sk-amr-…`) at
-// https://amr-link.open-design.ai/v1 on the lane each model declares (chat
-// completions default; Responses for claude-haiku-5.5 / deepseek-v4-pro;
-// Anthropic's messages for glm-5.3-flash), while plan/wallet/allowance read
-// from https://amr-api.open-design.ai on the control key (`vela_ctrl_…`).
-//
-// A connection's APIKey holds whichever credential was pasted; a pasted
-// `vela_ctrl_…` value is a control key and rides no model request. The control
-// key rides in ProviderSpecificData["controlKey"] (see the dashboard's
-// AddConnectionModal), and requests routed here already split it from the
-// runtime key. If APIKey is empty or control-prefixed, the request has no
-// runtime credential and is refused before a wasted dial.
-//
-// Every model is served on all three lanes; the declared one below is only the
-// default. signFor follows the request path: /messages takes x-api-key +
-// anthropic-version, everything else takes Authorization: Bearer.
 const (
 	openDesignChatPath      = "/chat/completions"
 	openDesignResponsesPath = "/responses"

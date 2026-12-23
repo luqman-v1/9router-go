@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// grokGoldenSampleTools is the fixture the classification golden is recorded
-// from: tools chosen to hit every branch of grokToolScore and the
-// grokIs* classifiers the scorer leans on.
 func grokGoldenSampleTools() []grokClientTool {
 	return []grokClientTool{
 		{name: "bash", description: "Run a shell command", parameters: map[string]any{"properties": map[string]any{"command": map[string]any{}}}},
@@ -24,9 +21,6 @@ func grokGoldenSampleTools() []grokClientTool {
 	}
 }
 
-// grokGoldenClassification renders the full scorer surface over the sample
-// tools: per-tool scores for every intent, the picked tool per intent, the
-// classifier verdicts and the normalizer/fetch helpers, in a stable order.
 func grokGoldenClassification() string {
 	intents := []string{"bash", "readFile", "webSearch", "browsePage"}
 	var b strings.Builder

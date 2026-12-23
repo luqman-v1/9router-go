@@ -43,7 +43,6 @@ func findTailscaleBin() string {
 	return ""
 }
 
-// hasBrew checks if Homebrew is available on macOS.
 func hasBrew() bool {
 	if runtime.GOOS != "darwin" {
 		return false
@@ -69,7 +68,6 @@ type TailscaleStatusJSON struct {
 	} `json:"Self"`
 }
 
-// probeTailscaleStatus executes `tailscale status --json` with a short timeout.
 func probeTailscaleStatus(ctx context.Context, bin string) (*TailscaleStatusJSON, error) {
 	if bin == "" {
 		return nil, errors.New("tailscale binary not found")
@@ -86,9 +84,6 @@ func probeTailscaleStatus(ctx context.Context, bin string) (*TailscaleStatusJSON
 	}
 	return &st, nil
 }
-
-// HandleTunnelStatus handles GET /api/tunnel/status.
-// Returns current state of Cloudflare Tunnel and Tailscale Funnel.
 
 func tailscaleLoginWithKey(ctx context.Context, bin, authKey string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -140,9 +135,6 @@ func (h *DashboardHandler) HandleTailscaleCheck(w http.ResponseWriter, r *http.R
 	})
 }
 
-// tailscaleEnableRequest is the optional body of POST /api/tunnel/tailscale-enable.
-// An empty body keeps the interactive browser login, which is what an operator
-// on a desktop expects.
 type tailscaleEnableRequest struct {
 	// AuthKey authenticates this machine without a browser. It is the only way
 	// to bring a headless gateway up — a server, a container, or a Pi has

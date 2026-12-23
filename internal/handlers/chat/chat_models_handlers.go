@@ -29,9 +29,6 @@ func modelsListModeFromQuery(r *http.Request) ModelsListMode {
 	return modeListAll
 }
 
-// queryFlagEnabled treats an explicit "1"/"true" as on, matching the loose
-// boolean parsing the rest of the dashboard API uses. An absent value is off,
-// so `?all` alone (no value) also reads as false and the default applies.
 func queryFlagEnabled(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "yes":
@@ -72,8 +69,6 @@ func (h *ChatHandler) HandleModels(w http.ResponseWriter, r *http.Request) {
 	}, modelsJSON)
 }
 
-// HandleModelsInfo returns metadata for a specific model.
-// GET /v1/models/info?id={modelId}
 func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 	modelID := r.URL.Query().Get("id")
 	if modelID == "" {
@@ -148,8 +143,6 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, info)
 }
 
-// HandleModelsByKind returns models filtered by service kind.
-// GET /v1/models/{kind}
 func (h *ChatHandler) HandleModelsByKind(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	if kind == "" {
@@ -284,10 +277,6 @@ func (h *ChatHandler) HandleModelsByKind(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// HandleModelLookup handles GET /v1/models/* catch-all for both kind filtering and provider/model lookup.
-// Port of Next.js src/app/api/v1/models/[...model]/route.js (#3588).
-// - GET /v1/models/{kind} -> list filtered by capability (image, tts, stt, embedding, image-to-text, web)
-// - GET /v1/models/{provider}/{model} -> single model lookup (e.g. cc/claude-sonnet-5)
 func (h *ChatHandler) HandleModelLookup(w http.ResponseWriter, r *http.Request) {
 	// Extract suffix after /models
 	path := r.URL.Path
@@ -362,18 +351,6 @@ func (h *ChatHandler) HandleModelLookup(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// findModelForLookup resolves a provider/model id against the default list,
-// then against the connected-mode list.
-//
-// The default list is connection-scoped as soon as any connection row exists,
-// so a registry noAuth model that /v1/models?connected=1 advertises would 404
-// here — the listing endpoint and the lookup endpoint would disagree about
-// whether the same model exists. Falling back keeps this route additive in both
-// directions: on a fresh install the default list is the full catalog, which
-// already contains everything connected mode offers, and on a configured
-// install connected mode is the superset. Replacing the lookup outright with
-// connected mode would instead make a fresh install stricter, turning the
-// credentialed-provider lookups that resolve today into 404s.
 func (h *ChatHandler) findModelForLookup(ctx context.Context, modelID string) (ModelInfoObject, bool) {
 	if m, ok := findModelByID(h.buildModelsList(ctx), modelID); ok {
 		return m, true
@@ -381,7 +358,6 @@ func (h *ChatHandler) findModelForLookup(ctx context.Context, modelID string) (M
 	return findModelByID(h.buildModelsListResult(ctx, modeListConnected).Models, modelID)
 }
 
-// findModelByID scans the published list for an exact provider/model id.
 func findModelByID(data []ModelInfoObject, modelID string) (ModelInfoObject, bool) {
 	for _, m := range data {
 		if m.ID == modelID {
@@ -391,8 +367,6 @@ func findModelByID(data []ModelInfoObject, modelID string) (ModelInfoObject, boo
 	return ModelInfoObject{}, false
 }
 
-// HandleAudioVoices lists available TTS voices for a provider.
-// GET /v1/audio/voices?provider={alias}
 func (h *ChatHandler) HandleAudioVoices(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
 	if provider == "" {

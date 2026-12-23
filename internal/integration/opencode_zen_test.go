@@ -20,8 +20,6 @@ func addZenConnection(t *testing.T, env *Env, up *Upstream) {
 	addZenConnectionWithData(t, env, up.URL+"/zen/v1/chat/completions")
 }
 
-// addZenConnectionWithData stores the connection with a caller-chosen baseUrl
-// so a test can repoint the same connection without re-seeding it.
 func addZenConnectionWithData(t *testing.T, env *Env, baseURL string) {
 	t.Helper()
 	priority := 1

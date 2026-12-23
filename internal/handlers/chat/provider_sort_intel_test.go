@@ -8,15 +8,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Model-intelligence tie-break (issue #2678): the synced score breaks exact
-// ties of the client's requested metric, strictly behind it. This file names
-// no new package symbol: the intelligence reaches the snapshot through the
-// fake's GetIntelligenceScores method, which the pristine base tree's load()
-// never calls, so the whole file compiles there and fails BEHAVIOURALLY (no
-// tie-break happens) — that run is the before-evidence.
-
-// intelFake feeds one snapshot fold: latency aggregates plus the
-// intelligence index, with a fail switch for the degraded read.
 type intelFake struct {
 	latency []db.ModelLatencyAgg
 	intel   map[string]float64

@@ -25,22 +25,14 @@ import (
 // as the private JWK members a proof needs (kty, crv, x, y, d), so a refresh
 // on another host or after a restart signs with the same key Google knows.
 
-// dpopB64url is the unpadded base64url JOSE encoding.
 var dpopB64url = base64.RawURLEncoding
 
-// googleAiPlanDPoPKeyField is the providerSpecificData member holding the
-// bound private JWK, as one JSON string.
 const googleAiPlanDPoPKeyField = "dpopJwk"
 
-// dpopClockOffsetS is the offset (seconds) from the token endpoint's clock,
-// learned from a proof it refused for skew. A refused proof carries Google's
-// own Date header, so the next attempt stamps iat with the corrected clock.
 var dpopClockOffsetS atomic.Int64
 
-// dpopNowS returns the current unix seconds, corrected by the learned offset.
 func dpopNowS() int64 { return time.Now().Unix() + dpopClockOffsetS.Load() }
 
-// learnClockOffset records the offset a refused proof's Date header reported.
 func learnClockOffset(serverTimeS int64) {
 	dpopClockOffsetS.Store(serverTimeS - time.Now().Unix())
 }
@@ -118,17 +110,12 @@ func DPoPKeyFromPSD(psd map[string]string) (*DPoPKey, bool) {
 	return &DPoPKey{private: parsed}, true
 }
 
-// dpopCoordBytes is the fixed width of a P-256 coordinate.
 const dpopCoordBytes = 32
 
-// lenUncompressedPoint is the length of an uncompressed P-256 point.
 const lenUncompressedPoint = 1 + 2*dpopCoordBytes
 
-// uncompressedPrefix marks the point encoding JOSE uses.
 const uncompressedPrefix = 0x04
 
-// dpopCoord decodes one JWK coordinate. A coordinate of the wrong length is
-// not a P-256 key: it would produce proofs the endpoint cannot verify.
 func dpopCoord(encoded string) ([]byte, bool) {
 	raw, err := dpopB64url.DecodeString(encoded)
 	if err != nil || len(raw) != dpopCoordBytes {
@@ -137,9 +124,6 @@ func dpopCoord(encoded string) ([]byte, bool) {
 	return raw, true
 }
 
-// PSDFields returns the providerSpecificData members that persist this key:
-// the private JWK as one JSON string, since the connection blob flattens to
-// string fields on its way into a refresh.
 func (k *DPoPKey) PSDFields() map[string]string {
 	jwk := map[string]string{
 		"kty": "EC",
@@ -157,8 +141,6 @@ func (k *DPoPKey) PSDFields() map[string]string {
 	return map[string]string{googleAiPlanDPoPKeyField: string(raw)}
 }
 
-// point returns the uncompressed public point (0x04 || X || Y), or zeros when
-// the key cannot be encoded.
 func (k *DPoPKey) point() []byte {
 	raw, err := k.private.PublicKey.Bytes()
 	if err != nil || len(raw) != lenUncompressedPoint || raw[0] != uncompressedPrefix {
@@ -167,14 +149,10 @@ func (k *DPoPKey) point() []byte {
 	return raw
 }
 
-// x returns the public point's X coordinate in its 32-byte form.
 func (k *DPoPKey) x() []byte { return k.point()[1 : 1+dpopCoordBytes] }
 
-// y returns the public point's Y coordinate in its 32-byte form.
 func (k *DPoPKey) y() []byte { return k.point()[1+dpopCoordBytes:] }
 
-// d returns the private scalar in its 32-byte form, or zeros when the key
-// cannot be encoded.
 func (k *DPoPKey) d() []byte {
 	raw, err := k.private.Bytes()
 	if err != nil || len(raw) != dpopCoordBytes {
@@ -183,7 +161,6 @@ func (k *DPoPKey) d() []byte {
 	return raw
 }
 
-// publicJWK is the jwk header member of a proof: public coordinates only.
 func (k *DPoPKey) publicJWK() map[string]any {
 	return map[string]any{
 		"kty": "EC",
@@ -201,17 +178,12 @@ type dpopProofClaims struct {
 	Nonce string `json:"nonce,omitempty"`
 }
 
-// dpopProofHeader is the JOSE header of one proof. Only the public members
-// ride along: a server rejects a header carrying d, ext or key_ops.
 type dpopProofHeader struct {
 	Typ string         `json:"typ"`
 	Alg string         `json:"alg"`
 	JWK map[string]any `json:"jwk"`
 }
 
-// Proof signs a DPoP proof for a POST to url. jti is the caller's: the code
-// exchange derives it from the authorization code (a random one burns the
-// single-use code), the refresh path mints a random one.
 func (k *DPoPKey) Proof(url, jti string, iat int64, nonce string) (string, error) {
 	// htu is the origin plus path, never the query: a proof is bound to the
 	// endpoint, and Google re-checks it on every request to that endpoint.
@@ -246,9 +218,6 @@ func (k *DPoPKey) Proof(url, jti string, iat int64, nonce string) (string, error
 	return signingInput + "." + dpopB64url.EncodeToString(sig), nil
 }
 
-// VerifyProof checks a proof's signature against the key's public part. Only
-// tests and an operator diagnosing a hand-rolled proof need it: Google is the
-// verifier on the wire.
 func (k *DPoPKey) VerifyProof(proof string) error {
 	parts := strings.Split(proof, ".")
 	if len(parts) != 3 {

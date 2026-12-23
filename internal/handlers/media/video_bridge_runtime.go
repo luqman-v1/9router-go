@@ -17,12 +17,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// The default Video Bridge runtime: strictly local, array-argument ffmpeg /
-// ffprobe against a temporary copy of the uploaded bytes (never a shell
-// string), mirroring OmniRoute's videoBridgeRuntime / videoBridgeAudioExtraction
-// / videoBridgeSubtitleRuntime. Every output is byte-capped; the duration cap
-// is enforced by the probe before any extraction work.
-
 const (
 	videoFrameMaxBytes      = 4 << 20  // per frame
 	videoFramesTotalMaxCap  = 23 << 20 // all frames of one request
@@ -51,7 +45,6 @@ func defaultVideoCommandRunner(ctx context.Context, executable string, args ...s
 	return stdout.String(), stderr.String(), nil
 }
 
-// videoBridgeCommandRunner is a seam for tests to stub ffmpeg/ffprobe.
 var videoBridgeCommandRunner = defaultVideoCommandRunner
 
 func wrapRunnerError(executable string, err error) error {
@@ -69,8 +62,6 @@ type videoProbeMetadata struct {
 	StreamIndex     int
 }
 
-// probeLocalVideo validates the container through ffprobe: a decodable video
-// stream, in-range dimensions, and a duration inside the cap.
 func probeLocalVideo(ctx context.Context, runner videoCommandRunner, inputPath string, maxDurationSeconds float64) (videoProbeMetadata, error) {
 	out, _, err := runner(ctx, "ffprobe",
 		"-v", "error",
@@ -119,8 +110,6 @@ func probeLocalVideo(ctx context.Context, runner videoCommandRunner, inputPath s
 	}, nil
 }
 
-// writeVideoInputMaterial copies the uploaded bytes to a 0600 file under a
-// fresh temp directory and returns its path plus a cleanup func.
 func writeVideoInputMaterial(prefix string, input []byte) (dir string, inputPath string, cleanup func(), err error) {
 	dir, err = os.MkdirTemp("", prefix)
 	if err != nil {
@@ -135,8 +124,6 @@ func writeVideoInputMaterial(prefix string, input []byte) (dir string, inputPath
 	return dir, inputPath, cleanup, nil
 }
 
-// resolveVideoFocusWindow clamps the request bounds into the video; nil when
-// the request carried no bounds.
 func resolveVideoFocusWindow(durationSeconds float64, bounds *videoFocusBounds) (*videoFocusWindow, error) {
 	if bounds == nil || (bounds.StartSeconds == 0 && bounds.EndSeconds == 0) {
 		return nil, nil
@@ -152,8 +139,6 @@ func resolveVideoFocusWindow(durationSeconds float64, bounds *videoFocusBounds) 
 	return &videoFocusWindow{StartSeconds: start, EndSeconds: end}, nil
 }
 
-// calculateFrameTimestamps spreads the requested count across the window,
-// clamped to the whole seconds it can fill.
 func calculateFrameTimestamps(durationSeconds float64, requestedFrameCount int) []float64 {
 	frameCount := requestedFrameCount
 	if whole := int(durationSeconds); whole >= 1 && frameCount > whole {
@@ -193,11 +178,6 @@ func parseSceneChangeTimestamps(output string, durationSeconds float64) []float6
 	return out
 }
 
-// samplingDecision picks the frame timestamps for a policy. uniform spreads
-// evenly; scene_aware / segment_aware sample around detected scene changes
-// and fall back to uniform when the video shows none.
-// shortcut: the reference's structural-analysis metrics (blur / freeze
-// detection) are not ported; scene candidates drive both aware policies.
 func samplingDecision(durationSeconds float64, requestedFrameCount int, policy string, sceneCandidates []float64, focus *videoFocusWindow) (videoSamplingMeta, []float64) {
 	start, end := 0.0, durationSeconds
 	if focus != nil {
@@ -237,8 +217,6 @@ func samplingDecision(durationSeconds float64, requestedFrameCount int, policy s
 	}, timestamps
 }
 
-// videoBridgeExtractFrames samples the requested frames as bounded JPEG data
-// URIs (policy: uniform | scene_aware | segment_aware).
 func videoBridgeExtractFrames(ctx context.Context, input []byte, frameCount int, policy string, focus *videoFocusBounds) (*videoFramesResult, error) {
 	_, inputPath, cleanup, err := writeVideoInputMaterial("9router-video-broker-", input)
 	if err != nil {
@@ -314,8 +292,6 @@ func videoBridgeExtractFrames(ctx context.Context, input []byte, frameCount int,
 	}, nil
 }
 
-// videoBridgeExtractAudio renders the first audio stream as a bounded mono
-// 16 kHz PCM WAV data URI.
 func videoBridgeExtractAudio(ctx context.Context, input []byte) (*videoAudioEnvelope, error) {
 	_, inputPath, cleanup, err := writeVideoInputMaterial("9router-video-audio-broker-", input)
 	if err != nil {
@@ -360,11 +336,8 @@ func videoBridgeExtractAudio(ctx context.Context, input []byte) (*videoAudioEnve
 	}, nil
 }
 
-// videoSubtitleCodecAllowlist is the only subtitle codecs this probe touches.
 var videoSubtitleCodecAllowlist = map[string]bool{"mov_text": true, "subrip": true, "webvtt": true}
 
-// videoBridgeExtractSubtitles probes allowlisted subtitle streams and returns
-// each as WebVTT text.
 func videoBridgeExtractSubtitles(ctx context.Context, input []byte) (*videoSubtitleResult, error) {
 	_, inputPath, cleanup, err := writeVideoInputMaterial("9router-video-subtitle-", input)
 	if err != nil {

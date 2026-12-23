@@ -16,12 +16,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// ---- Kiro EventStream → OpenAI SSE ----
-
-// kiroToolCall accumulates one toolUseEvent. Kiro streams the arguments as
-// several frames — each carrying a slice of the JSON text under `input` — and
-// closes the tool with a `stop: true` frame, so arguments are only complete at
-// the end of the stream.
 type kiroToolCall struct {
 	id      string
 	name    string
@@ -38,7 +32,6 @@ type kiroStreamState struct {
 	gateOff bool
 }
 
-// tool returns the buffer for id, creating it on first sight.
 func (s *kiroStreamState) tool(id, name string) *kiroToolCall {
 	for _, existing := range s.tools {
 		if existing.id == id {
@@ -51,8 +44,6 @@ func (s *kiroStreamState) tool(id, name string) *kiroToolCall {
 	return call
 }
 
-// hasTool reports whether id already has a buffer, which is how the caller
-// tells a first fragment (carries id and name) from a continuation.
 func (s *kiroStreamState) hasTool(id string) bool {
 	for _, existing := range s.tools {
 		if existing.id == id {
@@ -397,10 +388,6 @@ func kiroCatalogModel(model string) string {
 	return strings.TrimSuffix(model, "-agentic")
 }
 
-// sseCollectWriter is an http.ResponseWriter that keeps only the body. It lets
-// a handler that must emit SSE internally be reused for a non-streaming
-// request, whose frames are folded afterwards. The header and status are
-// discarded: the non-streaming path owns the real response headers.
 type sseCollectWriter struct {
 	buf bytes.Buffer
 }
@@ -409,11 +396,6 @@ func (w *sseCollectWriter) Header() http.Header         { return http.Header{} }
 func (w *sseCollectWriter) WriteHeader(int)             {}
 func (w *sseCollectWriter) Write(b []byte) (int, error) { return w.buf.Write(b) }
 
-// handleKiroNonStream answers a `stream:false` request. Kiro's gateway speaks
-// only EventStream, so the frames are produced exactly as they are for a
-// streaming client and then folded into one chat.completion. Without this the
-// client received `Content-Type: text/event-stream` and a body its
-// JSON.parse could not read (issue #41).
 func handleKiroNonStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	collect := &sseCollectWriter{}
 	// A clean end of stream surfaces as io.EOF once the last frame is

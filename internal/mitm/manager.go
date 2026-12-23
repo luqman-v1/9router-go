@@ -18,7 +18,6 @@ func NewManager(baseDir string) *Manager {
 	return &Manager{baseDir: baseDir}
 }
 
-// Enable starts the MITM proxy: installs DNS entries, ensures CA, starts server.
 func (m *Manager) Enable() error {
 	mitmDir := MITMDir(m.baseDir)
 	if err := os.MkdirAll(mitmDir, 0700); err != nil {
@@ -51,7 +50,6 @@ func (m *Manager) Enable() error {
 	return nil
 }
 
-// Disable stops the MITM proxy: stops server, removes DNS entries.
 func (m *Manager) Disable() error {
 	if m.server != nil {
 		m.server.Stop()
@@ -67,7 +65,6 @@ func (m *Manager) Disable() error {
 	return nil
 }
 
-// Status returns the current MITM status.
 func (m *Manager) Status() map[string]any {
 	status := map[string]any{
 		"running": false,

@@ -9,10 +9,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// The three behaviours this file pins are the review's blocking findings on
-// #520: a door that could WIDEN a key, a read failure that read as "no
-// restriction", and an `access` field that understated a plan-bound key.
-
 // TestKeyAccessWriteRefusesPatternSyntax closes the widening.
 //
 // Go's store is a pattern language (#365): `["*"]` matches everything and
@@ -223,8 +219,6 @@ func TestKeyAccessPatternFromThePlanIsNotEmpty(t *testing.T) {
 	}
 }
 
-// putKeyAccess is this file's own request shape: it must not depend on the
-// handler's struct, or a rename there would keep these tests green.
 func putKeyAccess(t *testing.T, router http.Handler, id string, access map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	return doJSON(t, router, http.MethodPut, "/api/keys/"+id, planBody(map[string]any{"access": access}))
@@ -261,9 +255,6 @@ func getKeyModels(t *testing.T, router http.Handler, id string) keyModelsShape {
 	return keyModelsShape{Models: raw.Models, Access: raw.Access}
 }
 
-// sameSet is order-insensitive: the union's order is stable but it is not part
-// of the contract these tests pin, and asserting it would make a reordering
-// look like a policy change.
 func sameSet(got, want []string) bool {
 	if len(got) != len(want) {
 		return false

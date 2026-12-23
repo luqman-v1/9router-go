@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// autoPingValue is one provider's stored auto-ping configuration as
-// GET /api/settings returns it.
 type autoPingValue struct {
 	Connections map[string]bool `json:"connections"`
 	Schedules   map[string]struct {

@@ -106,7 +106,6 @@ func TestDedupeToolsClaudeMCP(t *testing.T) {
 	}
 }
 
-// toolBody wraps a tools clause in a minimal Claude Messages request.
 func toolBody(toolsClause string) string {
 	return `{"model":"claude-x","max_tokens":16,` + toolsClause + `,"messages":[{"role":"user","content":"hi"}]}`
 }

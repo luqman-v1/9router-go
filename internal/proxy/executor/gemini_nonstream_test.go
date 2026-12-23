@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// recordedWriter records whether the handler committed a response head, so a
-// test can tell "answered 200 with an empty body" from "answered nothing and
-// failed over". An httptest recorder cannot: the status reads 200 either way.
 type recordedWriter struct {
 	header      http.Header
 	wroteHeader bool

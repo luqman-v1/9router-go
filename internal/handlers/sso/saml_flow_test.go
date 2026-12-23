@@ -21,8 +21,6 @@ import (
 	"9router/proxy/internal/auth"
 )
 
-// testSAMLIdP mints a certificate and signs assertions with it, so the
-// verification path runs against real crypto.
 type testSAMLIdP struct {
 	key     *rsa.PrivateKey
 	cert    *x509.Certificate
@@ -57,7 +55,6 @@ func newTestSAMLIdP(t *testing.T) *testSAMLIdP {
 	}
 }
 
-// assertionXML builds an unsigned assertion whose identity the tests control.
 func (i *testSAMLIdP) assertionXML(t *testing.T, email, name, audience string, notAfter time.Time) string {
 	t.Helper()
 	now := time.Now().UTC()
@@ -76,8 +73,6 @@ func (i *testSAMLIdP) assertionXML(t *testing.T, email, name, audience string, n
 		`</saml:Assertion>`
 }
 
-// signedResponse wraps the assertion in a Response and signs it, the way an IdP
-// does.
 func (i *testSAMLIdP) signedResponse(t *testing.T, email, name, audience, inResponseTo string, notAfter time.Time) []byte {
 	t.Helper()
 	now := time.Now().UTC()
@@ -118,7 +113,6 @@ func (i *testSAMLIdP) signedResponse(t *testing.T, email, name, audience, inResp
 	return encoded
 }
 
-// testKeyStore satisfies dsig.X509KeyStore.
 type testKeyStore struct {
 	key     *rsa.PrivateKey
 	certDER []byte

@@ -19,8 +19,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// suggestedModel mirrors the shape returned by the Next.js
-// /api/providers/suggested-models endpoint.
 type suggestedModel struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -161,13 +159,6 @@ func filterAirforceFree(models []map[string]any) []suggestedModel {
 	return out
 }
 
-// filterMinimaxCode reads MiniMax Code's live catalogue. Its shape is an
-// object, not a model list:
-//
-//	{providers:[{providerId:"minimax", config:{models:{<id>:{name, limit, …}}}}]}
-//
-// so the payload is unwrapped here rather than in the fetch, where every other
-// provider's filter receives a flat array.
 func filterMinimaxCode(envelopes []map[string]any) []suggestedModel {
 	for _, env := range envelopes {
 		providers, _ := env["providers"].([]any)
@@ -216,12 +207,6 @@ func filterNousFree(models []map[string]any) []suggestedModel {
 	return out
 }
 
-// filterCommandCodeFree keeps Command Code's free tiers. Its catalogue carries
-// no pricing block, so a zero-credit model is signalled only by a trailing
-// ":free" or "-free" on the id — reflection/beam:free, stealth/glyph-cluster:free
-// and poolside/laguna-s-2.1-free are the ones live today. The same convention
-// filterOpencodeFree reads, without its dead-id table: Command Code has never
-// published an id that answers "unavailable".
 func filterCommandCodeFree(models []map[string]any) []suggestedModel {
 	out := []suggestedModel{}
 	for _, m := range models {
@@ -247,13 +232,6 @@ func filterCommandCodeFree(models []map[string]any) []suggestedModel {
 	return out
 }
 
-// filterCommandCodeAll keeps every id the Provider API serves, free and paid.
-//
-// The commandcode-goat provider routes per model — Claude ids to /messages,
-// open and OpenAI ids to /chat/completions or /responses — so the whole
-// catalogue is importable, not only the zero-credit tiers the older
-// `commandcode-free` filter keeps. Importing a subset would leave the operator
-// unable to reach the lanes this provider exists to expose.
 func filterCommandCodeAll(models []map[string]any) []suggestedModel {
 	out := make([]suggestedModel, 0, len(models))
 	for _, m := range models {
@@ -276,17 +254,6 @@ func filterCommandCodeAll(models []map[string]any) []suggestedModel {
 	return out
 }
 
-// filterVercelFree keeps Vercel AI Gateway's zero-priced chat models. Its
-// catalogue spells the price keys input/output rather than openrouter's
-// prompt/completion, and the window context_window rather than context_length,
-// so filterOpenRouterFree cannot be reused as-is.
-//
-// The 200k floor is what separates the free tier from the free *evaluation*
-// tier: Vercel also zero-prices four baseten/convai evaluation models at
-// 8k–16k context, and a row that small is not a chat seat an operator would
-// add to a combo. Probing live leaves five language models above the floor —
-// nvidia/nemotron-3.5-lightning-free, poolside/laguna-s-2.1-free,
-// reflection/beam, reflection/beam-free and stealth/glyph-cluster.
 func filterVercelFree(models []map[string]any) []suggestedModel {
 	out := []suggestedModel{}
 	for _, m := range models {
@@ -313,7 +280,6 @@ func filterVercelFree(models []map[string]any) []suggestedModel {
 	return out
 }
 
-// contextLengthOf reads an optional context window for sorting.
 func contextLengthOf(m suggestedModel) int64 {
 	if m.ContextLength == nil {
 		return 0
@@ -321,14 +287,6 @@ func contextLengthOf(m suggestedModel) int64 {
 	return *m.ContextLength
 }
 
-// suggestedModelsURLAllowed judges a caller-supplied catalogue URL: http/https
-// only, and an IP-literal host must not be loopback, private, link-local or
-// otherwise reserved. Hostnames are not resolved here — the strict dialer
-// re-judges every resolved address at dial time, which is the rebinding-safe
-// check. ctx may carry the dial guard's WithAllowLoopback opt-in for the
-// initial URL (an operator-pointed local feed); redirect hops are judged with
-// context.Background instead, because a redirect target is chosen by the feed,
-// never by the operator.
 func suggestedModelsURLAllowed(ctx context.Context, u *url.URL) bool {
 	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return false

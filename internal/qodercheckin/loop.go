@@ -52,9 +52,6 @@ func NewLoop(checker *Checker, config func() Config, accounts AccountSource) *Lo
 	return &Loop{checker: checker, config: config, accounts: accounts, now: time.Now, beijing: loc}
 }
 
-// Run blocks until ctx is cancelled. The first tick runs immediately on boot
-// so a claim missed while the gateway was down is recovered without waiting a
-// full interval.
 func (l *Loop) Run(ctx context.Context) {
 	if l == nil || l.checker == nil {
 		return
@@ -155,9 +152,6 @@ func connectionName(conn *models.ProviderConnection) string {
 	return conn.ID
 }
 
-// connectionToken picks the token the campaign endpoints accept. Device
-// tokens (accessToken) are the account's own; PAT accounts have only a job
-// token (apiKey after the exchange), which magpie also accepts for check-in.
 func connectionToken(conn *models.ProviderConnection) string {
 	var data map[string]any
 	if err := json.Unmarshal([]byte(conn.Data), &data); err != nil {

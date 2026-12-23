@@ -7,18 +7,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// HandleGetProviderCatalog serves the provider registry the dashboard renders
-// its catalog from, grouped by the section each provider belongs to.
-//
-// This is the single source of truth for provider display metadata. The
-// dashboard used to ship a second copy of it in TypeScript, which meant a
-// provider added to one and not the other either vanished from the UI or
-// rendered as a bare id. Keeping it in Go also means the same metadata is
-// available to any other consumer (the changelog, tooling) without a re-sync.
-//
-// The payload is the whole registry rather than the providers an operator has
-// connected: the catalog is what the pickers and the "add provider" flow
-// browse, and those need providers that have no connection yet.
 func (h *DashboardHandler) HandleGetProviderCatalog(w http.ResponseWriter, r *http.Request) {
 	byCategory := providers.GetCatalogByCategory()
 

@@ -17,7 +17,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// buildFakeAGY writes a tiny ACP-speaking Go binary used as AGY_PATH.
 func buildFakeAGY(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

@@ -67,7 +67,6 @@ func cursorChecksumAt(unixMinutes int64, machineID string) string {
 	return base64.RawURLEncoding.EncodeToString(bytes6) + machineID
 }
 
-// cursorChecksum is the Jyh cipher over the current minute-stamp.
 func cursorChecksum(machineID string) string {
 	return cursorChecksumAt(time.Now().UnixMilli()/1e6, machineID)
 }
@@ -120,9 +119,6 @@ func cursorConnectJSONHeaders(accessToken, machineID string) map[string]string {
 	return headers
 }
 
-// cursorDo performs one DashboardService call and returns its status and
-// bounded body; the response body is closed inside, so no caller holds one
-// (the linter's bodyclose reads through this seam).
 func cursorDo(ctx context.Context, method, url string, headers map[string]string, body io.Reader) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {

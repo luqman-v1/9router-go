@@ -190,8 +190,6 @@ func convertToolChoiceToClaude(tc any) any {
 	}
 }
 
-// hasClaudeTools reports whether the body still declares at least one tool.
-// A policy about calling tools is meaningless without any.
 func hasClaudeTools(reqMap map[string]any) bool {
 	tools, ok := reqMap["tools"].([]any)
 	return ok && len(tools) > 0

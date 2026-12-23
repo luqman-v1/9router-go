@@ -23,7 +23,6 @@ type ModelBreakerStatusResponse struct {
 	Models []modelbreaker.Status `json:"models"`
 }
 
-// HandleGetModelBreakers handles GET /api/model-breakers.
 func (h *DashboardHandler) HandleGetModelBreakers(w http.ResponseWriter, r *http.Request) {
 	statuses := modelbreaker.AllStatuses()
 	// Cooling and disabled rows first: an operator opening this panel is
@@ -36,9 +35,6 @@ func (h *DashboardHandler) HandleGetModelBreakers(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, ModelBreakerStatusResponse{Models: statuses})
 }
 
-// modelBreakerRank orders the states by how urgently they need an operator:
-// a model that stopped serving first, then one sitting out its cooldown, then
-// everything healthy.
 func modelBreakerRank(s modelbreaker.State) int {
 	switch s {
 	case modelbreaker.StateDisabled:
@@ -50,12 +46,6 @@ func modelBreakerRank(s modelbreaker.State) int {
 	}
 }
 
-// HandleResetModelBreaker handles POST /api/model-breakers/{provider}/{model}/reset.
-//
-// A disabled pair is otherwise stuck until the process restarts: it serves no
-// traffic, so it can never record the success that would reopen it. This is the
-// operator's way back, and it drops the escalation so the model starts from the
-// first cooldown cycle rather than the one that got it disabled.
 func (h *DashboardHandler) HandleResetModelBreaker(w http.ResponseWriter, r *http.Request) {
 	provider, model := getURLParam(r, "provider"), getURLParam(r, "model")
 	if provider == "" || model == "" {
@@ -66,10 +56,6 @@ func (h *DashboardHandler) HandleResetModelBreaker(w http.ResponseWriter, r *htt
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
-// HandleResetAllModelBreakers handles POST /api/model-breakers/reset.
-//
-// The bulk form of the single reset, for the case where a provider-wide outage
-// parked several models and the operator has already fixed it.
 func (h *DashboardHandler) HandleResetAllModelBreakers(w http.ResponseWriter, r *http.Request) {
 	modelbreaker.ResetAll()
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok"})

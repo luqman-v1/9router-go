@@ -168,8 +168,6 @@ func validateXaiSTTForm(form *xaiSTTForm) error {
 	return nil
 }
 
-// handleXaiSTT rotates xAI accounts like the codex lane; client errors end
-// the request because they say nothing about the account's health.
 func (h *MediaHandler) handleXaiSTT(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	pinned := preferredMediaConnID(r, modelInfo)
 	usePinned := pinned != ""
@@ -341,8 +339,6 @@ func xaiSTTURL(chatH *chat.ChatHandler, connData *chat.ConnectionData) string {
 	return xaiSTTDefaultURL
 }
 
-// lockXaiSTTAccount cools an account down on a fallback-eligible failure,
-// exactly like the codex STT lane does; client errors never reach here.
 func (h *MediaHandler) lockXaiSTTAccount(r *http.Request, status int, respBody []byte, conn *models.ProviderConnection, modelInfo *chat.ModelInfo) {
 	if h.Repo == nil || conn == nil || xaiSTTClientErrors[status] || handlerutil.IsProbeContext(r.Context()) {
 		return

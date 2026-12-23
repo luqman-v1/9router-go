@@ -55,8 +55,6 @@ func GoogleAiPlanTokenEndpoint() string {
 	return googleAiPlanTokenURL
 }
 
-// googleAiPlanDeadGrantCodes are the refusals that end the grant: only a new
-// sign-in fixes them, so the row parks instead of retrying forever.
 var googleAiPlanDeadGrantCodes = map[string]bool{
 	"invalid_grant": true,
 }
@@ -65,7 +63,6 @@ func init() {
 	Register("google-ai-plan", refreshGoogleAiPlan)
 }
 
-// googleAiPlanTokenAnswer is one token-endpoint response, normalized.
 type googleAiPlanTokenAnswer struct {
 	Status       int
 	AccessToken  string
@@ -78,7 +75,6 @@ type googleAiPlanTokenAnswer struct {
 	ServerTimeS  int64
 }
 
-// refreshGoogleAiPlan redeems a refresh token with the grant's DPoP key.
 func refreshGoogleAiPlan(ctx context.Context, p *Params) (*TokenResult, error) {
 	if p.RefreshToken == "" {
 		return nil, fmt.Errorf("google-ai-plan: refresh_token is required")
@@ -166,16 +162,11 @@ func refreshGoogleAiPlan(ctx context.Context, p *Params) (*TokenResult, error) {
 	}
 }
 
-// googleAiPlanClientConfig carries the public client credentials. The secret
-// rides an env var the way the other Google clients do (see
-// providers.KnownOAuthConfigs); the fork never commits one in source.
 func googleAiPlanClientConfig() (clientID, clientSecret string) {
 	cfg := providers.KnownOAuthConfigs["google-ai-plan"]
 	return cfg.ClientID, cfg.ClientSecret
 }
 
-// googleAiPlanPostToken POSTs one form-encoded token request carrying the DPoP
-// proof header, and normalizes the answer.
 func googleAiPlanPostToken(
 	ctx context.Context, client *http.Client, tokenURL string,
 	clientID, clientSecret string, form url.Values, proof string,
@@ -229,8 +220,6 @@ func googleAiPlanPostToken(
 	return answer
 }
 
-// googleAiPlanRefreshErrorBody shapes a refused redeem for the rotation
-// cooldown, carrying the endpoint's own description when it gave one.
 func googleAiPlanRefreshErrorBody(answer googleAiPlanTokenAnswer) string {
 	detail := answer.ErrorDesc
 	if detail == "" {

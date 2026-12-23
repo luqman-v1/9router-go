@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// emptyToolInput reports whether a tool_use block carries no arguments. A call
-// with none cannot be answered: Claude clients validate the call against the
-// tool schema and reject a missing required field.
 func emptyToolInput(input any) bool {
 	switch v := input.(type) {
 	case nil:
@@ -23,12 +20,6 @@ func emptyToolInput(input any) bool {
 	return false
 }
 
-// dropArgumentlessToolUses removes tool_use blocks that carry no arguments when
-// another call to the same tool in this conversation does carry them, recording
-// each removed id in droppedIDs so the paired tool_result goes with it.
-//
-// A tool that is only ever called bare — TodoWrite with an empty list, a
-// list-everything helper — never matches, so its calls survive untouched.
 func dropArgumentlessToolUses(messages []any, droppedIDs map[string]bool, changed *bool, drops *sanitizeDrops) {
 	withArgs := make(map[string]bool)
 	for _, mRaw := range messages {
@@ -93,8 +84,6 @@ func dropArgumentlessToolUses(messages []any, droppedIDs map[string]bool, change
 	}
 }
 
-// dropToolResultsForIDs removes tool_result blocks whose tool_use_id names a
-// call that is no longer in the conversation. Returns whether anything changed.
 func dropToolResultsForIDs(messages []any, droppedIDs map[string]bool, drops *sanitizeDrops) bool {
 	if len(droppedIDs) == 0 {
 		return false

@@ -7,18 +7,6 @@ import (
 	"9router/proxy/internal/guardrails"
 )
 
-// requestDetailRow is the stored request-detail row. The top level is typed so
-// the success path marshals it without building a 20-key map[string]any, cloning
-// that map for the secret gate and marshaling it twice: the measured rig put
-// that construction plus the two marshals at ~29MB of the request path (the
-// mapassign and bytes.Clone sites, 15% of everything the request allocated).
-//
-// The key set is exactly the one the map carried — including the keys whose
-// values are usually empty — so the stored row is unchanged apart from field
-// order, which the dashboard does not depend on. The two dynamic values keep
-// their shapes: tokens' optional keys and the message list are built the same
-// way they always were, so a later edit that adds a token count or changes the
-// message shape does not have to touch this struct.
 type requestDetailRow struct {
 	ID             string `json:"id"`
 	Provider       string `json:"provider"`
@@ -51,7 +39,6 @@ type requestDetailRow struct {
 	Decision any `json:"routeDecision,omitempty"`
 }
 
-// requestDetailLatency is the row's latency object: two keys, always present.
 type requestDetailLatency struct {
 	Ttft  int64 `json:"ttft"`
 	Total int64 `json:"total"`
@@ -85,10 +72,6 @@ type requestDetailMessages struct {
 	Messages []loggedMessage `json:"messages"`
 }
 
-// loggedMessage is one entry of the row's logged messages. The map[string]string
-// it replaced allocated a map per message — 7200 B/op and 61 allocs for a
-// twenty-message request, against 1344 B/op and 21 allocs for the struct — and
-// marshals to the same object either way.
 type loggedMessage struct {
 	Role      string `json:"role"`
 	Content   string `json:"content"`
@@ -101,17 +84,6 @@ type requestDetailResponse struct {
 	Content any `json:"content"`
 }
 
-// redactStoredDetailBytes runs the stored-secret gate over a marshaled detail
-// row and returns the rewritten bytes when a credential is found.
-//
-// The gate scans wire bytes, and the row carries two of its own false
-// positives: the masked apiKey value starts with sk-, and the field NAME
-// "apiKey" contains the gate's pikey literal. So the member is removed from the
-// copy the gate reads, exactly as the map-based path used to omit the key — a
-// masked key cannot hold an unmasked secret, and without the removal every
-// logged row pays the whole detector walk. A value that needed JSON escaping
-// makes the splice decline, which costs the walk and never a leak: the walk
-// masks a real credential either way.
 func redactStoredDetailBytes(row []byte) ([]byte, bool) {
 	if redacted, changed := redactStoredPIIRow(row); changed {
 		return redacted, true
@@ -132,10 +104,6 @@ func redactStoredDetailBytes(row []byte) ([]byte, bool) {
 	return out, true
 }
 
-// stripJSONMember removes one object member whose value is a plain JSON string,
-// so a later scan of the bytes sees neither the member's key nor its value. It
-// returns the input unchanged for every other shape, which makes the scan that
-// follows an over-approximation — the safe direction: a miss costs the walk.
 func stripJSONMember(b []byte, key string) []byte {
 	needle := []byte(`"` + key + `":`)
 	i := bytes.Index(b, needle)

@@ -42,9 +42,6 @@ func (v *comboVisited) marked(name string) bool {
 	return v.set[name]
 }
 
-// claim marks name as dispatched and reports whether this caller is the one
-// that gets to dispatch it: the check and the mark are one atomic step, so a
-// raced sibling cannot dispatch the same combo between them.
 func (v *comboVisited) claim(name string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -55,10 +52,6 @@ func (v *comboVisited) claim(name string) bool {
 	return true
 }
 
-// handleComboFallback iterates through combo model entries, trying each one.
-// Auto-capability-switch: floats vision/pdf-capable models to the front.
-// adapterModels holds the capacity-adapter entries injected for this request;
-// their history is trimmed to their context window before forwarding.
 func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, adapterModels ...string) {
 	if FallbackAttemptRecorderFrom(ctx) == nil {
 		ctx = WithFallbackAttemptRecorder(ctx, NewFallbackAttemptRecorder())

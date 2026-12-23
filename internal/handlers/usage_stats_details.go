@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-// detailListItem is one collapsed Details-tab row.
 type detailListItem struct {
 	ID           string           `json:"id"`
 	Timestamp    string           `json:"timestamp"`
@@ -70,11 +69,6 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 	}
 }
 
-// detailsSince turns ?period into the timestamp floor for the request-details
-// table. An empty result means unbounded: an absent parameter and `all` read the
-// whole table, while `today`, `24h`, `<n>h` and `<n>d` each start where
-// resolveUsagePeriod says — the same resolver /api/usage/stats uses, so the two
-// sections cannot disagree about what "last 7 days" means.
 func detailsSince(raw string, now time.Time) string {
 	if raw == "" || raw == "all" {
 		return ""
@@ -89,9 +83,6 @@ func detailsSince(raw string, now time.Time) string {
 	return ""
 }
 
-// newDetailListItem maps a collapsed row onto the wire shape, running the same
-// cached_tokens normalization the full-payload path applied, so a row reads the
-// same before and after the collapse.
 func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 	tokens := map[string]any{}
 	if row.TokensJSON != "" {
