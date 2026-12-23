@@ -1,0 +1,4 @@
+### Command palette omits hidden sidebar entries
+
+- The Ctrl+K palette built its nav rows from the static `NAV_GROUPS`, so entries the operator hid — Plans and Persona by default, plus anything hidden in Settings › Sidebar — were still offered. Selecting one navigated to the tab, which rendered for a frame and was then bounced back to Endpoint & Key by the hidden-tab guard: a phantom destination.
+- The palette now takes the same `hiddenNav` the sidebar reads and skips hidden entries through `isNavHidden`, so hiding a media accordion also drops its children. A hidden entry is never presented as a destination.
