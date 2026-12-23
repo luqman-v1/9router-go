@@ -416,27 +416,13 @@ type qoderBuiltChat struct {
 	ModelConfig map[string]any
 }
 
-// qoderChatModelConfig copies the catalog entry echoed as model_config, minus
-// its `source` field. Qoder routes the chat by that field: with the catalog's
-// source:"system" the request lands in the managed lane and answers
-// 10605/queueType=p3 whenever that lane is busy — measured live against a
-// free model (dfmodel) that the same payload with the field absent (or set to
-// "user") is served immediately. Everything else stays the catalog's, so
-// max_input_tokens, is_reasoning and context_config keep steering the request
-// exactly as they do for the IDE. The X-Model-Source header keeps reporting
-// the catalog's source.
+// qoderChatModelConfig returns the catalog entry echoed as model_config.
+// Dropping `source` used to dodge the managed queue lane, but Qoder now treats
+// a source-less model_config as a non-system model and silently falls back to
+// Qwen3-Max; keeping source:"system" routes dfmodel/jmodel/qmodel_latest to the
+// selected upstream model (probed 2026-12-20).
 func qoderChatModelConfig(modelConfig map[string]any) map[string]any {
-	if _, ok := modelConfig["source"]; !ok {
-		return modelConfig
-	}
-	withoutSource := make(map[string]any, len(modelConfig))
-	for k, v := range modelConfig {
-		if k == "source" {
-			continue
-		}
-		withoutSource[k] = v
-	}
-	return withoutSource
+	return modelConfig
 }
 
 // buildQoderChatRequestWithAttachments maps an OpenAI chat body onto the payload

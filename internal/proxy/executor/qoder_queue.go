@@ -67,11 +67,10 @@ func QoderDeriveMachineID(seed string) string {
 const QoderModelQueueMaxWaitEnv = "QODER_MODEL_QUEUE_MAX_WAIT_MS"
 
 const (
-	// qoderQueueMaxWaitDefault: the queue clears in ~30s windows, so 10
-	// minutes covers several of them and still returns a retryable error
-	// instead of hanging (qodercli itself caps at 1h, far too long for a
-	// gateway holding a client request).
-	qoderQueueMaxWaitDefault = 600_000
+	// qoderQueueMaxWaitDefault: stay below the 180s client timeout so a busy
+	// p4/RESOURCE_LIMIT lane returns a retryable 503 instead of hanging until
+	// the caller disconnects (logs showed 499 at 5m with the old 10m budget).
+	qoderQueueMaxWaitDefault = 120_000
 	qoderQueueRetryDefault   = 30_000
 	// A sub-second floor came from qodercli, but Qoder's queue now answers
 	// retryAfterSeconds:2 while still refusing the request. Replaying that

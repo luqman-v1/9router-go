@@ -2,9 +2,7 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -66,7 +64,7 @@ func RefreshCodexCLIVersion(ctx context.Context) error {
 	if time.Now().Before(codexNextCheck) {
 		return nil
 	}
-	v, err := fetchCodexNPMVersion(ctx)
+	v, err := fetchNPMVersion(ctx, codexNPMURL, codexCLILookupTO)
 	if err != nil {
 		codexNextCheck = time.Now().Add(codexCLIRetry)
 		return fmt.Errorf("codex npm version: %w", err)
@@ -74,34 +72,6 @@ func RefreshCodexCLIVersion(ctx context.Context) error {
 	codexLiveVersion = v
 	codexNextCheck = time.Now().Add(codexCLIVersionTTL)
 	return nil
-}
-
-func fetchCodexNPMVersion(ctx context.Context) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, codexCLILookupTO)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, codexNPMURL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("npm status %d", resp.StatusCode)
-	}
-	var body struct {
-		Version string `json:"version"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return "", err
-	}
-	if !semverRE.MatchString(body.Version) {
-		return "", fmt.Errorf("invalid version %q", body.Version)
-	}
-	return body.Version, nil
 }
 
 // CodexIdentityHeaders returns the live User-Agent and version header values.
