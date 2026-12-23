@@ -20,8 +20,6 @@ func writeCheckinJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// zeroMiniMaxCheckinBackoff makes the check-in 5xx retry immediate, so
-// retry tests do not wait out the production backoff.
 func zeroMiniMaxCheckinBackoff(t *testing.T) {
 	t.Helper()
 	old := miniMaxCheckinRetryBackoff
@@ -29,9 +27,6 @@ func zeroMiniMaxCheckinBackoff(t *testing.T) {
 	t.Cleanup(func() { miniMaxCheckinRetryBackoff = old })
 }
 
-// withMiniMaxTestSite points the China lane's account host at a test server.
-// The real hosts are package-level constants, so a flow test overrides the map
-// entry and restores it; no test runs in parallel while it is overridden.
 func withMiniMaxTestSite(t *testing.T, origin string) {
 	t.Helper()
 	old := miniMaxCodeSites["minimax-code"]

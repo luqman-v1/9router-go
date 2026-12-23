@@ -6,14 +6,6 @@ import (
 	"strings"
 )
 
-// Claude Code: ~/.claude/settings.json, JSONC, all settings under "env".
-// docs/specs/client-schema-matrix.md §3.1 and connect-cli-spec.md §3.2.4.
-
-// claudeEnvKeys is every key Apply manages. Reset removes exactly these.
-//
-// hasCompletedOnboarding is written but deliberately absent here: it records
-// that the user finished the onboarding flow, and a reset that cleared it would
-// send them through it again for no reason connected to 9router.
 var claudeEnvKeys = []string{
 	"ANTHROPIC_BASE_URL",
 	"ANTHROPIC_AUTH_TOKEN",
@@ -29,7 +21,6 @@ var claudeEnvKeys = []string{
 // not_found_error, so an unpinned connect must not leave Claude Code on it.
 const claudeDefaultSonnet = "cc/claude-sonnet-5-5"
 
-// claudeTierEnv maps a --<tier> flag name to the env key it sets.
 var claudeTierEnv = map[string]string{
 	"fable":  "ANTHROPIC_DEFAULT_FABLE_MODEL",
 	"opus":   "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -136,9 +127,6 @@ func claudePointsAtUs(file TargetFile, baseURL string) (bool, error) {
 	return false, nil
 }
 
-// claudeEnvHas reports whether the settings file already carries key in env.
-// The Sonnet default fills a missing key only: a value the user wrote by hand
-// is their own pin, and replacing it on every connect is a silent downgrade.
 func claudeEnvHas(file TargetFile, key string) bool {
 	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
 	if err != nil {
@@ -277,23 +265,6 @@ func claudeExistingToken(file TargetFile) string {
 	return ""
 }
 
-// claudeApplyEdits builds the settings write.
-//
-// The tier rule is the whole subtlety (connect-cli-spec §3.2.4): a tier takes
-// its value from the flag, else from the server's config, else the key is left
-// exactly as the user had it. The third branch is why this is not a table of
-// unconditional edits — the Go gateway does not yet serve the nine -settings
-// routes, so "the server has no value" and "the server answered 404" are
-// indistinguishable, and deleting on either would wipe a working setup on every
-// run. Keeping a stale value fails softly and visibly; deleting a right one
-// fails hard and silently.
-//
-// Sonnet is the one exception: with neither source pinned, a missing key takes
-// claudeDefaultSonnet, because Claude Code's own fallback is the retired id.
-// A key that is present was pinned by the user and is left alone.
-//
-// Every edit here is CreateIfMissing, so a first-ever connect creates "env" and
-// fills it without a separate branch.
 func claudeApplyEdits(file TargetFile, opts Options) []Edit {
 	edits := []Edit{
 		{KeyPath: []string{"env", "ANTHROPIC_BASE_URL"}, Value: withV1(opts.BaseURL), CreateIfMissing: true},
@@ -392,11 +363,6 @@ func claudeApplyEdits(file TargetFile, opts Options) []Edit {
 	return edits
 }
 
-// claudeAutoCompactWindow narrows the resolved windows to the one compaction
-// must respect. Claude Code applies the env var to every model, and a tier
-// setup serves four at once, so the narrowest window of everything this
-// connect names is the only value that never overshoots a real limit. The
-// CLI accepts 100k–1M; anything outside clamps.
 func claudeAutoCompactWindow(opts Options) int {
 	best := 0
 	consider := func(w int) {
@@ -430,7 +396,6 @@ func claudeAutoCompactWindow(opts Options) int {
 	return best
 }
 
-// claudeTierValue applies the two-source precedence for one tier.
 func claudeTierValue(opts Options, tier string) (string, bool) {
 	if v := strings.TrimSpace(opts.Tiers[tier]); v != "" {
 		return v, true

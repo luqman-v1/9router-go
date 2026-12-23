@@ -19,10 +19,6 @@ func init() {
 	Register("kiro", refreshKiro)
 }
 
-// Kiro identity headers are built per request in refreshKiroAWS/refreshKiroSocial
-// from the refresh token (or clientId for AWS), so no rotating global UA remains.
-
-// kiroRegionPattern guards the region interpolated into the IDC token URL.
 var kiroRegionPattern = regexp.MustCompile(`^[a-z]{2}-[a-z]+-[0-9]+$`)
 
 // refreshKiro ports upstream refreshKiroToken (open-sse/services/tokenRefresh/providers.js):

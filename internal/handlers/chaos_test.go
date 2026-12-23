@@ -111,8 +111,6 @@ func seedChaosConnection(t *testing.T, database *sql.DB, id, provider, name, ups
 	}
 }
 
-// --- config ---
-
 func TestChaosConfigDefaults(t *testing.T) {
 	r, _, _ := newChaosTestEnv(t)
 	rec := chaosDo(t, r, "GET", "/api/chaos/config", nil)
@@ -256,8 +254,6 @@ func TestChaosConfigDeleteResets(t *testing.T) {
 		t.Errorf("DELETE did not reset to defaults: %s", rec.Body.String())
 	}
 }
-
-// --- run ---
 
 func chaosRunResponse(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	t.Helper()

@@ -9,7 +9,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// ApplyConnectionStrategy rotates candidate connections according to the provider's configured strategy.
 func (h *ChatHandler) ApplyConnectionStrategy(conns []*models.ProviderConnection, strat db.ProviderStrategy) []*models.ProviderConnection {
 	return h.applyConnectionStrategy(conns, strat)
 }

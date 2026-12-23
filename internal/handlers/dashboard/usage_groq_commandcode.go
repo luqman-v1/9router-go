@@ -12,12 +12,6 @@ import (
 	"time"
 )
 
-// ---------- groq: rate-limit headers on GET /openai/v1/models ----------
-
-// freeTierRe classifies subscription tiers that carry no paid capacity. It
-// sits at package scope because the grok usage parsers run it per billing
-// record: recompiling per call cost 15.4 us and 92 allocations per check
-// (issue #1630), against ~0.2 us and no allocations for the compiled form.
 var freeTierRe = regexp.MustCompile(`^(?i)(free|none|null)$`)
 
 var groqDurationRe = regexp.MustCompile(`(\d+(?:\.\d+)?)(ms|s|m|h)`)
@@ -100,10 +94,6 @@ func fetchGroqUsage(ctx context.Context, apiKey string) usageResult {
 	return usageResult{plan: "Groq", quotas: quotas}
 }
 
-// ---------- commandcode: whoami → credits + subscriptions ----------
-
-// commandCodeAPIBase is a var so tests can point the usage fetch and the
-// connection probe at a local server.
 var commandCodeAPIBase = "https://api.commandcode.ai"
 
 var commandCodePlanNames = map[string]string{
@@ -119,8 +109,6 @@ var commandCodePlanCaps = map[string]float64{
 	"individual-max": 150, "individual-ultra": 300, "teams-pro": 40,
 }
 
-// The API also returns the bare tier ids ("go", "pro", ...); fold them onto
-// the full plan ids the name/cap tables are keyed by.
 var commandCodePlanAliases = map[string]string{
 	"go": "individual-go", "go-v1": "individual-go-v1", "goat": "individual-goat",
 	"pro": "individual-pro", "provider": "individual-provider",

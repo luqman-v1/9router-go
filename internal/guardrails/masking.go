@@ -62,15 +62,10 @@ func NewMasker(engine *Engine) *Masker {
 	return &Masker{engine: engine, byPlaceholder: map[string]string{}}
 }
 
-// Enabled reports whether this Masker has an engine to find values with. A nil
-// Masker, or one built on a disabled engine, masks nothing — and the caller must
-// treat that as "masking cannot run", not as "there is nothing to mask".
 func (m *Masker) Enabled() bool {
 	return m != nil && m.engine != nil && m.engine.Enabled()
 }
 
-// Mask rewrites text, replacing every detected value with its stable
-// placeholder. A text with nothing detected comes back unchanged.
 func (m *Masker) Mask(text string) string {
 	if !m.Enabled() || text == "" {
 		return text
@@ -96,15 +91,6 @@ func (m *Masker) Mask(text string) string {
 	return b.String()
 }
 
-// Unmask rewrites text, replacing every placeholder with the value it stands
-// for. It runs over the response on its way back to the client — streamed chunks
-// and tool-call arguments included — so "every placeholder in the reply turns
-// back into its value: streamed text and tool-call arguments too, so a command
-// the agent runs has the real key".
-//
-// A chunk that arrives mid-placeholder is handled by the caller keeping the tail
-// back: Unmask restores what it can see, and the caller re-feeds the carried
-// bytes. See MaskChunk.
 func (m *Masker) Unmask(text string) string {
 	if m == nil || text == "" || len(m.byPlaceholder) == 0 {
 		return text
@@ -119,14 +105,11 @@ func (m *Masker) Unmask(text string) string {
 	return out
 }
 
-// maskSpan is one detected value and the kind to name its placeholder after.
 type maskSpan struct {
 	start, end int
 	kind       string
 }
 
-// spans returns the detected values in text, sorted and de-overlapped, so the
-// longest match at any position wins and a mask never rewrites a span twice.
 func (m *Masker) spans(text string) []maskSpan {
 	decision := m.engine.Scan(text)
 	if decision == nil || len(decision.Findings) == 0 {
@@ -152,12 +135,6 @@ func (m *Masker) spans(text string) []maskSpan {
 	return out
 }
 
-// placeholderFor returns the placeholder for a value, recording it the first
-// time it is seen.
-//
-// The suffix is the first eight hex characters of the value's SHA-256, so the
-// same value always produces the same placeholder and the mapping survives a
-// Masker that is rebuilt between requests.
 func (m *Masker) placeholderFor(kind, value string) string {
 	sum := sha256.Sum256([]byte(value))
 	suffix := hex.EncodeToString(sum[:4])
@@ -174,8 +151,6 @@ func (m *Masker) placeholderFor(kind, value string) string {
 	return placeholder
 }
 
-// records returns what the gateway keeps about this request's masking. It never
-// carries a value.
 func (m *Masker) Records() []MaskRecord {
 	if m == nil {
 		return nil
@@ -183,7 +158,6 @@ func (m *Masker) Records() []MaskRecord {
 	return m.records
 }
 
-// normaliseKind turns a detector entity into the placeholder's kind segment.
 func normaliseKind(entity string) string {
 	k := strings.ToUpper(strings.NewReplacer(" ", "_", "-", "_").Replace(entity))
 	if k == "" {
@@ -192,9 +166,6 @@ func normaliseKind(entity string) string {
 	return k
 }
 
-// firstRunes is the head of a value, kept for recognition. It stops at the point
-// where the head stops being recognisable rather than at a fixed length, so a
-// short value is never padded into something it is not.
 func firstRunes(value string) string {
 	const maxRunes = 4
 	runes := []rune(value)
@@ -205,7 +176,6 @@ func firstRunes(value string) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
-// String renders a record for the audit surface, without the value.
 func (r MaskRecord) String() string {
 	return fmt.Sprintf("%s (%d chars, starts %s)", r.Kind, r.Length, r.FirstRune)
 }

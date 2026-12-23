@@ -20,8 +20,6 @@ import (
 // upstream with the repeat replaced by a reference to the first copy, and the
 // default (saver off) must forward the history untouched.
 
-// dedupSaver boots the gateway with every other saver pinned off and only the
-// dedup stage on, so the outbound body differs from the client's by the fold.
 func dedupSaver(repo *db.Repo) *handlers.TokenSaverConfig {
 	ts := app.ProvideTokenSaverConfig(repo, app.CLIParams{
 		RTK: false, RTKSet: true,

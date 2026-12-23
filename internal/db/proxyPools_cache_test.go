@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// openPoolCountingRepo opens a one-table database through the counting driver,
-// so "did this call read the row?" becomes an exact number. proxyPools is not
-// part of coreSchema, so the test creates the table itself.
 func openPoolCountingRepo(t *testing.T) (*Repo, *queryCountDriver) {
 	t.Helper()
 	cd := newQueryCountDriver(filepath.Join(t.TempDir(), "data.sqlite"))

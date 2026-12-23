@@ -26,7 +26,6 @@ func ExtractSimpleText(raw jsontext.Value) string {
 	return ""
 }
 
-// convertUserContent converts OpenAI user message content to Responses API format.
 func convertUserContent(raw jsontext.Value) map[string]any {
 	result := map[string]any{
 		"type": "message",
@@ -76,9 +75,6 @@ func convertUserContent(raw jsontext.Value) map[string]any {
 	return result
 }
 
-// cleanResponsesModel strips the request modifiers a 9router client may wrap a
-// model id in: the opencode provider prefix, and the "(level)" thinking
-// override. Neither is part of the wire id.
 func cleanResponsesModel(model string) string {
 	clean := strings.TrimPrefix(model, "oc/")
 	clean = strings.TrimPrefix(clean, "opencode/")
@@ -121,7 +117,6 @@ func rewriteCodexUpstreamModel(body []byte) []byte {
 	return out
 }
 
-// maxCallIDLen clamps Responses API call_id values; longer IDs are truncated.
 const maxCallIDLen = 64
 
 func clampCallID(id string) string {
@@ -131,11 +126,6 @@ func clampCallID(id string) string {
 	return id
 }
 
-// responsesTextFormat maps a Chat Completions response_format onto the
-// Responses API's text.format object (#2896). It reports false when the
-// request carries nothing mappable: no response_format at all, an unknown
-// type, or a json_schema with no schema (the Responses API has no way to
-// express strict output without one), in which case no "text" field is added.
 func responsesTextFormat(raw jsontext.Value) (map[string]any, bool) {
 	if isAbsentJSON(raw) {
 		return nil, false
@@ -188,8 +178,6 @@ func responsesTextFormat(raw jsontext.Value) (map[string]any, bool) {
 	return format, true
 }
 
-// isAbsentJSON reports whether raw holds nothing usable: no bytes at all, or
-// an explicit JSON null.
 func isAbsentJSON(raw jsontext.Value) bool {
 	k := raw.Kind()
 	return k == jsontext.KindInvalid || k == jsontext.KindNull

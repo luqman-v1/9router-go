@@ -19,18 +19,6 @@ import (
 	tls "github.com/bogdanfinn/utls"
 )
 
-// The ZCode start-plan lane dials with the shipped client's wire shape
-// instead of Go's standard transport: a BoringSSL ClientHello (the measured
-// reference spec bunBoringSSLSpecFor(true) — the closest measured fingerprint
-// this repo holds; tls-client ships no Node preset), HTTP/1.1 only (the
-// client's Node/undici fetch never negotiates h2), and lower-case header
-// names in fetch-sorted order. Go's stdlib stack differs on all three
-// (Go ClientHello, canonical MIME casing, alphabetical key order from its
-// header writer). Measured live 2026-12-19, identity acceptance itself does
-// not discriminate on transport — Schannel and Go both passed — so this
-// lane is defence against the server's cumulative client scoring, not a
-// gate requirement; see the PR description for the residual gaps (tools
-// declarations and meta-user attachments are not synthesized).
 type zcodeStealthClient struct {
 	client tls_client.HttpClient
 }
@@ -128,11 +116,6 @@ func getZcodeStealthClient(reference *http.Client) (*zcodeStealthClient, error) 
 	return client, nil
 }
 
-// zcodeWireHeaderOrder lists the header names in the order the client's
-// fetch layer serializes them: user headers sorted by lower-cased name (the
-// fetch Headers iteration order), then the runtime headers the transport
-// appends itself. Content-Length is written by the transfer writer into the
-// same map at send time, so the tail position here is what places it last.
 func zcodeWireHeaderOrder(headers map[string]string) []string {
 	runtime := map[string]bool{
 		"host": true, "connection": true, "accept-encoding": true, "content-length": true,
@@ -148,8 +131,6 @@ func zcodeWireHeaderOrder(headers map[string]string) []string {
 	return append(names, "host", "connection", "accept-encoding", "content-length")
 }
 
-// forwardStealthZcode issues one POST through the stealth client and
-// converts the response to *http.Response for the standard consumers.
 func forwardStealthZcode(ctx context.Context, client *http.Client, headers map[string]string, body []byte, targetURL string) (*http.Response, error) {
 	stealth, err := getZcodeStealthClient(client)
 	if err != nil {

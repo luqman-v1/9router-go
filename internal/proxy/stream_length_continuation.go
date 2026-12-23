@@ -92,7 +92,6 @@ const (
 	lcPass
 )
 
-// lcFold carries the scan state over the relayed events.
 type lcFold struct {
 	text         string
 	tool         bool
@@ -138,7 +137,6 @@ func NewLengthContinuationStream(ctx context.Context, upstream io.ReadCloser, re
 	}
 }
 
-// Read relays the (possibly extended) stream.
 func (s *LengthContinuationStream) Read(p []byte) (int, error) {
 	for len(s.out) == 0 {
 		if s.eof {
@@ -153,7 +151,6 @@ func (s *LengthContinuationStream) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// fill reads one chunk, splits complete events, and consumes them.
 func (s *LengthContinuationStream) fill() error {
 	n, err := s.src.Read(s.scratch)
 	if n > 0 {
@@ -172,7 +169,6 @@ func (s *LengthContinuationStream) fill() error {
 	return nil
 }
 
-// drainPending splits complete events off the pending tail and consumes them.
 func (s *LengthContinuationStream) drainPending() {
 	for {
 		end, ok := nextEventBoundary(s.pending)
@@ -197,7 +193,6 @@ func (s *LengthContinuationStream) drainPending() {
 	}
 }
 
-// finish ends the relay: flush the unfinished tail, settling a held terminal.
 func (s *LengthContinuationStream) finish(err error) {
 	tail := s.pending
 	s.pending = nil
@@ -224,7 +219,6 @@ func (s *LengthContinuationStream) finish(err error) {
 	s.finalErr = err
 }
 
-// consume folds one complete event and returns the bytes to relay now.
 func (s *LengthContinuationStream) consume(raw []byte) []byte {
 	if s.mode == lcPass {
 		return raw
@@ -264,7 +258,6 @@ func (s *LengthContinuationStream) consume(raw []byte) []byte {
 	return raw
 }
 
-// abandon releases the held frames unchanged and passes everything after.
 func (s *LengthContinuationStream) abandon() []byte {
 	s.mode = lcPass
 	log.Info("stream", "length continuation: held-byte cap reached, releasing frames unchanged")
@@ -282,8 +275,6 @@ func (s *LengthContinuationStream) heldVerbatim() []byte {
 	return out
 }
 
-// mayContinue reports whether the turn so far is continuable: text was
-// delivered, no tool call, no refusal, single choice.
 func (s *LengthContinuationStream) mayContinue() bool {
 	return len(s.fold.text) > 0 && !s.fold.tool && !s.fold.refusal && !s.fold.multiChoice
 }
@@ -328,8 +319,6 @@ func (s *LengthContinuationStream) foldEvent(frame map[string]any) {
 	}
 }
 
-// firstFinishReason reads the literal finish_reason of the event's first
-// choice; the relay only holds on choice 0.
 func (s *LengthContinuationStream) firstFinishReason(frame map[string]any) string {
 	if frame == nil {
 		return ""
@@ -346,9 +335,6 @@ func (s *LengthContinuationStream) firstFinishReason(frame map[string]any) strin
 	return reason
 }
 
-// settle decides, runs the one extension, and buffers what the client still
-// has to receive: the replacement frames on success, the held frames verbatim
-// on every failure.
 func (s *LengthContinuationStream) settle() {
 	s.settled = true
 	held := s.heldVerbatim()
@@ -409,8 +395,6 @@ func (s *LengthContinuationStream) settle() {
 	s.out = append(s.out, buildSuccessFrames(lengthFrame, suffix, extFold.finishReason, s.fold.usage, extFold.usage, s.sawDone || done)...)
 }
 
-// resolveExtraTokenCap returns the extra output tokens the extension may use,
-// or 0 when the client's own limit is spent or unknown.
 func (s *LengthContinuationStream) resolveExtraTokenCap() int {
 	if s.clientLimit < 0 {
 		return LengthContinuationMaxExtraTokens
@@ -426,9 +410,6 @@ func (s *LengthContinuationStream) resolveExtraTokenCap() int {
 	return min(LengthContinuationMaxExtraTokens, remaining)
 }
 
-// buildContinuationBody prefills the delivered text as an assistant turn and
-// bounds the extension's output. A limit key the request already carries is
-// overwritten (never extended beyond the cap).
 func buildContinuationBody(body []byte, delivered string, extraCap int) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -455,8 +436,6 @@ func buildContinuationBody(body []byte, delivered string, extraCap int) []byte {
 	return out
 }
 
-// drainExtension reads the extension fully and bounded; it stops at [DONE],
-// EOF, a read error, or the byte cap.
 func drainExtension(ext io.Reader, maxBytes int) (raw []byte, done bool, fail string) {
 	buf := make([]byte, 4096)
 	for {
@@ -479,8 +458,6 @@ func drainExtension(ext io.Reader, maxBytes int) (raw []byte, done bool, fail st
 	}
 }
 
-// foldExtension folds the drained extension over its complete events only: an
-// event cut before its blank line was never a delivered event.
 func foldExtension(raw []byte) (lcFold, bool) {
 	var fold lcFold
 	done := false
@@ -540,9 +517,6 @@ func foldLCEvent(fold *lcFold, frame map[string]any) {
 	}
 }
 
-// trimContinuationOverlap strips the longest leading run of continuation that
-// duplicates a trailing run of emitted (a model re-emitting its last tokens),
-// bounded to a 512-rune seam. It returns the suffix and the overlap length.
 func trimContinuationOverlap(emitted, continuation string) (suffix string, overlap int) {
 	if continuation == "" {
 		return "", 0
@@ -560,8 +534,6 @@ func trimContinuationOverlap(emitted, continuation string) (suffix string, overl
 	return continuation, 0
 }
 
-// nextEventBoundary returns the end offset of the next complete SSE event
-// (separator included), honouring both LF and CRLF framing.
 func nextEventBoundary(b []byte) (int, bool) {
 	lnn := bytes.Index(b, []byte("\n\n"))
 	crcrlf := bytes.Index(b, []byte("\r\n\r\n"))
@@ -575,8 +547,6 @@ func nextEventBoundary(b []byte) (int, bool) {
 	}
 }
 
-// parseSSEEvent extracts the joined data payload of one event: [DONE] sets
-// done; anything else parses as JSON when it can.
 func parseSSEEvent(raw []byte) (done bool, frame map[string]any) {
 	var data bytes.Buffer
 	for _, line := range bytes.Split(raw, []byte("\n")) {
@@ -601,7 +571,6 @@ func parseSSEEvent(raw []byte) (done bool, frame map[string]any) {
 	return false, f
 }
 
-// sumUsage merges b's numeric fields onto a; nested objects merge recursively.
 func sumUsage(a, b map[string]any) map[string]any {
 	out := make(map[string]any, len(a)+len(b))
 	for k, v := range a {
@@ -628,9 +597,6 @@ func sumUsage(a, b map[string]any) map[string]any {
 	return out
 }
 
-// buildSuccessFrames renders the frames that replace the held terminal when
-// the extension was accepted: the length event's own delta (if any), the
-// suffix, one terminal carrying the summed usage, and [DONE] when one was due.
 func buildSuccessFrames(lengthFrame map[string]any, suffix, finishReason string, baseUsage, extUsage map[string]any, sawDone bool) []byte {
 	identity := map[string]any{}
 	usageInline := false

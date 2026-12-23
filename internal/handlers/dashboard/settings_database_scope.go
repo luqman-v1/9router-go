@@ -7,15 +7,6 @@ import (
 	"strings"
 )
 
-// Scoped backup/restore (9router-pro pro.5): a download can be scoped by
-// section and by provider, and a scoped file restores only what it carries,
-// leaving the rest of the database as it found it. Section names are the
-// payload keys they own, so the filter and the restore stay keyed to one map.
-
-// backupSectionKeys maps one backup section to the payload keys it owns. The
-// kv catalog scopes ride with settings: they are the non-secret settings
-// surface of a backup, and splitting them into a section of their own would
-// make a settings-scoped restore half-restore.
 var backupSectionKeys = map[string][]string{
 	"settings":   {"settings", "modelAliases", "customModels", "mitmAlias", "pricing"},
 	"providers":  {"providerConnections", "providerNodes"},
@@ -24,15 +15,11 @@ var backupSectionKeys = map[string][]string{
 	"proxyPools": {"proxyPools"},
 }
 
-// backupScope is the scope block a scoped export writes into the payload so
-// the restore knows what it is holding.
 type backupScope struct {
 	Sections  []string `json:"sections,omitempty"`
 	Providers []string `json:"providers,omitempty"`
 }
 
-// fullImportWipes is the complete wipe a full backup import runs. Order is
-// dependency-safe and unchanged from before scoping existed.
 var fullImportWipes = []importWipe{
 	{stmt: `DELETE FROM settings`},
 	{stmt: `DELETE FROM providerConnections`},
@@ -49,14 +36,11 @@ var fullImportWipes = []importWipe{
 	{stmt: `DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`},
 }
 
-// importWipe is one DELETE an import runs, with the args the scope adds.
 type importWipe struct {
 	stmt string
 	args []any
 }
 
-// sectionWipes maps one backup section to the wipe statements it owns, in
-// fullImportWipes order, for a section scoped without a provider list.
 var sectionWipes = map[string][]importWipe{
 	"settings": {
 		{stmt: `DELETE FROM settings`},
@@ -68,15 +52,8 @@ var sectionWipes = map[string][]importWipe{
 	"combos":     {{stmt: `DELETE FROM combos`}},
 }
 
-// importSectionOrder walks the sections in fullImportWipes order, so a scoped
-// wipe runs the same sequence a full one would.
 var importSectionOrder = []string{"settings", "providers", "proxyPools", "apiKeys", "combos"}
 
-// applyExportScope filters the payload to the requested sections and
-// providers and records the scope in the payload. Sections not named, and
-// connections of providers not named, are dropped from the backup rather
-// than from the import: a scoped download must not carry data its restore
-// would then have to ignore.
 func applyExportScope(out *databaseExport, scope backupScope) {
 	sections, providers := scope.Sections, scope.Providers
 
@@ -133,7 +110,6 @@ func applyExportScope(out *databaseExport, scope backupScope) {
 	}
 }
 
-// A malformed query must not silently become an unrestricted download.
 func scopeFromQuery(raw string) (backupScope, error) {
 	q, err := url.ParseQuery(raw)
 	if err != nil || len(q["scope"]) > 1 || len(q["provider"]) > 1 {
@@ -142,8 +118,6 @@ func scopeFromQuery(raw string) (backupScope, error) {
 	return checkedScope(backupScope{Sections: csvList(q["scope"]), Providers: csvList(q["provider"])})
 }
 
-// Only an absent scope denotes a legacy full backup. Never discard a bad
-// selector: doing so broadens the set of rows the restore deletes.
 func scopeFromPayload(payload map[string]any) (backupScope, error) {
 	value, present := payload["scope"]
 	if !present {
@@ -190,11 +164,6 @@ func checkedScope(scope backupScope) (backupScope, error) {
 	return scope, nil
 }
 
-// importWipes lists the DELETE statements one import runs. A scoped payload
-// wipes only the tables its sections own, so a scoped restore leaves the
-// rest of the database as it found it; an unscoped one keeps the full wipe.
-// A provider-scoped providers section deletes only the named providers'
-// rows: restoring one provider's backup must not delete its siblings.
 func importWipes(scope backupScope) []importWipe {
 	if len(scope.Sections) == 0 {
 		return fullImportWipes
@@ -217,10 +186,6 @@ func importWipes(scope backupScope) []importWipe {
 	return wipes
 }
 
-// providerScopedWipes deletes exactly the named providers' rows. The match
-// is the raw column the export filtered on: a connection's provider spelling
-// and its node row's id, so the restore replaces the rows the scoped backup
-// carried and nothing else.
 func providerScopedWipes(providers []string) []importWipe {
 	args := make([]any, 0, len(providers))
 	for _, p := range providers {
@@ -233,9 +198,6 @@ func providerScopedWipes(providers []string) []importWipe {
 	}
 }
 
-// payloadKeysInScope drops every payload key the scope does not own, so a
-// hand-edited file that claims one scope while carrying another section's
-// rows cannot write tables the scoped restore deliberately left alone.
 func payloadKeysInScope(payload map[string]any, scope backupScope) error {
 	if len(scope.Sections) == 0 {
 		return nil
@@ -288,8 +250,6 @@ func validScopedCollection(key string, value any) bool {
 	}
 }
 
-// Deletes and inserts must agree on provider ownership: connections belong
-// to their provider column, nodes to their own ID.
 func validateProviderRows(payload map[string]any, providers []string) error {
 	allowed := make(map[string]bool, len(providers))
 	for _, provider := range providers {

@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// chunkedReader delivers predetermined byte slices one Read at a time so tests
-// can deterministically split a single SSE data line across Read boundaries.
 type chunkedReader struct {
 	chunks [][]byte
 	idx    int

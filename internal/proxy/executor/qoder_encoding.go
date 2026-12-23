@@ -15,11 +15,8 @@ import "encoding/base64"
 // only because the URL carries &Encode=1 — see QoderChatURL — so the encoded
 // bytes are also what the COSY signature must cover.
 
-// qoderStdAlphabet is the standard base64 alphabet.
 const qoderStdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
-// qoderCustomAlphabet is the substitution table. Index i of it replaces index
-// i of qoderStdAlphabet.
 const qoderCustomAlphabet = "_doRTgHZBKcGVjlvpC,@aFSx#DPuNJme&i*MzLOEn)sUrthbf%Y^w.(kIQyXqWA!"
 
 // qoderCharMap maps a std-base64 byte to its encoded byte, with '-' meaning "not

@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// mostKeysResponse decodes the /api/usage/providers payload: the providers
-// list must stay exactly as it was, with the aggregate riding beside it.
 type mostKeysResponse struct {
 	Providers []struct {
 		ID   string `json:"id"`

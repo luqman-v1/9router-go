@@ -25,13 +25,8 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// CAMPAIGNS is where Qoder lists an account's campaigns, the daily credits
-// among them (actionType CLAIM_BENEFIT), and claims one (POST …/{id}/claim).
 const campaignsPath = "/sash/api/v1/me/campaigns"
 
-// campaignURLs are the sites' campaign pages, keyed by provider id. Qoder CN
-// and Qoder Teams share the CN openapi host but keep separate credentials, so
-// each has its own entry (AGENTS.md section 3.A).
 var campaignURLs = map[string]string{
 	"qoder":      "https://openapi.qoder.sh" + campaignsPath,
 	"qoder-cn":   "https://openapi.qoder.com.cn" + campaignsPath,
@@ -70,7 +65,6 @@ type Account struct {
 	Token string
 }
 
-// valid filters unusable accounts before any network call.
 func (a Account) valid() bool {
 	if _, ok := campaignURLs[a.Provider]; !ok {
 		return false
@@ -89,13 +83,10 @@ type campaign struct {
 	} `json:"benefit"`
 }
 
-// active includes the start and excludes the end. Qoder's campaign window can
-// cross Beijing midnight, so no local-day assumption is made here.
 func (c campaign) active(now time.Time) bool {
 	return !now.Before(qoderWhen(c.StartAt)) && now.Before(qoderWhen(c.EndAt))
 }
 
-// qoderWhen accepts Qoder's seconds or milliseconds timestamps.
 func qoderWhen(v float64) time.Time {
 	if v > 1e12 {
 		return time.UnixMilli(int64(v))
@@ -140,8 +131,6 @@ func NewChecker(path string, do Doer) (*Checker, error) {
 	return &Checker{do: do, now: time.Now, store: st}, nil
 }
 
-// Check claims all claimable daily campaigns for a, then returns the outcome.
-// A campaign already claimed and still active counts as a completed check-in.
 func (c *Checker) Check(ctx context.Context, a Account) Result {
 	now := c.now()
 	result := Result{Provider: a.Provider, Account: a.Name, CheckedAt: now, Outcome: OutcomeFailed}
@@ -234,7 +223,6 @@ func (c *Checker) remember(r Result) Result {
 	return r
 }
 
-// call asks u as a and reads a bounded JSON answer.
 func (c *Checker) call(ctx context.Context, a Account, method, u string, dst any) error {
 	var body io.Reader
 	if method == http.MethodPost {
@@ -275,10 +263,7 @@ func (c *Checker) call(ctx context.Context, a Account, method, u string, dst any
 	return json.Unmarshal(payload, dst)
 }
 
-// Results returns the last stored outcome per account, without network calls.
 func (c *Checker) Results() []Result { return c.store.all() }
-
-// --- ledger -----------------------------------------------------------------
 
 type store struct {
 	mu    sync.Mutex

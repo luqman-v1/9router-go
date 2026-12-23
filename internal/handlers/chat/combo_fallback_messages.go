@@ -18,10 +18,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// handleMessagesComboFallback iterates through combo models for the Claude endpoint.
-// Auto-capability-switch: floats vision/pdf-capable models to the front.
-// adapterModels holds the capacity-adapter entries injected for this request;
-// their history is trimmed to their context window before forwarding.
 func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.ResponseWriter, translatedReq map[string]any, comboModels []string, strategy string, isStream bool, comboName string, stickyLimit int, adapterModels ...string) {
 	if FallbackAttemptRecorderFrom(ctx) == nil {
 		ctx = WithFallbackAttemptRecorder(ctx, NewFallbackAttemptRecorder())

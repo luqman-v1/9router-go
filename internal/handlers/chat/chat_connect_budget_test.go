@@ -8,16 +8,8 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// connectBudgetMarker is what WithConnectBudget's wrapper answers with,
-// wherever it sits in a client's transport chain. It is declared here, in the
-// consumer package, so this test compiles against a tree that has no such
-// wrapper: on that tree the walk finds no budget and the failure is a plain
-// assertion, not a build error.
 type connectBudgetMarker interface{ ConnectBudget() time.Duration }
 
-// findConnectBudget walks a transport chain and reports the total connect
-// bound it carries. Only the shapes this handler's own clients are built from
-// are walked.
 func findConnectBudget(rt http.RoundTripper) (time.Duration, bool) {
 	for rt != nil {
 		if m, ok := rt.(connectBudgetMarker); ok {

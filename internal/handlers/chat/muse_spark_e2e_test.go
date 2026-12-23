@@ -10,12 +10,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// Every test in this file reaches the real opencode free tier over the network —
-// setupChatTestDB seeds no opencode connection, so the model resolves straight
-// to the provider. See live_guard_test.go for the opt-in, and run them with
-// make test-live. (opencode_mock_e2e_test.go is the offline counterpart: it seeds
-// its own conn-oc-* rows pointing at a local fake server.)
-
 func TestIntegration_OpenCode_MuseSpark_Messages(t *testing.T) {
 	requireLiveUpstream(t)
 	executor.RegisterAll()

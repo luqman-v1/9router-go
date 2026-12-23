@@ -15,11 +15,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// HandleGetConnections handles GET /api/connections.
-// Returns a JSON list of all connections with secrets stripped: connection
-// `data` blobs carry apiKey/accessToken/refreshToken/authToken, and this
-// endpoint is reachable with a low-privilege client API key — full rows must
-// never leave the server (same sanitizer as the paged providers endpoint).
 func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.Request) {
 	conns, err := h.Repo.GetProviderConnections("", false)
 	if err != nil {
@@ -195,9 +190,6 @@ func isUsageEligibleConnection(c *models.ProviderConnection) bool {
 	return c.AuthType == "oauth" || c.AuthType == "mcode-lease" || strSliceContains(usageApikeyProviders, c.Provider) || strSliceContains(usageApikeyProviders, p)
 }
 
-// connectionHasQuotaHeaders reports whether a connection can feed the
-// header-quota cache: its provider preset declares header names, or the
-// connection's own providerSpecificData overrides them.
 func connectionHasQuotaHeaders(c *models.ProviderConnection) bool {
 	cfg, ok := providers.KnownProviders[providers.ResolveAlias(c.Provider)]
 	if ok && cfg.QuotaHeaders.Enabled() {

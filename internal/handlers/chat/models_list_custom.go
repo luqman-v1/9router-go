@@ -8,11 +8,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Custom model rows: the operator-registered entries under a provider alias.
-// Publishing them, registering the capability flags they declare, and resolving
-// their token limits are one concern, so they sit together rather than inside
-// the catalog builders.
-
 // appendLooseCustomModels lists custom models on a fresh install (upstream
 // lists every llm-typed custom row when there are no connections at all).
 func (h *ChatHandler) appendLooseCustomModels(
@@ -125,10 +120,6 @@ func (h *ChatHandler) registerCustomModelCaps(prefix, providerID string, cm *db.
 	}
 }
 
-// declaredTokenLimits reads the limits the operator set on a custom model
-// row. Zero means "not declared" and hands the decision back to the substring
-// table, so a row saved before these fields existed keeps behaving exactly as
-// it did.
 func declaredTokenLimits(cm *db.CustomModel) (contextWindow int, maxOutput int) {
 	if cm == nil {
 		return 0, 0
@@ -136,11 +127,6 @@ func declaredTokenLimits(cm *db.CustomModel) (contextWindow int, maxOutput int) 
 	return cm.ContextWindow, cm.MaxOutput
 }
 
-// declaredTokenLimitsFor returns the limits a custom model row declared for
-// one provider/model pair. The row is addressed by the alias the client sees
-// or by the provider node's storage id, since a custom row is keyed by the
-// latter while /v1/models publishes it under the former. Returns (0, 0) when
-// nothing was declared, which hands the decision back to the substring table.
 func (h *ChatHandler) declaredTokenLimitsFor(provider, modelID string) (contextWindow int, maxOutput int) {
 	if h.Repo == nil || modelID == "" || provider == "" {
 		return 0, 0
@@ -164,10 +150,6 @@ func (h *ChatHandler) declaredTokenLimitsFor(provider, modelID string) (contextW
 	return 0, 0
 }
 
-// fillTokenLimitGaps completes a (context, output) pair from the substring
-// token table. It only runs after the capability chain, so it fills a gap the
-// chain left (e.g. an operator declared only the window) and never overrides a
-// value the capabilities already report.
 func fillTokenLimitGaps(ctxLen, maxOut int, ids ...string) (int, int) {
 	for _, id := range ids {
 		if ctxLen != 0 && maxOut != 0 {
@@ -209,8 +191,6 @@ func fillCatalogLimitsByPrefix(ctxLen, maxOut int, requestedModel string) (int, 
 	return ctxLen, maxOut
 }
 
-// optionalTokenLimit boxes a token limit for ModelInfoObject: a non-positive
-// value is "nothing known", which the entry omits rather than publishes.
 func optionalTokenLimit(limit int) *int {
 	if limit <= 0 {
 		return nil

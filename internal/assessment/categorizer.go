@@ -10,7 +10,6 @@ import (
 // model that matches nothing at all reads as a chat model.
 type Categorizer struct{}
 
-// tierScores is a model tier's standing, 0..1.
 var tierScores = map[ModelTier]float64{
 	TierPremium:  1.0,
 	TierBalanced: 0.67,
@@ -18,8 +17,6 @@ var tierScores = map[ModelTier]float64{
 	TierFree:     0.0,
 }
 
-// categoryWeights is how much tier, speed, success and (a constant) cost
-// factor into one category's fitness score. The numbers are OmniRoute's.
 var categoryWeights = map[ModelCategory]struct{ tier, speed, success, cost float64 }{
 	CategoryCoding:           {tier: 0.4, speed: 0.3, success: 0.2, cost: 0.1},
 	CategoryReasoning:        {tier: 0.5, success: 0.3, speed: 0.1, cost: 0.1},
@@ -31,10 +28,6 @@ var categoryWeights = map[ModelCategory]struct{ tier, speed, success, cost float
 	CategoryStructuredOutput: {tier: 0.3, success: 0.5, speed: 0.1, cost: 0.1},
 }
 
-// modelPattern is one model-id family: the first entry whose pattern matches
-// the id decides the family's categories and tier. Order matters — the
-// haiku entry must precede any sonnet-shaped generalisation, exactly as the
-// TypeScript table orders them.
 type modelPattern struct {
 	pattern    *regexp.Regexp
 	categories []ModelCategory
@@ -58,7 +51,6 @@ var modelPatterns = []modelPattern{
 	{regexp.MustCompile(`(?i)mini|flash|nano`), []ModelCategory{CategoryFast, CategoryChat}, TierFast},
 }
 
-// CategorizeModel returns the model's capability categories.
 func (Categorizer) CategorizeModel(a *ModelAssessment) []ModelCategory {
 	seen := map[ModelCategory]bool{}
 	var out []ModelCategory
@@ -99,7 +91,6 @@ func (Categorizer) CategorizeModel(a *ModelAssessment) []ModelCategory {
 	return out
 }
 
-// AssignTier returns the model's price tier from its id family.
 func (Categorizer) AssignTier(a *ModelAssessment) ModelTier {
 	for _, p := range modelPatterns {
 		if p.pattern.MatchString(a.ModelID) {
@@ -109,9 +100,6 @@ func (Categorizer) AssignTier(a *ModelAssessment) ModelTier {
 	return TierBalanced
 }
 
-// CalculateFitness scores one category, 0..1, from tier, measured speed and
-// measured success. Cost is the constant 0.5 OmniRoute uses — this port has
-// no per-token price for custom models to read.
 func (c Categorizer) CalculateFitness(a *ModelAssessment, category ModelCategory) float64 {
 	w, ok := categoryWeights[category]
 	if !ok {
@@ -128,8 +116,6 @@ func (c Categorizer) CalculateFitness(a *ModelAssessment, category ModelCategory
 	return w.tier*tierScore + w.speed*speedScore + w.success*a.SuccessRate + w.cost*0.5
 }
 
-// CalculateAllFitness scores every category the model carries, rounded to two
-// decimals like the reference.
 func (c Categorizer) CalculateAllFitness(a *ModelAssessment) map[ModelCategory]float64 {
 	scores := make(map[ModelCategory]float64, len(a.Categories))
 	for _, category := range a.Categories {

@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// veoFreeEnv fakes the WordPress site over TLS (the artifact download only
-// accepts https): a homepage carrying the nonce cookie flow, the AJAX
-// endpoint, and an optional fallback handler for artifact paths.
 func veoFreeEnv(t *testing.T, ajax http.HandlerFunc, extra ...http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	fallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })

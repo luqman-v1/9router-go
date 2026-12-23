@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// modelCapsRouter mounts the two endpoints on the same path and verbs the
-// production table registers, with the model segment percent-encoded the way
-// the dashboard sends an id that carries slashes and colons.
 func modelCapsRouter(repo *db.Repo) chi.Router {
 	r := chi.NewRouter()
 	h := NewDashboardHandler(repo)

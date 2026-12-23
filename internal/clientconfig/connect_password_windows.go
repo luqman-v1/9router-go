@@ -9,10 +9,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// IsTerminal and the echo-off pair are done with x/sys/windows, already a direct
-// dependency (go.mod), rather than golang.org/x/term, which would be a new one
-// for about forty lines (docs/specs/connect-security.md §6.2.1, decision D1).
-
 // isTerminal reports whether f is attached to a console: GetConsoleMode only
 // succeeds on a console handle.
 func isTerminal(f *os.File) bool {

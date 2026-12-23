@@ -13,10 +13,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// dialWindowsPipe opens the broker's named pipe. A Windows named pipe is not a
-// socket, so net.Dial cannot reach it: the handle comes from CreateFile over
-// \\.\pipe\..., which is what the official MiniMax client does. There is no
-// cgo here — x/sys/windows declares the syscall.
 func dialWindowsPipe(ctx context.Context, address string, timeout time.Duration) (net.Conn, error) {
 	h, err := windows.CreateFile(
 		windows.StringToUTF16Ptr(address),
@@ -41,10 +37,6 @@ func dialWindowsPipe(ctx context.Context, address string, timeout time.Duration)
 
 func isWindows() bool { return true }
 
-// pipeConn adapts a Windows named-pipe handle to net.Conn. The handle carries
-// no deadline mechanism, so a read/write deadline is enforced by closing the
-// handle out from under the blocked call: the pending I/O fails, the goroutine
-// returns, and the caller sees the same error a socket deadline would produce.
 type pipeConn struct {
 	file      *os.File
 	closeOnce sync.Once
@@ -98,8 +90,6 @@ type pipeAddr string
 func (a pipeAddr) Network() string { return "pipe" }
 func (a pipeAddr) String() string  { return string(a) }
 
-// isPipeClosed reports whether an I/O error is the "handle closed" the
-// deadline path produces.
 func isPipeClosed(err error) bool {
 	return os.IsTimeout(err) || errors.Is(err, os.ErrClosed)
 }

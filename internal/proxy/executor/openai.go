@@ -14,22 +14,8 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// sseSniffBytes bounds the head read that decides a mislabelled stream: SSE
-// always opens with a `data:`/`event:` field line, so the first kilobyte is
-// verdict enough and the rest of the stream stays live.
 const sseSniffBytes = 1024
 
-// sniffStreamHead reads the head of a live body: it stops as soon as one
-// field line has arrived (an SSE body announces itself in its first field
-// line) or the cap is reached, without waiting for more bytes than the peer
-// has sent. A plain io.ReadAll(LimitReader(...)) would block here until the
-// cap fills or the stream ends — exactly the buffering this sniff exists to
-// avoid.
-//
-// Leading blank lines are skipped rather than ending the sniff. A provider
-// that flushes an empty keepalive line before its first frame is still a
-// stream, and a verdict taken on that blank line folds the whole turn into a
-// single document — a client that asked for a stream then reads one.
 func sniffStreamHead(r io.Reader) []byte {
 	buf := make([]byte, sseSniffBytes)
 	head := make([]byte, 0, sseSniffBytes)
@@ -46,10 +32,6 @@ func sniffStreamHead(r io.Reader) []byte {
 	return head
 }
 
-// firstLineStart returns the offset of the first line in head that carries
-// something, so the sniff reads past leading blank lines instead of deciding
-// on one. SSE frame separators are blank lines, and a chunked provider may
-// flush one before its first field.
 func firstLineStart(head []byte) int {
 	for i := range head {
 		switch head[i] {

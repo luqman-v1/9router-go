@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// formatToNative maps a target wire format to its native thinking format
-// when the capability declares none. Port of FORMAT_TO_NATIVE.
 var formatToNative = map[string]string{
 	"openai":           "openai",
 	"openai-responses": "openai",
@@ -23,9 +21,6 @@ var formatToNative = map[string]string{
 	"commandcode":      "commandcode",
 }
 
-// nativeOnlyFormats are capability formats that never ride an OpenAI wire:
-// an openai/openai-responses target falls back to its native writer instead.
-// Port of NATIVE_ONLY_FORMATS.
 var nativeOnlyFormats = map[string]bool{
 	"gemini-level":    true,
 	"gemini-budget":   true,
@@ -93,9 +88,6 @@ func Apply(body map[string]any, target, provider, model string, override *Intent
 	return body, changed || stripped || dialectKeyPresent(body)
 }
 
-// shouldSkipNormalization reports whether the fast path applies: no override,
-// no model suffix, no thinking fields present. This avoids the decode/marshal
-// cost on the common case where the client sends a plain request.
 func shouldSkipNormalization(body []byte, model string, override *Intent) bool {
 	if override != nil {
 		return false
@@ -141,13 +133,6 @@ func ApplyJSON(body []byte, target, provider, model string, override *Intent) []
 	return out
 }
 
-// bodyModelHasSuffix reports whether the body's own "model" value carries a
-// "(…)" suffix. It scans the raw bytes for the model key instead of decoding:
-// the first ")" before the next quote/comma/brace after "model" indicates one.
-// Scans bytes directly to avoid string allocation in the hot path.
-//
-// The scan is linear. A request body is read without a size cap, so a body
-// that repeats the model key must not cost a quadratic walk.
 func bodyModelHasSuffix(body []byte) bool {
 	for _, key := range [][]byte{[]byte(`"model"`), []byte(`"modelId"`), []byte(`"model_id"`)} {
 		for off := 0; off < len(body); {
@@ -177,8 +162,6 @@ func bodyModelHasSuffix(body []byte) bool {
 	return false
 }
 
-// skipJSONSpace returns the index of the first byte at or after i that is
-// neither JSON whitespace nor the colon that separates a key from its value.
 func skipJSONSpace(body []byte, i int) int {
 	for i < len(body) {
 		switch body[i] {
@@ -224,8 +207,6 @@ func resolveFormat(target, provider, model string, caps providers.Capabilities) 
 	return "openai"
 }
 
-// hasWriter reports whether a writer exists for fmt. Formats without one
-// leave the body untouched (no strip).
 func hasWriter(fmt string) bool {
 	switch fmt {
 	case "openai", "openai-responses", "claude-adaptive", "claude-budget",

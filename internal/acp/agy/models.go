@@ -2,10 +2,6 @@ package agy
 
 import "strings"
 
-// Model mapping follows AGENTS.md §3: explicit catalogue registration only,
-// never substring-based provider switching or silent fallback. Keys are the
-// model ids callers use with the agy-acp provider; values are the ids the
-// local agy 1.5.9 binary advertises in session/new.
 var agyModelIDs = map[string]bool{
 	"gemini-helium-xhigh":      true,
 	"gemini-helium-high":       true,

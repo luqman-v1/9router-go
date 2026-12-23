@@ -48,10 +48,6 @@ const (
 	maxProviderRetryBackoff  = 10
 )
 
-// providerRetryPolicyFromRaw reads one provider's retryPolicy entry. The
-// settings blob can arrive from a backup import, so a wrong shape is dropped
-// rather than trusted, and out-of-range numbers are clamped to the ceilings.
-// A payload with no usable field reads as unset.
 func providerRetryPolicyFromRaw(v any) *ProviderRetryPolicy {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -150,10 +146,6 @@ func NormalizeProviderOverrides(headers map[string]string) (*ProviderOverrides, 
 	return &ProviderOverrides{Headers: clean}, nil
 }
 
-// isRFC7230Tchar reports whether r is a tchar per RFC 7230 §3.2.6: the full
-// token alphabet, not the hyphen-and-alphanumerics subset this used to allow.
-// Vendors do use the rest of it (`X-!#$%&'*+.^_\`|~`), and a name rejected for
-// being legal is a bug in the validator, not in the request.
 func isRFC7230Tchar(r rune) bool {
 	switch {
 	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
@@ -167,10 +159,6 @@ func isRFC7230Tchar(r rune) bool {
 	}
 }
 
-// validateOverrideHeaderValue rejects the bytes net/http would refuse to send or
-// would read as a delimiter. CR and LF are the injection case; NUL and DEL are
-// in no field of an HTTP message; the remaining C0 controls are rejected too,
-// with HTAB the one exception the grammar allows.
 func validateOverrideHeaderValue(name, val string) error {
 	for i := 0; i < len(val); i++ {
 		b := val[i]

@@ -96,9 +96,6 @@ func injectCodexReasoningInclude(envelope map[string]any) bool {
 	return false
 }
 
-// stripCodexUnsupportedTokenParams removes the parameters the ChatGPT Codex
-// OAuth backend rejects with 400 "Unsupported parameter: ...", strips stored
-// item references, injects reasoning include, and enforces the Responses API allowlist.
 func stripCodexUnsupportedTokenParams(body []byte, responsesLite ...bool) []byte {
 	var envelope map[string]any
 	if err := json.Unmarshal(body, &envelope); err != nil {

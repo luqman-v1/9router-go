@@ -15,13 +15,6 @@ import (
 	"9router/proxy/internal/handlers"
 )
 
-// The two token-saver wiring defects, driven through the real router: the
-// context-compaction stage that shipped without a switch, and the exact-match
-// response cache that was reachable only through the semantic cache's switch.
-
-// compactSaver boots the gateway with every saver pinned off and only the
-// compaction stage on, so the outbound body differs from the client's by the
-// fold alone.
 func compactSaver(repo *db.Repo) *handlers.TokenSaverConfig {
 	ts := app.ProvideTokenSaverConfig(repo, app.CLIParams{
 		RTK: false, RTKSet: true,
@@ -32,9 +25,6 @@ func compactSaver(repo *db.Repo) *handlers.TokenSaverConfig {
 	return ts
 }
 
-// promptCacheOnlySaver boots the gateway with the exact-match response cache
-// on and the semantic cache off — the combination that was unreachable
-// before, and the whole point of its own switch.
 func promptCacheOnlySaver(repo *db.Repo) *handlers.TokenSaverConfig {
 	ts := app.ProvideTokenSaverConfig(repo, app.CLIParams{
 		RTK: false, RTKSet: true,
@@ -45,9 +35,6 @@ func promptCacheOnlySaver(repo *db.Repo) *handlers.TokenSaverConfig {
 	return ts
 }
 
-// compactWindow is the declared context window of the custom model the
-// compaction cases post to. Small on purpose: 85% of it is a body the test
-// can build in memory, and a body that crosses it must fold.
 const compactWindow = 8000
 
 // addCompactConnection registers a provider node and connection serving a

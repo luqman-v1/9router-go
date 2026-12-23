@@ -32,7 +32,6 @@ var (
 	clineOAuthTokenURL     = "https://api.cline.bot/api/v1/auth/token"
 )
 
-// clineProvider normalizes "cline" and "clinepass" to a supported provider ID.
 func clineProvider(p string) (string, bool) {
 	switch p {
 	case "clinepass":
@@ -83,8 +82,6 @@ func (h *OAuthHandler) HandleClineAuthorize(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// HandleClineExchange exchanges the Cline authorization code for tokens and stores the connection.
-// POST /api/oauth/cline/exchange
 func (h *OAuthHandler) HandleClineExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Provider     string `json:"provider"`
@@ -234,9 +231,6 @@ func decodeClineCode(code string) (access, refresh string, ok bool) {
 	return bundle.AccessToken, bundle.RefreshToken, true
 }
 
-// decodeClineIdentity extracts the account identity fields embedded in the
-// base64url token bundle (email, firstName, lastName). Returns empties when
-// the code is not a decodable bundle (e.g. the /auth/token path).
 func decodeClineIdentity(code string) (email, firstName, lastName string) {
 	trimmed := strings.TrimSpace(code)
 	padded := padBase64(trimmed)
@@ -264,7 +258,6 @@ func decodeClineIdentity(code string) (email, firstName, lastName string) {
 	return bundle.Email, bundle.FirstName, bundle.LastName
 }
 
-// padBase64 restores the '=' padding stripped from URL-safe payloads.
 func padBase64(s string) string {
 	if m := len(s) % 4; m != 0 {
 		s += strings.Repeat("=", 4-m)
@@ -272,8 +265,6 @@ func padBase64(s string) string {
 	return s
 }
 
-// exchangeClineCode POSTs the authorization code to Cline's token endpoint
-// using the snake_case extension contract.
 func exchangeClineCode(ctx context.Context, tokenURL, code, verifier, redirectURI string) (access, refresh string, err error) {
 	reqMap := map[string]string{
 		"code":          code,

@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-// The per-provider budget read (issue #2689): SpendForProviderSince is the
-// sibling of SpendForKeySince that reads the same ledger grouped by the
-// providerNodes id instead of the client key.
-
 func seedProviderSpend(t *testing.T, repo *Repo, provider string, age time.Duration, cost float64, prompt, completion int) {
 	t.Helper()
 	ts := time.Now().UTC().Add(-age).Format(time.RFC3339)

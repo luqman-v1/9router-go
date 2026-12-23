@@ -1,10 +1,5 @@
 package providers
 
-// Token limits: the context window and the maximum output tokens a model
-// declares, and the fallback chain that answers them. They are a lookup over
-// the static tables plus a substring table, so they sit apart from the
-// capability shape they accompany.
-
 import (
 	"strings"
 	"sync"
@@ -36,10 +31,6 @@ func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 	return res[0], res[1]
 }
 
-// providerCapabilityKeys returns the published provider id first, then its
-// canonical id. The static capability tables are keyed by canonical ids, but
-// /v1/models publishes short aliases (`oc`, `cf`, ...), so an alias-only lookup
-// silently skipped the provider's own limits and inherited a generic guess.
 func providerCapabilityKeys(provider string) []string {
 	keys := []string{provider}
 	if canonical := ResolveAlias(provider); canonical != "" && canonical != provider {
@@ -72,14 +63,6 @@ func RegisterProviderTokenLimits(provider string, limits map[string][2]int) {
 	}
 }
 
-// lookupProviderTokenLimits returns the limits a provider declares for a model,
-// or (0, 0) when it declares none. It tries the published id and its canonical
-// id so an alias sees the same provider-qualified declaration.
-//
-// A limit the provider declared in a live /models feed is read first: it is the
-// same source of truth the static rows carry, fresher, and it is what the
-// model will actually accept (AGENTS.md §3.E). The static rows are never
-// overwritten by it — the feed result lives in its own table.
 func lookupProviderTokenLimits(provider, model string) (contextWindow, maxOutput int) {
 	base := model
 	if _, after, found := strings.CutLast(model, "/"); found {
@@ -105,18 +88,6 @@ func lookupProviderTokenLimits(provider, model string) (contextWindow, maxOutput
 	return 0, 0
 }
 
-// Live-declared per-provider token limits.
-//
-// The OmniRoute context-window reconciler (src/lib/contextWindowResolver.ts)
-// pins the window each model's provider declares by /models discovery ahead of
-// the catalog, "so the real window wins". This table is that pin, Go-native:
-// it is republished from the current feed each time discovery runs, so it
-// self-heals (a model the feed no longer lists loses its entry on the next
-// pass) without any stored state to reconcile.
-//
-// It is a separate table from providerTokenLimits on purpose: that one carries
-// this repo's own static declarations (codebuddy-intl, minimax), which a
-// replace-the-provider write would destroy.
 var (
 	liveProviderTokenLimitsMu sync.RWMutex
 	liveProviderTokenLimits   = map[string]map[string][2]int{}
@@ -145,8 +116,6 @@ func RegisterLiveProviderTokenLimits(provider string, limits map[string][2]int) 
 	liveProviderTokenLimits[key] = byModel
 }
 
-// lookupLiveProviderTokenLimits reads the live table, trying the qualified and
-// the bare spelling under the provider id and its canonical id.
 func lookupLiveProviderTokenLimits(provider, model, base string) ([2]int, bool) {
 	liveProviderTokenLimitsMu.RLock()
 	defer liveProviderTokenLimitsMu.RUnlock()
@@ -174,10 +143,6 @@ func ClearLiveProviderTokenLimits() {
 	InvalidateCapabilitiesCache()
 }
 
-// lookupCanonicalStaticLimits copies only the token limits from the canonical
-// provider's static capability entry when the published alias has none. It must
-// not copy thinking shape or modalities: those stay keyed by the published id,
-// which is what the thinking-level fixtures assert.
 func lookupCanonicalStaticLimits(provider, model string) (contextWindow, maxOutput int) {
 	canonical := ResolveAlias(provider)
 	if canonical == "" || canonical == provider {

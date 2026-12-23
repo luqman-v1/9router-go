@@ -25,8 +25,6 @@ const (
 	DeprecationCooldown DeprecationStatus = "cooldown"
 )
 
-// modelCooldownSec is how long a model stays in cooldown after a live failure
-// before it is eligible to be tried again.
 const modelCooldownSec = 5 * 60 // 5 minutes
 
 // ModelCooldownSec is the exported cooldown duration in seconds.
@@ -47,9 +45,6 @@ type ModelDeprecation struct {
 	CooldownUntil string            `json:"cooldownUntil,omitempty"`
 }
 
-// IsCooldown reports whether the deprecation is a transient cooldown that is
-// still active (CooldownUntil in the future). A cooldown whose window has
-// lapsed reads as unknown.
 func (d *ModelDeprecation) IsCooldown() bool {
 	if d == nil || d.Status != DeprecationCooldown || d.CooldownUntil == "" {
 		return false
@@ -89,22 +84,12 @@ func DeprecationKeyForEntry(entry string) (string, bool) {
 	return DeprecationKey(entry[:slash], entry[slash+1:]), true
 }
 
-// deprecationErrorPayload is the shape providers spell a dead model with: an
-// `error` object whose `type`/`code` names the reason and whose `message` says
-// what to use instead. The fields are read leniently because the status is
-// the load-bearing signal and the payload is only there to tell the operator
-// what happened.
-//
-// `error` is an object in the OpenAI shape and a bare string in the Google /
-// Freebuff shape, so it is decoded as `any` and narrowed by the readers
-// below instead of being declared twice under two field names.
 type deprecationErrorPayload struct {
 	Error   any    `json:"error"`
 	Message string `json:"message"`
 	Type    string `json:"type"`
 }
 
-// deprecationObject is the OpenAI-shaped `error` object.
 type deprecationObject struct {
 	Type        string `json:"type"`
 	Code        any    `json:"code"`
@@ -116,11 +101,6 @@ type deprecationObject struct {
 	Replacement string `json:"replacement"`
 }
 
-// deprecationMarkers are the payload tokens that name a dead model. The
-// status alone is not enough: 410 also means an expired OAuth device code
-// (handlers/oauth/device.go) and an expired Freebuff session
-// (proxy/executor/freebuff.go), and treating either as a model retirement
-// would blacklist a model that is serving fine.
 var deprecationMarkers = []string{
 	// Structured spellings first: an `error.type` that names the condition
 	// outright is stronger evidence than any prose reading below it.
@@ -165,8 +145,6 @@ func IsModelDeprecation(statusCode int, body []byte) bool {
 	return deprecationReason(body) != "" || !hasErrorEnvelope(body)
 }
 
-// deprecationReason returns the lowercase token naming why the model is
-// gone, or "" when the payload names no known reason.
 func deprecationReason(body []byte) string {
 	payload, ok := decodeDeprecation(body)
 	if !ok {
@@ -191,9 +169,6 @@ func deprecationReason(body []byte) string {
 	return ""
 }
 
-// hasErrorEnvelope reports whether the body looks like an error document at
-// all. A payload that does is only a deprecation when its reason matches; one
-// that is not (an expired device code, an expired session) is not.
 func hasErrorEnvelope(body []byte) bool {
 	payload, ok := decodeDeprecation(body)
 	if !ok {
@@ -238,7 +213,6 @@ func ParseModelDeprecation(body []byte) DeprecationDetail {
 	return DeprecationDetail{Message: msg, Successor: successor}
 }
 
-// decodeDeprecation parses an error body, reporting false when it is not JSON.
 func decodeDeprecation(body []byte) (deprecationErrorPayload, bool) {
 	if len(body) == 0 {
 		return deprecationErrorPayload{}, false
@@ -250,8 +224,6 @@ func decodeDeprecation(body []byte) (deprecationErrorPayload, bool) {
 	return payload, true
 }
 
-// deprecationObjectOf narrows the polymorphic `error` field to the OpenAI
-// shape, reporting false when it is absent or spelled as a bare string.
 func deprecationObjectOf(errValue any) (deprecationObject, bool) {
 	if errValue == nil {
 		return deprecationObject{}, false
@@ -292,13 +264,6 @@ func successorFromMessage(msg string) string {
 	return ""
 }
 
-// cutAtClauseEnd trims the sentence tail that follows a replacement model
-// ("mimo-v2.6-flash-free instead." -> "mimo-v2.6-flash-free").
-//
-// It cannot cut at a bare ".": model ids carry dots of their own, and doing
-// so truncated the successor to "mimo-v2". A trailing clause marker ends the
-// id; otherwise the id runs to the next comma or to the end of the string,
-// which leaves a version in the id intact.
 func cutAtClauseEnd(s string) string {
 	for _, tail := range []string{" instead", " rather", " going forward", " now"} {
 		if idx := strings.Index(strings.ToLower(s), tail); idx > 0 {
@@ -320,8 +285,6 @@ func firstString(values ...string) string {
 	return ""
 }
 
-// deprecationCodeString renders an error `code`, which providers spell as
-// either a string or a number.
 func deprecationCodeString(code any) string {
 	switch v := code.(type) {
 	case string:

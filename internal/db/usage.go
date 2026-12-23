@@ -11,7 +11,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// GetUsageDaily returns the daily usage JSON data for a given date key.
 func (r *Repo) GetUsageDaily(dateKey string) (string, error) {
 	var data string
 	err := r.db.QueryRow(`SELECT data FROM usageDaily WHERE dateKey = ?`, dateKey).Scan(&data)
@@ -21,12 +20,6 @@ func (r *Repo) GetUsageDaily(dateKey string) (string, error) {
 	return data, nil
 }
 
-// InsertUsageHistory logs a single request's token usage to the usageHistory table.
-//
-// clientKey is the CLIENT key that sent the request, masked, and it is what a
-// per-key token budget is measured from (#365). It is a trailing variadic so the
-// call sites that have no client attribution (migrations, fixtures) keep
-// compiling unchanged: only the live request path knows the caller.
 func (r *Repo) InsertUsageHistory(provider, model, connectionID, apiKey, endpoint string, promptTokens, completionTokens int, cost float64, status string, totalTokens int, meta string, tokensJSON string, clientKey ...string) error {
 	attributedTo := ""
 	if len(clientKey) > 0 {
@@ -44,12 +37,6 @@ func (r *Repo) InsertUsageHistory(provider, model, connectionID, apiKey, endpoin
 	return nil
 }
 
-// UpsertUsageDaily inserts or replaces a daily usage aggregation record.
-// The data parameter should be a JSON string matching the 9router-go daily aggregation format.
-// NOTE: the ON CONFLICT upsert is an atomic full-row replace of the pre-merged
-// JSON blob. Merging happens in-process (see handlers/chat/usage.go dailyUsageMu), so
-// concurrent writers from MULTIPLE processes can still clobber each other. This
-// is documented as single-writer unless the aggregation moves SQL-side.
 func (r *Repo) UpsertUsageDaily(dateKey string, data string) error {
 	_, err := r.db.Exec(
 		`INSERT INTO usageDaily (dateKey, data) VALUES (?, ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`,
@@ -61,7 +48,6 @@ func (r *Repo) UpsertUsageDaily(dateKey string, data string) error {
 	return nil
 }
 
-// InsertRequestDetail logs a request detail record for the Recent Requests dashboard tab.
 func (r *Repo) InsertRequestDetail(id, provider, model, connectionID, status string, data string) error {
 	timestamp := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	_, err := r.db.Exec(
@@ -101,11 +87,6 @@ type RequestDetailListRow struct {
 	LoopWarning  string
 }
 
-// requestDetailListSelect pulls the renderable values straight out of the
-// stored JSON. The key paths mirror what internal/handlers/chat writes into
-// `latency` and `tokens`; json_extract returns NULL for a path a given row does
-// not carry, which COALESCE folds to the zero the table already renders for
-// "not reported".
 const requestDetailListSelect = `
 	SELECT id, timestamp, COALESCE(provider, ''), COALESCE(model, ''), COALESCE(connectionId, ''),
 	       COALESCE(status, ''),
@@ -123,21 +104,8 @@ const requestDetailListSelect = `
 	ORDER BY timestamp DESC
 	LIMIT ? OFFSET ?`
 
-// requestDetailCount counts exactly the rows requestDetailListSelect would page.
-// The two share the predicate slot so a windowed page can never report a total
-// gathered from outside its window.
 const requestDetailCount = `SELECT COUNT(*) FROM requestDetails %s`
 
-// GetRequestDetailsPaged returns one page of collapsed detail rows and the
-// total number of recorded requests.
-//
-// since is the optional timestamp floor behind ?period on the Details tab; an
-// empty string reads the whole table.
-//
-// The count is not allowed to fail quietly. Reporting 0 next to a page that
-// does carry rows is the same "zero that means broken" class this reader's
-// siblings were fixed for, and it reaches the caller looking like a coherent
-// empty page.
 func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, since string) ([]RequestDetailListRow, int, error) {
 	where := ""
 	var args []any
@@ -193,9 +161,6 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 	return res, total, nil
 }
 
-// GetRequestDetailByID returns the full stored payload for one request, which
-// is what the inspector shows. It is a primary-key lookup, so opening a row
-// costs the same whether the table holds ten rows or ten million.
 func (r *Repo) GetRequestDetailByID(id string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("get request detail: empty id")
@@ -207,7 +172,6 @@ func (r *Repo) GetRequestDetailByID(id string) (string, error) {
 	return data, nil
 }
 
-// GetRequestDetailsErrorCountSince returns the count of failed requests recorded in requestDetails since cutoff.
 func (r *Repo) GetRequestDetailsErrorCountSince(ctx context.Context, since string) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM requestDetails WHERE status = 'error' AND timestamp >= ?`, since).Scan(&count)
@@ -217,10 +181,6 @@ func (r *Repo) GetRequestDetailsErrorCountSince(ctx context.Context, since strin
 	return count, nil
 }
 
-// RollupUsageHistoryBeforeDate scans all usageHistory rows strictly older than cutoff,
-// aggregates their metrics grouped by calendar day (UTC date), and merges them into
-// usageDaily. This guarantees historical metrics are safely captured in daily summaries
-// before retention purge deletes the raw rows.
 func (r *Repo) RollupUsageHistoryBeforeDate(ctx context.Context, cutoff string) (int, error) {
 	if r == nil || r.db == nil {
 		return 0, fmt.Errorf("rollup usageHistory: nil repo")

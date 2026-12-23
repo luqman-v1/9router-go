@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-// The agent-session aggregate (issue #2710, OmniRoute lib/db/agentSessions.ts):
-// one row per (client key, client session id), written in the same transaction
-// as the usage row so the counters always move together. Requests without a
-// client session id join the key's most recent session seen within the idle
-// window.
-
 func bundleForSession(session *AgentSessionUpsert) UsageBundleWrite {
 	return UsageBundleWrite{
 		Provider: "openai", Model: "gpt-probe", ConnectionID: "conn-1",

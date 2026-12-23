@@ -4,11 +4,6 @@ import (
 	"testing"
 )
 
-// Auto-picked order (issue #2678): when the caller carries synced
-// model-intelligence scores on the candidates, a rule's matched members
-// rank by score (higher first) instead of alphabetically; unscored members
-// follow in the alphabetical order the empty-table behavior kept.
-
 func ruleOne() Rule {
 	return Rule{ID: "r1", Pattern: "*", Mode: ModeGlob, Effect: EffectInclude, Enabled: true}
 }

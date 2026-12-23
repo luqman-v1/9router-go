@@ -45,8 +45,6 @@ const (
 	geminiLivePCMMime    = "audio/pcm;rate=16000"
 )
 
-// liveSTTError carries the HTTP status so the caller shapes the same error
-// envelope the other STT transports produce.
 type liveSTTError struct {
 	message string
 	status  int
@@ -58,14 +56,11 @@ func liveErrf(status int, format string, args ...any) *liveSTTError {
 	return &liveSTTError{message: fmt.Sprintf(format, args...), status: status}
 }
 
-// liveSTTResult is the transcript plus the raw per-frame deltas, so verbose_json
-// segments can be shaped without fabricating timestamps the frames never carry.
 type liveSTTResult struct {
 	text   string
 	chunks []string
 }
 
-// liveServerContent is the part of a server frame this transport reads.
 type liveServerContent struct {
 	SetupComplete      bool `json:"setupComplete"`
 	TurnComplete       bool `json:"turnComplete"`
@@ -84,8 +79,6 @@ type liveFrame struct {
 	ServerContent *liveServerContent `json:"serverContent"`
 }
 
-// liveSTTSession owns one transcription call on a single socket: a fresh
-// socket is a fresh session, so goAway byte-offset resume is dropped.
 type liveSTTSession struct {
 	wsURL     string
 	model     string
@@ -96,18 +89,10 @@ type liveSTTSession struct {
 	setupDone bool
 }
 
-// geminiLiveBase is where transcribeGeminiLive dials; tests point it at a
-// stand-in server.
 var geminiLiveBase = geminiLiveRESTBase
 
-// geminiLiveDecodeAudio is the decode seam the transport tests swap for a
-// counter (mirrors codexConvertAudio).
 var geminiLiveDecodeAudio = decodePCMAudio
 
-// transcribeGeminiLive streams 16 kHz PCM16 through the Live bidirectional
-// socket and returns the accumulated transcript. The caller decodes containers
-// once per upload before account rotation; the PCM length checks stay here so
-// every caller path is guarded.
 func transcribeGeminiLive(ctx context.Context, baseURL, model, token string, pcm []byte, form map[string]string) (*liveSTTResult, error) {
 	if len(pcm) == 0 {
 		return nil, liveErrf(http.StatusBadRequest, "Empty audio file")
@@ -147,8 +132,6 @@ func (s *liveSTTSession) run(ctx context.Context) (*liveSTTResult, error) {
 	return result, s.converse(ctx, socket, result)
 }
 
-// converse drives the single socket: setup → wait for the top-level
-// setupComplete ack → stream PCM audio + audioStreamEnd → turnComplete.
 func (s *liveSTTSession) converse(ctx context.Context, socket *websocket.Conn, result *liveSTTResult) error {
 	setup := map[string]any{
 		"model": "models/" + s.model,
@@ -215,8 +198,6 @@ func (s *liveSTTSession) converse(ctx context.Context, socket *websocket.Conn, r
 	}
 }
 
-// transcriptionOnly: gemini-3.5-transcribe-live answers TEXT and takes no
-// system instruction; conversational live models keep AUDIO plus the prompt.
 func (s *liveSTTSession) transcriptionOnly() bool {
 	return strings.HasPrefix(s.model, "gemini-3.5-transcribe-live")
 }
@@ -228,8 +209,6 @@ func (s *liveSTTSession) responseModality() string {
 	return "AUDIO"
 }
 
-// nextTimeout is the read deadline for the next frame: the setup budget before
-// setupComplete, the turn budget after audio has been streamed.
 func (s *liveSTTSession) nextTimeout() time.Duration {
 	if s.setupDone {
 		return liveTimeoutField(s.form, "turn_timeout_ms", geminiLiveTurnTimeout)
@@ -237,8 +216,6 @@ func (s *liveSTTSession) nextTimeout() time.Duration {
 	return liveTimeoutField(s.form, "setup_timeout_ms", geminiLiveSetupTimeout)
 }
 
-// streamAudio sends the whole buffer as realtimeInput.audio PCM chunks and
-// closes the stream with audioStreamEnd.
 func (s *liveSTTSession) streamAudio(socket *websocket.Conn) error {
 	for off := 0; off < len(s.audio); off += geminiLiveChunkBytes {
 		end := min(off+geminiLiveChunkBytes, len(s.audio))
@@ -264,8 +241,6 @@ func (s *liveSTTSession) streamAudio(socket *websocket.Conn) error {
 	return nil
 }
 
-// liveWriteError maps a write that hit its deadline to 504; every other write
-// failure keeps the plain bad-gateway shape.
 func liveWriteError(err error, message string) *liveSTTError {
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
@@ -274,9 +249,6 @@ func liveWriteError(err error, message string) *liveSTTError {
 	return liveErrf(http.StatusBadGateway, "%s", message)
 }
 
-// liveTranscriptionDelta returns the non-blank transcription delta. A
-// padding-only frame carries no transcript and must not make an empty run look
-// like a partial success on close.
 func liveTranscriptionDelta(frame liveFrame) string {
 	if frame.ServerContent == nil || frame.ServerContent.InputTranscription == nil {
 		return ""
@@ -288,9 +260,6 @@ func liveTranscriptionDelta(frame liveFrame) string {
 	return delta
 }
 
-// liveSystemInstruction picks the text the recogniser is primed with.
-// `system_instruction` (a registry param) replaces the built-in directive
-// wholesale; `prompt` and `language` only shape the default.
 func liveSystemInstruction(form map[string]string) string {
 	if override := strings.TrimSpace(form["system_instruction"]); override != "" {
 		return override
@@ -321,9 +290,6 @@ func liveTimeoutField(form map[string]string, key string, fallback time.Duration
 	return d
 }
 
-// toLiveWSURL turns a REST base (https://host/v1beta/models) into Google's
-// documented Live WebSocket endpoint
-// (wss://host/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent).
 func toLiveWSURL(baseURL, token string) (string, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
@@ -342,10 +308,6 @@ func toLiveWSURL(baseURL, token string) (string, error) {
 	return u.String(), nil
 }
 
-// parseLiveSTTForm pulls the multipart fields this transport reads out of a
-// transcription request, plus the declared audio content type. The form
-// pass-through every transport already gets carries the registry params, so no
-// engine change is needed to reach this leaf.
 func parseLiveSTTForm(body []byte, contentType string) (audio []byte, contentTypeOfAudio, model string, form map[string]string, err error) {
 	form = map[string]string{}
 	_, params, err := mime.ParseMediaType(contentType)
@@ -375,8 +337,6 @@ func parseLiveSTTForm(body []byte, contentType string) (audio []byte, contentTyp
 	return audio, contentTypeOfAudio, model, form, nil
 }
 
-// logLiveSTTTraffic keeps the operator able to tell a transport failure from a
-// model failure: both arrive as one error string otherwise.
 func logLiveSTTTraffic(provider, model string, err error) {
 	log.Warn("media", "gemini live stt failed", "provider", provider, "model", model, "error", err)
 }
@@ -388,9 +348,6 @@ func logLiveSTTTraffic(provider, model string, err error) {
 // (open-sse/providers/registry/gemini.js sttConfig.baseUrl.)
 const geminiLiveRESTBase = "https://generativelanguage.googleapis.com/v1beta/models"
 
-// handleGeminiLiveSTT transcribes one audio file over the Gemini Live
-// bidirectional socket. Dispatch reaches it on the model's transport marker, not
-// on a hardcoded id, so a new realtime provider extends the engine through data.
 func (h *MediaHandler) handleGeminiLiveSTT(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	audio, audioContentType, model, form, err := parseLiveSTTForm(body, r.Header.Get("Content-Type"))
 	if err != nil {
@@ -449,11 +406,6 @@ func (h *MediaHandler) handleGeminiLiveSTT(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-// writeLiveSTTResult shapes the response with the same envelope the
-// OpenAI-compatible transport uses: {text} by default, and for verbose_json a
-// segments list built from the Live API's incremental deltas. Those frames carry
-// no timestamps, so segments expose {id,text} only — start/end/duration are
-// deliberately absent rather than fabricated as zeros.
 func writeLiveSTTResult(w http.ResponseWriter, result *liveSTTResult, responseFormat string) error {
 	payload := map[string]any{"text": result.text}
 	if strings.EqualFold(strings.TrimSpace(responseFormat), "verbose_json") {
@@ -473,8 +425,6 @@ func writeLiveSTTResult(w http.ResponseWriter, result *liveSTTResult, responseFo
 	return nil
 }
 
-// isTranscriptionEndpoint reports whether an endpoint is one of the two
-// spellings the STT handlers are mounted on.
 func isTranscriptionEndpoint(endpoint string) bool {
 	return endpoint == "/v1/audio/transcriptions" || endpoint == "/audio/transcriptions"
 }

@@ -57,12 +57,6 @@ type UsageBundleWrite struct {
 	DetailData []byte
 }
 
-// WriteUsageBundle lands the request's history and detail rows in one
-// transaction. One prepare-set and one commit instead of two, and the two rows
-// are atomic: either a request appears in both tables or in neither.
-//
-// The per-statement error messages are preserved verbatim, because operators'
-// log greps and the alerting rules match on them.
 func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
 	tx, err := r.db.Begin()
 	if err != nil {

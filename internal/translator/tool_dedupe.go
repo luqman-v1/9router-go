@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// thinkingOverrideSuffix matches the 9router thinking override a client may
-// append to a model id ("deepseek-v4-flash(max)"). It is stripped before a
-// model is matched against a catalog, and so before the DeepSeek check below.
 var thinkingOverrideSuffix = regexp.MustCompile(`\([^()]+\)\s*$`)
 
 // IsDeepSeekModel reports whether model id is a DeepSeek model. Upstream
@@ -64,8 +61,6 @@ func DedupeToolsDeepSeek(body []byte, model string) []byte {
 	return out
 }
 
-// dedupeToolList drops every tool whose name was already declared and returns
-// the names that were dropped.
 func dedupeToolList(tools []any) (kept []any, droppedNames map[string]bool) {
 	seen := make(map[string]bool, len(tools))
 	kept = make([]any, 0, len(tools))
@@ -152,8 +147,6 @@ func CleanStrippedToolReferences(messages any, strippedNames map[string]bool) in
 	return cleaned
 }
 
-// declaredToolName reads the tool name in either wire shape: a bare "name" or
-// an OpenAI function wrapper.
 func declaredToolName(tool any) string {
 	obj, ok := tool.(map[string]any)
 	if !ok {
@@ -261,9 +254,6 @@ func DedupeToolsClaudeMCP(body []byte) []byte {
 	return out
 }
 
-// mcpDedupMatch reports whether a declared tool name matches one of a rule's
-// patterns: an exact name, or — for a prefix rule — a declared name that
-// starts with it.
 func mcpDedupMatch(name string, exact []string, prefix string) bool {
 	for _, e := range exact {
 		if name == e {
@@ -273,8 +263,6 @@ func mcpDedupMatch(name string, exact []string, prefix string) bool {
 	return prefix != "" && strings.HasPrefix(name, prefix)
 }
 
-// mcpDedupMatchAny reports whether any declared name matches one of the rule's
-// patterns.
 func mcpDedupMatchAny(names []string, exact []string, prefix string) bool {
 	for _, n := range names {
 		if mcpDedupMatch(n, exact, prefix) {

@@ -7,19 +7,6 @@ import (
 	"time"
 )
 
-// MatchesCron ports OmniRoute src/lib/jobs/cronMatch.ts: a dependency-free
-// 5-field cron matcher (minute hour day-of-month month day-of-week),
-// evaluated against local server time. It only answers "is `t` inside the
-// window this expression describes" — the caller (the registry tick) decides
-// when to ask.
-//
-// Day-of-week follows the issue #2708 contract (Vixie): 0-7, where 0 and 7
-// are both Sunday. OmniRoute's matcher accepts 0-6 only; this is the
-// deliberate widening recorded in the changelog fragment.
-//
-// An unparseable expression always returns false rather than panicking: a
-// malformed schedule silently never fires, it never crashes the tick.
-
 type cronField struct {
 	min, max int
 	// wrapAt folds one value onto min (day-of-week: 7 -> 0, Vixie Sunday).
@@ -34,9 +21,6 @@ var cronFields = [5]cronField{
 	{min: 0, max: 7, wrapAt: 7}, // day of week, 0 and 7 = Sunday
 }
 
-// cronPartRe matches one comma-separated part: `*`, a range `a-b` or a single
-// value, each with an optional `/step`. Same shape as cronMatch.ts's
-// `^(\*|\d+-\d+|\d+)(?:\/(\d+))?$`.
 var cronPartRe = regexp.MustCompile(`^(\*|\d+-\d+|\d+)(?:/(\d+))?$`)
 
 func parseCronField(field string, f cronField) (map[int]bool, bool) {

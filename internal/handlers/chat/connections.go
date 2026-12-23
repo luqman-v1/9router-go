@@ -25,19 +25,12 @@ var CredentialFallbacks = map[string]string{
 	"clinepass":     "cline",
 }
 
-// errNoUsablePool is the routing verdict for "rotation is configured but every
-// active pool is excluded". It is not a client error: the attempt drops its
-// pool binding and goes direct, which is what lets the failover loop keep
-// going instead of turning the exhausted rotation into a hard failure.
 var errNoUsablePool = errors.New("no usable proxy pool")
 
-// GetBestConnection retrieves the highest-priority active connection for a provider.
-// When connectionID is non-empty, it fetches that specific connection directly.
 func (h *ChatHandler) GetBestConnection(provider string, connectionID string, excludeIDs []string, model string, excludePools ...map[string]bool) (*models.ProviderConnection, *ConnectionData, error) {
 	return h.getBestConnection(provider, connectionID, excludeIDs, model, excludePools...)
 }
 
-// GetBestConnectionWithContext is the context-aware variant of GetBestConnection.
 func (h *ChatHandler) GetBestConnectionWithContext(ctx context.Context, provider string, connectionID string, excludeIDs []string, model string, excludePools ...map[string]bool) (*models.ProviderConnection, *ConnectionData, error) {
 	return h.getBestConnectionWithContext(ctx, provider, connectionID, excludeIDs, model, excludePools...)
 }
@@ -46,10 +39,6 @@ func (h *ChatHandler) getBestConnection(provider string, connectionID string, ex
 	return h.getBestConnectionWithContext(context.Background(), provider, connectionID, excludeIDs, model, excludePools...)
 }
 
-// getBestConnectionWithContext runs the exclusive-lease fence around the
-// selection: a fenced request must hold the lease it presents and is pinned
-// to it, and the connection the selection settles on is claimed for the
-// lease's TTL before the request may use it.
 func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider string, connectionID string, excludeIDs []string, model string, excludePools ...map[string]bool) (*models.ProviderConnection, *ConnectionData, error) {
 	connectionID, leaseErr := applyExclusiveLeaseFence(ctx, connectionID)
 	if leaseErr != nil {
@@ -676,15 +665,6 @@ func (h *ChatHandler) pinnedConnectionIneligible(ctx context.Context, conn *mode
 	return false, ""
 }
 
-// quotaCacheBlocked reports whether a provider's in-memory quota cache says
-// this connection must not serve the request. Each provider keeps its own
-// cache, so this dispatches per provider and never crosses them (AGENTS.md
-// §3.A strict provider isolation).
-//
-// Antigravity quota is per model, so it needs the model. Codex quota is
-// account-level — one 5h and one 7d window covers every model the account can
-// serve — so an exhausted window blocks the whole connection, not one model
-// on it.
 func quotaCacheBlocked(provider, connectionID, model string) bool {
 	switch provider {
 	case "antigravity":

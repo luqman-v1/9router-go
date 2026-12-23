@@ -30,9 +30,6 @@ type GrokMediaResult struct {
 	Mime string
 }
 
-// grokVideoResolution: Imagine's free tier renders 480p; 720p exists on paid
-// quota keys but the 480p request is what a logged-out-of-SuperGrok account
-// reliably gets.
 const grokVideoResolution = "480p"
 
 var grokAspectRatioRE = regexp.MustCompile(`^\d{1,2}:\d{1,2}$`)
@@ -78,8 +75,6 @@ func grokVideoPayload(prompt, size string, duration float64) grokMessagePayload 
 	}
 }
 
-// grokImagePayload is an image-generation chat turn: the model renders inline
-// attachments, and the final one arrives as a cardAttachment JSON-line chunk.
 func grokImagePayload(prompt, size string) grokMessagePayload {
 	message := "Generate an image: " + prompt
 	if size != "" {
@@ -139,8 +134,6 @@ func grokFindVideoURL(text string) string {
 	return last
 }
 
-// grokFinalImageChunk reads the last completed image_chunk out of the reply's
-// cardAttachment payloads (progress 100 + a relative assets.grok.com path).
 func grokFinalImageChunk(body string) (imageURL, mimeType string) {
 	type imageChunk struct {
 		Progress any    `json:"progress"`
@@ -193,7 +186,6 @@ func grokFinalImageChunk(body string) (imageURL, mimeType string) {
 	return imageURL, mimeType
 }
 
-// grokMediaHeaders is the slimmer header set media turns carry.
 func grokMediaHeaders(cookieHeader, requestID string) [][2]string {
 	return [][2]string{
 		{"Content-Type", "application/json"},
@@ -321,8 +313,6 @@ func GenerateGrokMedia(ctx context.Context, reference *http.Client, cookieRaw, p
 	return results, nil
 }
 
-// grokDownloadAsset fetches one finished asset from assets.grok.com. The
-// content type is taken from the response when it names a type.
 func grokDownloadAsset(ctx context.Context, doer grokDoer, target, cookieHeader string) (string, string, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()

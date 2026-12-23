@@ -29,10 +29,6 @@ type Actions struct {
 	SetAutostart func(bool) error
 }
 
-// Stop runs the permitted stop path, or explains why there is none.
-//
-// The refusal text goes back to the caller so the menu can show it verbatim;
-// it never contains a token (§C6).
 func (a Actions) Stop() error {
 	snap := a.Snapshot()
 	if !snap.CanStop() {
@@ -53,8 +49,6 @@ func (a Actions) Stop() error {
 	}
 }
 
-// refusalText renders a refusal for a specific snapshot. Kept here rather than
-// in the constants so the port and PID interpolation lives next to the use.
 func refusalText(r Refusal, snap Snapshot) string {
 	switch r {
 	case RefuseNoSocketOwner:
@@ -66,7 +60,4 @@ func refusalText(r Refusal, snap Snapshot) string {
 	}
 }
 
-// socketVerified is the L2 seam: today only Linux can answer "who owns this
-// socket", and the answer needs the port, so the real implementation lives in
-// the platform file. This default is the fail-closed one.
 var socketVerified = func() bool { return false }

@@ -120,7 +120,6 @@ func BuildURL(base, path string) string {
 	return fmt.Sprintf("%s/%s", base, path)
 }
 
-// hasHeaderFold reports whether headers already carries key under any casing.
 func hasHeaderFold(headers map[string]string, key string) bool {
 	for k := range headers {
 		if strings.EqualFold(k, key) {

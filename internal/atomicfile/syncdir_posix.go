@@ -9,11 +9,6 @@ import (
 	"syscall"
 )
 
-// syncDir flushes the directory entry the rename just changed, so a power loss
-// after a successful write cannot lose the name.
-//
-// Best effort: a filesystem that reports ENOTSUP/EINVAL for a directory sync
-// has nothing more to give. A real I/O error is a dying disk and is logged.
 func syncDir(dir string) {
 	f, err := os.Open(dir)
 	if err != nil {

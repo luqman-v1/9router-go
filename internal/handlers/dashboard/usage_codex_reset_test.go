@@ -18,8 +18,6 @@ import (
 	"9router/proxy/internal/handlers/chat"
 )
 
-// insertResetCreditConn seeds a provider connection the reset-credit handlers
-// can resolve.
 func insertResetCreditConn(t *testing.T, repo *db.Repo, id, provider, authType, data string) {
 	t.Helper()
 	_, err := repo.RawDB().Exec(
@@ -31,7 +29,6 @@ func insertResetCreditConn(t *testing.T, repo *db.Repo, id, provider, authType, 
 	}
 }
 
-// pointCodexResetURLs redirects the wham endpoints at a test server.
 func pointCodexResetURLs(t *testing.T, base string) {
 	t.Helper()
 	oldCredits, oldConsume := codexquota.ResetCreditsURL, codexquota.ConsumeResetCreditsURL

@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// geminiAPIError is the bare Google RPC envelope a Gemini SDK client decodes as
-// *genai.APIError: one `error` member with an integer code and a status.
 type geminiAPIError struct {
 	Error struct {
 		Code    int    `json:"code"`

@@ -11,9 +11,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// collectInit drives the console log stream just far enough to capture the
-// buffered init batch: the handler writes it before the select loop, so a
-// context that is already canceled ends the stream right after.
 func collectInit(t *testing.T, url string) []log.ConsoleEntry {
 	t.Helper()
 	rec := httptest.NewRecorder()

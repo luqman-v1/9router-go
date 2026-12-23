@@ -18,20 +18,6 @@ var cooldownMarkers = []string{
 	"all connections for this provider are rate-limited",
 }
 
-// cooldownVerdict reports whether a probe error means "this account is parked,
-// nothing was ever asked of the model", and when the park lifts.
-//
-// The classification is deliberately a whitelist of gateway-authored sentences
-// and is status-agnostic: the same selector error reaches the dashboard as a
-// 502 on the chat lane and as a 404 on every media lane, because the media
-// handlers answer their own pre-forward failures. Gating on one status would
-// leave embedding, image, tts, stt, video and systemone providers painting
-// untested models red while the account is in cooldown.
-//
-// It is also deliberately NOT a deny-list of rate-limit-ish words. A
-// model-scoped quota refusal (a 429 the router records per-model rather than
-// account-wide) never clears by waiting, and labelling it "blocked" would
-// promise the operator a reset that cannot come.
 func cooldownVerdict(errText string) (resetAt string, blocked bool) {
 	for _, marker := range cooldownMarkers {
 		if !strings.Contains(errText, marker) {
@@ -42,14 +28,6 @@ func cooldownVerdict(errText string) (resetAt string, blocked bool) {
 	return "", false
 }
 
-// extractEarliestReset pulls the RFC3339 stamp out of the selector's cooldown
-// sentence. It returns "" when the text carries no stamp, which is the honest
-// answer: the operator learns the account is parked, not when it frees up.
-//
-// The parse is the real validation. A bare token cut would hand back whatever
-// ran up to the next delimiter, and probeDetail truncates at probeTextLimit,
-// so a long provider name can leave a half-written stamp at the end of the
-// body. Anything that does not parse is discarded rather than displayed.
 func extractEarliestReset(errText string) string {
 	const marker = "earliest reset "
 	idx := strings.Index(errText, marker)
@@ -65,7 +43,6 @@ func extractEarliestReset(errText string) string {
 	return ""
 }
 
-// verdictForKind answers "did this endpoint return the thing it is for".
 func verdictForKind(kind string, parsed probeBody, status int) testModelResult {
 	switch kind {
 	case "embedding":
@@ -101,12 +78,6 @@ func verdictForKind(kind string, parsed probeBody, status int) testModelResult {
 	return testModelResult{OK: true, Status: status}
 }
 
-// chatVerdict reads the Chat Completions shape. The rejections matter in order:
-// an error envelope under HTTP 200 (a gateway in front of the provider
-// answering for it), a provider-reported status that is not success, then no
-// completion at all. A length-limited reasoning reply is a pass: that model
-// spent its budget on chain-of-thought and said so, which is a working
-// connection (issue #3010).
 func chatVerdict(parsed probeBody, status int) testModelResult {
 	if msg, ok := parsed.errorMessage(); ok {
 		return testModelResult{Status: status, Error: truncateDetail(msg, probeTextLimit)}

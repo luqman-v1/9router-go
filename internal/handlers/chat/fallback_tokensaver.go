@@ -12,7 +12,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// snapshot the chat handler refreshes after every dashboard save.
 func (h *ChatHandler) claudeCacheTTL() string {
 	if h.TokenSaver == nil {
 		return translator.ClaudeCacheTTL5m
@@ -296,7 +295,6 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	return out, origTokens, savedTokens, savedPct, rtkCategoryCounts
 }
 
-// tokenSaverBypassKey carries the X-9Router-Token-Saver opt-out on the context.
 type tokenSaverBypassKey struct{}
 
 // WithTokenSaverBypass marks ctx as a token-saver bypass: no compression or
@@ -314,9 +312,6 @@ func TokenSaverBypassEnabled(ctx context.Context) bool {
 	return ok && v
 }
 
-// comboCustomPromptKey carries the fact that a combo's own custom system prompt
-// was already injected into the body, so the global system prompt prefix/suffix
-// must not be added on top of it.
 type comboCustomPromptKey struct{}
 
 // WithComboCustomPrompt marks ctx as having received the combo's custom system
@@ -335,9 +330,6 @@ func ComboCustomPromptInjected(ctx context.Context) bool {
 	return ok && v
 }
 
-// isTokenSaverBypassValue reports whether an X-9Router-Token-Saver header value
-// opts the request out of every token saver (false, 0, off, bypass,
-// case-insensitive).
 func isTokenSaverBypassValue(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "false", "0", "off", "bypass":

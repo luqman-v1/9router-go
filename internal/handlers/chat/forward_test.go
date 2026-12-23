@@ -19,7 +19,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// setupHandlerForForward wires a ChatHandler to a temp DB (no connections needed for forward tests).
 func setupHandlerForForward(t *testing.T) (*ChatHandler, func()) {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)

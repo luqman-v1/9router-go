@@ -28,10 +28,6 @@ type ClaudeToOpenAIStreamState struct {
 	structuredTextBlocks map[int]bool
 }
 
-// modelUnknown is what a Messages stream that omits `model` falls back to
-// when the request did not name one either. It is a placeholder, not a claim
-// about which model answered: a real model id hardcoded here outlives the
-// model it names, and the client echoes it in every chunk.
 const modelUnknown = "unknown"
 
 // ClaudeStreamToolCall tracks an in-flight tool call block.
@@ -315,9 +311,6 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 	return buf.Bytes(), nil
 }
 
-// claudeCacheCreationFromMap reads the per-window cache-write split out of a
-// decoded usage map. A chunk without the object yields (0, 0), which the
-// dashboard renders as "not reported" rather than "no 5-minute write".
 func claudeCacheCreationFromMap(raw any) (int, int) {
 	m, ok := raw.(map[string]any)
 	if !ok {

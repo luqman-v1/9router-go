@@ -12,12 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// seedStaleTTSAccount writes a TTS-only connection carrying the stale state a
-// failed attempt leaves: the account-scoped error (status=error + lastError)
-// and the dashboard's unavailable badge. A live account cooldown or a lock on
-// the requested model is deliberately absent — the selector skips those rows
-// outright, which is exactly why nothing ever cleared them for a TTS-only
-// connection.
 func seedStaleTTSAccount(t *testing.T, database *sql.DB, connID, baseURL string) {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{
@@ -36,7 +30,6 @@ func seedStaleTTSAccount(t *testing.T, database *sql.DB, connID, baseURL string)
 	}
 }
 
-// ttsConnState reports the account-scoped state a served request must clear.
 func ttsConnState(t *testing.T, database *sql.DB, connID string) (rateLimited, hasLastError, statusError bool) {
 	t.Helper()
 	var raw string

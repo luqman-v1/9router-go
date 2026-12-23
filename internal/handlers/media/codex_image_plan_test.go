@@ -8,10 +8,6 @@ import (
 	"9router/proxy/internal/handlers/chat"
 )
 
-// codexplanTestToken builds the smallest JWT the resolver accepts: a header, a
-// payload carrying the namespaced auth block, and a signature nobody checks.
-// An empty plan writes the auth block without a chatgpt_plan_type, which is the
-// "claim present, tier unknown" case.
 func codexplanTestToken(plan string) string {
 	auth := "{}"
 	if plan != "" {
@@ -21,8 +17,6 @@ func codexplanTestToken(plan string) string {
 	return "header." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
 }
 
-// planType is the image lane's read of the shared resolver, with the two fields
-// the resolver takes pulled off the connection the same way the lane does.
 func planType(connData *chat.ConnectionData) string {
 	if connData == nil {
 		return codexplan.Type("", nil)

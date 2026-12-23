@@ -19,8 +19,6 @@ import (
 	"9router/proxy/internal/proxy/kiroidentity"
 )
 
-// ---- Kiro (AWS CodeWhisperer ListAvailableModels) ----
-
 // kiroFingerprintHeaders mirrors upstream buildKiroFingerprintHeaders: the
 // upstream rejects requests whose User-Agent does not look like Kiro IDE, and
 // its client-version gate answers "This version of Kiro is no longer
@@ -41,10 +39,6 @@ func kiroFingerprintHeaders(seed, accessToken string) map[string]string {
 	}
 }
 
-// kiroRegion returns the region the q.* host is queried in. The ARN's region
-// is only used when the host actually serves it; anything else falls back to
-// us-east-1, because splicing an unserved region into the hostname makes the
-// catalog request NXDOMAIN.
 func kiroRegion(profileArn string) string {
 	parts := strings.Split(profileArn, ":")
 	if len(parts) >= 4 && parts[3] != "" {
@@ -176,8 +170,6 @@ func expandKiroVariants(upstreamID, display string, ctxLen int) []LiveModel {
 	}
 	return variants
 }
-
-// ---- Grok CLI ----
 
 func grokCLIHeaders(accessToken string, psd map[string]any) map[string]string {
 	headers := map[string]string{

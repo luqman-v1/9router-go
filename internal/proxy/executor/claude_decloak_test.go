@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// joinEvents renders processed events back to SSE wire form (as callers do).
 func joinEvents(events []SSEEvent) string {
 	var b strings.Builder
 	for _, ev := range events {

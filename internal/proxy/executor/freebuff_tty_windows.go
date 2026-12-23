@@ -8,7 +8,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// terminalSize returns the console dimensions of the handle behind f.
 func terminalSize(f *os.File) (width, height int, err error) {
 	var handle windows.Handle
 	if f.Fd() != ^uintptr(0) {
@@ -25,9 +24,6 @@ func terminalSize(f *os.File) (width, height int, err error) {
 	return width, height, nil
 }
 
-// isTerminal reports whether the file handle is attached to a console. The
-// Freebuff CLI's environment fingerprint carries this as the "in"/"out" flags,
-// so the proxy reports the same shape.
 func isTerminal(f *os.File) bool {
 	if f == nil || f.Fd() == ^uintptr(0) {
 		return false

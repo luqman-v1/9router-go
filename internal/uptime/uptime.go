@@ -1,17 +1,3 @@
-// Package uptime pushes a heartbeat to an Uptime Kuma (or any
-// Push-Monitor-compatible) endpoint, so an operator learns the gateway is down
-// from their monitor rather than from a CLI tool that stopped answering.
-//
-// The push protocol is deliberately small: GET the push URL, and the status
-// word appended as the path decides the monitor's state. "up" for a healthy
-// tick, "down" for one where the gateway could not serve, and "msg=..." for a
-// human-readable note. That is the whole contract, which is why this package
-// has no dependency on Uptime Kuma itself — any service speaking the same
-// push shape works.
-//
-// The loop is fail-open in the direction that matters: a push that fails is
-// logged and retried on the next tick, and it never touches the request path.
-// A gateway that cannot reach its monitor must still serve inference.
 package uptime
 
 import (
@@ -31,8 +17,6 @@ import (
 // heartbeat interval resolves, so pushing more often buys nothing.
 const DefaultInterval = 60 * time.Second
 
-// pushTimeout bounds one push. A monitor that has not answered in ten seconds
-// is treated as unreachable for this tick; the next tick retries.
 const pushTimeout = 10 * time.Second
 
 // Config is the operator's monitoring settings.
@@ -47,7 +31,6 @@ type Config struct {
 	IntervalSeconds int
 }
 
-// Interval resolves the configured period, falling back to the default.
 func (c Config) Interval() time.Duration {
 	if c.IntervalSeconds <= 0 {
 		return DefaultInterval
@@ -55,9 +38,6 @@ func (c Config) Interval() time.Duration {
 	return time.Duration(c.IntervalSeconds) * time.Second
 }
 
-// Configured reports whether there is anything to push to. An enabled monitor
-// with no URL is not configured: dialling an empty URL every minute would log a
-// failure a minute forever.
 func (c Config) Configured() bool {
 	return c.Enabled && strings.TrimSpace(c.PushURL) != ""
 }
@@ -81,14 +61,6 @@ type HTTPPusher struct {
 	Client *http.Client
 }
 
-// Push sends one heartbeat. status is the state word ("up" or "down") and msg
-// is an optional human-readable note.
-//
-// The URL is trimmed of a trailing slash and of a status word the operator may
-// have pasted in, so a URL copied from the Uptime Kuma UI — which shows the
-// full form including a status — does not end up with two of them. Only the
-// last path segment is considered, so a push token that happens to contain a
-// slash-separated word is left alone.
 func (p *HTTPPusher) Push(ctx context.Context, status, msg string) error {
 	base := strings.TrimRight(strings.TrimSpace(p.URL), "/")
 	if base == "" {
@@ -132,9 +104,6 @@ func (p *HTTPPusher) Push(ctx context.Context, status, msg string) error {
 	return nil
 }
 
-// urlQueryEscape percent-encodes a note for the query string. It is spelled out
-// rather than using net/url so the package keeps a single import for the wire
-// shape, and so a note containing a newline cannot break the request line.
 func urlQueryEscape(s string) string {
 	replacer := strings.NewReplacer(
 		" ", "%20", "\n", "%0A", "\r", "", "&", "%26", "?", "%3F",
@@ -162,7 +131,6 @@ func NewLoop(src ConfigSource, pusher func() Pusher) *Loop {
 	return &Loop{config: src, pusher: pusher}
 }
 
-// Run pushes until ctx is cancelled. It blocks, so call it in a goroutine.
 func (l *Loop) Run(ctx context.Context) {
 	if l == nil || l.config == nil {
 		return
@@ -183,14 +151,11 @@ func (l *Loop) Run(ctx context.Context) {
 	}
 }
 
-// currentInterval reads the configured period, falling back to the default.
 func (l *Loop) currentInterval() time.Duration {
 	cfg := l.readConfig()
 	return cfg.Interval()
 }
 
-// readConfig reads the settings, degrading to a disabled config on error so a
-// failed read is a no-op tick rather than a panic.
 func (l *Loop) readConfig() Config {
 	if l.config == nil {
 		return Config{}
@@ -198,7 +163,6 @@ func (l *Loop) readConfig() Config {
 	return l.config()
 }
 
-// tick pushes one heartbeat when the monitor is configured.
 func (l *Loop) tick(ctx context.Context) {
 	cfg := l.readConfig()
 	if !cfg.Configured() {
@@ -219,8 +183,6 @@ func (l *Loop) tick(ctx context.Context) {
 	}
 }
 
-// resolvePusher returns the pusher, building it once and reusing it. The
-// mutex keeps a configuration change from racing an in-flight tick.
 func (l *Loop) resolvePusher() Pusher {
 	l.mu.Lock()
 	defer l.mu.Unlock()

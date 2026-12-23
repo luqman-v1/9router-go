@@ -9,29 +9,11 @@ import (
 	"time"
 )
 
-// #2810: the settings read-merge-write cycle was guarded only by the
-// process-local settingsWriteMu, so two processes sharing one database read
-// the same blob and each wrote back only its own keys — the other writer's
-// keys were dropped. The cycle now runs inside one DB transaction that takes
-// the write lock before the read, so the second writer re-reads after the
-// first commits.
-//
-// The interleave is deterministic, not a timing race: the merge callback runs
-// exactly between the first writer's read and its write, and in there a
-// second "process" (a raw handle on the same database, bypassing the Go
-// mutex) attempts to take the settings write lock — BEGIN IMMEDIATE on
-// SQLite, LOCK TABLE on PostgreSQL, each with a bounded wait. On the fixed
-// code that attempt is rejected, which is the serialization proof; on the
-// unfixed code it lands, the second process completes a whole write cycle
-// mid-flight, and the first writer's write-back then drops its key.
 type secondWriteExecutor interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// secondWriterProbe is the mid-flight attempt of the second process: take the
-// settings write lock and, when it lands, complete the whole cycle. tookLock
-// reports whether the lock was taken — on the fixed code it never is.
 func secondWriterProbe(t *testing.T, db *sql.DB, engine Engine, ctx context.Context, key string) (tookLock bool, err error) {
 	t.Helper()
 	if engine == EnginePostgres {
@@ -66,9 +48,6 @@ func secondWriterProbe(t *testing.T, db *sql.DB, engine Engine, ctx context.Cont
 	return true, nil
 }
 
-// secondWriterCycle is one whole write cycle of the second process after the
-// first cycle committed: take the database write lock, read the blob, merge
-// its key, write, commit. This is the shape every writer has after the fix.
 func secondWriterCycle(t *testing.T, db *sql.DB, engine Engine, ctx context.Context, key string) error {
 	t.Helper()
 	if engine == EnginePostgres {
@@ -103,9 +82,6 @@ func secondWriterCycle(t *testing.T, db *sql.DB, engine Engine, ctx context.Cont
 	return nil
 }
 
-// writeSecondKey finishes the second process's write on an executor that
-// holds the write lock: read the blob, merge its key, write it back. The
-// caller owns the transaction around it and the commit.
 func writeSecondKey(w secondWriteExecutor, key string) error {
 	var raw string
 	err := w.QueryRowContext(context.Background(), `SELECT data FROM settings WHERE id = 1`).Scan(&raw)
@@ -125,9 +101,6 @@ func writeSecondKey(w secondWriteExecutor, key string) error {
 	return nil
 }
 
-// mergeSettingsKey does the second process's merge: parse the blob it read,
-// add its key, marshal. The two processes write different keys and each must
-// keep the other's.
 func mergeSettingsKey(raw, key string) (string, error) {
 	existing := map[string]any{}
 	if raw != "" {

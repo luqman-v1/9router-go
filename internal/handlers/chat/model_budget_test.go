@@ -16,8 +16,6 @@ func modelsAPIKeyForTest(raw string) *models.APIKey {
 	return &models.APIKey{ID: "k1", Key: raw, IsActive: 1}
 }
 
-// seedModelBudgetLedger writes one served row under the masked client key so
-// the gate's ledger read has spend to measure.
 func seedModelBudgetLedger(t *testing.T, repo *db.Repo, raw, model string, cost float64) {
 	t.Helper()
 	if err := repo.WriteUsageBundle(db.UsageBundleWrite{
@@ -31,8 +29,6 @@ func seedModelBudgetLedger(t *testing.T, repo *db.Repo, raw, model string, cost 
 	}
 }
 
-// seedModelBudgetSettings arms one ceiling per entry through the real
-// settings write the dashboard uses.
 func seedModelBudgetSettings(t *testing.T, repo *db.Repo, entries map[string]any) {
 	t.Helper()
 	if err := repo.UpdateSettingsRaw(map[string]any{"modelBudgets": entries}); err != nil {

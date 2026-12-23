@@ -56,9 +56,6 @@ func NewHoldbackBuffer(now func() time.Time) *HoldbackBuffer {
 	return &HoldbackBuffer{holdback: StreamRecoveryHoldback, maxBytes: StreamRecoveryBufferMaxBytes, now: now}
 }
 
-// Push buffers chunk until the window elapses or the cap is reached. It
-// returns the bytes to emit now: nil while still holding, everything held at
-// the moment of commit, and chunk itself after commit.
 func (h *HoldbackBuffer) Push(chunk []byte) []byte {
 	if h.committed {
 		return chunk
@@ -76,7 +73,6 @@ func (h *HoldbackBuffer) Push(chunk []byte) []byte {
 	return nil
 }
 
-// Flush commits and returns everything held.
 func (h *HoldbackBuffer) Flush() []byte {
 	if h.committed {
 		return nil
@@ -91,14 +87,12 @@ func (h *HoldbackBuffer) Flush() []byte {
 	return out
 }
 
-// Discard drops the held chunks without committing — used before a retry.
 func (h *HoldbackBuffer) Discard() {
 	h.chunks = nil
 	h.bytes = 0
 	h.startedAt = time.Time{}
 }
 
-// PeekBuffered returns the concatenated uncommitted chunks.
 func (h *HoldbackBuffer) PeekBuffered() []byte {
 	out := make([]byte, 0, h.bytes)
 	for _, c := range h.chunks {
@@ -107,7 +101,6 @@ func (h *HoldbackBuffer) PeekBuffered() []byte {
 	return out
 }
 
-// Committed reports whether the opening window has been released.
 func (h *HoldbackBuffer) Committed() bool { return h.committed }
 
 // ReopenStream opens a fresh upstream body for the same request; a nil body
@@ -144,7 +137,6 @@ func NewRecoverableStream(ctx context.Context, upstream io.ReadCloser, reopen Re
 	}
 }
 
-// Read relays the recovered stream; a retry happens inside, invisibly.
 func (s *RecoverableStream) Read(p []byte) (int, error) {
 	for len(s.out) == 0 {
 		if s.eof {
@@ -220,11 +212,6 @@ func (s *RecoverableStream) Close() error {
 	return s.current.Close()
 }
 
-// hasTerminalSSEMarker reports whether the buffered opening window carries a
-// terminal marker for any of the formats this gateway relays: the OpenAI
-// [DONE] sentinel, the Anthropic message_stop event, a Responses lifecycle
-// terminal, or a Gemini finishReason. Presence means the stream ended
-// cleanly; only ever applied to the small held window, so the scan is cheap.
 func hasTerminalSSEMarker(b []byte) bool {
 	if len(b) == 0 {
 		return false
@@ -245,10 +232,6 @@ func hasTerminalSSEMarker(b []byte) bool {
 	return false
 }
 
-// isRetryableStreamError reports whether a stream-read error can be retried
-// transparently. Conservative by design: a client cancellation must never be
-// retried, and only obvious transport-level failures qualify. HTTP-status
-// errors are handled by the executor retry/failover loop, not here.
 func isRetryableStreamError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, http.ErrAbortHandler) {
 		return false

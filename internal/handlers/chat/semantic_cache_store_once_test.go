@@ -14,9 +14,6 @@ import (
 	"9router/proxy/internal/semanticcache"
 )
 
-// putSpy counts Store's writes into the backing store: the capture defer in
-// HandleChatCompletions and the direct Store in handleJSONResponse used to
-// write the same response bytes twice per cacheable request (#2830).
 type putSpy struct {
 	*semanticcache.LRUStore
 	puts     atomic.Int32

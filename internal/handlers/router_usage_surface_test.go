@@ -129,7 +129,6 @@ func TestSetupServerRouter_DashboardUsageSurfaceServesSessions(t *testing.T) {
 	}
 }
 
-// firstLine returns the first line of a response body, trimmed for messages.
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		return s[:i]

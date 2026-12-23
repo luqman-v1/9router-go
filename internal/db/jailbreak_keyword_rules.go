@@ -8,8 +8,6 @@ import (
 
 const jailbreakDelimiters = "/-_:. "
 
-// jailbreakKeywordRule is one keyword with its pattern already compiled, so no
-// request ever compiles a regexp.
 type jailbreakKeywordRule struct {
 	presetID string
 	text     string
@@ -29,8 +27,6 @@ func newJailbreakKeywordRule(presetID string, kw JailbreakKeyword) (jailbreakKey
 	return rule, nil
 }
 
-// matches reports whether id satisfies this rule. Every mode is
-// case-insensitive.
 func (rule jailbreakKeywordRule) matches(id string) bool {
 	if id == "" || rule.text == "" {
 		return false
@@ -45,9 +41,6 @@ func (rule jailbreakKeywordRule) matches(id string) bool {
 	}
 }
 
-// jailbreakWordMatch reports whether kw occurs in id with a delimiter or a
-// string edge on both sides: "deepseek" matches "providerx/deepseek-4-pro",
-// while "seek" and "deepseekia" do not.
 func jailbreakWordMatch(id, kw string) bool {
 	lower := strings.ToLower(id)
 	kw = strings.ToLower(kw)

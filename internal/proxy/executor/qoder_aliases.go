@@ -24,11 +24,6 @@ import (
 // An id neither layer knows passes through unchanged, so a brand-new raw key
 // still reaches the catalog lookup instead of failing locally.
 
-// qoderModelAliases maps friendly model names to the raw keys Qoder serves.
-// Keys are lowercase; lookup folds case. The targets are keys observed in
-// /algo/api/v2/model/list answers — this table only short-circuits the name,
-// it never invents a model_config (the live catalog or the static blocks in
-// qoder_catalog.go still have to supply one).
 var qoderModelAliases = map[string]string{
 	"qwen3.8-flash":     "qfmodel",
 	"qwen3.8-max":       "qmodel_38max",
@@ -75,14 +70,6 @@ func QoderAdvertisedID(displayName, key string) string {
 	return id
 }
 
-// qoderCatalogNames builds the advertised-id → raw-key map of one snapshot.
-// Every key maps to itself; a display name is accepted only when no key and
-// no earlier name already holds it. Names are weighed in raw-key order, so
-// two models sharing one name cannot reshuffle the mapping between fetches.
-//
-// Unlike the dashboard advertisement (enabled entries only), this map covers
-// every cached key: chat resolves model_config for account-hidden models too,
-// so their friendly names must resolve as well.
 func qoderCatalogNames(rawConfigs map[string]map[string]any) map[string]string {
 	keys := lo.Keys(rawConfigs)
 	sort.Strings(keys)
@@ -103,9 +90,6 @@ func qoderCatalogNames(rawConfigs map[string]map[string]any) map[string]string {
 	return names
 }
 
-// qoderCatalogKeyFromNames looks an advertised id up in a snapshot's name
-// map: exact first, then lowercase (ids are advertised lowercase while a
-// client may send any case).
 func qoderCatalogKeyFromNames(names map[string]string, id string) (string, bool) {
 	if key, ok := names[id]; ok {
 		return key, true
@@ -114,11 +98,6 @@ func qoderCatalogKeyFromNames(names map[string]string, id string) (string, bool)
 	return key, ok
 }
 
-// qoderResolveModelKey reduces a wire model id to the raw key Qoder knows:
-// qualifier stripped, then the live catalog's names, then the static alias
-// table, then pass-through. The catalog wins over the static table so an
-// account whose display names differ from the marketing names still resolves
-// the way its own model list says.
 func qoderResolveModelKey(creds QoderCosyCreds, region QoderRegion, model string) string {
 	key := qoderModelKey(model)
 	if key == "" {
@@ -133,9 +112,6 @@ func qoderResolveModelKey(creds QoderCosyCreds, region QoderRegion, model string
 	return key
 }
 
-// qoderCatalogKeyForID is the cached-catalog half of qoderResolveModelKey.
-// It never touches the network: an unfetched or expired snapshot answers
-// "unknown" and the caller falls through to the static table.
 func qoderCatalogKeyForID(creds QoderCosyCreds, region QoderRegion, id string) (string, bool) {
 	qoderCatalogMu.RLock()
 	defer qoderCatalogMu.RUnlock()

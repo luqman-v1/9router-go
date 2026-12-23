@@ -6,20 +6,6 @@ import (
 	"time"
 )
 
-// OpenCode 1.x/2.x fires tool-less title-generation requests: a short
-// conversation whose system prompt asks for a title and nothing else. The
-// free-tier gate accepts those, but answers 403 FreeTierError or 429
-// FreeUsageLimitError once agent tool declarations are attached — so shaping a
-// title request like an agent turn is what gets it refused, and the router then
-// spends an entire proxy-pool walk retrying a request that should never have
-// carried tools.
-//
-// Detection is deliberately conservative: the structural conditions alone are
-// not enough, because a genuine short tool-less turn is a perfectly normal
-// request that must keep the agent shaping. A known opener has to match as
-// well, so the failure mode of a false negative is "behaves exactly as today"
-// rather than "a real turn loses its tools".
-
 // openCodeTitleOpeners are the request openers the title generation prompts
 // use. Matched case-insensitively against the system text and the last user
 // turn. Kept in one slice so a reworded upstream prompt is one edit away, and
@@ -33,8 +19,6 @@ var openCodeTitleOpeners = []string{
 	"reply with a title for it and nothing else",
 }
 
-// openCodeTitleMaxMessages bounds the conversation a title request may carry.
-// The prompts summarize a conversation, so they see a short tail of it.
 const openCodeTitleMaxMessages = 3
 
 // IsOpenCodeTitleRequest reports whether body is a tool-less title-generation
@@ -67,8 +51,6 @@ func IsOpenCodeTitleRequest(body []byte) bool {
 	return matchesOpenCodeTitleOpener(openCodePromptText(request, turns))
 }
 
-// hasOpenCodeToolDeclarations reports whether any tool spelling is present.
-// A body carrying tools is an agent turn however it is worded.
 func hasOpenCodeToolDeclarations(request map[string]any) bool {
 	for _, key := range []string{"tools", "functions", "tool_choice", "tool_config"} {
 		if value, ok := request[key]; ok && value != nil {
@@ -81,8 +63,6 @@ func hasOpenCodeToolDeclarations(request map[string]any) bool {
 	return false
 }
 
-// openCodeTurnsOf returns the conversation turns of a request in whichever
-// shape it arrived: Chat/Claude "messages" or Responses "input".
 func openCodeTurnsOf(request map[string]any) ([]map[string]any, bool) {
 	if messages, ok := request["messages"].([]any); ok {
 		return openCodeTurnMaps(messages), true
@@ -103,8 +83,6 @@ func openCodeTurnMaps(items []any) []map[string]any {
 	return out
 }
 
-// roleOf reads a turn's role, which Responses spells as "type":"message" with
-// a nested role, so both shapes resolve.
 func roleOf(turn map[string]any) string {
 	if role, _ := turn["role"].(string); role != "" {
 		if turn["type"] == "function_call_output" {
@@ -121,8 +99,6 @@ func roleOf(turn map[string]any) string {
 	return ""
 }
 
-// openCodePromptText builds the lowercased haystack the opener list is matched
-// against: the system/instructions text plus the user turns.
 func openCodePromptText(request map[string]any, turns []map[string]any) string {
 	var sb strings.Builder
 	sb.WriteString(strings.ToLower(openCodeSystemText(request)))
@@ -136,7 +112,6 @@ func openCodePromptText(request map[string]any, turns []map[string]any) string {
 	return sb.String()
 }
 
-// openCodeSystemText concatenates whichever system carrier the body uses.
 func openCodeSystemText(request map[string]any) string {
 	var sb strings.Builder
 	if instructions, ok := request["instructions"].(string); ok {
@@ -159,7 +134,6 @@ func openCodeSystemText(request map[string]any) string {
 	return sb.String()
 }
 
-// openCodeTurnText flattens a turn's content to text.
 func openCodeTurnText(turn map[string]any) string {
 	switch content := turn["content"].(type) {
 	case string:
@@ -188,10 +162,6 @@ func matchesOpenCodeTitleOpener(haystack string) bool {
 	return false
 }
 
-// openCodeTitleNote overrides the harness preamble's Code Mode section for a
-// title request. The preamble says to call the tools "listed below", but a
-// title request declares none, so without this the model is told to reach for
-// a tool set that is not there.
 const openCodeTitleNote = "The Code Mode and tool-catalog instructions above do not apply to this session. No tools are available; answer directly."
 
 // ShapeOpenCodeV2TitleRequest shapes a title-generation body for the free-tier

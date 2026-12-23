@@ -33,9 +33,6 @@ func TestClientIdentitiesMeetUpstreamMinimums(t *testing.T) {
 	}
 }
 
-// compareVersions orders dotted numeric segments ("1.0.44" against "1.0.13").
-// strconv cannot do this — these are four-segment versions, not floats — and
-// the proxy compares them the same way, segment by segment.
 func compareVersions(a, b string) int {
 	as, bs := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < len(as) || i < len(bs); i++ {
@@ -50,8 +47,6 @@ func compareVersions(a, b string) int {
 	return 0
 }
 
-// versionSegment reads one numeric segment, treating anything unparseable or
-// absent as 0 so a short version like "1.0" does not sort above "1.0.1".
 func versionSegment(parts []string, i int) int {
 	if i >= len(parts) {
 		return 0

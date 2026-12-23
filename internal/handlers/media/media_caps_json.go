@@ -7,14 +7,6 @@ import (
 	"strings"
 )
 
-// measureJSONInput counts inline media in a JSON body without materializing it.
-//
-// jsontext tokenizes the body in place: handed a *bytes.Buffer it borrows the
-// caller's slice rather than copying, and a string value is measured from its
-// token span instead of being decoded into a Go string. Unmarshaling the body
-// into a generic tree instead costs a second full copy of it — an 8MB body
-// measured +8MB of heap, a 32MB body +32MB — at the moment the cap is checked,
-// on the box AGENTS.md §4.G expects to run this.
 func measureJSONInput(body []byte) (mediaInputUse, error) {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return mediaInputUse{}, nil
@@ -66,8 +58,6 @@ func measureJSONInput(body []byte) (mediaInputUse, error) {
 	}
 }
 
-// grow extends member until it has an entry for the given stack depth, and
-// copies the enclosing member name into the new level.
 func grow(member []string, depth int) []string {
 	for len(member) <= depth {
 		member = append(member, member[len(member)-1])
@@ -75,10 +65,6 @@ func grow(member []string, depth int) []string {
 	return member
 }
 
-// isMemberName reports whether the string token about to be read is an object
-// member name rather than a value. jsontext tracks, per open container, how
-// many names and values it has seen; an object at an even count is waiting for
-// a name.
 func isMemberName(dec *jsontext.Decoder) bool {
 	depth := dec.StackDepth()
 	if depth == 0 {
@@ -88,10 +74,6 @@ func isMemberName(dec *jsontext.Decoder) bool {
 	return kind == jsontext.KindBeginObject && seen%2 == 0
 }
 
-// recordJSONString measures one string value. start is the decoder's offset
-// before the token was read — it points at whatever separates the token from
-// its predecessor — and size spans from there to the token's end, so the
-// opening quote is located within the span rather than assumed.
 func (use *mediaInputUse) recordJSONString(body []byte, start, size int64, member string) {
 	if size < 2 || start < 0 || start+size > int64(len(body)) {
 		return
@@ -124,14 +106,6 @@ func (use *mediaInputUse) recordJSONString(body []byte, start, size int64, membe
 	}
 }
 
-// unquoteJSONString decodes a JSON string token's contents (the bytes between
-// its quotes) into the value the lanes will forward. A string that will not
-// unquote is returned as-is, so a malformed token still measures rather than
-// measuring zero.
-//
-// The returned slice may alias raw when the token carried no escapes, which is
-// the common case and keeps the allocation-free property the streaming walk
-// exists for.
 func unquoteJSONString(raw []byte) []byte {
 	if bytes.IndexByte(raw, '\\') < 0 {
 		return raw
@@ -143,9 +117,6 @@ func unquoteJSONString(raw []byte) []byte {
 	return []byte(out)
 }
 
-// jsonIsWhitespaceEscape reports whether b[i] starts one of the escapes a
-// line-wrapped payload needs inside a JSON string: a newline, a carriage
-// return, or a tab. Any other escape means the value is text.
 func jsonIsWhitespaceEscape(b []byte, i int) (skip int, ok bool) {
 	if b[i] != '\\' || i+1 >= len(b) {
 		return 0, false
@@ -157,9 +128,6 @@ func jsonIsWhitespaceEscape(b []byte, i int) (skip int, ok bool) {
 	return 0, false
 }
 
-// dataURIBytes reports how many content bytes a data: URI carries, and whether
-// it is audio or video. ok is false for a string that merely starts with
-// "data:" — a prompt can, and it is not media.
 func dataURIBytes(raw []byte) (n int64, audioVideo, ok bool) {
 	rest := raw[len("data:"):]
 	comma := bytes.IndexByte(rest, ',')
@@ -185,7 +153,6 @@ func dataURIBytes(raw []byte) (n int64, audioVideo, ok bool) {
 	return int64(len(payload)), audioVideo, true
 }
 
-// bareMediaFields are the members the image lanes read base64 out of directly.
 var bareMediaFields = map[string]bool{
 	"image":     true,
 	"images":    true,
@@ -197,17 +164,6 @@ func isBareMediaField(name string) bool {
 	return bareMediaFields[strings.ToLower(name)]
 }
 
-// looksLikeBase64Payload reports whether a string is plausibly raw base64
-// rather than ordinary text. It has to be long enough to matter, and its head
-// must use only a base64 alphabet plus the whitespace line-wrapping inserts —
-// a prompt mentioning an image must not be counted as one.
-//
-// The URL-safe alphabet (- and _) is accepted, and so is whitespace in either
-// form a caller can send it: literal, or escaped as \n \r \t, which is the only
-// way a line-wrapped payload fits inside a JSON string. Both are legal base64
-// the lanes forward unchanged — codexImageDataURL wraps a bare payload into a
-// data: URL without re-encoding it — so a URL-safe or wrapped payload is
-// exactly as large and used to measure as zero media.
 func looksLikeBase64Payload(raw, head []byte) bool {
 	if len(raw) < 1024 {
 		return false
@@ -234,8 +190,6 @@ func looksLikeBase64Payload(raw, head []byte) bool {
 	return true
 }
 
-// base64DecodedLen is the size raw base64 decodes to, without decoding it.
-// Whitespace is skipped (wrapped base64 inserts it) and '=' is padding.
 func base64DecodedLen(raw []byte) int64 {
 	symbols, pad := 0, 0
 	for i := 0; i < len(raw); i++ {

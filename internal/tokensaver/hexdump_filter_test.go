@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// xxdDump builds an xxd-style dump: `head` distinct rows, `zero` rows of one
-// zero-fill run, `tail` distinct rows. Offsets step by 0x10 from 0x00000000.
-// No trailing newline, so trimmed == text.
 func xxdDump(head, zero, tail int) string {
 	var b strings.Builder
 	row := func(off int, firstWord string) {
@@ -34,8 +31,6 @@ func xxdDump(head, zero, tail int) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// odDump builds an od-style dump (`od -A x -t x1`): bare hex offset, no
-// colon, space-separated byte columns.
 func odDump(zero int) string {
 	var b strings.Builder
 	b.WriteString("000000 1f 8b 08 00 00 00 00 00 00 03 ed 5d 7d 6c 1c 55\n")

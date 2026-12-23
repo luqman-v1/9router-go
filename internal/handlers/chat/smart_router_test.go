@@ -190,8 +190,6 @@ func TestSmartStickyStore(t *testing.T) {
 	})
 }
 
-// newSmartRouterHandler wires a handler whose default router provider points
-// at the fake System One endpoint, with no connection needed (NoAuth).
 func newSmartRouterHandler(t *testing.T, upstream *httptest.Server) *ChatHandler {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)

@@ -12,9 +12,6 @@ import (
 
 var proxyBase = "http://localhost:20130"
 
-// routerClient is shared across intercepted requests: a fresh client per call
-// means a fresh transport, no idle-connection pool, and a new dial to the
-// local router for every request the MITM proxy forwards.
 var routerClient = &http.Client{Timeout: 5 * time.Minute}
 
 // FetchRouter sends a request body to the 9router proxy endpoint and returns the response.

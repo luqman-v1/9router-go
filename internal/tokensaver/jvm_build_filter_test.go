@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// Real `javac -verbose` output captured on this host (host paths sanitized to
-// /app; only the dropped verbose annotation lines carried them).
 const javacVerboseFixture = "[parsing started SimpleFileObject[/app/com/example/Foo.java]]\n" +
 	"[parsing completed 19ms]\n" +
 	"[parsing started SimpleFileObject[/app/com/example/Bar.java]]\n" +

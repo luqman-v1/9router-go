@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// memLeaseStore is an in-memory LeaseStore for tests (two instances simulate
-// two processes; they share nothing except via the shared store passed in).
 type memLeaseStore struct {
 	mu   sync.Mutex
 	rows map[string]db.Lease

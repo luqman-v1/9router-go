@@ -2,19 +2,6 @@ package opencode
 
 import "strings"
 
-// Model ids the OpenCode CLI serves on its free tier, without a signed-in
-// account. The gateway publishes the same ids under its own provider, so a
-// client asks for `opencode-acp/<model>` and the CLI is asked for
-// `opencode/<model>`.
-//
-// The roster is the one the CLI advertised in session/new on opencode 2.5.1,
-// measured in an isolated home like the gateway's own. A signed-in account
-// serves more; the turn checks the CLI's own catalogue, so a model outside
-// this list is still accepted and fails loudly only when the account cannot
-// run it.
-//
-// The windows behind these ids live in internal/providers (the models.dev
-// per-gateway `opencode` entry and the zen feed agree).
 var freeTierModels = []string{
 	"big-pickle",
 	"deepseek-v4.1-flash-free",
@@ -66,17 +53,6 @@ func ResolveModel(model string) (string, bool) {
 	return m, true
 }
 
-// resolveWireModel picks the id the CLI knows the model by, from the
-// catalogue it published.
-//
-// The catalogue lists the models namespaced by their provider
-// ("opencode/big-pickle"). A bare model id may be offered by more than one
-// provider, so this lane's own provider wins; otherwise the id must be
-// unambiguous, because guessing would serve a model the caller did not ask
-// for.
-//
-// An empty catalogue means the CLI published none, and the lane's own
-// provider namespace is used.
 func resolveWireModel(bare string, catalogue []string) (string, bool) {
 	if len(catalogue) == 0 {
 		return "opencode/" + bare, true
@@ -101,7 +77,6 @@ func resolveWireModel(bare string, catalogue []string) (string, bool) {
 	return "", false
 }
 
-// modelBaseID is the model id without its provider namespace.
 func modelBaseID(entry string) string {
 	if _, rest, ok := strings.Cut(entry, "/"); ok {
 		return rest

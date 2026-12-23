@@ -28,16 +28,10 @@ import (
 // the exchange, two transports.
 type QoderDoer func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error)
 
-// qoderCredentialTimeout bounds one credential exchange when no doer supplies
-// its own deadline.
 const qoderCredentialTimeout = 20 * time.Second
 
-// qoderProbeUserAgent is what the official CLI announces. Qoder's WAF answers a
-// default Go User-Agent with a bare 403.
 func qoderProbeUserAgent() string { return providers.QoderUserAgent() }
 
-// qoderUserInfoResponse is the subset of /api/v1/userinfo that matters here.
-// Qoder has shipped more than one spelling of the id field.
 type qoderUserInfoResponse struct {
 	ID        string `json:"id"`
 	UserID    string `json:"userId"`

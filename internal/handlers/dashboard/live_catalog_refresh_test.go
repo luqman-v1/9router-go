@@ -9,9 +9,6 @@ import (
 	"9router/proxy/internal/handlers/chat"
 )
 
-// The refresh endpoint is the operator's discovery trigger under the
-// cache-only build; its failure cases must not answer 200.
-
 func postRefresh(h *DashboardHandler, provider string) *httptest.ResponseRecorder {
 	q := url.Values{}
 	if provider != "" {

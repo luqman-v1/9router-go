@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// loadUsageStatsNames builds the three display-name maps the usage endpoint
-// needs: connection id to a friendly account name, provider node id to its
-// dashboard name, and every stored API-key form to the key's name.
 func loadUsageStatsNames(repo *db.Repo) (connMap, nodeNameMap, keyNames map[string]string) {
 	// Load connection mapping for friendly account names
 	connMap = make(map[string]string)
@@ -60,9 +57,6 @@ func loadUsageStatsNames(repo *db.Repo) (connMap, nodeNameMap, keyNames map[stri
 	return connMap, nodeNameMap, keyNames
 }
 
-// applyUsageStatsTotals rolls the per-provider buckets up into the response
-// totals. Errors are counted separately, so the success rate is measured
-// against requests plus errors rather than against the buckets alone.
 func applyUsageStatsTotals(resp *UsageStatsResponse) {
 	successfulRequests := 0
 	for _, p := range resp.ByProvider {

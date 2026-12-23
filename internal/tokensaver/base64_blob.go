@@ -5,9 +5,6 @@ import (
 	"strconv"
 )
 
-// minBase64Run is the shortest base64 run the filter rewrites. Runs shorter
-// than this are JWTs, short tokens and ids the model may need to inspect
-// verbatim, so they always pass through untouched.
 const minBase64Run = 512
 
 var (
@@ -19,15 +16,6 @@ var (
 	reBase64Run = regexp.MustCompile(`[A-Za-z0-9+/]{` + strconv.Itoa(minBase64Run) + `,}={0,2}`)
 )
 
-// collapseBase64Blobs rewrites every run of >=512 base64 characters to an
-// elision marker, keeping a data:<mime>;base64, prefix when one is present:
-//
-//	data:image/png;base64,… (40000 base64 chars elided)
-//
-// The rewrite is a mid-line edit, so it composes with the isStructuredOutput
-// guard instead of sitting behind it: the guard decides whether a LINE filter
-// may apply, and this replacement keeps a JSON document parseable either way
-// (the marker carries no quote and no backslash).
 func collapseBase64Blobs(s string) (string, bool) {
 	if !reBase64Run.MatchString(s) {
 		return s, false

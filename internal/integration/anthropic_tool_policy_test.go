@@ -50,7 +50,6 @@ func addAnthropicConnection(t *testing.T, env *Env, id string, up *Upstream) {
 	}
 }
 
-// sentToolChoice decodes the tool_choice the gateway actually forwarded.
 func sentToolChoice(t *testing.T, raw []byte) map[string]any {
 	t.Helper()
 	var req struct {

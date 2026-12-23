@@ -8,13 +8,8 @@ import (
 	"9router/proxy/internal/analyticsrange"
 )
 
-// portableUnboundedWindow is the whole-history window: every fixture row is
-// inside it, so no timestamp floor decides the answer.
 func portableUnboundedWindow() analyticsrange.Window { return analyticsrange.Window{} }
 
-// newPortableSQLiteRepo opens a fresh SQLite database through the production
-// open path and boots the shared core schema on it, so these regression tests
-// run the real statements the gateway issues.
 func newPortableSQLiteRepo(t *testing.T) *Repo {
 	t.Helper()
 	db, err := OpenDatabase(filepath.Join(t.TempDir(), "portable.sqlite"))

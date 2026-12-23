@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// probeBody is a probe response decoded per kind on demand, so one probe never
-// pays for a field only another kind reads.
 type probeBody struct {
 	raw    []byte
 	object map[string]jsontext.Value
@@ -59,8 +57,6 @@ func (b probeBody) hasImages() bool {
 	return first.URL != "" || len(first.B64JSON) > 0
 }
 
-// hasVideoJob reports a created video job: an id, a queued status, or a URL to
-// the finished recording. A job endpoint returns the job, never a data array.
 func (b probeBody) hasVideoJob() bool {
 	if b.hasImages() {
 		return true
@@ -71,9 +67,6 @@ func (b probeBody) hasVideoJob() bool {
 		b.fieldString("status") != ""
 }
 
-// hasAudio accepts both speech shapes: the binary recording the handler streams
-// straight through, and the {"audio":"base64"} envelope a provider returns
-// under response_format=json.
 func (b probeBody) hasAudio() bool {
 	if b.object == nil {
 		// An audio/wav body is the answer: the handler streams the recording
@@ -110,8 +103,6 @@ func (b probeBody) hasAnswers() bool {
 	return false
 }
 
-// errorMessage reports an `error` field carried under HTTP 200. The field is
-// either a string or an object carrying a message.
 func (b probeBody) errorMessage() (string, bool) {
 	raw, ok := b.field("error")
 	if !ok || len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -151,8 +142,6 @@ func (b probeBody) providerStatusError() (providerStatus, bool) {
 	return providerStatus{}, false
 }
 
-// field returns a top-level field's raw JSON, so a reader can tell an absent
-// field from a null one without decoding the whole envelope.
 func (b probeBody) field(key string) (jsontext.Value, bool) {
 	if b.object == nil {
 		return nil, false
@@ -161,8 +150,6 @@ func (b probeBody) field(key string) (jsontext.Value, bool) {
 	return raw, ok
 }
 
-// fieldString reads a top-level string field, returning "" for a field that is
-// missing or holds another type.
 func (b probeBody) fieldString(key string) string {
 	raw, ok := b.field(key)
 	if !ok {
@@ -222,8 +209,6 @@ func (b probeBody) firstChoice() (probeChoice, bool) {
 	return choice, true
 }
 
-// jsonTextString unquotes a raw JSON value that holds a string, returning ""
-// for null, an object or an array — none of which is a reasoning trace.
 func jsonTextString(raw jsontext.Value) string {
 	var value string
 	if json.Unmarshal(raw, &value) != nil {
@@ -232,14 +217,10 @@ func jsonTextString(raw jsontext.Value) string {
 	return value
 }
 
-// reasoningOnly reports a message that spent its whole budget thinking and said
-// nothing — a truncated answer on a working connection, not an empty one.
 func (c probeChoice) reasoningOnly() bool {
 	return c.reasoning != "" && strings.TrimSpace(c.content) == "" && len(c.toolCalls) == 0
 }
 
-// probeText flattens content, which is a string on OpenAI and an array of typed
-// blocks on a Claude-shaped reply the gateway forwards unchanged.
 func probeText(content any) string {
 	switch v := content.(type) {
 	case string:
@@ -260,7 +241,6 @@ func probeText(content any) string {
 	return ""
 }
 
-// array reads a top-level array field and returns its raw JSON.
 func (b probeBody) array(key string) (jsontext.Value, bool) {
 	raw, ok := b.field(key)
 	if !ok || len(raw) == 0 || raw[0] != '[' {
@@ -286,8 +266,6 @@ func probeErrorText(raw []byte, parsed probeBody) string {
 	return sanitizeHTMLBody(strings.TrimSpace(string(raw)))
 }
 
-// sanitizeHTMLBody collapses an HTML error page to a short, human-readable
-// string. Non-HTML bodies pass through unchanged.
 func sanitizeHTMLBody(s string) string {
 	if !looksLikeHTML(s) {
 		return s
@@ -302,14 +280,11 @@ func sanitizeHTMLBody(s string) string {
 	return stripTags(s)
 }
 
-// looksLikeHTML reports whether s is an HTML document (doctype or <html root).
 func looksLikeHTML(s string) bool {
 	lower := strings.ToLower(strings.TrimSpace(s))
 	return strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html")
 }
 
-// extractTitle returns the trimmed text inside the first <title>...</title>,
-// case-insensitive, or "" when none is present.
 func extractTitle(s string) string {
 	lower := strings.ToLower(s)
 	const open = "<title>"
@@ -327,14 +302,10 @@ func extractTitle(s string) string {
 
 var htmlTag = regexp.MustCompile(`<[^>]*>`)
 
-// stripTags removes every HTML tag, collapsing runs of whitespace to single
-// spaces so the result reads as plain text.
 func stripTags(s string) string {
 	return strings.Join(strings.Fields(htmlTag.ReplaceAllString(s, " ")), " ")
 }
 
-// probeDetail renders the ": <detail>" tail of an HTTP failure, truncated so a
-// proxied HTML error page cannot fill a dashboard row.
 func probeDetail(detail string) string {
 	detail = truncateDetail(detail, probeTextLimit)
 	if detail == "" {

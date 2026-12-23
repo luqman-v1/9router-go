@@ -39,10 +39,6 @@ func appendClaudeWebResults(body []byte, calls []hostedWebCall, results []string
 	return json.Marshal(request, json.Deterministic(true))
 }
 
-// openAICompletionToClaudeSSE renders one aggregated OpenAI completion as the
-// Claude Messages SSE events a /v1/messages client expects, used only when
-// the buffered loop had to replace the final answer. Tool calls that survive
-// stripping stay visible as tool_use blocks; a stripped web call leaves text.
 func openAICompletionToClaudeSSE(body []byte) []byte {
 	var envelope map[string]any
 	if json.Unmarshal(body, &envelope) != nil {
@@ -105,11 +101,6 @@ func openAICompletionToClaudeSSE(body []byte) []byte {
 	return out.Bytes()
 }
 
-// forwardClaudeWebTurn runs the buffered Messages turn and, when the model
-// asked for gateway-owned web data, executed rounds before the final answer
-// is served in the client's own format. The send function is the lane's own
-// transport, and serve renders one buffered round through the lane's ordinary
-// Messages tail (streaming translation or non-streaming passthrough).
 func forwardClaudeWebTurn(
 	w http.ResponseWriter,
 	req *Request,
@@ -243,8 +234,6 @@ func bufferedClaudeRound(req *Request, body []byte, send func([]byte) (*http.Res
 	return nil, raw, fmt.Errorf("claude stream did not aggregate")
 }
 
-// serveClaudeRaw writes buffered Claude Messages bytes in the client's own
-// format: streaming raw frames, or one JSON document for a sync caller.
 func serveClaudeRaw(w http.ResponseWriter, req *Request, raw []byte) error {
 	if req.IsStream {
 		return execSSEStream(w, bytes.NewReader(raw), req)
@@ -252,8 +241,6 @@ func serveClaudeRaw(w http.ResponseWriter, req *Request, raw []byte) error {
 	return jsonResponse(req.Ctx, w, bytes.NewReader(raw), false, req.ResponseBuf)
 }
 
-// claudeJSONFromOpenAISSE folds Claude Messages SSE frames into one Messages
-// JSON document for a non-streaming /v1/messages caller.
 func claudeJSONFromOpenAISSE(raw []byte) []byte {
 	var message map[string]any
 	var content []any

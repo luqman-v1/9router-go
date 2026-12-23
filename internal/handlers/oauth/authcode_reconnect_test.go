@@ -12,10 +12,6 @@ import (
 	"9router/proxy/internal/vault"
 )
 
-// reconnectFixture is the fake Google-ish issuer: a token endpoint that hands
-// out the access token the test asks for, and a userinfo endpoint that reports
-// the account the test asks for. Both are driven by the request body / query so
-// one server covers every case.
 func reconnectFixture(t *testing.T, accessToken, account string, tokenCalls, userInfoCalls *int) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,10 +34,6 @@ func reconnectFixture(t *testing.T, accessToken, account string, tokenCalls, use
 	}))
 }
 
-// reconnectBody is the exchange payload that asks for a renewal in place.
-
-// beginReconnectFlow drives HandleAuthCodeAuthorize for a reconnect and returns
-// the server-issued state. A client-supplied state is never trusted.
 func beginReconnectFlow(t *testing.T, handler *OAuthHandler, provider, connID string) string {
 	t.Helper()
 	req := httptest.NewRequest("GET", "/api/oauth/authcode/authorize?provider="+provider+
@@ -66,8 +58,6 @@ func reconnectBody(id string) string {
 	return `{"provider":"gemini-cli","code":"c","reconnectConnectionId":"` + id + `"}`
 }
 
-// decodeData parses a stored payload for value comparison: marshaled JSON of
-// the same map is not stable across runs, so a string compare is flaky.
 func decodeData(t *testing.T, raw string) map[string]any {
 	t.Helper()
 	var out map[string]any
@@ -89,8 +79,6 @@ func reconnectRepo(t *testing.T) (*db.Repo, func()) {
 	return repo, cleanup
 }
 
-// seedReconnectTarget is one operator-owned OAuth row: a custom name, a
-// priority, disabled, a providerSpecificData block and a stored account.
 func seedReconnectTarget(t *testing.T, repo *db.Repo, provider, id, email string) {
 	t.Helper()
 	payload := `{"apiKey":"old-access","accessToken":"old-access","refreshToken":"old-refresh",` +
@@ -337,9 +325,6 @@ func TestAuthCodeExchange_OrdinaryLoginUnchanged(t *testing.T) {
 	}
 }
 
-// reconnectIflowFixture is the fake iFlow issuer: userinfo reports an apiKey,
-// an email and a phone, driven by the test. The token endpoint still answers
-// so the exchange path is identical to gemini-cli.
 func reconnectIflowFixture(t *testing.T, accessToken, apiKey, account, phone string, onUserInfo func()) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

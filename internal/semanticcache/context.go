@@ -26,7 +26,6 @@ func WithSteer(ctx context.Context, steer []byte) context.Context {
 	return context.WithValue(ctx, steerKey{}, steer)
 }
 
-// steerFromContext returns the steer set by WithSteer, or nil.
 func steerFromContext(ctx context.Context) []byte {
 	if steer, ok := ctx.Value(steerKey{}).([]byte); ok {
 		return steer

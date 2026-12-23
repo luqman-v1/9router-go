@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// withQoderLiveDoer swaps the live-catalog transport for the duration of a test
-// and records the URLs it was asked for.
 func withQoderLiveDoer(t *testing.T, status int, body string, gotURL *string) {
 	t.Helper()
 	orig := qoderLiveDoer

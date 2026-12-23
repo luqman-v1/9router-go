@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/vault"
 )
 
-// migrationEnv is a Repo over a throwaway file database with a vault attached.
-// It returns the database path too, because the migration snapshots that file
-// before its first write.
 func migrationEnv(t *testing.T) (*Repo, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "data.sqlite")
@@ -30,8 +27,6 @@ func migrationEnv(t *testing.T) (*Repo, string) {
 	return repo, path
 }
 
-// setupTestDBAt is setupTestDB at a path the caller chooses, which the
-// migration needs so it can snapshot the exact file it is about to rewrite.
 func setupTestDBAt(t *testing.T, path string) (*sql.DB, func()) {
 	t.Helper()
 	database, err := OpenDatabase(path)
@@ -54,8 +49,6 @@ func setupTestDBAt(t *testing.T, path string) (*sql.DB, func()) {
 	return database, cleanup
 }
 
-// rawConnectionData reads providerConnections.data without hydrating the
-// sealed columns, which is what "at rest" means here.
 func rawConnectionData(t *testing.T, repo *Repo, id string) string {
 	t.Helper()
 	var data string
@@ -65,12 +58,6 @@ func rawConnectionData(t *testing.T, repo *Repo, id string) string {
 	return data
 }
 
-// seedPlaintextConn stores a connection whose data holds a plaintext
-// credential, exactly as an install predating the vault does.
-//
-// The row is written straight to SQL rather than through the connection
-// writer, because a live vault seals on write and would leave the migration
-// nothing to find — which is precisely the pre-vault state being reproduced.
 func seedPlaintextConn(t *testing.T, repo *Repo, id, secret string) {
 	t.Helper()
 	data := `{"apiKey":"` + secret + `","baseUrl":"https://example.invalid/v1"}`

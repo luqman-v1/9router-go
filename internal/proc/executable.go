@@ -33,9 +33,6 @@ func Executable(pid int) (string, error) {
 	return resolveImagePath(path), nil
 }
 
-// resolveImagePath normalizes a path so two lookups of the same binary agree.
-// Windows reports \Device\HarddiskVolume… prefixes and macOS reports symlinked
-// install locations, neither of which matches the form os.Executable returns.
 func resolveImagePath(path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -49,7 +46,6 @@ func resolveImagePath(path string) string {
 	return filepath.Clean(path)
 }
 
-// sameExecutable reports whether two image paths name the same binary.
 func sameExecutable(a, b string) bool {
 	if a == "" || b == "" {
 		return false
@@ -57,8 +53,6 @@ func sameExecutable(a, b string) bool {
 	return resolveImagePath(a) == resolveImagePath(b)
 }
 
-// selfExecutablePath is the cached answer for this process, since the daemon
-// compares every claim against the same binary it is running from.
 var selfExecutablePath = func() string {
 	exe, err := os.Executable()
 	if err != nil {

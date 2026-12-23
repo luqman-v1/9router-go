@@ -15,8 +15,6 @@ type RTKCategoryCount struct {
 // compression analytics row, these counters say which filters earned them.
 type RTKCategoryCounts map[string]RTKCategoryCount
 
-// Add records one compressed output for filter. A map that was never written
-// to is allocated here, so a caller can hand over a nil-valued pointer.
 func (c *RTKCategoryCounts) Add(filter string, savedTokens int) {
 	if *c == nil {
 		*c = make(RTKCategoryCounts)
@@ -28,7 +26,6 @@ func (c *RTKCategoryCounts) Add(filter string, savedTokens int) {
 	(*c)[filter] = entry
 }
 
-// Merge folds other into c.
 func (c *RTKCategoryCounts) Merge(other RTKCategoryCounts) {
 	if len(other) == 0 {
 		return

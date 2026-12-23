@@ -42,16 +42,10 @@ const (
 	gzipLatchMaxOrigins = 64
 )
 
-// gzipTargetHost is the only host whose bodies are compressed. It is a var so
-// a test can point the gate at an httptest server, the Go form of OmniRoute's
-// ANTHROPIC_URL test seam.
 var gzipTargetHost = "api.anthropic.com"
 
-// signedBodyRe matches Claude Code's signed-body marker: the signature covers
-// the bytes, so such a body is sent without padding.
 var signedBodyRe = regexp.MustCompile(`\bcch=[0-9a-f]{5};`)
 
-// gzipOriginState is one origin's latch: whether gzip is off, and until when.
 type gzipOriginState struct {
 	disabled bool
 	until    time.Time
@@ -62,7 +56,6 @@ var (
 	gzipLatchByOrigin = map[string]gzipOriginState{}
 )
 
-// originBase is the origin a URL belongs to, or "" when it cannot be parsed.
 func originBase(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
@@ -78,8 +71,6 @@ func ResetGzipLatchForTest() {
 	gzipLatchMu.Unlock()
 }
 
-// gzipLatched reports whether origin is currently refusing gzip bodies, and
-// drops the entry once its hour is up.
 func gzipLatched(origin string) bool {
 	gzipLatchMu.Lock()
 	defer gzipLatchMu.Unlock()
@@ -94,7 +85,6 @@ func gzipLatched(origin string) bool {
 	return false
 }
 
-// latchGzipRefusal turns gzip off for origin for gzipLatchTTL.
 func latchGzipRefusal(origin string) {
 	gzipLatchMu.Lock()
 	defer gzipLatchMu.Unlock()
@@ -121,12 +111,8 @@ func gzipDisabledByEnv() bool {
 	return strings.TrimSpace(os.Getenv("NODE_EXTRA_CA_CERTS")) != ""
 }
 
-// gzipAllowLoopbackPort relaxes the port rule so a test server on loopback
-// qualifies; production never sets it.
 var gzipAllowLoopbackPort = false
 
-// isGzipEligibleHost reports whether u is the one host whose bodies are
-// compressed — exact host, default port stripped, never a subdomain.
 func isGzipEligibleHost(u *url.URL) bool {
 	if u == nil {
 		return false
@@ -142,8 +128,6 @@ func isGzipEligibleHost(u *url.URL) bool {
 	return gzipAllowLoopbackPort && (host == "127.0.0.1" || host == "localhost" || host == "::1")
 }
 
-// shouldGzipRequest reports whether body should be sent gzip-compressed to
-// targetURL, and the origin any refusal must latch.
 func shouldGzipRequest(client *http.Client, targetURL string, headers map[string]string, body []byte) (origin string, ok bool) {
 	origin = originBase(targetURL)
 	if origin == "" {
@@ -170,8 +154,6 @@ func shouldGzipRequest(client *http.Client, targetURL string, headers map[string
 	return origin, true
 }
 
-// gzipLengthPadding is Claude Code's random trailing whitespace, "\n" plus up
-// to gzipMaxLengthPadding spaces or tabs.
 func gzipLengthPadding() []byte {
 	padding := make([]byte, 1, gzipMaxLengthPadding+1)
 	padding[0] = '\n'
@@ -181,7 +163,6 @@ func gzipLengthPadding() []byte {
 	return padding
 }
 
-// gzipCompress returns body as a gzip stream, padded unless it is signed.
 func gzipCompress(body []byte, signed bool) ([]byte, error) {
 	payload := body
 	if !signed {
@@ -202,8 +183,6 @@ func gzipCompress(body []byte, signed bool) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// gzipHeaders copies headers without any Content-Length casing and pins
-// Content-Encoding: gzip.
 func gzipHeaders(headers map[string]string) map[string]string {
 	out := make(map[string]string, len(headers)+1)
 	for k, v := range headers {
@@ -216,13 +195,10 @@ func gzipHeaders(headers map[string]string) map[string]string {
 	return out
 }
 
-// isFromAnthropic reports whether a response carries Anthropic's own markers.
 func isFromAnthropic(resp *http.Response) bool {
 	return strings.HasPrefix(resp.Header.Get("request-id"), "req_") || resp.Header.Get("cf-ray") != ""
 }
 
-// originSaysBodyIsNotJson reports whether an Anthropic 400 body names a JSON
-// parse failure, the one 400 a gzip refusal can be told apart from.
 func originSaysBodyIsNotJson(resp *http.Response) bool {
 	if resp.Body == nil {
 		return false
@@ -250,9 +226,6 @@ func originSaysBodyIsNotJson(resp *http.Response) bool {
 	return false
 }
 
-// isGzipRejection reports whether the answer to a gzip request means the
-// encoding itself was refused. Any other status — 200, 401, 429, 500, or an
-// Anthropic 400 validation error — is not a refusal and is returned untouched.
 func isGzipRejection(resp *http.Response) bool {
 	if resp.StatusCode < 400 {
 		return false
@@ -329,7 +302,6 @@ func gzipRefused(err error) bool {
 	})
 }
 
-// gzipRefusalStatus is the status of the refusal err carries, 0 when none.
 func gzipRefusalStatus(err error) int {
 	var ue *UpstreamError
 	if errors.As(err, &ue) {

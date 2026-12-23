@@ -15,8 +15,6 @@ import (
 	"9router/proxy/internal/modelbreaker"
 )
 
-// oneFailureOptions parks a pair after a single model-scoped failure, so a test
-// can reach the disabled state without a fake clock.
 var oneFailureOptions = modelbreaker.Options{
 	FailureThreshold:       1,
 	CooldownBase:           60 * time.Second,
@@ -24,10 +22,6 @@ var oneFailureOptions = modelbreaker.Options{
 	CooldownsBeforeDisable: 1,
 }
 
-// disablePairTest parks a provider/model pair in the disabled state — the only
-// state the admission gate refuses, since a cooling model is allowed again once
-// its cooldown elapses. The pair is keyed by the subtest's own model id so two
-// subtests never share one registry entry.
 func disablePairTest(t *testing.T, provider, model string) {
 	t.Helper()
 	modelbreaker.ResetAll()

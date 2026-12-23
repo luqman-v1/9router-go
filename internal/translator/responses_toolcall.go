@@ -6,10 +6,6 @@ import (
 	"fmt"
 )
 
-// emitToolCall streams one tool-call fragment. Some OpenAI-compatible providers
-// split the call id and the function name across separate chunks, so the item is
-// only announced once both halves are known — deciding earlier would irreversibly
-// announce an `exec` call as a plain function call.
 func (s *ResponsesState) emitToolCall(out *[]ResponsesEvent, tc OpenAIToolCallStream) {
 	tcIdx := 0
 	if tc.Index != nil {
@@ -172,9 +168,6 @@ func toolItemType(custom bool) string {
 	return responsesItemFunctionCall
 }
 
-// extractCustomToolInput unwraps the {"input":"..."} envelope that Chat
-// Completions uses to carry a custom tool's freeform argument. Anything that
-// does not parse, or lacks a string input, is passed through untouched.
 func extractCustomToolInput(argumentsText string) string {
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(argumentsText), &parsed); err != nil {

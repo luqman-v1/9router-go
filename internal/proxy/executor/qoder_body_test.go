@@ -16,19 +16,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Issue #121: every Qoder chat request answered
-//
-//	400 [FAIL]node:agent_router msg:None flow nodes found for router agent_router
-//
-// because ForwardQoder signed and forwarded the client's OpenAI body verbatim.
-// Qoder's agent_chat_generation routes to a node that has no flow for an
-// OpenAI request. These tests pin the rewrite that fixes it, and the wire
-// details that have to hold or the gateway fails the same way in a new guise:
-// the Qoder payload shape, the Encode=1 flag, the header set, and — most
-// importantly — that the COSY signature covers the *encoded* bytes.
-
-// qoderSeedCatalog installs a model_config for creds, so a test does not have
-// to stand up a model list.
 func qoderSeedCatalog(t *testing.T, creds QoderCosyCreds, region QoderRegion, configs map[string]map[string]any) {
 	t.Helper()
 	qoderCatalogMu.Lock()
@@ -49,7 +36,6 @@ func qoderSeedCatalog(t *testing.T, creds QoderCosyCreds, region QoderRegion, co
 	})
 }
 
-// qoderRecordingServer captures the outbound request and answers with sse.
 type qoderCapture struct {
 	Body    []byte
 	Query   string
@@ -69,10 +55,6 @@ func qoderCaptureServer(t *testing.T, sse string) (*httptest.Server, *qoderCaptu
 	return srv, got
 }
 
-// qoderDecodeCaptured reverses QoderEncodeBody so a test can assert on the
-// payload Qoder actually receives. It is the inverse of the encode step, not a
-// reimplementation of the standard alphabet mapping: the substituted bytes are
-// mapped back through the same table.
 func qoderDecodeCaptured(t *testing.T, encoded []byte) map[string]any {
 	t.Helper()
 	// Rebuild the inverse substitution table.
@@ -308,7 +290,6 @@ func TestForwardQoder_DerivesStableIdentities(t *testing.T) {
 	}
 }
 
-// qoderIdentities is the subset of a built payload the identity test asserts on.
 type qoderIdentities struct {
 	QoderKey  string
 	RequestID string

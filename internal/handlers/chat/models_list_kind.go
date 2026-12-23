@@ -139,9 +139,6 @@ func parseConnectionModelData(conn *models.ProviderConnection) connectionModelDa
 	return data
 }
 
-// EnabledModels returns the model ids the operator pinned on the connection,
-// preferring providerSpecificData.enabledModels over the top-level field the
-// same way buildModelsList does.
 func (c connectionModelData) EnabledModels() []string {
 	if ids := c.ProviderSpecificData.EnabledModels; len(ids) > 0 {
 		return ids
@@ -163,12 +160,6 @@ func stripModelPrefix(modelID string, prefixes ...string) string {
 	return modelID
 }
 
-// isCompatibleProviderID reports whether a provider id belongs to a custom
-// endpoint the user registered. All three node shapes qualify, including
-// custom-embedding: a custom embedding node published under its own id is
-// served by the same OpenAI-compatible transport, and without it a node whose
-// connection pins enabledModels would fall back to the registry catalog and
-// answer /v1/models with providers the node does not serve.
 func isCompatibleProviderID(providerID string) bool {
 	return strings.HasPrefix(providerID, "openai-compatible-") ||
 		strings.HasPrefix(providerID, "anthropic-compatible-") ||
@@ -205,7 +196,6 @@ type ModelsListResult struct {
 	Connections int
 }
 
-// modelsListModeString maps a mode to the wire value published as "mode".
 func modelsListModeString(mode ModelsListMode) string {
 	switch mode {
 	case modeListConnected:

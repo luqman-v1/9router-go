@@ -156,8 +156,6 @@ func TestProvideRouter_SharesOneChatHandler(t *testing.T) {
 	}
 }
 
-// openWiringRepo opens a database with the production schema and returns a
-// repository over it.
 func openWiringRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	conn, err := db.OpenDatabase(filepath.Join(t.TempDir(), "wiring.sqlite"))

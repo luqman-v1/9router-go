@@ -11,20 +11,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// The `connect` runner: one command that points the local CLI tools at a
-// 9router server. It owns no new mechanism — URL validation, the redirect
-// policy, the password prompt, the atomic write path and the nine adapters all
-// already exist here — it only sequences them.
-//
-// Two invariants shape the whole file:
-//
-//   - Nothing is written that the operator did not ask for. A run writes only
-//     the selected clients' own config files; the saved password is written
-//     only under --save, and --dry-run writes nothing at all.
-//   - The password and the API key never reach the report. The report carries a
-//     masked key, and every error is built from the sentinels in
-//     connect_errors.go, which name the fault and never the secret.
-
 // ConnectOptions are the inputs a caller supplies. Every field has a safe zero
 // value: no dry-run, no insecure allowance, the real SSRF guard, os.Stdin.
 type ConnectOptions struct {
@@ -100,8 +86,6 @@ type ConnectReport struct {
 	SavedPasswordFile string
 }
 
-// Summary renders the report. It is the single place the CLI turns a report
-// into text, so the "never the password" property is checked in one place.
 func (r ConnectReport) Summary() string {
 	var b strings.Builder
 	if r.BaseURL != "" {
@@ -135,7 +119,6 @@ func changedNote(changed bool) string {
 	return ""
 }
 
-// connectArgs is the parsed command line.
 type connectArgs struct {
 	url           string
 	tools         []string
@@ -149,8 +132,6 @@ type connectArgs struct {
 	dryRun        bool
 }
 
-// parseConnectArgs reads the command line. A password flag is refused by
-// RejectPasswordFlag before this runs; the value is never stored.
 func parseConnectArgs(argv []string) (connectArgs, error) {
 	out := connectArgs{tiers: map[string]string{}}
 	tierFlags := map[string]string{"fable": "fable", "opus": "opus", "sonnet": "sonnet", "haiku": "haiku"}
@@ -361,17 +342,11 @@ func runConnect(argv []string, opts ConnectOptions) (ConnectReport, error) {
 	return report, nil
 }
 
-// needsConnectModel reports whether a client cannot be configured without a
-// model id. claude takes its models per tier, and omp discovers every model the
-// server publishes, so neither needs one.
 func needsConnectModel(a Adapter) bool {
 	id := a.ID()
 	return id != "claude" && id != "omp"
 }
 
-// runConnectReset removes what a previous connect wrote. It returns the report
-// and prints nothing: the CLI renders every report in one place, so a second
-// writer here printed the summary twice.
 func runConnectReset(adapters []Adapter, home string) (ConnectReport, error) {
 	var report ConnectReport
 	for _, a := range adapters {
@@ -390,8 +365,6 @@ func runConnectReset(adapters []Adapter, home string) (ConnectReport, error) {
 	return report, nil
 }
 
-// connectPlan renders what a run would write without touching the disk. A
-// client whose config directory does not exist yet has nothing to plan.
 func connectPlan(adapters []Adapter, home, server string) []string {
 	return lo.FlatMap(adapters, func(a Adapter, _ int) []string {
 		plans, err := a.Plan(Options{Home: home, BaseURL: server})
@@ -405,6 +378,3 @@ func connectPlan(adapters []Adapter, home, server string) []string {
 		})
 	})
 }
-
-// connectLogin runs the dashboard login and returns the session cookie and the
-// API key to use. The saved password is written only when --save was given.

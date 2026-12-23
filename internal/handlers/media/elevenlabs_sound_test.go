@@ -108,8 +108,6 @@ func TestHandleAudioSoundGeneration_NoConnection(t *testing.T) {
 	}
 }
 
-// providers keeps the test from accidentally depending on the real registry
-// host when a caller omits baseUrl; the handler must not hit the network.
 var _ = providers.ProviderConfig{}
 
 func TestHandleAudioSoundGeneration_ConnectionRotation(t *testing.T) {

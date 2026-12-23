@@ -23,10 +23,6 @@ type Cache struct {
 	tokensSaved atomic.Int64
 }
 
-// StartJanitor starts the backing store's periodic sweep when that store
-// supports one (the persistent SQLite store). Construction deliberately does
-// not start it: see PersistentLRUStore.StartJanitor. The long-lived boot calls
-// this exactly once; transient ChatHandler constructions never do.
 func (c *Cache) StartJanitor() {
 	if c == nil || c.store == nil {
 		return
@@ -63,7 +59,6 @@ func New(cfg Config, store Store, enabledFn ...func() bool) *Cache {
 	}
 }
 
-// Enabled reports whether caching is active.
 func (c *Cache) Enabled() bool {
 	if c == nil {
 		return false
@@ -74,7 +69,6 @@ func (c *Cache) Enabled() bool {
 	return c.cfg.Enabled
 }
 
-// Lookup queries the cache for a stored response.
 func (c *Cache) Lookup(ctx context.Context, req *translator.OpenAIRequest) (*Entry, float64, bool) {
 	if !c.Enabled() || req == nil || req.Stream {
 		return nil, 0, false
@@ -131,7 +125,6 @@ func (c *Cache) Lookup(ctx context.Context, req *translator.OpenAIRequest) (*Ent
 	return &entry, 1.0, true
 }
 
-// Store saves a response body into the cache.
 func (c *Cache) Store(ctx context.Context, req *translator.OpenAIRequest, responseBody []byte, contentType string) error {
 	if !c.Enabled() || req == nil || req.Stream || len(responseBody) == 0 {
 		return nil
@@ -167,7 +160,6 @@ func (c *Cache) Store(ctx context.Context, req *translator.OpenAIRequest, respon
 	return c.store.Put(ctx, key, entry)
 }
 
-// Stats returns overall semantic cache metrics.
 func (c *Cache) Stats() Stats {
 	if c == nil {
 		return Stats{HitRate: "0.0"}
@@ -200,7 +192,6 @@ func (c *Cache) Stats() Stats {
 	}
 }
 
-// ListEntries returns a paginated, filtered, and sorted list of entry metadata.
 func (c *Cache) ListEntries(page, limit int, search, model, sortBy, sortOrder string) ([]EntryMeta, int) {
 	if c == nil || c.store == nil {
 		return nil, 0
@@ -280,7 +271,6 @@ func (c *Cache) ListEntries(page, limit int, search, model, sortBy, sortOrder st
 	return filtered[start:end], total
 }
 
-// DeleteEntry deletes an entry by key or signature.
 func (c *Cache) DeleteEntry(ctx context.Context, key string) bool {
 	if c == nil || c.store == nil {
 		return false
@@ -288,7 +278,6 @@ func (c *Cache) DeleteEntry(ctx context.Context, key string) bool {
 	return c.store.Delete(ctx, key)
 }
 
-// InvalidateByModel deletes all entries matching the given model.
 func (c *Cache) InvalidateByModel(ctx context.Context, model string) int {
 	if c == nil || c.store == nil {
 		return 0
@@ -296,11 +285,6 @@ func (c *Cache) InvalidateByModel(ctx context.Context, model string) int {
 	return c.store.InvalidateByModel(ctx, model)
 }
 
-// InvalidateByModelAndPrefix deletes all entries matching the given model whose
-// cache key starts with keyPrefix. It is the primitive POST /api/cache/semantic
-// invalidation needs: pass prefix = "" to drop the key filter. An empty model
-// does not drop the model filter — it matches no row in the persistent store —
-// so at least one real filter must be set by the caller.
 func (c *Cache) InvalidateByModelAndPrefix(ctx context.Context, model, keyPrefix string) int {
 	if c == nil || c.store == nil {
 		return 0
@@ -308,7 +292,6 @@ func (c *Cache) InvalidateByModelAndPrefix(ctx context.Context, model, keyPrefix
 	return c.store.InvalidateByModelAndPrefix(ctx, model, keyPrefix)
 }
 
-// InvalidateOlderThan deletes all entries older than the given duration.
 func (c *Cache) InvalidateOlderThan(ctx context.Context, d time.Duration) int {
 	if c == nil || c.store == nil {
 		return 0
@@ -316,14 +299,12 @@ func (c *Cache) InvalidateOlderThan(ctx context.Context, d time.Duration) int {
 	return c.store.InvalidateOlderThan(ctx, d)
 }
 
-// Clear flushes all cached entries.
 func (c *Cache) Clear() {
 	if c != nil && c.store != nil {
 		c.store.Clear()
 	}
 }
 
-// Len returns the number of active cached entries.
 func (c *Cache) Len() int {
 	if c == nil || c.store == nil {
 		return 0
@@ -331,7 +312,6 @@ func (c *Cache) Len() int {
 	return c.store.Len()
 }
 
-// Close releases background resources such as the persistence janitor.
 func (c *Cache) Close() {
 	if c == nil || c.store == nil {
 		return

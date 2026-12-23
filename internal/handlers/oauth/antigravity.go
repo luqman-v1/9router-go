@@ -1,8 +1,8 @@
 package oauth
 
 import (
-	json "encoding/json/v2"
 	"context"
+	json "encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -74,15 +74,10 @@ func getAntigravityRedirectURI(r *http.Request) string {
 	return "http://localhost:8080/callback"
 }
 
-// HandleAntigravityAuthorize returns the Google OAuth authorization URL for Antigravity.
-// GET /api/oauth/antigravity/authorize
 func (h *OAuthHandler) HandleAntigravityAuthorize(w http.ResponseWriter, r *http.Request) {
 	writeGoogleAuthorize(w, r)
 }
 
-// writeGoogleAuthorize builds the Google consumer-OAuth consent URL shared by
-// the antigravity and agy-acp logins (same OAuth client, same scopes) and
-// writes it as JSON, or redirects when redirect=true.
 func writeGoogleAuthorize(w http.ResponseWriter, r *http.Request) {
 	clientID, _, _ := getAntigravityOAuthConfig()
 	redirectURI := getAntigravityRedirectURI(r)
@@ -123,9 +118,6 @@ func writeGoogleAuthorize(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleAntigravityExchange exchanges a Google authorization code for tokens
-// and stores the Antigravity connection in the database.
-// POST /api/oauth/antigravity/exchange
 func (h *OAuthHandler) HandleAntigravityExchange(w http.ResponseWriter, r *http.Request) {
 	h.exchangeGoogleCode(w, r, googleLoginTarget{
 		provider:   "antigravity",
@@ -135,9 +127,6 @@ func (h *OAuthHandler) HandleAntigravityExchange(w http.ResponseWriter, r *http.
 	})
 }
 
-// googleLoginTarget parameterizes the shared Google consumer-OAuth login for
-// the providers that sign in with the antigravity OAuth client. Each target
-// stores its own connection rows; no provider ever writes another's row.
 type googleLoginTarget struct {
 	provider   string
 	idPrefix   string
@@ -145,8 +134,6 @@ type googleLoginTarget struct {
 	projectID  string
 }
 
-// googleTokenData is the Google token-endpoint response shared by every
-// consumer-OAuth login.
 type googleTokenData struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
@@ -194,9 +181,6 @@ func (h *OAuthHandler) exchangeGoogleCode(w http.ResponseWriter, r *http.Request
 	h.storeGoogleConnection(r.Context(), w, tokenData, target)
 }
 
-// requestGoogleTokens performs the authorization-code exchange against the
-// Google token endpoint. It writes the error response itself and returns
-// ok=false on any failure.
 func requestGoogleTokens(w http.ResponseWriter, r *http.Request, code, redirectURI, provider string) (*googleTokenData, bool) {
 	clientID, clientSecret, tokenURL := getAntigravityOAuthConfig()
 
@@ -252,8 +236,6 @@ func requestGoogleTokens(w http.ResponseWriter, r *http.Request, code, redirectU
 	return &tokenData, true
 }
 
-// storeGoogleConnection upserts the connection row for a completed Google
-// login and writes the success response.
 func (h *OAuthHandler) storeGoogleConnection(ctx context.Context, w http.ResponseWriter, tokenData *googleTokenData, target googleLoginTarget) {
 	email := ""
 	if tokenData.IDToken != "" {

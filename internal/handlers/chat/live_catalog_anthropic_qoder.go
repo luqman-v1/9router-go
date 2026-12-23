@@ -17,8 +17,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// ---- OpenAI/Anthropic-compatible nodes ----
-
 // fetchCompatibleNodeModels ports upstream fetchCompatibleModelIds: a custom
 // node without configured models is asked directly (`GET <baseUrl>/models`),
 // which is how a node can publish models its custom-model rows do not cover.
@@ -115,9 +113,6 @@ func CompatibleNodeModelsURL(baseURL string) string {
 	return strings.TrimRight(completed, "/") + "/models"
 }
 
-// ---- Anthropic ----
-
-// anthropicCatalogURL is the live catalog endpoint for the Anthropic provider.
 var anthropicCatalogURL = "https://api.anthropic.com/v1/models?limit=1000"
 
 // fetchClaudeLiveCatalog is the OAuth lane of the Anthropic models listing
@@ -200,8 +195,6 @@ func (h *ChatHandler) fetchAnthropicLiveCatalog(ctx context.Context, conn *model
 	return parseAnthropicLiveModels(body)
 }
 
-// parseAnthropicLiveModels reads the Anthropic /v1/models response, whose model
-// entries live under `data` and expose `id`/`name`.
 func parseAnthropicLiveModels(body []byte) []LiveModel {
 	var payload struct {
 		Data []map[string]any `json:"data"`

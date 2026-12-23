@@ -44,7 +44,6 @@ func newGaipFakeUpstream(t *testing.T, status int, body string, headers map[stri
 	return fake
 }
 
-// gaipTestRequest builds the executor request the chat lane would hand it.
 func gaipTestRequest(client *http.Client, body string, isStream bool, cfg *providers.ProviderConfig) *Request {
 	return &Request{
 		Ctx:       context.Background(),
@@ -58,7 +57,6 @@ func gaipTestRequest(client *http.Client, body string, isStream bool, cfg *provi
 	}
 }
 
-// gaipDecodeJSON unmarshals into a generic map for member assertions.
 func gaipDecodeJSON(t *testing.T, raw string) map[string]any {
 	t.Helper()
 	var out map[string]any
@@ -313,8 +311,6 @@ func TestGoogleAiPlanRequestForbiddenHeaders(t *testing.T) {
 	}
 }
 
-// gaipSSE renders events as an Interactions SSE body. Building the body with
-// a marshal keeps the nested quotes of a JSON string delta exact.
 func gaipSSE(events ...map[string]any) string {
 	var out strings.Builder
 	for _, event := range events {
@@ -329,8 +325,6 @@ func gaipSSE(events ...map[string]any) string {
 	return out.String()
 }
 
-// gaipCompletedStream is a minimal Interactions stream that completes a text
-// turn.
 func gaipCompletedStream() string {
 	return gaipSSE(
 		map[string]any{"event_type": "interaction.created"},
@@ -348,8 +342,6 @@ func gaipCompletedStream() string {
 	)
 }
 
-// gaipToolStream is an Interactions stream that emits one tool call whose
-// arguments arrive as two deltas.
 func gaipToolStream() string {
 	return gaipSSE(
 		map[string]any{"event_type": "step.start", "index": 0,

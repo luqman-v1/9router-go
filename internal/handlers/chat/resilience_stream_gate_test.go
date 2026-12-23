@@ -14,10 +14,6 @@ import (
 	"9router/proxy/internal/resilience"
 )
 
-// Lane-level pins for issue #2927: the resilience account semaphore is held for
-// the duration of the request. For a stream that is when the relay ends, not
-// when headers arrive.
-
 // TestForwardRequest_StreamHoldsAccountSlot pins that a second streaming
 // request against the same account cannot dial upstream while the first
 // stream's relay is still running (concurrency limit 1).

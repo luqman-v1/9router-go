@@ -15,9 +15,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// delivered captures one POST the receiver saw, so tests can assert on the
-// body and the signature header without sleeps: the channel waits out the
-// fire-and-forget goroutine.
 type delivered struct {
 	body      []byte
 	signature string

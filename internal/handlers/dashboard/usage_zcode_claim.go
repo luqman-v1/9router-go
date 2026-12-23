@@ -16,9 +16,6 @@ var (
 	zcodeClaimInFlight = make(map[string]bool)
 )
 
-// HandleGetZcodeClaimable handles GET /api/usage/{connectionId}/zcode-claim.
-// Lists the plans this ZCode account may claim, so the reset modal can show a
-// chooser before anything is spent.
 func (h *DashboardHandler) HandleGetZcodeClaimable(w http.ResponseWriter, r *http.Request) {
 	conn, jwt, deviceID, ok := h.zcodeClaimConnection(w, r)
 	if !ok {
@@ -35,9 +32,6 @@ func (h *DashboardHandler) HandleGetZcodeClaimable(w http.ResponseWriter, r *htt
 	})
 }
 
-// HandleClaimZcodePlan handles POST /api/usage/{connectionId}/zcode-claim.
-// Takes {planId} and posts the claim. A successful claim is followed by a
-// caller-side quota refresh, so nothing is cached here.
 func (h *DashboardHandler) HandleClaimZcodePlan(w http.ResponseWriter, r *http.Request) {
 	conn, jwt, deviceID, ok := h.zcodeClaimConnection(w, r)
 	if !ok {
@@ -104,10 +98,6 @@ func (h *DashboardHandler) HandleClaimZcodePlan(w http.ResponseWriter, r *http.R
 	handlerutil.WriteJSON(w, http.StatusOK, res)
 }
 
-// zcodeClaimConnection resolves the connection and the credential triple the
-// claim endpoints need: the plan JWT (access token) and the stored device id.
-// It also enforces the zcode provider check, writing the error response itself
-// when anything fails.
 func (h *DashboardHandler) zcodeClaimConnection(w http.ResponseWriter, r *http.Request) (conn *models.ProviderConnection, jwt, deviceID string, ok bool) {
 	connID := getURLParam(r, "connectionId")
 	if connID == "" {

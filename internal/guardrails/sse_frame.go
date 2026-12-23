@@ -6,22 +6,8 @@ import (
 	"strings"
 )
 
-// The outbound tap judges the text a model produced, not the bytes the wire
-// carried. Those are not the same thing: an address split across two deltas is
-// `"billing@acme-"` and `"corp.com"` in JSON but `billing@acme-corp.com` in
-// text, and only the second form matches anything. So each event is decoded,
-// its model-visible text is extracted, and the event is re-encoded from the
-// masked result.
-//
-// Every other line of an event — its name, its id, any comment — is carried over
-// untouched, so filtering never rewrites framing the client depends on.
-
-// sseEventSeparator ends an event, per the SSE spec.
 const sseEventSeparator = "\n\n"
 
-// nextSSEEvent splits the first complete event off an accumulated byte buffer.
-// It reports false when the buffer holds no complete event yet, leaving the
-// caller holding the partial one until the rest of it arrives.
 func nextSSEEvent(buf []byte) (event, rest []byte, ok bool) {
 	normalized := bytes.ReplaceAll(buf, []byte("\r\n"), []byte("\n"))
 	idx := bytes.Index(normalized, []byte(sseEventSeparator))
@@ -32,9 +18,6 @@ func nextSSEEvent(buf []byte) (event, rest []byte, ok bool) {
 	return normalized[:end], normalized[end:], true
 }
 
-// sseDataFields returns an event's data fields and whether it carried any. An
-// event with only comments or an event name carries nothing a policy can judge
-// and is relayed untouched.
 func sseDataFields(event []byte) (fields [][]byte, ok bool) {
 	for _, line := range bytes.Split(bytes.TrimRight(event, "\n"), []byte("\n")) {
 		if bytes.HasPrefix(line, []byte(":")) {
@@ -50,8 +33,6 @@ func sseDataFields(event []byte) (fields [][]byte, ok bool) {
 	return fields, len(fields) > 0
 }
 
-// ssePayload is the joined data fields of an event, which is what a scanner
-// judges.
 func ssePayload(event []byte) ([]byte, bool) {
 	fields, ok := sseDataFields(event)
 	if !ok {
@@ -60,8 +41,6 @@ func ssePayload(event []byte) ([]byte, bool) {
 	return bytes.Join(fields, []byte("\n")), true
 }
 
-// splitEvent separates an event's non-data lines from its data fields, so the
-// envelope can be rebuilt around a masked payload.
 func splitEvent(event []byte) (prefix []byte, fields [][]byte) {
 	for _, line := range bytes.Split(bytes.TrimRight(event, "\n"), []byte("\n")) {
 		if bytes.HasPrefix(line, []byte(":")) {
@@ -80,7 +59,6 @@ func splitEvent(event []byte) (prefix []byte, fields [][]byte) {
 	return prefix, fields
 }
 
-// rebuildEvent writes a masked payload back into an event's envelope.
 func rebuildEvent(prefix []byte, payload []byte) []byte {
 	out := bytes.NewBuffer(make([]byte, 0, len(prefix)+len(payload)+16))
 	out.Write(prefix)
@@ -90,12 +68,6 @@ func rebuildEvent(prefix []byte, payload []byte) []byte {
 	return out.Bytes()
 }
 
-// decodePayload decodes one event's JSON payload, reporting whether it is JSON
-// at all.
-//
-// It is not for a sentinel ("[DONE]"), a bare usage chunk, or a provider's own
-// error frame — none of which carry model text a policy would judge, and all of
-// which are relayed exactly as they arrived.
 func decodePayload(payload []byte) (map[string]any, bool) {
 	var decoded map[string]any
 	if err := json.Unmarshal(payload, &decoded); err != nil {
@@ -106,14 +78,6 @@ func decodePayload(payload []byte) (map[string]any, bool) {
 
 var anthropicDeltaKeys = [...]string{"text", "thinking", "partial_json"}
 
-// payloadText returns, in document order, the strings a policy judges: the
-// delta content on an OpenAI or Responses chunk, or the text delta on an
-// Anthropic one.
-//
-// Only those are judged. A whole-payload scan would also read the fields a
-// provider put there — ids, model names, finish reasons — and a detector that
-// fired on those would redact metadata the client needs to make sense of the
-// frame.
 func payloadText(payload map[string]any) []string {
 	var out []string
 	for _, choice := range sliceOf(payload["choices"]) {
@@ -147,14 +111,11 @@ func payloadText(payload map[string]any) []string {
 	return out
 }
 
-// sliceOf normalises a decoded JSON array.
 func sliceOf(v any) []any {
 	s, _ := v.([]any)
 	return s
 }
 
-// setPayloadText writes replacement strings back into a decoded payload, in the
-// same order payloadText returned them.
 func setPayloadText(payload map[string]any, values []string) {
 	i := 0
 	next := func() string {
@@ -192,29 +153,13 @@ func setPayloadText(payload map[string]any, values []string) {
 	}
 }
 
-// joinText concatenates a frame's judged strings.
-//
-// The join is deliberately empty: it makes every string's offset in the joined
-// text the same in the original and in the masked text, which is what lets a
-// replacement be written back into the exact event that carried it.
 func joinText(parts []string) string { return strings.Join(parts, "") }
 
-// decodeOrNil decodes a payload, reporting false for anything that is not a
-// JSON object.
 func decodeOrNil(payload []byte) (map[string]any, bool) {
 	decoded, ok := decodePayload(payload)
 	return decoded, ok
 }
 
-// remap distributes a masked window back across the frames that produced it.
-//
-// Each frame contributed a known span of the original text, and only the frames
-// the redaction actually touched may change. So the change is located once —
-// the common prefix, the replacement, the common suffix — and the replacement
-// is given whole to the one frame the change begins in. Splitting the masked
-// text back by the original span lengths would chop a replacement in half
-// across two frames ("[REDACT" then "ED]"), which is exactly the artefact the
-// redaction was supposed to prevent.
 func remap(original, masked string, spans []int) []string {
 	prefix := commonPrefixLen(original, masked)
 	suffix := commonSuffixLen(original, masked, prefix)
@@ -263,12 +208,10 @@ func remap(original, masked string, spans []int) []string {
 	return out
 }
 
-// clamp bounds n to [lo, hi].
 func clamp(n, lo, hi int) int {
 	return min(max(n, lo), hi)
 }
 
-// commonPrefixLen is how far original and masked agree from the start.
 func commonPrefixLen(a, b string) int {
 	n := min(len(a), len(b))
 	for i := range n {
@@ -279,8 +222,6 @@ func commonPrefixLen(a, b string) int {
 	return n
 }
 
-// commonSuffixLen is how far original and masked agree from the end, never
-// counting bytes commonPrefixLen already claimed.
 func commonSuffixLen(a, b string, prefix int) int {
 	n := 0
 	for prefix+n < min(len(a), len(b)) && a[len(a)-1-n] == b[len(b)-1-n] {

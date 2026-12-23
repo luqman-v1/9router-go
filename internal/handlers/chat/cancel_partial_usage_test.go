@@ -159,10 +159,6 @@ func TestClientCancelAfterTerminalFrameStaysSuccess(t *testing.T) {
 	}
 }
 
-// signalRecorder is an httptest.ResponseRecorder that announces the first
-// downstream write, so a test can cancel the request only after the gateway
-// has consumed a chunk. Reading the recorder's own body from another
-// goroutine would race the writer.
 type signalRecorder struct {
 	rec  httptest.ResponseRecorder
 	done chan struct{}

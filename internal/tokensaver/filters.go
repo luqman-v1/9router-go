@@ -282,14 +282,6 @@ func IsFilterEnabled(f *RTKFilter, cfg RTKConfig) bool {
 
 var reStructuredJSON = regexp.MustCompile(`\A\s*[[{][\s\S]*[\]}]\s*\z`)
 
-// isStructuredOutput reports whether text is a single JSON document, i.e. the
-// kind of payload a line-based filter would corrupt.
-//
-// The check stays deliberately permissive. This gate exists so a body v2 would
-// reject still reaches the model intact rather than being filtered line by
-// line, so duplicate names and invalid UTF-8 must not fail it; IsValid rejects both
-// by default. AllowDuplicateNames and AllowInvalidUTF8 restore what a lenient
-// reader accepts, leaving only genuine syntax errors to reject the payload.
 func isStructuredOutput(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if !reStructuredJSON.MatchString(trimmed) {
@@ -300,17 +292,6 @@ func isStructuredOutput(text string) bool {
 
 var reHTTPStatusLine = regexp.MustCompile(`(?m)^HTTP/\d(?:\.\d)? \d{3}`)
 
-// isHTTPExchangeJSON reports whether text is an HTTP exchange (a status line
-// and headers) whose body is a JSON document.
-//
-// The structured-output gate above only fires when the whole payload is one
-// JSON document, so a curl dump — headers plus a JSON body — falls through to
-// the curl filter, whose include patterns keep the status line and the lines
-// starting with `{` or `<`. Every other body line is a data line, so a
-// pretty-printed JSON body is cut down to its opening brace and the model gets
-// a payload that no longer parses. The same rationale as isStructuredOutput
-// applies to the body half of an exchange, so it is detected on the body:
-// anything after the first blank line that parses as JSON passes through.
 func isHTTPExchangeJSON(text string) bool {
 	if !reHTTPStatusLine.MatchString(text) {
 		return false
@@ -328,11 +309,6 @@ func isHTTPExchangeJSON(text string) bool {
 
 var reBlankLineSeparator = regexp.MustCompile(`\r?\n\r?\n`)
 
-// commandGatedFilter returns the loaded filter with the given id when the
-// command-known lane names its commands and the filter is enabled — the gate
-// a JSON filter file provides for a Go-side stage. An empty command never
-// gates: these stages are command-scoped, so content alone (a Read of a
-// saved report) stays intact.
 func commandGatedFilter(id, command string, cfg RTKConfig) *RTKFilter {
 	if strings.TrimSpace(command) == "" {
 		return nil

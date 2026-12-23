@@ -115,9 +115,6 @@ func TestParseProxyClaim(t *testing.T) {
 	}
 }
 
-// writeProxyPidFile writes the pid file the way the on-disk claim looks,
-// without going through writePid, so the test pins the parser and the stop
-// path rather than this build's writer.
 func writeProxyPidFile(t *testing.T, dataDir, content string) {
 	t.Helper()
 	if err := os.MkdirAll(headroomDir(dataDir), 0o700); err != nil {
@@ -128,8 +125,6 @@ func writeProxyPidFile(t *testing.T, dataDir, content string) {
 	}
 }
 
-// liveProxyClaimPID starts a process that stays alive for the duration of the
-// test, so liveness checks have a real positive.
 func liveProxyClaimPID(t *testing.T) int {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=TestHeadroomPIDClaimHelper")

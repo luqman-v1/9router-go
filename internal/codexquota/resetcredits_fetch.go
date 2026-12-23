@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// maxResetCreditBodyBytes bounds a wham reset-credit response. The list is
-// small; a large body is a sign something is not a reset-credit response.
 const maxResetCreditBodyBytes = 1 << 20
 
 // TokenRefresher re-authenticates a Codex connection and returns a fresh access
@@ -20,9 +18,6 @@ const maxResetCreditBodyBytes = 1 << 20
 // dependency in.
 type TokenRefresher func(ctx context.Context) (string, error)
 
-// resetCreditHeaders builds the request headers. `chatgpt-account-id` is the
-// canonical Codex backend identity header and is what the wham endpoints scope
-// the credits to, so it is sent whenever the connection carries an account id.
 func resetCreditHeaders(accessToken, accountID string) map[string]string {
 	headers := map[string]string{
 		"Authorization": "Bearer " + accessToken,
@@ -35,9 +30,6 @@ func resetCreditHeaders(accessToken, accountID string) map[string]string {
 	return headers
 }
 
-// doResetCreditRequest performs one wham call and returns the status and the
-// decoded payload. The payload is decoded leniently — a non-JSON body becomes
-// the raw string — because the outcome can legitimately be a bare token.
 func doResetCreditRequest(
 	ctx context.Context,
 	client *http.Client,
@@ -85,10 +77,6 @@ func doResetCreditRequest(
 	return resp.StatusCode, payload, nil
 }
 
-// withAuthRetry runs call, and on a 401/403 refreshes the token and runs it
-// once more. Codex rotates access tokens, so a credit that is perfectly valid
-// can fail purely because the stored token aged out; retrying is the
-// difference between "reset credits are broken" and a working button.
 func withAuthRetry(
 	ctx context.Context,
 	accessToken string,
@@ -185,9 +173,6 @@ func ConsumeResetCredit(
 	return outcome, credit, nil
 }
 
-// listWithRefresh fetches the credit list, retrying once on 401/403, and
-// returns the token that actually succeeded so a follow-up call reuses it
-// instead of bouncing off the stale one.
 func listWithRefresh(
 	ctx context.Context,
 	client *http.Client,

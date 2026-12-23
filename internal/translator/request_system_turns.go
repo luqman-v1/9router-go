@@ -5,30 +5,6 @@ import (
 	"strings"
 )
 
-// liftMidArraySystemTurns moves system turns that sit anywhere past the head
-// into the top-level system field, and reports whether it changed anything.
-//
-// Anthropic reads a system turn, wherever it appears, as a directive it must be
-// able to place: "role 'system' must precede an 'assistant' message or end the
-// array; the directive-only form (content: [] with output_config) is accepted
-// at any position." A harness that injects a reminder mid-history therefore
-// fails the whole request, and the turn stays in history so every later turn
-// fails too. Folding the text into the system field keeps the words and the
-// conversation.
-//
-// The directive form is left untouched — the API already places it. A turn with
-// nothing to say is dropped rather than moved.
-//
-// The text is folded into the adjacent user turn (the previous one, else the
-// next) rather than the system field: Anthropic caches tools → system →
-// messages, so growing the system field with every reminder re-bills the whole
-// history each turn. An adjacent user turn keeps the earlier prefix byte-stable.
-// Only a turn with no neighbouring user turn falls back to the system field.
-//
-// anthropicLane gates the directive exemption: only Anthropic places a
-// directive turn mid-history. Claude Code also stamps output_config on turns
-// that carry text, and any other Messages provider rejects those at the
-// discriminator ("Expected 'user' | 'assistant' at messages.<n>.role").
 func liftMidArraySystemTurns(req map[string]any, messages []any, anthropicLane bool) ([]any, bool) {
 	var kept []any
 	var moved, pending []string
@@ -124,9 +100,6 @@ func shouldUseMidConversationSystem(req map[string]any, model string) bool {
 	return false
 }
 
-// appendClaudeUserText appends system-reminder text blocks to a user turn. They
-// go after existing blocks so any tool_result blocks stay first, as the API
-// requires.
 func appendClaudeUserText(msg map[string]any, texts []string) {
 	var blocks []any
 	switch c := msg["content"].(type) {
@@ -147,8 +120,6 @@ func appendClaudeUserText(msg map[string]any, texts []string) {
 	msg["content"] = blocks
 }
 
-// claudePlainText joins the text carried by a message's content, which is a
-// string or an array of blocks.
 func claudePlainText(content any) string {
 	switch c := content.(type) {
 	case string:
@@ -172,8 +143,6 @@ func claudePlainText(content any) string {
 	return ""
 }
 
-// appendClaudeSystemText adds text to the top-level system field whatever shape
-// the client sent it in: absent, a string, or a block array.
 func appendClaudeSystemText(req map[string]any, text string) {
 	switch system := req["system"].(type) {
 	case nil:

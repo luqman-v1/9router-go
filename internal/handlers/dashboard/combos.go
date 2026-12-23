@@ -19,12 +19,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// HandleGetCombos handles GET /api/combos.
-//
-// Every combo carries its smart rules and the members those rules currently
-// own. The second half is derived rather than stored, so the dashboard can
-// badge a managed member without having to guess which of the list the
-// operator pinned by hand.
 func (h *DashboardHandler) HandleGetCombos(w http.ResponseWriter, r *http.Request) {
 	combos, err := h.Repo.GetCombos()
 	if err != nil {
@@ -58,8 +52,6 @@ func (h *DashboardHandler) HandleGetCombos(w http.ResponseWriter, r *http.Reques
 	handlerutil.WriteJSON(w, http.StatusOK, combos)
 }
 
-// HandleCreateCombo handles POST /api/combos.
-// Parses id, name, kind, models (json array/string), strategy. Calls CreateCombo.
 func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -163,8 +155,6 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": req.ID})
 }
 
-// HandleUpdateCombo handles PUT /api/combos/{id}.
-// Updates combo.
 func (h *DashboardHandler) HandleUpdateCombo(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -317,11 +307,6 @@ func (h *DashboardHandler) HandleUpdateCombo(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
 
-// encodeComboFallbackCodes validates the request's per-combo fallback trigger
-// codes (issue #2690) and encodes them for storage. supplied is false when the
-// field was absent (nil), so an update can leave the stored override alone; a
-// supplied empty list encodes as "" and clears it. A non-empty err names the
-// first invalid code.
 func encodeComboFallbackCodes(codes []int) (encoded string, supplied bool, err string) {
 	if codes == nil {
 		return "", false, ""
@@ -341,23 +326,11 @@ func encodeComboFallbackCodes(codes []int) (encoded string, supplied bool, err s
 	return string(b), true, ""
 }
 
-// autoFreeComboKind marks a combo that the dashboard auto-generates from the
-// registry's free-tier models. The kind is informational: it tags the combo as
-// machine-generated so the card can badge it, and it is what Auto Free Tier
-// rewrites on every rebuild. It grants no lock — a generated combo is an
-// ordinary row that can be renamed, edited and deleted like any other, and
-// rebuilding after a delete recreates it.
 const autoFreeComboKind = "auto-free"
 
 // AutoFreeComboID is the stable id of the auto-generated free-tier combo.
 const AutoFreeComboID = "auto-free-tier"
 
-// HandleAutoFreeCombo handles POST /api/combos/auto-free.
-// (Re)builds the free-tier combo from registry models of providers the user
-// actually has a connection for, so the combo never references unreachable
-// providers. The write is an upsert on AutoFreeComboID, so rebuilding an
-// edited combo replaces the edits — which is why the rebuild is an explicit
-// button rather than something that happens on connection changes.
 func (h *DashboardHandler) HandleAutoFreeCombo(w http.ResponseWriter, r *http.Request) {
 	models, err := h.freeTierComboModels(r.Context())
 	if err != nil {
@@ -399,16 +372,6 @@ func (h *DashboardHandler) HandleAutoFreeCombo(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// freeTierComboModels returns "alias/model" ids for every free-tier registry
-// model of providers with at least one connection, ordered by provider alias
-// then model id so regenerating yields a stable, diffable list.
-//
-// The free-tier marker is a naming convention, not a service kind: ":free" /
-// "/free" / "-free" also lands on embedding, image, tts and stt models
-// (openrouter's "nvidia/llama-nemotron-embed-vl-1b-v2:free" is one). The
-// registry carries the real kind, so a combo that cannot serve a chat turn
-// never enters the fallback chain — same gate usableModelFamilies applies to
-// the auto-family combos.
 func (h *DashboardHandler) freeTierComboModels(ctx context.Context) ([]string, error) {
 	active, err := h.Repo.GetConnectedProviders(ctx)
 	if err != nil {
@@ -431,8 +394,6 @@ func (h *DashboardHandler) freeTierComboModels(ctx context.Context) ([]string, e
 	return out, nil
 }
 
-// comboModels extracts the model id array of a combo's stored models field,
-// accepting either the raw JSON string or an already-decoded array value.
 func comboModels(v any) ([]string, error) {
 	if v == nil {
 		return nil, nil
@@ -520,9 +481,6 @@ func normalizeComboModelIDs(v any) ([]string, bool) {
 	return ids, true
 }
 
-// comboModelID coerces one entry of a combo model list. A string is the id
-// itself; an object is one of the two legacy shapes, fullModel winning over
-// provider+model because the TUI writes both and fullModel is the resolved one.
 func comboModelID(entry any) (string, bool) {
 	switch e := entry.(type) {
 	case string:
@@ -546,7 +504,6 @@ func comboModelID(entry any) (string, bool) {
 	return "", false
 }
 
-// HandleDeleteCombo handles DELETE /api/combos/{id}.
 func (h *DashboardHandler) HandleDeleteCombo(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {

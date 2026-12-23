@@ -16,9 +16,6 @@ import (
 	"time"
 )
 
-// testIdP is a minimal issuer: it publishes a JWKS and signs tokens the way a
-// real provider does, so the verification path runs against real crypto rather
-// than a stub that agrees with itself.
 type testIdP struct {
 	key    *rsa.PrivateKey
 	kid    string
@@ -59,7 +56,6 @@ func newTestIdP(t *testing.T) *testIdP {
 
 func (i *testIdP) jwksURI() string { return i.server.URL + "/.well-known/jwks.json" }
 
-// sign builds a JWS with the given claims.
 func (i *testIdP) sign(t *testing.T, claims map[string]any) string {
 	t.Helper()
 	header := fmt.Sprintf(`{"alg":"RS256","typ":"JWT","kid":%q}`, i.kid)

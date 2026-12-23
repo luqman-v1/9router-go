@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// noTempLeft asserts the directory holds no leftover temp file. A temp left
-// behind holds the new credential, so it is a leak as well as litter.
 func noTempLeft(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)

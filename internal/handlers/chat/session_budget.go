@@ -10,37 +10,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// Per-session budget and iteration caps (issue #2721, LiteLLM's
-// max_budget_per_session / max_iterations): a key can cap what one agent
-// session may spend and how many calls it may make, so a runaway agent loop
-// stops at the gateway instead of on the invoice. The gate runs where the
-// session id is already on the request context, beside the tag budget gate
-// and before any cache answer: a session at its cap is refused, not served
-// from a cache that would hide the cap.
-//
-// One admitted request is one iteration. The cap counts the loop's calls as
-// the client made them — a request the pipeline later refuses on another
-// axis (an unknown model, a model budget) still consumed a loop turn, which
-// is the traffic the cap exists to bound; a combo's internal failovers do
-// not count, they are one call from the client's side. The gate runs before
-// withConversationSession: only a client-declared session id (header or
-// metadata) is measured, never the internal conversation fingerprint that
-// lift installs for account affinity.
-//
-// The measured spend is the settled counter charged from logUsage plus the
-// in-flight holds on budget.SessionDim — ledger-shaped numbers without a
-// ledger read, on the comboBudget precedent: process-local, a restart opens
-// a fresh window, the durable attribution being the agent_sessions
-// aggregate.
-
-// enforceSessionCaps refuses a request whose session has spent its spend or
-// iteration ceiling, or which a require-session-id key cannot attribute. It
-// returns true when a refusal was written.
-//
-// Every inert shape short-circuits before any read: a key with no cap column
-// set behaves byte-identically to before (default 0 = off, existing keys
-// unaffected), and a capped key's sessionless request is only refused when
-// the key demands attribution.
 func (h *ChatHandler) enforceSessionCaps(w http.ResponseWriter, r *http.Request, ctx context.Context) bool {
 	key := middleware.AuthenticatedApiKeyFromContext(ctx)
 	if key == nil || key.Key == "" {

@@ -30,10 +30,6 @@ func requiresMaxCompletionTokens(model string) bool {
 	return false
 }
 
-// claudeJSONNumber reads a raw JSON member as a finite float64. Only a JSON
-// number qualifies: a string-encoded "0.9", a bool, null or an absent member
-// all report false, and an out-of-range literal such as 1e400 is rejected
-// rather than forwarded as +Inf.
 func claudeJSONNumber(raw jsontext.Value) (float64, bool) {
 	if len(raw) == 0 || raw.Kind() != '0' {
 		return 0, false
@@ -57,7 +53,6 @@ func claudePositiveInt(raw jsontext.Value) (int, bool) {
 	return int(f), true
 }
 
-// claudeFiniteNumber validates Claude's optional top_p.
 func claudeFiniteNumber(raw jsontext.Value) *float64 {
 	f, ok := claudeJSONNumber(raw)
 	if !ok {
@@ -66,9 +61,6 @@ func claudeFiniteNumber(raw jsontext.Value) *float64 {
 	return &f
 }
 
-// claudeStopSequences validates Claude's optional stop_sequences into OpenAI's
-// stop: a non-empty string, or the non-empty string members of an array. An
-// empty result is nil so the field stays absent.
 func claudeStopSequences(raw jsontext.Value) any {
 	if len(raw) == 0 {
 		return nil
@@ -371,9 +363,6 @@ func convertToolChoice(choiceRaw *jsontext.Value) any {
 	return "auto"
 }
 
-// claudeDisablesParallelToolUse reports whether a Claude tool_choice object
-// forbids parallel tool calls. The flag is Claude-only, so it never appears on
-// the string form or on a payload without a tool_choice object.
 func claudeDisablesParallelToolUse(choiceRaw jsontext.Value) bool {
 	var choiceObj ClaudeToolChoice
 	if err := json.Unmarshal(choiceRaw, &choiceObj); err != nil {

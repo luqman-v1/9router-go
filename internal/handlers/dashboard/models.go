@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// HandleGetCustomModels handles GET /api/models/custom.
-// Returns custom models from kv scope customModels.
 func (h *DashboardHandler) HandleGetCustomModels(w http.ResponseWriter, r *http.Request) {
 	kv, err := h.Repo.GetKVScope("customModels")
 	if err != nil {
@@ -45,8 +43,6 @@ func sanitizeUpstreamModelID(v string) string {
 	return trimmed
 }
 
-// HandleSaveCustomModel handles POST /api/models/custom.
-// Saves a custom model definition to kv scope customModels.
 func (h *DashboardHandler) HandleSaveCustomModel(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -159,8 +155,6 @@ func (h *DashboardHandler) HandleSaveCustomModel(w http.ResponseWriter, r *http.
 	})
 }
 
-// HandleDeleteCustomModel handles DELETE /api/models/custom/{key}.
-// Deletes a custom model from kv scope customModels.
 func (h *DashboardHandler) HandleDeleteCustomModel(w http.ResponseWriter, r *http.Request) {
 	key := getURLParam(r, "key")
 	if unescaped, err := url.PathUnescape(key); err == nil && unescaped != "" {
@@ -201,15 +195,6 @@ func (h *DashboardHandler) HandleDeleteCustomModel(w http.ResponseWriter, r *htt
 	})
 }
 
-// HandleDeleteProviderModels handles DELETE /api/providers/{id}/models.
-//
-// Removes every model one provider node carries, so an operator who imported a
-// whole /models list can undo it in one request instead of deleting the rows one
-// at a time. A node's models live in two places — the imported ones under kv
-// customModels, and any legacy alias pointing at one of them — and both are
-// removed, which is exactly what deleting the rows individually did. Models
-// owned by another node and the catalog models that ship with the build are
-// untouched: the catalog is not stored per node and cannot be deleted here.
 func (h *DashboardHandler) HandleDeleteProviderModels(w http.ResponseWriter, r *http.Request) {
 	provider := getURLParam(r, "id")
 	if unescaped, err := url.PathUnescape(provider); err == nil && unescaped != "" {

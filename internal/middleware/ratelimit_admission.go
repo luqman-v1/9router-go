@@ -1,8 +1,5 @@
 package middleware
 
-// The admission core: the non-blocking gate, the FIFO queue and the window
-// arithmetic that decides whether a request may proceed.
-
 import (
 	"context"
 	"sync/atomic"
@@ -13,10 +10,6 @@ func (rl *RateLimiter) Check(keyID string, rpm, tpm, concurrency int, promptToke
 	return rl.CheckWithWindows(keyID, rpm, 0, 0, tpm, concurrency, promptTokens)
 }
 
-// CheckWithWindows is Check with the hourly and daily request ceilings the
-// key's plan or columns may carry. It exists as a separate method so every
-// existing caller keeps the two-window signature; a caller that knows the full
-// limit set uses this one.
 func (rl *RateLimiter) CheckWithWindows(keyID string, rpm, rph, rpd, tpm, concurrency, promptTokens int) (bool, int, string) {
 	spans := spansFor(rpm, rph, rpd, rl.window)
 	// Request windows and concurrency share the one admit test Acquire uses, so
@@ -42,9 +35,6 @@ func (rl *RateLimiter) CheckWithWindows(keyID string, rpm, rph, rpd, tpm, concur
 	return true, 0, ""
 }
 
-// blockedAxis re-derives which window refused, for the scope label. It is read
-// after the admit test failed, so a caller that only wants the label does not
-// pay for it on the admitted path.
 func (rl *RateLimiter) blockedAxis(keyID string, spans []windowSpan) string {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
@@ -54,9 +44,6 @@ func (rl *RateLimiter) blockedAxis(keyID string, spans []windowSpan) string {
 	return "rpm"
 }
 
-// concurrencyFull reports whether the concurrency axis is the one that blocked,
-// used only to label a refusal. It re-takes the lock for a consistent read,
-// so it must not be called with rl.mu already held.
 func (rl *RateLimiter) concurrencyFull(keyID string, limit int) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
@@ -64,12 +51,6 @@ func (rl *RateLimiter) concurrencyFull(keyID string, limit int) bool {
 	return exists && counter != nil && atomic.LoadInt32(counter) >= int32(limit)
 }
 
-// ReleaseConcurrency decrements the concurrency counter for a key and then
-// advances the queue.
-//
-// The decrement happens under the lock, before the pump, so a waiter granted in
-// the same critical section observes a counter that already reflects this
-// release. Waking first would let the pump grant a slot that does not exist.
 func (rl *RateLimiter) ReleaseConcurrency(keyID string) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
@@ -107,11 +88,6 @@ func (rl *RateLimiter) Acquire(ctx context.Context, keyID string, rpm, concurren
 	return rl.AcquireWithWindows(ctx, keyID, rpm, 0, 0, concurrency, timeout)
 }
 
-// AcquireWithWindows is Acquire with the hourly and daily request ceilings a
-// key's plan or columns may carry. A parked waiter captures all three ceilings,
-// so the pump admits the head against exactly the limits the caller was refused
-// under rather than re-deriving them from a key whose configuration may have
-// changed while it waited.
 func (rl *RateLimiter) AcquireWithWindows(ctx context.Context, keyID string, rpm, rph, rpd, concurrency int, timeout time.Duration) (waited time.Duration, ok bool) {
 	start := time.Now()
 	spans := spansFor(rpm, rph, rpd, rl.window)
@@ -198,18 +174,12 @@ func (rl *RateLimiter) AcquireWithWindows(ctx context.Context, keyID string, rpm
 	return time.Since(start), false
 }
 
-// tryAdmitSpans atomically claims a stamp in every active request window and
-// (if capped) a concurrency slot. It is all-or-nothing: a request that gets the
-// stamp but not the slot returns false without consuming any budget, because
-// the stamp is recorded only after both axes are secured.
 func (rl *RateLimiter) tryAdmitSpans(keyID string, spans []windowSpan, concurrency int) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	return rl.tryAdmitLocked(keyID, spans, concurrency)
 }
 
-// tryAdmitLocked is tryAdmit under an already-held lock. It also runs the
-// window compaction, so it must be the single place a stamp is added.
 func (rl *RateLimiter) tryAdmitLocked(keyID string, spans []windowSpan, concurrency int) bool {
 	now := time.Now()
 
@@ -251,13 +221,6 @@ func (rl *RateLimiter) tryAdmitLocked(keyID string, spans []windowSpan, concurre
 	return true
 }
 
-// firstBlockedAxisLocked names the first window that has no room for one more
-// request, compacting the shared stamp list to the widest span as a side
-// effect. An empty result means every active window has room.
-//
-// The order is narrowest first, so a minute burst is reported as "rpm" rather
-// than as whichever axis the map happened to iterate first; the caller's
-// Retry-After is then the wait the operator can act on immediately.
 func (rl *RateLimiter) firstBlockedAxisLocked(keyID string, spans []windowSpan, now time.Time) string {
 	list := rl.stampListForLocked(keyID)
 	cutoff := now.Add(-longestSpan(spans))
@@ -283,9 +246,6 @@ func (rl *RateLimiter) firstBlockedAxisLocked(keyID string, spans []windowSpan, 
 	return ""
 }
 
-// stampListForLocked returns the key's shared request-stamp list. One list
-// serves every window, so the minute, hour and day counters cannot disagree
-// about how many requests were admitted.
 func (rl *RateLimiter) stampListForLocked(keyID string) *slidingWindow {
 	window, exists := rl.windows[keyID]
 	if !exists {
@@ -295,14 +255,6 @@ func (rl *RateLimiter) stampListForLocked(keyID string) *slidingWindow {
 	return window
 }
 
-// recordStampLocked appends a request stamp to the key's window.
-//
-// Eviction runs BEFORE the stamp and is told to spare keyID. The admitting key
-// is mid-flight: its stamp list was just created by firstBlockedAxisLocked and
-// is about to receive the stamp this call appends. If the sweep reclaimed it
-// (which it could, since a window-limited key holds no concurrency slot and may
-// have no waiter), the stamp would land in a fresh list and the key would be
-// admitted past its own ceiling at the maxKeys boundary.
 func (rl *RateLimiter) recordStampLocked(keyID string, now time.Time) {
 	rl.evictIfNeededLocked(keyID)
 	list := rl.stampListForLocked(keyID)
@@ -327,9 +279,6 @@ func (rl *RateLimiter) queueForLocked(keyID string) *waitQueue {
 	return q
 }
 
-// pumpLocked grants slots to parked waiters, head first, for as long as the
-// key can admit them. It must run under rl.mu and is called whenever a resource
-// frees (a concurrency release) or time passes (the RPM window rolling).
 func (rl *RateLimiter) pumpLocked(keyID string) {
 	q, exists := rl.queues[keyID]
 	if !exists {
@@ -375,15 +324,6 @@ func (rl *RateLimiter) pumpLocked(keyID string) {
 	}
 }
 
-// blockedWindowWakeLocked reports whether a request window is what is holding
-// the head waiter back (as opposed to concurrency) and, if so, how long until
-// the earliest stamp leaves the blocked window. Only a window block is
-// time-resolved; a concurrency block clears on release, so it needs no timer.
-// Must run under rl.mu.
-//
-// The wait is computed against the window that actually blocks, not always the
-// minute window: a head waiter held by its daily ceiling would otherwise be
-// woken once a minute for a whole day.
 func (rl *RateLimiter) blockedWindowWakeLocked(keyID string, spans []windowSpan, now time.Time) (time.Duration, bool) {
 	list := rl.windows[keyID]
 	if list == nil || len(list.stamps) == 0 {
@@ -420,10 +360,6 @@ func (rl *RateLimiter) blockedWindowWakeLocked(keyID string, spans []windowSpan,
 	return earliest, earliest > 0
 }
 
-// scheduleWindowWakeLocked arranges a pump when the head waiter's window wait
-// could clear. It is a best-effort timer: a wake that fires early simply
-// re-pumps and reschedules. The timer is keyed so repeated pumps do not pile up
-// timers for one key.
 func (rl *RateLimiter) scheduleWindowWakeLocked(keyID string, wakeIn time.Duration, now time.Time) {
 	if _, exists := rl.windowTimers[keyID]; exists {
 		return

@@ -19,8 +19,6 @@ import (
 // model while the Run button beside it — posting to /v1/systemone — worked.
 // These cases pin the lane per kind, against the production router.
 
-// systemoneReply is a well-formed System One answer: the probe only passes when
-// `answers` is a non-empty object.
 const systemoneReply = `{"model":"jev-1.13","answers":{"probe":{"type":"noul","noul":0.91}}}`
 
 // TestModelTestSystemoneProbeSkipsTheChatLane pins the reported bug: with a

@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// --- sanitizeToolArgs ---
-
 func TestSanitizeToolArgs(t *testing.T) {
 	t.Run("Read tool sanitizes limit/offset/pages", func(t *testing.T) {
 		args := `{"limit":3000,"offset":-10,"file_path":"test.txt","pages":"1-5"}`
@@ -247,8 +245,6 @@ func TestSanitizeToolArgs(t *testing.T) {
 		}
 	})
 }
-
-// --- isValidPdfPagesArg ---
 
 func TestIsValidPdfPagesArg(t *testing.T) {
 	tests := []struct {

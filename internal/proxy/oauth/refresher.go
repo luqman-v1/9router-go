@@ -1,5 +1,3 @@
-// Package oauth provides per-provider OAuth token refresh.
-// Register custom refresh functions for providers that need non-standard OAuth flows.
 package oauth
 
 import (

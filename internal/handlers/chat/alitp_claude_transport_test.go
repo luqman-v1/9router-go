@@ -58,10 +58,6 @@ func seedAlitpConn(t *testing.T, h *ChatHandler) *ConnectionData {
 	return connData
 }
 
-// withAlitpRegistryHost points the registry's two alitp-intl endpoints at rec's
-// test server and restores them afterwards. The lane under test is chosen from
-// the registry, which is the shape a real Token Plan connection has: no baseUrl
-// of its own, so both endpoints belong to the provider's own host.
 func withAlitpRegistryHost(t *testing.T, rec *alitpLaneRecorder) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(rec.handler))

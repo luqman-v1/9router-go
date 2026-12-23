@@ -4,10 +4,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// decloakContentBlockStart is the shared implementation that restores the
-// original tool name on a parsed Claude content_block_start event with
-// content_block.type == "tool_use". It never mutates the input map. The
-// boolean reports whether a tool name was actually rewritten.
 func decloakContentBlockStart(event map[string]any, toolNameMap map[string]string) (map[string]any, bool) {
 	if len(toolNameMap) == 0 || event == nil {
 		return event, false

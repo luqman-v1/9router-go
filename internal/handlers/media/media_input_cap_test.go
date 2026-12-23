@@ -26,8 +26,6 @@ func newCountingUpstream(t *testing.T, hits *int32) *httptest.Server {
 	}))
 }
 
-// lowerMediaCaps shrinks the caps for one test so no test has to allocate a
-// real 64MB part. The caps are package vars for exactly this reason.
 func lowerMediaCaps(t *testing.T, items int, itemBytes int64) {
 	t.Helper()
 	prevItems, prevBytes := MediaMaxItems, MediaMaxItemBytes
@@ -35,16 +33,11 @@ func lowerMediaCaps(t *testing.T, items int, itemBytes int64) {
 	t.Cleanup(func() { MediaMaxItems, MediaMaxItemBytes = prevItems, prevBytes })
 }
 
-// sttMultipart builds a /v1/audio/transcriptions multipart body with one file
-// part per entry, preserving order.
 func sttMultipart(t *testing.T, model string, files [][]byte) (*bytes.Buffer, string) {
 	t.Helper()
 	return mediaMultipart(t, model, "file", "clip", ".mp3", files)
 }
 
-// imageMultipart is sttMultipart with image parts, which is what the per-item
-// cap applies to: audio and video are exempt, so a fixture named *.mp3 cannot
-// test that cap at all.
 func imageMultipart(t *testing.T, model string, files [][]byte) (*bytes.Buffer, string) {
 	t.Helper()
 	return mediaMultipart(t, model, "image", "frame", ".png", files)

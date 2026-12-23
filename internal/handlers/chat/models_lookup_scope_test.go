@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// resetModelScopeDB drops connection rows and the disable list so a test starts
-// from a known install state.
 func resetModelScopeDB(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if _, err := database.Exec(`DELETE FROM providerConnections`); err != nil {
@@ -23,8 +21,6 @@ func resetModelScopeDB(t *testing.T, database *sql.DB) {
 	}
 }
 
-// seedActiveKiro inserts one active connection row, which is what makes the
-// default list connection-scoped instead of a full catalog dump.
 func seedActiveKiro(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if _, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES

@@ -12,9 +12,6 @@ type ComboModel struct {
 	Weight int    `json:"weight,omitempty"`
 }
 
-// UnmarshalJSON unmarshals a ComboModel from either a plain string ("provider/model")
-// or an object ({"model": "provider/model", "weight": 2}).
-// If weight is unset or negative, it defaults to 1 (or 0 if explicitly 0).
 func (cm *ComboModel) UnmarshalJSON(data []byte) error {
 	// 1. Plain string
 	var s string
@@ -60,8 +57,6 @@ func (cm *ComboModel) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ParsedModels parses the combo's Models JSON string into []ComboModel.
-// Supports both string arrays and object arrays.
 func (c *Combo) ParsedModels() []ComboModel {
 	if c == nil || strings.TrimSpace(c.Models) == "" {
 		return nil
@@ -73,7 +68,6 @@ func (c *Combo) ParsedModels() []ComboModel {
 	return cms
 }
 
-// ModelNames returns the list of model name strings from combo.Models.
 func (c *Combo) ModelNames() []string {
 	cms := c.ParsedModels()
 	if len(cms) == 0 {
@@ -86,7 +80,6 @@ func (c *Combo) ModelNames() []string {
 	return names
 }
 
-// ModelWeights returns a map of model name to weight from combo.Models.
 func (c *Combo) ModelWeights() map[string]int {
 	cms := c.ParsedModels()
 	if len(cms) == 0 {

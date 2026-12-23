@@ -11,11 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// seedStaleSpeechAccount writes a speech-only connection carrying the
-// account-scoped state a failed attempt leaves: status=error plus the
-// lastError the dashboard renders as "unavailable". No live cooldown and no
-// model lock — a served request has to clear the markers itself, which is the
-// bookkeeping these lanes used to skip.
 func seedStaleSpeechAccount(t *testing.T, database *sql.DB, connID, provider, baseURL string) {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{

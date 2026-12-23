@@ -158,10 +158,6 @@ func TestStreamWriterErrors(t *testing.T) {
 	}
 }
 
-// mockResponseWriter is written from the heartbeat goroutine while the test
-// reads it, so every field is behind a mutex. The embedded buffer cannot be
-// locked on its own, so writes are serialized through w and String reads
-// through a snapshot.
 type mockResponseWriter struct {
 	mu      sync.Mutex
 	buf     bytes.Buffer
@@ -170,8 +166,6 @@ type mockResponseWriter struct {
 	flushed bool
 }
 
-// String snapshots the buffer under the lock, so a test never reads a buffer
-// the heartbeat goroutine is appending to.
 func (m *mockResponseWriter) String() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -205,7 +199,6 @@ func (m *mockResponseWriter) Flush() {
 	m.flushed = true
 }
 
-// wasFlushed reports whether Flush was called at least once.
 func (m *mockResponseWriter) wasFlushed() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()

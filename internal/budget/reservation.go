@@ -7,26 +7,6 @@ import (
 	"sync/atomic"
 )
 
-// In-flight budget reservation holds (#2720, LiteLLM budget reservation).
-//
-// The ledger's SUM enforcement measures only settled rows, so a key can
-// overshoot by the cost of the requests already in flight when the ceiling is
-// crossed — the trade-off the package comment documents. A hold closes most
-// of that window: before dispatch the request records its estimated cost
-// here, and every Check that measures the same dimension adds the active
-// holds to the spend it read. After the turn the hold releases and the actual
-// cost arrives through the ledger's own usage row, so settle is a release,
-// never a second charge.
-//
-// The registry lives in-process on purpose: the single binary is the only
-// deployment shape the budget engine documents, so each worker sees its own
-// holds and the single-worker case is exact. A restart drops holds the same
-// way the combo call budget drops its window — the spent ledger rows stay,
-// so what is lost is only the estimation window, never recorded spend.
-//
-// Holds price the cost axis only: the estimate is USD micros priced from the
-// stored cost data, and a token-only budget has no cost axis to hold against.
-
 var (
 	// resZero counts active holds, so the common case — nothing in flight —
 	// answers HeldMicros without taking the lock on a hot path.

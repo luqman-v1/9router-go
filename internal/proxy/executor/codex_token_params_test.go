@@ -10,9 +10,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// decodeBody is a small test helper: the executors work on raw JSON bytes, so
-// the assertions below read the body back as a map rather than comparing
-// serialised strings (key order is not stable).
 func decodeBody(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var parsed map[string]any

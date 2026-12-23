@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// setupTeamsDB opens a throwaway database with the full runtime schema —
-// teams reads and writes exercise real tables and indexes, the same honesty
-// rule the budget ledger tests follow.
 func setupTeamsDB(t *testing.T) *Repo {
 	t.Helper()
 	database, err := OpenDatabase(filepath.Join(t.TempDir(), "teams.sqlite"))
@@ -28,8 +25,6 @@ func setupTeamsDB(t *testing.T) *Repo {
 	return NewRepo(database)
 }
 
-// seedTeamKey inserts an api key row directly, in the shape CreateApiKey
-// produces (id, key, name, isActive, createdAt).
 func seedTeamKey(t *testing.T, r *Repo, id, key, name string) {
 	t.Helper()
 	_, err := r.db.Exec(
@@ -41,8 +36,6 @@ func seedTeamKey(t *testing.T, r *Repo, id, key, name string) {
 	}
 }
 
-// seedTeamLedgerRow inserts one usageHistory row attributed to a key's raw or
-// masked spelling at a fixed timestamp (RFC3339 seconds, the ledger's shape).
 func seedTeamLedgerRow(t *testing.T, r *Repo, ts, apiKey, clientKey string, cost float64, prompt, completion int64) {
 	t.Helper()
 	_, err := r.db.Exec(
@@ -62,7 +55,6 @@ func newTeam(name string, amount *float64, duration *string) *Team {
 func usdPtr(v float64) *float64 { return &v }
 func strPtr(v string) *string   { return &v }
 
-// mustCreateTeam creates a team and returns the row CreateTeam stamped.
 func mustCreateTeam(t *testing.T, r *Repo, team *Team) *Team {
 	t.Helper()
 	if err := r.CreateTeam(team); err != nil {

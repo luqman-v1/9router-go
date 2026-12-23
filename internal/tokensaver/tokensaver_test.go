@@ -7,16 +7,12 @@ import (
 	"testing"
 )
 
-// ----- helpers -----
-
 func assertContains(t *testing.T, s, substr string) {
 	t.Helper()
 	if !strings.Contains(s, substr) {
 		t.Errorf("expected %q to contain substr %q", s, substr)
 	}
 }
-
-// ----- test data generators -----
 
 func longGitDiff() string {
 	var b strings.Builder
@@ -59,10 +55,6 @@ func longGenericText() string {
 	}
 	return b.String()
 }
-
-// ============================================================
-// CompressMessages
-// ============================================================
 
 func TestCompressMessages_InvalidJSON(t *testing.T) {
 	in := []byte("{invalid")
@@ -322,10 +314,6 @@ func TestCompressMessages_InputOnlyMessagesFallback(t *testing.T) {
 	assertContains(t, val, "... (")
 }
 
-// ============================================================
-// CompressText
-// ============================================================
-
 func TestCompressText_ShortText(t *testing.T) {
 	in := "short text"
 	out := CompressText(in)
@@ -396,10 +384,6 @@ func TestCompressText_TrimWhitespace(t *testing.T) {
 	}
 }
 
-// ============================================================
-// isGitDiff
-// ============================================================
-
 func TestIsGitDiff_Match(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -438,10 +422,6 @@ func TestIsGitDiff_NoMatch(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// isGitLog
-// ============================================================
 
 func TestIsGitLog_Match(t *testing.T) {
 	tests := []struct {
@@ -484,10 +464,6 @@ func TestIsGitLog_NoMatch(t *testing.T) {
 	}
 }
 
-// ============================================================
-// isGrepOutput
-// ============================================================
-
 func TestIsGrepOutput_TooFewLines(t *testing.T) {
 	if isGrepOutput("single line without colon") {
 		t.Error("expected false for single line")
@@ -505,10 +481,6 @@ func TestIsGrepOutput_Match(t *testing.T) {
 		t.Error("expected true for file:line pattern")
 	}
 }
-
-// ============================================================
-// isTreeOutput
-// ============================================================
 
 func TestIsTreeOutput_MatchBoxDraw(t *testing.T) {
 	if !isTreeOutput("├── src") {
@@ -528,10 +500,6 @@ func TestIsTreeOutput_NoMatch(t *testing.T) {
 	}
 }
 
-// ============================================================
-// compressGitDiff
-// ============================================================
-
 func TestCompressGitDiff_UnderLimit(t *testing.T) {
 	in := "diff --git a/f b/f\n+line1\n+line2"
 	out := compressGitDiff(in)
@@ -550,10 +518,6 @@ func TestCompressGitDiff_OverLimit(t *testing.T) {
 	}
 }
 
-// ============================================================
-// compressGitLog
-// ============================================================
-
 func TestCompressGitLog_UnderLimit(t *testing.T) {
 	in := "abc1234 message"
 	out := compressGitLog(in)
@@ -571,10 +535,6 @@ func TestCompressGitLog_OverLimit(t *testing.T) {
 		t.Error("expected compressed output shorter than input")
 	}
 }
-
-// ============================================================
-// compressGrep
-// ============================================================
 
 func TestCompressGrep_UnderLimit(t *testing.T) {
 	in := "file.go:1: content\nfile.go:2: content"
@@ -624,10 +584,6 @@ func TestCompressGrep_NoFilteringNeeded(t *testing.T) {
 	}
 }
 
-// ============================================================
-// compressTree
-// ============================================================
-
 func TestCompressTree_UnderLimit(t *testing.T) {
 	in := "├── file1\n└── file2"
 	out := compressTree(in)
@@ -645,10 +601,6 @@ func TestCompressTree_OverLimit(t *testing.T) {
 		t.Error("expected compressed output shorter than input")
 	}
 }
-
-// ============================================================
-// smartTruncate
-// ============================================================
 
 func TestSmartTruncate_UnderMin(t *testing.T) {
 	in := "line1\nline2\nline3"
@@ -687,10 +639,6 @@ func TestSmartTruncate_HeadTailStructure(t *testing.T) {
 	}
 }
 
-// ============================================================
-// itoa
-// ============================================================
-
 func TestItoa(t *testing.T) {
 	tests := []struct {
 		input int
@@ -713,10 +661,6 @@ func TestItoa(t *testing.T) {
 		})
 	}
 }
-
-// ============================================================
-// InjectSystemPrompt
-// ============================================================
 
 func TestInjectSystemPrompt_InvalidJSON(t *testing.T) {
 	in := []byte("{invalid")
@@ -976,7 +920,6 @@ func TestInjectSystemPrompt_NoSystemRoleInsertAtZero(t *testing.T) {
 	}
 }
 
-// responsesItem is one decoded entry of an input[] array.
 func responsesItem(t *testing.T, res map[string]any, i int) map[string]any {
 	t.Helper()
 	items, ok := res["input"].([]any)
@@ -990,9 +933,6 @@ func responsesItem(t *testing.T, res map[string]any, i int) map[string]any {
 	return item
 }
 
-// responsesTexts returns the text of every block in an item's content[], which
-// is the only place a Responses message item is allowed to carry text. Reading
-// it any other way is what let a Chat-shaped string through to the wire.
 func responsesTexts(t *testing.T, item map[string]any) []string {
 	t.Helper()
 	blocks, ok := item["content"].([]any)
@@ -1089,10 +1029,6 @@ func TestInjectSystemPrompt_ResponsesInsertsMessageItem(t *testing.T) {
 		t.Errorf("first item text = %v, want [%q]", texts, prompt)
 	}
 }
-
-// ============================================================
-// toMessageArray
-// ============================================================
 
 func TestToMessageArray_Nil(t *testing.T) {
 	if got := toMessageArray(nil); got != nil {
@@ -1360,11 +1296,6 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 	})
 }
 
-// ============================================================
-// ts-test content filters (#2669 test-coverage, #2670 kubectl-logs,
-// #2671 hexdump): request-path integration + saver-off controls
-// ============================================================
-
 func toolResultBody(t *testing.T, command, content string) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
@@ -1483,10 +1414,6 @@ func TestCompressMessages_HexdumpFilter(t *testing.T) {
 	}
 }
 
-// ============================================================
-// Benchmarks
-// ============================================================
-
 func BenchmarkCompressMessages(b *testing.B) {
 	diff := longGitDiff()
 	body := fmt.Sprintf(`{"messages":[{"role":"user","content":[{"type":"tool_result","content":%q}]}]}`, diff)
@@ -1508,11 +1435,6 @@ func BenchmarkInjectSystemPrompt(b *testing.B) {
 	}
 }
 
-// ============================================================
-// Build filter integration cases (issues #2666 #2667 #2668)
-// ============================================================
-// rtkToolBody aliases buildLaneIntegrationBody for the command-scoped filter
-// tests (issues #2672-#2675): the body shape is identical.
 func rtkToolBody(t *testing.T, command string, content string) []byte {
 	return buildLaneIntegrationBody(t, command, content)
 }
@@ -1626,10 +1548,6 @@ func TestCompressMessages_BuildNinjaDisabledKeepsBody(t *testing.T) {
 	}
 }
 
-// rtkDisabledConfig is the package-level equivalent of rtkEnabled=false at the
-// handler layer, where applyTokenSavers never calls CompressMessagesWithConfig
-// at all: dedup off, every category off, every filter — catalog and helper —
-// off.
 func rtkDisabledConfig() RTKConfig {
 	cfg := DefaultRTKConfig()
 	cfg.Deduplicate = false

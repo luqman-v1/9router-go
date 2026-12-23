@@ -17,9 +17,6 @@ var (
 	glmResetInFlight = make(map[string]bool)
 )
 
-// HandleGetGLMResetCards handles GET /api/usage/{connectionId}/glm-reset-cards.
-// Resolves the connection, verifies the provider is glm (international),
-// fetches reset cards, and returns them as JSON.
 func (h *DashboardHandler) HandleGetGLMResetCards(w http.ResponseWriter, r *http.Request) {
 	connID := getURLParam(r, "connectionId")
 	if connID == "" {
@@ -68,8 +65,6 @@ func (h *DashboardHandler) HandleGetGLMResetCards(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, cards)
 }
 
-// HandleRedeemGLMResetCard handles POST /api/usage/{connectionId}/glm-reset-cards.
-// Takes { recordId, type } and calls the GLM reset-card use endpoint.
 func (h *DashboardHandler) HandleRedeemGLMResetCard(w http.ResponseWriter, r *http.Request) {
 	connID := getURLParam(r, "connectionId")
 	if connID == "" {

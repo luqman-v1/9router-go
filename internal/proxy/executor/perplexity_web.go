@@ -35,7 +35,6 @@ const (
 	perplexityWebUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 )
 
-// perplexityModelMap maps a 9router model id to (mode, model_preference).
 var perplexityModelMap = map[string][2]string{
 	"pplx-auto":     {"concise", "pplx_pro"},
 	"pplx-sonar":    {"copilot", "experimental"},
@@ -46,8 +45,6 @@ var perplexityModelMap = map[string][2]string{
 	"pplx-nemotron": {"copilot", "nv_nemotron_3_super"},
 }
 
-// perplexityThinkingMap is the thinking variant, used when the request asks for
-// reasoning.
 var perplexityThinkingMap = map[string]string{
 	"pplx-gpt":    "gpt54_thinking",
 	"pplx-sonnet": "claude46sonnetthinking",
@@ -82,7 +79,6 @@ var (
 	pplxSessions  = map[string]pplxSessionEntry{}
 )
 
-// pplxSessionKey is FNV-1a over the joined history, hex-encoded.
 func pplxSessionKey(history []pplxMessage) string {
 	var b strings.Builder
 	for _, h := range history {
@@ -145,8 +141,6 @@ type pplxMessage struct {
 	Content string
 }
 
-// pplxParsed is the conversation split the request envelope needs: the system
-// prompt, the turns before this one, and the question being asked now.
 type pplxParsed struct {
 	system  string
 	history []pplxMessage
@@ -186,7 +180,6 @@ func parsePplxMessages(raw any) pplxParsed {
 	return out
 }
 
-// pplxContentText flattens a Chat content value to text.
 func pplxContentText(content any) string {
 	switch c := content.(type) {
 	case string:
@@ -207,9 +200,6 @@ func pplxContentText(content any) string {
 	return ""
 }
 
-// cleanPplxResponse strips the artefacts Perplexity embeds in its markdown:
-// citation markers, the <grok:…> tool tags, an XML declaration and response
-// wrappers.
 func cleanPplxResponse(text string, strip bool) string {
 	t := text
 	t = rePplxXMLDecl.ReplaceAllString(t, "")
@@ -329,8 +319,6 @@ func ForwardPerplexityWeb(w http.ResponseWriter, req *Request) error {
 	return replayPplxAsOpenAI(ctx, w, resp.Body, model, parsed)
 }
 
-// buildPplxQuery assembles the single string Perplexity takes as its question:
-// the system prompt, a tool hint, and — only on the first turn — the history.
 func buildPplxQuery(p pplxParsed, followUp string, tools any) string {
 	if followUp != "" {
 		return p.current
@@ -399,7 +387,6 @@ func pplxToolsHint(tools any) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// buildPplxEnvelope is the request shape the web endpoint accepts.
 func buildPplxEnvelope(query, mode, pref, followUp string) map[string]any {
 	return map[string]any{
 		"query_str": query,
@@ -430,8 +417,6 @@ func nullableString(s string) any {
 	return s
 }
 
-// randomUUID builds a v4 UUID. crypto/rand is the only source; a request id
-// that collides across users is the one thing this identifier exists to avoid.
 func randomUUID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])

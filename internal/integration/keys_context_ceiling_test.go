@@ -88,7 +88,6 @@ func TestKeyContextCeilingClampsTheOutputBudget(t *testing.T) {
 	}
 }
 
-// budgetIn reads a numeric field out of a JSON body.
 func budgetIn(t *testing.T, body, field string) int {
 	t.Helper()
 	var decoded map[string]any

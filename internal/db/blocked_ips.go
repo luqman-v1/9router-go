@@ -22,7 +22,6 @@ type BlockedIPEntry struct {
 	BlockedBy string `json:"blockedBy"`
 }
 
-// normalizeBlockedIP parses and canonicalizes an IP string.
 func normalizeBlockedIP(raw string) (string, error) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
 	if err != nil {
@@ -31,9 +30,6 @@ func normalizeBlockedIP(raw string) (string, error) {
 	return addr.Unmap().String(), nil
 }
 
-// ListBlockedIPs returns every entry in the blocked-IP blacklist, ordered by IP
-// so the dashboard list is deterministic across calls (kv map iteration order
-// is randomized).
 func (r *Repo) ListBlockedIPs() ([]BlockedIPEntry, error) {
 	kv, err := r.GetKVScope(ScopeBlockedIPs)
 	if err != nil {
@@ -51,13 +47,8 @@ func (r *Repo) ListBlockedIPs() ([]BlockedIPEntry, error) {
 	return out, nil
 }
 
-// blockedIPCacheTTL bounds how long the in-process blocked-IP set is trusted
-// before it is re-read from the kv scope. A var so tests can shorten it.
 var blockedIPCacheTTL = 60 * time.Second
 
-// blockedIPSet returns the blocked-IP set, from the in-process cache while it
-// is fresh and from the kv scope otherwise. The keys are normalized IPs: every
-// writer goes through normalizeBlockedIP.
 func (r *Repo) blockedIPSet(ctx context.Context) (map[string]struct{}, error) {
 	r.blockedIPsMu.Lock()
 	defer r.blockedIPsMu.Unlock()
@@ -77,16 +68,12 @@ func (r *Repo) blockedIPSet(ctx context.Context) (map[string]struct{}, error) {
 	return set, nil
 }
 
-// invalidateBlockedIPCache drops the in-process set so the next lookup re-reads
-// the scope. Called by every writer of the scope in this process.
 func (r *Repo) invalidateBlockedIPCache() {
 	r.blockedIPsMu.Lock()
 	r.blockedIPs = nil
 	r.blockedIPsMu.Unlock()
 }
 
-// BlockIP adds an IP to the blacklist (upsert).
-// Loopback and unspecified addresses are refused so stored state matches enforcement.
 func (r *Repo) BlockIP(ip, country, reason, by string) (BlockedIPEntry, error) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
 	if err != nil {
@@ -115,7 +102,6 @@ func (r *Repo) BlockIP(ip, country, reason, by string) (BlockedIPEntry, error) {
 	return entry, nil
 }
 
-// UnblockIP removes an IP from the blacklist.
 func (r *Repo) UnblockIP(ip string) error {
 	norm, err := normalizeBlockedIP(ip)
 	if err != nil {
@@ -128,16 +114,10 @@ func (r *Repo) UnblockIP(ip string) error {
 	return nil
 }
 
-// IsIPBlocked reports whether an IP is on the blacklist.
 func (r *Repo) IsIPBlocked(ip string) (bool, error) {
 	return r.IsIPBlockedContext(context.Background(), ip)
 }
 
-// IsIPBlockedContext is IsIPBlocked with a request-scoped context: the blocked-IP
-// gate runs on every API request, so an abandoned request must free the row lock.
-// Reads are served from the in-process set (issue #2836): one scope read per
-// TTL instead of one SELECT per request, invalidated by the writers in this
-// process and re-read across the TTL for a second process on the same database.
 func (r *Repo) IsIPBlockedContext(ctx context.Context, ip string) (bool, error) {
 	norm, err := normalizeBlockedIP(ip)
 	if err != nil {

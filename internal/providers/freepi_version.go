@@ -160,13 +160,6 @@ func RefreshFreePiClientVersion(ctx context.Context, client *http.Client) error 
 	return nil
 }
 
-// freePiVersionSnapshotOrRefresh returns the cached snapshot, refreshing it when
-// the TTL has lapsed.
-//
-// The fetch runs without the lock held, and only one attempt is in flight at a
-// time: a burst of requests past the TTL reuses the last snapshot instead of
-// queueing on the mutex or stampeding the endpoint. That is the bounded,
-// goroutine-free shape §4.G asks for — one snapshot, one flag, no map.
 func freePiVersionSnapshotOrRefresh(ctx context.Context, client *http.Client) FreePiClientVersionInfo {
 	freePiVersionMu.Lock()
 	snapshot := freePiVersionSnapshot
@@ -211,13 +204,6 @@ func ResetFreePiClientVersionForTesting() {
 	freePiVersionInFlight = false
 }
 
-// compareFreePiVersions compares dotted numeric versions the way the forced
-// update gate does: 0.7 > 0.6.16, and a missing segment counts as zero.
-//
-// It is deliberately local rather than shared with internal/updater: that
-// package owns release-tag semantics (pre-release precedence and build
-// metadata) for this repo's own versions, and this compares a vendor's plain
-// dotted numbers. Two rules, two owners.
 func compareFreePiVersions(a, b string) int {
 	aParts := freePiVersionSegments(a)
 	bParts := freePiVersionSegments(b)
@@ -239,8 +225,6 @@ func compareFreePiVersions(a, b string) int {
 	return 0
 }
 
-// freePiVersionSegments splits a dotted version into numeric segments, dropping
-// any pre-release or build suffix ("0.7.1-rc2" → [0 7 1]).
 func freePiVersionSegments(v string) []int {
 	v = strings.TrimSpace(v)
 	v = strings.TrimPrefix(v, "v")

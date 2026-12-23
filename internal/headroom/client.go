@@ -97,20 +97,6 @@ func NewHeadroomClient(baseURL string, apiKey string, httpClient *http.Client) *
 	return NewClient(baseURL, apiKey, httpClient)
 }
 
-// Compress performs in-flight request compression.
-//
-// The engine is exclusive, not a fallback chain: the built-in engine runs when
-// it is selected, and the external proxy runs when it is selected. Which one
-// applies is decided once from the engine setting, so an operator who picked
-// the external proxy gets exactly that proxy and an operator who picked the
-// built-in engine never posts to a URL that may not exist.
-//
-// Either way the result passes the same guards: structural integrity (message
-// count, role order, tool call IDs, function signatures, thinking blocks,
-// images), no CCR markers or hashes, and a byte-gain check so a compressor that
-// reports savings it did not deliver cannot talk the gateway into committing
-// them. Every failure fails open while respecting downstream context
-// cancellation (G03).
 func (c *HeadroomClient) Compress(ctx context.Context, body []byte, model string, timeoutMs int) ([]byte, bool, error) {
 	// Downstream cancellation stops dispatch immediately (G03)
 	if ctx.Err() != nil {
@@ -201,10 +187,6 @@ func (c *HeadroomClient) Compress(ctx context.Context, body []byte, model string
 	return newBody, true, nil
 }
 
-// callCompress posts one message list to the /v1/compress endpoint and returns
-// the proxy's messages when the response passes every guard: no skipped
-// compression, no CCR hashes, positive reported savings, and the
-// permitted-region diff validation. ok=false means the caller fails open.
 func (c *HeadroomClient) callCompress(ctx context.Context, messages []any, model string, timeoutMs int) ([]any, int, bool) {
 	compressReq := map[string]any{
 		"messages": messages,

@@ -5,8 +5,6 @@ import (
 	"strings"
 )
 
-// responsesRequestConv accumulates the Chat messages while walking the input
-// items, mirroring the local variable group of openaiResponsesToOpenAIRequest.
 type responsesRequestConv struct {
 	messages []any
 
@@ -48,7 +46,6 @@ func (c *responsesRequestConv) flushToolResults() {
 	c.toolResults = nil
 }
 
-// attachReasoning moves the buffered reasoning onto the message that follows it.
 func (c *responsesRequestConv) attachReasoning(msg map[string]any) {
 	if c.reasoning != "" {
 		msg["reasoning_content"] = c.reasoning

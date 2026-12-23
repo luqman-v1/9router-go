@@ -32,9 +32,6 @@ func TestFallbackAttemptRecorder_EmptyRecorderSnapshotsNil(t *testing.T) {
 	}
 }
 
-// escapeSink keeps the recorder alive across calls, which is what the real
-// path's context store does. Without it the compiler stack-allocates the
-// recorder and the benchmark would report a win that does not exist.
 var escapeSink *FallbackAttemptRecorder
 
 // BenchmarkFallbackAttemptRecorderNoAttempt measures the common case: a request

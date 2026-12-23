@@ -18,7 +18,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// HandleAudioSpeech handles /v1/audio/speech.
 func (h *MediaHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(handlerutil.WithServiceKind(r.Context(), "tts"))
 	body, err := io.ReadAll(r.Body)
@@ -40,7 +39,6 @@ func (h *MediaHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request)
 	h.forwardTTSRequest(w, r, body)
 }
 
-// isMiMoSpeech reports whether body.model resolves to the xiaomi-mimo provider.
 func (h *MediaHandler) isMiMoSpeech(r *http.Request, body []byte) bool {
 	var reqBody struct {
 		Model string `json:"model"`
@@ -58,8 +56,6 @@ const (
 	mimoDefaultVoice = "mimo_default"
 )
 
-// parseMiMoModelVoice splits the model part as "modelId/voiceId" against the
-// single known mimo model (port of _base.js parseModelVoice for this adapter).
 func parseMiMoModelVoice(model string) (modelID, voiceID string) {
 	switch {
 	case model == "":
@@ -75,10 +71,6 @@ func parseMiMoModelVoice(model string) (modelID, voiceID string) {
 	return mimoDefaultModel, mimoDefaultVoice
 }
 
-// forwardMiMoSpeech synthesizes speech via Xiaomi MiMo's OpenAI-compatible
-// chat-completions contract: target text in role:assistant, style/language
-// instructions in role:user, voice via the top-level audio.voice field, audio
-// returned base64 in choices[0].message.audio.data.
 func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request, body []byte) {
 	var req struct {
 		Model       string `json:"model"`
@@ -309,7 +301,6 @@ func (h *MediaHandler) tryMiMoSpeechConn(
 	return nil
 }
 
-// HandleAudioTranscriptions handles /v1/audio/transcriptions.
 func (h *MediaHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(handlerutil.WithServiceKind(r.Context(), "stt"))
 	body, err := io.ReadAll(r.Body)
@@ -321,7 +312,6 @@ func (h *MediaHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.
 	h.forwardMediaRequest(w, r, body, "whisper-1", "/v1/audio/transcriptions")
 }
 
-// HandleAudioTranslations handles /v1/audio/translations.
 func (h *MediaHandler) HandleAudioTranslations(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(handlerutil.WithServiceKind(r.Context(), "stt"))
 	body, err := io.ReadAll(r.Body)

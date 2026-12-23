@@ -98,9 +98,6 @@ func TestQuotaResetRejectsAnUnknownKey(t *testing.T) {
 	}
 }
 
-// waitForKeyUsage polls the key listing until the key reports a spend, because
-// usageHistory is written after the response was sent. It is bounded so a wiring
-// failure fails fast instead of hanging, and it returns the last value it saw.
 func waitForKeyUsage(t *testing.T, env *Env, id string) int {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -115,7 +112,6 @@ func waitForKeyUsage(t *testing.T, env *Env, id string) int {
 	return last
 }
 
-// keyUsageFromList reads one key's reported spend from GET /api/keys.
 func keyUsageFromList(t *testing.T, env *Env, id string) int {
 	t.Helper()
 	res := env.Get(t, "/api/keys")

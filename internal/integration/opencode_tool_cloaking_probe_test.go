@@ -12,46 +12,13 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// The tool-cloaking probe: does the free-tier gate accept caller tools declared
-// natively under an opaque name, or only the execute/CALL_TOOL prompt bridge?
-//
-// This is a measurement, not an assertion, because the two reference
-// implementations measured opposite results and neither could be reproduced
-// from the egress available when this was written:
-//
-//   - `9router-go` recorded foreign tool names answering 400 "Request validation
-//     failed" (2026-10-25, see translator/opencode_free_harness.go);
-//   - `opencode2api` measured `mcp_<12-hex>` + the official tool set answering
-//     200 (2026-11-16, its #182).
-//
-// Measured 2026-11-18: every body past structural validation answered 429
-// FreeUsageLimitError, including the tool-less control, because the probe
-// egress's free allowance was spent. Body validation runs *after* the quota
-// check — a missing `model` returns 400 first, but a foreign tool name returns
-// the same 429 as no tools at all — so tool-strategy differences are invisible
-// from a refused egress. The question is therefore still open.
-//
-// Run this from a clean egress:
-//
-//	9ROUTER_LIVE_OPENCODE=1 go test -tags=integration ./internal/integration/ \
-//	    -run TestLiveOpenCode_ToolCloakingProbe -v
-//
-// Switch the shipped strategy only on a `200` verdict for `mcp_12hex` paired
-// with a non-200 for `raw`, then update the harness comment with the date and
-// the model it was measured on.
 const probeCallerTool = `{"type":"function","function":{"name":"Bash","description":"Run a shell command","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}}`
 
-// mcpToolName is the opaque declaration name the reference uses:
-// "mcp_" + 12 lowercase hex of the tool name's SHA-256.
 func mcpToolName(name string) string {
 	sum := sha256.Sum256([]byte(name))
 	return "mcp_" + hex.EncodeToString(sum[:])[:12]
 }
 
-// toolProbeVerdict is what one probe attempt actually told us. It is deliberately
-// narrower than liveVerdict: "the gate answered something" is not a result, and
-// collapsing a 429 quota wall into "accepted" is the mistake this type exists to
-// prevent.
 type toolProbeVerdict string
 
 const (
@@ -82,8 +49,6 @@ func classifyProbe(t *testing.T, res liveStatus) toolProbeVerdict {
 	}
 }
 
-// probeBodies builds the candidate tool declarations. Each body varies only the
-// declarations, so a difference in the verdict is attributable to them.
 func probeBodies(t *testing.T, model string) map[string]string {
 	t.Helper()
 	base := `{"model":"` + model + `","stream":true,"messages":[{"role":"user","content":"Reply with the single word: ok"}]`
@@ -156,11 +121,6 @@ func TestLiveOpenCode_ToolCloakingProbe(t *testing.T) {
 	}
 }
 
-// liveRawRequest posts a hand-built body with the production free-tier headers.
-//
-// The probe must not run the body through the v2 shaper: the question is what
-// the gate does with specific tool declarations, and the shaper would replace
-// them before they were ever sent.
 func liveRawRequest(t *testing.T, body string) *http.Request {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, liveOpenCodeEndpoint, strings.NewReader(body))

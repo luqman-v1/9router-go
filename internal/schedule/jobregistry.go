@@ -12,16 +12,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// JobRegistry is the background job registry from issue #2708 (OmniRoute
-// src/lib/jobRegistry): one tick loop drives every registered periodic job,
-// records each run in job_runs, and GET /api/jobs reads the result. The
-// registry owns *when*; each handler owns *how*, the same split the ping
-// Scheduler uses.
-//
-// Jobs live in plain ticks, not a scheduler library. The store is injected
-// (JobStore) so this package stays database-free — the same dependency
-// direction scheduler.go already keeps.
-
 const (
 	JobStatusSuccess = "success"
 	JobStatusFailure = "failure"
@@ -121,7 +111,6 @@ func EnvEnabled(envFlag string, defaultWhenUnset bool) bool {
 	return false
 }
 
-// envDefaultFromConfig reads config.envDefault (absent -> true).
 func envDefaultFromConfig(config json.RawMessage) bool {
 	var cfg struct {
 		EnvDefault *bool `json:"envDefault"`
@@ -160,9 +149,6 @@ func NewJobRegistry(store JobStore) *JobRegistry {
 	}
 }
 
-// Register persists the job and keeps its handler in memory. Re-registering
-// an existing id refreshes the scheduling fields but never overwrites the
-// stored enabled toggle nor createdAt.
 func (r *JobRegistry) Register(ctx context.Context, def JobDef) error {
 	if r == nil || r.Store == nil {
 		return fmt.Errorf("job registry: nil store")
@@ -231,12 +217,6 @@ func (r *JobRegistry) Register(ctx context.Context, def JobDef) error {
 	return nil
 }
 
-// Tick runs one pass over the registered jobs. A cron job fires when its
-// expression matches the current minute and has not fired for it; an interval
-// job fires on the first tick and again once its interval has elapsed. The
-// minute/last-run marks are written when the job comes due, so a slow handler
-// cannot re-fire itself inside the same window — and a run skipped by the
-// re-entrancy guard is still charged to its window.
 func (r *JobRegistry) Tick(ctx context.Context) {
 	if r == nil || r.Store == nil {
 		return
@@ -274,9 +254,6 @@ func (r *JobRegistry) Tick(ctx context.Context) {
 	}
 }
 
-// runJob executes one due job with the re-entrancy guard, then records the
-// run. Recording is best-effort: a persistence failure must not turn a
-// completed handler into a failed job.
 func (r *JobRegistry) runJob(ctx context.Context, id string, now time.Time) {
 	r.mu.Lock()
 	if r.running[id] {
@@ -329,8 +306,6 @@ func (r *JobRegistry) runJob(ctx context.Context, id string, now time.Time) {
 	}
 }
 
-// runHandlerSafely turns a panicking handler into a failed run instead of
-// killing the tick loop's goroutine.
 func runHandlerSafely(ctx context.Context, handler JobHandler) (records int, err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -340,8 +315,6 @@ func runHandlerSafely(ctx context.Context, handler JobHandler) (records int, err
 	return handler(ctx)
 }
 
-// Run ticks until ctx is cancelled. The first tick runs immediately so an
-// interval job fires once at boot (the auto-backup boot-pass contract).
 func (r *JobRegistry) Run(ctx context.Context) {
 	interval := r.Interval
 	if interval <= 0 {

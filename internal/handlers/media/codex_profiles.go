@@ -45,8 +45,6 @@ type CodexProfilesHandler struct{}
 // NewCodexProfilesHandler returns a CodexProfilesHandler.
 func NewCodexProfilesHandler() *CodexProfilesHandler { return &CodexProfilesHandler{} }
 
-// codexProfilesDir is the Codex CLI home. It resolves per call so a test (or a
-// service account with a different HOME) sees its own tree.
 func codexProfilesDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -66,16 +64,12 @@ func validCodexProfileModel(model string) bool {
 	return trimmed != "" && len(trimmed) <= 256 && !codexProfileModelForbidden.MatchString(trimmed)
 }
 
-// codexProfile is one listed profile.
 type codexProfile struct {
 	Name    string `json:"name"`
 	Model   string `json:"model"`
 	Command string `json:"command"`
 }
 
-// codexProfilePath joins a validated name onto the codex dir. The name's
-// character class excludes separators and dots, so the join cannot escape the
-// directory even if a future caller loosens the validation.
 func codexProfilePath(dir, name string) string {
 	return filepath.Join(dir, name+codexProfileSuffix)
 }
@@ -85,8 +79,6 @@ func codexProfilePath(dir, name string) string {
 // a hand-edited or foreign file simply yields no model.
 var codexProfileModelRE = regexp.MustCompile(`(?m)^\s*model\s*=\s*["']([^"'\n]+)["']`)
 
-// HandleProfiles serves GET /api/cli-tools/codex-profiles: every
-// ~/.codex/<name>.config.toml except config.toml, sorted by name.
 func (h *CodexProfilesHandler) HandleProfiles(w http.ResponseWriter, r *http.Request) {
 	dir, err := codexProfilesDir()
 	if err != nil {
@@ -124,14 +116,11 @@ func (h *CodexProfilesHandler) HandleProfiles(w http.ResponseWriter, r *http.Req
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"profiles": profiles})
 }
 
-// codexProfileRequest is the POST and DELETE body.
 type codexProfileRequest struct {
 	Name  string `json:"name"`
 	Model string `json:"model"`
 }
 
-// HandleCreateProfile serves POST /api/cli-tools/codex-profiles: writes (or
-// rewrites) ~/.codex/<name>.config.toml selecting the model.
 func (h *CodexProfilesHandler) HandleCreateProfile(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
@@ -183,7 +172,6 @@ func (h *CodexProfilesHandler) HandleCreateProfile(w http.ResponseWriter, r *htt
 	})
 }
 
-// HandleDeleteProfile serves DELETE /api/cli-tools/codex-profiles.
 func (h *CodexProfilesHandler) HandleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {

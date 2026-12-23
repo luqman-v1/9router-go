@@ -13,10 +13,6 @@ import (
 	"9router/proxy/internal/combos/smart"
 )
 
-// seedSmartNode inserts a custom provider node, a connection for it and one
-// custom model under its prefix. That is the shape the feature exists for: a
-// model the operator registered by hand on their own endpoint, addressed as
-// "<prefix>/<model>".
 func seedSmartNode(t *testing.T, rawDB *sql.DB, nodeID, prefix, modelID string) {
 	t.Helper()
 	if _, err := rawDB.Exec(

@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// The Codex tier list is ranked against a fixed label set, so the write path
-// must store only labels the router can rank: an unknown label would sit in the
-// row forever, ranking nothing, and still be echoed back as if configured.
-
 func TestApplyCodexPlanOrderUpdateNormalizes(t *testing.T) {
 	updates := map[string]any{
 		"codexPlanOrderTiers": []any{"Pro", " free ", "pro", "bogus", "", "go", 42},

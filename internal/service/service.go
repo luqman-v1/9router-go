@@ -1,7 +1,3 @@
-// Package service installs the gateway as an autostart service so it comes
-// back after a reboot: a systemd user unit on systemd Linux, a launchd agent
-// on macOS, an OpenRC/runit service where those inits run, a cron @reboot
-// entry everywhere else, and a scheduled task or per-user Run key on Windows.
 package service
 
 import (
@@ -34,10 +30,6 @@ const (
 // ErrNotInstalled is returned when no autostart entry exists to remove.
 var ErrNotInstalled = errors.New("9router-go autostart is not installed")
 
-// Test seams. CI only runs one OS, so the live host facts detection and the
-// Windows guard depend on are read through these instead of the runtime
-// directly; tests swap them to drive every OS, privilege, and init branch from
-// a single runner. They are package-private and never exported.
 var (
 	goos = runtime.GOOS
 	// userHomeDir resolves the home directory the user-scoped backends write
@@ -221,9 +213,6 @@ func Detect() Backend {
 	}
 }
 
-// hasSystemd reports whether this Linux host is actually supervised by
-// systemd. The /run/systemd/system directory is the authority: a stray
-// systemctl shim elsewhere must not select this backend.
 func hasSystemd() bool {
 	if lookPath("systemctl") == "" {
 		return false
@@ -246,9 +235,6 @@ func hasCron() bool {
 	return lookPath("crontab") != ""
 }
 
-// run runs a helper command, returning its combined output for diagnostics.
-// It is a var so tests can observe and stub supervisor calls without touching
-// the real init system.
 var run = func(name string, args ...string) (string, error) {
 	cmd := exec.Command(name, args...)
 	hideCommandWindow(cmd)
@@ -259,9 +245,6 @@ var run = func(name string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-// appendSubcommand places forwarded global flags before the subcommand so
-// urfave/cli parses them (e.g. `--rtk=true start` or `--rtk=true serve`)
-// instead of rejecting them after the subcommand.
 func appendSubcommand(args []string, sub string) []string {
 	out := make([]string, 0, len(args)+1)
 	out = append(out, args...)
@@ -269,8 +252,6 @@ func appendSubcommand(args []string, sub string) []string {
 	return out
 }
 
-// commandLine joins the executable and args for display and for unit files
-// that take a plain command line.
 func commandLine(exe string, args []string) string {
 	parts := make([]string, 0, len(args)+1)
 	parts = append(parts, quoteArg(exe))

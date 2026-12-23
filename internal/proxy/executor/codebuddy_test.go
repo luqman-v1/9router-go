@@ -486,7 +486,6 @@ func TestSSEToOpenAIJSON_RepeatedArgumentDeltaAppends(t *testing.T) {
 	}
 }
 
-// escapeJSONArg renders s as the body of a JSON string literal.
 func escapeJSONArg(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b[1 : len(b)-1])

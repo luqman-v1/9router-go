@@ -11,9 +11,6 @@ import (
 	"9router/proxy/internal/proxy/executor/mcodelease"
 )
 
-// newMinimaxLeaseRequest builds the request a lease connection arrives with:
-// the connection's data carries authType mcode-lease, and the stored APIKey is
-// the placeholder the dashboard writes for a connection that owns no token.
 func newMinimaxLeaseRequest(t *testing.T) *Request {
 	t.Helper()
 	return &Request{

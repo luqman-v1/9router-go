@@ -8,16 +8,12 @@ import (
 	"testing"
 )
 
-// goGenAIAPIError mirrors google.golang.org/genai's APIError, the type its
-// iterateResponseStream decodes a non-`data:` frame into.
 type goGenAIAPIError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Status  string `json:"status"`
 }
 
-// parseGoGenAIStream mirrors the SDK's framing: `data:` frames are payloads,
-// anything else must decode as one APIError object.
 func parseGoGenAIStream(t *testing.T, body []byte) []goGenAIAPIError {
 	t.Helper()
 	var apiErrors []goGenAIAPIError
@@ -175,7 +171,6 @@ type errStreamBoom struct{}
 
 func (errStreamBoom) Error() string { return "connection reset by peer" }
 
-// errAfterReader yields data once, then the error.
 type errAfterReader struct {
 	data string
 	err  error

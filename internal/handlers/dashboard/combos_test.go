@@ -14,9 +14,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// seedConnection inserts one providerConnections row so the auto free-tier
-// combo has a reachable provider to draw models from. The id is derived from
-// the provider so a test can seed several providers without a key collision.
 func seedConnection(t *testing.T, db *sql.DB, provider string) {
 	t.Helper()
 	if _, err := db.Exec(

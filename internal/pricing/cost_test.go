@@ -257,8 +257,6 @@ func TestMatchPricingPattern(t *testing.T) {
 	}
 }
 
-// matchPricingPatternSplit is the implementation this function replaced, kept
-// only to prove the in-place walk answers identically.
 func matchPricingPatternSplit(pattern, model string) bool {
 	parts := strings.Split(pattern, "*")
 	if len(parts) == 1 {
@@ -478,9 +476,6 @@ func TestGetPricingForModel_SuffixFallback(t *testing.T) {
 	}
 }
 
-// modelpricingFor resolves a base id through the exact path so the expected
-// value is the table entry itself, not a hand-copied literal that can drift
-// from tables.go.
 func modelpricingFor(model string) ModelPricing {
 	p, ok := resolvePricingExact("openai", model)
 	if !ok {

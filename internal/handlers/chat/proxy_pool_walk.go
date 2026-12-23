@@ -16,9 +16,6 @@ import (
 	internalproxy "9router/proxy/internal/proxy"
 )
 
-// proxyEgressProbeTimeout bounds the reachability dial on the failure path. It
-// is short because the client is already waiting: a proxy that has not accepted
-// a TCP connection in this long is not going to serve the retry either.
 const proxyEgressProbeTimeout = 3 * time.Second
 
 // proxyWalkBudget bounds the whole walk. A pool (or rotation across hundreds of
@@ -26,19 +23,12 @@ const proxyEgressProbeTimeout = 3 * time.Second
 // window the last upstream answer is returned.
 const proxyWalkBudget = 180 * time.Second
 
-// maxProxyWalkSteps caps total egress retries per request as a safety bound.
 const maxProxyWalkSteps = 1024
 
-// walkPoolOnFreeTierRefusal retries a refused OpenCode free-tier attempt (or a
-// dead proxy socket) across both remaining URLs in the current pool AND other
-// active pools when provider-level pool rotation is configured.
 func (h *ChatHandler) walkPoolOnFreeTierRefusal(f forwardRequestParams, connObj *models.ProviderConnection, first error) error {
 	return h.walkPoolOnFreeTierRefusalWithExcluded(f, connObj.ID, connObjName(connObj), connObjEmail(connObj), nil, first)
 }
 
-// walkPoolOnFreeTierRefusalFor is walkPoolOnFreeTierRefusal without a stored
-// *models.ProviderConnection row, for the synthesized keyless no-auth lane
-// (ConnectionID "default") and combo candidates.
 func (h *ChatHandler) walkPoolOnFreeTierRefusalFor(f forwardRequestParams, connID, connName, connEmail string, first error) error {
 	return h.walkPoolOnFreeTierRefusalWithExcluded(f, connID, connName, connEmail, nil, first)
 }
@@ -135,10 +125,6 @@ func (h *ChatHandler) walkPoolOnFreeTierRefusalWithExcluded(
 	return err
 }
 
-// walkPoolCache memoises the proxy-pool rows one walk reads, so the number of
-// statements per request follows the pool count rather than the attempt count.
-// A pool binding is stable within a request; an empty entry means "read, and
-// there was nothing usable", which the walk treats the same as a miss.
 type walkPoolCache map[string]*db.ProxyPool
 
 func (c walkPoolCache) get(h *ChatHandler, poolID string) (*db.ProxyPool, error) {
@@ -153,10 +139,6 @@ func (c walkPoolCache) get(h *ChatHandler, poolID string) (*db.ProxyPool, error)
 	return pool, nil
 }
 
-// advanceWalkTarget records the just-failed proxy URL and selects the next
-// egress: first any remaining unrefused URL in the current pool, and once the
-// current pool is exhausted (immediately true for single-URL "Imported ..."
-// pools), the next active pool from provider-level pool rotation.
 func (h *ChatHandler) advanceWalkTarget(
 	provider string,
 	connData *ConnectionData,
@@ -201,9 +183,6 @@ func (h *ChatHandler) advanceWalkTarget(
 	}
 }
 
-// parkAndClassifyWalkableError parks the failed proxy in per-provider cooldown
-// when appropriate and reports whether the failure belongs to the egress (so
-// walking to the next proxy/pool can recover it).
 func (h *ChatHandler) parkAndClassifyWalkableError(
 	ctx context.Context,
 	provider string,
@@ -233,8 +212,6 @@ func (h *ChatHandler) parkAndClassifyWalkableError(
 	return false
 }
 
-// isProxyTransportError recognises dial/tunnel failures on a proxied attempt
-// immediately without spending an extra TCP probe dial.
 func isProxyTransportError(err error) bool {
 	if err == nil {
 		return false
@@ -275,8 +252,6 @@ func isProxyTransportError(err error) bool {
 	return false
 }
 
-// isTypedTransportFailure reports whether err is a connection-level failure the
-// standard library names with a sentinel or a syscall error.
 func isTypedTransportFailure(err error) bool {
 	if errors.Is(err, syscall.ECONNREFUSED) ||
 		errors.Is(err, syscall.ECONNRESET) ||
@@ -300,8 +275,6 @@ func writerCommitted(w http.ResponseWriter) bool {
 	return false
 }
 
-// proxyEgressIsDead reports whether the proxy this request just used cannot be
-// dialled at all.
 func (h *ChatHandler) proxyEgressIsDead(ctx context.Context, connData *ConnectionData) bool {
 	if connData == nil || connData.ResolvedProxyURL == "" {
 		return false

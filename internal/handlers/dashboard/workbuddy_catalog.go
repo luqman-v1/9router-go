@@ -34,13 +34,11 @@ var workbuddyMediaOnlyTags = map[string]bool{
 	"text-to-video": true, "image-to-video": true,
 }
 
-// workbuddyModelItem is one catalogue row as the dashboard serves it.
 type workbuddyModelItem struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
 
-// fetchWorkbuddyModels reads the account's live catalogue from /v3/config.
 func fetchWorkbuddyModels(ctx context.Context, data string) ([]workbuddyModelItem, error) {
 	token := workbuddyTokenFromData(data)
 	if token == "" {
@@ -116,8 +114,6 @@ func parseWorkbuddyCatalog(raw []byte) []workbuddyModelItem {
 	return nil
 }
 
-// workbuddyReMarshal re-encodes one decoded value so either catalogue
-// spelling (array or id-keyed object) can be decoded into its own shape.
 func workbuddyReMarshal(v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -126,7 +122,6 @@ func workbuddyReMarshal(v any) []byte {
 	return b
 }
 
-// workbuddyItemsFrom drops the media-only rows and fills in display names.
 func workbuddyItemsFrom(rows []map[string]any) []workbuddyModelItem {
 	out := make([]workbuddyModelItem, 0, len(rows))
 	for _, row := range rows {
@@ -145,9 +140,6 @@ func workbuddyItemsFrom(rows []map[string]any) []workbuddyModelItem {
 	return out
 }
 
-// isWorkbuddyMediaOnly reports whether every tag on a row is a media-only
-// tag: the gateway lists image and video surfaces in the same config, and a
-// chat client can call none of them.
 func isWorkbuddyMediaOnly(row map[string]any) bool {
 	tags, ok := row["tags"].([]any)
 	if !ok || len(tags) == 0 {
@@ -171,8 +163,6 @@ func workbuddyStringField(row map[string]any, keys ...string) string {
 	return ""
 }
 
-// workbuddyStringFieldDefault is workbuddyStringField with an explicit
-// fallback, for the rows that carry no display name at all.
 func workbuddyStringFieldDefault(row map[string]any, fallback string, keys ...string) string {
 	if v := workbuddyStringField(row, keys...); v != "" {
 		return v
@@ -180,8 +170,6 @@ func workbuddyStringFieldDefault(row map[string]any, fallback string, keys ...st
 	return fallback
 }
 
-// workbuddyTokenFromData reads the WorkBuddy credential out of a connection
-// data blob: accessToken for the device-flow login, apiKey for a pasted key.
 func workbuddyTokenFromData(data string) string {
 	if strings.TrimSpace(data) == "" {
 		return ""

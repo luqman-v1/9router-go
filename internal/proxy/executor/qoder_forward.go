@@ -23,8 +23,6 @@ import (
 // (magpie-community/plugins packages/qoder 0.2.76, commit 9e507465e).
 const qoderSilentTimeoutDefault = 120 * time.Second
 
-// qoderSilentTimeout is the package-level seam tests shorten so a silent-call
-// case does not have to wait two minutes.
 var qoderSilentTimeout = qoderSilentTimeoutDefault
 
 // ForwardQoder handles requests for Qoder using COSY signing. The chat
@@ -186,12 +184,6 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 	}
 }
 
-// runQoderAttempt performs one signed attempt: send, first-frame peek, and —
-// when the frame is not a queue signal — the stream hand-back. The attempt
-// context is cancelled by a defer, so it stays alive for the whole progressive
-// stream (execSSEStream / qoderNonStream run to completion before this
-// function returns) and is released at the end of a queued iteration before
-// the next attempt begins.
 func runQoderAttempt(
 	ctx context.Context,
 	w http.ResponseWriter,
@@ -283,13 +275,6 @@ func runQoderAttempt(
 	return nil, nil, qoderNonStream(w, req, rewoundR)
 }
 
-// qoderRewoundStreamError surfaces a failure Qoder reported inside its
-// always-SSE response.
-//
-// A non-200 envelope becomes an error chunk carrying `qoder_error`, and the
-// envelope is gone by the time this sees the stream — so the unwrapped chunk
-// is what has to be recognized. Folding it as a completion would hand the
-// client a 200 with the error text as the answer (issue #41).
 func qoderRewoundStreamError(body []byte) error {
 	for _, frame := range sseDataFrames(body) {
 		var chunk map[string]any
@@ -387,22 +372,8 @@ func qoderQueuedTimeout(modelKey string, info *qoderQueueInfo, waited time.Durat
 	}
 }
 
-// qoderQueueAttemptReserve is the time kept back from a caller's deadline so
-// the request that follows a queue window can still complete and, if it is
-// refused again, answer. Without it a window that "fits" exactly consumes the
-// whole budget and the caller learns nothing it did not already know.
 const qoderQueueAttemptReserve = 2 * time.Second
 
-// qoderQueueFitsBudget reports whether one more queue window leaves room to
-// act on the result, inside both the executor's budget and the caller's
-// deadline.
-//
-// Waiting when it cannot is what made a throttled model feel broken: Qoder
-// answers 10605 with retryAfterSeconds=30, the dashboard probe allows 45s, and
-// the gateway slept through window after window until the deadline expired —
-// so a click took 45s to learn what the first response already said. Refusing
-// here keeps the 503 and its queue reason but returns it in the time the
-// refusal took.
 func qoderQueueFitsBudget(ctx context.Context, delayMs int, waited time.Duration, maxWaitMs int) bool {
 	delay := time.Duration(delayMs) * time.Millisecond
 	if waited+delay+qoderQueueAttemptReserve > time.Duration(maxWaitMs)*time.Millisecond {

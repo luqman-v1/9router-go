@@ -18,7 +18,6 @@ const (
 	FormatYAML
 )
 
-// String names the format for error messages.
 func (f Format) String() string {
 	switch f {
 	case FormatJSONC:
@@ -155,7 +154,6 @@ func validateEdit(e Edit) error {
 	return nil
 }
 
-// splice is the only way any of the three formats changes a file.
 func splice(src []byte, start, end int, repl []byte) []byte {
 	out := make([]byte, 0, len(src)-(end-start)+len(repl))
 	out = append(out, src[:start]...)
@@ -164,10 +162,6 @@ func splice(src []byte, start, end int, repl []byte) []byte {
 	return out
 }
 
-// samePath compares two key paths element by element, including length.
-//
-// Not a join: "a.b" as one quoted key and a.b as a dotted key join to the same
-// string but are different tables (§4.2.3).
 func samePath(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -180,8 +174,6 @@ func samePath(a, b []string) bool {
 	return true
 }
 
-// lineEnd returns the index just past the newline that ends the line containing
-// off, or len(src) when the last line has no newline.
 func lineEnd(src []byte, off int) int {
 	if off < 0 {
 		off = 0
@@ -194,7 +186,6 @@ func lineEnd(src []byte, off int) int {
 	return len(src)
 }
 
-// lineStartOf returns the index of the first byte of the line containing off.
 func lineStartOf(src []byte, off int) int {
 	if off > len(src) {
 		off = len(src)
@@ -207,8 +198,6 @@ func lineStartOf(src []byte, off int) int {
 	return 0
 }
 
-// newlineFor picks the line ending new lines are written with. A file is either
-// essentially LF or essentially CRLF; a mixed one gets its dominant form.
 func newlineFor(src []byte) string {
 	if bytes.Contains(src, []byte("\r\n")) {
 		return "\r\n"
@@ -216,9 +205,6 @@ func newlineFor(src []byte) string {
 	return "\n"
 }
 
-// endsWithBlankLine reports whether src already ends with an empty line, so an
-// appended block does not add a second one. A blank line is two consecutive
-// line terminators, so strip one and look for another.
 func endsWithBlankLine(src []byte) bool {
 	s := src
 	if len(s) == 0 || s[len(s)-1] != '\n' {

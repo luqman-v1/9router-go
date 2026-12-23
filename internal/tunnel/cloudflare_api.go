@@ -10,14 +10,8 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// cloudflareAPIBase is the Cloudflare REST API root. It is a variable rather
-// than a constant so a test can point it at a local server: provisioning is
-// only observable through the requests it makes, and asserting against the
-// live API would make the suite depend on a real Cloudflare account.
 var cloudflareAPIBase = "https://api.cloudflare.com/client/v4"
 
-// cfAPITimeout bounds each Cloudflare API call. Provisioning runs inside the
-// enable request, so a hanging call would hold the dashboard's spinner.
 const cfAPITimeout = 20 * time.Second
 
 // CloudflareOptions carries the credentials for auto-provisioning. The operator
@@ -34,17 +28,8 @@ type CloudflareOptions struct {
 	Hostname string
 }
 
-// cfClient is shared so repeated provisioning calls reuse connections.
 var cfClient = &http.Client{Timeout: cfAPITimeout}
 
-// cfEnvelope is Cloudflare's standard response wrapper. Every v4 endpoint
-// answers with this shape, so one decoder covers them all.
-//
-// Result is `any` rather than a raw byte slice: encoding/json/v2 decodes a
-// []byte field from a base64 *string*, not from raw JSON, so the two-step
-// "keep it raw, decode later" pattern does not carry over. Decoding into `any`
-// costs a map the callers would have built anyway and keeps the field names
-// intact.
 type cfEnvelope struct {
 	Success bool         `json:"success"`
 	Errors  []cfError    `json:"errors"`
@@ -52,8 +37,6 @@ type cfEnvelope struct {
 	Info    cfResultInfo `json:"result_info"`
 }
 
-// cfResultInfo carries pagination on list endpoints. It is decoded but unused
-// by the provisioning paths, which only ever need the first page.
 type cfResultInfo struct {
 	Page       int `json:"page"`
 	PerPage    int `json:"per_page"`
@@ -65,16 +48,12 @@ type cfError struct {
 	Message string `json:"message"`
 }
 
-// tunnelCredentials is what a freshly created remotely-managed tunnel returns.
-// The token is the connector credential: it is what `cloudflared tunnel run
-// --token` authenticates with, and it is shown to the operator once.
 type tunnelCredentials struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Token string `json:"token"`
 }
 
-// dnsRecord is a CNAME pointing the operator's hostname at the tunnel.
 type dnsRecord struct {
 	ID      string `json:"id"`
 	Type    string `json:"type"`
@@ -223,13 +202,6 @@ func ProvisionNamedTunnel(ctx context.Context, opts CloudflareOptions, localPort
 	return creds.Token, creds.ID, nil
 }
 
-// findTunnelByName returns the id of a tunnel with this exact name, or "" when
-// none exists. Cloudflare has no get-by-name, so the account's tunnels are
-// listed and filtered.
-//
-// The list is walked page by page: an account with more than 25 tunnels would
-// otherwise have its older ones invisible, and the lookup would create a
-// duplicate of a tunnel that already exists.
 func findTunnelByName(ctx context.Context, token, accountID, name string) (string, error) {
 	var tunnels []struct {
 		ID      string `json:"id"`
@@ -248,9 +220,6 @@ func findTunnelByName(ctx context.Context, token, accountID, name string) (strin
 	return "", nil
 }
 
-// mintTunnelToken issues a fresh connector token for an existing tunnel. The
-// token is only returned at creation time, so re-using a tunnel means asking
-// for a new one.
 func mintTunnelToken(ctx context.Context, token, accountID, tunnelID string) (string, error) {
 	path := fmt.Sprintf("/accounts/%s/cfd_tunnel/%s/token", accountID, tunnelID)
 	var creds tunnelCredentials
@@ -260,9 +229,6 @@ func mintTunnelToken(ctx context.Context, token, accountID, tunnelID string) (st
 	return creds.Token, nil
 }
 
-// zoneNameByID reads back a zone's name. routeDNS needs the canonical spelling
-// to make the record name relative to it, and the operator's own input cannot
-// be trusted for that: they may have typed the hostname where the zone belongs.
 func zoneNameByID(ctx context.Context, token, zoneID string) (string, error) {
 	var zone struct {
 		ID   string `json:"id"`
@@ -278,7 +244,6 @@ func zoneNameByID(ctx context.Context, token, zoneID string) (string, error) {
 	return zone.Name, nil
 }
 
-// configureTunnelIngress declares the origin for a remotely-managed tunnel.
 func configureTunnelIngress(ctx context.Context, token, accountID, tunnelID, hostname string, localPort int) error {
 	path := fmt.Sprintf("/accounts/%s/cfd_tunnel/%s/configurations", accountID, tunnelID)
 	body := map[string]any{
@@ -337,12 +302,6 @@ func RepairTunnelIngress(ctx context.Context, opts CloudflareOptions, tunnelID s
 	return configureTunnelIngress(ctx, opts.APIToken, accountID, tunnelID, opts.Hostname, localPort)
 }
 
-// routeDNS creates the CNAME that sends the hostname to the tunnel.
-//
-// The record is upserted: an operator re-enabling a tunnel after a disable
-// would otherwise get a "record already exists" error and be stuck, because
-// the disable path deliberately leaves DNS alone so an existing deployment
-// keeps resolving.
 func routeDNS(ctx context.Context, opts CloudflareOptions, tunnelID string) error {
 	zoneID, err := ResolveZoneID(ctx, opts)
 	if err != nil {
@@ -403,9 +362,6 @@ func routeDNS(ctx context.Context, opts CloudflareOptions, tunnelID string) erro
 	}, nil)
 }
 
-// tunnelNameFromHostname derives a Cloudflare-safe tunnel name from a hostname.
-// Tunnel names allow lowercase letters, digits and hyphens, and a dot is not
-// one of them.
 func tunnelNameFromHostname(hostname string) string {
 	name := strings.ToLower(strings.TrimSpace(hostname))
 	name = strings.ReplaceAll(name, ".", "-")

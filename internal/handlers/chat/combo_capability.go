@@ -25,20 +25,6 @@ func isRetryableComboError(ue *upstreamError) bool {
 	return true
 }
 
-// isRequestScopedComboError reports whether the failure is about the request
-// rather than about the account. Advancing to the next member is still worth
-// trying — another provider may accept what this one rejected — but when every
-// member refuses, the first such refusal is the only failure that tells the
-// client what to change, so it is the one to return.
-//
-// The carve-outs are the statuses whose verdict is about the credential or the
-// quota, not the request: the combo's effective trigger set lists them (the
-// global default is providers.RetryableStatusCodes), so the remaining
-// connections of that account must still be tried, and a later member's 5xx
-// must stay the answer when none of them can serve. Re-sending a true
-// request-scoped 4xx to those connections cannot help: the request is what
-// was rejected. triggers is the combo's resolved set (comboFallbackTriggerSet);
-// a nil map reads every 4xx as request-scoped.
 func isRequestScopedComboError(ue *upstreamError, triggers map[int]bool) bool {
 	if ue == nil || ue.StatusCode < 400 || ue.StatusCode >= 500 {
 		return false
@@ -57,21 +43,12 @@ func isRequestScopedComboError(ue *upstreamError, triggers map[int]bool) bool {
 	return !triggers[ue.StatusCode]
 }
 
-// noteRequestScoped records the pass's first request-scoped refusal when ue is
-// one and none was recorded yet. The first wins: later members are a different
-// provider's opinion about the same request, and a 5xx from one of them says
-// nothing a client could act on.
 func noteRequestScoped(slot **upstreamError, ue *upstreamError, triggers map[int]bool) {
 	if *slot == nil && isRequestScopedComboError(ue, triggers) {
 		*slot = ue
 	}
 }
 
-// comboFallbackTriggerSet resolves the effective fallback trigger set for the
-// combo a request addresses by name: the combo's stored per-combo status
-// codes when it carries one, else the global providers.RetryableStatusCodes
-// map. A read failure fails open to the global map — the override is an
-// operator steer, not a gate.
 func (h *ChatHandler) comboFallbackTriggerSet(ctx context.Context, comboName string) map[int]bool {
 	if h.Repo == nil || comboName == "" {
 		return providers.RetryableStatusCodes
@@ -100,12 +77,6 @@ func (h *ChatHandler) comboFallbackCombos(ctx context.Context, comboName string)
 	return cfg.FallbackCombos
 }
 
-// detectNewTurn reports whether the request body starts a new conversation
-// turn. A turn boundary is the most recent plain-text user message; a request
-// whose last user-type message is a tool result continues the current turn,
-// and the combo must not switch providers mid-turn (Gemini thinking models
-// require a thought_signature on every current-turn functionCall, which only
-// the model that made the call can provide).
 func detectNewTurn(body []byte) bool {
 	var req struct {
 		Messages []struct {
@@ -129,7 +100,6 @@ func detectNewTurn(body []byte) bool {
 	return true
 }
 
-// contentHasText reports whether OpenAI message content contains plain text.
 func contentHasText(content jsontext.Value) bool {
 	var s string
 	if err := json.Unmarshal(content, &s); err == nil {
@@ -219,15 +189,10 @@ func DetectRequiredCapabilitiesMap(m map[string]any) map[string]bool {
 	return required
 }
 
-// isAssistantRole reports whether a message is a model turn, which ends the
-// current user run.
 func isAssistantRole(role string) bool {
 	return role == "assistant" || role == "model"
 }
 
-// trailingUserItems returns the trailing run of items after the last
-// assistant/model entry — the current user turn. It may span several messages
-// (text + image split across blocks).
 func trailingUserItems(arr any) []any {
 	list, ok := arr.([]any)
 	if !ok || len(list) == 0 {
@@ -247,7 +212,6 @@ func trailingUserItems(arr any) []any {
 	return list[i+1:]
 }
 
-// itemParts reads a Gemini content entry's parts field.
 func itemParts(item any) any {
 	if m, ok := item.(map[string]any); ok {
 		return m["parts"]
@@ -255,8 +219,6 @@ func itemParts(item any) any {
 	return nil
 }
 
-// scanMessage checks one message for capability requirements, covering the
-// shapes that carry media outside the standard content array.
 func scanMessage(msg any, required map[string]bool) {
 	m, ok := msg.(map[string]any)
 	if !ok {
@@ -314,7 +276,6 @@ func scanMessage(msg any, required map[string]bool) {
 	}
 }
 
-// scanContentBlocks walks a content array.
 func scanContentBlocks(content any, required map[string]bool) {
 	blocks, ok := content.([]any)
 	if !ok {
@@ -325,7 +286,6 @@ func scanContentBlocks(content any, required map[string]bool) {
 	}
 }
 
-// scanContentBlock checks a single content block for capability requirements.
 func scanContentBlock(block any, required map[string]bool) {
 	b, ok := block.(map[string]any)
 	if !ok {
@@ -358,8 +318,6 @@ func scanContentBlock(block any, required map[string]bool) {
 	}
 }
 
-// fileBlockMime digs a mime type out of the several shapes a file block uses
-// to carry its payload.
 func fileBlockMime(b map[string]any) string {
 	if ia, ok := b["input_audio"].(map[string]any); ok {
 		if format := stringOf(ia, "format"); format != "" {
@@ -382,8 +340,6 @@ func fileBlockMime(b map[string]any) string {
 	return ""
 }
 
-// addByMime maps a mime type to its capability. An empty or unknown mime is
-// ignored so an unrelated content type does not pin the combo.
 func addByMime(required map[string]bool, mime string) {
 	switch {
 	case mime == "":
@@ -399,7 +355,6 @@ func addByMime(required map[string]bool, mime string) {
 	}
 }
 
-// dataURIMime extracts the mime from a "data:<mime>;base64,..." URL.
 func dataURIMime(url string) string {
 	rest, ok := strings.CutPrefix(url, "data:")
 	if !ok {
@@ -413,7 +368,6 @@ func dataURIMime(url string) string {
 	return mime
 }
 
-// firstString returns the first key that holds a string value.
 func firstString(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if v := stringOf(m, k); v != "" {
@@ -423,7 +377,6 @@ func firstString(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// stringOf reads a string field, returning "" when absent or another type.
 func stringOf(m map[string]any, key string) string {
 	s, _ := m[key].(string)
 	return s
@@ -441,12 +394,6 @@ func ReorderByCapabilities(comboModels []string, required map[string]bool) []str
 	return reorderByCapabilities(comboModels, required, nil)
 }
 
-// reorderComboByCapabilities is ReorderByCapabilities with the request's
-// provider-node map, so a custom node's seat resolves to that node's id —
-// the spelling its declared capabilities (caps overrides, custom-model caps)
-// are stored under — instead of its display prefix, which no table knows.
-// prefixToNode maps a display prefix to the node id; nil keeps the alias-only
-// resolution of ReorderByCapabilities.
 func (h *ChatHandler) reorderComboByCapabilities(comboModels []string, required map[string]bool) []string {
 	prefixToNode, err := h.nodePrefixToIDMap()
 	if err != nil {
@@ -517,11 +464,6 @@ func capabilityTier(modelEntry string, hard, soft []string, prefixToNode map[str
 	return 0
 }
 
-// isCustomNodeEntry reports whether a "provider/model" entry dispatches
-// through a custom provider node: spelled with the node's display prefix
-// (prefixToNode hit), with the node's id (an openai-/anthropic-compatible
-// or custom-embedding id, or a registered node id), so both combo seat
-// spellings are covered.
 func isCustomNodeEntry(modelEntry string, prefixToNode map[string]string) bool {
 	prefix, _ := splitProviderModel(modelEntry)
 	key := strings.ToLower(strings.TrimSpace(prefix))
@@ -540,29 +482,15 @@ func isCustomNodeEntry(modelEntry string, prefixToNode map[string]string) bool {
 	return false
 }
 
-// modelEntryCaps resolves the capability block for a "provider/model" entry.
 func modelEntryCaps(modelEntry string) providers.Capabilities {
 	return modelEntryCapsMapped(modelEntry, nil)
 }
 
-// modelEntryCapsMapped is modelEntryCaps with the provider-node map: the
-// entry's provider is resolved to the id it dispatches through (node id for
-// a custom prefix, canonical id for a registry alias) before the lookup, so
-// declarations stored under that id are visible. A nil map keeps alias-only
-// resolution.
 func modelEntryCapsMapped(modelEntry string, prefixToNode map[string]string) providers.Capabilities {
 	_, model := splitProviderModel(modelEntry)
 	return providers.GetCapabilitiesForModel(entryProviderID(modelEntry, prefixToNode), model)
 }
 
-// comboRespectsStoredOrder reports whether this combo asked to skip the
-// rotation strategy and walk its stored model list in order. The flag lives in
-// the combo's own strategy row (settings.comboStrategies[name]) so it can
-// differ per combo, the same place smartPolicy and sessionSticky live.
-//
-// A settings read that fails is treated as "not set" rather than as an error:
-// the caller is mid-request with a combo to route, and the rotation strategy
-// is the behaviour every combo had before the flag existed.
 func (h *ChatHandler) comboRespectsStoredOrder(ctx context.Context, comboName string) bool {
 	if h.Repo == nil || comboName == "" {
 		return false

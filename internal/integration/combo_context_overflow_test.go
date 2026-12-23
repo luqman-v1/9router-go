@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// #338: a combo member that is simply too small for the request must not end the
-// turn. When a provider answers 400 because the prompt exceeds that model's
-// context window, the request says nothing about the account — the same prompt
-// sent to a larger member of the same combo succeeds. Returning the 400 to the
-// client made the operator's fallback useless exactly when it was needed.
 const contextOverflowBody = `{"error":{"type":"invalid_request_error","message":"This model's maximum context length is 65536 tokens, however you requested 91234 tokens (91000 in your prompt; 0 for the completion). Please reduce your prompt.","code":"context_length_exceeded"}}`
 
 func TestComboAdvancesPastAModelTooSmallForTheRequest(t *testing.T) {

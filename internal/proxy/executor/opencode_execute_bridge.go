@@ -7,20 +7,8 @@ import (
 	"strings"
 )
 
-// The execute bridge carries caller tool calls through models that can only
-// emit calls to declared tool names (glm measured live 2026-10-25: it narrates
-// and stops instead of calling an undeclared name, while deepseek and mimo
-// emit the call directly). Such models are instructed — in the session tool
-// protocol the translator injects — to wrap a caller tool call as the declared
-// execute tool with code "CALL_TOOL <tool-name> <json-arguments>". The bridge
-// rewrites that back into a plain call to the caller's tool name on the way
-// out, so the client only ever sees its own spelling. The return trip needs no
-// rewriting: the inference gate accepts history tool_calls to undeclared names.
 const openCodeCallToolPrefix = "CALL_TOOL "
 
-// parseOpenCodeCallTool decodes the execute-code convention: a tool name
-// followed by a valid JSON argument object. Anything else is left alone so a
-// genuine Code Mode execute call passes through verbatim.
 func parseOpenCodeCallTool(code string) (tool, args string, ok bool) {
 	s := strings.TrimSpace(code)
 	if !strings.HasPrefix(s, openCodeCallToolPrefix) {
@@ -39,9 +27,6 @@ func parseOpenCodeCallTool(code string) (tool, args string, ok bool) {
 	return tool, args, true
 }
 
-// bridgeOpenCodeExecuteToolCallsJSON rewrites execute/CALL_TOOL tool calls in
-// a non-streaming chat completion body. It returns the input untouched when
-// nothing matches.
 func bridgeOpenCodeExecuteToolCallsJSON(data []byte) []byte {
 	var obj map[string]any
 	if json.Unmarshal(data, &obj) != nil {
@@ -88,8 +73,6 @@ func bridgeOpenCodeExecuteToolCallsJSON(data []byte) []byte {
 	return out
 }
 
-// codeFromArgumentsJSON reads the {"code": ...} payload out of an execute
-// call's arguments string.
 func codeFromArgumentsJSON(raw string) string {
 	var payload struct {
 		Code string `json:"code"`
@@ -100,9 +83,6 @@ func codeFromArgumentsJSON(raw string) string {
 	return payload.Code
 }
 
-// sseToolCallFragment is the streaming tool_calls delta shape; only the
-// fields the bridge decision needs are decoded, and passthrough lines are
-// never re-serialized from them.
 type sseToolCallFragment struct {
 	Index    *int   `json:"index"`
 	ID       string `json:"id"`
@@ -124,9 +104,6 @@ type sseChunk struct {
 	Choices []sseChoice `json:"choices"`
 }
 
-// pendingExecuteCall assembles one execute-wrapped call whose fragments are
-// held back until the call settles, then either rewritten (CALL_TOOL) or
-// replayed verbatim.
 type pendingExecuteCall struct {
 	choiceIndex int
 	callIndex   int
@@ -135,10 +112,6 @@ type pendingExecuteCall struct {
 	rawLines    []string
 }
 
-// openCodeExecuteBridgeWriter rewrites execute/CALL_TOOL streaming calls.
-// Lines without tool_calls pass through byte-for-byte; tool_call fragments of
-// an execute call are held until the stream finishes ([DONE] or a finish
-// chunk) and then emitted as one complete rewritten call each.
 type openCodeExecuteBridgeWriter struct {
 	http.ResponseWriter
 	lineBuf string
@@ -208,8 +181,6 @@ func cutLine(s string) (line, rest string, found bool) {
 	return "", s, false
 }
 
-// Limit lookahead to one small frame. Non-plain events and larger frames pass
-// through unchanged: line-based rewriting cannot preserve their semantics.
 const maxExecuteBridgeFrameBytes = 64 << 10
 
 func (w *openCodeExecuteBridgeWriter) writeFrameLine(line string) error {
@@ -364,8 +335,6 @@ func (w *openCodeExecuteBridgeWriter) raw(line string) error {
 	return err
 }
 
-// noteTrailing updates trailingNL after a write: the count of newlines at the
-// tail of line, added to the previous count when line is entirely newlines.
 func (w *openCodeExecuteBridgeWriter) noteTrailing(line string) {
 	trail := 0
 	end := len(line)
@@ -403,9 +372,6 @@ func (w *openCodeExecuteBridgeWriter) replayEntry(entry *pendingExecuteCall) err
 	return nil
 }
 
-// flushPending emits every held call: rewritten when its assembled code parses
-// as the CALL_TOOL convention, verbatim otherwise. Finish lines held last keep
-// their trailing position.
 func (w *openCodeExecuteBridgeWriter) flushPending(rewrite bool) error {
 	type flushEntry struct {
 		key  int
@@ -472,15 +438,12 @@ func (w *openCodeExecuteBridgeWriter) writeRewrittenCall(entry *pendingExecuteCa
 	return w.raw("data: " + string(encoded) + "\n\n")
 }
 
-// Flush forwards to the underlying writer when it supports http.Flusher; held
-// calls stay buffered until the stream completes.
 func (w *openCodeExecuteBridgeWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
-// sseDataPayload returns the JSON text of a "data: ..." line, if it is one.
 func sseDataPayload(line string) (string, bool) {
 	trimmed := strings.TrimRight(line, "\r\n")
 	if !strings.HasPrefix(trimmed, "data:") {

@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// ---------- ollama cloud: GET /api/usage + POST /api/me ----------
-
 // ollamaRatioQuota mirrors upstream ratioQuota: `usage` is a 0..1 ratio, and
 // no absolute `remaining` is set because the UI reads remainingPercentage.
 func ollamaRatioQuota(ratio float64, resetAt string) map[string]any {
@@ -68,8 +66,6 @@ func addUTCMonths(t time.Time, months int) time.Time {
 	return time.Date(year, month, min(t.Day(), lastDay), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
 }
 
-// Ollama Cloud endpoints. Vars, not consts, so tests can point them at a
-// local server.
 var (
 	ollamaUsageURL   = "https://ollama.com/api/usage"
 	ollamaMeURL      = "https://ollama.com/api/me"
@@ -160,11 +156,6 @@ func fetchOllamaUsage(ctx context.Context, apiKey string) usageResult {
 	return usageResult{plan: plan, quotas: quotas}
 }
 
-// ollamaBalanceQuotas parses https://ollama.com/api/balance into the quota
-// table: the session (5h) and weekly (7d) remaining percentages with their
-// reset timestamps, the USD allowance window, and purchased credits.
-// Best-effort — a missing or malformed balance leaves the table empty so the
-// caller keeps its "no usage limits" message.
 func ollamaBalanceQuotas(ctx context.Context, apiKey string, quotas map[string]any) {
 	headers := map[string]string{
 		"Authorization": "Bearer " + strings.TrimSpace(apiKey),

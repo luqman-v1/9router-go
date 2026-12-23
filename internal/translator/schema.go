@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// cleanGeminiSchema recursively removes JSON Schema Draft 7/8 keywords
-// that Google's Protobuf parser rejects for function declarations.
 func cleanGeminiSchema(schema map[string]any) {
 	if schema == nil {
 		return
@@ -286,17 +284,8 @@ func cleanGeminiSchema(schema map[string]any) {
 	}
 }
 
-// stringIntConstraints are JSON Schema integer-ish keywords that tool
-// generators sometimes emit as strings ("1") instead of numbers. Gemini's
-// protobuf schema rejects non-integer values here, so coerce them to int.
-// minLength/maxLength/minItems/maxItems are legitimate Gemini constraints once
-// they carry integer values, so they were removed from the blanket-strip list
-// above instead of being deleted outright.
 var stringIntConstraints = []string{"minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum"}
 
-// parseStringIntConstraints coerces any string-encoded integer constraints on
-// the given schema node to real integers. Non-string values and strings that
-// are not valid integers are left untouched.
 func parseStringIntConstraints(schema map[string]any) {
 	for _, k := range stringIntConstraints {
 		v, ok := schema[k]
@@ -313,8 +302,6 @@ func parseStringIntConstraints(schema map[string]any) {
 	}
 }
 
-// stringItems is the permissive placeholder Gemini accepts for an array whose
-// items carry nothing usable. Always a fresh map: the recursion below mutates it.
 func stringItems() map[string]any { return map[string]any{"type": "string"} }
 
 // normalizeArrayItems reduces whatever an array carries under `items` to a
@@ -348,8 +335,6 @@ func normalizeArrayItems(raw any) map[string]any {
 	}
 }
 
-// inferItemsType fills in a missing `type` from the keys the item schema does
-// carry. anyOf/oneOf are left alone: flattening them may pick a different type.
 func inferItemsType(items map[string]any) {
 	if _, hasType := items["type"]; hasType {
 		return

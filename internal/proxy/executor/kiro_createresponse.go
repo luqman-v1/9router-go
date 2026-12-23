@@ -42,8 +42,6 @@ var kiroRuntimeRegions = map[string]bool{
 	"eu-central-1": true,
 }
 
-// kiroCreateResponseMode reads NINEROUTER_KIRO_CREATE_RESPONSE then
-// KIRO_CREATE_RESPONSE. Values: auto (default), always, off.
 func kiroCreateResponseMode() string {
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv("NINEROUTER_KIRO_CREATE_RESPONSE")))
 	if mode == "" {
@@ -55,8 +53,6 @@ func kiroCreateResponseMode() string {
 	return mode
 }
 
-// kiroCreateResponseEndpoint builds the /v1/responses URL for a region. A
-// region outside the validated runtime set falls back to us-east-1.
 func kiroCreateResponseEndpoint(region string) string {
 	region = strings.TrimSpace(region)
 	if !kiroRuntimeRegions[region] {
@@ -370,9 +366,6 @@ func buildKiroCreateResponseHeaders(token string, psd map[string]any, body []byt
 	return headers
 }
 
-// executeKiroCreateResponse performs the CreateResponse call. A non-nil
-// response is returned for any HTTP answer (ok or not); nil means a network
-// failure. That distinction drives the "always" mode call site.
 func executeKiroCreateResponse(ctx context.Context, client *http.Client, url string, headers map[string]string, body []byte) (*http.Response, error) {
 	resp, err := proxy.SendOnce(ctx, client, http.MethodPost, url, headers, body)
 	if err != nil {

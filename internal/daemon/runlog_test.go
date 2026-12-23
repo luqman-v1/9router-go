@@ -196,8 +196,6 @@ func TestBindFailureSeenReadsOnlyTheTail(t *testing.T) {
 	}
 }
 
-// paddedLine is one line of the wide test log: the number left-aligned in a
-// fixed width, so the log has a known size without a random payload.
 func paddedLine(i, width int) string {
 	return strconv.Itoa(i) + strings.Repeat("x", width-len(strconv.Itoa(i)))
 }
@@ -212,9 +210,6 @@ func writeLog(t *testing.T, content string) {
 	}
 }
 
-// appendLog builds a log of exactly size bytes that ends with line. The filler is
-// real log lines rather than raw padding: `logs` reads by line, so a fixture with
-// no newlines would not exercise the path a user actually hits.
 func appendLog(t *testing.T, line string, size int64) {
 	t.Helper()
 	if err := os.MkdirAll(Dir(), 0755); err != nil {

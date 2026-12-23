@@ -13,16 +13,6 @@ import (
 	"9router/proxy/web"
 )
 
-// The dashboard bundle is served from the gateway itself, so the bytes cross
-// the operator's own link. These tests pin the pre-compression contract:
-// a client that accepts gzip or brotli must get a compressed body with the
-// matching Content-Encoding, and a client that accepts neither must get the
-// original file intact.
-//
-// The variants are produced by `web/scripts/precompress.ts` at build time, so
-// they exist in web/dist next to the originals.
-
-// assetPath returns the dist-relative path of the built JavaScript bundle.
 func assetPath(t *testing.T) string {
 	t.Helper()
 	entries, err := os.ReadDir("dist/assets")

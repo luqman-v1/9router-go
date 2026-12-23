@@ -188,7 +188,6 @@ func TestOriginOnly(t *testing.T) {
 	}
 }
 
-// writeFixture creates a file and any missing parents in a test's temp tree.
 func writeFixture(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

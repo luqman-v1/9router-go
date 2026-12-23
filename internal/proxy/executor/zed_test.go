@@ -16,9 +16,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// zedTestJWT builds an unsigned JWT whose payload carries the given exp claim.
-// The gateway never verifies the signature, so the payload is all the expiry
-// logic under test can read.
 func zedTestJWT(t *testing.T, exp int64) string {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{"exp": exp})
@@ -29,8 +26,6 @@ func zedTestJWT(t *testing.T, exp int64) string {
 	return enc([]byte(`{"alg":"HS256"}`)) + "." + enc(payload) + ".sig"
 }
 
-// zedProbe is a fake Zed cloud: it mints LLM tokens, records the shape of both
-// auth layers, and answers /completions from a scripted responder.
 type zedProbe struct {
 	t   *testing.T
 	srv *httptest.Server
@@ -121,7 +116,6 @@ func (p *zedProbe) config() *providers.ProviderConfig {
 	}
 }
 
-// zedClaudeSSE is a minimal but real-shaped Anthropic Messages stream.
 const zedClaudeSSE = `event: message_start
 data: {"type":"message_start","message":{"id":"msg_zed","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[],"usage":{"input_tokens":7,"output_tokens":1}}}
 
@@ -137,12 +131,9 @@ data: {"type":"message_stop"}
 
 `
 
-// zedChatBody is a plain OpenAI chat-completions request.
 const zedChatBody = `{"model":"claude-haiku-5-5","stream":true,"max_tokens":64,
  "messages":[{"role":"system","content":"be brief"},{"role":"user","content":"hi"}]}`
 
-// zedTestCreds returns credentials unique to one test, so the process-wide
-// token cache cannot leak a token across tests.
 func zedTestCreds(tag string) (blob string, connData map[string]any) {
 	return `{"version":2,"id":"client_token_` + tag + `","token":"acct-` + tag + `"}`,
 		map[string]any{"userId": "493663", "organizationId": "org_" + tag, "systemId": "sys_" + tag}

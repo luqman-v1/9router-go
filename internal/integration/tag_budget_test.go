@@ -12,10 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// tagBudgetEnv boots a gateway with one deepseek connection that declares the
-// tag (a tagged request routes only to connections carrying it, issue #2677)
-// and a $1 monthly ceiling on tag "team-a", the shape every test below reads
-// against.
 func tagBudgetEnv(t *testing.T) *Env {
 	t.Helper()
 	env := newEnv(t)

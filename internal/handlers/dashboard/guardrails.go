@@ -15,11 +15,8 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// maxGuardrailLogLimit bounds the audit page so a query cannot ask for every
-// row ever written.
 const maxGuardrailLogLimit = 500
 
-// HandleCreateGuardrailPolicy handles POST /api/guardrails/policies.
 func (h *DashboardHandler) HandleCreateGuardrailPolicy(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.guardrailPolicyFromBody(w, r, nil)
 	if !ok {
@@ -42,7 +39,6 @@ func (h *DashboardHandler) HandleCreateGuardrailPolicy(w http.ResponseWriter, r 
 	handlerutil.WriteJSON(w, http.StatusOK, p)
 }
 
-// HandleUpdateGuardrailPolicy handles PUT /api/guardrails/policies/{id}.
 func (h *DashboardHandler) HandleUpdateGuardrailPolicy(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -77,13 +73,6 @@ func (h *DashboardHandler) HandleUpdateGuardrailPolicy(w http.ResponseWriter, r 
 	handlerutil.WriteJSON(w, http.StatusOK, updated)
 }
 
-// HandleGetGuardrailPolicies handles GET /api/guardrails/policies.
-//
-// scope is required. With no scopeId parameter the whole scope is listed,
-// including policies bound to one provider/model/chain/key, which is what the
-// dashboard needs: those rows live under their own scope id and a scope-wide
-// read would hide them. An explicit scopeId (including an empty one) keeps the
-// exact-match behaviour the resolver uses.
 func (h *DashboardHandler) HandleGetGuardrailPolicies(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	scope := strings.TrimSpace(query.Get("scope"))
@@ -112,7 +101,6 @@ func (h *DashboardHandler) HandleGetGuardrailPolicies(w http.ResponseWriter, r *
 	handlerutil.WriteJSON(w, http.StatusOK, policies)
 }
 
-// HandleDeleteGuardrailPolicy handles DELETE /api/guardrails/policies/{id}.
 func (h *DashboardHandler) HandleDeleteGuardrailPolicy(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -126,7 +114,6 @@ func (h *DashboardHandler) HandleDeleteGuardrailPolicy(w http.ResponseWriter, r 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
 
-// HandleListGuardrailLogs handles GET /api/guardrails/logs.
 func (h *DashboardHandler) HandleListGuardrailLogs(w http.ResponseWriter, r *http.Request) {
 	limit := 100
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -148,14 +135,8 @@ func (h *DashboardHandler) HandleListGuardrailLogs(w http.ResponseWriter, r *htt
 	handlerutil.WriteJSON(w, http.StatusOK, logs)
 }
 
-// defaultGuardrailStatsDays matches Pro's stats route: days=14 unless a
-// parseable ?days is given. The 1-90 clamp lives on the repo, so the
-// clamped value is what the response echoes.
 const defaultGuardrailStatsDays = 14
 
-// HandleGuardrailStats handles GET /api/guardrails/stats?days=N.
-// Read-only: the aggregate is answered from guardrail_logs, which the
-// request path writes; this endpoint never writes.
 func (h *DashboardHandler) HandleGuardrailStats(w http.ResponseWriter, r *http.Request) {
 	days := defaultGuardrailStatsDays
 	if raw := r.URL.Query().Get("days"); raw != "" {
@@ -171,7 +152,6 @@ func (h *DashboardHandler) HandleGuardrailStats(w http.ResponseWriter, r *http.R
 	handlerutil.WriteJSON(w, http.StatusOK, stats)
 }
 
-// guardrailPolicyFromBody parses and validates a policy payload.
 func (h *DashboardHandler) guardrailPolicyFromBody(w http.ResponseWriter, r *http.Request, id *string) (*db.GuardrailPolicy, bool) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -230,8 +210,6 @@ func (h *DashboardHandler) guardrailPolicyFromBody(w http.ResponseWriter, r *htt
 	return p, true
 }
 
-// validateGuardrailConfig rejects a config the engine could not act on, so an
-// operator never saves a policy that silently does nothing.
 func validateGuardrailConfig(raw string) error {
 	if strings.TrimSpace(raw) == "" {
 		return errEmptyGuardrailConfig

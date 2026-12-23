@@ -17,8 +17,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// ucTestEnv points every persona endpoint at fakes and shortens the poll
-// cadence so generation flows finish fast.
 func ucTestEnv(t *testing.T) (clerk *httptest.Server, api *httptest.Server) {
 	t.Helper()
 	clerkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +47,6 @@ func ucTestEnv(t *testing.T) (clerk *httptest.Server, api *httptest.Server) {
 
 var ucClerkRotations int64
 
-// ucFakeJWT builds an unverified JWT whose payload carries the claims.
 func ucFakeJWT(claims map[string]any) string {
 	payload, _ := json.Marshal(claims)
 	return "head." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
@@ -140,8 +137,6 @@ func asUcError(err error, target **ucMediaError) bool {
 	return errors.As(err, target)
 }
 
-// ucGenerationEnv fakes the persona API: a generation post answers the result
-// URL, which serves HEAD 404 until ready and then the artifact bytes.
 type ucGenerationEnv struct {
 	api          *httptest.Server
 	clerk        *httptest.Server
@@ -198,7 +193,6 @@ func ucWithGenerationEnv(t *testing.T) *ucGenerationEnv {
 	return env
 }
 
-// ucSeedHandler returns a MediaHandler with one uc-web cookie connection.
 func ucSeedHandler(t *testing.T, cookie string) *MediaHandler {
 	t.Helper()
 	database, cleanup := setupMultimodalTestDB(t)

@@ -12,21 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Per-request log omission (#2691): the Helicone-Omit-Request /
-// Helicone-Omit-Response headers stop this request's prompt/response bodies
-// from reaching the request-detail store while the request is served
-// normally. The contract under test:
-//   - the usageHistory row (tokens, cost, provider, latency) is written the
-//     same way — budgets read it and must not under-count an omitted request;
-//   - the request detail row still exists (status, tokens, latency) with the
-//     omitted bodies replaced by the "[omitted by request]" marker, so the
-//     dashboard payload view explains the gap instead of looking like a bug;
-//   - each header omits only its own body;
-//   - an unrecognised header value omits nothing (a header that may only
-//     narrow logging must fail toward logging), and the operator's
-//     ObservabilityMode still wins: "off" logs nothing even with both
-//     headers set.
-
 const (
 	omitTestPrompt    = "top-secret-prompt-2691"
 	omitTestResponse  = "upstream-says-hi-2691"
@@ -59,8 +44,6 @@ func setupOmitUpstream(t *testing.T, database *sql.DB, status int, body string) 
 	}
 }
 
-// postOmitChatRequest sends one non-streaming chat request through the real
-// handler, with the given omit headers set.
 func postOmitChatRequest(t *testing.T, handler *ChatHandler, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	reqBody := `{"model":"deepseek/deepseek-chat","messages":[{"role":"user","content":"` + omitTestPrompt + `"}],"stream":false}`
@@ -77,10 +60,6 @@ func omitSuccessBody() string {
 	return `{"id":"resp-omit","choices":[{"message":{"content":"` + omitTestResponse + `"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`
 }
 
-// storedOmitDetail reads the detail row this test's request wrote. The filter
-// names the mock connection: a failing request can also write a row for the
-// fixture's real deepseek connection (the fallback tries it next), and that
-// row must never satisfy the assertion.
 func storedOmitDetail(t *testing.T, database *sql.DB, status string) string {
 	t.Helper()
 	var data string

@@ -25,18 +25,12 @@ import (
 	"9router/proxy/internal/webhook"
 )
 
-// reqIDNonce returns 8 hex characters from crypto/rand. crypto/rand.Read never
-// fails on the platforms this binary targets (Go 1.24+ guarantee), and a call
-// that could not read would rather repeat a suffix than fail usage logging.
 func reqIDNonce() string {
 	var b [4]byte
 	_, _ = crand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
 
-// shouldLogRequestDetail reports whether a request detail row may be written.
-// The settings row is the request's own holder, so the check costs no read of
-// its own on the request path.
 func (h *ChatHandler) shouldLogRequestDetail(ctx context.Context, isError bool) bool {
 	if h == nil || h.Repo == nil {
 		return true
@@ -54,7 +48,6 @@ func (h *ChatHandler) shouldLogRequestDetail(ctx context.Context, isError bool) 
 	return true
 }
 
-// LogUsage is the exported method to persist a usage record and update connection metadata.
 func (h *ChatHandler) LogUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
 	h.logUsage(ctx, info, usage, latencyMs, requestBody, metrics)
 }

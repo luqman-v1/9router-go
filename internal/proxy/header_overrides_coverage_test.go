@@ -112,7 +112,3 @@ func TestHeaderOverridesCaseVariantWinsOnGeminiLane(t *testing.T) {
 		t.Fatal("upstream received no request")
 	}
 }
-
-// Bedrock signs its headers, so its assertion lives in
-// TestBedrockOverrideIsSignedWithRequest (bedrock_test.go): an override that
-// arrived only after signing would be rejected by AWS.

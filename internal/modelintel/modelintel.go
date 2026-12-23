@@ -27,7 +27,6 @@ const Source = db.IntelligenceSourceArenaElo
 // (ARENA_ELO_SYNC_INTERVAL, 86400 s = daily).
 const SyncIntervalSecondsDefault = 86400
 
-// Intelligence expiry: 7 days after sync (OmniRoute EXPIRY_DAYS).
 const expiryDays = 7
 
 // SyncIntervalMs reads the configured interval in milliseconds, bounded to a
@@ -41,8 +40,6 @@ func SyncIntervalMs() int {
 	return seconds * 1000
 }
 
-// envInt is declared in fetch.go beside the other env reads.
-
 // ScoreIndex is the resolved intelligence snapshot one ordering window reads:
 // leaderboard-name → score. Candidates match through MatchScore, which
 // applies the bridging rule.
@@ -52,9 +49,6 @@ type ScoreIndex map[string]float64
 // leaderboard's general fit, absent any per-request task type.
 const CategoryDefault = "default"
 
-// leaderboardCategoryTaskMap maps an Arena leaderboard category to the task
-// categories its rows feed (OmniRoute CATEGORY_TASK_MAP). "vision" is
-// intentionally skipped — it measures no text fitness.
 var leaderboardCategoryTaskMap = map[string][]string{
 	"text": {"default", "review", "documentation", "debugging"},
 	"code": {"coding"},
@@ -93,28 +87,17 @@ type SyncResult struct {
 	Skipped    bool   `json:"skipped,omitempty"`
 }
 
-// vendorPrefixes are stripped from leaderboard model names before storing
-// (OmniRoute VENDOR_PREFIXES): "anthropic/claude-opus-4-6" →
-// "claude-opus-4-6".
 var vendorPrefixes = []string{
 	"anthropic/", "openai/", "google/", "meta/", "mistral/", "deepseek/",
 	"xai/", "cohere/", "qwen/", "alibaba/", "nvidia/", "01-ai/", "zerox/",
 	"together/", "fireworks/", "perplexity/", "ai21/",
 }
 
-// effortWords are the effort tokens a trailing parenthesised display-name
-// suffix may fold into the id (OmniRoute EFFORT_WORDS): "Claude Opus 5.5
-// (High)" → "claude-opus-5.5-high".
 var effortWords = map[string]bool{
 	"high": true, "low": true, "medium": true,
 	"xhigh": true, "max": true, "thinking": true,
 }
 
-// normalizeModelName cleans a leaderboard model name: lowercase, drop the
-// trailing harness annotation ("gpt-5.6-sol-xhigh (codex-harness)" — it
-// describes the scaffold, not the model; OmniRoute HARNESS_ANNOTATION_RE),
-// strip one known vendor prefix. HF display names are slugified (fold the
-// effort word) before they reach this, so an effort suffix survives there.
 func normalizeModelName(rawName string) string {
 	name := strings.ToLower(strings.TrimSpace(rawName))
 	if open := strings.LastIndex(name, "("); open >= 0 && strings.HasSuffix(name, ")") {
@@ -128,9 +111,6 @@ func normalizeModelName(rawName string) string {
 	return name
 }
 
-// stripVersionSuffix drops trailing dotted versions: "kimi-k2.6" →
-// "kimi-k2", "qwen3.7.2" → "qwen3" (OmniRoute stripVersionSuffix, the
-// bridging rule's second tier).
 func stripVersionSuffix(id string) string {
 	for {
 		dot := strings.LastIndex(id, ".")
@@ -141,7 +121,6 @@ func stripVersionSuffix(id string) string {
 	}
 }
 
-// isVersionTail reports whether s is a dotted numeric run ("2", "6", "2.5").
 func isVersionTail(s string) bool {
 	if s == "" {
 		return false

@@ -28,7 +28,6 @@ const (
 	DefaultBudgetWindowMs = 60 * 60 * 1000
 )
 
-// budgetWindow returns the configured window in milliseconds.
 func budgetWindow(cfg db.ComboStrategy) int {
 	if cfg.BudgetWindowMs > 0 {
 		return cfg.BudgetWindowMs
@@ -36,7 +35,6 @@ func budgetWindow(cfg db.ComboStrategy) int {
 	return DefaultBudgetWindowMs
 }
 
-// comboBudgetKey separates one combo's counter from another's.
 func comboBudgetKey(comboName string) string {
 	if comboName == "" {
 		return "__default__"
@@ -44,9 +42,6 @@ func comboBudgetKey(comboName string) string {
 	return comboName
 }
 
-// comboBudgetExhausted reports whether the combo has already spent its call
-// ceiling inside the current window, and prunes expired windows as a side
-// effect of the same lock.
 func (h *ChatHandler) comboBudgetExhausted(ctx context.Context, comboName string) bool {
 	settings := h.settingsForRequest(ctx)
 	if settings == nil {
@@ -76,12 +71,6 @@ func (h *ChatHandler) comboBudgetExhausted(ctx context.Context, comboName string
 	return entry.Count >= cfg.BudgetCalls
 }
 
-// recordComboBudgetCall charges one request against the combo's window.
-//
-// Called after the combo is admitted, so the count reflects dispatched
-// requests rather than offered ones. A request that every member refused
-// still consumed the operator's budget intent, so it is charged here too —
-// the caller records on the path that already knows a dispatch happened.
 func (h *ChatHandler) recordComboBudgetCall(ctx context.Context, comboName string) {
 	settings := h.settingsForRequest(ctx)
 	if settings == nil {
@@ -130,12 +119,6 @@ func (h *ChatHandler) recordComboBudgetCall(ctx context.Context, comboName strin
 	}
 }
 
-// comboBudgetCounter is one combo's spend inside one window.
-//
-// WindowMs is the window this entry was created under, carried on the entry
-// rather than re-read from settings: another combo's prune pass compares
-// against *its* window, so an entry that recorded its own window is expired on
-// its own terms instead of a neighbour's.
 type comboBudgetCounter struct {
 	WindowStart time.Time
 	WindowMs    int

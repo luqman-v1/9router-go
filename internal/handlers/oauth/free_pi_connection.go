@@ -90,7 +90,6 @@ func (h *OAuthHandler) saveFreePiConnection(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// freePiConnection loads one connection row.
 func (h *OAuthHandler) freePiConnection(connID string) (*models.ProviderConnection, error) {
 	if h.Repo == nil {
 		return nil, errors.New("no repository configured")
@@ -105,9 +104,6 @@ func (h *OAuthHandler) freePiConnection(connID string) (*models.ProviderConnecti
 	return conn, nil
 }
 
-// freePiConnectionToken reads the bearer credential off a connection row. The
-// device flow writes it under both apiKey and accessToken; a manually created
-// connection may carry only one.
 func freePiConnectionToken(conn *models.ProviderConnection) string {
 	if conn == nil {
 		return ""

@@ -1,9 +1,5 @@
 package middleware
 
-// The per-client-IP ceiling: a second scope the same limiter serves, so a
-// caller holding several keys cannot spend a fresh budget per key while every
-// one of them stays under its own limit.
-
 import (
 	"context"
 	"net/http"
@@ -32,14 +28,10 @@ type IPLimits struct {
 	Concurrency int
 }
 
-// Armed reports whether any IP axis is configured.
 func (l IPLimits) Armed() bool {
 	return l.PerMinute > 0 || l.PerHour > 0 || l.PerDay > 0 || l.Concurrency > 0
 }
 
-// spansForIP builds the request windows for an IP ceiling. It is a separate
-// function from spansFor because the axis names differ: an operator reading a
-// 429 has to be able to tell a key ceiling from a host ceiling.
 func (l IPLimits) spansForIP(minute time.Duration) []windowSpan {
 	spans := make([]windowSpan, 0, 3)
 	if l.PerMinute > 0 {
@@ -58,12 +50,6 @@ func (l IPLimits) spansForIP(minute time.Duration) []windowSpan {
 // can never collide with a key id or a provider id.
 func IPScopeKey(ip string) string { return "ip:" + ip }
 
-// AcquireIP admits a request under the per-IP ceiling. It shares the same maps
-// and the same admit test as the key path, so the two cannot disagree about
-// whether a request is admissible.
-//
-// A zero timeout means "test once and refuse", which is the behaviour every
-// unconfigured install would get if the gate ran at all.
 func (rl *RateLimiter) AcquireIP(ctx context.Context, ip string, limits IPLimits, timeout time.Duration) (waited time.Duration, ok bool) {
 	if rl == nil || ip == "" || !limits.Armed() {
 		return 0, true
@@ -71,10 +57,6 @@ func (rl *RateLimiter) AcquireIP(ctx context.Context, ip string, limits IPLimits
 	return rl.acquireScoped(ctx, IPScopeKey(ip), limits.spansForIP(rl.window), limits.Concurrency, timeout)
 }
 
-// acquireScoped is the shared admission path for a namespaced slot: the IP
-// axis and the provider axis both need "test every window, claim a slot, park
-// or refuse", and duplicating it would let the two drift apart on the order in
-// which they consume a stamp.
 func (rl *RateLimiter) acquireScoped(ctx context.Context, key string, spans []windowSpan, concurrency int, timeout time.Duration) (waited time.Duration, ok bool) {
 	start := time.Now()
 	if rl.tryAdmitSpans(key, spans, concurrency) {
@@ -137,9 +119,6 @@ func (rl *RateLimiter) acquireScoped(ctx context.Context, key string, spans []wi
 	return time.Since(start), false
 }
 
-// rejectIPRateLimited answers an IP refusal with the same 429 shape the key
-// path uses, so a client's retry logic needs no special case, plus a body that
-// names the host ceiling rather than a key one.
 func rejectIPRateLimited(w http.ResponseWriter, ip string) {
 	// The IP is deliberately not logged: it is client-supplied data that would
 	// end up in a log an operator may ship elsewhere. The scope is enough to

@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// stealthErrorLine is the exact in-band error event OpenRouter relayed for
-// its dead Stealth downstream (from production requestDetails): HTTP 200,
-// an empty choices array, and the failure inside `error`.
 const stealthErrorLine = `data: {"id":"gen-1791132819-r2vSMPOQN6gHjNzP3jCk","object":"chat.completion.chunk","created":1791132819,"model":"stealth/space-bunny-alpha","provider":"Stealth","choices":[],"error":{"code":502,"message":"JSON error injected into SSE stream","metadata":{"error_type":"provider_unavailable"}}}`
 
 func TestDetectInbandSSEError(t *testing.T) {

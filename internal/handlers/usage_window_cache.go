@@ -10,40 +10,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// usageWindowCache memoizes the raw-history aggregate for a sub-day usage
-// window so a polling dashboard stops re-reading every row in the window.
-//
-// The dashboard polls /api/usage/stats every five seconds. A `24h` window holds
-// ~85k usageHistory rows after a day of traffic, and folding all of them
-// measured 372 ms per poll. Pushing the fold into SQL GROUP BY did not help
-// (178-207 ms: the temp b-tree SQLite builds for GROUP BY costs as much as the
-// Go-side fold, and a covering index bought ~8% while adding +57% to every
-// insert). The rows that cross the window boundary on a 5s tick are a rounding
-// error, so re-reading the whole window every 5s is almost entirely wasted work.
-//
-// Instead the aggregate for a window is built once and then advanced from a
-// delta: read MAX(timestamp) — a covering-index seek on idx_uh_ts, O(log n) at
-// any table size — and fold in only the rows that are new. A sliding window also
-// has to drop the rows that aged out of it, so a read advances the aggregate in
-// both directions. Measured against the same data, twelve 24h polls drop from
-// ~1500 ms of scanning to ~12 ms.
-//
-// Correctness rests on four properties, each checked rather than assumed:
-//
-//   - Timestamps are RFC3339 in UTC with a fixed format, so lexicographic order
-//     equals chronological order and a (since, until] range neither drops nor
-//     repeats a row.
-//   - An entry is keyed by the window's shape (see windowShape), and the
-//     window's own lower bound is tracked separately, so a cached aggregate can
-//     never outlive the window it describes.
-//   - Folding runs oldest-first, and unfolding newest-first, which is the exact
-//     reverse. Float addition is not associative, and a cost total that drifts in
-//     its last digits reads as a billing error.
-//   - A watermark that moves backwards means the history was truncated, restored
-//     or replaced. That entry is rebuilt rather than advanced.
-//
-// A cold cache, a rebuilt window, or a rewound watermark costs exactly what the
-// handler cost before this cache existed, so the worst case is unchanged.
 const (
 	// usageCacheTTL bounds how long an untouched entry is served. The dashboard
 	// stops polling when the tab is hidden, so without this a window left open
@@ -56,12 +22,6 @@ const (
 	usageCacheMaxEntries = 32
 )
 
-// windowShape names a sub-day window for the aggregate cache.
-//
-// It is decided in resolveUsagePeriod rather than reconstructed from the window's
-// start afterwards, because that is where the difference is actually known: the
-// instant alone does not distinguish "starts at midnight" from "24 hours ago",
-// even though the two must be cached differently.
 type windowShape struct {
 	// anchoredStart is set for a window whose start is fixed, such as `today`.
 	// Every poll in that period shares the one instant, so the entry is keyed on
@@ -84,8 +44,6 @@ func slidingShape(width time.Duration) windowShape {
 	return windowShape{width: width}
 }
 
-// key identifies the entry this window may share with others. Two windows with
-// one key hold the same rows.
 func (s windowShape) key() string {
 	switch {
 	case s.anchoredStart != "":
@@ -97,10 +55,6 @@ func (s windowShape) key() string {
 	}
 }
 
-// rawTotals is the numeric part of one bucket. The display fields the response
-// carries (provider display name, account name, key name) are applied by the
-// handler after folding, because they are derived from connections and nodes
-// that change independently of the ledger.
 type rawTotals struct {
 	requests         int
 	errors           int
@@ -128,9 +82,6 @@ func (t *rawTotals) add(row db.UsageHistoryRow, promptTok, complTok, cachedTok i
 	}
 }
 
-// rawMeta is the identifying data a bucket needs to be rendered. Without it a
-// cache hit could only carry totals, and the response would lose the model,
-// provider, account and key labels the dashboard groups by.
 type rawMeta struct {
 	rawModel     string
 	provider     string
@@ -139,14 +90,6 @@ type rawMeta struct {
 	endpoint     string
 }
 
-// rawAggregate is the fold of one window's usageHistory rows.
-//
-// Bucket keys are the composite keys the response builds, so folding the map
-// into the response is a straight copy rather than a second round of key
-// composition — with one exception, byAccount, whose response key embeds the
-// friendly account name. That name is resolved from the connection list, which
-// is not part of the ledger, so the cache keys the account bucket by connection
-// id and the handler re-keys it while applying names.
 type rawAggregate struct {
 	byProvider map[string]*rawTotals
 	byModel    map[string]*rawTotals
@@ -185,13 +128,10 @@ func bucket(m map[string]*rawTotals, key string) *rawTotals {
 	return t
 }
 
-// accountKey composes the byAccount bucket key from ledger-only fields.
 func accountKey(model, provider, connectionID string) string {
 	return model + "\x00" + provider + "\x00" + connectionID
 }
 
-// apiKeyBucketKey composes the byApiKey bucket key. The empty and "***" stored
-// values are the same bucket: every request served without a key.
 func apiKeyBucketKey(apiKey string) string {
 	if apiKey == "" || apiKey == "***" {
 		return "local-no-key"
@@ -251,12 +191,6 @@ func (a *rawAggregate) foldRow(row db.UsageHistoryRow) {
 	}
 }
 
-// unfoldRow removes one row's contribution, for a row that aged out of a sliding
-// window.
-//
-// Rows arrive newest-first so that the values are subtracted in the reverse of
-// the order they were added, which keeps the float sum from drifting further
-// than the fold did.
 func (a *rawAggregate) unfoldRow(row db.UsageHistoryRow) {
 	promptTok, complTok := translator.ResolveTokensCounts([]byte(row.Tokens), row.PromptTokens, row.CompletionTokens)
 	cachedTok := int64(translator.CachedTokensFromJSON([]byte(row.Tokens)))
@@ -336,13 +270,6 @@ func subtractFrom(t *rawTotals, row db.UsageHistoryRow, promptTok, complTok, cac
 	t.cost -= row.Cost
 }
 
-// subtractOutOfWindow removes the contribution of the rows that aged out of a
-// sliding window, so a `24h` window read every five seconds reports the totals
-// it would have reported had it been re-folded from scratch.
-//
-// The rows that left the window are the ones the cache already folded, and they
-// are still in the table because usageHistory is never pruned. Reading them back
-// and subtracting is exact: the same per-row values go down as went up.
 func (a *rawAggregate) subtractOutOfWindow(repo *db.Repo, oldCutoff, newCutoff string) error {
 	if newCutoff <= oldCutoff {
 		return nil
@@ -359,7 +286,6 @@ func (a *rawAggregate) subtractOutOfWindow(repo *db.Repo, oldCutoff, newCutoff s
 	return nil
 }
 
-// rawWindowEntry is one cached window.
 type rawWindowEntry struct {
 	agg *rawAggregate
 	// watermark is the newest timestamp this aggregate has folded in. It is read
@@ -373,11 +299,6 @@ type rawWindowEntry struct {
 	fetchedAt time.Time
 }
 
-// rawWindowCache caches one aggregate per window shape.
-//
-// Entries are mutex-guarded because the dashboard's five-second poll and a
-// manual refresh overlap in practice, and two goroutines folding the same delta
-// into the same aggregate would double-count it.
 type rawWindowCache struct {
 	mu      sync.Mutex
 	entries map[string]*rawWindowEntry
@@ -385,14 +306,6 @@ type rawWindowCache struct {
 
 var rawWindows rawWindowCache
 
-// getRawWindow returns an immutable snapshot of the folded aggregate for window,
-// building it on a miss and advancing it from a delta otherwise.
-//
-// The snapshot is a copy, and the caller must treat it as read-only. The cached
-// aggregate itself is mutated in place by the next reader, so returning the
-// live pointer would let applyRawAggregate walk a map while a concurrent poll
-// is folding rows into it — which shows up as a response that reports some of a
-// delta and not the rest.
 func (c *rawWindowCache) getRawWindow(repo *db.Repo, window usagePeriod) (*rawAggregate, error) {
 	key := window.shape.key()
 	if key == "" {
@@ -457,8 +370,6 @@ func (c *rawWindowCache) getRawWindow(repo *db.Repo, window usagePeriod) (*rawAg
 	return snapshotOf(entry.agg), nil
 }
 
-// rebuild folds the whole window from scratch and installs it as the entry.
-// The caller must hold c.mu.
 func (c *rawWindowCache) rebuild(repo *db.Repo, key, cutoff string, now time.Time) (*rawAggregate, error) {
 	agg, err := c.rebuildAgg(repo, key, cutoff, now)
 	if err != nil {
@@ -467,12 +378,6 @@ func (c *rawWindowCache) rebuild(repo *db.Repo, key, cutoff string, now time.Tim
 	return snapshotOf(agg), nil
 }
 
-// rebuildAgg folds the whole window and stores it as the live cache entry.
-//
-// The watermark is read before the rows, deliberately: a row written between
-// the two reads is newer than the watermark, so the next delta re-reads it and
-// nothing is silently dropped. Reading it afterwards would skip exactly that
-// row.
 func (c *rawWindowCache) rebuildAgg(repo *db.Repo, key, cutoff string, now time.Time) (*rawAggregate, error) {
 	watermark, err := repo.GetUsageHistoryWatermark()
 	if err != nil {
@@ -500,14 +405,6 @@ func (c *rawWindowCache) rebuildAgg(repo *db.Repo, key, cutoff string, now time.
 	return agg, nil
 }
 
-// snapshotOf copies an aggregate so a caller can read it while the next request
-// mutates the cached one.
-//
-// The copy is a handful of buckets — one per provider, model, account and key in
-// the window — so it costs nothing next to the fold it protects. Sharing the
-// live aggregate instead would mean a response is built from a map that a
-// concurrent poll is writing into, which surfaces as a total that counts part
-// of a delta and not the rest.
 func snapshotOf(a *rawAggregate) *rawAggregate {
 	if a == nil {
 		return nil
@@ -536,13 +433,8 @@ func copyBuckets(m map[string]*rawTotals) map[string]*rawTotals {
 	return out
 }
 
-// resetUsageWindowCache drops every cached window. Tests use it to observe a
-// cold cache; production never calls it.
 func resetUsageWindowCache() {
 	rawWindows.mu.Lock()
 	rawWindows.entries = nil
 	rawWindows.mu.Unlock()
 }
-
-// displayProviderName resolves a stored provider id to its configured display
-// name, falling back to the id when the node has no name of its own.

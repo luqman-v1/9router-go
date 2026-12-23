@@ -453,7 +453,6 @@ func TestCLIToolPostResolvesMissingKeyToTheFirstActiveKey(t *testing.T) {
 	}
 }
 
-// cliKeyWrittenFiles reads back every config file the adapter wrote under home.
 func cliKeyWrittenFiles(t *testing.T, home, id string) []string {
 	t.Helper()
 	var out []string

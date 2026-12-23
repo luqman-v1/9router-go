@@ -9,7 +9,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// countDecodedBodies swaps the holder's decode seam for a counting one.
 func countDecodedBodies(t *testing.T) *int {
 	t.Helper()
 	orig := unmarshalChatBody

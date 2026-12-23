@@ -43,10 +43,6 @@ type ProviderNodeAvailabilityResponse struct {
 	URLSuffix ProviderNodeFieldAvailability `json:"urlSuffix"`
 }
 
-// HandleCheckProviderNodeAvailability checks a candidate prefix and URL suffix
-// against the same owners the create handler will reject. It is advisory: the
-// create route still checks again, because another request can claim a value
-// after this response.
 func (h *DashboardHandler) HandleCheckProviderNodeAvailability(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

@@ -28,8 +28,6 @@ func claudeRecoveryLockData() string {
 		`"modelLock_` + claudeRecoverySonnet + `":"` + future + `"}`
 }
 
-// serveClaudeUsage answers both Claude reads the fetcher makes: the usage
-// document and the seat profile.
 func serveClaudeUsage(t *testing.T, usageBody string) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,8 +133,6 @@ func TestClaudeUsageRecoveryReleasesOnlyResetWindows(t *testing.T) {
 	}
 }
 
-// unexpiredStamp reports whether a data blob field still carries a deadline in
-// the future, the way the chat selector reads a lock or an account cooldown.
 func unexpiredStamp(data map[string]any, key string) bool {
 	stamp, ok := data[key].(string)
 	if !ok {

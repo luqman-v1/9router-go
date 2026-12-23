@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// seedScopedBackup rows: two providers, so a provider-scoped download can be
-// told apart from a full one.
 func seedScopedBackup(t *testing.T, repo *db.Repo) {
 	t.Helper()
 	stmts := []string{

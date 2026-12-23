@@ -10,19 +10,12 @@ import (
 
 const modelLockPrefix = "modelLock_"
 
-// modelLockDataKey builds the JSON key used to store a model lock in the
-// providerConnections.data blob. Matches Next.js flat field key format
-// so dashboard can read modelLock_* fields across shared DB.
 func modelLockDataKey(model string) string {
 	// Quote the path segment so a model containing '.', '"', '[', ']' etc.
 	// is treated as a literal key name, not JSON path syntax.
 	return "$.\"" + modelLockPrefix + model + "\""
 }
 
-// LockConnectionModel stores a per-connection model lock in the
-// providerConnections.data JSON blob using SQLite json_set().
-// Also stores backoffLevel. Matches Next.js markAccountUnavailable.
-// The stored data is readable by the shared Next.js dashboard.
 func (r *Repo) LockConnectionModel(ctx context.Context, connID, model string, durationSec int, backoffLevel int) error {
 	lockedUntil := time.Now().UTC().Add(time.Duration(durationSec) * time.Second).Format(time.RFC3339)
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -79,15 +72,10 @@ func ConnectionErrorStatus(rawData string) (int, time.Time) {
 	return int(status), at
 }
 
-// RecordConnectionError stores the error message, status, and backoffLevel on
-// the connection row for dashboard visibility without setting an account-level
-// rateLimitedUntil cooldown.
 func (r *Repo) RecordConnectionError(ctx context.Context, connID string, status int, errText string, backoffLevel int) error {
 	return r.RecordConnectionScopedError(ctx, connID, "", "", status, errText, backoffLevel)
 }
 
-// RecordConnectionScopedError stores the error message, status, model, and source
-// on the connection row for dashboard visibility without setting rateLimitedUntil.
 func (r *Repo) RecordConnectionScopedError(ctx context.Context, connID, model, source string, status int, errText string, backoffLevel int) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	lastError := map[string]any{
@@ -178,10 +166,6 @@ func (r *Repo) ClearConnectionRateLimit(ctx context.Context, connID string) erro
 	return nil
 }
 
-// ClearConnectionModelLocks drops every per-model lock a connection carries,
-// leaving the rest of its data alone. A renewed credential makes the old
-// locks moot: without this an account that was parked for a ban or a mute
-// stays parked even after the operator re-authenticates.
 func (r *Repo) ClearConnectionModelLocks(ctx context.Context, connID string) error {
 	var rawData string
 	if err := r.db.QueryRowContext(ctx, "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData); err != nil {
@@ -208,9 +192,6 @@ func (r *Repo) ClearConnectionModelLocks(ctx context.Context, connID string) err
 	return r.UpdateConnectionData(ctx, connID, string(encoded))
 }
 
-// IsConnectionModelLocked checks whether the given connection has an active
-// modelLock_<model> field in its data JSON blob. Returns true when the
-// timestamp is in the future.
 func (r *Repo) IsConnectionModelLocked(ctx context.Context, connID, model string) (bool, error) {
 	var rawData string
 	err := r.db.QueryRowContext(ctx, "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
@@ -242,9 +223,6 @@ func (r *Repo) IsConnectionModelLocked(ctx context.Context, connID, model string
 	return time.Now().UTC().Before(t), nil
 }
 
-// UnlockConnectionModel removes a per-connection model lock by setting
-// modelLock_<model> to null and resetting backoffLevel to 0.
-// Matches Next.js clearAccountError behavior.
 func (r *Repo) UnlockConnectionModel(ctx context.Context, connID, model string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := r.db.ExecContext(ctx,
@@ -292,8 +270,6 @@ func (r *Repo) ResetConnectionHealthState(ctx context.Context, connID string) er
 	return err
 }
 
-// GetConnectionBackoffLevel reads the backoffLevel from a connection's data.
-// Returns 0 when not set or on error.
 func (r *Repo) GetConnectionBackoffLevel(ctx context.Context, connID string) int {
 	var rawData string
 	err := r.db.QueryRowContext(ctx, "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
@@ -349,23 +325,6 @@ func ConnectionModelLockedData(rawData, model string) bool {
 	return locked
 }
 
-// IsProviderAvailable returns true if at least one active connection for the
-// given provider has no active modelLock_<model>. This is the connection-based
-// replacement for the old kv-based IsProviderHealthy, matching Next.js's
-// isModelLockActive + filterAvailableAccounts flow.
-// Returns true when no connections exist (optimistic default for no-auth providers).
-//
-// One statement over (data) instead of GetProviderConnections plus a
-// per-connection lock fetch: the health pre-check ran on every combo
-// candidate per pass, so an eight-connection pool paid 1 + 8 queries and 8
-// full-blob unmarshals to answer a question one scan answers. Lock fields
-// are parsed in Go — not json_extract — so a malformed blob stays "unlocked"
-// exactly as before instead of becoming a SQL error.
-//
-// A connection carrying ignoreRateLimit counts as available regardless of its
-// locks: the operator chose to ride out rate-limit windows on it, so its
-// modelLock_ fields must not make a single-connection provider look dead to
-// the combo health pre-check.
 func (r *Repo) IsProviderAvailable(ctx context.Context, provider, model string) bool {
 	if provider == "" {
 		return true
@@ -399,19 +358,6 @@ func (r *Repo) IsProviderAvailable(ctx context.Context, provider, model string) 
 	return !rowsSeen
 }
 
-// ResetProviderHealth clears modelLock_* fields on connections, matching
-// Next.js clearAccountError semantics.
-//   - provider="" and model="" → all connections
-//   - model="" → all connections for provider
-//   - both set → specific provider + model on all its connections
-//
-// The rate-limit cooldown (rateLimitedUntil, backoffLevel) is cleared by the
-// same call. It is the field the selector skips an account on, so a reset that
-// left it behind reported success while every later request still answered
-// "all in cooldown" until the original window expired. A ban park
-// (accountLockedUntil) is deliberately kept: it is an escalating-ladder
-// verdict on the account, and an operator reset must not hand a banned
-// account back to rotation.
 func (r *Repo) ResetProviderHealth(ctx context.Context, provider, model string) error {
 	if provider == "" && model == "" {
 		if err := r.clearAllModelLocks(ctx); err != nil {
@@ -431,11 +377,6 @@ func (r *Repo) ResetProviderHealth(ctx context.Context, provider, model string) 
 	return r.clearAccountCooldowns(ctx, "SELECT id, data FROM providerConnections WHERE provider = ?", provider)
 }
 
-// clearAccountCooldowns drops the rate-limit cooldown fields on the rows the
-// query names, the same fields LockConnectionRateLimit writes. Rows are
-// collected first for the reason listConnectionData documents: an open SELECT
-// holding a pool connection while the UPDATE asks for another deadlocks a
-// small pool.
 func (r *Repo) clearAccountCooldowns(ctx context.Context, query string, args ...any) error {
 	pairs, err := r.listConnectionData(query, args...)
 	if err != nil {
@@ -454,12 +395,6 @@ func (r *Repo) clearAccountCooldowns(ctx context.Context, query string, args ...
 	return nil
 }
 
-// listConnectionData drains a providerConnections id/data query and closes
-// its rows before returning. The clear*ModelLocks helpers write per row
-// (clearConnectionModelLocks / Exec), and a nested pool checkout while the
-// SELECT rows are still open can deadlock the pool the same way
-// GetProviderConnections did: the writer waits for a connection the open
-// rows will never release. Collect first, then write.
 func (r *Repo) listConnectionData(query string, args ...any) ([]struct{ id, data string }, error) {
 	rows, err := r.db.QueryContext(context.Background(), query, args...)
 	if err != nil {
@@ -544,7 +479,6 @@ func (r *Repo) clearConnectionModelLocks(ctx context.Context, id, data string) e
 	return err
 }
 
-// checkConnectionModelLock parses connection data to check if modelLock_<model> is active.
 func checkConnectionModelLock(data string, model string) bool {
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(data), &raw); err != nil {
@@ -566,7 +500,6 @@ func checkConnectionModelLock(data string, model string) bool {
 	return time.Now().UTC().Before(t)
 }
 
-// listModelLockJSONKeys returns all top-level JSON keys starting with modelLockPrefix.
 func listModelLockJSONKeys(data string) []string {
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(data), &raw); err != nil {

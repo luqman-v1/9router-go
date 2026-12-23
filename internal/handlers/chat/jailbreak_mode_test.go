@@ -8,13 +8,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Injection position and mode. The one rule these tests defend is that empty
-// fields mean "exactly what this build did before the knobs existed": a
-// preset saved by an older release, or imported from a file, must land
-// byte-identical to legacy prepend and must not migrate on read. Position
-// "append" moves the prompt after the original content; mode "chat" sends it
-// as a scripted trailing user turn instead of a system prompt.
-
 func TestInjectJailbreakPromptDefaultIsByteIdenticalToLegacyPrepend(t *testing.T) {
 	repo := newTestRepo(t)
 	if err := repo.SaveJailbreakDoc(&db.JailbreakDoc{Prompt: "CUSTOM RULES"}); err != nil {

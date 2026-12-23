@@ -11,9 +11,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// bypassData builds a connection data blob with the operator's
-// ignoreRateLimit flag. The cooldown is always present so a test that selects
-// the flagged connection proves the bypass, not an empty park.
 func bypassData(t *testing.T, ignore bool) string {
 	t.Helper()
 	until := time.Now().UTC().Add(1 * time.Hour)
@@ -31,8 +28,6 @@ func bypassData(t *testing.T, ignore bool) string {
 	return string(raw)
 }
 
-// flagOnlyData is bypassData without the preset cooldown, so a test that
-// asserts "no park was written" reads absence instead of a pre-seeded park.
 func flagOnlyData(t *testing.T, ignore bool) string {
 	t.Helper()
 	data := map[string]any{"apiKey": "sk-test-deepseek-key"}

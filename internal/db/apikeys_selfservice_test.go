@@ -7,8 +7,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// selfServiceKey is one fixture key plus the masked spelling its ledger rows
-// carry, which is what the attribution predicate matches on.
 type selfServiceKey struct {
 	id     string
 	raw    string
@@ -23,8 +21,6 @@ func newSelfServiceKey(t *testing.T, r *Repo, id, raw string) selfServiceKey {
 	return selfServiceKey{id: id, raw: raw, masked: handlerutil.MaskAPIKey(raw)}
 }
 
-// seedSelfServiceRow writes one ledger row with an explicit timestamp and
-// attribution, because InsertUsageHistory always stamps "now".
 func seedSelfServiceRow(t *testing.T, r *Repo, k selfServiceKey, ts, provider, model, endpoint string, prompt, completion int, cost float64) {
 	t.Helper()
 	if _, err := r.RawDB().Exec(

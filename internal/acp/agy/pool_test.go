@@ -16,11 +16,6 @@ import (
 	"9router/proxy/internal/acp"
 )
 
-// cancelResultWriter responds to session/prompt with a complete answer inside
-// the stdin write itself. That makes the prompt result ready before the pump
-// starts, so a caller that cancels from an emitted event exercises the race
-// where cancellation lands while the result is being delivered — not the
-// simpler ctx.Done branch.
 type cancelResultWriter struct {
 	client *Client
 }
@@ -57,10 +52,6 @@ func TestStreamPromptCancelledWhileEmittingResult(t *testing.T) {
 	}
 }
 
-// poolACP extends the fake ACP helper with a per-process call counter so a
-// test can tell that a second turn reused the worker/session instead of
-// re-spawning. It reports counts via a JSON-RPC notification that the client
-// ignores, but the counter file persists across calls within one process.
 func poolACP(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -240,8 +231,6 @@ func TestPoolCancelledTurnKeepsWorker(t *testing.T) {
 	}
 }
 
-// statusACP answers the first session/prompt with only a deferred-status
-// line, then a real answer on the next (nudge) prompt.
 func statusACP(t *testing.T, alwaysStatus bool) string {
 	t.Helper()
 	dir := t.TempDir()

@@ -6,13 +6,8 @@ import (
 	"strings"
 )
 
-// windowsTaskName is the scheduled-task name this package owns.
 const windowsTaskName = "9router-go"
 
-// windowsTaskUser resolves the account the logon task runs as. It is the
-// interactive user that ran install, never SYSTEM: a SYSTEM task reads
-// %APPDATA%\9router — a different data directory from the user's, silently.
-// It is a seam for tests.
 var windowsTaskUser = func() string {
 	for _, key := range []string{"USERNAME", "USER"} {
 		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
@@ -22,11 +17,6 @@ var windowsTaskUser = func() string {
 	return ""
 }
 
-// windowsQuoteArg quotes one argv element for the cmd.exe command line
-// schtasks stores in its /tr value. strconv.Quote (used for the POSIX targets)
-// escapes backslashes, which cmd.exe does not understand: it would see
-// "C:\\Program Files\\9router-go.exe" as a path it cannot run. An element
-// without spaces or tabs is safe verbatim.
 func windowsQuoteArg(arg string) string {
 	if arg == "" {
 		return `""`
@@ -37,10 +27,6 @@ func windowsQuoteArg(arg string) string {
 	return `"` + arg + `"`
 }
 
-// windowsCommandLine joins the executable and args into the single command
-// line schtasks /tr expects, using cmd.exe quoting rather than POSIX shell
-// quoting. It is deliberately separate from commandLine, which stays correct
-// for the sh, cron, OpenRC, runit, and systemd targets.
 func windowsCommandLine(exe string, args []string) string {
 	parts := make([]string, 0, len(args)+1)
 	parts = append(parts, windowsQuoteArg(exe))
@@ -108,17 +94,6 @@ func statusWindowsTask() (Info, bool) {
 	}, true
 }
 
-// windowsTaskRunning states whether the task is executing right now. It asks
-// PowerShell for the TaskState as a number instead of matching "Running" in
-// schtasks output, which is localised: on a non-English Windows that literal
-// never appears, so `service status` reported Active: false for a task that
-// was running. Casting the enum to int is itself locale-independent — the
-// enum's ordinal values (Running=4) are fixed by the CIM type, not by the UI
-// language, and PS 5.1 ships on every supported Windows.
-//
-// known is false when the probe itself could not answer — PowerShell missing,
-// or blocked by execution policy. The caller then reports an unknown active
-// state rather than the false that an absent probe used to imply.
 func windowsTaskRunning(name string) (active, known bool) {
 	quoted := strings.ReplaceAll(name, "'", "''")
 	query := "(Get-ScheduledTask -TaskName '" + quoted + "' -ErrorAction SilentlyContinue).State"

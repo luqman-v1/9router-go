@@ -109,8 +109,6 @@ func TestKiroUpstreamBody_StripsProviderPrefixAndSuffixes(t *testing.T) {
 	}
 }
 
-// kiroEventFrame builds one AWS EventStream frame. The reader in internal/providers
-// verifies both CRCs, so the fixture has to write them.
 func kiroEventFrame(eventType, payload string) []byte {
 	return providers.EncodeEventFrame(map[string]string{":event-type": eventType}, []byte(payload))
 }

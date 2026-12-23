@@ -14,13 +14,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// isSameOriginOrLocal reports whether the request originates from a same-origin
-// or loopback client, rejecting cross-site form POSTs (CSRF).
-//
-// A request that carries none of Sec-Fetch-Site, Origin or Referer cannot be
-// attributed to a browser at all — it is a local tool such as curl. It is
-// allowed here because the loopback gate has already passed and the endpoint
-// additionally demands explicit confirmation; see resetPasswordRateLimit.
 func isSameOriginOrLocal(r *http.Request) bool {
 	// Sec-Fetch-Site: browser-enforced metadata. Reject cross-site requests immediately.
 	if site := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); site == "cross-site" {
@@ -40,7 +33,6 @@ func isSameOriginOrLocal(r *http.Request) bool {
 	return true
 }
 
-// isLoopbackURLHost reports whether the URL's host is a loopback name or address.
 func isLoopbackURLHost(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -53,14 +45,6 @@ func isLoopbackURLHost(raw string) bool {
 	return host == "localhost"
 }
 
-// resetPasswordRateLimit bounds how often one peer can clear the password hash.
-//
-// The endpoint is loopback-only, but "loopback" is not the same as "trusted":
-// a same-host tunnel or reverse proxy forwards every external connection from
-// 127.0.0.1, so the address gate does not distinguish the operator from a
-// stranger. The limit does not make that case safe — nothing short of not
-// exposing the dashboard does — but it stops a single caller from clearing the
-// hash in a loop and turns an automated attempt into something the log shows.
 const (
 	resetPasswordMaxPerWindow = 3
 	resetPasswordWindow       = 10 * time.Minute
@@ -73,8 +57,6 @@ var (
 	resetPasswordSweep time.Time
 )
 
-// allowResetPassword records an attempt for peer and reports whether it is
-// within budget, plus how many whole seconds remain when it is not.
 func allowResetPassword(peer string, now time.Time) (bool, int) {
 	resetPasswordMu.Lock()
 	defer resetPasswordMu.Unlock()
@@ -117,7 +99,6 @@ func allowResetPassword(peer string, now time.Time) (bool, int) {
 	return true, 0
 }
 
-// resetPeerAddress is the bucket key: the TCP peer, never a header.
 func resetPeerAddress(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

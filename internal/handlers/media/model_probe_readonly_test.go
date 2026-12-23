@@ -1,9 +1,3 @@
-// A dashboard model probe reaches the media handlers with a probe-tagged
-// context and must observe production state without changing it. The failure
-// path already refused to lock accounts on a probe; the success path had the
-// mirror defect and erased the very backoff a real failure had recorded, so
-// one click of "Test" undid production cooldown state. These two cases pin
-// both directions of the gate: a probe keeps the lock, real traffic clears it.
 package media
 
 import (
@@ -21,8 +15,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// setupNvidiaTTS seeds one nvidia connection pointed at mock and returns the
-// handler, the repo and the live connection.
 func setupNvidiaTTS(t *testing.T) (*MediaHandler, *db.Repo, *chat.ModelInfo, *chat.ConnectionData, *http.Request) {
 	t.Helper()
 

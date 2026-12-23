@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// seedRunTaggedUsage writes one usageHistory row tagged with runTag, the way
-// the chat usage bundle persists the client's x-omniroute-session-id (#2712).
 func seedRunTaggedUsage(t *testing.T, repo *db.Repo, runTag, model string, prompt, completion int, cost float64) {
 	t.Helper()
 	if _, err := repo.RawDB().Exec(

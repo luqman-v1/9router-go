@@ -13,12 +13,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// The #2713 transparent stream-recovery tests drive ForwardOpenAI only, so
-// the same files compile and fail behaviourally on a tree without the
-// feature: the env switches below are inert strings there, the stream is
-// relayed once, and the assertions on the retry/continuation wire fail.
-
-// chatSSEFrames renders chat-completions delta frames as one SSE body.
 func chatSSEFrames(frames ...string) string {
 	var b strings.Builder
 	for _, f := range frames {

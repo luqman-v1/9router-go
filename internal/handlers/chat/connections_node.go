@@ -49,8 +49,6 @@ func CompatibleNodeLaneURL(provider, apiType, baseURL string) string {
 	return base + lane
 }
 
-// compatibleNodeNeedsVersionPrefix reports whether a base URL carries no path
-// beyond its authority, so the /v1 prefix is still missing.
 func compatibleNodeNeedsVersionPrefix(base string) bool {
 	_, rest, found := strings.Cut(base, "://")
 	if !found {
@@ -60,13 +58,6 @@ func compatibleNodeNeedsVersionPrefix(base string) bool {
 	return strings.Trim(path, "/") == ""
 }
 
-// compatibleNodeLanes are the routes a custom node baseUrl may already name.
-// A base ending in one of them is an endpoint, not a prefix. The list is the
-// parent's chatCompletionsURL route table rather than only the three lanes this
-// function appends: a node that already stored /v1/chat, /v1/completions or an
-// Ollama-shaped /api/chat was dialled as configured before this rule existed,
-// and appending a lane behind one of those would turn a working node into a
-// doubled path.
 var compatibleNodeLanes = []string{
 	"/chat/completions", "/messages", "/responses", "/completions",
 	"/chat", "/embeddings", "/api/chat", "/api/generate",
@@ -109,10 +100,6 @@ func compatibleNodeLane(provider, apiType string) string {
 // whose upstream speaks the Responses API (upstream resolveOpenAICompatibleApiType).
 const compatibleAPITypeResponses = "responses"
 
-// nodeWireOf returns the wire contract of the custom node type behind a
-// provider id ("anthropic-compatible-<id>" → the "anthropic-compatible"
-// entry) and whether the id is a compatible node at all. The map's keys are
-// mutually exclusive prefixes, so the match is deterministic.
 func nodeWireOf(provider string) (providers.NodeWire, bool) {
 	for nodeType, wire := range providers.CompatibleNodeWires {
 		if strings.HasPrefix(provider, nodeType+"-") {
@@ -122,10 +109,6 @@ func nodeWireOf(provider string) (providers.NodeWire, bool) {
 	return providers.NodeWire{}, false
 }
 
-// isCompatibleNodeProvider reports whether a provider id belongs to a custom
-// endpoint the operator registered, matching the node shapes the create
-// handler composes (provider_node_id.go) — derived from
-// providers.CompatibleNodeWires so detection cannot outgrow the wire table.
 func isCompatibleNodeProvider(provider string) bool {
 	_, ok := nodeWireOf(provider)
 	return ok
@@ -215,9 +198,6 @@ func ChatCompletionsURL(baseURL string) string {
 	}
 }
 
-// isVersionPrefix reports whether a path segment is only an API version, as in
-// "/v1", "/v2", or Gemini's "/v1beta". Anything else names an endpoint of its
-// own and must not be treated as a prefix.
 func isVersionPrefix(segment string) bool {
 	rest, ok := strings.CutPrefix(segment, "v")
 	if !ok {
@@ -227,7 +207,6 @@ func isVersionPrefix(segment string) bool {
 	return isDigits(digits)
 }
 
-// isDigits reports whether s is non-empty and every character is an ASCII digit.
 func isDigits(s string) bool {
 	for _, r := range s {
 		if r < '0' || r > '9' {

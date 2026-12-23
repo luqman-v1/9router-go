@@ -130,10 +130,6 @@ func filterMessages(msgs []any, opts FilterOptions) ([]any, bool) {
 	return pruned, true
 }
 
-// filterContentBlocks keeps the blocks an OpenAI provider accepts and drops
-// the thinking ones. A message whose content was emptied carries an empty
-// text block instead, so the turn stays valid. The bool reports whether any
-// block was dropped or rewritten.
 func filterContentBlocks(parts []any, opts FilterOptions) ([]any, bool) {
 	filtered := make([]any, 0, len(parts))
 	changed := false
@@ -268,9 +264,6 @@ func pruneEmptyMessages(msgs []any) ([]any, bool) {
 	return kept, changed
 }
 
-// normalizeTools converts the tool declarations to the OpenAI shape and drops
-// an empty tool list, which some providers reject. The bool reports whether
-// the tool list changed.
 func normalizeTools(body map[string]any, opts FilterOptions) bool {
 	tools, ok := body["tools"].([]any)
 	if !ok || len(tools) == 0 {
@@ -350,8 +343,6 @@ func normalizeTools(body map[string]any, opts FilterOptions) bool {
 	return true
 }
 
-// normalizeToolChoice converts the Claude tool_choice shape to the OpenAI one.
-// The bool reports whether the choice changed.
 func normalizeToolChoice(body map[string]any) bool {
 	choice, ok := body["tool_choice"].(map[string]any)
 	if !ok {

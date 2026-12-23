@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// postgresTables is the PostgreSQL mirror of coreSchema() plus
-
 // postgresAdditiveColumns is the PG mirror of goOnlyColumns. Added
 // idempotently on every boot; the upstream Next.js app ignores them.
 var postgresAdditiveColumns = []pgAdditiveColumn{
@@ -122,9 +120,6 @@ type pgTableDef struct {
 	indexes    []string
 }
 
-// postgresSupersededIndexes are dropped before the CREATE INDEX pass so an
-// install that ran an older build does not keep paying to maintain an index
-// no query reads any more. Mirrors supersededIndexes in schema.go.
 var postgresSupersededIndexes = []string{
 	"DROP INDEX IF EXISTS idx_ca_ts_prov",
 	"DROP INDEX IF EXISTS idx_ca_ts_model",
@@ -135,24 +130,10 @@ var postgresSupersededIndexes = []string{
 	"DROP INDEX IF EXISTS idx_uh_clientkey",
 }
 
-// schemaPostgres brings a PostgreSQL database to the shape the gateway
-// expects. Safe to call on every startup: every statement is
-// IF NOT EXISTS / ON CONFLICT DO NOTHING / column-presence-checked, so
-// existing user data is never touched.
-//
-// BackfillCompressionAnalytics is intentionally not invoked here: it is
-// written in SQLite dialect (INSERT OR REPLACE, PRAGMA) and worker B owns the
-// engine-portable rewrite. Skipping it on PG only delays a one-time telemetry
-// backfill; the gate that marks it done lives in _meta and stays unset.
 func schemaPostgres(ctx context.Context, db *sql.DB) error {
 	return schemaPostgresWithSeed(ctx, db, true)
 }
 
-// schemaPostgresWithSeed is the engine bootstrap with an explicit seed flag.
-// The migration CLI calls it with seed=false so an imported dump's own
-// settings/_meta rows are not shadowed by the default '{}' seed (ON CONFLICT
-// DO NOTHING would then silently discard the real values). It seeds after
-// the import instead, where the seed only fills genuinely empty databases.
 func schemaPostgresWithSeed(ctx context.Context, db *sql.DB, seed bool) error {
 	if db == nil {
 		return fmt.Errorf("postgres schema: nil db")
@@ -256,9 +237,6 @@ func pgEnsureTable(ctx context.Context, db *sql.DB, t pgTableDef) error {
 	return nil
 }
 
-// pgAddColumnIfMissing mirrors addColumnIfMissing: PG, like SQLite, forbids
-// PRIMARY KEY / UNIQUE inside ADD COLUMN, so those fragments are stripped —
-// they only take effect at CREATE TABLE time on fresh databases.
 func pgAddColumnIfMissing(ctx context.Context, db *sql.DB, table, column, definition string) error {
 	exists, err := pgColumnExists(ctx, db, table, column)
 	if err != nil {
@@ -281,10 +259,6 @@ func pgAddColumnIfMissing(ctx context.Context, db *sql.DB, table, column, defini
 	return nil
 }
 
-// pgColumnExists probes information_schema rather than a rewordable driver
-// error string. PG stores identifiers lowercase by default, so compare
-// case-insensitively — callers pass mixed-case names straight from the
-// shared schema (providerConnections, settings.id, etc.).
 func pgColumnExists(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
 	var count int
 	err := db.QueryRowContext(ctx,
@@ -298,9 +272,6 @@ func pgColumnExists(ctx context.Context, db *sql.DB, table, column string) (bool
 	return count > 0, nil
 }
 
-// pgTableExists reports whether a table is present. Case-insensitive — PG
-// stores identifiers lowercase by default and callers pass the shared
-// mixed-case names.
 func pgTableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
 	var count int
 	err := db.QueryRowContext(ctx,
@@ -313,14 +284,6 @@ func pgTableExists(ctx context.Context, db *sql.DB, table string) (bool, error) 
 	return count > 0, nil
 }
 
-// pgEnsureSQLiteCompat creates the SQLite JSON compatibility functions that
-// the gateway's query layer uses. The gateway was written against SQLite's
-// json_set/json_extract/json_valid/json()/json_each; these PL/pgSQL shims let
-// it run unchanged on PostgreSQL (PRD §4.1 option b). The same list carries
-// the lenient-CAST shims (sqlite_int / sqlite_real) the rebind layer emits.
-//
-// All shims are idempotent (CREATE OR REPLACE FUNCTION) so they are safe to
-// re-run on every boot.
 func pgEnsureSQLiteCompat(ctx context.Context, db *sql.DB) error {
 	for _, stmt := range sqliteCompatStatements() {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
@@ -330,8 +293,6 @@ func pgEnsureSQLiteCompat(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// sqliteCompatStatements is the shim list pgEnsureSQLiteCompat installs, one
-// entry per CREATE OR REPLACE FUNCTION.
 func sqliteCompatStatements() []string {
 	return []string{
 		// json_valid(TEXT) → bool. Mirrors SQLite's json_valid: true for any

@@ -18,7 +18,6 @@ import (
 	"time"
 )
 
-// scopeName is the instrumentation scope of exported audit records.
 const scopeName = "9router/proxy/internal/audit"
 
 // EventNamePrefix prefixes every exported event.name. The keirouter.audit.*
@@ -27,8 +26,6 @@ const scopeName = "9router/proxy/internal/audit"
 // already knows the KeiRouter shape ingests this gateway's rows unchanged.
 const EventNamePrefix = "keirouter.audit."
 
-// defaultServiceName is the service.name resource attribute when neither the
-// OTEL_SERVICE_NAME variable nor a caller-supplied name sets it.
 const defaultServiceName = "9router-go"
 
 // OTLPConfig configures an OTLPExporter. Build it with ResolveOTLPConfig.
@@ -112,7 +109,6 @@ func ResolveOTLPConfig(version, instanceID string, getenv func(string) string) (
 	}, true, nil
 }
 
-// logsURL appends the OTLP logs path to a collector base URL.
 func logsURL(base string) string {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if strings.HasSuffix(base, "/v1/logs") {
@@ -121,7 +117,6 @@ func logsURL(base string) string {
 	return base + "/v1/logs"
 }
 
-// parseKV parses the OTel "k1=v1,k2=v2" list format (values URL-encoded).
 func parseKV(s string) map[string]string {
 	out := map[string]string{}
 	for _, pair := range strings.Split(s, ",") {
@@ -220,10 +215,8 @@ func NewOTLPExporter(cfg OTLPConfig) *OTLPExporter {
 	return e
 }
 
-// Endpoint is the logs URL records are sent to.
 func (e *OTLPExporter) Endpoint() string { return e.cfg.URL }
 
-// Enqueue queues committed rows for export without blocking.
 func (e *OTLPExporter) Enqueue(entries []Entry) {
 	for _, en := range entries {
 		select {
@@ -234,7 +227,6 @@ func (e *OTLPExporter) Enqueue(entries []Entry) {
 	}
 }
 
-// Stop flushes the queue, bounded by deadline.
 func (e *OTLPExporter) Stop(deadline time.Duration) {
 	e.stopOnce.Do(func() { close(e.stopCh) })
 	select {
@@ -244,7 +236,6 @@ func (e *OTLPExporter) Stop(deadline time.Duration) {
 	}
 }
 
-// Stats returns a snapshot of the exporter's counters.
 func (e *OTLPExporter) Stats() ExporterStats {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -306,8 +297,6 @@ func (e *OTLPExporter) run() {
 	}
 }
 
-// export sends one batch, retrying transient failures with exponential
-// backoff (honouring Retry-After) while ctx is live.
 func (e *OTLPExporter) export(ctx context.Context, batch []Entry) {
 	body, err := e.encode(batch)
 	if err != nil {
@@ -351,8 +340,6 @@ func (e *OTLPExporter) fail(n int, err error) {
 
 type permanentError struct{ error }
 
-// post sends one request. It returns the server's Retry-After on a retryable
-// status, and a permanentError for statuses not worth retrying.
 func (e *OTLPExporter) post(body []byte) (time.Duration, error) {
 	var payload io.Reader = bytes.NewReader(body)
 	if e.cfg.Gzip {

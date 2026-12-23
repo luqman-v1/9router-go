@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// modelsListResponse is the wire shape of GET /v1/models including the new
-// mode/connections metadata.
 type modelsListResponse struct {
 	Object      string `json:"object"`
 	Mode        string `json:"mode"`
@@ -260,7 +258,6 @@ func TestHandleModels_ConnectedModeConnectionOwnsItsCatalog(t *testing.T) {
 	}
 }
 
-// hasPrefixID reports whether any published id starts with prefix.
 func hasPrefixID(ids map[string]bool, prefix string) bool {
 	for id := range ids {
 		if strings.HasPrefix(id, prefix) {
@@ -426,7 +423,6 @@ func TestIsUsableProvider(t *testing.T) {
 	}
 }
 
-// firstLines trims a long joined id dump so failure output stays readable.
 func firstLines(s string, n int) string {
 	lines := strings.Split(s, "\n")
 	if len(lines) <= n {

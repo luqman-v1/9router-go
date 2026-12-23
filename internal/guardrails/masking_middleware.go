@@ -7,20 +7,6 @@ import (
 	"net/http"
 )
 
-// Masking drives the masker over the request path: a request leaves the machine
-// masked and its reply comes back with the values restored.
-//
-// It is the other half of magpie's Privacy Masking — "swaps those values for
-// placeholders on your computer before a request leaves it, and swaps them back in
-// the reply. Your agent and your files keep the real values; the vendor never sees
-// them" — and the two halves only work together, so they live in one middleware.
-//
-// Off by default and driven by a Switch, like the guardrails Inbound tap beside it.
-// A switch that is on with no engine to mask with holds the request with 503 rather
-// than sending it as written.
-
-// maskingBodyCap bounds the request body this middleware will read in order to
-// mask it. It matches the guardrails inbound cap so one policy governs both taps.
 const maskingBodyCap = maxScanBody
 
 // Masking returns middleware that masks outbound request bodies and restores the
@@ -89,12 +75,6 @@ func Masking(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 	}
 }
 
-// restoreWriter wraps a ResponseWriter so placeholders in the response are
-// restored on their way back to the client.
-//
-// It buffers at SSE event boundaries, the way the guardrails outbound tap does,
-// because a placeholder split across two deltas is not a placeholder in either
-// one: `{{API_KEY_` and `k3v9x2mq}}` match nothing. See holdPartialPlaceholder.
 func restoreWriter(w http.ResponseWriter, masker *Masker) *RestoreWriter {
 	return &RestoreWriter{ResponseWriter: w, masker: masker}
 }
@@ -147,17 +127,12 @@ func (r *RestoreWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush forwards to the underlying writer so SSE streaming is not broken by the
-// wrapper. Held bytes stay held: emitting a partial placeholder would put a broken
-// token on the wire.
 func (r *RestoreWriter) Flush() {
 	if f, ok := r.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
-// Close releases whatever is held, restored, so the last tokens are not lost and a
-// finished turn does not hang the client.
 func (r *RestoreWriter) Close() {
 	if r.closed {
 		return
@@ -170,14 +145,6 @@ func (r *RestoreWriter) Close() {
 	r.frame.Reset()
 }
 
-// holdPartialPlaceholder reports how many trailing bytes might be the beginning of
-// a placeholder that has not finished arriving.
-//
-// A placeholder is `{{KIND_8hex}}`. Its longest possible form is bounded, so the
-// hold is bounded too: once enough bytes have arrived to rule a placeholder out —
-// either a closing `}}` or no `{{` left open — nothing is held. That bound is what
-// keeps this a decision rather than an unbounded buffer, and the two hex characters
-// mean a hold longer than the longest plausible placeholder can never be one.
 func holdPartialPlaceholder(buf []byte) int {
 	const maxPlaceholderLen = 32
 	limit := len(buf)
@@ -204,16 +171,12 @@ func holdPartialPlaceholder(buf []byte) int {
 	return len(tail)
 }
 
-// maskingUnavailable answers the request masking was asked for but could not run.
 func maskingUnavailable(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusServiceUnavailable)
 	_, _ = w.Write([]byte(`{"error":{"message":"masking is enabled but unavailable","type":"masking_unavailable","code":503}}`))
 }
 
-// unmarshalBody decodes a request body into a payload, reporting whether the
-// shape is one this middleware can mask. A body that is not an object is left as
-// it came rather than guessed at.
 func unmarshalBody(body []byte, payload *any) error {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' && trimmed[0] != '[' {
@@ -231,7 +194,6 @@ type maskingShapeError struct{}
 
 func (*maskingShapeError) Error() string { return "body is not a JSON object or array" }
 
-// jsonUnmarshal decodes a request body into a payload.
 func jsonUnmarshal(body []byte, payload *any) error {
 	return json.Unmarshal(body, payload)
 }

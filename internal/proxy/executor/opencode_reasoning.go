@@ -6,10 +6,6 @@ import (
 	"strings"
 )
 
-// reasoningTextFromDeltaMap mirrors translator.extractReasoningText for the
-// raw-map deltas the SSE relays and aggregator work with: reasoning_content,
-// then reasoning, then reasoning_details[] (bare strings or text/content
-// objects), joined with no separator.
 func reasoningTextFromDeltaMap(delta map[string]any) string {
 	if s, ok := delta["reasoning_content"].(string); ok && s != "" {
 		return s

@@ -1,15 +1,3 @@
-// Package quota estimates how fast each provider quota window is draining,
-// from remaining-percentage telemetry alone (issue #2680, OmniRoute
-// src/domain/quotaBurnMetrics.ts). A rate is the fraction of the window
-// burned per hour, so a dashboard can show "at this rate you run out at
-// ~HH:MM" instead of a static remaining percentage.
-//
-// The estimator keeps one baseline observation per window and folds each new
-// reading into it: a reset change (beyond a ±60s skew tolerance) or a
-// same-window quota increase starts a new baseline; tiny drops accumulate
-// into the baseline until they become measurable instead of being discarded.
-// State is process-local and never read back from the database, mirroring the
-// header-quota store: a restart drops it until the next reading repaints it.
 package quota
 
 import (
@@ -79,9 +67,6 @@ func NewMetrics() *Metrics {
 	}
 }
 
-// Observe folds one telemetry reading for key into the estimator and returns
-// the current rate for the window. It is the only write path; the constants
-// above decide whether a reading produces a rate or only accumulates.
 func (m *Metrics) Observe(key string, remainingPercentage float64, resetAt, now time.Time) (Rate, bool) {
 	if key == "" || math.IsNaN(remainingPercentage) || math.IsInf(remainingPercentage, 0) || resetAt.IsZero() {
 		return Rate{}, false
@@ -142,9 +127,6 @@ func (m *Metrics) Observe(key string, remainingPercentage float64, resetAt, now 
 	return Rate{}, false
 }
 
-// defaultMetrics backs the package-level tap API. Keyed by
-// "<connectionID>/<window>"; bounded by the connection table, dropped on
-// restart, like the header-quota store.
 var defaultMetrics = NewMetrics()
 
 // Observe records one reading under defaultMetrics. It is the one call the

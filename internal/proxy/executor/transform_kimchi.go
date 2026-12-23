@@ -4,8 +4,6 @@ import (
 	"strings"
 )
 
-// Kimchi body cleaning helpers
-
 var kimchiTopLevelDrops = []string{
 	"anthropic_version",
 	"anthropic_beta",

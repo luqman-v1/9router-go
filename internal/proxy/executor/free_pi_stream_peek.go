@@ -14,39 +14,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// free-pi's streamed ownership refusal.
-//
-// A stream request gets the same refusal as a plain JSON turn, but folded into
-// SSE chunks: the notice arrives as ordinary `delta.content`, a final chunk
-// carries `finish_reason: "stop"` with zero usage, then `[DONE]`. Relaying
-// that verbatim hands the client the refusal as if it were the model's answer
-// — observed in production usage history as a `success` turn whose content is
-// exactly the notice. The non-streaming detector in free_pi_ownership.go
-// cannot see this shape, so the streaming executor peeks before it writes a
-// single byte to the client.
-//
-// The peek reads whole SSE events and stops at the first of:
-//
-//   - `[DONE]` or EOF: the verdict is taken now — a marker phrase in the
-//     accumulated delta text AND no completion tokens spent (the same two
-//     signals as the JSON detector).
-//   - generation evidence (a tool_call delta, or reasoning text): a refusal
-//     banner is plain text only, so the stream is released untouched.
-//   - more than freePiStreamPeekContentBytes of accumulated content with no
-//     marker phrase: the observed notice is ~124 chars and carries a marker
-//     within its first words, so content that long without one cannot be
-//     that notice. This is what keeps the peek's latency cost off ordinary
-//     answers — roughly the first 256 bytes are held, then the stream flows.
-//   - freePiStreamPeekMaxBytes buffered, or freePiStreamPeekMaxEvents events:
-//     a hard bound so a marker-quoting genuine answer (which must be held
-//     until its usage chunk arrives to prove tokens were spent) cannot grow
-//     the buffer without limit (AGENTS.md §4.G).
-//
-// Releasing returns a reader that replays the buffered prefix followed by the
-// unread source, so the relayed stream is byte-identical to one that was
-// never peeked. A refusal verdict returns no reader: the caller discards the
-// prefix wholesale and replays the request on a fresh session, exactly like
-// the JSON path.
 const (
 	freePiStreamPeekMaxBytes      = 64 << 10
 	freePiStreamPeekMaxEvents     = 256
@@ -54,13 +21,6 @@ const (
 	freePiStreamPeekRefusalStatus = http.StatusForbidden
 )
 
-// freePiPeekStreamForOwnership reads src far enough to judge whether it is a
-// streamed conversation-ownership refusal. When it is not, the returned reader
-// yields the unread remainder after the buffered prefix and the caller relays
-// it as before. When it is, the returned reader is nil and refused is true.
-//
-// A read error is reported before any byte reaches the client, so the caller
-// can still fail over; it is never relayed as a partial stream.
 func freePiPeekStreamForOwnership(src io.Reader) (io.Reader, freePiConversationOwnershipRefusal, bool, error) {
 	br := bufio.NewReaderSize(src, 4096)
 	var prefix bytes.Buffer
@@ -157,9 +117,6 @@ prologue:
 	}
 }
 
-// freePiStreamPeekState accumulates what the peek verdict needs from the
-// chunks seen so far: the visible delta text, the latest usage counter, and
-// whether the stream has shown real generation (tool calls or reasoning).
 type freePiStreamPeekState struct {
 	text             strings.Builder
 	completionTokens int
@@ -170,8 +127,6 @@ type freePiStreamPeekState struct {
 
 func (s *freePiStreamPeekState) textLen() int { return s.text.Len() }
 
-// refusal applies the same two-signal rule as freePiOwnershipRefusalInBody:
-// a marker phrase in the accumulated text, and no completion tokens spent.
 func (s *freePiStreamPeekState) refusal() (freePiConversationOwnershipRefusal, bool) {
 	if s.sawGeneration || s.textLen() == 0 {
 		return freePiConversationOwnershipRefusal{}, false
@@ -189,9 +144,6 @@ func (s *freePiStreamPeekState) refusal() (freePiConversationOwnershipRefusal, b
 	}, true
 }
 
-// observe folds one SSE event payload (one chat.completion.chunk) into the
-// peek state. Non-JSON payloads (error frames, keep-alives) carry no text and
-// are ignored; the relay still sees them verbatim in the prefix.
 func (s *freePiStreamPeekState) observe(payload string) {
 	trimmed := strings.TrimSpace(payload)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -235,10 +187,6 @@ func (s *freePiStreamPeekState) observe(payload string) {
 	}
 }
 
-// freePiStreamTextHasMarker reports whether text carries any phrase from the
-// ownership-refusal family. It is the streaming counterpart of the marker
-// loop in freePiOwnershipRefusalInBody, latched by the peek state so a long
-// marker-quoting answer is not re-scanned per chunk.
 func freePiStreamTextHasMarker(text string) bool {
 	lower := strings.ToLower(text)
 	for _, marker := range freePiConversationOwnershipMarkers {

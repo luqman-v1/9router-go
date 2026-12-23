@@ -14,7 +14,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// googleAiPlanRefreshCase is one fake token endpoint behaviour.
 type googleAiPlanRefreshCase struct {
 	// statuses is the ordered list of answers the fake gives.
 	statuses []int
@@ -24,7 +23,6 @@ type googleAiPlanRefreshCase struct {
 	headers []map[string]string
 }
 
-// googleAiPlanRefreshFake records what the refresher sent.
 type googleAiPlanRefreshFake struct {
 	t        *testing.T
 	server   *httptest.Server
@@ -63,8 +61,6 @@ func newGoogleAiPlanRefreshFake(t *testing.T, script googleAiPlanRefreshCase) *g
 	return fake
 }
 
-// googleAiPlanRefreshRun performs one refresh against the fake and returns the
-// result and error.
 func googleAiPlanRefreshRun(t *testing.T, fake *googleAiPlanRefreshFake, psd map[string]string, refreshToken string) (*TokenResult, error) {
 	t.Helper()
 	orig := googleAiPlanTokenURL
@@ -82,8 +78,6 @@ func googleAiPlanRefreshRun(t *testing.T, fake *googleAiPlanRefreshFake, psd map
 	return result, err
 }
 
-// newGoogleAiPlanPSD builds a stored connection's providerSpecificData for the
-// given key.
 func newGoogleAiPlanPSD(key *DPoPKey) map[string]string {
 	return map[string]string{"dpopJwk": key.PSDFields()["dpopJwk"]}
 }
@@ -290,7 +284,6 @@ func TestGoogleAiPlanRefreshServerErrorKeepsTheGrant(t *testing.T) {
 	}
 }
 
-// googleAiPlanProofClaims decodes a proof's claims segment for assertions.
 func googleAiPlanProofClaims(proof string) string {
 	segments := strings.Split(proof, ".")
 	if len(segments) != 3 {
@@ -303,7 +296,6 @@ func googleAiPlanProofClaims(proof string) string {
 	return string(raw)
 }
 
-// googleAiPlanProofIAT reads a proof's iat.
 func googleAiPlanProofIAT(proof string) int64 {
 	var claims struct {
 		IAT int64 `json:"iat"`

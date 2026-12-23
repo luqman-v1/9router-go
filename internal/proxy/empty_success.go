@@ -100,10 +100,6 @@ func EmptyUpstreamError(body []byte) error {
 	return nil
 }
 
-// completionProbe reads only the envelope fields that decide whether a
-// response carries an answer. The gateway serves three wire shapes — Chat
-// Completions, Claude Messages and Responses — and each carries its content
-// under a different key.
 type completionProbe struct {
 	Error   jsontext.Value `json:"error"`
 	Choices jsontext.Value `json:"choices"`
@@ -132,18 +128,12 @@ type messageProbe struct {
 	Refusal          jsontext.Value `json:"refusal"`
 }
 
-// carriesAnswer reports whether a message holds anything a client can act
-// on. A blank content string is a real answer when the model also returned
-// tool calls or reasoning — the text simply is not the whole reply — so
-// those carriers count.
 func (m messageProbe) carriesAnswer() bool {
 	return carriesValue(m.Content) || carriesValue(m.ToolCalls) || carriesValue(m.FunctionCall) ||
 		carriesValue(m.ReasoningContent) || carriesValue(m.Reasoning) || carriesValue(m.ReasoningDetails) ||
 		carriesValue(m.Refusal)
 }
 
-// missingCompletion names the specific gap in a 200 body, or "" when it
-// carries a completion.
 func missingCompletion(p completionProbe) string {
 	switch {
 	case p.Choices != nil:
@@ -188,8 +178,6 @@ func missingCompletion(p completionProbe) string {
 	return "no choices, content or output"
 }
 
-// terminalOutputStatus reports a Responses status that ends the turn on its
-// own, so an empty output array under it is the answer rather than a gap.
 func terminalOutputStatus(status string) bool {
 	switch status {
 	case "incomplete", "failed", "cancelled", "cancelling":
@@ -198,8 +186,6 @@ func terminalOutputStatus(status string) bool {
 	return false
 }
 
-// carriesValue reports whether a raw JSON value holds content rather than
-// null, an empty string, or an empty array/object.
 func carriesValue(raw jsontext.Value) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -228,18 +214,6 @@ func carriesValue(raw jsontext.Value) bool {
 	return true
 }
 
-// errorEnvelopeMessage returns a human-readable message from an `error`
-// envelope, or "" when there is none.
-//
-// errorEnvelopeStatus reads the status a `{"error":{...}}` envelope carries,
-// so an error that arrived inside a 200 body is reported with the status the
-// provider meant. Only the `status` field is read: `code` is not an HTTP
-// status in the OpenAI family (OpenAI writes application error codes there —
-// `model_not_found`, `invalid_api_key` — and some providers write a number),
-// so treating it as one would turn `"code":404` into a 404 for what is an
-// application-level "not found". Anything outside 400..599, or a value that is
-// not an integer, falls back to 502: the gateway cannot invent a status, and a
-// 200-shaped failure has to be reported as a failure.
 func errorEnvelopeStatus(raw jsontext.Value) int {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -257,8 +231,6 @@ func errorEnvelopeStatus(raw jsontext.Value) int {
 	return http.StatusBadGateway
 }
 
-// statusFromValue accepts both the numeric form (`"status":429`) and the
-// string form (`"status":"429"`), which providers use interchangeably.
 func statusFromValue(v jsontext.Value) (int, bool) {
 	trimmed := bytes.TrimSpace(v)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -305,8 +277,6 @@ func errorEnvelopeMessage(raw jsontext.Value) string {
 	return "error object"
 }
 
-// describeBodyKind names a non-JSON body for the log, since "non-JSON" and
-// "HTML error page" point at different faults.
 func describeBodyKind(trimmed []byte) string {
 	head := trimmed[:min(len(trimmed), 512)]
 	lower := bytes.ToLower(head)

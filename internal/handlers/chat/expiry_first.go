@@ -12,13 +12,8 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// expiryFirstMinHours floors the hours a deadline may contribute, so a reset
-// seconds away cannot divide the score by ~0. OmniRoute@v3.8.54
-// EXPIRY_FIRST_DEFAULTS.minHours.
 const expiryFirstMinHours = 0.25
 
-// expiryFirstExhaustedFraction is the floor under which an account counts as
-// spent and is never preferred (OmniRoute@v3.8.54 exhaustedFloorPercent: 1).
 const expiryFirstExhaustedFraction = 0.01
 
 // ScoreExpiryFirstQuotas scores how much quota an account must burn PER HOUR to
@@ -89,8 +84,6 @@ func ScoreExpiryFirstQuotas(quotas []QuotaWindow, now time.Time) *float64 {
 	return &score
 }
 
-// quotaWindowFraction is the window's remaining fraction in [0,1]: the reported
-// percentage, or (total-used)/total when only the counts are known.
 func quotaWindowFraction(q QuotaWindow) (float64, bool) {
 	if q.RemainingPercentage != nil {
 		rem := *q.RemainingPercentage
@@ -105,8 +98,6 @@ func quotaWindowFraction(q QuotaWindow) (float64, bool) {
 	return 0, false
 }
 
-// isSessionQuotaWindow reports whether a window is the short-lived session cap
-// rather than one of the longer windows whose reset is where quota is lost.
 func isSessionQuotaWindow(name string) bool {
 	lower := strings.ToLower(name)
 	return strings.Contains(lower, "session") ||
@@ -114,9 +105,6 @@ func isSessionQuotaWindow(name string) bool {
 		strings.Contains(lower, "5-hour")
 }
 
-// futureReset returns reset when it parses to a usable instant, nil otherwise.
-// A reset in the past has already refilled its window and caps nothing, so the
-// caller falls through to the leftover-only score.
 func futureReset(reset *time.Time, now time.Time) *time.Time {
 	if reset == nil || reset.IsZero() || !reset.After(now) {
 		return nil
@@ -179,9 +167,6 @@ func ClearExpiryFirstCache() {
 	expiryFirstCache = make(map[string]expiryFirstCacheEntry)
 }
 
-// applyExpiryFirstRouting orders a combo's models so the account whose quota
-// expires soonest is tried first. Same per-provider grouping and cache shape as
-// applyTokenmaxxingRouting: one connection read per provider, not per model.
 func (h *ChatHandler) applyExpiryFirstRouting(ctx context.Context, modelsList []string) []string {
 	if len(modelsList) <= 1 {
 		return modelsList
@@ -243,9 +228,6 @@ func (h *ChatHandler) applyExpiryFirstRouting(ctx context.Context, modelsList []
 	return OrderByExpiryFirstScores(modelsList, scores)
 }
 
-// resolveProviderTokenmaxxingQuotas collects the quota windows one provider's
-// connections report, shared by the tokenmaxxing and expiry-first scorers so the
-// two strategies cannot drift apart on how a window is read.
 func (h *ChatHandler) resolveProviderTokenmaxxingQuotas(ctx context.Context, canonicalProvider string, now time.Time, allTableConns *[]*models.ProviderConnection, allTableConnsFetched *bool) [][]QuotaWindow {
 	if h.Repo == nil {
 		return nil

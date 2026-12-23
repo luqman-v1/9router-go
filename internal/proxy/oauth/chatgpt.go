@@ -38,8 +38,6 @@ const (
 // point the refresher at a fake upstream, the way autoclawBaseURL works.
 var chatgptRefreshTokenURL = "https://auth.openai.com/api/accounts/oauth/token"
 
-// chatgptUnrecoverableRefreshCodes are the OAuth error codes a re-login is
-// the only fix for; everything else is a temporary failure the tick retries.
 var chatgptUnrecoverableRefreshCodes = map[string]bool{
 	"invalid_grant":             true,
 	"invalid_refresh_token":     true,
@@ -159,8 +157,6 @@ func refreshChatGpt(ctx context.Context, p *Params) (*TokenResult, error) {
 	return result, nil
 }
 
-// chatgptEarliestRefreshAt reads the stored gate. It arrives as epoch
-// seconds (number) or an RFC3339 string, so both spellings are accepted.
 func chatgptEarliestRefreshAt(v string) (time.Time, bool) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -175,9 +171,6 @@ func chatgptEarliestRefreshAt(v string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// chatgptRefreshErrorCode pulls the OAuth error code out of a refused
-// refresh body, tolerating both the flat ("error": "invalid_grant") and the
-// nested ("error": {"code": ...}) spelling.
 func chatgptRefreshErrorCode(body []byte) string {
 	var wire struct {
 		Error any `json:"error"`

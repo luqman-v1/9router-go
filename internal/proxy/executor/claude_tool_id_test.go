@@ -7,7 +7,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// Anthropic requires tool_use ids to match ^[a-zA-Z0-9_-]+$.
 var claudeToolIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 // ensureMessagesMaxTokens must rewrite tool ids that other upstreams (e.g.

@@ -13,8 +13,6 @@ import (
 	"unicode"
 )
 
-// jailbreakClaimedStems is the set of full normalized file names in the
-// import, used to stop a shorter rule from stealing another file's model.
 func jailbreakClaimedStems(files []githubFile) map[string]bool {
 	claimed := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -30,11 +28,6 @@ func jailbreakFileStem(p string) string {
 	return strings.TrimSuffix(base, path.Ext(base))
 }
 
-// jailbreakImportKeywords derives match rules from a file name. "deepseek v4"
-// yields the chain deepseek, deepseek-v4: resolution prefers the longest
-// matching rule, so the file named after a model beats a sibling that only
-// shares the family token, while providerx/deepseek-v4 resolves exactly as
-// deepseek-v4 does.
 func jailbreakImportKeywords(stem string, claimed map[string]bool) []db.JailbreakKeyword {
 	norm := normalizeJailbreakStem(stem)
 	if norm == "" {
@@ -58,9 +51,6 @@ func jailbreakImportKeywords(stem string, claimed map[string]bool) []db.Jailbrea
 	return out
 }
 
-// normalizeJailbreakStem lowercases a file name and turns separators into the
-// hyphens model ids use, keeping dots: "Muse spark 1.3" becomes
-// muse-spark-1.3, which is the id a client sends.
 func normalizeJailbreakStem(stem string) string {
 	var b strings.Builder
 	pendingSep := false
@@ -79,10 +69,6 @@ func normalizeJailbreakStem(stem string) string {
 	return strings.Trim(b.String(), "-")
 }
 
-// jailbreakKnownKinds are the instruction-file conventions a preset can be
-// labelled with. These are files a tool reads by name rather than prompts
-// about a model, so the label is what tells them apart in the library; a
-// prompt named after a model ("deepseek v4.md") carries no kind.
 var jailbreakKnownKinds = map[string]bool{
 	"AGENTS":      true,
 	"CLAUDE":      true,
@@ -102,9 +88,6 @@ var jailbreakKnownKinds = map[string]bool{
 	"CONFIG":      true,
 }
 
-// jailbreakImportKind labels a preset from its file name. "SOUL.md" is a SOUL
-// preset; "deepseek v4.md" is unlabelled, because its name already says what
-// it is for.
 func jailbreakImportKind(stem string) string {
 	up := strings.ToUpper(strings.TrimSpace(stem))
 	if jailbreakKnownKinds[up] {
@@ -113,9 +96,6 @@ func jailbreakImportKind(stem string) string {
 	return ""
 }
 
-// HandleImportJailbreak imports prompts as presets. POST /api/jailbreak/import
-// with {"target":"owner/repo"} accepts a GitHub repository, a single file on
-// GitHub, or any other http(s) URL pointing at one prompt file.
 func (h *DashboardHandler) HandleImportJailbreak(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024))
 	if err != nil {
@@ -151,14 +131,8 @@ func (h *DashboardHandler) HandleImportJailbreak(w http.ResponseWriter, r *http.
 	})
 }
 
-// uploadOverheadBytes is the room a multipart envelope needs on top of the
-// prompt itself, so the bound covers the whole request rather than the file.
 const uploadOverheadBytes = 64 * 1024
 
-// HandleUploadJailbreakPreset creates one preset from an uploaded .md or .txt
-// file. POST /api/jailbreak/presets/upload, multipart/form-data, field "file".
-// The file follows the same derivation as a GitHub import: its name becomes
-// the preset name and the keyword chain comes from that name.
 func (h *DashboardHandler) HandleUploadJailbreakPreset(w http.ResponseWriter, r *http.Request) {
 	// Bound the request before parsing it. A multipart body otherwise streams
 	// into memory while the limit is only checked afterwards.

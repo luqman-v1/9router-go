@@ -6,15 +6,8 @@ import (
 	"fmt"
 )
 
-// keepaliveFallbackModel is the brand-neutral model name a Responses
-// keep-alive carries before the gateway knows which model the client asked
-// for (no requested model on the context) and the stream itself has not yet
-// named one.
 const keepaliveFallbackModel = "keepalive"
 
-// maxPendingKeepAliveLine bounds the partial-line buffer of the identity
-// tracker. A line that never completes is a broken stream, not worth
-// unbounded memory on a 1 vCPU box.
 const maxPendingKeepAliveLine = 256 * 1024
 
 // syntheticKeepAliveSequenceNumber is the seed sequence for a
@@ -54,16 +47,12 @@ type responsesKeepAlive struct {
 	pending []byte
 }
 
-// newResponsesKeepAlive seeds the pre-stream state. No identity is invented:
-// haveID stays false until a whole identity-carrying line passes, and frame()
-// returns the comment heartbeat until then.
 func newResponsesKeepAlive(fallbackModel string) *responsesKeepAlive {
 	return &responsesKeepAlive{
 		fallbackModel: fallbackModel,
 	}
 }
 
-// observe feeds bytes written to the client through the identity tracker.
 func (r *responsesKeepAlive) observe(b []byte) {
 	r.pending = append(r.pending, b...)
 	for {
@@ -79,13 +68,6 @@ func (r *responsesKeepAlive) observe(b []byte) {
 	}
 }
 
-// readIdentity adopts the identity of one complete line and tracks the
-// highest sequence_number seen on any data: line. A line without the data:
-// prefix, or whose JSON does not parse, is ignored: only a whole, readable
-// line may rewrite the identity. Identity requires a response.created or
-// response.in_progress type with a non-empty id and created_at; the model
-// falls back to the requested model, then keepaliveFallbackModel (this
-// repo's own response.created omits it).
 func (r *responsesKeepAlive) readIdentity(line []byte) {
 	if !bytes.HasPrefix(line, []byte("data:")) {
 		return
@@ -123,12 +105,6 @@ func (r *responsesKeepAlive) readIdentity(line []byte) {
 	r.haveID = true
 }
 
-// frame renders the keep-alive. Before the real identity exists it is the
-// comment heartbeat (see responsesKeepAlive); after, a complete
-// response.in_progress event reusing the real identity with a
-// sequence_number past the highest observed event, so gap-detecting clients
-// never see a duplicate. The response object carries the full field set a
-// strict decoder validates (id, created_at, model, status, output).
 func (r *responsesKeepAlive) frame() []byte {
 	if !r.haveID {
 		return DefaultHeartbeatFrame

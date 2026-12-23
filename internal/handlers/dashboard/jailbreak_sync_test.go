@@ -441,12 +441,6 @@ func TestJailbreakSyncRunEndpointBusyIsConflict(t *testing.T) {
 	}
 }
 
-// newSyncTestRepo opens a private database with the real core schema, so the
-// endpoint tests read and write the same tables a boot uses. It opens and
-// bootstraps the file directly rather than going through InitGlobalDatabase:
-// that is a process-wide singleton, which returns whatever an earlier test
-// already opened (possibly closed), so a helper that called it would be
-// asserting against another test's database.
 func newSyncTestRepo(t *testing.T) (*sql.DB, *db.Repo) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "jailbreak-sync.sqlite")

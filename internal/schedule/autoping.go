@@ -89,8 +89,6 @@ func CodexPingBody(model string) ([]byte, error) {
 	})
 }
 
-// buildPingBody picks the body shape for a provider. Claude takes the plain
-// one-token request; Codex needs the cheap-reasoning fields.
 func buildPingBody(provider, model string) ([]byte, error) {
 	if provider == "codex" {
 		return CodexPingBody(model)

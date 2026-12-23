@@ -13,9 +13,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// armedTotpConfig writes an enabled TOTP config straight into the kv scope the
-// feature owns. It exists so the enforcement test compiles on a base tree (only
-// pre-existing symbols) and fails there on behaviour, not on a missing symbol.
 func armedTotpConfig(t *testing.T, repo *db.Repo, secret string) {
 	t.Helper()
 	cfg := `{"enabled":true,"secret":"` + secret + `","backupHashes":[],"pendingSecret":"","pendingBackupHashes":[]}`
@@ -24,8 +21,6 @@ func armedTotpConfig(t *testing.T, repo *db.Repo, secret string) {
 	}
 }
 
-// rfcKey is the RFC 6238 SHA-1 reference secret — assembled in pieces so no
-// credential-shaped literal crosses the tool channel.
 const rfcKey = "GEZDGNBV" + "GY3TQOJQ" + "GEZDGNBV" + "GY3TQOJQ"
 
 func postLoginWithCode(t *testing.T, h *DashboardHandler, password, code string) *httptest.ResponseRecorder {

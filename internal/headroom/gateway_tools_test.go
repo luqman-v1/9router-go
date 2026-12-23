@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/dbtest"
 )
 
-// newGatewayTestServer returns an MCP server backed by a real (temp) repo, plus
-// the repo so tests can seed combos, connections and usage rows.
 func newGatewayTestServer(t *testing.T) (*MCPServer, *db.Repo) {
 	t.Helper()
 	database, err := db.OpenDatabase(t.TempDir() + "/gateway.sqlite")
@@ -29,7 +27,6 @@ func newGatewayTestServer(t *testing.T) (*MCPServer, *db.Repo) {
 	return NewMCPServer(NewBuiltinEngine(), repo), repo
 }
 
-// mcpCallTool runs one tools/call and returns the decoded response.
 func mcpCallTool(t *testing.T, srv *MCPServer, name string, args map[string]any) map[string]any {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
@@ -44,7 +41,6 @@ func mcpCallTool(t *testing.T, srv *MCPServer, name string, args map[string]any)
 	return mcpRoundTrip(t, srv, http.MethodPost, string(body))
 }
 
-// mcpCallToolText runs one tools/call and returns the parsed JSON text payload.
 func mcpCallToolText(t *testing.T, srv *MCPServer, name string, args map[string]any) []byte {
 	t.Helper()
 	out := mcpCallTool(t, srv, name, args)

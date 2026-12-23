@@ -172,10 +172,6 @@ func NewStallReaderWithContext(ctx context.Context, rc io.ReadCloser, timeout ti
 	return s
 }
 
-// Read implements io.Reader. Each call resets the stall timer. For a dual
-// watchdog the first non-empty read flips the budget from firstEventTimeout
-// to the steady-state idle timeout; an expiry before any data reports
-// ErrStreamFirstEvent so callers can fail over before writing.
 func (s *StallReader) Read(p []byte) (int, error) {
 	if !s.firstSeen.Load() && s.firstEventTimeout > 0 {
 		s.timer.Reset(s.firstEventTimeout)
@@ -205,10 +201,6 @@ func (s *StallReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Close implements io.Closer. Stops the stall timer, stops the shutdown
-// watcher, and closes the reader. Idempotent and synchronized with the timer
-// and shutdown goroutines: whichever of Close, the stall-fire, or the shutdown
-// watcher runs first closes the reader exactly once via s.once.
 func (s *StallReader) Close() error {
 	s.timer.Stop()
 	s.doneOnce.Do(func() { close(s.done) })

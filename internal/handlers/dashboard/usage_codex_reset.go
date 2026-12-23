@@ -15,28 +15,12 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Codex reset credits — port of OmniRoute's
-// src/lib/usage/codexResetCredits.ts. The dashboard already drew the credit
-// counter (fetchCodexUsage reports resetCredits.availableCount), but the
-// button had no handler, so the counter was read-only.
-//
-// The refresher is passed as nil, matching fetchCodexUsage: the dashboard has
-// no OAuth refresher of its own, and importing the chat package's would pull
-// provider-specific token persistence across package boundaries. The
-// 401/403 retry that codexquota.ConsumeResetCredit supports is therefore
-// dormant here rather than half-implemented, and an expired token surfaces as
-// a typed 401 the user can act on by re-authorizing.
-
-// codexResetCreditTarget resolves the connection behind a reset-credit request.
 type codexResetCreditTarget struct {
 	ConnectionID string
 	AccessToken  string
 	AccountID    string
 }
 
-// resolveCodexResetCreditTarget validates that the connection is one Codex can
-// redeem credits for, and returns the token plus the account id the wham
-// endpoints scope the credits to.
 func (h *DashboardHandler) resolveCodexResetCreditTarget(w http.ResponseWriter, r *http.Request) (codexResetCreditTarget, bool) {
 	connID := getURLParam(r, "connectionId")
 	if connID == "" {
@@ -122,7 +106,6 @@ func writeResetCreditError(w http.ResponseWriter, err error) {
 	_, _ = w.Write(body)
 }
 
-// HandleListCodexResetCredits handles GET /api/usage/{connectionId}/reset-credits.
 func (h *DashboardHandler) HandleListCodexResetCredits(w http.ResponseWriter, r *http.Request) {
 	target, ok := h.resolveCodexResetCreditTarget(w, r)
 	if !ok {
@@ -159,8 +142,6 @@ func (h *DashboardHandler) HandleListCodexResetCredits(w http.ResponseWriter, r 
 	})
 }
 
-// HandleConsumeCodexResetCredit handles POST
-// /api/usage/{connectionId}/reset-credits/consume.
 func (h *DashboardHandler) HandleConsumeCodexResetCredit(w http.ResponseWriter, r *http.Request) {
 	target, ok := h.resolveCodexResetCreditTarget(w, r)
 	if !ok {
@@ -210,7 +191,6 @@ func (h *DashboardHandler) HandleConsumeCodexResetCredit(w http.ResponseWriter, 
 	})
 }
 
-// newResetCreditIdempotencyKey mints a key for a single redeem attempt.
 func newResetCreditIdempotencyKey() string {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {

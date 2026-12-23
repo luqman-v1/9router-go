@@ -27,10 +27,6 @@ import (
 	internalproxy "9router/proxy/internal/proxy"
 )
 
-// forwardRequestParams bundles tryForwardWithConnection inputs. Ten positional
-// params (including two adjacent bools) made call sites unreadable and
-// extension error-prone; named fields fix the call sites while the function
-// body intentionally keeps short local aliases.
 type forwardRequestParams struct {
 	Ctx               context.Context
 	W                 http.ResponseWriter
@@ -51,9 +47,6 @@ type forwardRequestParams struct {
 	Endpoint          string
 }
 
-// streamNoteWriter wraps an io.Writer and stamps each non-empty write with the
-// current time via note, so every streamed chunk is timed for gap/rate metrics.
-// A nil note is a no-op.
 type streamNoteWriter struct {
 	w    io.Writer
 	note func(time.Time)
@@ -70,16 +63,6 @@ func (s *streamNoteWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// resolveExecutor returns the executor that owns a provider, falling back to
-// the Responses lane forwarder for a custom openai-compatible node.
-//
-// executorFor is an exact lookup, and a custom node's id is dynamic
-// ("openai-compatible-responses-<suffix>"), so no registered executor can
-// claim it. A node whose stored apiType is "responses" therefore reached the
-// generic chat forwarder, which posts messages[] and nested tools to an
-// endpoint that accepts only input[] and flat tools ("function tool name is
-// required"). The fallback is consulted only when no executor matched, so
-// codex, grok-cli, muse, opencode* and custom-JSON nodes keep their own.
 func resolveExecutor(
 	provider, wireModel string,
 	cfg *providers.ProviderConfig,
@@ -98,13 +81,8 @@ func resolveExecutor(
 	return nil
 }
 
-// antigravityTOSSafeBody is the fixed replacement for a structured Antigravity
-// ToS verdict body, so an appeal token cannot reach logs, traces, or stored
-// attempt diagnostics.
 const antigravityTOSSafeBody = `{"error":{"code":403,"status":"PERMISSION_DENIED","message":"Antigravity account unavailable due to a terms of service violation","details":[{"reason":"TOS_VIOLATION"}]}}`
 
-// redactStructuredTOSError returns err unchanged unless it is a structured
-// Antigravity ToS verdict, in which case it returns a copy with a fixed body.
 func redactStructuredTOSError(provider string, err error) error {
 	var ue *upstreamError
 	if provider != "antigravity" || !errors.As(err, &ue) || !providers.IsAntigravityStructuredTOS(ue.StatusCode, ue.Body) {

@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-// bulkDeleteKeys DELETEs a bulk body against /api/keys/bulk.
 func bulkDeleteKeys(t *testing.T, router http.Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodDelete, "/api/keys/bulk", strings.NewReader(body))
@@ -19,9 +18,6 @@ func bulkDeleteKeys(t *testing.T, router http.Handler, body string) *httptest.Re
 	return rec
 }
 
-// bulkDeleteResponse is the per-key result contract of DELETE /api/keys/bulk:
-// successes in `deleted`, failures in `failed` — one bad id never aborts the
-// rest (issue #2659, from the Pro source).
 type bulkDeleteResponse struct {
 	Deleted []string `json:"deleted"`
 	Failed  []struct {

@@ -22,11 +22,6 @@ type cacheWriteSources struct {
 	inPrompt    *bool
 }
 
-// cacheWriteSource reads the write counters out of one usage record. A field
-// that is absent stays nil: the distinction between "not reported" and
-// "reported as zero" is what keeps the dashboard from showing a real zero as
-// N/A, and the reverse. The raw reader sets presence separately, because the
-// struct alone cannot tell an absent flat key from an explicit zero.
 func cacheWriteSource(usage *OpenAIUsage) cacheWriteSources {
 	if usage == nil {
 		return cacheWriteSources{}
@@ -73,9 +68,6 @@ func cacheWriteSource(usage *OpenAIUsage) cacheWriteSources {
 	return src
 }
 
-// cacheCreationTokens resolves the prompt cache-CREATION (write) count from any
-// container shape, or nil when no provider reported one. An explicit zero is a
-// reported value and resolves to 0, never to nil.
 func cacheCreationTokens(usage *OpenAIUsage) *int {
 	src := cacheWriteSource(usage)
 	for _, candidate := range []*int{src.flat, src.namedWrite, src.aliasWrite} {
@@ -86,10 +78,6 @@ func cacheCreationTokens(usage *OpenAIUsage) *int {
 	return nil
 }
 
-// cacheCreationInPrompt reports whether the write is already counted inside the
-// prompt total. Only the nested details carry that contract: a top-level
-// `cache_write_tokens` alias has no verified inclusion semantics, so it stays
-// unmarked rather than being assumed either way.
 func cacheCreationInPrompt(usage *OpenAIUsage) *bool {
 	src := cacheWriteSource(usage)
 	if src.inPrompt != nil {
@@ -148,9 +136,6 @@ func normalizeResponsesContextUsage(usage *ResponsesUsage) *ResponsesUsage {
 	return usage
 }
 
-// cacheWriteSourceJSON is the wire form cacheWriteSource reads. It exists so the
-// resolver can be exercised against the exact persisted token payload without a
-// second parser drifting from the struct tags.
 type cacheWriteSourceJSON struct {
 	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
 	CacheWriteTokens         *int `json:"cache_write_tokens"`
@@ -170,9 +155,6 @@ type cacheWriteSourceJSON struct {
 	} `json:"input_tokens_details"`
 }
 
-// cacheCreationTokensFromUsage resolves the cache-write count from a raw usage
-// object using the same precedence as cacheCreationTokens. The bool separates
-// "reported as zero" from "not reported".
 func cacheCreationTokensFromUsage(raw jsontext.Value) (int, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return 0, false

@@ -13,23 +13,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// The operator's playground: one chat turn from the dashboard against a model
-// the gateway routes, without an engine API key.
-//
-// A dashboard caller sends {model, messages, temperature?, maxTokens?, keyId?}
-// and gets the same Chat Completions JSON the public lane would return. The
-// turn reaches it the way the Gemini surface already does
-// (chat/gemini_v1beta.go): a synthetic request through the engine's own
-// HandleChatCompletions. Routing, combo fallback, persona injection, the
-// limiter and usage accounting are therefore the production paths, not a
-// second implementation that can drift.
-//
-// Attribution: the picked key travels on the synthetic request's context, the
-// same place RequireApiKey puts it, so the usage row names the key as the
-// client (chat/usage.go), its budget is measured, and its model allowlist is
-// enforced by the gate the public lane uses. An empty keyId is the global
-// scope: a keyless caller, which the engine treats as unrestricted for model
-// policy (effectiveAllowedModels returns empty for a nil key).
 func (h *DashboardHandler) HandlePlaygroundChat(w http.ResponseWriter, r *http.Request) {
 	if h.ChatH == nil {
 		handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "chat engine unavailable")

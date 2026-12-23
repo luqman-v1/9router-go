@@ -1,11 +1,5 @@
 package executor
 
-// Zed's model resolution: which wire provider serves a requested model id,
-// and the account catalogue that answers it authoritatively.
-//
-// The catalogue cache is bounded by entry count and TTL, so it lives here
-// rather than in the serving lane.
-
 import (
 	"context"
 	"fmt"
@@ -76,10 +70,6 @@ func ResolveZedModel(requested string, overrides ZedModelOverrides) (ZedWireMode
 	return ZedWireModel{Provider: provider, Model: id}, nil
 }
 
-// resolveZedWireModel resolves a model through the account's live catalogue,
-// falling back to the id-prefix inference when the catalogue can't say. The
-// cache is bounded by entry count and TTL so a process serving many accounts
-// cannot grow it without limit.
 func resolveZedWireModel(ctx context.Context, client *http.Client, origin string, creds providers.ZedCredentials, requested string) ZedWireModel {
 	id := zedStripModelPrefix(requested)
 	fallback := ZedWireModel{Model: id, Provider: providers.ZedWireProvider(id)}
@@ -134,8 +124,6 @@ func zedWireFromCatalog(byID map[string]string, id string, fallback ZedWireModel
 	return fallback
 }
 
-// zedStripModelPrefix removes a provider prefix a client may echo
-// ("zed/claude-…", "zed:claude-…") so the wire model is the bare id.
 func zedStripModelPrefix(model string) string {
 	id := strings.TrimSpace(model)
 	for _, prefix := range []string{"zed/", "zed:", "zed."} {

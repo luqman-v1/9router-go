@@ -15,10 +15,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// newLiveSTTServer stands in for the Gemini Live endpoint. It answers the
-// handshake, records the frames it receives, and drives the server side of the
-// protocol: top-level setupComplete, then transcription deltas, then
-// turnComplete.
 type liveSTTServer struct {
 	URL      string
 	frames   []map[string]any

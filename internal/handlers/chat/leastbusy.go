@@ -53,8 +53,6 @@ const (
 	maxErrorsPerKey   = 32
 )
 
-// leastBusyEntry is one key's load. pickedAt holds one timestamp per
-// outstanding request; errors holds one per failure inside the window.
 type leastBusyEntry struct {
 	pickedAt  []time.Time
 	errors    []time.Time
@@ -74,10 +72,8 @@ func NewLeastBusyTracker() *LeastBusyTracker {
 	return &LeastBusyTracker{entries: make(map[string]*leastBusyEntry), now: time.Now}
 }
 
-// leastBusy is the shared instance the dispatch path notes against.
 var leastBusy = NewLeastBusyTracker()
 
-// notePick records that a request is now in flight on one connection.
 func (t *LeastBusyTracker) notePick(id string) {
 	if id == "" {
 		return
@@ -95,9 +91,6 @@ func (t *LeastBusyTracker) notePick(id string) {
 	entry.pickedAt = append(entry.pickedAt, now)
 }
 
-// noteRelease records that an attempt on one connection finished. A failure is
-// remembered for recentErrorWindow, so a key that just refused a request is
-// deprioritized behind one that has been serving.
 func (t *LeastBusyTracker) noteRelease(id string, failed bool) {
 	if id == "" {
 		return
@@ -123,7 +116,6 @@ func (t *LeastBusyTracker) noteRelease(id string, failed bool) {
 	}
 }
 
-// score is a key's current load. Lower is better.
 func (t *LeastBusyTracker) score(id string, now time.Time) float64 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -135,9 +127,6 @@ func (t *LeastBusyTracker) score(id string, now time.Time) float64 {
 	return float64(len(entry.pickedAt))*inFlightWeight + float64(len(entry.errors))*recentErrorWeight
 }
 
-// order returns the connections sorted least-busy first, breaking ties at
-// random so a burst of idle keys still spreads instead of always taking the
-// first row. It never mutates load state; the forward path notes the pick.
 func (t *LeastBusyTracker) order(conns []*models.ProviderConnection) []*models.ProviderConnection {
 	if len(conns) <= 1 {
 		return conns
@@ -170,8 +159,6 @@ func (t *LeastBusyTracker) order(conns []*models.ProviderConnection) []*models.P
 	return out
 }
 
-// entryFor returns the entry for id, creating it and evicting an idle one when
-// the map is at its cap. Caller holds the lock.
 func (t *LeastBusyTracker) entryFor(id string, now time.Time) *leastBusyEntry {
 	if entry, ok := t.entries[id]; ok {
 		entry.touchedAt = now
@@ -185,9 +172,6 @@ func (t *LeastBusyTracker) entryFor(id string, now time.Time) *leastBusyEntry {
 	return entry
 }
 
-// evictOldestIdle drops the least recently touched idle entry, falling back to
-// the least recently touched entry of any kind when every one is busy.
-// Caller holds the lock.
 func (t *LeastBusyTracker) evictOldestIdle(newID string) {
 	var idleID, anyID string
 	var idleAt, anyAt time.Time
@@ -213,8 +197,6 @@ func (t *LeastBusyTracker) evictOldestIdle(newID string) {
 	}
 }
 
-// prune drops timestamps outside their windows and deletes the entry when
-// nothing is left. Caller holds the lock.
 func (t *LeastBusyTracker) prune(entry *leastBusyEntry, now time.Time, id string) {
 	inFlightCutoff := now.Add(-inFlightStaleAfter)
 	for len(entry.pickedAt) > 0 && !entry.pickedAt[0].After(inFlightCutoff) {

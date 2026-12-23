@@ -11,13 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// The discovery doc (§3.2–§3.4) requires the persistent tier to write through a
-// bounded queue drained by one goroutine, so a burst of tool calls never blocks
-// the request that produced the signature. The tests here pin that against the
-// real store, not a parallel implementation of it.
-
-// slowPersister records every save and can be told to stall, so a test can fill
-// the queue deterministically instead of racing the writer.
 type slowPersister struct {
 	inner   *db.Repo
 	release chan struct{}
@@ -52,8 +45,6 @@ func (s *slowPersister) TrimThoughtSignatures(ctx context.Context, keep int) (in
 	return s.inner.TrimThoughtSignatures(ctx, keep)
 }
 
-// unblock releases the stalled writer. Idempotent: the failure path releases
-// it before the cleanup does.
 func (s *slowPersister) unblock() { s.once.Do(func() { close(s.release) }) }
 
 // TestThoughtSignatureStore_QueueSaturationFailOpen is the §3.3 contract: with

@@ -55,17 +55,12 @@ type ModelCapsOverride struct {
 	MaxOutput     *int `json:"maxOutput,omitempty"`
 }
 
-// Empty reports whether the override pins nothing, i.e. the row should be
-// deleted instead of stored.
 func (o ModelCapsOverride) Empty() bool {
 	return o.Vision == nil && o.PDF == nil && o.AudioInput == nil && o.VideoInput == nil &&
 		o.ImageOutput == nil && o.AudioOutput == nil && o.Search == nil && o.Tools == nil &&
 		o.Reasoning == nil && o.ForcedToolChoice == nil && o.ContextWindow == nil && o.MaxOutput == nil
 }
 
-// decodeJSONObject decodes one JSON object. An array, a scalar or malformed
-// bytes is an error, which is what makes "capsOverride must be an object"
-// reportable instead of silently clearing a stored override.
 func decodeJSONObject(text string) (map[string]any, error) {
 	var members map[string]any
 	if err := json.Unmarshal([]byte(text), &members); err != nil {
@@ -120,8 +115,6 @@ func NormalizeModelCapsOverride(raw map[string]any) (ModelCapsOverride, error) {
 	return out, nil
 }
 
-// capsOverrideNumber accepts a JSON number or a numeric string and returns it
-// only when it is a positive integer within the ceiling.
 func capsOverrideNumber(v any) (int, bool) {
 	var f float64
 	switch value := v.(type) {
@@ -171,10 +164,6 @@ func CapsOverrideModelKey(model string) string {
 	return base
 }
 
-// capsOverrideProviderKeys returns every spelling that may own an override for
-// provider. The row is written under the canonical id, but the capability path
-// is called with whatever the caller has: an alias (`oc`), a node id, or the
-// canonical id itself.
 func capsOverrideProviderKeys(provider string) []string {
 	keys := make([]string, 0, 2)
 	add := func(id string) {
@@ -264,7 +253,6 @@ func capsOverrideIndexKey(provider, model string) string {
 	return strings.ToLower(provider) + ":" + CapsOverrideModelKey(model)
 }
 
-// splitCapsOverrideRowKey reads the "provider|model" key the repo hands back.
 func splitCapsOverrideRowKey(key string) (string, string, bool) {
 	provider, model, ok := strings.Cut(key, "|")
 	if !ok || provider == "" || model == "" {
@@ -328,9 +316,6 @@ func LookupModelCapsOverride(provider, model string) *ModelCapsOverride {
 	return nil
 }
 
-// applyToCapabilities overlays the pinned fields on a resolved block. Only the
-// keys the operator set win, so an override that fixes vision for a
-// pattern-missed model leaves the reasoning shape detection got right alone.
 func (o *ModelCapsOverride) applyToCapabilities(c *Capabilities) {
 	if o == nil || c == nil {
 		return
@@ -360,10 +345,6 @@ func (o *ModelCapsOverride) applyToCapabilities(c *Capabilities) {
 	}
 }
 
-// applyToDetail is the second application point. GetCapabilitiesDetailForModel
-// fills the token limits from a longer chain (custom row, provider declaration,
-// catalog, substring table) that runs after the capabilities block, so the
-// operator's number has to be stamped on again to stay the winning one.
 func (o *ModelCapsOverride) applyToDetail(d *CapabilitiesDetail) {
 	if o == nil || d == nil {
 		return

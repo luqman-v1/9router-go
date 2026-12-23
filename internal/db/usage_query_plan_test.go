@@ -7,18 +7,6 @@ import (
 	"time"
 )
 
-// #138: both usageHistory readers ordered by `rowid`, which no index can
-// satisfy, so SQLite ran a full table scan on every dashboard poll — measured at
-// 9.5ms on a 100k-row table against 0.0ms for the identical query ordered by
-// `timestamp`, which idx_uh_ts covers. The cost grew with the ledger while the
-// dashboard's Overview tab polls it every 5 seconds.
-//
-// These tests pin the two halves of the contract: the plan the three readers
-// actually pay for, measured against the production schema, and the row order
-// callers rely on (usage_window_cache folds `since` newest-first, `between`
-// oldest-first).
-
-// seedUsageHistoryRows inserts n rows one second apart, oldest first.
 func seedUsageHistoryRows(t *testing.T, database *sql.DB, n int) {
 	t.Helper()
 
@@ -48,8 +36,6 @@ func seedUsageHistoryRows(t *testing.T, database *sql.DB, n int) {
 	}
 }
 
-// explainQueryPlan returns the plan rows SQLite reports for a statement, run
-// with its real bound arguments.
 func explainQueryPlan(t *testing.T, database *sql.DB, query string, args ...any) []string {
 	t.Helper()
 

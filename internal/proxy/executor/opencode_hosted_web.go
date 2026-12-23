@@ -12,23 +12,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// Hosted web tools on the keyless OpenCode lanes.
-//
-// A client that declares a server-side tool — {"type":"web_search"} is the
-// common one — cannot have it forwarded: the provider runs the search itself,
-// and its Chat adapter then fails the turn mid-stream with "Unsupported
-// Responses output item: web_search_call". Dropping the declaration (see
-// dropHostedToolDeclarations) stops the crash but leaves the model with no
-// web access at all.
-//
-// This file is the missing half: a declared hosted web tool is replaced by a
-// function of the same purpose, and when the model calls it the gateway
-// executes the call through its own /v1/search or /v1/web/fetch lane and
-// feeds the result back as a tool message. From the model's point of view it
-// is an ordinary function tool; from the client's, the hosted capability it
-// asked for produced web-grounded text. The turn is buffered until the model
-// either answers or calls the tool, because a tool call cannot be retracted
-// once its preamble has been streamed.
 const (
 	hostedSearchName = "web_search"
 	hostedFetchName  = "web_fetch"
@@ -48,8 +31,6 @@ const (
 	hostedFetchResultLimit  = 12000
 )
 
-// hostedWebPlan records which hosted tools the client asked for, so the
-// synthesized functions and their executions stay scoped to that request.
 type hostedWebPlan struct {
 	Search bool
 	Fetch  bool
@@ -61,9 +42,6 @@ type hostedWebPlan struct {
 	BuiltinFetch  bool
 }
 
-// hostedSearchTypes / hostedFetchTypes are the declaration kinds that mean
-// server-side web access. Kept local: the Responses lane's hosted set also
-// covers file_search and code_interpreter, which have no lane here.
 var hostedSearchTypes = map[string]bool{
 	"web_search": true, "web_search_preview": true,
 	"web_search_2025_08_26": true, "web_search_preview_2025_03_11": true,
@@ -73,9 +51,6 @@ var hostedFetchTypes = map[string]bool{
 	"web_fetch": true, "web_fetch_preview": true,
 }
 
-// prepareHostedWebTools rewrites the client's hosted web declarations into
-// gateway-executed functions. A body with none is returned untouched, and the
-// whole feature stays off the ordinary path.
 func prepareHostedWebTools(body []byte) ([]byte, *hostedWebPlan) {
 	var request map[string]any
 	if len(body) == 0 || json.Unmarshal(body, &request) != nil {
@@ -122,7 +97,6 @@ func prepareHostedWebTools(body []byte) ([]byte, *hostedWebPlan) {
 	return rewritten, plan
 }
 
-// hostedWebFunction builds the function declaration the model will call.
 func hostedWebFunction(name, description, arg, argDescription string) map[string]any {
 	return map[string]any{
 		"type": "function",
@@ -141,19 +115,12 @@ func hostedWebFunction(name, description, arg, argDescription string) map[string
 	}
 }
 
-// hostedWebCall is one function call the model made against the synthesized
-// tools.
 type hostedWebCall struct {
 	ID   string
 	Name string
 	Arg  string
 }
 
-// hostedWebCallsFromMessage reads the assistant message's tool_calls and keeps
-// the gateway-executed web calls: the plan's synthesized functions and, on the
-// keyless v2 lanes, the builtin names the fingerprint shaper itself injected.
-// A name the caller declared is never intercepted — its calls stay the
-// caller's and pass through untouched.
 func hostedWebCallsFromMessage(message map[string]any, plan *hostedWebPlan) []hostedWebCall {
 	rawCalls, _ := message["tool_calls"].([]any)
 	if len(rawCalls) == 0 {
@@ -177,12 +144,6 @@ func hostedWebCallsFromMessage(message map[string]any, plan *hostedWebPlan) []ho
 	return calls
 }
 
-// injectedWebPlan folds the names this request's shaping run itself injected
-// (openCodeInjectedWebToolNames) into a hosted plan. The returned plan is the
-// one the loop must run with: gateway-injected builtins execute here, while a
-// web tool the caller declared itself keeps its own declaration and stays
-// client-owned. With neither hosted declarations nor injected builtins the
-// result is nil and the turn stays single-shot.
 func injectedWebPlan(hosted *hostedWebPlan, injected map[string]bool) *hostedWebPlan {
 	if hosted == nil && len(injected) == 0 {
 		return nil
@@ -196,10 +157,6 @@ func injectedWebPlan(hosted *hostedWebPlan, injected map[string]bool) *hostedWeb
 	return plan
 }
 
-// allows reports whether a call name is executed by this gateway turn rather
-// than left for the client. Synthesized hosted functions belong to the plan
-// the caller asked for; builtin names belong only when the shaper injected
-// them for this request, never when the caller declared the same name.
 func (p *hostedWebPlan) allows(name string) bool {
 	if p == nil {
 		return false
@@ -213,9 +170,6 @@ func (p *hostedWebPlan) allows(name string) bool {
 	return false
 }
 
-// hostedWebKind maps a call name to the lane it needs. The lane's own shaping
-// also advertises a builtin `websearch` (no underscore); a call to it means the
-// same work, so both spellings run here.
 func hostedWebKind(name string) string {
 	switch name {
 	case hostedSearchName, "websearch":
@@ -226,7 +180,6 @@ func hostedWebKind(name string) string {
 	return ""
 }
 
-// hostedWebArgument pulls the single string argument out of a call.
 func hostedWebArgument(arguments, name string) string {
 	key := "query"
 	if hostedWebKind(name) == "fetch" {
@@ -240,9 +193,6 @@ func hostedWebArgument(arguments, name string) string {
 	return strings.TrimSpace(value)
 }
 
-// executeHostedWebCalls runs the calls through the handler-supplied lanes. A
-// failure is returned to the model as text, not as a dead turn: the model can
-// still answer, and the client learns nothing about an internal search error.
 func executeHostedWebCalls(ctx context.Context, req *Request, calls []hostedWebCall) []string {
 	results := make([]string, len(calls))
 	for i, call := range calls {
@@ -286,9 +236,6 @@ func truncateHostedWebResult(s string, limit int) string {
 	return s[:limit] + "\n… (truncated)"
 }
 
-// appendHostedWebResults adds the executed web results as an ordinary user
-// turn. The lane's adapter discards the body of a `tool` message, so a real
-// function_call_output would reach the model empty.
 func appendHostedWebResults(body []byte, calls []hostedWebCall, results []string) ([]byte, error) {
 	var request map[string]any
 	if err := json.Unmarshal(body, &request); err != nil {
@@ -312,11 +259,6 @@ func appendHostedWebResults(body []byte, calls []hostedWebCall, results []string
 	return json.Marshal(request, json.Deterministic(true))
 }
 
-// forwardHostedWebTurn runs the buffered first round and, when the model asked
-// for web data, one or two executed rounds before the final answer is served.
-//
-// The send function is the lane's own transport (rotation, relay, retry), so
-// every round is as resilient as an ordinary request.
 func forwardHostedWebTurn(
 	w http.ResponseWriter,
 	req *Request,
@@ -383,8 +325,6 @@ func forwardHostedWebTurn(
 	}
 }
 
-// serveHostedWeb writes either the streamed bytes or the aggregated JSON,
-// matching the lane's ordinary tail (execSSEStream / jsonResponse).
 func serveHostedWeb(w http.ResponseWriter, req *Request, raw, aggregated []byte) error {
 	if req.IsStream {
 		if raw == nil {
@@ -402,7 +342,6 @@ func serveHostedWeb(w http.ResponseWriter, req *Request, raw, aggregated []byte)
 	return jsonResponse(req.Ctx, w, bytes.NewReader(aggregated), req.TranslateResp, req.ResponseBuf)
 }
 
-// firstChatMessage returns choices[0].message or an empty map.
 func firstChatMessage(body []byte) map[string]any {
 	var envelope struct {
 		Choices []struct {
@@ -415,10 +354,6 @@ func firstChatMessage(body []byte) map[string]any {
 	return envelope.Choices[0].Message
 }
 
-// stripHostedWebCalls removes the gateway-executed tool calls from a final
-// answer the loop will not execute, so the client is not handed a call it has
-// no handler for. The text the model wrote is kept. Only names the plan owns
-// are removed; a call the caller declared itself passes through.
 func stripHostedWebCalls(body []byte, plan *hostedWebPlan) []byte {
 	var envelope map[string]any
 	if json.Unmarshal(body, &envelope) != nil {
@@ -458,8 +393,6 @@ func stripHostedWebCalls(body []byte, plan *hostedWebPlan) []byte {
 	return out
 }
 
-// openAIJSONToSSE turns an aggregated completion into the minimum SSE a client
-// expects, used only when the loop had to replace a final answer.
 func openAIJSONToSSE(body []byte, req *Request) []byte {
 	var completion map[string]any
 	if json.Unmarshal(body, &completion) != nil {
@@ -497,7 +430,3 @@ func openAIJSONToSSE(body []byte, req *Request) []byte {
 	out.WriteString("data: [DONE]\n\n")
 	return out.Bytes()
 }
-
-// appendClaudeWebResults adds executed web results as an ordinary user turn to
-// a Claude Messages body. The Messages wire shape keeps the results as text
-// blocks, the same workaround the chat lane uses for its adapter.

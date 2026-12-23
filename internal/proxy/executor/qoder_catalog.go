@@ -46,7 +46,6 @@ const (
 	qoderMaxCatalogBytes = 2 << 20
 )
 
-// qoderCatalogCache holds the raw per-model configs, keyed by credential.
 type qoderCatalog struct {
 	// rawConfigs is keyed by model id. It carries every entry the account
 	// published, including `enable:false` ones: chat needs model_config for
@@ -68,16 +67,10 @@ var (
 	qoderCatalogSfly singleflight.Group
 )
 
-// qoderCatalogKey identifies one credential's catalogue. Keying on the user id
-// plus the token kind keeps two accounts, and a PAT-versus-device-token pair
-// on the same account, from sharing a cache entry that one of them could not
-// fetch.
 func qoderCatalogKey(creds QoderCosyCreds, region QoderRegion) string {
 	return string(region) + "\x00" + creds.UserID + "\x00" + creds.AuthToken
 }
 
-// qoderCachedModelConfig returns a cached config for modelKey without touching
-// the network.
 func qoderCachedModelConfig(creds QoderCosyCreds, region QoderRegion, modelKey string) map[string]any {
 	qoderCatalogMu.RLock()
 	defer qoderCatalogMu.RUnlock()
@@ -88,9 +81,6 @@ func qoderCachedModelConfig(creds QoderCosyCreds, region QoderRegion, modelKey s
 	return qoderDefensiveCopy(entry.rawConfigs[modelKey], modelKey)
 }
 
-// qoderDefensiveCopy returns a copy of a catalog config stamped with the model
-// key. The caller mutates model_config when applying a context tier, so a
-// shared cached map must never be handed out directly.
 func qoderDefensiveCopy(config map[string]any, modelKey string) map[string]any {
 	if config == nil {
 		return nil
@@ -128,9 +118,6 @@ var qoderStaticModelConfigs = map[string]map[string]any{
 	},
 }
 
-// qoderStaticModelConfig returns a fresh copy of the static block for a
-// canonical Qoder key, or nil when there is none (so genuinely unknown keys
-// still fail loudly).
 func qoderStaticModelConfig(key string) map[string]any {
 	base, ok := qoderStaticModelConfigs[key]
 	if !ok {
@@ -144,19 +131,6 @@ func qoderStaticModelConfig(key string) map[string]any {
 	return copied
 }
 
-// qoderModelConfig resolves model_config for a model key, fetching the live
-// catalogue when the cache cannot answer. The key may be a friendly name:
-// the cached catalog's display names resolve first, the static alias table
-// second, and a freshly fetched catalog re-resolves the original id so a
-// name only the live list knows still lands on its raw key.
-//
-// It force-refreshes once before giving up: a first-ever request for a
-// credential has an empty cache by definition, and a stale entry for a newly
-// published model is the other way this fails. Failing here — rather than
-// sending a request Qoder will reject — is what turns "400 flow nodes found"
-// into a message naming the actual problem. The static blocks are the last
-// resort: Sonus/Cantus are accepted by chat even when /model/list never
-// mentions them, so refusing here would make an available model look broken.
 func qoderModelConfig(ctx context.Context, do QoderDoer, creds QoderCosyCreds, region QoderRegion, modelKey string) (map[string]any, error) {
 	resolved := qoderResolveModelKey(creds, region, modelKey)
 	if config := qoderCachedModelConfig(creds, region, resolved); config != nil {
@@ -186,11 +160,6 @@ func qoderModelConfig(ctx context.Context, do QoderDoer, creds QoderCosyCreds, r
 	return nil, fmt.Errorf("qoder: model_config for %q not yet known (run a model list fetch or check upstream connectivity)", modelKey)
 }
 
-// qoderConfigFromCatalog reads one snapshot's config for an advertised id.
-// The snapshot's own names win over the static alias table, so an account
-// whose display names differ from the marketing names resolves the way its
-// model list says. The returned copy is stamped with the raw key, never the
-// friendly id: model_config.key is what Qoder routes the chat by.
 func qoderConfigFromCatalog(catalog *qoderCatalog, id string) map[string]any {
 	// Normalize exactly like the cache-hit path: a client may send the
 	// qualified form ("qd/qwen3.8-flash") and the snapshot indexes bare ids.
@@ -240,8 +209,6 @@ func qoderFetchCatalog(ctx context.Context, do QoderDoer, creds QoderCosyCreds, 
 	return qoderFetchCatalogOnce(ctx, do, creds, region)
 }
 
-// qoderCachedModelConfigAny returns a live cache entry regardless of model key,
-// so a singleflight leader that already paid for a fetch can serve followers.
 func qoderCachedModelConfigAny(creds QoderCosyCreds, region QoderRegion) *qoderCatalog {
 	qoderCatalogMu.RLock()
 	defer qoderCatalogMu.RUnlock()
@@ -252,10 +219,6 @@ func qoderCachedModelConfigAny(creds QoderCosyCreds, region QoderRegion) *qoderC
 	return entry
 }
 
-// qoderProviderIDForRegion maps a region back to the provider id the endpoint
-// table is keyed by. QoderEndpointsFor expects provider ids: handing it the
-// raw region string "cn" silently falls through to the intl deployment, which
-// would send CN credentials to the intl gateway (AGENTS.md §3.A).
 func qoderProviderIDForRegion(region QoderRegion) string {
 	if region == QoderRegionCN {
 		return "qoder-cn"
@@ -263,7 +226,6 @@ func qoderProviderIDForRegion(region QoderRegion) string {
 	return "qoder"
 }
 
-// qoderFetchCatalogOnce performs the COSY-signed GET of /algo/api/v2/model/list.
 func qoderFetchCatalogOnce(ctx context.Context, do QoderDoer, creds QoderCosyCreds, region QoderRegion) (*qoderCatalog, error) {
 	qoderRecordCatalogAttempt(creds, region)
 	modelListURL := QoderEndpointsFor(qoderProviderIDForRegion(region)).ModelListURLForToken(creds.AuthToken)
@@ -318,8 +280,6 @@ func qoderFetchCatalogOnce(ctx context.Context, do QoderDoer, creds QoderCosyCre
 	return catalog, nil
 }
 
-// qoderPatPrefix marks a Personal Access Token, which cannot sign COSY
-// requests and must be exchanged for a job token first.
 const qoderPatPrefix = "pt-"
 
 // IsQoderPAT reports whether a stored credential is a Personal Access Token.

@@ -82,9 +82,6 @@ func TestDashboardCatalogListsEveryRoutedModel(t *testing.T) {
 	t.Logf("checked %d providers present in both catalogs", checked)
 }
 
-// dashboardCatalogIDs returns the set of "id" values declared in the
-// `"<key>": [ ... ]` block of a models.ts-shaped source. An absent block returns
-// an empty set, which the caller treats as "not listed here".
 func dashboardCatalogIDs(src, key string) map[string]bool {
 	seg := dashboardCatalogBlock(src, key)
 	if seg == "" {
@@ -97,9 +94,6 @@ func dashboardCatalogIDs(src, key string) map[string]bool {
 	return ids
 }
 
-// dashboardCatalogBlock slices out the body of a top-level `"key": [` entry,
-// matching brackets so a nested array (params, supportedFormats) cannot end it
-// early.
 func dashboardCatalogBlock(src, key string) string {
 	loc := regexp.MustCompile(`(?m)^  "` + regexp.QuoteMeta(key) + `": \[`).FindStringIndex(src)
 	if loc == nil {

@@ -10,7 +10,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// cookieCDP answers Network.getAllCookies with a fixed cookie list.
 func cookieCDP(t *testing.T, cookies string) string {
 	t.Helper()
 	up := websocket.Upgrader{}

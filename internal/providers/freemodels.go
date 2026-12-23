@@ -28,7 +28,6 @@ import (
 // registry without adding it here is safe — it simply never shows a Free badge,
 // which is the conservative default.
 
-// freeRegime is the documented free-tier regime of a catalogue entry.
 type freeRegime string
 
 const (
@@ -65,10 +64,6 @@ type freeBudget struct {
 	DisplayID string // friendly label, when it differs from ModelID
 }
 
-// freeModelCatalog is the shipped baseline, transcribed from OmniRoute's
-// `freeModelCatalog.data.ts` for the providers this gateway routes. Entries
-// whose regime is `discontinued` are kept in the source list (so the
-// provenance is legible) and filtered out when the lookup tables are built.
 var freeModelCatalog = []freeBudget{
 	// Antigravity: keyless free tier.
 	{"antigravity", "gemini-3.7-flash-high", regimeKeyless, ""},
@@ -232,8 +227,6 @@ func ProviderHasFreeModels(providerID string) bool {
 	return ok
 }
 
-// isCatalogFreeModel reports whether the model id is listed as free for the
-// provider (id or alias) in the shipped catalogue.
 func isCatalogFreeModel(providerID, modelID string) bool {
 	if modelID == "" {
 		return false

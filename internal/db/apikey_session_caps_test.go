@@ -2,10 +2,6 @@ package db
 
 import "testing"
 
-// The per-session cap columns (#2721): additive apiKeys columns read through
-// the same scan the F-2 budget columns ride, with 0 meaning off so every key
-// written before the feature behaves as before.
-
 // TestSessionCapsRoundTrip proves the three columns survive the write/read
 // pair through the full additive key read and the listing path, and that a
 // fresh key reads all-off.

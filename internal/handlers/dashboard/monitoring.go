@@ -14,26 +14,10 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Operator system-status summary: GET /api/monitoring (issue #2662, behaviour
-// ported from 9router-pro v0.5.109-pro.29's src/app/api/monitoring/route.js).
-// One GET aggregates host stats, entity counts, 7-day usage, the fastest
-// provider and breaker/DB health, so an operator stops assembling system
-// health from four different views. Payload discipline is names and numbers
-// only: a key value, hash or token never enters the response.
-
-// monitoringCacheTTL is how long a built payload is served as-is. The
-// dashboard remounts the summary under StrictMode, and the usage/latency
-// reads below scan the ledger — a short TTL makes remounts free.
 const monitoringCacheTTL = 5 * time.Second
 
-// processStart approximates process start for appUptimeSec: this package
-// initializes when the binary boots, so time.Since(processStart) is the app
-// uptime to within package-init jitter.
 var processStart = time.Now()
 
-// monitoringSystem is the host block. Free memory is Linux MemAvailable
-// (free + reclaimable cache), not an os-level "free" — the latter makes RAM
-// look nearly full on any busy VPS.
 type monitoringSystem struct {
 	CPUModel      string          `json:"cpuModel"`
 	CPUCores      int             `json:"cpuCores"`
@@ -47,7 +31,6 @@ type monitoringSystem struct {
 	Hostname      string          `json:"hostname"`
 }
 
-// monitoringDisk is the filesystem the gateway's data lives on.
 type monitoringDisk struct {
 	TotalBytes uint64 `json:"totalBytes"`
 	UsedBytes  uint64 `json:"usedBytes"`
@@ -59,7 +42,6 @@ type monitoringProviders struct {
 	Active int `json:"active"`
 }
 
-// monitoringTotalOnly is the shape of the combos and keys blocks: one number.
 type monitoringTotalOnly struct {
 	Total int `json:"total"`
 }
@@ -70,10 +52,6 @@ type monitoringProxies struct {
 	TotalProxies int `json:"totalProxies"`
 }
 
-// monitoringFastest is the provider with the lowest mean end-to-end latency
-// over the retained requestDetails ring — the same read the node-health table
-// folds. The reliability rule from Pro carries over: a provider with at least
-// five samples is preferred over a faster but thinner one.
 type monitoringFastest struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -91,8 +69,6 @@ type monitoringMostUsed struct {
 	SharePct *int `json:"sharePct"`
 }
 
-// monitoringMostUsedKey names the busiest client key. The name falls back to
-// the masked ledger form — the raw key value never leaves the server.
 type monitoringMostUsedKey struct {
 	Name     string `json:"name"`
 	Requests int    `json:"requests"`
@@ -127,11 +103,6 @@ type monitoringPayload struct {
 	Health        monitoringHealth       `json:"health"`
 }
 
-// HandleGetMonitoring handles GET /api/monitoring.
-//
-// Answers inside the TTL are served from the last built snapshot. The
-// response always carries Cache-Control: no-store: the payload is a live
-// snapshot and this endpoint already enforces its own freshness.
 func (h *DashboardHandler) HandleGetMonitoring(w http.ResponseWriter, r *http.Request) {
 	now := h.monitoringClock()()
 	h.monitoringMu.Lock()
@@ -204,9 +175,6 @@ func (h *DashboardHandler) buildMonitoring(ctx context.Context) *monitoringPaylo
 	return p
 }
 
-// monitoringDBHealth answers the database with the lightest read there is:
-// a ping. A gateway whose ledger is unreachable must say so here rather than
-// report zeros that look like an empty install.
 func (h *DashboardHandler) monitoringDBHealth(ctx context.Context) string {
 	if h.Repo == nil || h.Repo.RawDB() == nil {
 		return "error"
@@ -217,8 +185,6 @@ func (h *DashboardHandler) monitoringDBHealth(ctx context.Context) string {
 	return "ok"
 }
 
-// monitoringConnections is a best-effort read: a failed read counts nothing
-// rather than failing the whole snapshot.
 func (h *DashboardHandler) monitoringConnections() []*models.ProviderConnection {
 	if h.Repo == nil {
 		return nil
@@ -436,8 +402,6 @@ func (h *DashboardHandler) monitoringMostKeys(conns []*models.ProviderConnection
 	}
 }
 
-// monitoringSharePct rounds a share the way Pro's Math.round does; nil when
-// the denominator is an empty window.
 func monitoringSharePct(part, total int) *int {
 	if total <= 0 {
 		return nil
@@ -446,9 +410,6 @@ func monitoringSharePct(part, total int) *int {
 	return &pct
 }
 
-// monitoringOpenBreakers counts the pairs currently held back by the per-model
-// breaker. This repo's breaker vocabulary has no "open": a pair that is
-// cooling or disabled serves nothing, which is what Pro's open count means.
 func monitoringOpenBreakers() int {
 	open := 0
 	for _, s := range modelbreaker.AllStatuses() {
@@ -459,8 +420,6 @@ func monitoringOpenBreakers() int {
 	return open
 }
 
-// monitoringClock returns the cache clock; a test overrides it to prove the
-// TTL without sleeping.
 func (h *DashboardHandler) monitoringClock() func() time.Time {
 	if h.monitoringNow != nil {
 		return h.monitoringNow

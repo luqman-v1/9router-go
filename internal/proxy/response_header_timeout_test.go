@@ -13,10 +13,6 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// delayedHeaderServer holds the response headers for delay, so the response
-// headers arrive later than the client's response-header wait. record, when
-// set, receives the x-relay-target header of every request, synchronized
-// because a timed-out request's handler goroutine outlives the client call.
 func delayedHeaderServer(t *testing.T, delay time.Duration, record func(string)) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -755,9 +755,3 @@ var postgresTables = []pgTableDef{
 		},
 	},
 }
-
-// Teams port (issue #2676): the team row and the per-key billing
-// history. Membership is the open binding (valid_to IS NULL); the
-// one-active-binding-per-key partial unique index is what turns a
-// concurrent reassignment into a retryable conflict instead of a
-// silent overwrite.

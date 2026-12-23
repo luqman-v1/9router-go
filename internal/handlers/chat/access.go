@@ -32,25 +32,6 @@ func IsPolicyUnavailable(err error) bool {
 	return errors.As(err, &target)
 }
 
-// Per-API-key model access control (F-7).
-//
-// This is per-key POLICY and nothing else: it never changes which provider
-// serves a model, never aliases one provider onto another, and never applies to
-// a key without an allowlist (AGENTS.md §3).
-//
-// The invariant that makes the feature safe is that dispatch and listing ask
-// the same question through the same code. A client that can list a model but
-// not call it (or worse, call one it cannot see) is the bug this file exists to
-// prevent, so there is exactly ONE loader (effectiveAllowedModels), ONE matcher
-// (providers.MatchAllowPattern) and ONE decision function (modelAllowed).
-// Handlers never re-derive an allowlist.
-//
-// The matcher is deliberately the allowlist one and not the resolver's own
-// segment-local providers.MatchModelPattern: `*claude*` has to reach
-// `anthropic/claude-sonnet` (#365). Both live in the providers package, side by
-// side and documented, so the two globs stay visibly distinct instead of
-// quietly drifting apart.
-
 // ErrModelNotAllowed is the typed 403 the handlers translate. Callers match it
 // with errors.As; it is deliberately distinct from a resolution failure, which
 // is a 400 and means "no such model" rather than "not yours".
@@ -68,16 +49,6 @@ func IsModelNotAllowed(err error) bool {
 	return errors.As(err, &target)
 }
 
-// effectiveAllowedModels is the ONE loader a key's allowlist passes through.
-// Both dispatch (checkModelAccess) and listing (filterModelsByAccess) go
-// through it, so a client can never list a model it may not call.
-//
-// The result is the key's own patterns unioned with the ones its plan grants
-// (F-3). An empty result means "no allowlist configured" and allows every
-// model, which is what keeps every key minted before this feature behaving
-// exactly as it did. A nil key (no API-key middleware on the route) also
-// returns empty. A storage failure degrades fail-closed with ErrPolicyUnavailable
-// (503) rather than failing open.
 func (h *ChatHandler) effectiveAllowedModels(key *models.APIKey) ([]string, error) {
 	if h == nil || key == nil || key.ID == "" {
 		return nil, nil
@@ -103,11 +74,6 @@ func (h *ChatHandler) effectiveAllowedModels(key *models.APIKey) ([]string, erro
 	return merged, nil
 }
 
-// allowedModelPatterns is the same loader for callers that hold a key id
-// rather than the key itself — the capacity-adapter pool filter runs deep in
-// dispatch, long after the request context is gone. It returns nil for an
-// empty id, which modelAllowed reads as "no allowlist". When keyID is non-empty,
-// any repo or storage failure fails closed by returning SentinelDenyAll ("!*").
 func (h *ChatHandler) allowedModelPatterns(keyID string) []string {
 	if h == nil || keyID == "" {
 		return nil
@@ -132,27 +98,6 @@ func (h *ChatHandler) allowedModelPatterns(keyID string) []string {
 	return merged
 }
 
-// withPlanPatterns widens a key's allowlist with the patterns its plan grants.
-//
-// The two sides are UNIONED, so the result can only ever add a model, never
-// take one away: a plan names what every key on it may call, and the key's own
-// rows are how an operator widens that for this one key. An empty list on
-// either side contributes nothing, which keeps "no plan" and "no allowlist"
-// both reading as "no constraint".
-//
-// planID may be nil when the caller holds only a key id, in which case the
-// plan is fetched with one joined query. A caller that already holds the key
-// passes its plan id: an empty one — every key minted before F-3 — skips that
-// query entirely, so the common case pays nothing extra.
-//
-// A failed plan read returns an error rather than an empty plan: the union is
-// then unknown, and returning the own rows alone would drop the plan's grant
-// without saying so. A key whose only rows came from its plan would read as
-// unrestricted, which is the fail-open the caller has to be able to refuse.
-//
-// A plan that simply does not exist is not an error: a key can name a plan
-// that was deleted after the key was pointed at it, and such a key grants
-// nothing beyond its own rows.
 func (h *ChatHandler) withPlanPatterns(keyID string, planID *string, own []string) ([]string, error) {
 	if h.Repo == nil {
 		return own, nil
@@ -196,9 +141,6 @@ func (h *ChatHandler) withPlanPatterns(keyID string, planID *string, own []strin
 	return unionModelPatterns(own, planPatterns), nil
 }
 
-// unionModelPatterns merges two allowlists in stable order, dropping
-// duplicates and blanks. Either side may be nil, which means "no constraint"
-// and therefore contributes nothing.
 func unionModelPatterns(a, b []string) []string {
 	seen := make(map[string]bool, len(a)+len(b))
 	out := make([]string, 0, len(a)+len(b))
@@ -215,27 +157,6 @@ func unionModelPatterns(a, b []string) []string {
 	return out
 }
 
-// modelAllowed is the single allow/deny decision.
-//
-// An empty pattern set — or one holding nothing but blanks — means "no
-// allowlist configured" and allows everything, which is what keeps every key
-// minted before this feature behaving exactly as it did.
-//
-// Otherwise the set is parsed into an allowlist and a deny list (#365):
-//
-//   - `!term` / `-term` entries deny. A deny always wins, even over a positive
-//     rule that would have allowed the same model.
-//   - A set with no positive entry at all is deny-only: everything not named is
-//     allowed, which is how an operator excludes one model without having to
-//     enumerate the rest of the catalogue.
-//   - Positive entries match as allowlist globs (`*claude*`, `oc/*`), see
-//     providers.MatchAllowPattern.
-//
-// candidates carries both spellings of the same model — the bare id and the
-// `provider/model` form — because a client may request either and an operator
-// may write the allowlist as either. Deny terms are checked against every
-// spelling, so `-haiku` cannot be dodged by requesting the provider-qualified
-// id.
 func modelAllowed(patterns []string, candidates ...string) bool {
 	allows, denies, entries := parseAllowRules(patterns)
 	if entries == 0 {
@@ -262,12 +183,6 @@ func modelAllowed(patterns []string, candidates ...string) bool {
 	return false
 }
 
-// parseAllowRules splits an allowlist into its positive patterns and its deny
-// terms, and reports how many non-blank entries the list held.
-//
-// entries counts positives and denies together: it is what distinguishes "no
-// allowlist" from "a deny-only allowlist", and only the caller can make that
-// call because only the caller knows the list came from a key's policy.
 func parseAllowRules(patterns []string) (allows, denies []string, entries int) {
 	allows = make([]string, 0, len(patterns))
 	denies = make([]string, 0, len(patterns))
@@ -287,17 +202,10 @@ func parseAllowRules(patterns []string) (allows, denies []string, entries int) {
 	return allows, denies, entries
 }
 
-// accessCandidates returns the id spellings a request for modelID can arrive
-// as, plus the provider-qualified form resolveModel arrives at, so an
-// allowlist written as `gpt-4o` covers an `openai/gpt-4o` call and vice versa.
-// It only READS the resolved provider, for matching; it never substitutes one.
 func (h *ChatHandler) accessCandidates(modelID string) []string {
 	return h.accessCandidatesCtx(context.Background(), modelID)
 }
 
-// checkModelAccess is the dispatch gate. Callers run it after the bypass path
-// (synthetic warmup/keepalive traffic never reaches a provider and so is never
-// a real access request) and before any connection selection.
 func (h *ChatHandler) checkModelAccess(key *models.APIKey, modelID string) error {
 	return h.checkModelAccessCtx(context.Background(), key, modelID)
 }
@@ -355,10 +263,6 @@ func modelAccessDeniedMessage(model string) string {
 	return `This API key is not allowed to use model "` + model + `"`
 }
 
-// enforceModelAccess runs the gate for the calling key and writes the response
-// itself when the request must not proceed. It reports whether dispatch may
-// continue. Every model-taking entrypoint calls this as its first action after
-// the bypass check.
 func (h *ChatHandler) enforceModelAccess(w http.ResponseWriter, r *http.Request, modelID string) bool {
 	if modelID == "" {
 		return true
@@ -381,19 +285,10 @@ func (h *ChatHandler) enforceModelAccess(w http.ResponseWriter, r *http.Request,
 	return false
 }
 
-// EnforceModelAccess is the exported entry to the same gate
-// enforceModelAccess applies inside the chat lane. The media endpoints call
-// it: they sit behind the same RequireApiKey middleware, so a restricted key
-// that reached them unauthenticated-in-policy was being served anyway. Sharing
-// the one decision function is what keeps a model an operator allowed to be
-// the same model a client can actually reach, whichever endpoint it uses.
 func (h *ChatHandler) EnforceModelAccess(w http.ResponseWriter, r *http.Request, modelID string) bool {
 	return h.enforceModelAccess(w, r, modelID)
 }
 
-// filterModelsByAccess narrows a published model list to what the calling key
-// may dispatch. It reads the allowlist through effectiveAllowedModels — the
-// same loader checkModelAccess uses — so the two cannot disagree.
 func (h *ChatHandler) filterModelsByAccess(r *http.Request, key *models.APIKey, data []ModelInfoObject) ([]ModelInfoObject, error) {
 	patterns, err := h.allowedModelsForRequest(r.Context(), key)
 	if err != nil {
@@ -411,11 +306,6 @@ func (h *ChatHandler) filterModelsByAccess(r *http.Request, key *models.APIKey, 
 	return out, nil
 }
 
-// modelEntryCandidates returns the id spellings a listing entry can be
-// requested by, so listing applies the same match dispatch would. A combo
-// publishes its name as the id; it is a model id in its own right and is
-// matched on that name, never re-derived from its seats — expanding a combo
-// here would be policy deciding routing.
 func modelEntryCandidates(m ModelInfoObject) []string {
 	owner := strings.TrimSpace(m.OwnedBy)
 	if owner == "" || owner == "combo" {
@@ -424,9 +314,6 @@ func modelEntryCandidates(m ModelInfoObject) []string {
 	return []string{m.ID, owner + "/" + m.ID}
 }
 
-// kindEntriesAsModelInfo projects the kind listing's own entry shape onto the
-// shared ModelInfoObject the access filter operates on. The provider-kind
-// entries are keyed by their provider id, which is both the id and the owner.
 func kindEntriesAsModelInfo(data []map[string]any) []ModelInfoObject {
 	out := make([]ModelInfoObject, 0, len(data))
 	for _, entry := range data {
@@ -440,9 +327,6 @@ func kindEntriesAsModelInfo(data []map[string]any) []ModelInfoObject {
 	return out
 }
 
-// kindEntriesFromModelInfo is the inverse projection, keeping only what the
-// kind endpoint publishes (its own id, kind, owner, endpoint and created
-// stamp). Entries the filter dropped never come back.
 func kindEntriesFromModelInfo(data []ModelInfoObject, kind string, created int64) []map[string]any {
 	out := make([]map[string]any, 0, len(data))
 	for _, m := range data {
@@ -471,9 +355,6 @@ func kindEntriesFromModelInfo(data []ModelInfoObject, kind string, created int64
 	return out
 }
 
-// kindEndpoint is the route the kind listing advertises for a kind. It is the
-// same table HandleModelsByKind used inline, hoisted so the filtered rebuild
-// cannot drift from the unfiltered one.
 func kindEndpoint(kind string) string {
 	switch kind {
 	case "web":
@@ -495,8 +376,6 @@ func kindEndpoint(kind string) string {
 	}
 }
 
-// requestKey returns the authenticated key for a request, or nil on a route
-// with no API-key middleware.
 func requestKey(r *http.Request) *models.APIKey {
 	if r == nil {
 		return nil

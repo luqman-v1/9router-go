@@ -9,17 +9,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// Freebuff behind an edge relay.
-//
-// Freebuff makes control-plane calls beside the chat POST: requesting a session,
-// starting a run, finishing a run, releasing a session. Each call targets its own
-// path on https://www.codebuff.com (/api/v1/freebuff/session, /api/v1/agent-runs).
-//
-// The relay is a RoundTripper on the client the handler supplies, so each of
-// those calls lands on the path it actually built — without any freebuff-specific
-// relay code, and without sending the control plane to the chat-completions
-// endpoint.
-
 type relayFake struct {
 	*httptest.Server
 	gotTarget string

@@ -11,27 +11,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// Cross-turn tool-output deduplication.
-//
-// Design source: the content-addressed cross-turn dedup engine OmniRoute
-// documents first in its compression stack ("Session-Dedup — drops content
-// repeated across turns"); sqz and lean-ctx ship the same shape. An agent
-// re-sends its whole history every turn, so a tool result that repeated — a
-// re-run build, a polled status, the same file listed twice — is billed again
-// on every turn even though the model already has it.
-//
-// The divergence from OmniRoute is deliberate and recorded here: this pass
-// replaces a repeat with a reference instead of dropping it. Message count and
-// block shapes must survive the pass (the client, the translator and the
-// provider all validate them), and the original stays in the conversation, so
-// the reference loses nothing the model cannot reach. No CCR/retrieve endpoint
-// is added — the built-in headroom engine refuses CCR for the same reason.
-//
-// The fold is deterministic: the walk is in conversation order and the history
-// is append-only, so the same conversation folds to the same bytes on every
-// turn (first occurrence full, later ones the same stub) and a provider prompt
-// cache still hits.
-
 const (
 	// DedupMinSize is the smallest payload worth replacing with a reference.
 	// Below it the reference is not meaningfully smaller than the payload it
@@ -50,16 +29,11 @@ const (
 	DedupPreviewChars = 60
 )
 
-// dedupOrigin records where a payload first appeared, so later repeats can
-// point back at it and the stub can say how far back to look.
 type dedupOrigin struct {
 	index   int
 	preview string
 }
 
-// dedupPartTypes are the content-block types whose text is eligible. The set
-// is the union the other passes accept (compress.go, headroom's
-// collectTextLeaves): Chat text parts and Responses input_text parts.
 var dedupPartTypes = []string{"text", "input_text"}
 
 // DedupToolOutputs replaces every repeat of an identical tool result with a
@@ -145,10 +119,6 @@ func DedupToolOutputs(body []byte) ([]byte, bool) {
 	return out, true
 }
 
-// dedupField deduplicates one text-bearing field of a tool-result container:
-// the field is either the payload string itself or an array of text blocks.
-// The error and protected-tool guards run here, once per container, so every
-// shape gets the same skips the RTK path applies.
 func dedupField(container map[string]any, field, name string, idx int, first map[string]dedupOrigin) bool {
 	if isErrorToolResult(container) || isProtectedTool(name) {
 		return false
@@ -214,8 +184,6 @@ func dedupToolName(name, callID any, toolMap map[string]string) string {
 	return ""
 }
 
-// dedupPreview keeps the first line of the payload, rune-safe, so a multibyte
-// payload is never cut mid-sequence.
 func dedupPreview(s string) string {
 	line := strings.TrimSpace(s)
 	if i := strings.IndexByte(line, '\n'); i >= 0 {

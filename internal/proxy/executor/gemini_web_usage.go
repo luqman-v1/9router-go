@@ -22,11 +22,6 @@ import (
 // (EstimateTokens, BuildUsage).
 const geminiWebCharsPerToken = 4
 
-// geminiWebEstimateTokens estimates the tokens a text is worth.
-//
-// An empty text is zero tokens: a turn that said nothing costs nothing on
-// the answer side. Everything else is at least one token, because a
-// non-empty answer is never free.
 func geminiWebEstimateTokens(text string) int {
 	if text == "" {
 		return 0
@@ -55,13 +50,10 @@ func geminiWebEstimateTokens(text string) int {
 	return tokens
 }
 
-// geminiWebIsCJKRune reports whether a rune is written in a script whose
-// characters cost roughly a token each.
 func geminiWebIsCJKRune(r rune) bool {
 	return unicodeRangesCJK(r)
 }
 
-// geminiWebBuildUsage renders the token accounting as the OpenAI usage object.
 func geminiWebBuildUsage(prompt, answer, reasoning string) map[string]any {
 	promptTokens := geminiWebEstimateTokens(prompt)
 	reasoningTokens := geminiWebEstimateTokens(reasoning)
@@ -81,11 +73,6 @@ func geminiWebBuildUsage(prompt, answer, reasoning string) map[string]any {
 	return usage
 }
 
-// unicodeRangesCJK reports whether a rune belongs to a CJK script.
-//
-// The ranges are the ones that cost about a token per character: Chinese,
-// Japanese, Korean, and the Vietnamese and fullwidth forms that ride on the
-// same width.
 func unicodeRangesCJK(r rune) bool {
 	switch {
 	case r >= 0x1100 && r <= 0x11FF: // Hangul Jamo
@@ -120,7 +107,6 @@ func unicodeRangesCJK(r rune) bool {
 	return false
 }
 
-// geminiWebUsageInt reads one count out of a usage object.
 func geminiWebUsageInt(usage map[string]any, key string) int {
 	count, _ := usage[key].(int)
 	return count

@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// antigravityTierServer answers loadCodeAssist with the tier block a test asks
-// for and serves one paid-tier model row, so a case is about the plan label and
-// the quota gate together.
 func antigravityTierServer(t *testing.T, loadCodeAssistBody string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()

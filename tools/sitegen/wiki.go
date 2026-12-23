@@ -18,7 +18,6 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-// page is one rendered wiki document.
 type page struct {
 	// Slug is the source file name without its extension, and is the URL the
 	// page is published at.
@@ -43,10 +42,6 @@ type page struct {
 	Unreleased bool
 }
 
-// frontmatter is the small YAML subset the wiki pages use. The pages only need
-// title, order, section, and since, so a full YAML parser is not worth the
-// dependency; the format is deliberately the shape go-yaml emits for those
-// scalars.
 type frontmatter struct {
 	Title   string
 	Order   int
@@ -58,8 +53,6 @@ type frontmatter struct {
 	Since string
 }
 
-// generateWiki renders every .md in wikiDir into outDir, plus the search index
-// the pages' client-side search reads.
 func generateWiki(wikiDir, outDir, repo, version string) error {
 	entries, err := filepath.Glob(filepath.Join(wikiDir, "*.md"))
 	if err != nil {
@@ -137,11 +130,6 @@ func generateWiki(wikiDir, outDir, repo, version string) error {
 	return writeFile(filepath.Join(outDir, "search-index.json"), index)
 }
 
-// renderWikiPage parses one markdown file into a rendered page. Links to other
-// wiki pages — written as `settings.html` or as `settings.md` — stay relative;
-// links to repository files become github.com blob URLs, and the images they
-// reference are copied next to the page. `known` holds the slugs the site
-// publishes, which is what separates the first case from the second.
 func renderWikiPage(path, outDir string, known map[string]struct{}) (*page, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -266,8 +254,6 @@ func renderWikiPage(path, outDir string, known map[string]struct{}) (*page, erro
 	}, nil
 }
 
-// the page title, its slug, and the headings and their anchors, so a query can
-// jump straight to a section rather than only to a page.
 func renderSearchIndex(pages []*page) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("[")
@@ -293,11 +279,6 @@ type heading struct {
 	anchor string
 }
 
-// searchableText flattens a page body into one lowercase string the client-side
-// search can match against. Headings are already indexed separately with their
-// anchors, so a query that only appears in a paragraph still finds the page —
-// without this, searching for a feature that is described in prose but never
-// given its own heading returns nothing.
 func searchableText(body string) string {
 	var b strings.Builder
 	for _, line := range strings.Split(body, "\n") {
@@ -311,14 +292,6 @@ func searchableText(body string) string {
 	return strings.ToLower(b.String())
 }
 
-// headings extracts the markdown headings of a page body together with the
-// anchor goldmark generates for them, so the index matches the published
-// heading ids rather than inventing its own.
-//
-// Fenced code blocks are skipped. A `#` line inside a fence is content, not a
-// heading — a comment in a sample script is the common case — and goldmark
-// publishes no id for it, so indexing it produces an anchor that no page
-// carries and a search result that lands nowhere.
 func headings(body string) []heading {
 	var out []heading
 	inFence := false
@@ -350,8 +323,6 @@ func headings(body string) []heading {
 	return out
 }
 
-// anchorID mirrors goldmark's default heading id: lowercase, spaces to dashes,
-// everything that is not a letter or digit dropped.
 func anchorID(text string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(text) {

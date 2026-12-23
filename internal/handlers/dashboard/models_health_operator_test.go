@@ -136,8 +136,6 @@ func TestSaveDisabledModelsWithoutLoopStillWrites(t *testing.T) {
 	}
 }
 
-// putDisabled drives the real route table rather than the handler directly, so
-// the {provider} path param is populated the way production populates it.
 func putDisabled(t *testing.T, repo *db.Repo, provider string, models []string) *httptest.ResponseRecorder {
 	t.Helper()
 	return putDisabledWith(t, repo, NewDashboardHandler(repo), provider, models)
@@ -194,7 +192,6 @@ func encodeFailure(t *testing.T, schedulerOwned bool) string {
 	return string(b)
 }
 
-// decodeFailuresForTest reads a stored counter row the way the loop does.
 func decodeFailuresForTest(t *testing.T, raw string) modelhealth.Failures {
 	t.Helper()
 	var f modelhealth.Failures

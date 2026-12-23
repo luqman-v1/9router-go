@@ -8,8 +8,6 @@ import (
 	"9router/proxy/internal/guardrails"
 )
 
-// detailRowFixture builds the typed row the success path stores, with the same
-// values the map-based row carried.
 func detailRowFixture() requestDetailRow {
 	row := requestDetailRow{
 		ID:           "1-gpt-test",
@@ -174,8 +172,6 @@ func TestRequestDetailRowCompactsOversizedResponseImage(t *testing.T) {
 	}
 }
 
-// hasSecretShapeForTest reports whether the row's own bytes fire the secret
-// gate, which is the false positive the splice removes.
 func hasSecretShapeForTest(raw []byte) bool {
 	return guardrails.HasSecretShape(raw)
 }

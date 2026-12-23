@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// Real `curl -i https://example.com` exchange captured on this host
-// (\r\n line endings kept, body trimmed to its head).
 const curlExchangeFixture = "HTTP/2 200 \r\n" +
 	"date: Mon, 14 Dec 2026 22:35:30 GMT\r\n" +
 	"content-type: text/html; charset=utf-8\r\n" +
@@ -22,8 +20,6 @@ const curlExchangeFixture = "HTTP/2 200 \r\n" +
 	"\r\n" +
 	"<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=data:,><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Example Domain</title><style>html{color-scheme:light dark;background:light-dark(#eee,#222)}body{font:16px/1.6 system-ui,sans-serif;max-width:26em}</style></head><body><p>This domain is for use in documentation examples without needing permission.</p><script src=/s.js></script></body></html>\n"
 
-// Real `curl -i https://httpbin.org/get` exchange captured on this host: the
-// body is a JSON document, and every body line must survive byte-identical.
 const curlJSONExchangeFixture = "HTTP/2 200 \n" +
 	"access-control-allow-credentials: true\n" +
 	"access-control-allow-origin: *\n" +
@@ -45,9 +41,6 @@ const curlJSONExchangeFixture = "HTTP/2 200 \n" +
 	"  \"url\": \"https://httpbin.org/get\"\n" +
 	"}\n"
 
-// Real `curl -i -o /dev/null --limit-rate 20k https://example.com` capture:
-// the progress meter (carriage-return redraws) mixed with the status line and
-// the header block, joined in stream order.
 const curlMeterFixture = "  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n" +
 	"                                 Dload  Upload   Total   Spent    Left  Speed\n" +
 	"\r  0      0    0     0    0     0      0      0                              0\r" +

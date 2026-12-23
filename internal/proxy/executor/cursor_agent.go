@@ -107,7 +107,6 @@ const (
 	cursorAgentToolResultUnsupported = "Tool not available in this environment. Use the MCP tools provided instead."
 )
 
-// cursorAgentEvent is one decoded AgentService stream event.
 type cursorAgentEvent struct {
 	Text     string
 	Thinking string
@@ -167,8 +166,6 @@ func cursorAgentValue(v any) []byte {
 	}
 }
 
-// cursorAgentToolParameters renders a tool schema as the wire text the
-// schema field carries (JSON, byte-preserving).
 func cursorAgentToolParameters(raw []byte) string {
 	s := strings.TrimSpace(string(raw))
 	if s == "" || s == "null" {
@@ -247,7 +244,6 @@ func cursorReadAgentValue(dec *jsontext.Decoder) ([]byte, error) {
 	return pbVarintField(cursorValueNull, 0), nil
 }
 
-// cursorEncodeAgentMCPTool encodes agent.v1.McpToolDefinition.
 func cursorEncodeAgentMCPTool(t cursorTool) []byte {
 	out := pbStrField(cursorAgentToolName, t.Function.Name)
 	if t.Function.Description != "" {
@@ -260,7 +256,6 @@ func cursorEncodeAgentMCPTool(t cursorTool) []byte {
 	return append(out, pbStrField(cursorAgentToolToolName, t.Function.Name)...)
 }
 
-// cursorEncodeAgentMCPTools encodes AgentRunRequest.mcp_tools.
 func cursorEncodeAgentMCPTools(tools []cursorTool) []byte {
 	if len(tools) == 0 {
 		return nil
@@ -455,9 +450,6 @@ func cursorItoa(n int) string {
 	return string(buf[i:])
 }
 
-// ─── Duplex session ─────────────────────────────────────────────────────────
-
-// cursorAgentSession is one open AgentService stream.
 type cursorAgentSession struct {
 	resp   *http.Response
 	pw     *io.PipeWriter
@@ -465,7 +457,6 @@ type cursorAgentSession struct {
 	done   chan struct{}
 }
 
-// openCursorAgentSession opens the stream and writes the run frame.
 func openCursorAgentSession(ctx context.Context, client *http.Client, headers http.Header, frame []byte) (*cursorAgentSession, error) {
 	pr, pw := io.Pipe()
 	hreq, err := cursorNewRequest(ctx, cursorAgentTargetURL, headers, nil)
@@ -507,7 +498,6 @@ func (s *cursorAgentSession) writeLoop() {
 	}
 }
 
-// write enqueues a frame for the server; it never blocks the read loop.
 func (s *cursorAgentSession) write(frame []byte) {
 	select {
 	case s.writes <- frame:
@@ -526,9 +516,6 @@ func (s *cursorAgentSession) close() error {
 	return s.resp.Body.Close()
 }
 
-// ─── Exec / KV acks ─────────────────────────────────────────────────────────
-
-// cursorExecIDs reads an ExecServerMessage's id and exec id.
 func cursorExecIDs(msg []pbField) (uint64, string) {
 	id := pbFirstVarint(msg, cursorExecID)
 	execID := pbFirstStr(msg, cursorExecExecID)
@@ -587,7 +574,6 @@ func cursorRejectExecRequest(msg []pbField) []byte {
 	return cursorWrapExecClientMessage(id, execID, resultField, rejected)
 }
 
-// cursorEncodeKVClientMessage acks a KvServerMessage get/set.
 func cursorEncodeKVClientMessage(kvID uint64, resultField int, resultPayload, metadata []byte) []byte {
 	var parts []byte
 	if kvID != 0 {
@@ -671,9 +657,6 @@ func cursorDecodeAgentValue(b []byte) any {
 	return nil
 }
 
-// cursorDecodeAgentFrame decodes one AgentServerMessage payload into the
-// events the lane acts on, writing the acks the stream needs onto the
-// session.
 func cursorDecodeAgentFrame(payload []byte, sess *cursorAgentSession) (cursorAgentEvent, bool) {
 	var ev cursorAgentEvent
 	fields := pbDecode(payload)
@@ -739,8 +722,6 @@ func cursorDecodeAgentFrame(payload []byte, sess *cursorAgentSession) (cursorAge
 	return ev, false
 }
 
-// ─── Lane driver ────────────────────────────────────────────────────────────
-
 // cursorForwardAgent runs the AgentService stream (upstream executeAgent).
 func cursorForwardAgent(w http.ResponseWriter, req *Request, body *cursorChatRequest, client *http.Client, headers http.Header) error {
 	ctx := req.Ctx
@@ -801,7 +782,6 @@ func cursorForwardAgent(w http.ResponseWriter, req *Request, body *cursorChatReq
 	return nil
 }
 
-// cursorAgentTurn carries one turn's mapping state across attempts.
 type cursorAgentTurn struct {
 	req        *Request
 	responseID string
@@ -812,8 +792,6 @@ type cursorAgentTurn struct {
 	aborted    <-chan struct{}
 }
 
-// run drives one turn (with the empty-turn tail-only retry) and writes the
-// client-facing answer.
 func (t *cursorAgentTurn) run(w http.ResponseWriter, sess *cursorAgentSession, openSession func([]cursorChatMessage) (*cursorAgentSession, error), workingMessages []cursorChatMessage, workingPtr *[]cursorChatMessage) error {
 	if !t.req.IsStream {
 		return t.runNonStream(w, sess, openSession, workingMessages, workingPtr)
@@ -821,8 +799,6 @@ func (t *cursorAgentTurn) run(w http.ResponseWriter, sess *cursorAgentSession, o
 	return t.runStream(w, sess, openSession, workingMessages, workingPtr)
 }
 
-// consume drains one AgentService session into events. It returns the
-// accumulated text, thinking, tool calls, and the turn's terminal error.
 func (t *cursorAgentTurn) consume(sess *cursorAgentSession, onEvent func(cursorAgentEvent)) (content, thinking string, toolCalls []cursorToolCallEvent, turnErr string, turnAuth bool) {
 	acc := &cursorAgentAccumulator{}
 	reader := proxy.NewStallReaderWithContext(t.req.Ctx, sess.resp.Body,
@@ -895,13 +871,10 @@ func (t *cursorAgentTurn) consume(sess *cursorAgentSession, onEvent func(cursorA
 	return content, thinking, toolCalls, turnErr, turnAuth
 }
 
-// cursorAgentAccumulator tracks whether real output reached the client, so
-// the retry policy can tell a wedged long replay from a protocol empty.
 type cursorAgentAccumulator struct {
 	sawContent bool
 }
 
-// runStream streams one AgentService turn to the client as SSE.
 func (t *cursorAgentTurn) runStream(w http.ResponseWriter, sess *cursorAgentSession, openSession func([]cursorChatMessage) (*cursorAgentSession, error), workingMessages []cursorChatMessage, workingPtr *[]cursorChatMessage) error {
 	flusher := proxy.WriteSSEHeaders(w)
 	emit := &cursorSSEEmitter{w: w, flusher: flusher, req: t.req}
@@ -975,7 +948,6 @@ func (t *cursorAgentTurn) runStream(w http.ResponseWriter, sess *cursorAgentSess
 	}
 }
 
-// runNonStream folds one AgentService turn into a single completion.
 func (t *cursorAgentTurn) runNonStream(w http.ResponseWriter, sess *cursorAgentSession, openSession func([]cursorChatMessage) (*cursorAgentSession, error), workingMessages []cursorChatMessage, workingPtr *[]cursorChatMessage) error {
 	attempt := 0
 	for {
@@ -1070,7 +1042,6 @@ func (t *cursorAgentTurn) writeCompletion(w http.ResponseWriter, content, thinki
 	return werr
 }
 
-// cursorStreamState maps agent events onto SSE chunks for one stream.
 type cursorStreamState struct {
 	turn            *cursorAgentTurn
 	emitter         *cursorSSEEmitter
@@ -1173,8 +1144,6 @@ const (
 	cursorTailOnlyThreshold   = 80
 )
 
-// ─── Live model catalog (agent.v1.GetUsableModels) ──────────────────────────
-
 var (
 	cursorModelsCacheMu sync.Mutex
 	cursorModelsCache   = map[string]cursorModelsCacheEntry{}
@@ -1185,8 +1154,6 @@ type cursorModelsCacheEntry struct {
 	models    []cursorModelEntry
 }
 
-// cursorModelEntry is one usable model plus the picker flags the auto
-// selection needs.
 type cursorModelEntry struct {
 	ID            string
 	Name          string

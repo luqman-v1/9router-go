@@ -52,9 +52,6 @@ func AddHostsEntries() error {
 	return c.Run()
 }
 
-// hostsDeleteExpr deletes a whole 9router-mitm block by marker range, so the
-// bare '127.0.0.1 <domain>' lines written by older versions are swept too —
-// deleting only the marker lines used to strand them (issue #2913).
 const hostsDeleteExpr = `/^# 9router-mitm$/,/^# end 9router-mitm$/d`
 
 // RemoveHostsEntries removes /etc/hosts entries added by 9router.
@@ -65,8 +62,6 @@ func RemoveHostsEntries() error {
 	return removeHostsEntriesFromFile("/etc/hosts", true)
 }
 
-// removeHostsEntriesFromFile runs the marker-range delete against path,
-// via sudo when useSudo (only /etc/hosts needs it).
 func removeHostsEntriesFromFile(path string, useSudo bool) error {
 	args := []string{"sed", "-i", "-e", hostsDeleteExpr}
 	if runtime.GOOS == "darwin" {

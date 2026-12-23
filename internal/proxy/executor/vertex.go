@@ -25,24 +25,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// Vertex AI.
-//
-// The registry entries for vertex and vertex-partner carried a base URL and
-// nothing else — no executor, no format. Every request POSTed an OpenAI body at
-// https://aiplatform.googleapis.com/v1, which serves neither lane.
-//
-// Two auth shapes reach this host, and they put the credential in different
-// places:
-//
-//   - a Service Account JSON key (the `apiKey` field holds the JSON) mints a
-//     Bearer token by signing a JWT assertion with the SA's RS256 key;
-//   - a raw API key rides in the query string (`?key=`) and never in a header.
-//
-// The URL differs too: Gemini models need the project-scoped
-// /publishers/google/models path, while partner models (Llama, Mistral, GLM,
-// DeepSeek, Qwen) use the OpenAI-compatible
-// /endpoints/openapi/chat/completions path and require a project.
-
 const (
 	vertexGoogleTokenURL = "https://oauth2.googleapis.com/token"
 	vertexCloudScope     = "https://www.googleapis.com/auth/cloud-platform"
@@ -59,8 +41,6 @@ const (
 	vertexTokenSkew = 5 * time.Minute
 )
 
-// vertexServiceAccount is the subset of a GCP service-account key needed to
-// mint a token.
 type vertexServiceAccount struct {
 	Type        string `json:"type"`
 	ProjectID   string `json:"project_id"`
@@ -68,7 +48,6 @@ type vertexServiceAccount struct {
 	PrivateKey  string `json:"private_key"`
 }
 
-// vertexADC is a `gcloud auth application-default login` credential.
 type vertexADC struct {
 	Type         string `json:"type"`
 	ClientID     string `json:"client_id"`
@@ -87,7 +66,6 @@ var (
 	vertexTokenCache = map[string]vertexCachedToken{}
 )
 
-// parseVertexServiceAccount returns the SA key when the credential is one.
 func parseVertexServiceAccount(apiKey string) *vertexServiceAccount {
 	if !strings.HasPrefix(strings.TrimSpace(apiKey), "{") {
 		return nil
@@ -102,7 +80,6 @@ func parseVertexServiceAccount(apiKey string) *vertexServiceAccount {
 	return &sa
 }
 
-// parseVertexADC returns the ADC credential when the key is one.
 func parseVertexADC(apiKey string) *vertexADC {
 	if !strings.HasPrefix(strings.TrimSpace(apiKey), "{") {
 		return nil
@@ -117,7 +94,6 @@ func parseVertexADC(apiKey string) *vertexADC {
 	return &adc
 }
 
-// vertexTokenFor mints (or reuses) a Bearer token for a service account.
 func vertexTokenFor(ctx context.Context, client *http.Client, sa *vertexServiceAccount) (string, error) {
 	key := sa.ClientEmail
 	vertexTokenMu.Lock()
@@ -145,7 +121,6 @@ func vertexTokenFor(ctx context.Context, client *http.Client, sa *vertexServiceA
 	return tok, nil
 }
 
-// vertexADCRefresh exchanges an ADC refresh token for an access token.
 func vertexADCRefresh(ctx context.Context, client *http.Client, adc *vertexADC) (string, error) {
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
@@ -190,7 +165,6 @@ func vertexPostToken(ctx context.Context, client *http.Client, form url.Values) 
 	return payload.AccessToken, payload.ExpiresIn, nil
 }
 
-// vertexJWTAssertion signs the RS256 assertion Google exchanges for a token.
 func vertexJWTAssertion(sa *vertexServiceAccount) (string, error) {
 	// The key arrives with literal \n from a JSON-in-JSON paste.
 	pemText := strings.ReplaceAll(sa.PrivateKey, `\n`, "\n")
@@ -229,19 +203,6 @@ func vertexJWTAssertion(sa *vertexServiceAccount) (string, error) {
 	return unsigned + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// ForwardVertex serves both vertex and vertex-partner.
-//
-// vertexModelURL builds the Vertex Gemini path for one model call. The
-// publisher-scoped form is used whenever a project is known — both the OAuth
-// path (which requires it) and the API-key path with a project set — and the
-// project-less form is the API-key-without-project case, where Vertex serves
-// the model at the bare publisher root.
-//
-// The version is the path segment: `v1` for every existing connection, and
-// `v1beta1` for the surfaces Vertex only serves there (Imagen, newer Gemini
-// features). It comes from the connection's `vertexApiVersion` setting, not a
-// request field, because which versions a project can serve is a property of
-// the credential. It is not the `apiVersion` key, which belongs to Azure.
 func vertexModelURL(apiVersion, projectID, location, model, action, streamSuffix string) (string, error) {
 	modelSeg, err := proxy.ModelURLSegment(model)
 	if err != nil {
@@ -255,18 +216,12 @@ func vertexModelURL(apiVersion, projectID, location, model, action, streamSuffix
 		apiVersion, projectID, location, modelSeg, action, streamSuffix), nil
 }
 
-// vertexConnectionSettings is the per-connection routing configuration a
-// Vertex request resolves before it builds a URL.
 type vertexConnectionSettings struct {
 	ProjectID  string
 	Location   string
 	APIVersion string
 }
 
-// readVertexConnectionSettings reads the operator's per-connection overrides.
-// `vertexApiVersion` is the camelCase key every other providerSpecificData
-// field uses; it defaults to v1 so a connection that never set it keeps
-// reaching the path it always did.
 func readVertexConnectionSettings(connData map[string]any) vertexConnectionSettings {
 	out := vertexConnectionSettings{APIVersion: vertexDefaultAPIVersion}
 	if connData == nil {
@@ -430,7 +385,6 @@ func ForwardVertex(w http.ResponseWriter, req *Request) error {
 	return err
 }
 
-// vertexModel strips 9router's provider prefix and effort suffixes.
 func vertexModel(model string) string {
 	if _, after, ok := strings.Cut(model, "/"); ok {
 		model = after

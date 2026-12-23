@@ -6,13 +6,10 @@ import (
 	"testing"
 )
 
-// countTerminalDeltas counts message_delta events in a translated SSE blob.
 func countTerminalDeltas(out []byte) int {
 	return strings.Count(string(out), `"type":"message_delta"`)
 }
 
-// streamClaude feeds a sequence of raw SSE payloads through one session and
-// concatenates everything the translator emits.
 func streamClaude(t *testing.T, key string, chunks ...string) []byte {
 	t.Helper()
 	var buf []byte

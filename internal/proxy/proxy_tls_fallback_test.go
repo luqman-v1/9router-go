@@ -147,16 +147,12 @@ func TestIsCertificateFailure(t *testing.T) {
 	}
 }
 
-// errProxyRefusal carries the text a proxy refusal produces, which
-// isProxyFailure keys on. A certificate failure must never be routed by it.
 var errProxyRefusal = &wrappedErr{err: errString("proxyconnect tcp: connection refused")}
 
 type errString string
 
 func (e errString) Error() string { return string(e) }
 
-// wrappedErr stands in for the *url.Error the stdlib wraps transport failures
-// in, which is what errors.As has to see through in production.
 type wrappedErr struct{ err error }
 
 func (e *wrappedErr) Error() string { return `Post "https://upstream.invalid": ` + e.err.Error() }

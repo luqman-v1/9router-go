@@ -82,8 +82,6 @@ func TestLiveDeepSeekWebOneTurn(t *testing.T) {
 	}
 }
 
-// deepSeekStreamedText concatenates the content deltas of an OpenAI-shaped
-// event stream, so a live answer can be read as the sentence the client saw.
 func deepSeekStreamedText(stream string) string {
 	var text strings.Builder
 	for _, line := range strings.Split(stream, "\n") {
@@ -108,9 +106,6 @@ func deepSeekStreamedText(stream string) string {
 	return text.String()
 }
 
-// tailFor returns the last n bytes of s for a failure message, so a long
-// event stream is quoted where its end — the part that says what went wrong —
-// actually is.
 func tailFor(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -177,16 +172,12 @@ func TestLiveDeepSeekWebAccessTokenRefresh(t *testing.T) {
 		time.Since(started).Round(time.Second))
 }
 
-// liveToolCall is one reconstructed tool call from an OpenAI-shaped stream.
 type liveToolCall struct {
 	id   string
 	name string
 	args string
 }
 
-// parseLiveToolStream folds an OpenAI-shaped event stream back into the
-// assistant content, the tool calls (keyed by their index), and the finish
-// reason. It is the client's-eye view of what the executor wrote.
 func parseLiveToolStream(stream string) (content string, calls map[int]liveToolCall, finish string) {
 	calls = make(map[int]liveToolCall)
 	var contentBuilder strings.Builder
@@ -235,8 +226,6 @@ func parseLiveToolStream(stream string) (content string, calls map[int]liveToolC
 	return contentBuilder.String(), calls, finish
 }
 
-// liveToolTurn runs one real turn with a declared read tool through
-// ForwardDeepSeekWeb and returns the stream the client saw.
 func liveToolTurn(t *testing.T, token, prompt string) string {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{

@@ -9,13 +9,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// FallbackTransport intercepts outbound HTTP requests and automatically retries
-// via a direct connection (Proxy: nil) if the environment proxy or local sandbox proxy
-// refuses the connection (CONNECT tunnel failed, 403 Forbidden, blocked-by-allowlist).
-//
-// Built lazily: constructing a safe transport at package-init time would fire
-// http.ProxyFromEnvironment's once-cache before main() ran viper's .env sync,
-// freezing an empty proxy view for the whole process.
 var (
 	defaultDirectTransportOnce sync.Once
 	defaultDirectTransport     http.RoundTripper
@@ -33,7 +26,6 @@ type FallbackTransport struct {
 	Direct http.RoundTripper
 }
 
-// RoundTrip executes the HTTP request through Base, falling back to Direct if Base suffers a proxy refusal.
 func (t *FallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.Base
 	if base == nil {

@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// ---------- grok-cli: billing + user ----------
-
 const (
 	grokCliVersion          = providers.GrokCLIVersion
 	grokCliClientIdentifier = providers.GrokCLIClientIdentifier

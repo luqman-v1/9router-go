@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// zedToken builds an unsigned JWT whose payload carries the given exp claim.
-// The gateway never verifies the signature, so the payload is all that matters
-// for the expiry logic under test.
 func zedToken(t *testing.T, exp int64) string {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{"exp": exp})

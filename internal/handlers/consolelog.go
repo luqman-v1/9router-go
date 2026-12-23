@@ -16,8 +16,6 @@ import (
 	"9router/proxy/internal/tracing"
 )
 
-// consolePingInterval matches the Next dashboard's 25s keepalive so proxies
-// that idle-out connections keep the SSE stream alive.
 const consolePingInterval = 25 * time.Second
 
 // HandleConsoleLogsGet returns the buffered console log entries (translator
@@ -145,14 +143,6 @@ func HandleConsoleLogsLevelPut(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// consoleProviderFilter builds the predicate the stream applies to every
-// entry. The ?provider= param is additive: absent, every entry streams
-// exactly as before. Ported from 9Router Pro pro.20 (opt86).
-//
-// A console line names its provider as a JSON field when LOG_FORMAT=json and
-// as a space-separated key=value pair in the default text shape, so both
-// spellings are matched — as whole tokens, so provider=opencode never keeps
-// an opencode-zen line.
 func consoleProviderFilter(r *http.Request) func(log.ConsoleEntry) bool {
 	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
 	if provider == "" {

@@ -104,9 +104,6 @@ func classifyOpencodeFreeTierRefusal(provider string, body []byte) opencodeRefus
 	}
 }
 
-// isOpencodeQuotaRefusal reports whether the gate's answer is its usage-limit
-// shape: the FreeUsageLimitError type token, or prose naming a rate limit or a
-// quota (the 403 lane reports the same condition in words).
 func isOpencodeQuotaRefusal(msg, token string) bool {
 	return strings.Contains(token, "freeusagelimiterror") ||
 		strings.Contains(msg, "rate limit") ||
@@ -206,10 +203,6 @@ func servesClaudeMessages(provider string, cfg *providers.ProviderConfig) bool {
 	return cfg != nil && cfg.Format == providers.FormatClaude
 }
 
-// memberSpeaksMessages reports whether a combo member answers a /v1/messages
-// client in Claude Messages format. Every seat decides it per provider+model,
-// never from the combo's first member: the body is converted once for that
-// first member, so later seats must re-derive it.
 func memberSpeaksMessages(provider, model string, cfg *providers.ProviderConfig) bool {
 	return provider == "claude" || provider == "anthropic" ||
 		executor.ServesMessagesEndpoint(provider, model) ||

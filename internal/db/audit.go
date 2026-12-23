@@ -24,16 +24,12 @@ type AuditRepo struct {
 	db *sql.DB
 }
 
-// Audit returns the audit storage bound to this repository.
 func (r *Repo) Audit() *AuditRepo { return &AuditRepo{db: r.db} }
 
-// auditColumns is the SELECT list every audit read uses, in Entry field order
-// except the chain fields, which are appended last to match the column order.
 const auditColumns = `id, tenant_id, actor, actor_type, action, target, resource_type,
 	outcome, severity, client_ip, user_agent, http_method, http_route, status_code,
 	request_id, trace_id, span_id, detail, chain_id, chain_seq, prev_hash, hash, created_at`
 
-// auditArgs returns the INSERT arguments for one entry, in column order.
 func auditArgs(e audit.Entry) []any {
 	return []any{
 		e.ID, e.TenantID, e.Actor, e.ActorType, e.Action, e.Target, e.ResourceType,
@@ -50,9 +46,6 @@ const auditInsert = `INSERT INTO audit_log (` +
 	 created_at)
 	 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
-// scanAuditRow reads one SELECT row into e. CreatedAt comes back as a
-// microsecond integer and is converted to a time.Time, so Verify can recompute
-// the entry hash exactly.
 func scanAuditRow(row interface{ Scan(...any) error }, e *audit.Entry) error {
 	var createdAtMicro int64
 	err := row.Scan(
@@ -69,8 +62,6 @@ func scanAuditRow(row interface{ Scan(...any) error }, e *audit.Entry) error {
 	return nil
 }
 
-// BatchInsert writes entries in one transaction, in order. The chain fields
-// are already set by the recorder; this is a faithful, ordered write.
 func (r *AuditRepo) BatchInsert(ctx context.Context, entries []audit.Entry) error {
 	if len(entries) == 0 {
 		return nil
@@ -115,22 +106,11 @@ type AuditFilter struct {
 	Limit      int
 }
 
-// escapeLike escapes the LIKE wildcards so an operator-supplied query is
-// matched literally rather than treated as a pattern.
 func escapeLike(s string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(s)
 }
 
-// likeOperator is the case-insensitive LIKE each engine already has: SQLite's
-// LIKE folds ASCII case for free, PostgreSQL's LIKE does not. The audit
-// search is a substring match over case-mixed values the operator types
-// (action, route, IP), so PostgreSQL gets ILIKE rather than SQLite's
-// behaviour being dropped: without it the same query returns every row on
-// SQLite and none on PostgreSQL. ILIKE only changes which stored rows match;
-// no stored value is rewritten, so rows written before this change are
-// searched exactly as they are stored, now with the case folding the operator
-// expects.
 func (r *AuditRepo) likeOperator() string {
 	if engineOf(r.db) == EnginePostgres {
 		return "ILIKE"
@@ -138,7 +118,6 @@ func (r *AuditRepo) likeOperator() string {
 	return "LIKE"
 }
 
-// List returns audit entries matching f, newest first, capped at 1000.
 func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, error) {
 	likeOp := r.likeOperator()
 	clauses := []string{"tenant_id = ?"}
@@ -188,8 +167,6 @@ func (r *AuditRepo) List(ctx context.Context, f AuditFilter) ([]audit.Entry, err
 	return r.query(ctx, q, args...)
 }
 
-// Chain returns up to limit rows of one writer chain with chain_seq >
-// afterSeq, in chain order. Used to verify the hash chain.
 func (r *AuditRepo) Chain(ctx context.Context, chainID string, afterSeq int64, limit int) ([]audit.Entry, error) {
 	if limit <= 0 {
 		limit = 1000
@@ -199,7 +176,6 @@ func (r *AuditRepo) Chain(ctx context.Context, chainID string, afterSeq int64, l
 	return r.query(ctx, q, chainID, afterSeq)
 }
 
-// ChainIDs lists every writer chain present in the log.
 func (r *AuditRepo) ChainIDs(ctx context.Context) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT chain_id FROM audit_log WHERE chain_id <> ''`)
 	if err != nil {
@@ -217,11 +193,6 @@ func (r *AuditRepo) ChainIDs(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-// DeleteOlderThan removes entries created before cutoff and reports how many.
-//
-// Each statement deletes at most retentionChunkSize rows, so the hourly sweep
-// never holds the write lock for the length of a full-table delete. This is the
-// same bound PruneUsageHistory and PruneRequestDetails use, for the same reason.
 func (r *AuditRepo) DeleteOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	if ctx == nil {
 		return 0, fmt.Errorf("audit: delete old: nil context")

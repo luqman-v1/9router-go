@@ -8,10 +8,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// Usage evidence records where each token counter came from, so a stored row
-// distinguishes a provider-reported count from a gateway estimate. The
-// protocol-required numeric placeholders stay numeric: evidence travels beside
-// them, never in place of them.
 type usageSource string
 
 const (
@@ -25,8 +21,6 @@ type usageFieldEvidence struct {
 	Method string      `json:"method,omitempty"`
 }
 
-// withDefaultSource fills the zero value so a hand-built evidence value always
-// marshals a valid source.
 func (f usageFieldEvidence) withDefaultSource() usageFieldEvidence {
 	if f.Source == "" {
 		f.Source = usageUnknown
@@ -41,9 +35,6 @@ type usageEvidence struct {
 	CacheCreation usageFieldEvidence `json:"cacheCreation"`
 }
 
-// usableTokenCounter reports whether v is a count a provider can have reported:
-// a finite number that is zero or positive. A negative or non-finite value is
-// not a count, so it must not be read as a reported zero.
 func usableTokenCounter(v any) (int, bool) {
 	switch n := v.(type) {
 	case int:
@@ -74,9 +65,6 @@ func usableTokenCounter(v any) (int, bool) {
 	return 0, false
 }
 
-// cacheEvidenceFor reports a cache counter as reported only when a positive value
-// is actually present. An absent cache field arrives as a zero and must stay
-// unknown, never reported through that zero.
 func cacheEvidenceFor(values ...any) usageFieldEvidence {
 	for _, v := range values {
 		if n, ok := usableTokenCounter(v); ok && n > 0 {
@@ -95,8 +83,6 @@ func hasEstimatedUsageEvidence(v usageEvidence) bool {
 	return false
 }
 
-// usageEvidenceJSON renders the evidence as comma-free JSON members, or "" when
-// there is nothing to record. joinJSONTail adds the separators.
 func usageEvidenceJSON(e usageEvidence) string {
 	e.Input = e.Input.withDefaultSource()
 	e.Output = e.Output.withDefaultSource()
@@ -114,8 +100,6 @@ func usageEvidenceJSON(e usageEvidence) string {
 	return strings.TrimSuffix(strings.TrimPrefix(string(b), "{"), "}")
 }
 
-// joinJSONTail renders comma-free JSON object fragments as a comma-prefixed
-// tail for a stored tokens object, or "" when no fragment exists.
 func joinJSONTail(parts ...string) string {
 	var b strings.Builder
 	for _, p := range parts {
@@ -187,18 +171,6 @@ func deriveUsageEvidence(usage *translator.OpenAIUsage, requestBody []byte, resp
 	return evidence
 }
 
-// repairTrailingInput fills a usage's missing input count from the request-body
-// estimate, and reports whether it did.
-//
-// This is the repair the issue permits: a trailing receipt that carries only an
-// output count has no input to merge, and the gateway may supply one from the
-// body it already has. It deliberately fills nothing else — a reported output
-// count is never rewritten, and with no body to estimate from it leaves the row
-// alone rather than inventing a number.
-//
-// The caller is responsible for what it does with the total afterwards: a total
-// computed from a repaired input is derived, not reported, and resolveTrailingUsageSummary
-// is what keeps a provider's own total from being overwritten by it.
 func repairTrailingInput(usage *translator.OpenAIUsage, requestBody []byte) bool {
 	if usage == nil || usage.PromptTokens != 0 || len(requestBody) == 0 {
 		return false
@@ -211,22 +183,6 @@ func repairTrailingInput(usage *translator.OpenAIUsage, requestBody []byte) bool
 	return true
 }
 
-// resolveTrailingUsageSummary merges the last cumulative receipt into the usage
-// accumulated so far, and returns nil when the receipt carries no usable
-// counter — a receipt that is not a usage summary at all must not fabricate one.
-//
-// Two rules, both from the issue:
-//
-//  1. An output-only receipt keeps the prior reported input count. A trailing
-//     receipt that reports only completion_tokens is not reporting a new input
-//     count; taking its absent zero as a real zero would erase the input the
-//     provider reported earlier in the same turn.
-//  2. A reported total_tokens is never rewritten. The gateway's own
-//     prompt+completion does not know about categories a provider's total may
-//     include, so deriving one over a reported total silently lowers a number
-//     the provider stated.
-//
-// Counters the receipt omits are not fabricated: the prior value carries.
 func resolveTrailingUsageSummary(receipt map[string]any, prior *translator.OpenAIUsage) *translator.OpenAIUsage {
 	out := &translator.OpenAIUsage{}
 	if prior != nil {
@@ -245,13 +201,6 @@ func resolveTrailingUsageSummary(receipt map[string]any, prior *translator.OpenA
 	return out
 }
 
-// reportedTotalFrom reads a receipt's own total_tokens. It is kept apart from
-// resolveTrailingUsageSummary because translator.OpenAIUsage has no total field:
-// the gateway computes its total from prompt+completion, so a provider's stated
-// total cannot be stored there and must be read where it is needed.
-//
-// A receipt that omits the total reports none, which is what the caller needs to
-// know before it derives one.
 func reportedTotalFrom(receipt map[string]any) (int, bool) {
 	return usableTokenCounter(receipt["total_tokens"])
 }

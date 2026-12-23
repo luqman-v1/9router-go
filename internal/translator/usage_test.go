@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// --- Context-based Usage ---
-
 func TestContextUsage(t *testing.T) {
 	ctx := context.Background()
 	ctx = WithUsageCapture(ctx)
@@ -32,8 +30,6 @@ func TestContextUsage(t *testing.T) {
 		t.Errorf("expected nil after clear, got %#v", u2)
 	}
 }
-
-// --- SetLastUsage / GetAndClearLastUsage ---
 
 func TestGetAndClearLastUsage(t *testing.T) {
 	// Clear residue from other tests that may have set lastUsage
@@ -59,8 +55,6 @@ func TestGetAndClearLastUsage(t *testing.T) {
 		t.Errorf("expected nil after clear, got %#v", u2)
 	}
 }
-
-// --- GetStreamUsage ---
 
 func TestGetStreamUsage(t *testing.T) {
 	// Clear any residue from other tests
@@ -88,8 +82,6 @@ func TestGetStreamUsage(t *testing.T) {
 		t.Errorf("expected 5/3 tokens, got %#v", sessionUsage)
 	}
 }
-
-// --- Cached tokens from provider usage ---
 
 func TestParseClaudeUsage(t *testing.T) {
 	u := ParseClaudeUsage([]byte(`{"usage":{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":6,"cache_creation_input_tokens":2}}`))

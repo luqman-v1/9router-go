@@ -7,11 +7,8 @@ import (
 	"strings"
 )
 
-// mapKey is a helper type to avoid linter complaining about general map keys
 type mapKey = string
 
-// parseJSONString helper unquotes/unmarshals a JSON string if it is JSON-encoded.
-// Otherwise, it returns the string as-is.
 func parseJSONString(raw string) string {
 	var val string
 	// Check if it looks like a JSON string representation (enclosed in quotes)
@@ -23,8 +20,6 @@ func parseJSONString(raw string) string {
 	return raw
 }
 
-// GetModelAlias retrieves the target model string for a given alias.
-// It parses the stored JSON value correctly (removing JSON string quotes if present).
 func (r *Repo) GetModelAlias(alias string) (string, error) {
 	var rawVal string
 	err := r.db.QueryRow(
@@ -40,7 +35,6 @@ func (r *Repo) GetModelAlias(alias string) (string, error) {
 	return parseJSONString(rawVal), nil
 }
 
-// GetModelAliases returns all model aliases as a key-value map.
 func (r *Repo) GetModelAliases() (map[mapKey]string, error) {
 	rows, err := r.db.Query("SELECT key, value FROM kv WHERE scope = 'modelAliases'")
 	if err != nil {
@@ -149,7 +143,6 @@ func (cm *CustomModel) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// GetCustomModels returns all custom models from kv scope customModels.
 func (r *Repo) GetCustomModels() ([]*CustomModel, error) {
 	rows, err := r.db.Query("SELECT key, value FROM kv WHERE scope = 'customModels'")
 	if err != nil {

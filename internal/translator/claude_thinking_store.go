@@ -45,8 +45,6 @@ var (
 	claudeSeenSigs         = map[string]int64{} // provider + model + sha256(sig) -> expiresAt
 )
 
-// normalizeClaudeModel strips provider prefixes, "(level)"/"[1m]" suffixes and
-// the -YYYYMMDD date suffix; all name the same model to Anthropic.
 var claudeModelParenSuffix = regexp.MustCompile(`\s*(\([^()]*\)|\[[^\[\]]*\])\s*$`)
 var claudeModelDateSuffix = regexp.MustCompile(`-\d{8}$`)
 
@@ -119,7 +117,6 @@ func claudeThinkingPrune(now int64) {
 	}
 }
 
-// claudeReplayableBlock returns the exact replay shape, or nil.
 func claudeReplayableBlock(block map[string]any) map[string]any {
 	bType, _ := block["type"].(string)
 	switch bType {
@@ -293,8 +290,6 @@ func IsKnownClaudeSignature(signature, provider, model string) bool {
 	return ok && expiresAt > time.Now().UnixMilli()
 }
 
-// isKnownClaudeSignatureAny reports whether the signature was seen for any
-// provider + model; used where the request context lacks provider/model.
 func isKnownClaudeSignatureAny(signature string) bool {
 	if signature == "" {
 		return false
@@ -322,11 +317,8 @@ func IsKeepableClaudeSignature(signature, provider, model string) bool {
 	return IsValidClaudeSignature(signature)
 }
 
-// thinkingRejectedRe matches Anthropic 400s caused by restored thinking blocks.
 var thinkingRejectedRe = regexp.MustCompile(`(?i)(invalid\s+['"]?signature['"]?\s+in\s+['"]?thinking['"]?\s+block|thinking['"]?\s+or\s+['"]?redacted_thinking['"]?\s+blocks\s+in\s+the\s+latest\s+assistant\s+message\s+cannot\s+be\s+modified)`)
 
-// claudeStoredOwner returns a tool_use id whose stored segments contain a
-// block equal to block, or "".
 func claudeStoredOwner(block map[string]any) string {
 	replayable := claudeReplayableBlock(block)
 	if replayable == nil {

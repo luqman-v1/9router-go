@@ -159,12 +159,6 @@ func DetectMode(in ProfileInput) CredentialMode {
 	return ModeStatic
 }
 
-// ResolveRegion returns the region to sign for, honouring the connection setting first,
-// then AWS_REGION, then AWS_DEFAULT_REGION, then Bedrock's default.
-//
-// It deliberately does not read the profile's own region — the SDK credential providers
-// do not surface it, and silently sending traffic to a region the operator did not
-// choose is worse than making them state it.
 func (r *Resolver) ResolveRegion(in ProfileInput) (string, error) {
 	candidates := []struct{ value, source string }{
 		{in.Region, "the connection region setting"},
@@ -192,7 +186,6 @@ func (r *Resolver) ResolveRegion(in ProfileInput) (string, error) {
 	return "", errors.New("aws: no region could be resolved")
 }
 
-// readStatic validates and returns the keys carried on the connection.
 func readStatic(in ProfileInput) (Credentials, error) {
 	accessKeyID := strings.TrimSpace(in.AccessKeyID)
 	secret := strings.TrimSpace(in.SecretAccessKey)
@@ -215,11 +208,6 @@ func readStatic(in ProfileInput) (Credentials, error) {
 	}, nil
 }
 
-// Resolve returns usable AWS credentials plus the region to sign for.
-//
-// The region is resolved per call and never cached alongside the credentials, so two
-// connections on one profile cannot inherit each other's region and sign with the wrong
-// credential scope.
 func (r *Resolver) Resolve(ctx context.Context, in ProfileInput) (Resolved, error) {
 	region, err := r.ResolveRegion(in)
 	if err != nil {
@@ -317,11 +305,6 @@ type loadedCredentials struct {
 	expiry *time.Time
 }
 
-// expiresAtFor drops a temporary credential early enough that an in-flight request
-// cannot outlive the key that signed it. A credential with no declared expiry gets a
-// short floor rather than "now": returning "now" made the entry fail its own
-// expires > currentTime check immediately, so every request re-read and re-parsed
-// ~/.aws from disk on the hot path.
 func expiresAtFor(expiry *time.Time, now time.Time) time.Time {
 	if expiry == nil {
 		return now.Add(NoExpiryTTL)

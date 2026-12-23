@@ -87,12 +87,6 @@ func WriteFile(path string, content []byte, perm os.FileMode) error {
 	return nil
 }
 
-// writeTemp fills the temp file and closes it, so the rename moves a file whose
-// bytes are on disk rather than in a page cache.
-//
-// The handle is the one CreateTemp returned, never a reopen by name: a name in
-// a directory someone else can write is a name someone else can replace with a
-// symlink between the create and the second open.
 func writeTemp(f *os.File, tmp string, content []byte, perm os.FileMode) error {
 	if _, err := f.Write(content); err != nil {
 		_ = f.Close()

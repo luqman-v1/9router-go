@@ -13,13 +13,8 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// The gate occasionally refuses a correctly-fingerprinted request and serves the
-// same request on a repeat. These tests pin that exactly one repeat is made,
-// that it leaves over the direct egress, and that nothing else is retried.
-
 const gateRefusalBody = `{"type":"error","error":{"type":"FreeTierError","message":"OpenCode's free tier can only be used from within OpenCode. Download it at https://opencode.ai and keep building."}}`
 
-// gateStub answers with the scripted handler per attempt, repeating the last.
 func gateStub(t *testing.T, handlers ...http.HandlerFunc) (*httptest.Server, *int32) {
 	t.Helper()
 	var calls int32
@@ -45,23 +40,14 @@ func succeed(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("data: [DONE]\n\n"))
 }
 
-// abuseRefusalBody is the egress-level abuse flag. It carries the same
-// FreeTierError token as an ordinary refusal, which is why the retry layer
-// needs its own phrase check to tell them apart.
 const abuseRefusalBody = `{"type":"error","error":{"type":"FreeTierError","message":"OpenCode's free models aren't available from your current network because we've detected abusive traffic from this IP address."}}`
 
-// resetOpenCodeCooldown clears the process-global retry cooldown before and
-// after a test. Without it a test that ends on a refused replay leaks the
-// window into the next one, which then fails on the cooldown instead of the
-// behaviour it asserts.
 func resetOpenCodeCooldown(t *testing.T) {
 	t.Helper()
 	resetOpenCodeRetryCooldownForTest()
 	t.Cleanup(resetOpenCodeRetryCooldownForTest)
 }
 
-// send builds the closure the call sites pass to forwardOpenCode, dialing the
-// stub through the same request path the executors use.
 func send(srv *httptest.Server) func() (*http.Response, error) {
 	cfg := &providers.ProviderConfig{BaseURL: srv.URL, StaticHeaders: map[string]string{}}
 	return func() (*http.Response, error) {

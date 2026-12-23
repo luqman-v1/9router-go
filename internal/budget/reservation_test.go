@@ -6,13 +6,6 @@ import (
 	"time"
 )
 
-// The in-flight reservation hold (#2720, LiteLLM budget reservation): before
-// dispatch a request holds its estimated cost against every budget dimension
-// it is measured under, and the hold releases when the turn ends. These tests
-// pin the registry's lifecycle and the rule the checks enforce: a hold counts
-// toward the measured spend, so a request arriving while other requests are in
-// flight sees their estimated cost and not just the ledger's settled rows.
-
 func TestReservationHoldLifecycle(t *testing.T) {
 	dim := KeyDim("sk-rlc...0001")
 

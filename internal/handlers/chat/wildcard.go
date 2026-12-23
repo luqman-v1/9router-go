@@ -12,18 +12,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Wildcard model routing (issue #2722): a combo member spelled "provider/*"
-// or "*" is a routing wildcard, the LiteLLM model_list pattern of an entry
-// that catches every requested model no registered entry matches. The consult
-// happens only at resolveModel's final miss, so an exact registered member
-// always wins, and the id is never blind-forwarded: it is accepted only from
-// a connection that advertises it (pinned enabledModels, live catalog, or the
-// static registry — the same precedence /v1/models publishes). The per-key
-// allowlist keeps gating the resolved id like any other, because the resolved
-// provider/model spelling joins the access candidates.
-
-// resolveWildcardModel consults the combos' wildcard members on a resolution
-// miss and returns the literal-id ModelInfo when a connection advertises it.
 func (h *ChatHandler) resolveWildcardModel(ctx context.Context, modelStr string) *ModelInfo {
 	if h == nil || h.Repo == nil || modelStr == "" {
 		return nil
@@ -64,10 +52,6 @@ func (h *ChatHandler) resolveWildcardModel(ctx context.Context, modelStr string)
 	return nil
 }
 
-// wildcardModelForProvider resolves the literal id on one provider: the
-// member's spelling may be an alias or a provider node prefix, and the first
-// active connection that advertises the id wins. The connection is pinned so
-// dispatch reuses the very connection the advertisement was verified against.
 func (h *ChatHandler) wildcardModelForProvider(ctx context.Context, provider, model string) *ModelInfo {
 	if h.Repo == nil || provider == "" {
 		return nil
@@ -96,11 +80,6 @@ func (h *ChatHandler) wildcardModelForProvider(ctx context.Context, provider, mo
 	return nil
 }
 
-// connectionAdvertisesModel reports whether a connection publishes modelID by
-// the same precedence the /v1/models listing uses: the operator's pinned
-// enabledModels, else the live catalog, else the static registry. A custom
-// compatible node with neither a pinned list nor a feed publishes nothing,
-// matching the listing's guard, so the wildcard never forwards to it.
 func (h *ChatHandler) connectionAdvertisesModel(ctx context.Context, conn *models.ProviderConnection, connData *shared.ConnectionData, providerID, modelID string) bool {
 	if conn == nil || connData == nil || modelID == "" {
 		return false

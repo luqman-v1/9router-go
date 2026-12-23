@@ -10,8 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// setupEmptyContentCombo seeds one deepseek connection and returns the handler,
-// repo and database so a test can assert what the lock path wrote.
 func setupEmptyContentCombo(t *testing.T) (*ChatHandler, *db.Repo, *sql.DB, func()) {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)

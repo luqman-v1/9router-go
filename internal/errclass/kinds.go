@@ -108,10 +108,6 @@ type Classification struct {
 	Message string
 }
 
-// EffectiveScope returns the failure scope, falling back to a conservative
-// default derived from the Kind when Scope was left empty. A hand-built
-// Classification with no Scope still needs a routing answer, and "request" is
-// the one that cools nothing down.
 func (c Classification) EffectiveScope() Scope {
 	if c.Scope != "" {
 		return c.Scope

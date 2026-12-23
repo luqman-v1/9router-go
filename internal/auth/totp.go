@@ -1,9 +1,3 @@
-// TOTP two-factor auth for dashboard password login (RFC 6238, SHA-1), ported
-// from 9router-pro v0.5.109-pro.38 src/lib/auth/totp.js. No new dependency:
-// crypto/hmac + sha1 + encoding/base32. The config lives in its own kv scope
-// ("totp"), never in the generic settings object, so a PATCH /api/settings can
-// neither read nor overwrite it. Backup codes are stored as SHA-256 hashes and
-// consumed on use.
 package auth
 
 import (
@@ -82,8 +76,6 @@ func TotpEnabled(repo *db.Repo) bool {
 	return cfg.Enabled && cfg.Secret != ""
 }
 
-// b32 decodes/encodes the RFC 4648 alphabet without requiring padding —
-// authenticator setup links paste both padded and unpadded secrets.
 var b32 = base32.NewEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567").WithPadding(base32.NoPadding)
 
 func totpDecodeSecret(secret string) ([]byte, error) {

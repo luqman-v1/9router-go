@@ -72,9 +72,6 @@ const (
 	zedVersion              = "0.200.0"
 )
 
-// zedOrigin derives the account/model API origin from the connection's base
-// URL. The registry points BaseURL at /completions; only its origin is used,
-// because the two Zed APIs live at fixed paths under one host.
 func zedOrigin(cfg *providers.ProviderConfig) string {
 	if cfg != nil && strings.TrimSpace(cfg.BaseURL) != "" {
 		if u, err := url.Parse(strings.TrimSpace(cfg.BaseURL)); err == nil && u.Scheme != "" && u.Host != "" {
@@ -84,8 +81,6 @@ func zedOrigin(cfg *providers.ProviderConfig) string {
 	return zedDefaultOrigin
 }
 
-// zedCredentials reads the three providerSpecificData values and the stored
-// credential blob off the request.
 func zedCredentials(req *Request) providers.ZedCredentials {
 	creds := providers.ZedCredentials{AccessToken: req.APIKey}
 	if psd := req.ConnData; psd != nil {
@@ -264,9 +259,6 @@ func zedWriteWhole(w http.ResponseWriter, req *Request, wire ZedWireModel, data 
 	return jsonResponse(req.Ctx, w, bytes.NewReader(converted), req.TranslateResp, req.ResponseBuf)
 }
 
-// zedPostCompletion runs POST /completions with the layer-2 bearer token.
-// The token is passed in rather than minted here so the caller owns the
-// refresh-on-401 policy: one mint, one replay, no nested retries.
 func zedPostCompletion(req *Request, origin string, creds providers.ZedCredentials, token string, envelope []byte) (*http.Response, error) {
 	headers := map[string]string{
 		"Content-Type":          "application/json",

@@ -14,15 +14,6 @@ import (
 	sqlite "modernc.org/sqlite"
 )
 
-// boolBindCase is one production write that lands a Go bool in a column
-// PostgreSQL declares BOOLEAN. Both tests below run this table: the always-on
-// SQLite test asserts the placeholder receives a bool, and the differential
-// test asserts both engines store the same truth value.
-//
-// A stored value read cannot tell a bound true from a bound 1: SQLite stores 1
-// for both, and PostgreSQL is the engine that rejects the integer
-// (SQLSTATE 42804 / "unable to encode 1 into binary format for bool (OID 16)").
-// That is why the SQLite-side assertion has to read the bind itself.
 type boolBindCase struct {
 	name   string
 	stmt   string // substring of the statement that must bind the bool
@@ -158,14 +149,10 @@ func boolBindCases() []boolBindCase {
 	}
 }
 
-// boolBindID names the row one case writes, so repeated runs on a shared
-// PostgreSQL database do not collide with each other.
 func boolBindID(name string) string {
 	return "boolbind-" + strings.ToLower(strings.ReplaceAll(name, " ", "-"))
 }
 
-// storedBool normalizes a BOOLEAN column read through any: PostgreSQL hands
-// back a bool, SQLite an int64.
 func storedBool(v any) bool {
 	switch t := v.(type) {
 	case bool:
@@ -180,8 +167,6 @@ func storedBool(v any) bool {
 	return false
 }
 
-// assertBoolColumnStored reads the boolean column back and fails when the
-// engine did not store the value the caller wrote.
 func assertBoolColumnStored(t *testing.T, r *Repo, table, column, id string, want bool) {
 	t.Helper()
 	var stored any
@@ -263,13 +248,11 @@ func TestBoolColumnBindsPGDifferential(t *testing.T) {
 	}
 }
 
-// recordedExec is one statement the recorder saw.
 type recordedExec struct {
 	query string
 	args  []driver.Value
 }
 
-// boolBindRecorder keeps the args of every Exec a Repo issues.
 type boolBindRecorder struct {
 	mu    sync.Mutex
 	calls []recordedExec
@@ -281,7 +264,6 @@ func (r *boolBindRecorder) record(query string, args []driver.Value) {
 	r.calls = append(r.calls, recordedExec{query: query, args: args})
 }
 
-// last returns the most recent recorded statement whose SQL contains sub.
 func (r *boolBindRecorder) last(sub string) (recordedExec, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -293,9 +275,6 @@ func (r *boolBindRecorder) last(sub string) (recordedExec, bool) {
 	return recordedExec{}, false
 }
 
-// recordingConnector wraps the real SQLite connector so the recorder sees every
-// Exec without changing what the database does (the same wrapper shape
-// stmtCacheConnector uses).
 type recordingConnector struct {
 	inner driver.Connector
 	rec   *boolBindRecorder
@@ -335,8 +314,6 @@ func (c *recordingConn) ExecContext(ctx context.Context, query string, args []dr
 	return ec.ExecContext(ctx, query, args)
 }
 
-// openRecordingSQLite opens a real SQLite database whose every Exec is
-// recorded, schema included.
 func openRecordingSQLite(t *testing.T) (*Repo, *boolBindRecorder) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "boolbinds.sqlite")

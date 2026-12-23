@@ -112,9 +112,6 @@ func isCatEnabled(cfg RTKConfig, cat string) bool {
 	return enabled
 }
 
-// filterEnabledByID reports whether a per-filter toggle disables the named
-// filter. It mirrors IsFilterEnabled's override rule for filters that have no
-// catalog entry to hang an *RTKFilter on (the Go-helper filters).
 func filterEnabledByID(cfg RTKConfig, id string) bool {
 	if cfg.Filters == nil {
 		return true
@@ -453,14 +450,6 @@ func CompressContainerOutput(s string, maxLines int) string {
 	return smartTruncateLines(lines, maxLines, nil)
 }
 
-// smartTruncateLines keeps the head and the tail of a body and drops the
-// middle.
-//
-// The middle is where a single failure line usually sits — a run that looked
-// fine for two hundred lines and then broke once — so the diagnostic lines
-// are recovered instead of dropped. The matched filter is what says which
-// lines are diagnostics: its own error and summary patterns first, the
-// severity vocabulary as the fallback for a body no filter claimed.
 func smartTruncateLines(lines []string, maxLines int, f *RTKFilter) string {
 	if len(lines) <= maxLines {
 		return strings.Join(lines, "\n")
@@ -582,8 +571,6 @@ func compressTestFailuresVerbatim(s string) (string, bool) {
 	return "", false
 }
 
-// compressPytestVerbatim returns the FAILURES/ERRORS section (plus the short
-// summary that follows it) verbatim; all-pass pytest output is untouched.
 func compressPytestVerbatim(s string) (string, bool) {
 	idx := rePytestFailuresHdr.FindStringIndex(s)
 	if idx == nil {
@@ -596,8 +583,6 @@ func compressPytestVerbatim(s string) (string, bool) {
 	return s[idx[0]:], true
 }
 
-// compressGoTestVerbatim rebuilds go test output keeping every failed test's
-// output verbatim plus package summaries; passing-test chatter is dropped.
 func compressGoTestVerbatim(s string) (string, bool) {
 	lines := strings.Split(s, "\n")
 	if !reGoTestJSON.MatchString(s) {
@@ -726,27 +711,12 @@ func compressTextWithToolDetailed(text string, toolName string, cfg RTKConfig) R
 	return compressTextDetailed(text, "", toolName != "", cfg)
 }
 
-// buildLaneMinSavePct is the share of the body a build lane's collapse must
-// save before the rewrite is kept (issues #2666/#2667: "saves <30% of the
-// body" — a filter that saves almost nothing must not rewrite the text).
 const buildLaneMinSavePct = 30
 
-// buildLaneEnabled mirrors IsFilterEnabled for the command-known build lanes
-// whose JSON filters supply command gating and catalog visibility: the
-// per-filter override wins, then the category switch.
 func buildLaneEnabled(cfg RTKConfig, id string) bool {
 	return IsFilterEnabled(&RTKFilter{ID: id, Category: "build"}, cfg)
 }
 
-// compressBuildLane dispatches the build filters whose collapse needs state
-// across lines — the JSON rule schema's collapsePatterns dedupes identical
-// trimmed lines only, and a module-download run, a gcc warning signature and
-// a ninja progress run all differ line by line. Each lane owns one command
-// family and claims the body whenever its filter is enabled, so a
-// sub-threshold body passes through untouched instead of falling through to
-// the generic filter. claimed is false when no lane owns the command; id is
-// non-empty (and out the rewritten body) only when the lane actually
-// collapsed something.
 func compressBuildLane(text, command string, cfg RTKConfig) (out string, id string, claimed bool) {
 	switch {
 	case reGoBuildLaneCommand.MatchString(command):

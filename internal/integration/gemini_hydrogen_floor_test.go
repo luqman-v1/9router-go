@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// openaiCompatOK answers the OpenAI chat-completion shape the `gemini`
-// (API-key, /v1beta/openai/chat/completions) lane returns.
 func openaiCompatOK(t *testing.T) http.HandlerFunc {
 	t.Helper()
 	return func(w http.ResponseWriter, r *http.Request) {

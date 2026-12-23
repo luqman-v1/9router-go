@@ -7,9 +7,6 @@ import (
 	"strings"
 )
 
-// extractReasoningText pulls reasoning out of a Chat delta across the three
-// shapes vendors use: reasoning_content, reason_result, and reasoning_details,
-// plus thinking parts embedded in array-shaped delta.content (Mistral).
 func extractReasoningText(delta OpenAIDelta) string {
 	if delta.ReasoningContent != "" {
 		return delta.ReasoningContent

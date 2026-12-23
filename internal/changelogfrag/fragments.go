@@ -1,16 +1,3 @@
-// Package changelogfrag assembles the changelog the dashboard renders from a
-// released CHANGELOG.md plus the per-PR fragments in .changes/.
-//
-// Every pull request used to prepend its entry at the top of `## [Unreleased]`.
-// That made lines 5-6 the hottest hunk in the repository, so any two PRs landing
-// in the same window collided — and this repo merges through GitHub's web merge
-// button, which ignores .gitattributes merge drivers entirely, so there was no
-// setting that could have merged them automatically. A fragment per PR is a new
-// unique file, so two concurrent PRs never share a line and cannot conflict.
-//
-// The fragments are served live rather than only folded in at release time:
-// CHANGELOG.md alone would leave the dashboard showing whatever shipped last,
-// which is strictly worse than what it shows today.
 package changelogfrag
 
 import (
@@ -81,17 +68,6 @@ func Assemble(root string) Result {
 	}
 }
 
-// readFragments loads every fragment, newest first.
-//
-// "Newest first" matches how CHANGELOG.md has always been read, and it is why
-// the sort is on names and not on timestamps: fragments are named
-// `<pr-number>-<slug>.md`, and a PR number orders them exactly the way they
-// were merged. mtimes would reorder the whole list on any fresh clone or
-// rebase, which would rewrite released history in the dashboard.
-//
-// A fragment that cannot be read, or that is empty, is skipped rather than
-// fatal. One bad file must not take the changelog down for everyone who still
-// has a healthy CHANGELOG.md.
 func readFragments(root string) []fragment {
 	entries, err := os.ReadDir(filepath.Join(root, Dir))
 	if err != nil {
@@ -122,10 +98,6 @@ func readFragments(root string) []fragment {
 	return collected
 }
 
-// isFragment reports whether a directory entry is a changelog entry rather than
-// documentation about the entries. `.changes/README.md` lives in the same
-// directory and explains the workflow; rendering it into the dashboard would
-// put contributor instructions above the release notes in the changelog modal.
 func isFragment(e os.DirEntry) bool {
 	if e.IsDir() || !strings.HasSuffix(e.Name(), FileSuffix) {
 		return false
@@ -133,11 +105,6 @@ func isFragment(e os.DirEntry) bool {
 	return !strings.EqualFold(strings.TrimSuffix(e.Name(), FileSuffix), "README")
 }
 
-// naturalLess compares two fragment names by digit runs as numbers, so
-// `219-a.md` sorts after `88-b.md` the way it reads. A lexicographic sort puts
-// `1000-` before `88-` because '1' < '8', and once PR numbers outgrow three
-// digits that interleaves unrelated releases — the kind of quiet wrongness
-// that makes a changelog untrustworthy.
 func naturalLess(a, b string) bool {
 	ai, bi := 0, 0
 	for ai < len(a) && bi < len(b) {
@@ -171,13 +138,6 @@ func naturalLess(a, b string) bool {
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
-// splice inserts the fragments directly beneath the `[Unreleased]` heading so
-// they read as the newest work, leaving every released section untouched.
-//
-// A changelog with no `[Unreleased]` section — everything already folded into a
-// release — gets the fragments prepended instead. Dropping them would silently
-// hide shipped work, which is the one failure mode this split was meant to
-// avoid.
 func splice(changelog string, frags []string) string {
 	if len(frags) == 0 {
 		return changelog

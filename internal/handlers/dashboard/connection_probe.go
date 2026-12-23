@@ -61,8 +61,6 @@ func (h *DashboardHandler) HandleTestConnection(w http.ResponseWriter, r *http.R
 	handlerutil.WriteJSON(w, http.StatusOK, payload)
 }
 
-// parseConnectionProbeData decodes the connection blob, keeping the nested
-// providerSpecificData map intact while flattening legacy top-level fields.
 func parseConnectionProbeData(raw map[string]any) connectionProbeData {
 	var data connectionProbeData
 	if encoded, err := json.Marshal(raw); err == nil {
@@ -76,8 +74,6 @@ func parseConnectionProbeData(raw map[string]any) connectionProbeData {
 	return data
 }
 
-// testSingleConnection mirrors testSingleConnection(id): resolve the proxy,
-// pre-check it, then run the api-key or OAuth probe.
 func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *models.ProviderConnection, data connectionProbeData, raw map[string]any) probeOutcome {
 	if conn != nil && providers.IsLocalByDesign(conn.Provider) {
 		ctx = proxy.WithAllowLoopback(ctx)
@@ -115,25 +111,8 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 	return out
 }
 
-// borrowedProxyWarning suffixes a successful probe that ran direct because
-// the borrowed pool failed its pre-check.
 const borrowedProxyWarning = " (tested directly without a proxy)"
 
-// probeHTTPClient resolves the connection's proxy the way the chat pipeline
-// does (proxy pool first, then the legacy per-connection proxy fields) and
-// returns the client a probe should dial with plus the proxy URL when it is a
-// plain HTTP proxy worth pre-checking. The third value reports the proxy was
-// borrowed from an active pool rather than configured on the connection.
-//
-// A relay pool (vercel/cloudflare/deno) is not dialed as an HTTP proxy, so it
-// gets a client that points at the relay host and carries the provider in
-// x-relay-target/x-relay-path — the same contract the chat pipeline uses. It
-// previously returned nil here, which made every "Test Connection" on a
-// relayed connection run straight at the provider from the host's own IP.
-//
-// A connection with no proxy of its own borrows one from the active standard
-// pools when it is tested (9router-pro pro.5), so the probe proves the egress
-// production traffic will actually use instead of the host's own IP.
 func (h *DashboardHandler) probeHTTPClient(provider string, data connectionProbeData, raw map[string]any) (*http.Client, string, bool) {
 	poolID := psdStr(data.ProviderSpecificData, "proxyPoolId")
 	if poolID == "" {
@@ -179,8 +158,6 @@ func (h *DashboardHandler) probeHTTPClient(provider string, data connectionProbe
 	return newProbeProxyClient(proxyURLStr), proxyURLStr, false
 }
 
-// newProbeProxyClient builds the client a probe dials a plain HTTP (or SOCKS)
-// proxy through.
 func newProbeProxyClient(proxyURLStr string) *http.Client {
 	return &http.Client{
 		Transport: proxy.NewSafeTransportForProxy(proxyURLStr),
@@ -188,13 +165,6 @@ func newProbeProxyClient(proxyURLStr string) *http.Client {
 	}
 }
 
-// borrowedProbePoolURL picks the proxy a connection test with no proxy of its
-// own borrows from the active pools (9router-pro pro.5).
-//
-// Edge-relay pools are skipped: a relay answers ordinary HTTPS requests
-// instead of CONNECT tunnels, so it cannot serve a provider probe.
-// Local-by-design providers are skipped too — their probe targets the
-// operator's own machine, which an external egress must never reach.
 func borrowedProbePoolURL(repo *db.Repo, provider string) string {
 	if repo == nil || providers.IsLocalByDesign(provider) {
 		return ""
@@ -270,9 +240,6 @@ func probeProxyURL(ctx context.Context, proxyURLStr string) error {
 	return nil
 }
 
-// probeAPIKeyConnection ports testApiKeyConnection: compatible nodes plus the
-// provider-specific api-key probes. Providers in the registry are delegated to
-// validateProviderKey (the shared probe matrix) with the connection's client.
 func (h *DashboardHandler) probeAPIKeyConnection(ctx context.Context, conn *models.ProviderConnection, data connectionProbeData, raw map[string]any, client *http.Client) probeOutcome {
 	if conn.AuthType == "compatible" || strings.HasPrefix(conn.Provider, "openai-compatible-") || strings.HasPrefix(conn.Provider, "anthropic-compatible-") {
 		return h.probeCompatibleConnection(ctx, conn, data, raw, client)
@@ -317,10 +284,6 @@ func (h *DashboardHandler) probeAPIKeyConnection(ctx context.Context, conn *mode
 	return probeOutcome{message: message}
 }
 
-// probeCompatibleConnection ports the compatible branches of
-// testApiKeyConnection: GET <base>/models for OpenAI-compatible nodes and a
-// minimal POST <base>/v1/messages for Anthropic-compatible nodes (400/529 still
-// prove the key was accepted).
 func (h *DashboardHandler) probeCompatibleConnection(ctx context.Context, conn *models.ProviderConnection, data connectionProbeData, raw map[string]any, client *http.Client) probeOutcome {
 	base := psdStr(data.ProviderSpecificData, "baseUrl")
 	if base == "" {
@@ -388,7 +351,6 @@ func anthropicProbeMessagesURL(base string) string {
 	return base + "/v1/messages"
 }
 
-// probeProviderErrorMessage ports parseProviderErrorMessage.
 func probeProviderErrorMessage(body []byte, fallback string) string {
 	if len(body) == 0 {
 		return fallback
@@ -413,8 +375,6 @@ func probeProviderErrorMessage(body []byte, fallback string) string {
 	return fallback
 }
 
-// persistProbeResult writes the probe outcome back to the connection row:
-// testStatus, lastError/lastErrorAt and any refreshed credentials.
 func (h *DashboardHandler) persistProbeResult(ctx context.Context, conn *models.ProviderConnection, raw map[string]any, out probeOutcome) {
 	if out.valid {
 		raw["testStatus"] = "active"

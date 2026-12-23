@@ -40,8 +40,6 @@ func anthropicMessagesUpstream(t *testing.T, got *string) *httptest.Server {
 	}))
 }
 
-// betaHeaderValues splits a comma-separated header and drops blanks, so a
-// duplicated flag shows up as a repeated element.
 func betaHeaderValues(header string) []string {
 	out := make([]string, 0, 8)
 	for _, flag := range strings.Split(header, ",") {
@@ -52,8 +50,6 @@ func betaHeaderValues(header string) []string {
 	return out
 }
 
-// assertSingleFlag fails when flag appears more than once, which is what a
-// merge that appends instead of de-duplicating produces.
 func assertSingleFlag(t *testing.T, header, flag string) {
 	t.Helper()
 	count := 0
@@ -67,11 +63,6 @@ func assertSingleFlag(t *testing.T, header, flag string) {
 	}
 }
 
-// seedAnthropicBetaConn stores one active connection for provider aimed at baseURL.
-//
-// A compatible node keeps its endpoint in providerSpecificData (the dashboard's
-// custom-node shape); every registry provider takes it as data.baseUrl. psd is
-// merged in for providers that carry credentials there (bedrock's accessKeyId).
 func seedAnthropicBetaConn(t *testing.T, h *ChatHandler, provider, connID, baseURL, model string, psd map[string]any) *ConnectionData {
 	t.Helper()
 	data := map[string]any{"apiKey": "sk-test"}

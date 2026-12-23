@@ -10,10 +10,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// The streaming lane: one OpenAI SSE chunk in, Claude SSE events out, with
-// the per-session state that lets a message open, stream and close across
-// several chunks.
-
 // TranslateOpenAIToClaudeStream converts a single OpenAI SSE chunk JSON payload to Claude SSE format.
 // It keys the per-stream translation state by chunk.ID; callers with concurrent
 // streams should prefer TranslateOpenAIToClaudeStreamSession to scope state per request.

@@ -15,10 +15,7 @@ import (
 // (dashboard, chat) can point it at an httptest server.
 var UsageURL = "https://chatgpt.com/backend-api/wham/usage"
 
-// fetchTimeout bounds a single wham round trip.
 var fetchTimeout = 15 * time.Second
-
-// ---- fetching --------------------------------------------------------------
 
 // StatusError reports a non-2xx wham response. Callers fail open on it: the
 // upstream dashboard handler turns it into a message with no quota rows, and
@@ -31,15 +28,6 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("codexquota.Fetch: wham usage returned status %d", e.Status)
 }
 
-// defaultClient is the client Fetch uses when the caller does not supply one.
-//
-// It wraps the environment transport in proxy.FallbackTransport for the same
-// reason the chat path does (internal/proxy/fallback_transport.go): a sandbox
-// or corporate HTTP(S)_PROXY in the environment refuses the CONNECT tunnel to
-// some provider hosts with 403 Forbidden, and Go surfaces that refusal as
-// `Get "https://…": Forbidden` — a transport error, not a status. Without the
-// fallback the quota tracker breaks on exactly the hosts chat traffic reaches
-// fine through the fallback.
 var defaultClient = &http.Client{
 	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
 	Timeout:   fetchTimeout,
@@ -60,8 +48,6 @@ func (e *ProxyRefusedError) Error() string {
 
 func (e *ProxyRefusedError) Unwrap() error { return e.Err }
 
-// proxyRefused reports whether an error is the Go transport's rendering of a
-// refused CONNECT tunnel, which carries the reason phrase as its text.
 func proxyRefused(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "forbidden")
 }

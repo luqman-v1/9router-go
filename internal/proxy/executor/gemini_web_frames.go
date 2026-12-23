@@ -8,11 +8,6 @@ import (
 	"strings"
 )
 
-// A StreamGenerate response is Google's generic `batchexecute` line protocol,
-// not a documented API: `)]}'` framing, a byte-count line before each chunk, and
-// the chunk itself a JSON array of `["wrb.fr", <rpcid>, "<payload json>"]`
-// envelopes. Everything in this file reads that wire form, and the shapes below
-// were taken from live responses rather than from documentation — there is none.
 const (
 	// geminiWebOrigin is the site every request is addressed to. The executor
 	// derives nothing from the connection's base URL: unlike chat.deepseek.com
@@ -39,23 +34,11 @@ const (
 	geminiWebUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 )
 
-// geminiWebModelIDRe matches the 16-hex-digit identity Gemini Web stamps on an
-// answer. It is compared before being reported, so a payload that reuses that
-// slot for something other than a model id cannot be misread as one.
 var geminiWebModelIDRe = regexp.MustCompile(`^[0-9a-f]{14,16}$`)
 
-// geminiWebCodeTraceRe matches the sandbox trace Gemini Web inlines in an
-// answer — ```python?code_reference&code_event_index=1 … ``` and its
-// `code_stdout` sibling. It is the model's working, not its answer, so it is
-// moved to the reasoning channel rather than left in the content a coding
-// client would read as the reply.
 var geminiWebCodeTraceRe = regexp.MustCompile(
 	"(?is)```[a-z0-9_+-]*\\?code_(?:reference|stdout|stderr)&code_event_index=\\d+[^\\n]*\\n([\\s\\S]*?)```\\s*")
 
-// geminiWebFrame is one candidate inside a streamed line. `Text` is the whole
-// answer so far and `Thoughts` the whole reasoning so far — Gemini Web re-sends
-// both on every frame rather than sending deltas, which is why the callers
-// derive deltas instead of forwarding text.
 type geminiWebFrame struct {
 	RCID     string
 	Text     string
@@ -63,7 +46,6 @@ type geminiWebFrame struct {
 	Done     bool
 }
 
-// geminiWebLine is one parsed line of the StreamGenerate response.
 type geminiWebLine struct {
 	CID              string
 	RID              string
@@ -91,15 +73,6 @@ type geminiWebRPCError struct {
 
 func (e *geminiWebRPCError) Error() string { return e.Message }
 
-// jspbField reads a field from the positional-array form Google's protobuf-JSON
-// serializer emits.
-//
-// Two encodings are in use for the same field: a dense array where the index is
-// the position, and a sparse one where trailing fields collapse into a single
-// object keyed by the 1-based field number. Live StreamGenerate payloads use the
-// second for the tail fields this file reads (the context token and the served
-// model identity are always in that trailing object), so a reader that only
-// indexed the array would find nothing and report a healthy stream as empty.
 func jspbField(arr []any, index int) any {
 	if len(arr) == 0 {
 		return nil
@@ -119,11 +92,6 @@ func jspbField(arr []any, index int) any {
 	return nil
 }
 
-// parseGeminiWebLine reads one line of the stream.
-//
-// A nil result with a nil error means the line carried no information — the
-// `)]}'` prefix, a byte-count line, or a keep-alive. Those are normal, and
-// treating them as malformed would fail a healthy stream.
 func parseGeminiWebLine(line string) (*geminiWebLine, error) {
 	s := strings.TrimSpace(line)
 	if s == "" || s == ")]}'" || s == ")]}" || isDigits(s) {
@@ -171,7 +139,6 @@ func parseGeminiWebLine(line string) (*geminiWebLine, error) {
 	return result, nil
 }
 
-// readPayload copies everything one wrb.fr payload contributes to the line.
 func (l *geminiWebLine) readPayload(pj []any) {
 	if ids, ok := jspbField(pj, 1).([]any); ok {
 		if len(ids) > 0 {
@@ -230,18 +197,10 @@ func (l *geminiWebLine) readPayload(pj []any) {
 	}
 }
 
-// isDigits reports whether a line is the byte-count prefix the stream
-// interleaves ahead of each chunk. It carries no payload.
 func isDigits(s string) bool {
 	return s != "" && strings.Trim(s, "0123456789") == ""
 }
 
-// sanitizeGeminiWebCandidate separates the answer from the model's working.
-//
-// Gemini Web inlines its sandbox trace — fenced `?code_reference` and
-// `?code_stdout` blocks — ahead of the answer it derived from them. Left in
-// place it lands in the content channel, where a coding client reads a Python
-// snippet and a stdout dump as the reply.
 func sanitizeGeminiWebCandidate(text, thoughts string) (string, string) {
 	if text == "" {
 		return "", thoughts
@@ -265,9 +224,6 @@ func sanitizeGeminiWebCandidate(text, thoughts string) (string, string) {
 	return strings.TrimSpace(geminiWebCodeTraceRe.ReplaceAllString(text, "")), thoughts
 }
 
-// extractGeminiWebErrCode reads the numeric code out of an `er` envelope. The
-// code is the last positive number in the entry, which is where every observed
-// shape puts it.
 func extractGeminiWebErrCode(entry []any) int {
 	for i := len(entry) - 1; i >= 1; i-- {
 		if f, ok := jsonNumber(entry[i]); ok && f > 0 {

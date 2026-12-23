@@ -22,14 +22,11 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// MiMo anti-abuse: the free chat endpoint returns 403 "Illegal access"
-// unless a system message contains this exact marker signature.
 const mimoSystemMarker = "You are MiMoCode, an interactive CLI tool that helps users with software engineering tasks."
 
 const mimoBootstrapURL = "https://api.xiaomimimimo.com/api/free-ai/bootstrap"
 const mimoChatURL = "https://api.xiaomimimimo.com/api/free-ai/openai/chat"
 
-// mimoProviderID is the provider key the thinking-level table is filed under.
 const mimoProviderID = "mimo-free"
 
 const maxMimoBootstrapBytes = 1 << 20
@@ -78,17 +75,10 @@ func generateMimoFingerprint() string {
 	return fmt.Sprintf("%x", h)
 }
 
-// clampMimoFreeReasoning applies the mandatory-reasoning clamp to a mimo-free
-// body. The combo path calls MimoFreeChat directly, so neither the thinking
-// pass nor the clamp ran there: an explicit disable reached the provider
-// unchanged, and a provider that mandates reasoning answered 400.
 func clampMimoFreeReasoning(body []byte, model string) []byte {
 	return thinking.ClampDisableToMinimalJSON(body, providers.GetCapabilitiesForModel(mimoProviderID, model))
 }
 
-// MimoFreeChat is an HTTP handler that forwards a request via the MiMo free tier.
-// It bootstraps a JWT if needed, injects the anti-abuse system message marker,
-// and forwards the request to the MiMo free endpoint.
 func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, body []byte, isStream bool, metrics *streamMetrics) error {
 	client := mimoHTTPClient(h.Client)
 	jwt, err := getMimoJWT(ctx, client)
@@ -174,7 +164,6 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 	return nil
 }
 
-// getMimoJWT returns a valid JWT, bootstrapping one if necessary.
 func getMimoJWT(ctx context.Context, client *http.Client) (string, error) {
 	mimoJWTMu.Lock()
 	defer mimoJWTMu.Unlock()
@@ -220,8 +209,6 @@ func getMimoJWT(ctx context.Context, client *http.Client) (string, error) {
 	return mimoJWT, nil
 }
 
-// injectMimoMarker ensures the request body has the anti-abuse system message and
-// a reasoning_effort the MiMo backend will accept.
 func injectMimoMarker(body []byte) []byte {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {

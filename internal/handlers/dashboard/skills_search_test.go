@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// withSkillsSearcher points the package-level searcher at a fake GitHub and
-// restores the production one afterwards.
 func withSkillsSearcher(t *testing.T, apiBase string, hits *int) {
 	t.Helper()
 	prev := defaultSkillsSearcher

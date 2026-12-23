@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-// mustResolve resolves a relative path inside base or fails the test.
 func mustResolve(t *testing.T, base, rel string) guard {
 	t.Helper()
 	g, err := resolveGuard(base, rel)
@@ -19,7 +18,6 @@ func mustResolve(t *testing.T, base, rel string) guard {
 	return g
 }
 
-// noTempLeft asserts the directory holds no leftover temp file.
 func noTempLeft(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -109,9 +107,6 @@ func TestWriteFileAtomic_ReplacesContent(t *testing.T) {
 	}
 	noTempLeft(t, base)
 }
-
-// Mode assertions live in atomicwrite_posix_test.go: os.Chmod on Windows only
-// toggles the read-only bit, so a Perm() check there would assert nothing.
 
 // createTemp must land next to the target: a cross-device rename is not
 // atomic, and os.Root has no CreateTemp to rely on.

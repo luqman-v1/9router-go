@@ -118,8 +118,6 @@ func TestAnchorClaudeCache_FinalToolResultsRespectTheBudget(t *testing.T) {
 	}
 }
 
-// toolLoopWithoutHeadAnchors is the same tool loop stripped of its system
-// prompt and tools array, so nothing but the client spends the budget.
 const toolLoopWithoutHeadAnchors = `{
 	"model": "claude-sonnet-4-5",
 	"messages": [
@@ -195,8 +193,6 @@ func TestAnchorClaudeCache_FinalToolResultsAreIdempotent(t *testing.T) {
 	assertMarkers(t, second, first)
 }
 
-// toolLoopWithClientMarkers returns base with a client breakpoint planted on
-// the given [message, block] positions.
 func toolLoopWithClientMarkers(t *testing.T, base string, positions [][2]int) []byte {
 	t.Helper()
 	var req map[string]any
@@ -226,15 +222,12 @@ func toolLoopWithClientMarkers(t *testing.T, base string, positions [][2]int) []
 	return out
 }
 
-// withExtraTurns appends turns to a request body's messages array, so a test
-// can vary the tail of the same conversation.
 func withExtraTurns(body, extraTurns string) string {
 	// Splice inside the messages array, not after the request object: the
 	// string suffix is `]` then `}`, and the new turns belong between them.
 	return strings.TrimSuffix(body, "]\n}") + ",\n\t\t" + extraTurns + "\n\t]\n}"
 }
 
-// anchoredRequest runs AnchorClaudeCache and decodes the result.
 func anchoredRequest(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 	var req map[string]any
@@ -244,9 +237,6 @@ func anchoredRequest(t *testing.T, body []byte) map[string]any {
 	return req
 }
 
-// markerPositions names every cache_control breakpoint in document order
-// ("system[0]", "tools[1]", "messages[3].1") so a test can assert the exact
-// anchoring rather than only counting markers.
 func markerPositions(req map[string]any) []string {
 	var out []string
 	appendMarked := func(prefix string, items []any) {
@@ -282,7 +272,6 @@ func asMessages(req map[string]any) []any {
 	return msgs
 }
 
-// markersIn lists the content-block indices carrying a breakpoint in one turn.
 func markersIn(req map[string]any, msgIdx int) []int {
 	var out []int
 	msgs := asMessages(req)

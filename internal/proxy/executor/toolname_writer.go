@@ -52,7 +52,6 @@ func (w *toolNameRestoringWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush forwards to the underlying writer when it supports http.Flusher.
 func (w *toolNameRestoringWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()

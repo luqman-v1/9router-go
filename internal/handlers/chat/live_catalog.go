@@ -39,7 +39,6 @@ const (
 	grokCLIDefaultMaxOut = 64_000
 )
 
-// Endpoints are variables so tests can point the resolvers at a local server.
 var (
 	kiroCatalogBaseURL = "https://q.%s.amazonaws.com"
 	grokCLICatalogURL  = grokCLIBaseURL + "/models"
@@ -111,12 +110,6 @@ func pinnedEnabledModels(cd *shared.ConnectionData) bool {
 	return false
 }
 
-// PrewarmLiveCatalogs warms the live catalog cache for every active connection
-// before the first client asks /v1/models. It is exported so the app startup
-// hook can run it in the background.
-//
-// In this build resolveLiveCatalog is cache-only (see below), so prewarming
-// hydrates the in-memory map from the persisted KV copy — no provider fetch.
 func (h *ChatHandler) PrewarmLiveCatalogs(ctx context.Context) {
 	if h == nil || h.Repo == nil || ctx == nil {
 		return
@@ -203,8 +196,6 @@ func liveCatalogKey(providerID string, conn *models.ProviderConnection, connData
 	return seed
 }
 
-// liveCatalogRefreshToken reads the OAuth refresh token straight from the
-// connection blob — ConnectionData only carries the access token.
 func liveCatalogRefreshToken(conn *models.ProviderConnection) string {
 	if conn == nil || conn.Data == "" {
 		return ""
@@ -233,9 +224,6 @@ func liveCatalogStoreModels(key string, discovered []LiveModel) {
 	liveCatalogStore.entries[key] = liveCatalogEntry{expiresAt: time.Now().Add(liveCatalogTTL), models: discovered}
 }
 
-// liveCatalogStale returns the last good catalog whose TTL has passed. Unlike
-// liveCatalogCached it ignores the negative cache, so a failed refresh never
-// replaces a catalog we already served.
 func liveCatalogStale(key string) ([]LiveModel, bool) {
 	liveCatalogStore.mu.RLock()
 	defer liveCatalogStore.mu.RUnlock()
@@ -246,10 +234,6 @@ func liveCatalogStale(key string) ([]LiveModel, bool) {
 	return entry.models, true
 }
 
-// publishLiveModelFormats registers every lane contract a feed declared for
-// this provider. Feeds are per-credential, but the lane declaration is a
-// property of the model on that provider, so one successful catalog refresh
-// is enough to route later requests for other connections too.
 func publishLiveModelFormats(providerID string, models []LiveModel) {
 	declared := make(map[string]providers.ModelFormats)
 	for _, model := range models {
@@ -264,26 +248,6 @@ func publishLiveModelFormats(providerID string, models []LiveModel) {
 	providers.SetDynamicModelFormats(providerID, declared)
 }
 
-// publishLiveTokenLimits routes a live catalogue's own windows into the
-// capability chain.
-//
-// A feed marks the entries whose ContextLength/MaxOutput are the provider's
-// own figures for that exact model (LimitsAuthoritative); a resolver's best
-// guess is not published, so a static table keeps answering it. Publishing
-// replaces the provider's previous live entry, which is what makes the pin
-// self-heal: a model the feed stops listing loses its entry on the next pass,
-// and the static chain answers again — the OmniRoute reconciler's
-// "drop a stale auto pin" half, without a stored override to remove.
-//
-// The operator's own declarations still win: GetCapabilitiesDetailForModel
-// writes a custom row's limits at step 1 and stamps a manual
-// ModelCapsOverride last, and both sit ahead of this table.
-//
-// shortcut: a fetch that returns nothing is recorded as a failure (the negative
-// cache) rather than as discovery reporting no window, so a feed that
-// legitimately empties keeps its previous pin until it lists something again.
-// A genuine failure keeping the last good number is the right trade; upgrade
-// only if a provider starts serving an empty catalog as a real state.
 func publishLiveTokenLimits(providerID string, discovered []LiveModel) {
 	limits := make(map[string][2]int, len(discovered))
 	for _, model := range discovered {
@@ -298,12 +262,6 @@ func publishLiveTokenLimits(providerID string, discovered []LiveModel) {
 	providers.RegisterLiveProviderTokenLimits(providerID, limits)
 }
 
-// declaredModelFormats reads a feed entry's lane declaration. OpenCode states
-// `api` (a map keyed by lane name) plus `recommended_api`; the general models
-// feed carries the same two keys. Only the three conversation lanes this
-// gateway routes translate: chat-completions, responses, and messages. A
-// declared single lane wins the target; a multi-lane model keeps the
-// recommended one as target and every translated lane as supported.
 func declaredModelFormats(entry map[string]any) *providers.ModelFormats {
 	lanes := map[string]string{}
 	if api, ok := entry["api"].(map[string]any); ok {

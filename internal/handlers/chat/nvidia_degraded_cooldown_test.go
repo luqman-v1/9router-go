@@ -11,7 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// insertNvidiaConn seeds one nvidia api-key connection aimed at testURL.
 func insertNvidiaConn(t *testing.T, database *sql.DB, id, testURL string) {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"apiKey": "nvapi-test", "baseUrl": testURL})

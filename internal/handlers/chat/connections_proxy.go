@@ -14,21 +14,10 @@ import (
 	internalproxy "9router/proxy/internal/proxy"
 )
 
-// maxProxyClients caps rotating-proxy growth: each entry pins a Transport
-// plus idle sockets, so unbounded distinct URLs (residential rotation)
-// would leak descriptors without eviction.
 const maxProxyClients = 128
 
-// strictCachePrefix namespaces the InsecureStrict-free, no-direct-replay
-// variants in proxyClients: a strict pool and a lax one may point at the same
-// URL, and sharing a client would leak the strict decision onto whichever
-// connection asked second.
 const strictCachePrefix = "strict\x00"
 
-// relayCachePrefix namespaces relay clients in proxyClients. A relay and an
-// HTTP proxy can name the same URL — a pool typed "http" whose host is a
-// vercel.app deployment is recognised as a relay — so the two variants must not
-// share a cache entry.
 const relayCachePrefix = "relay\x00"
 
 var (
@@ -39,9 +28,6 @@ var (
 	proxyPoolLogged sync.Map
 )
 
-// logProxyOnce records proxy usage once per pool at debug level, e.g.
-// proxy routing requests via proxy pool pool=abc123 url=http://... type=http
-// Run with LOG_LEVEL=debug and grep for "proxy" to confirm traffic uses the pool.
 func logProxyOnce(poolID, proxyURLStr, proxyType string) {
 	if poolID == "" {
 		return
@@ -55,10 +41,6 @@ func logProxyOnce(poolID, proxyURLStr, proxyType string) {
 	log.Debug("proxy", "routing requests via proxy pool", "pool", poolID, "url", proxyURLStr, "type", proxyType)
 }
 
-// GetClientForConnection returns an http.Client configured with ProxyPool transport if set.
-// A connection bound to a pool that cannot serve traffic gets an error instead of a
-// client: silently dropping the pool would send the request out from the real IP,
-// which is the one thing the assignment exists to prevent.
 func (h *ChatHandler) GetClientForConnection(connData *ConnectionData) (*http.Client, error) {
 	return h.getClientForConnection(connData)
 }
@@ -271,12 +253,6 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 	return h.Client, nil
 }
 
-// relayClient is the client a relay pool hands out: the connection's own client
-// with an edge relay wrapped around its transport.
-//
-// Clients are cached per relay URL for the same reason the CONNECT ones are —
-// each pins a transport and its idle sockets — and the cache is the same map,
-// namespaced so a relay and an HTTP proxy on one URL cannot share an entry.
 func (h *ChatHandler) relayClient(relayURL string) *http.Client {
 	cacheKey := relayCachePrefix + relayURL
 	proxyClientsMu.RLock()
@@ -337,7 +313,6 @@ func (h *ChatHandler) nextProxyURL(connData *ConnectionData, pool *db.ProxyPool)
 	return h.selectProxyURL(connData, pool, false)
 }
 
-// selectProxyURL is nextProxyURL with the walk override.
 func (h *ChatHandler) selectProxyURL(connData *ConnectionData, pool *db.ProxyPool, refuseOnly bool) string {
 	provider := connData.Provider
 	refused := connData.RefusedProxies[connData.ProxyPoolID]
@@ -377,8 +352,6 @@ func (h *ChatHandler) selectProxyURL(connData *ConnectionData, pool *db.ProxyPoo
 	return pool.NextURL()
 }
 
-// poolHasUnrefusedURL reports whether pool holds at least one URL not yet
-// refused during the current turn, without advancing pool's round-robin cursor.
 func poolHasUnrefusedURL(connData *ConnectionData, pool *db.ProxyPool) bool {
 	if pool == nil || !pool.IsActive || len(pool.URLs) == 0 {
 		return false
@@ -398,9 +371,6 @@ func poolHasUnrefusedURL(connData *ConnectionData, pool *db.ProxyPool) bool {
 	return false
 }
 
-// poolHasCoolingProxy reports whether any proxy in the pool is currently parked
-// for provider. It lets the common case — no cooldowns at all — skip the
-// scanning loop entirely, so a healthy pool costs exactly what it did before.
 func poolHasCoolingProxy(provider string, pool *db.ProxyPool) bool {
 	now := time.Now()
 	for _, u := range pool.URLs {
