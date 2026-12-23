@@ -55,7 +55,7 @@ jobs:
       # release must not redden this job without a commit here.
       - name: Cache lint tool binaries
         id: toolcache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/lint-tools
           key: lint-tools-govulncheck-1.9.0-actionlint-1.7.12-${{ runner.os }}
