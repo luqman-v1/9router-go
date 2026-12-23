@@ -1,1 +1,0 @@
-Fixed POST/PUT /api/combos silently discarding the strategy field: the writes went to a nonexistent combos.strategy column and swallowed the error, so combos routed on the global default. The strategy now lands in settings.ComboStrategies where resolution reads it, and a failed write is surfaced instead of swallowed.

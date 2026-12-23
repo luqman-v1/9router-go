@@ -1,5 +1,0 @@
-### Claude 5.5 family honours upstream forcedToolChoice:false and sonnet thinkingOffType
-
-- Upstream `open-sse/providers/capabilities.js` marks every claude-opus-5-5 / claude-sonnet-5-5 id with `forcedToolChoice: false` (Anthropic 400s a pinned tool_choice on them) and the sonnet 5.5 ids with `thinkingOffType: "between_tools"`. The Go rows for the dashed ids carried neither flag — the tables even carried a stale DEFERRED comment claiming the fields could not be expressed, while `Capabilities.ForcedToolChoice` / `ThinkingOffType` exist and the Claude request builder reads both (`claude_fingerprint.go`, `executor/claude_messages_normalize.go`, `fallback_forward.go`).
-- The rows now carry both flags, so a client request pinning `tool_choice: any`/a named tool is downgraded to auto instead of reaching Anthropic and 400ing, and a thinking-off turn on sonnet 5.5 emits the `between_tools` shape.
-- Table-only change: no wire output changes for requests that never pin tool_choice or disable thinking.
