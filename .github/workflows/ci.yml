@@ -34,7 +34,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # fetch-depth 0 so the baseline rev below is resolvable: a PR needs
           # origin/<base> for the merge-base, and a push needs HEAD~1, which a
@@ -174,7 +174,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The three-dot diff below needs a merge base, which a depth-1 clone
           # does not have.
@@ -261,7 +261,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -405,7 +405,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -452,7 +452,7 @@ jobs:
     name: Service tests (Windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Stub, not a build: this job tests internal/service, which does not
       # import web at all (verified: `go list -test -deps` is clean). The
@@ -529,7 +529,7 @@ jobs:
     name: Race detector
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history on PRs: the resolution step below merges against
           # the base branch. A conditional depth expression evaluated to
@@ -671,7 +671,7 @@ jobs:
     name: Integration tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history: the race-flag step below merges against the base
           # branch. A conditional expression evaluated to "1" on PRs
@@ -768,7 +768,7 @@ jobs:
     name: Build Docker image (verify only)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
@@ -817,7 +817,7 @@ jobs:
     name: Cross-compile
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # web/dist is embedded into every one of the release binaries, and
       # `make cross` depends on the Makefile's web-build target. Seeding a
@@ -966,7 +966,7 @@ jobs:
     name: Portability sweep
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # `make cross-check` depends on the Makefile's web-build target, which
       # rebuilds the SPA when the fingerprint is absent (always, on a fresh
