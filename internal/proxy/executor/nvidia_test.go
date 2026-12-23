@@ -184,3 +184,63 @@ func TestSanitizeNIMBodyKeepsCanonicalReasoning(t *testing.T) {
 		t.Errorf("reasoning_content = %q, want the canonical value", got)
 	}
 }
+
+// TestSanitizeNIMBodyForceNonEmptyContent pins the nvidia
+// forceNonEmptyContentModels quirk (decolua@1e690018): only the allowlisted
+// Nemotron 3.5 Lightning gets chat_template_kwargs.force_nonempty_content,
+// existing kwargs survive, and every other model keeps its bytes untouched.
+func TestSanitizeNIMBodyForceNonEmptyContent(t *testing.T) {
+	const model = "nvidia/nemotron-3.5-lightning-30b-a3b"
+
+	t.Run("allowlisted model gets the flag and keeps existing kwargs", func(t *testing.T) {
+		raw := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hi"}],"chat_template_kwargs":{"enable_thinking":false}}`)
+		var body map[string]any
+		if err := json.Unmarshal(sanitizeNIMBody(raw), &body); err != nil {
+			t.Fatalf("sanitized body does not parse: %v", err)
+		}
+		kwargs, _ := body["chat_template_kwargs"].(map[string]any)
+		if kwargs == nil {
+			t.Fatalf("chat_template_kwargs missing: %+v", body)
+		}
+		if got, _ := kwargs["force_nonempty_content"].(bool); !got {
+			t.Errorf("force_nonempty_content = %v, want true", kwargs["force_nonempty_content"])
+		}
+		if got, _ := kwargs["enable_thinking"].(bool); got {
+			t.Errorf("existing kwarg enable_thinking was not preserved: %+v", kwargs)
+		}
+	})
+
+	t.Run("allowlisted model without kwargs creates the object", func(t *testing.T) {
+		raw := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hi"}]}`)
+		var body map[string]any
+		if err := json.Unmarshal(sanitizeNIMBody(raw), &body); err != nil {
+			t.Fatalf("sanitized body does not parse: %v", err)
+		}
+		kwargs, _ := body["chat_template_kwargs"].(map[string]any)
+		if got, _ := kwargs["force_nonempty_content"].(bool); !got {
+			t.Errorf("force_nonempty_content = %v, want true", kwargs)
+		}
+	})
+
+	t.Run("array kwargs is replaced by an object carrying the flag", func(t *testing.T) {
+		raw := []byte(`{"model":"` + model + `","messages":[],"chat_template_kwargs":["x"]}`)
+		var body map[string]any
+		if err := json.Unmarshal(sanitizeNIMBody(raw), &body); err != nil {
+			t.Fatalf("sanitized body does not parse: %v", err)
+		}
+		kwargs, ok := body["chat_template_kwargs"].(map[string]any)
+		if !ok {
+			t.Fatalf("chat_template_kwargs = %T, want object", body["chat_template_kwargs"])
+		}
+		if got, _ := kwargs["force_nonempty_content"].(bool); !got {
+			t.Errorf("force_nonempty_content = %v, want true", kwargs)
+		}
+	})
+
+	t.Run("other model stays byte-identical", func(t *testing.T) {
+		raw := []byte(`{"model":"nvidia/nemotron-3-ultra-550b-a55b","messages":[{"role":"user","content":"hi"}]}`)
+		if got := sanitizeNIMBody(raw); string(got) != string(raw) {
+			t.Errorf("non-allowlisted model changed:\n in: %s\nout: %s", raw, got)
+		}
+	})
+}
