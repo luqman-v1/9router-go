@@ -30,7 +30,7 @@
     "autoprefixer": "^10.6.0",
     "lucide-svelte": "^1.0.1",
     "material-symbols": "^0.47.5",
-    "oxlint": "^1.81.0",
+    "oxlint": "^1.98.0",
     "playwright": "^1.64.0",
     "postcss": "^8.5.28",
     "subset-font": "^2.9.0",
