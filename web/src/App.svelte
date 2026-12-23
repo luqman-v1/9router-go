@@ -521,6 +521,7 @@
     <CommandPalette
       bind:isOpen={isPaletteOpen}
       onClose={() => (isPaletteOpen = false)}
+      hiddenNav={hiddenNav}
       onNavigate={(route) => {
         // The palette hands back a route, not a tab: a model row points at the
         // endpoint page and a provider row at the providers page, so the route
