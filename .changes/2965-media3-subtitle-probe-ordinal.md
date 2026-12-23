@@ -1,1 +1,0 @@
-The video bridge subtitle probe now maps subtitles by the stream's ordinal among **all** subtitle streams of the input, not among the allowlisted ones only, so a non-allowlisted codec preceding an allowlisted one no longer maps the wrong stream.

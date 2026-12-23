@@ -1,6 +1,0 @@
-### fix(cache): hash the whole request body into the prompt-cache key
-
-- `promptcache.HashRequest` now digests `sha256(model \0 body \0 steer \0 namespace)` instead of a 6-field subset, so `response_format`, `stop`, `n`, `seed`, `presence_penalty`, `frequency_penalty` and `logit_bias` each separate exact-match entries — a `json_object` request is no longer served the text-mode body cached for its twin, and `n>1` no longer replays a 1-choice body.
-- Thread the `X-9Router-Cache` namespace (`cacheCtl.Namespace`, parsed at `chat.go:213`) through the `chat.go` call site into the key; a namespace-less request adds no namespace segment, matching the steer rule.
-- Keep the no-messages guard (absent / `[]` / `null`) unchanged, and raw-byte hashing keeps the digest deterministic (no map-iteration order dependence).
-- Add `TestChatHandler_PromptCacheSeparatesResponseShape` (handler-level: a body without `response_format`, a different `stop`, and a different namespace all miss instead of serving the cached twin), plus `TestHashRequestCoversWholeBody`, `TestHashRequestDistinguishesResponseShapeFields` and `TestHashRequestSeparatesNamespace`; the former ignored-fields contract test is replaced by the whole-body contract, per issue #2825.

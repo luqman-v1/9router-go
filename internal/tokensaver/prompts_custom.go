@@ -64,7 +64,6 @@ func injectCustomSlot(body []byte, text string, claudeNative bool, s slot) ([]by
 	return body, false
 }
 
-// joinCustom merges text into an existing system prompt string.
 func joinCustom(current, text string, s slot) (string, bool) {
 	if strings.Contains(current, text) {
 		return "", false
@@ -216,8 +215,6 @@ func injectResponsesSlot(req map[string]any, text string, s slot) ([]byte, bool)
 	return marshalBody(req)
 }
 
-// prependResponsesPrompt adds the prompt as the first content block, accepting
-// either shape the item may already carry.
 func prependResponsesPrompt(content any, prompt string) any {
 	block := map[string]any{"type": "input_text", "text": prompt}
 	switch c := content.(type) {

@@ -248,8 +248,8 @@ func CompressMessages(body []byte) ([]byte, bool) {
 // "tool" must still take the walk), and an escaped spelling always
 // carries a backslash. The same rule the thinking-wire gates apply.
 var rtkGateLiterals = [][]byte{
-	[]byte("tool"),                 // role "tool" messages and Claude tool_result blocks
-	[]byte("function_call_output"), // Responses tool output items
+	[]byte("tool"),
+	[]byte("function_call_output"),
 }
 
 // bodyMentionsToolOutput reports whether body may carry a tool output this
@@ -281,7 +281,6 @@ func compressToolText(text, command, toolName string, cfg RTKConfig) string {
 	return CompressTextWithCommand(text, "", cfg)
 }
 
-// compressToolTextDetailed is compressToolText with the metrics of the run.
 func compressToolTextDetailed(text, command, toolName string, cfg RTKConfig) RTKCompressResult {
 	if command != "" {
 		return CompressTextDetailedWithCommand(text, command, cfg)
@@ -346,7 +345,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig, stats ...*RTKCategor
 				continue
 			}
 			if isProtectedTool(name) {
-				// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 				continue
 			}
 			if output, ok := msg["output"].(string); ok && len(output) > MinCompressSize {
@@ -385,7 +384,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig, stats ...*RTKCategor
 				continue
 			}
 			if isProtectedTool(name) {
-				// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 				continue
 			}
 			if content, ok := msg["content"].(string); ok && len(content) > MinCompressSize {
@@ -433,7 +432,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig, stats ...*RTKCategor
 					continue
 				}
 				if isProtectedTool(name) {
-					// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 					continue
 				}
 
