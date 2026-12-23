@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"hash"
 	"sync"
 	"time"
 )
@@ -151,10 +152,12 @@ func (c *Cache) maxEntryBytesLocked() int64 {
 // different hashes — for the SAME input about 15% of the time. Raw bytes
 // preserve the client's key order, which is stable for a given client.
 func HashRequest(model string, body, steer []byte, namespace string) (string, bool) {
-	var raw struct {
-		Messages jsontext.Value `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
+	st := hashStates.Get().(*hashState)
+	defer putHashState(st)
+	// Clear the reused capture buffer: a body without a messages field must not
+	// inherit the previous call's bytes, or an unhashable body would pass.
+	st.raw.Messages = st.raw.Messages[:0]
+	if err := json.Unmarshal(body, &st.raw); err != nil {
 		return "", false
 	}
 	// A request with no messages cannot be meaningfully cached, and hashing an
@@ -163,33 +166,86 @@ func HashRequest(model string, body, steer []byte, namespace string) (string, bo
 	// An absent field and an explicitly empty array are both rejected: jsontext
 	// preserves the raw bytes, so `[]` decodes to a two-byte value that a plain
 	// length check would accept.
-	if len(raw.Messages) == 0 || string(raw.Messages) == "[]" || string(raw.Messages) == "null" {
+	if len(st.raw.Messages) == 0 || string(st.raw.Messages) == "[]" || string(st.raw.Messages) == "null" {
 		return "", false
 	}
-	h := sha256.New()
-	h.Write([]byte(model))
-	h.Write([]byte{0})
+	h := st.h
+	h.Reset()
+	st.prefix = append(st.prefix[:0], model...)
+	st.prefix = append(st.prefix, 0)
+	h.Write(st.prefix)
 	h.Write(body)
-	h.Write([]byte{0})
+	h.Write(zeroSep)
 	// The provider-routing steer, only when present: two requests that differ
 	// only in it can be served by different providers, so one exact key would
 	// replay a provider's answer to the client that excluded it. A steer-less
 	// request adds no steer segment at all.
 	if len(steer) > 0 {
-		h.Write([]byte("steer"))
-		h.Write([]byte{0})
-		h.Write(steer)
-		h.Write([]byte{0})
+		st.prefix = append(st.prefix[:0], steerLabel...)
+		st.prefix = append(st.prefix, 0)
+		st.prefix = append(st.prefix, steer...)
+		st.prefix = append(st.prefix, 0)
+		h.Write(st.prefix)
 	}
 	// The X-9Router-Cache namespace, same rule: it segments entries per caller
 	// (#2825), and a namespace-less request adds no namespace segment.
 	if namespace != "" {
-		h.Write([]byte("namespace"))
-		h.Write([]byte{0})
-		h.Write([]byte(namespace))
-		h.Write([]byte{0})
+		st.prefix = append(st.prefix[:0], namespaceLabel...)
+		st.prefix = append(st.prefix, 0)
+		st.prefix = append(st.prefix, namespace...)
+		st.prefix = append(st.prefix, 0)
+		h.Write(st.prefix)
 	}
-	return hex.EncodeToString(h.Sum(nil)), true
+	return hex.EncodeToString(h.Sum(st.sum[:0])), true
+}
+
+// maxPooledScratchBytes bounds the buffers a hashState may hold while parked
+// in hashStates. A client-controlled model string, steer or prompt can grow
+// these buffers arbitrarily, and §4.G bounds everything that grows: a buffer
+// past the cap is released on the way back into the pool, so retention per
+// parked state never exceeds this order of bytes.
+const maxPooledScratchBytes = 256 << 10
+
+var (
+	// Segment labels shared by every call; written to the digest but never
+	// mutated, so one copy serves all concurrent callers.
+	zeroSep        = []byte{0}
+	steerLabel     = []byte("steer")
+	namespaceLabel = []byte("namespace")
+)
+
+// hashState carries the scratch state one HashRequest call needs: the decode
+// target whose jsontext.Value buffer is reused across calls (encoding/json/v2
+// truncates and reuses the backing array), the digest, and the small buffer
+// that ferries the model/steer/namespace segments into the digest. A steady
+// stream of requests then pays no allocation for any of these; without the
+// reuse, every call copied the whole messages array out of the body only to
+// check whether it was empty.
+type hashState struct {
+	raw struct {
+		Messages jsontext.Value `json:"messages"`
+	}
+	h      hash.Hash
+	prefix []byte
+	sum    [sha256.Size]byte
+}
+
+var hashStates = sync.Pool{New: func() any {
+	return &hashState{h: sha256.New()}
+}}
+
+func putHashState(st *hashState) {
+	// Release oversized buffers instead of parking them: a client-controlled
+	// prompt, model string or steer can grow these arbitrarily, and §4.G
+	// bounds what the pool retains. The parked state itself — the digest and
+	// two slice headers — is a few hundred bytes.
+	if cap(st.raw.Messages) > maxPooledScratchBytes {
+		st.raw.Messages = nil
+	}
+	if cap(st.prefix) > maxPooledScratchBytes {
+		st.prefix = nil
+	}
+	hashStates.Put(st)
 }
 
 // Get retrieves an unexpired entry by its hash key.

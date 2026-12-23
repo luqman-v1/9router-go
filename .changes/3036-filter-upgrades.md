@@ -1,0 +1,9 @@
+### Tokensaver filter upgrades: docker-build and docker-logs coverage
+
+- `docker-build`: `match.commands` now names the `docker buildx build` form explicitly (legacy `docker build` kept), and buildx `WARN:`/`WARNING:` lint lines are kept by `includePatterns` (the old `WARN\s*\[` pattern missed the buildx `WARN:` spelling, so dockerfile-lint warnings were silently dropped from buildx output).
+- `docker-logs`: `match.commands` now covers the hyphenated v1 `docker-compose logs` binary and the `docker compose -f <project-file> logs` spelling; both routed to generic-output before. The `-f`/`--follow` log-flag spellings stay covered by the anchored prefix match.
+- Inline tests extended in both files: 3 new `docker buildx build` cases (matched routing, lint warning + image summary survival, solve-error survival) and 5 `docker compose logs` cases (plain, `-f`, `--follow`, `-f <file>`, hyphenated v1). The pre-existing docker-logs inline test carried a regex literal (`docker (?:compose )?logs`) as its `command`, which the real command matcher never matches; it now uses a real command string.
+- `preserve.errorPatterns` untouched in both files; errors keep bypassing drops.
+- Catalog count unchanged at 69 (no files added or removed).
+
+Verified: all 69 `filters/*.json` parse; `go test -count=1 ./internal/tokensaver/ ./internal/handlers/dashboard/ -run 'Filter|TokenSaver'` green; `golangci-lint run --new-from-rev` on the touched packages reports 0 issues. Fails-on-base evidence: `docker-compose logs -f` and `docker compose -f docker-compose.yml logs` matched no filter on `origin/main`, and no base include pattern kept a `#2 WARN: InvalidDefaultArgInFrom: ...` line; after the change all of them route to and survive their filters (proven by running every inline test through `MatchFilter` + `ApplyRTKFilter`).

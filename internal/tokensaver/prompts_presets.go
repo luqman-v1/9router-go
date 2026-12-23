@@ -36,7 +36,6 @@ func InjectPromptPairs(body []byte, pairs []PromptPair, claudeNative bool) ([]by
 	return body, false
 }
 
-// pairTurn builds one example turn in the shape its lane speaks.
 type pairTurn func(role, text string) map[string]any
 
 func chatPairTurn(role, text string) map[string]any {
@@ -112,8 +111,6 @@ func pairsAlreadyPresent(arr, prefix []any) bool {
 	return true
 }
 
-// pairTurnText flattens a turn's text: a lane carries it either as a string
-// content or as one content block.
 func pairTurnText(m map[string]any) string {
 	if s, ok := m["content"].(string); ok {
 		return s

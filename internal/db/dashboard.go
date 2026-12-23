@@ -95,6 +95,50 @@ func (r *Repo) SetConnectionPriority(id string, priority int) error {
 	return nil
 }
 
+// readProviderPoolOrder returns the pool's connection ids in display order
+// (priority ASC with NULLs last, then updatedAt DESC, id ASC) inside tx.
+func (r *Repo) readProviderPoolOrder(tx *sql.Tx, provider, id string) ([]string, error) {
+	rows, err := tx.Query(
+		`SELECT id FROM providerConnections WHERE provider = ?
+		 ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC, id ASC`,
+		provider,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
+	}
+	var order []string
+	for rows.Next() {
+		var rowID string
+		if scanErr := rows.Scan(&rowID); scanErr != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("reorder %s/%s: scan pool: %w", provider, id, scanErr)
+		}
+		order = append(order, rowID)
+	}
+	if err = rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
+	}
+	_ = rows.Close()
+	return order, nil
+}
+
+// writeProviderPoolRanks renumbers the pool to a contiguous 1..N sequence, so
+// legacy or imported rows carrying stale or duplicate priorities are repaired
+// on every reorder.
+func writeProviderPoolRanks(tx *sql.Tx, provider, id string, order []string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	for i, rowID := range order {
+		if _, err := tx.ExecContext(context.Background(),
+			`UPDATE providerConnections SET priority = ?, updatedAt = ? WHERE id = ?`,
+			i+1, now, rowID,
+		); err != nil {
+			return fmt.Errorf("reorder %s/%s: write rank %d: %w", provider, id, i+1, err)
+		}
+	}
+	return nil
+}
+
 // ReorderProviderConnections atomically moves one connection within its
 // provider's pool and renumbers the whole pool to a contiguous 1..N sequence.
 //
@@ -106,34 +150,16 @@ func (r *Repo) SetConnectionPriority(id string, priority int) error {
 // normalising to 1..N also repairs any duplicates left behind by older data.
 // direction is -1 to move the row up and +1 to move it down.
 func (r *Repo) ReorderProviderConnections(provider, id string, direction int) error {
-	tx, err := r.db.Begin()
+	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return fmt.Errorf("reorder %s/%s: begin transaction: %w", provider, id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rows, err := tx.Query(
-		`SELECT id FROM providerConnections WHERE provider = ?
-		 ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC, id ASC`,
-		provider,
-	)
+	order, err := r.readProviderPoolOrder(tx, provider, id)
 	if err != nil {
-		return fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
+		return err
 	}
-	var order []string
-	for rows.Next() {
-		var rowID string
-		if scanErr := rows.Scan(&rowID); scanErr != nil {
-			_ = rows.Close()
-			return fmt.Errorf("reorder %s/%s: scan pool: %w", provider, id, scanErr)
-		}
-		order = append(order, rowID)
-	}
-	if err = rows.Err(); err != nil {
-		_ = rows.Close()
-		return fmt.Errorf("reorder %s/%s: read pool: %w", provider, id, err)
-	}
-	_ = rows.Close()
 
 	idx := slices.Index(order, id)
 	if idx < 0 {
@@ -148,14 +174,51 @@ func (r *Repo) ReorderProviderConnections(provider, id string, direction int) er
 		order[idx], order[target] = order[target], order[idx]
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
-	for i, rowID := range order {
-		if _, err = tx.Exec(
-			`UPDATE providerConnections SET priority = ?, updatedAt = ? WHERE id = ?`,
-			i+1, now, rowID,
-		); err != nil {
-			return fmt.Errorf("reorder %s/%s: write rank %d: %w", provider, id, i+1, err)
-		}
+	if err := writeProviderPoolRanks(tx, provider, id, order); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("reorder %s/%s: commit: %w", provider, id, err)
+	}
+	return nil
+}
+
+// ReorderProviderConnectionsBetween swaps two connections inside one provider
+// pool in the same single transaction as ReorderProviderConnections.
+//
+// The dashboard's reorder chevrons act on the filtered status tab, so the row
+// an operator sees next to the clicked one can sit past hidden error/banned
+// rows in the pool's own order. A direction-based move walks the pool by one
+// position and lands next to the hidden row instead of exchanging with the
+// visible neighbour (#2905); the client therefore names the visible neighbour
+// explicitly and the server swaps exactly those two rows. Both ids must be in
+// the same provider pool.
+func (r *Repo) ReorderProviderConnectionsBetween(provider, id, targetID string) error {
+	if id == targetID {
+		return fmt.Errorf("reorder %s/%s: target equals source", provider, id)
+	}
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return fmt.Errorf("reorder %s/%s: begin transaction: %w", provider, id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	order, err := r.readProviderPoolOrder(tx, provider, id)
+	if err != nil {
+		return err
+	}
+	i := slices.Index(order, id)
+	if i < 0 {
+		return fmt.Errorf("reorder %s/%s: connection not found in provider pool", provider, id)
+	}
+	j := slices.Index(order, targetID)
+	if j < 0 {
+		return fmt.Errorf("reorder %s/%s: target %s not found in provider pool", provider, id, targetID)
+	}
+	order[i], order[j] = order[j], order[i]
+
+	if err := writeProviderPoolRanks(tx, provider, id, order); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("reorder %s/%s: commit: %w", provider, id, err)
