@@ -27,11 +27,11 @@ require (
 	github.com/yuin/goldmark v1.7.17
 	go.uber.org/fx v1.24.0
 	go.yaml.in/yaml/v3 v3.0.4
-	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.64.0
+	golang.org/x/crypto v0.62.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.54.0
 )
 
