@@ -1,17 +1,3 @@
-// Package opencode implements the Agent Client Protocol (ACP) transport for
-// the official OpenCode CLI (`opencode acp`). It backs the opencode-acp
-// provider, which stays strictly independent from the HTTP-based opencode,
-// opencode-go and opencode-zen providers.
-//
-// The protocol is newline-delimited JSON-RPC 2.0 over the child process's
-// stdin/stdout; the shared transport lives in internal/acp. What is specific
-// to the OpenCode CLI and lives here:
-//
-//   - the model catalogue (the CLI's own provider/model ids),
-//   - the model switch, which OpenCode exposes as a session config option
-//     rather than a session/set_model method,
-//   - the config file the gateway writes to give the agent the client's own
-//     tools and to keep it away from the host filesystem.
 package opencode
 
 import (

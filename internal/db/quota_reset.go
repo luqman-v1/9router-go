@@ -10,38 +10,8 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// Resetting a key's token budget (#365).
-//
-// tokenQuota is a lifetime ceiling and the spend it is measured against is
-// derived from usageHistory rather than kept as a counter. That derivation is
-// the property worth keeping — there is no counter to drift, replay or
-// double-count under concurrency — but it also meant an operator had no way to
-// lift an exhausted key without deleting its usage rows.
-//
-// quotaResetId is that missing knob: a high-water mark on the key row, holding
-// the usageHistory row id the key's budget was last reset at. Spend is summed
-// from that mark forward, so a reset is one small write and the history stays
-// intact for analytics.
-//
-// It is a row id and NOT a timestamp on purpose. usageHistory.timestamp is
-// RFC3339 at second precision, so a reset issued in the same second as the
-// spend that exhausted the key would compare equal and keep charging the key —
-// exactly the case an operator hits when they reset a key they just watched
-// fail. The autoincrement id is monotonic per insert, so the boundary is exact
-// at any rate, and `id > ?` needs no clock agreement between the two writes.
 const quotaResetColumn = "quotaResetId"
 
-// ResetApiKeyQuota marks a key as fresh from the current end of its history and
-// returns the mark. Requests from now on spend against a new budget while
-// usageHistory keeps recording every row.
-//
-// The read and the write share one transaction so a request landing between
-// them cannot slip its usage row on the wrong side of the boundary: the mark
-// always covers everything already recorded, and never anything after it.
-//
-// A key that does not exist is reported as such rather than silently accepted:
-// the operator asked for a specific key, and a 200 for a key that is not there
-// would hide a stale dashboard row.
 func (r *Repo) ResetApiKeyQuota(ctx context.Context, keyID string) (int, error) {
 	if r == nil || r.db == nil {
 		return 0, fmt.Errorf("reset api key quota: nil repo")
@@ -84,10 +54,6 @@ func (r *Repo) ResetApiKeyQuota(ctx context.Context, keyID string) (int, error) 
 	return int(watermark), nil
 }
 
-// QuotaResetID returns the usageHistory row id a key's budget is measured from,
-// or 0 when it has never been reset. An unknown key, and a database created
-// before this column existed, both answer 0 — which is the pre-#365 lifetime
-// sum, not an error.
 func (r *Repo) QuotaResetID(ctx context.Context, keyID string) (int, error) {
 	if r == nil || r.db == nil || keyID == "" {
 		return 0, nil
@@ -108,9 +74,6 @@ func (r *Repo) QuotaResetID(ctx context.Context, keyID string) (int, error) {
 	return 0, nil
 }
 
-// quotaResetIDForKey resolves the mark by the key's own secret column, which is
-// what the limiter holds. An unknown value has no mark and keeps the lifetime
-// sum.
 func (r *Repo) quotaResetIDForKey(ctx context.Context, rawKey string) (int, error) {
 	if r == nil || r.db == nil || rawKey == "" {
 		return 0, nil
@@ -131,10 +94,6 @@ func (r *Repo) quotaResetIDForKey(ctx context.Context, rawKey string) (int, erro
 	return 0, nil
 }
 
-// apiKeyTokenUsageBatchQuery renders the one-statement page read for n keys.
-// Extracted so the query plan can be asserted on the exact text the reader
-// runs: the OR must stay answerable through idx_uh_clientkey and
-// idx_uh_apikey, or the statement degrades to a ledger scan per key again.
 func apiKeyTokenUsageBatchQuery(n int) string {
 	rows := make([]string, n)
 	for i := range rows {
@@ -151,23 +110,6 @@ SELECT k.keyId,
 FROM k`
 }
 
-// GetApiKeyTokenUsageForKeys returns every key's quota spend in one statement,
-// keyed by apiKey id. The listing handler pays this once per page; the per-key
-// read it replaces paid three queries and one ledger index scan per row.
-//
-// Each row's spend is computed by the same terms GetApiKeyTokenUsageByID uses
-// for a single key: the history sum over the key's three recorded spellings
-// (masked in clientKey, raw and masked in apiKey), bounded below by the key's
-// reset mark, plus its carryover. The marks are read once per page and travel
-// through the ledger statement as a CTE column, so a key reset between two
-// listings starts at zero here exactly as it does for the limiter.
-//
-// A key with no recorded spend is present in the map with 0, keeping the
-// caller's "absent == unspent" rule uniform. A schema without quotaResetId —
-// a pre-#365 database — is not an error here: the batched statement is
-// skipped and the per-key reader, which already degrades that column to a
-// lifetime sum, answers instead. So the batched read is a fast path, not a
-// contract; its failure never changes the numbers the dashboard shows.
 func (r *Repo) GetApiKeyTokenUsageForKeys(ctx context.Context, keys []*models.APIKey) (map[string]int, error) {
 	out := make(map[string]int, len(keys))
 	if r == nil || r.db == nil || len(keys) == 0 {
@@ -249,9 +191,6 @@ func (r *Repo) GetApiKeyTokenUsageForKeys(ctx context.Context, keys []*models.AP
 	return out, nil
 }
 
-// apiKeyTokenUsageByRow resolves a page's spend through the per-key reader,
-// preserving that reader's own degradation rules for callers on a schema the
-// batched statement cannot compile against.
 func (r *Repo) apiKeyTokenUsageByRow(ctx context.Context, keys []*models.APIKey, out map[string]int) (map[string]int, error) {
 	for _, k := range keys {
 		used, err := r.GetApiKeyTokenUsageByID(ctx, k.ID)
@@ -266,10 +205,6 @@ func (r *Repo) apiKeyTokenUsageByRow(ctx context.Context, keys []*models.APIKey,
 	return out, nil
 }
 
-// GetApiKeyTokenUsageByID is the dashboard's reader: it resolves the key's
-// history spellings and reset mark from the row the id names, so the
-// operator's progress bar and the limiter's own refusal are computed from the
-// same numbers.
 func (r *Repo) GetApiKeyTokenUsageByID(ctx context.Context, keyID string) (int, error) {
 	if r == nil || r.db == nil || keyID == "" {
 		return 0, nil

@@ -5,32 +5,6 @@ import (
 	"time"
 )
 
-// Per-session budget and iteration caps (#2721, LiteLLM's
-// max_budget_per_session / max_iterations): a key can cap what one agent
-// session may spend and how many calls it may make, so a runaway agent loop
-// stops at the gateway instead of on the invoice.
-//
-// The counters are in memory and process-local, on the comboBudget precedent
-// (internal/handlers/chat/combo_budget.go): the gateway is the single
-// deployment shape the budget engine documents, a restart opens a fresh
-// window, and a durable counter would make a gateway that was down for a day
-// come back with its sessions still capped from before the outage. The
-// durable session attribution lives in the agent_sessions aggregate, which
-// logUsage writes in the same transaction as the usage row; this counter is
-// the enforcement half and reads nothing from it.
-//
-// Settled spend lands on the counter from the same priced cost the usage row
-// records, and in-flight requests hold their estimate against SessionDim in
-// the reservation registry, so the next request of the same loop sees both.
-//
-// Pairs idle past sessionIdleEvictTTL are dropped: the map is otherwise
-// unbounded over a long-lived gateway, and a session idle that long is not a
-// runaway loop — the loop's signature is request after request without
-// pause. Eviction is the restart rule applied to idleness, so it bounds
-// memory without ever resetting a cap mid-loop.
-
-// sessionIdleEvictTTL is how long a session counter survives without
-// activity. A var so the eviction rule is testable without a clock hook.
 var sessionIdleEvictTTL = 24 * time.Hour
 
 var (
@@ -38,7 +12,6 @@ var (
 	sessState = map[string]*sessionUsage{}
 )
 
-// sessionUsage is one (key, session) pair's measured consumption.
 type sessionUsage struct {
 	Micros     int64
 	Iterations int
@@ -125,7 +98,6 @@ func AdmitSessionIteration(rawKey, session string, max int) bool {
 	return true
 }
 
-// sessPruneLocked drops pairs idle past the TTL. Callers hold sessMu.
 func sessPruneLocked(now time.Time) {
 	for k, s := range sessState {
 		if now.Sub(s.LastActive) >= sessionIdleEvictTTL {

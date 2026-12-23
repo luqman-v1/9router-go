@@ -63,8 +63,6 @@ type Lease struct {
 	ExpiresAt time.Time
 }
 
-// ReadLease returns the lease when present and unexpired, else (nil, nil).
-// Expired rows are treated as absent (a later Acquire overwrites them).
 func (r *Repo) ReadLease(scope, key string) (*Lease, error) {
 	var value, expiresAt, updatedAt string
 	err := r.db.QueryRow(
@@ -87,10 +85,6 @@ func (r *Repo) ReadLease(scope, key string) (*Lease, error) {
 	return &Lease{Scope: scope, Key: key, Value: value, ExpiresAt: exp}, nil
 }
 
-// AcquireLease claims (scope, key) for ttl when absent or expired. Returns
-// true when this caller now holds the lease, false when another live holder
-// owns it. The single INSERT … WHERE guard makes the check-and-set atomic
-// across processes sharing the DB file — concurrent acquirers cannot both win.
 func (r *Repo) AcquireLease(scope, key, value string, ttl time.Duration) (bool, error) {
 	now := time.Now().UTC()
 	exp := now.Add(ttl)
@@ -136,7 +130,6 @@ func (r *Repo) AcquireLease(scope, key, value string, ttl time.Duration) (bool, 
 	return n > 0, nil
 }
 
-// isLeaseConflict reports a primary-key race lost to a concurrent inserter.
 func isLeaseConflict(err error) bool {
 	if err == nil {
 		return false
@@ -147,8 +140,6 @@ func isLeaseConflict(err error) bool {
 		strings.Contains(msg, "constraint failed")
 }
 
-// RefreshLease extends a held lease when value still matches (same holder).
-// Returns false when the lease moved on (another holder or released).
 func (r *Repo) RefreshLease(scope, key, value string, ttl time.Duration) (bool, error) {
 	now := time.Now().UTC()
 	exp := now.Add(ttl)
@@ -168,9 +159,6 @@ func (r *Repo) RefreshLease(scope, key, value string, ttl time.Duration) (bool, 
 	return n > 0, nil
 }
 
-// ReleaseLease drops the lease only when value matches (compare-and-delete).
-// A holder releasing a stale instanceId must never delete a fresh row stored
-// by another process that re-claimed meanwhile.
 func (r *Repo) ReleaseLease(scope, key, value string) error {
 	_, err := r.db.Exec(
 		`DELETE FROM upstream_leases WHERE scope = ? AND key = ? AND value = ?`,

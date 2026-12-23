@@ -1,12 +1,3 @@
-// Package dbmigrate implements the SQLite -> PostgreSQL data migration
-// tooling behind `9router-go db export` and `9router-go db import`.
-//
-// Export writes one JSONL file per user table (discovered via sqlite_master)
-// with rows keyed by the table's own column order, so the dump is portable
-// and diff-friendly. Import replays those files into PostgreSQL inside
-// chunked transactions using INSERT ... ON CONFLICT DO NOTHING, making a
-// retry after a partial run safe. The SQLite source is only ever opened
-// read-only; nothing in this package mutates it.
 package dbmigrate
 
 import (
@@ -32,10 +23,6 @@ import (
 // table in this schema while amortising round-trips.
 const BatchSize = 1000
 
-// importOrder lists tables in dependency-safe order (logical FK parents
-// first). Anything on disk not listed here is imported afterwards in
-// alphabetical order so the result is deterministic. Names are matched
-// case-insensitively because the schema mixes camelCase and snake_case.
 var importOrder = []string{
 	"providerconnections", "accounts", "providernodes",
 	"proxypools", "aliases",
@@ -76,8 +63,6 @@ func Export(ctx context.Context, sqlitePath, outDir string) ([]string, error) {
 	return summaries, nil
 }
 
-// userTables returns the names of every non-internal table, in name order so
-// repeated exports are byte-identical.
 func userTables(ctx context.Context, db *sql.DB) ([]string, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
@@ -97,7 +82,6 @@ func userTables(ctx context.Context, db *sql.DB) ([]string, error) {
 	return tables, rows.Err()
 }
 
-// exportTable streams one table to path and returns the row count.
 func exportTable(ctx context.Context, db *sql.DB, table, path string) (int, error) {
 	// ORDER BY nothing: rowid order is the insertion order and is stable for
 	// a read-only file, which keeps repeat exports comparable.
@@ -233,8 +217,6 @@ func Import(ctx context.Context, dsn, dir string) ([]string, error) {
 	return summaries, nil
 }
 
-// migrationFiles lists the *.jsonl files in dir as table names, ordered by
-// importOrder first and alphabetically afterwards.
 func migrationFiles(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -269,8 +251,6 @@ func migrationFiles(dir string) ([]string, error) {
 	return tables, nil
 }
 
-// importTable creates the table when missing (JSONB fallback for legacy
-// tables the PG schema does not declare) and inserts its rows in chunks.
 func importTable(ctx context.Context, db *sql.DB, table, path string) (int, error) {
 	cols, rows, err := ReadJSONL(path)
 	if err != nil {
@@ -321,10 +301,6 @@ func ensureTableForImport(ctx context.Context, db *sql.DB, table string, cols []
 	return true, nil
 }
 
-// insertChunks inserts rows in BatchSize chunks inside one transaction and
-// realigns any IDENTITY sequences the explicit IDs moved past. legacy marks
-// a fallback all-JSONB table: every value is serialised to JSON and cast to
-// ::jsonb so strings, numbers, bools and null all encode cleanly.
 func insertChunks(ctx context.Context, db *sql.DB, table string, cols []string, rows []map[string]any, legacy bool) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -346,10 +322,6 @@ func insertChunks(ctx context.Context, db *sql.DB, table string, cols []string, 
 	return nil
 }
 
-// insertChunk builds and runs one multi-row INSERT ... ON CONFLICT DO NOTHING.
-// legacy=true serialises values to JSON and casts placeholders to ::jsonb;
-// legacy=false binds values natively and lets pgx encode per the declared
-// column type (TEXT, BIGINT, BOOLEAN, ...).
 func insertChunk(ctx context.Context, tx *sql.Tx, table string, cols []string, rows []map[string]any, legacy bool) error {
 	// SQLite stores booleans as 0/1 integers; pgx cannot encode those into a
 	// BOOLEAN column. Normalize by the target column type once per chunk.
@@ -420,9 +392,6 @@ func insertChunk(ctx context.Context, tx *sql.Tx, table string, cols []string, r
 	return nil
 }
 
-// normalizeValue adapts SQLite values for PG: 0/1 integers become bool for
-// BOOLEAN columns, and NUL bytes are stripped from TEXT values because PG's
-// UTF-8 encoding rejects 0x00 (SQLite accepts it in TEXT).
 func normalizeValue(v any, isBool bool) any {
 	if v == nil {
 		return nil
@@ -445,8 +414,6 @@ func normalizeValue(v any, isBool bool) any {
 	return v
 }
 
-// resetSequences bumps any IDENTITY/serial sequence past the largest id this
-// import wrote, so later inserts without an explicit id do not collide.
 func resetSequences(ctx context.Context, db *sql.DB, table string, cols []string) error {
 	hasID := false
 	for _, c := range cols {
@@ -487,8 +454,6 @@ func resetSequences(ctx context.Context, db *sql.DB, table string, cols []string
 	return nil
 }
 
-// isIntegerType reports whether a PG information_schema data_type can back a
-// serial/identity sequence. Anything else (text, uuid, ...) has no sequence.
 func isIntegerType(t string) bool {
 	switch strings.ToLower(t) {
 	case "smallint", "integer", "bigint", "smallserial", "serial", "bigserial":
@@ -497,17 +462,10 @@ func isIntegerType(t string) bool {
 	return false
 }
 
-// quoteIdent lowercases and double-quotes a SQL identifier, escaping
-// embedded quotes. The CREATE TABLE DDL in schema_postgres.go writes table
-// names unquoted, so PG folds them to lowercase on creation; the import
-// reads mixed-case names from the export's JSONL (mirroring the SQLite
-// schema), so we fold here too to match what CREATE TABLE actually named
-// the relation.
 func quoteIdent(s string) string {
 	return `"` + strings.ReplaceAll(strings.ToLower(s), `"`, `""`) + `"`
 }
 
-// quoteLiteral single-quotes a SQL string literal, escaping embedded quotes.
 func quoteLiteral(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `''`) + `'`
 }

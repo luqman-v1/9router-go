@@ -9,16 +9,6 @@ import (
 	"time"
 )
 
-// The adapter layer: one implementation per client in
-// docs/specs/client-schema-matrix.md §1.1. An adapter answers "which files, and
-// which keys" and nothing else — no network, no CLI flags, no exit codes.
-//
-// It lives in this package rather than beside it because the write path is
-// package-private on purpose: BackupAndWrite takes a `guard`, resolveGuard is
-// unexported, and writeExclusiveBackup takes a `rootFS`. A package outside
-// cannot build any of the three, and widening them would put the atomicity and
-// containment invariants in reach of code that has no reason to hold them.
-
 // Options is what the user asked for: a gateway, a credential, and a model.
 type Options struct {
 	// Home overrides the home directory the paths are resolved against. Empty
@@ -112,8 +102,6 @@ type FilePlan struct {
 	RemoveFile bool
 }
 
-// baseAdapter holds the helpers every client needs, so the nine files are key
-// tables rather than plumbing.
 type baseAdapter struct {
 	id    string
 	paths func(home string) Paths
@@ -121,7 +109,6 @@ type baseAdapter struct {
 
 func (b baseAdapter) ID() string { return b.id }
 
-// Paths resolves the client's files for this run.
 func (b baseAdapter) Paths(opts Options) (Paths, error) {
 	home := opts.Home
 	if home == "" {
@@ -134,12 +121,6 @@ func (b baseAdapter) Paths(opts Options) (Paths, error) {
 	return b.paths(home), nil
 }
 
-// applyPlans runs a plan list through the shared write path: resolve, read,
-// patch, back up, replace atomically. A plan with no net change is not written.
-//
-// The read happens through the guard's root rather than os.ReadFile so the
-// path that was checked is the path that is read. A missing file is an empty
-// document, not an error (matrix §5.2).
 func applyPlans(plans []FilePlan, now func() time.Time) (Result, error) {
 	var res Result
 	for _, p := range plans {
@@ -163,8 +144,6 @@ func applyPlans(plans []FilePlan, now func() time.Time) (Result, error) {
 	return res, nil
 }
 
-// applyOnePlan writes one file. It returns whether anything changed and the
-// backup path, if one was made.
 func applyOnePlan(p FilePlan, now func() time.Time) (changed bool, backup string, err error) {
 	g, err := resolveGuardOrCreate(p.File.Dir, relFromDir(p.File.Dir, p.File.Path))
 	if err != nil {
@@ -227,11 +206,6 @@ func applyOnePlan(p FilePlan, now func() time.Time) (changed bool, backup string
 	return true, backup, nil
 }
 
-// emptyDocument is the starting text for a file that does not exist yet.
-//
-// TOML's empty document is genuinely zero bytes: an empty file is valid TOML,
-// and starting it as "{}" would make a root table the TOML writer then refuses
-// to append a root key inside.
 func emptyDocument(f Format) ([]byte, error) {
 	switch f {
 	case FormatJSONC, FormatYAML:
@@ -242,20 +216,6 @@ func emptyDocument(f Format) ([]byte, error) {
 	return nil, fmt.Errorf("%w: no empty document for %s", ErrUnsupportedStructure, f)
 }
 
-// resolveGuardOrCreate makes the client's own directory when the client has
-// never run on this machine, then resolves the guard.
-//
-// resolveGuard refuses a missing base on purpose: a base that does not exist
-// cannot be checked for symlinks, so containment cannot be proven. That is the
-// right answer for a caller handed a path. For a first-ever connect it would
-// mean the command fails on every machine where the client is not installed
-// yet — which is most of them, and is precisely when someone runs connect.
-//
-// Only the adapter's own base is created (e.g. ~/.claude), never a parent:
-// creating a broader path would be this package inventing structure it has no
-// business owning, and the base is exactly what the plan already declares.
-// After the MkdirAll the normal resolveGuard runs again, so a symlinked
-// ancestor is still refused — this opens the missing-directory case only.
 func resolveGuardOrCreate(dir, rel string) (guard, error) {
 	g, err := resolveGuard(dir, rel)
 	if err == nil {
@@ -270,9 +230,6 @@ func resolveGuardOrCreate(dir, rel string) (guard, error) {
 	return resolveGuard(dir, rel)
 }
 
-// readThroughGuard reads the target through the same root the write uses.
-// A file that does not exist yet is an empty document, which is what lets a
-// first-ever connect create it without special-casing.
 func readThroughGuard(g guard) ([]byte, error) {
 	if !g.existed {
 		return nil, nil
@@ -292,7 +249,6 @@ func readThroughGuard(g guard) ([]byte, error) {
 	return b, nil
 }
 
-// removeThroughGuard deletes a file the adapter decided should not exist.
 func removeThroughGuard(g guard, existed bool) (bool, string, error) {
 	if !existed {
 		return false, "", nil
@@ -308,10 +264,6 @@ func removeThroughGuard(g guard, existed bool) (bool, string, error) {
 	return true, "", nil
 }
 
-// relFromDir turns an absolute target into the relative path a guard takes.
-// The base is always an ancestor by construction; a target outside it is a
-// programming error, and resolveGuard refuses it downstream rather than silently
-// reaching up the tree.
 func relFromDir(dir, path string) string {
 	rel, err := filepath.Rel(dir, path)
 	if err != nil {

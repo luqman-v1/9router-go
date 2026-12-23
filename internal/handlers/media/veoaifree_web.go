@@ -36,10 +36,6 @@ const (
 	veoFreeUA           = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
 )
 
-// The endpoints are fixed HTTPS origins in production and the poll cadence
-// is a 20s gap; vars so the test suite can aim them at a fake site and run
-// the polling loop fast. veoFreeAllowPrivateHosts exists because those fakes
-// are loopback servers the SSRF guard would otherwise refuse.
 var (
 	veoFreePollInterval      = 20 * time.Second
 	veoFreeReadyWait         = 5 * time.Second
@@ -58,7 +54,6 @@ var (
 
 var veoFreeNonceRE = regexp.MustCompile(`nonce":"([a-f0-9]+)"`)
 
-// veoFreeSession carries the cookie jar the AJAX flow accumulates.
 type veoFreeSession struct {
 	cookies map[string]string
 }
@@ -82,7 +77,6 @@ func (s *veoFreeSession) merge(resp *http.Response) {
 	}
 }
 
-// veoFreeDo issues one session request with the browser identity headers.
 func veoFreeDo(ctx context.Context, session *veoFreeSession, method, target string, body io.Reader, extraHeaders map[string]string) (*http.Response, error) {
 	callCtx, cancel := context.WithTimeout(ctx, veoFreeFetchTimeout)
 	defer cancel()
@@ -106,7 +100,6 @@ func veoFreeDo(ctx context.Context, session *veoFreeSession, method, target stri
 	return resp, nil
 }
 
-// veoFreeFetchNonce scrapes the CSRF nonce off the homepage.
 func veoFreeFetchNonce(ctx context.Context, session *veoFreeSession) (string, error) {
 	resp, err := veoFreeDo(ctx, session, http.MethodGet, veoFreeBaseURL, nil, nil)
 	if err != nil {
@@ -124,7 +117,6 @@ func veoFreeFetchNonce(ctx context.Context, session *veoFreeSession) (string, er
 	return string(m[1]), nil
 }
 
-// veoFreePostAJAX posts one admin-ajax action.
 func veoFreePostAJAX(ctx context.Context, session *veoFreeSession, nonce string, params map[string]string) (string, error) {
 	form := url.Values{}
 	form.Set("action", "veo_video_generator")
@@ -154,7 +146,6 @@ func veoFreeRejected(result string) bool {
 	return trimmed == "" || trimmed == "0" || strings.Contains(lower, "error")
 }
 
-// veoFreeAspect maps the size parameter onto the plugin's enum values.
 func veoFreeAspect(size, prefix string) string {
 	value := strings.ToLower(size)
 	switch {
@@ -167,7 +158,6 @@ func veoFreeAspect(size, prefix string) string {
 	}
 }
 
-// veoFreeArtifactNotReady marks a retryable artifact fetch (202/404/409/425).
 type veoFreeArtifactNotReady struct{ status int }
 
 func (e *veoFreeArtifactNotReady) Error() string {
@@ -190,9 +180,6 @@ func veoFreeIsPrivateAddr(addr string) bool {
 	return false
 }
 
-// veoFreeAssertPublicHost refuses artifact hosts that are or resolve to
-// private addresses — the AJAX answers are attacker-controllable strings, so
-// the download must not become an SSRF hop into the operator's network.
 func veoFreeAssertPublicHost(ctx context.Context, hostname string) error {
 	if veoFreeAllowPrivateHosts {
 		return nil
@@ -216,9 +203,6 @@ func veoFreeAssertPublicHost(ctx context.Context, hostname string) error {
 	return nil
 }
 
-// veoFreeDownload fetches the artifact, following at most three redirects
-// manually so every hop re-runs the public-host check, and verifying the
-// mp4 magic before handing the bytes back.
 func veoFreeDownload(ctx context.Context, session *veoFreeSession, artifactURL string) ([]byte, error) {
 	current := artifactURL
 	for redirect := 0; redirect <= veoFreeMaxRedirects; redirect++ {
@@ -280,7 +264,6 @@ func veoFreeDownload(ctx context.Context, session *veoFreeSession, artifactURL s
 	return nil, errors.New("artifact exceeded the redirect limit")
 }
 
-// veoFreeDownloadWithRetry keeps retrying the not-yet-ready statuses.
 func veoFreeDownloadWithRetry(ctx context.Context, session *veoFreeSession, artifactURL string) ([]byte, error) {
 	var lastErr error
 	for attempt := 0; attempt < veoFreeReadyTries; attempt++ {
@@ -302,8 +285,6 @@ func veoFreeDownloadWithRetry(ctx context.Context, session *veoFreeSession, arti
 	return nil, lastErr
 }
 
-// handleVeoFreeWebImage serves /v1/images/generations for veoaifree-web: the
-// nano-banana generator answering URLs or raw base64 parts.
 func (h *MediaHandler) handleVeoFreeWebImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	var req struct {
 		Prompt string `json:"prompt"`
@@ -353,8 +334,6 @@ func (h *MediaHandler) handleVeoFreeWebImage(w http.ResponseWriter, r *http.Requ
 	return nil
 }
 
-// handleVeoFreeWebVideo serves /v1/videos/generations for veoaifree-web:
-// submit, poll final-video-results, then download the mp4.
 func (h *MediaHandler) handleVeoFreeWebVideo(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	var req struct {
 		Prompt string `json:"prompt"`

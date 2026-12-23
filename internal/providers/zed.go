@@ -36,8 +36,6 @@ import (
 	"time"
 )
 
-// zedCloudBaseURL is the host serving both the account API and the LLM API.
-// It is a variable so tests can point it at a local server.
 var zedCloudBaseURL = "https://cloud.zed.dev"
 
 // ZedCloudBaseURL exposes the host so connection tests can reach the account
@@ -116,7 +114,6 @@ type ZedEffortLevel struct {
 	IsDefault bool   `json:"is_default"`
 }
 
-// zedCatalogResponse is the /models payload.
 type zedCatalogResponse struct {
 	Models []struct {
 		Provider                     string           `json:"provider"`
@@ -154,7 +151,6 @@ type ZedCredentials struct {
 	SystemID string
 }
 
-// zedTokenStore caches minted LLM tokens per credential.
 type zedTokenStore struct {
 	mu     sync.Mutex
 	tokens map[string]zedCachedToken
@@ -167,8 +163,6 @@ type zedCachedToken struct {
 
 var zedTokens = zedTokenStore{tokens: map[string]zedCachedToken{}}
 
-// zedCredentialKey identifies one credential in the token cache. The access
-// token is hashed so the raw credential is never kept in a map key.
 func zedCredentialKey(creds ZedCredentials) string {
 	sum := sha256.Sum256([]byte(creds.AccessToken))
 	// The host is part of the key: a token minted by one deployment must never
@@ -186,7 +180,6 @@ func ZedAuthHeader(creds ZedCredentials) string {
 	return creds.UserID + " " + strings.TrimSpace(creds.AccessToken)
 }
 
-// zedLLMTokenResponse is the /client/llm_tokens payload.
 type zedLLMTokenResponse struct {
 	Token string `json:"token"`
 }
@@ -216,7 +209,6 @@ func ZedLLMToken(ctx context.Context, client *http.Client, creds ZedCredentials)
 	return token, nil
 }
 
-// zedMintLLMToken exchanges the account token for a fresh LLM token.
 func zedMintLLMToken(ctx context.Context, client *http.Client, creds ZedCredentials) (string, time.Time, error) {
 	body := map[string]any{"organization_id": creds.OrganizationID}
 	payload, err := json.Marshal(body)
@@ -255,8 +247,6 @@ func zedMintLLMToken(ctx context.Context, client *http.Client, creds ZedCredenti
 	return parsed.Token, zedTokenExpiry(parsed.Token, time.Now()), nil
 }
 
-// zedTokenExpiry reads the `exp` claim of the LLM token. A token whose
-// payload cannot be read is given the conservative default window.
 func zedTokenExpiry(token string, now time.Time) time.Time {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 {
@@ -359,8 +349,6 @@ func ZedWireProvider(modelID string) string {
 	return NormalizeZedWireProvider(zedModelFamily(modelID))
 }
 
-// zedModelFamily infers a provider family from a model id. It is only the
-// fallback when the live catalogue cannot say which provider fronts a model.
 func zedModelFamily(modelID string) string {
 	id := strings.ToLower(strings.TrimSpace(modelID))
 	switch {

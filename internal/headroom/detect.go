@@ -55,8 +55,6 @@ func whichCommand() string {
 	return "which"
 }
 
-// extraBinDirs lists known Python/headroom bin dirs often missing from a
-// packaged/launchd PATH (port of detect.js EXTRA_BINS, unix branch).
 func extraBinDirs() []string {
 	home, _ := os.UserHomeDir()
 	dirs := []string{
@@ -73,7 +71,6 @@ func extraBinDirs() []string {
 	return append(dirs, "/usr/bin", "/bin")
 }
 
-// extendedPath builds the detection PATH: extra bin dirs first, then PATH.
 func extendedPath() string {
 	bins := extraBinDirs()
 	if p := os.Getenv("PATH"); p != "" {
@@ -82,7 +79,6 @@ func extendedPath() string {
 	return strings.Join(bins, string(os.PathListSeparator))
 }
 
-// runOutput runs name with the extended PATH and returns trimmed stdout.
 func runOutput(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), "PATH="+extendedPath())
@@ -105,9 +101,6 @@ func FindHeadroomBinary() string {
 	return strings.Split(out, "\n")[0]
 }
 
-// pythonCandidates lists interpreters to probe: next to the headroom binary
-// (resolving symlinks for uv/pipx virtualenvs), then full paths from the extra
-// bin dirs, then bare names via PATH.
 func pythonCandidates() []string {
 	var list []string
 	if bin := FindHeadroomBinary(); bin != "" {

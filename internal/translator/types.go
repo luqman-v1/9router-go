@@ -109,10 +109,6 @@ type UsageCostDetails struct {
 	UpstreamInferenceCompletionsCost float64 `json:"upstream_inference_completions_cost,omitempty"`
 }
 
-// PricingTokens renders the counts the pricing formula reads. prompt_tokens
-// is cache-inclusive: the cached and cache-creation subsets are handed over
-// so the formula can take them out of the input rate — the same hand-off the
-// completion path makes before pricing the ledger row.
 func (u *OpenAIUsage) PricingTokens() pricing.TokenCounts {
 	if u == nil {
 		return pricing.TokenCounts{}
@@ -127,10 +123,6 @@ func (u *OpenAIUsage) PricingTokens() pricing.TokenCounts {
 	}
 }
 
-// StampCost prices the turn from the gateway's own tables (operator overrides
-// first) and records it on the usage object, so the client-facing write-back
-// and the usageHistory row read one calculation. A model the tables do not
-// price — or one priced at zero — leaves the fields unset.
 func (u *OpenAIUsage) StampCost(provider, model string) {
 	if u == nil || provider == "" || model == "" {
 		return
@@ -154,8 +146,6 @@ type claudeCacheCreation struct {
 	Ephemeral1h int `json:"ephemeral_1h_input_tokens"`
 }
 
-// apply copies the split onto u. It is safe on a nil receiver so a caller can
-// chain it without a nil check.
 func (cc *claudeCacheCreation) apply(u *OpenAIUsage) {
 	if cc == nil || u == nil {
 		return
@@ -274,7 +264,6 @@ type OpenAIReasoningDetail struct {
 	Content string
 }
 
-// UnmarshalJSON accepts both the bare-string and the object shape.
 func (d *OpenAIReasoningDetail) UnmarshalJSON(b []byte) error {
 	var raw any
 	if err := json.Unmarshal(b, &raw); err != nil {
@@ -290,8 +279,6 @@ func (d *OpenAIReasoningDetail) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// MarshalJSON emits the bare string when the entry carries nothing but text, so
-// a translated request round-trips back to the shape the vendor expects.
 func (d OpenAIReasoningDetail) MarshalJSON() ([]byte, error) {
 	if d.Content == "" {
 		return json.Marshal(d.Text)
@@ -391,8 +378,6 @@ func UnmarshalStrict(data []byte) (*bool, error) {
 	return &v, nil
 }
 
-// claudeToolJSON mirrors ClaudeTool with the strict field left raw, so a
-// non-boolean value can be dropped instead of aborting the decode.
 type claudeToolJSON struct {
 	Name         string         `json:"name"`
 	Description  string         `json:"description,omitempty"`
@@ -401,7 +386,6 @@ type claudeToolJSON struct {
 	CacheControl jsontext.Value `json:"cache_control,omitempty"`
 }
 
-// UnmarshalJSON decodes a Claude tool, dropping a non-boolean strict.
 func (t *ClaudeTool) UnmarshalJSON(data []byte) error {
 	var raw claudeToolJSON
 	if err := json.Unmarshal(data, &raw); err != nil {

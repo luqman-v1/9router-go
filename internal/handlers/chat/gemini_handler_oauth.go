@@ -50,7 +50,6 @@ func (p *oauthConnectionProbe) oauthConnectionData() *providers.OAuthConnectionD
 	}
 }
 
-// RefreshOAuthTokenIfExpired checks and refreshes OAuth token for any provider with refreshToken.
 func (h *ChatHandler) RefreshOAuthTokenIfExpired(connectionID, currentToken string) (string, string, error) {
 	return h.refreshOAuthTokenIfExpired(connectionID, currentToken)
 }
@@ -168,9 +167,6 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 	return currentToken, projectID, nil
 }
 
-// oauthRefreshNeeded reports whether the stored connection's token is expired
-// and a refresher exists for its provider. It also returns the project id the
-// connection carries, so a caller that skips the refresh still propagates it.
 func (h *ChatHandler) oauthRefreshNeeded(connectionID string) (needs bool, projectID string, err error) {
 	conn, getErr := h.Repo.GetProviderConnectionByID(connectionID)
 	if getErr != nil || conn == nil {
@@ -201,8 +197,6 @@ func (h *ChatHandler) oauthRefreshNeeded(connectionID string) (needs bool, proje
 	return true, projectID, nil
 }
 
-// refreshOAuthLocked performs the exchange and persists the result. The caller
-// must hold the connection's refresh lock.
 func (h *ChatHandler) refreshOAuthLocked(connectionID, currentToken string) (oauthTokenResult, error) {
 	conn, getErr := h.Repo.GetProviderConnectionByID(connectionID)
 	if getErr != nil || conn == nil {
@@ -272,7 +266,6 @@ func (h *ChatHandler) refreshOAuthLocked(connectionID, currentToken string) (oau
 	return oauthTokenResult{token: refreshResult.AccessToken, projectID: newPID}, nil
 }
 
-// forceRefreshOAuthToken unconditionally refreshes the OAuth token for a connection ID.
 func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, string, error) {
 	if connectionID == "" {
 		return "", "", nil
@@ -295,8 +288,6 @@ func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, strin
 	return forced.token, forced.projectID, nil
 }
 
-// forceRefreshLocked is the body of a forced refresh, run while the caller
-// holds the connection's refresh lock.
 func (h *ChatHandler) forceRefreshLocked(connectionID string) (oauthTokenResult, error) {
 	conn, err := h.Repo.GetProviderConnectionByID(connectionID)
 	if err != nil {

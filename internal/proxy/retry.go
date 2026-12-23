@@ -173,8 +173,6 @@ func SendWithRetry(ctx context.Context, send func(context.Context) (*http.Respon
 	return retryTransientUpstream(ctx, send)
 }
 
-// sleepCtx waits for d, or returns early when ctx ends. A plain time.Sleep would
-// keep the request alive for the whole backoff after the client disconnected.
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()

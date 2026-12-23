@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-// waitStat polls pred until it is true or the deadline passes.
 func waitStat(t *testing.T, timeout, poll time.Duration, pred func() bool) bool {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

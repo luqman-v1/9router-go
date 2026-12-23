@@ -50,9 +50,6 @@ func applyAllowedToolsFilter(envelope map[string]any) error {
 	return nil
 }
 
-// extractAllowedToolsChoice reads the mode and the tool entries from either the
-// flat (`mode`/`tools`) or the nested (`allowed_tools.mode`/`allowed_tools.tools`)
-// shape.
 func extractAllowedToolsChoice(choice map[string]any) (string, []any) {
 	mode, _ := choice["mode"].(string)
 	if mode == "" {
@@ -71,11 +68,6 @@ func extractAllowedToolsChoice(choice map[string]any) (string, []any) {
 	return strings.ToLower(strings.TrimSpace(mode)), nil
 }
 
-// filterAllowedTools returns the declared tools (already flattened, so
-// namespace children appear as bare functions) that at least one allowed_tools
-// entry admits by exact name. A hosted tool with no function declaration is
-// never admitted, and neither is a namespace entry: its children were
-// flattened without their namespace, so membership is unverifiable.
 func filterAllowedTools(declared []any, entries []any) []any {
 	allowed := make([]any, 0, len(declared))
 	for _, raw := range declared {
@@ -98,10 +90,6 @@ func filterAllowedTools(declared []any, entries []any) []any {
 	return allowed
 }
 
-// matchesAllowedTool reports whether one declared tool is admitted by any entry.
-// Matching is exact and positive: an entry admits a declared tool only when it
-// names that tool. Attribution that cannot be verified against the flattened
-// declaration is denied, never assumed.
 func matchesAllowedTool(name string, entries []any) bool {
 	for _, raw := range entries {
 		entry, ok := raw.(map[string]any)
@@ -142,12 +130,6 @@ func matchesAllowedToolEntry(name string, entry map[string]any) bool {
 	}
 }
 
-// hasNamespaceQualifier reports whether the entry carries a namespace
-// qualifier in any spelling the Responses dialect uses, at the top level or
-// inside the function/custom object. Presence alone is enough: the declared
-// tools are flattened to bare functions, so no qualifier can be checked
-// against them, and a malformed or empty value is still an ownership claim
-// this gateway cannot verify.
 func hasNamespaceQualifier(entry map[string]any) bool {
 	if hasNamespaceQualifierKey(entry) {
 		return true
@@ -160,8 +142,6 @@ func hasNamespaceQualifier(entry map[string]any) bool {
 	return false
 }
 
-// namespaceQualifierKeys are the recognized qualifier spellings. A recognized
-// key is denied on presence, whatever its value's type or emptiness.
 var namespaceQualifierKeys = []string{"namespace", "namespace_name", "namespaceName"}
 
 func hasNamespaceQualifierKey(entry map[string]any) bool {
@@ -173,7 +153,6 @@ func hasNamespaceQualifierKey(entry map[string]any) bool {
 	return false
 }
 
-// allowedEntryName reads the tool name from any of the shapes an entry may use.
 func allowedEntryName(entry map[string]any) string {
 	if fn, ok := entry["function"].(map[string]any); ok {
 		if name, _ := fn["name"].(string); name != "" {

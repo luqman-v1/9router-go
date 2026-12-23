@@ -73,7 +73,6 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 		threshold = int(float64(opts.ModelContextWindow) * ratio)
 	}
 
-	// If no budget limit could be resolved or token estimate is below threshold, leave untouched.
 	if threshold <= 0 || result.EstimatedBefore <= threshold {
 		return body, result
 	}
@@ -103,11 +102,6 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 		return body, result
 	}
 
-	// Identify turn boundaries: count conversation turns from the end.
-	// We preserve:
-	// 1. System messages / instructions (role == "system" or developer instructions).
-	// 2. The initial task objective (first user message).
-	// 3. The most recent N conversation turns at the tail.
 	cutoffIndex := computeCompactionCutoff(items, preserveTurns)
 	if cutoffIndex <= 0 {
 		return body, result
@@ -116,29 +110,24 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 	compactedCount := 0
 	totalCompactedBytes := 0
 
-	// Walk items before cutoffIndex. Skip index 0 if it is the initial user turn.
 	firstUserSeen := false
 	for i := 0; i < cutoffIndex; i++ {
 		msg := items[i]
 		role, _ := msg["role"].(string)
 
-		// Never touch system instructions.
 		if role == "system" || role == "developer" {
 			continue
 		}
 
-		// Never touch the initial user prompt / task objective.
 		if role == "user" && !firstUserSeen {
 			firstUserSeen = true
 			continue
 		}
 
-		// Check for error tool results — errors contain vital failure feedback.
 		if isErrorToolResult(msg) {
 			continue
 		}
 
-		// Compact tool outputs in this item
 		c, b := compactMessageToolOutputs(msg)
 		if c > 0 {
 			compactedCount += c
@@ -169,24 +158,12 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 	return out, result
 }
 
-// computeCompactionCutoff determines the item index before which items are eligible
-// for compaction. Everything from cutoffIndex to len(items)-1 belongs to the
-// protected recent turns and is never compacted.
-//
-// Turn counting is message-level: each assistant or user message going backwards
-// from the end counts as one boundary. With preserveTurns = 2, the two most recent
-// assistant/user messages mark the protected window — everything at and after the
-// earlier of those two is preserved. This is not a count of complete user→assistant
-// turn pairs; it is a count of message boundaries. Callers that want to protect N
-// full user/assistant pairs should pass PreserveRecentTurns = 2*N.
 func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 	n := len(items)
 	if n <= 1 {
 		return 0
 	}
 
-	// Count turns backwards from the end.
-	// A turn boundary is marked by an assistant or user message.
 	turnsFound := 0
 	cutoff := n
 
@@ -195,7 +172,6 @@ func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 		role, _ := msg["role"].(string)
 		msgType, _ := msg["type"].(string)
 
-		// An assistant response or user message represents a turn boundary
 		if role == "assistant" || role == "user" || msgType == "message" {
 			turnsFound++
 			cutoff = i
@@ -225,9 +201,6 @@ func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 	return cutoff
 }
 
-// isToolResultItem reports whether the item is a tool result in any wire shape
-// the compactor understands: the OpenAI Chat `tool` role, the Responses
-// `function_call_output` item, or the Claude `tool_result` block role.
 func isToolResultItem(msg map[string]any) bool {
 	if msgType, _ := msg["type"].(string); msgType == "function_call_output" {
 		return true
@@ -247,9 +220,6 @@ func isToolResultItem(msg map[string]any) bool {
 	return role == "tool"
 }
 
-// assistantRequestsTools reports whether the message asked for the tool results
-// that follow it, in any wire shape: OpenAI `tool_calls`, Responses
-// `function_call`, or a Claude `tool_use` block.
 func assistantRequestsTools(msg map[string]any) bool {
 	if msgType, _ := msg["type"].(string); msgType == "function_call" {
 		return true
@@ -273,8 +243,6 @@ func assistantRequestsTools(msg map[string]any) bool {
 	return false
 }
 
-// compactMessageToolOutputs compacts large tool results in a message item.
-// Handles OpenAI tool role, Responses function_call_output, and Claude tool_result.
 func compactMessageToolOutputs(msg map[string]any) (int, int) {
 	compacted := 0
 	compactedBytes := 0
@@ -363,18 +331,16 @@ func compactMessageToolOutputs(msg map[string]any) (int, int) {
 	return compacted, compactedBytes
 }
 
-// formatCompactedSummary creates a structured truncated summary retaining leading/trailing context.
 func formatCompactedSummary(text string) string {
 	originalBytes := len(text)
 	lines := strings.Split(text, "\n")
 	lineCount := len(lines)
 
-	// Keep a short preview of head and tail if lines exist
 	headPreviewLines := 3
 	tailPreviewLines := 2
 
 	if lineCount <= headPreviewLines+tailPreviewLines {
-		// Short line count but large bytes (e.g., minified JSON or single long line)
+
 		headChars := 80
 		tailChars := 40
 		// Measure rune count rather than originalBytes before slicing head/tail,

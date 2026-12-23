@@ -78,17 +78,10 @@ func StartMCPBridge(ctx context.Context, tools []MCPTool, seeded map[string]stri
 	return b, nil
 }
 
-// URL returns the MCP endpoint URL to pass in session/new's mcpServers
-// array. It carries the bridge's token; handleMCP refuses callers without it.
 func (b *MCPBridge) URL() string {
 	return fmt.Sprintf("http://%s/mcp?token=%s", b.listener.Addr().String(), b.token)
 }
 
-// checkAccess reports whether a request may use the bridge, returning the
-// HTTP status to refuse with: Forbidden when the request did not arrive for
-// this bridge's own loopback address (a browser page reaching the bridge
-// through DNS rebinding sends its own Host), Unauthorized when the bridge
-// token is missing or wrong.
 func (b *MCPBridge) checkAccess(r *http.Request) int {
 	host, port, splitErr := net.SplitHostPort(r.Host)
 	if splitErr != nil {
@@ -105,17 +98,14 @@ func (b *MCPBridge) checkAccess(r *http.Request) int {
 	return http.StatusOK
 }
 
-// Calls exposes captured tool invocations.
 func (b *MCPBridge) Calls() <-chan MCPCall { return b.calls }
 
-// Close shuts down the loopback server.
 func (b *MCPBridge) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	return b.server.Shutdown(ctx)
 }
 
-// mcpRequest is the subset of the MCP JSON-RPC protocol the bridge handles.
 type mcpRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
@@ -123,11 +113,6 @@ type mcpRequest struct {
 	Params  json.RawMessage `json:"params"`
 }
 
-// mcpProtocolVersions are the revisions the bridge answers an initialize with.
-// The client's requested revision is echoed back when it is one of these, so
-// a client that speaks a newer revision than the bridge does not treat the
-// connection as unusable (opencode 2.5.1 opens with 2025-11-25 and logs a
-// warning for anything older).
 var mcpProtocolVersions = map[string]bool{
 	"2025-11-25": true,
 	"2025-06-18": true,
@@ -135,7 +120,6 @@ var mcpProtocolVersions = map[string]bool{
 	"2024-11-05": true,
 }
 
-// defaultMCPProtocolVersion is the revision the bridge falls back to.
 const defaultMCPProtocolVersion = "2025-06-18"
 
 func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
@@ -219,8 +203,6 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// protocolVersion echoes the revision the client asked for when the bridge
-// speaks it, and otherwise answers the newest one it does.
 func (b *MCPBridge) protocolVersion(params json.RawMessage) string {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`

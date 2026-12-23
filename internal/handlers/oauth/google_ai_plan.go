@@ -47,13 +47,8 @@ const (
 	googleAiPlanExchangeTimeout = 30 * time.Second
 )
 
-// googleAiPlanExchangeClient carries the refresh-token exchange timeout.
 var googleAiPlanExchangeClient = &http.Client{Timeout: googleAiPlanExchangeTimeout}
 
-// googleAiPlanClient credentials come from providers.KnownOAuthConfigs, with
-// the same env override read per call the way getAntigravityOAuthConfig does:
-// that map is built at package init, so an env-only credential would otherwise
-// need a restart to take effect.
 func googleAiPlanClient() (clientID, clientSecret string) {
 	if v := strings.TrimSpace(os.Getenv("GOOGLE_AI_PLAN_OAUTH_CLIENT_ID")); v != "" {
 		clientID = v
@@ -68,10 +63,6 @@ func googleAiPlanClient() (clientID, clientSecret string) {
 	return clientID, clientSecret
 }
 
-// googleAiPlanRequireClient refuses a sign-in whose public client is not
-// configured. Without it the consent URL is built with an empty client_id and
-// Google answers invalid_client, which reads as a broken sign-in instead of a
-// missing setting.
 func googleAiPlanRequireClient(w http.ResponseWriter) bool {
 	clientID, _ := googleAiPlanClient()
 	if strings.TrimSpace(clientID) == "" {
@@ -90,22 +81,15 @@ var googleAiPlanScopes = []string{
 	"https://www.googleapis.com/auth/generative-language.peruserquota",
 }
 
-// googleAiPlanIDTokenIssuers are the issuers Google's ID tokens name (OIDC
-// Core 3.1.3.7 accepts both spellings).
 var googleAiPlanIDTokenIssuers = map[string]bool{
 	"https://accounts.google.com": true,
 	"accounts.google.com":         true,
 }
 
-// googleAiPlanNonce derives the OIDC nonce from this attempt's PKCE challenge.
-// It is recomputable at exchange time from the verifier the client returns, so
-// a process restart between authorize and exchange cannot strand a sign-in.
 func googleAiPlanNonce(codeChallenge string) string {
 	return sha256Base64("nonce:" + codeChallenge)
 }
 
-// HandleGoogleAiPlanAuthorize builds the consent URL for the plan sign-in.
-// GET /api/oauth/google-ai-plan/authorize?redirect_uri=...&state=...
 func (h *OAuthHandler) HandleGoogleAiPlanAuthorize(w http.ResponseWriter, r *http.Request) {
 	if !googleAiPlanRequireClient(w) {
 		return
@@ -157,7 +141,6 @@ func (h *OAuthHandler) HandleGoogleAiPlanAuthorize(w http.ResponseWriter, r *htt
 	})
 }
 
-// googleAiPlanTokenRequest is the /api/oauth/google-ai-plan/exchange body.
 type googleAiPlanTokenRequest struct {
 	Code         string `json:"code"`
 	CodeVerifier string `json:"codeVerifier"`
@@ -167,10 +150,6 @@ type googleAiPlanTokenRequest struct {
 	Name         string `json:"name"`
 }
 
-// HandleGoogleAiPlanExchange spends an authorization code, proves the ID
-// token's identity, verifies the DPoP binding with one refresh, and stores
-// the connection.
-// POST /api/oauth/google-ai-plan/exchange
 func (h *OAuthHandler) HandleGoogleAiPlanExchange(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
@@ -282,7 +261,6 @@ func (h *OAuthHandler) HandleGoogleAiPlanExchange(w http.ResponseWriter, r *http
 	})
 }
 
-// googleAiPlanTokens is the token endpoint's answer, normalized.
 type googleAiPlanTokens struct {
 	AccessToken  string
 	RefreshToken string
@@ -291,9 +269,6 @@ type googleAiPlanTokens struct {
 	IDToken      string
 }
 
-// requestGoogleAiPlanTokens spends the authorization code. Every request to
-// the token endpoint carries a DPoP proof; on the code exchange the proof's
-// jti is the code's SHA-256, because a random jti burns the single-use code.
 func (h *OAuthHandler) requestGoogleAiPlanTokens(
 	w http.ResponseWriter, r *http.Request,
 	code, codeVerifier, redirectURI string, key *proxyoauth.DPoPKey,
@@ -375,16 +350,11 @@ func (h *OAuthHandler) requestGoogleAiPlanTokens(
 	}, true
 }
 
-// googleAiPlanIdentity is the verified ID token identity.
 type googleAiPlanIdentity struct {
 	sub   string
 	email string
 }
 
-// googleAiPlanVerifyIdentity checks the ID token's claims (OIDC Core
-// 3.1.3.7): issuer, audience, expiry with skew, nonce and subject. The token
-// arrives over TLS straight from Google's token endpoint, so the claims are
-// the whole check — a signature that already passed at Google.
 func googleAiPlanVerifyIdentity(
 	w http.ResponseWriter, tokens *googleAiPlanTokens, body googleAiPlanTokenRequest,
 ) (googleAiPlanIdentity, bool) {
@@ -421,8 +391,6 @@ func googleAiPlanVerifyIdentity(
 	return googleAiPlanIdentity{sub: sub, email: email}, true
 }
 
-// decodeGoogleIDToken parses an ID token's payload. A malformed token is an
-// identity failure, never a panic.
 func decodeGoogleIDToken(idToken string) (map[string]any, bool) {
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {

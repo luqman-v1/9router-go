@@ -72,13 +72,6 @@ func Status(settingsEnabled bool, settingsURL, customDomain string) TunnelStatus
 	}
 }
 
-// connectionState names the stage the tunnel is in, for a dashboard that has to
-// tell an operator what to wait for versus what to fix.
-//
-// "connecting" is the state that used to be invisible: the connector process is
-// up, so the dashboard said connected, but the endpoint was still unreachable —
-// DNS propagating, the edge still routing to a previous connection. Showing
-// "connected" there sends the operator to debug a client that was never broken.
 func connectionState(settingsEnabled, running bool, url string) string {
 	if !settingsEnabled {
 		return "off"
@@ -95,13 +88,6 @@ func connectionState(settingsEnabled, running bool, url string) string {
 	return "connecting"
 }
 
-// diagnoseHostname reports why a named tunnel's hostname is unlikely to answer,
-// or "" when it looks fine. It runs before the health wait so the operator gets
-// a cause in seconds instead of a timeout after a minute.
-//
-// The checks are deliberately about the *name*, not the tunnel: a connector
-// that is up and a hostname that resolves can still be unrelated to each other,
-// and that is the case a timeout cannot distinguish.
 func diagnoseHostname(ctx context.Context, rawURL string) string {
 	host, err := hostFromURL(rawURL)
 	if err != nil {
@@ -130,9 +116,6 @@ func diagnoseHostname(ctx context.Context, rawURL string) string {
 	return "hostname resolves but not to Cloudflare — the DNS record points somewhere else, so the tunnel will never receive the traffic"
 }
 
-// cloudflareRanges are the published IP ranges Cloudflare serves from. A
-// hostname that resolves outside them is not being proxied by Cloudflare, which
-// is what a misrouted record looks like.
 var cloudflareRanges = func() []netip.Prefix {
 	cidrs := []string{
 		"173.245.48.0/20",
@@ -169,12 +152,6 @@ func isCloudflareIP(ip netip.Addr) bool {
 	return false
 }
 
-// publicURL is the stable hostname the worker serves for a shortId.
-//
-// The `r` prefix is not decoration: the mapping worker is keyed on it. Verified
-// against the live service — `https://r<id>.abc-tunnel.us/health` answers 200
-// while `https://<id>.abc-tunnel.us/health` answers 404. Dropping the prefix
-// would produce a public URL that resolves to nothing, so it stays.
 func publicURL(shortID string) string {
 	if shortID == "" {
 		return ""
@@ -182,18 +159,6 @@ func publicURL(shortID string) string {
 	return "https://r" + shortID + ".abc-tunnel.us"
 }
 
-// normaliseDomain turns an operator's hostname into a bare https:// origin.
-//
-// The port is stripped on purpose. A public hostname on Cloudflare is served on
-// 443 regardless of what the operator typed, so a hostname carrying a port —
-// "ai.helmiau.my.id:8080", usually a leftover from the local address — would
-// otherwise produce a URL the health probe cannot reach. The probe would then
-// fail for a full minute against a tunnel that is actually up, and the error
-// would name a port nobody configured on the Cloudflare side.
-//
-// A path is dropped too: only the host is meaningful for a probe, and a
-// hostname field that somehow carries one is a paste error worth ignoring
-// rather than propagating into every URL the dashboard shows.
 func normaliseDomain(domain string) string {
 	domain = strings.TrimSpace(domain)
 	if domain == "" {
@@ -212,9 +177,6 @@ func normaliseDomain(domain string) string {
 	return "https://" + u.Hostname()
 }
 
-// normaliseProtocol falls back to http2 for anything unrecognised. cloudflared
-// rejects an unknown --protocol value outright, so a typo must not become a
-// spawn failure.
 func normaliseProtocol(p string) string {
 	switch strings.ToLower(strings.TrimSpace(p)) {
 	case "quic":

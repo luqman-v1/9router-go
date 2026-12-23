@@ -211,9 +211,6 @@ func TestParseProviderPreferences(t *testing.T) {
 	}
 }
 
-// capMatches compares one parsed ceiling axis with the expected one, with an
-// absent axis compared as absent rather than as zero — the difference
-// between {"max_price":{}} capping nothing and capping it at $0.
 func capMatches(got, want *float64) bool {
 	if got == nil || want == nil {
 		return got == nil && want == nil

@@ -42,11 +42,8 @@ const (
 	maxHookTimeoutMs     = 30000
 )
 
-// hookHTTPClient is shared by every hook call: one pooled transport, no
-// client-level timeout because each call bounds itself with its own context.
 var hookHTTPClient = &http.Client{Transport: proxy.NewSafeTransport()}
 
-// hookContextKey carries the request's resolved hook stage.
 type hookContextKey struct{}
 
 // HookStage is one request's resolved hook configuration: the two operator
@@ -76,14 +73,10 @@ func HookStageFromContext(ctx context.Context) *HookStage {
 	return stage
 }
 
-// empty reports whether the stage has any hook to call.
 func (s *HookStage) empty() bool {
 	return s == nil || (len(s.Pre) == 0 && len(s.Post) == 0)
 }
 
-// RunPre applies the pre-call stage to the body about to be dispatched. Hooks
-// run in settings order and each sees the previous one's mutation. The error
-// is a *HookRejection when the stage refused the request.
 func (s *HookStage) RunPre(ctx context.Context, body []byte) ([]byte, error) {
 	if s.empty() || len(s.Pre) == 0 {
 		return body, nil
@@ -91,9 +84,6 @@ func (s *HookStage) RunPre(ctx context.Context, body []byte) ([]byte, error) {
 	return s.runStage(ctx, hookStagePreCall, s.Pre, body)
 }
 
-// RunPost applies the post-call stage to the buffered response body. It sits
-// after the guardrail pass, so a hook sees the model's own words, and before
-// the client dialect is rendered.
 func (s *HookStage) RunPost(ctx context.Context, body []byte) ([]byte, error) {
 	if s.empty() || len(s.Post) == 0 {
 		return body, nil
@@ -122,9 +112,6 @@ func IsHookRejection(err error) bool {
 	return errors.As(err, &hr)
 }
 
-// hookEnvelope is the JSON a hook endpoint receives. The body rides as raw
-// JSON — the hook inspects exactly what would be dispatched (or answered),
-// and a mutation is its own body back.
 type hookEnvelope struct {
 	Stage     string         `json:"stage"`
 	RequestID string         `json:"request_id"`
@@ -133,8 +120,6 @@ type hookEnvelope struct {
 	Body      jsontext.Value `json:"body"`
 }
 
-// runStage posts the envelope to every hook in order, chaining each hook's
-// accepted mutation into the next payload.
 func (s *HookStage) runStage(ctx context.Context, stage string, hooks []db.HookConfig, body []byte) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -198,8 +183,6 @@ func (s *HookStage) runStage(ctx context.Context, stage string, hooks []db.HookC
 	return body, nil
 }
 
-// callHook posts the envelope to one hook endpoint. A timeout, a refused
-// connection or a mid-body failure is an error, never a verdict.
 func callHook(ctx context.Context, hook db.HookConfig, payload []byte) ([]byte, int, error) {
 	timeoutMs := hook.TimeoutMs
 	if timeoutMs <= 0 {
@@ -228,9 +211,6 @@ func callHook(ctx context.Context, hook db.HookConfig, payload []byte) ([]byte, 
 	return respBody, resp.StatusCode, nil
 }
 
-// hookFailureRejection is the 503 a blocking hook's failure reports. It names
-// the hook by its list index, never by URL: operator hook URLs routinely
-// carry tokens, and the body goes to the client.
 func hookFailureRejection(stage string, index int, cause error) error {
 	body, err := json.Marshal(map[string]any{
 		"error": map[string]any{

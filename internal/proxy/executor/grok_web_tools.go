@@ -19,15 +19,12 @@ import (
 // the best-matching declared tool by name/description/schema scoring — in
 // both cases emitting standard OpenAI tool_calls back to the client.
 
-// grokClientTool is one declared function tool, kept in the shape the client
-// sent it.
 type grokClientTool struct {
 	name        string
 	description string
 	parameters  map[string]any
 }
 
-// grokToolRegistry is what one request's tool state resolves to.
 type grokToolRegistry struct {
 	enabled            bool
 	toolsByName        map[string]grokClientTool
@@ -70,8 +67,6 @@ func grokGetLastUserText(messages []any) string {
 	return ""
 }
 
-// grokSemanticToolKey identifies an executed call by name plus sorted args,
-// so a replayed card with reordered keys still dedupes.
 func grokSemanticToolKey(name string, args map[string]any) string {
 	keys := make([]string, 0, len(args))
 	for key := range args {
@@ -276,9 +271,6 @@ func grokIsFileReadTool(tool grokClientTool) bool {
 		!grokFileNotReadRE.MatchString(text)
 }
 
-// grokWantsURLFetch reports whether the user text carries a URL to fetch.
-// strings.Contains on the two schemes matches exactly what the `https?://`
-// pattern did, without compiling it per call.
 func grokWantsURLFetch(text string) bool {
 	return strings.Contains(text, "https://") || strings.Contains(text, "http://")
 }
@@ -299,7 +291,6 @@ func grokIsWebSearchTool(tool grokClientTool) bool {
 		!grokIsContextMemoryTool(tool)
 }
 
-// grokBuildToolRegistry reads one request's OpenAI tools into the bridge state.
 func grokBuildToolRegistry(body map[string]any) grokToolRegistry {
 	tools, _ := body["tools"].([]any)
 	messages, _ := body["messages"].([]any)
@@ -385,7 +376,6 @@ func grokBaseToolOrderScore(tool grokClientTool) int {
 	return 30
 }
 
-// grokOrderedTools lists the declared tools in the manifest's priority order.
 func grokOrderedTools(registry grokToolRegistry) []grokClientTool {
 	tools := make([]grokClientTool, 0, len(registry.toolsByName))
 	for _, tool := range registry.toolsByName {

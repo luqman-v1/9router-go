@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// overridesRouter is the production route table for these two endpoints, with
-// the same paths and verbs routes.go registers.
 func overridesRouter(repo *db.Repo) chi.Router {
 	r := chi.NewRouter()
 	h := NewDashboardHandler(repo)

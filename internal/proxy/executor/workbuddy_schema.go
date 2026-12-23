@@ -15,29 +15,22 @@ import (
 // workbuddySchemaMaxDepth bounds the walk (upstream depth > 64).
 const workbuddySchemaMaxDepth = 64
 
-// workbuddySchemaTypes are the JSON-Schema types the gateway accepts.
 var workbuddySchemaTypes = map[string]bool{
 	"string": true, "number": true, "integer": true,
 	"boolean": true, "object": true, "array": true, "null": true,
 }
 
-// workbuddySubOne are the single sub-schema keywords.
 var workbuddySubOne = []string{
 	"items", "additionalItems", "unevaluatedItems", "contains", "not", "if", "then", "else",
 	"propertyNames", "additionalProperties", "unevaluatedProperties",
 }
 
-// workbuddySubList are the sub-schema list keywords.
 var workbuddySubList = []string{"anyOf", "oneOf", "allOf", "prefixItems"}
 
-// workbuddySubMap are the name-keyed sub-schema keywords.
 var workbuddySubMap = []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
 
-// workbuddyBoolSlots are the keywords whose boolean form stays boolean.
 var workbuddyBoolSlots = map[string]bool{"additionalProperties": true, "unevaluatedProperties": true}
 
-// fitWorkbuddySchema repairs the structural layer: tuple items collapse into
-// a single schema (or anyOf) and NUL escapes become \u0000.
 func fitWorkbuddySchema(schema map[string]any, depth int) bool {
 	if depth > workbuddySchemaMaxDepth {
 		return false
@@ -61,8 +54,6 @@ func fitWorkbuddySchema(schema map[string]any, depth int) bool {
 	return changed
 }
 
-// fitWorkbuddyNULPattern rewrites a pattern's `\0` escape to `\u0000`, which
-// the gateway's regex engine accepts.
 func fitWorkbuddyNULPattern(schema map[string]any) bool {
 	pattern, ok := schema["pattern"].(string)
 	if !ok || !strings.Contains(pattern, `\0`) {
@@ -97,8 +88,6 @@ func fitWorkbuddyNULPattern(schema map[string]any) bool {
 	return true
 }
 
-// fitWorkbuddyTupleItems collapses an `items` array (tuple validation) into
-// the object form the gateway accepts.
 func fitWorkbuddyTupleItems(schema map[string]any) bool {
 	list, ok := schema["items"].([]any)
 	if !ok {
@@ -161,9 +150,6 @@ func fitWorkbuddyShape(schema map[string]any, depth int) bool {
 	return changed
 }
 
-// fitWorkbuddyMapSlot rewrites one named sub-schema slot: a boolean becomes
-// {} (or {not:{}} when false) unless the keyword keeps booleans, then the
-// slot's schema is walked.
 func fitWorkbuddyMapSlot(container map[string]any, key string, value any, depth int) bool {
 	replaced := false
 	if b, ok := value.(bool); ok && !workbuddyBoolSlots[key] {
@@ -183,7 +169,6 @@ func fitWorkbuddyMapSlot(container map[string]any, key string, value any, depth 
 	return replaced
 }
 
-// fitWorkbuddyListSlot is fitWorkbuddyMapSlot for a sub-schema list entry.
 func fitWorkbuddyListSlot(list []any, index int, value any, key string, depth int) bool {
 	replaced := false
 	if b, ok := value.(bool); ok && !workbuddyBoolSlots[key] {
@@ -203,7 +188,6 @@ func fitWorkbuddyListSlot(list []any, index int, value any, key string, depth in
 	return replaced
 }
 
-// fitWorkbuddyType shrinks a type set to the accepted types.
 func fitWorkbuddyType(schema map[string]any) bool {
 	raw, ok := schema["type"]
 	if !ok {
@@ -256,7 +240,6 @@ func fitWorkbuddyType(schema map[string]any) bool {
 	return true
 }
 
-// fitWorkbuddyRequired drops non-string entries from `required`.
 func fitWorkbuddyRequired(schema map[string]any) bool {
 	raw, ok := schema["required"]
 	if !ok {
@@ -280,8 +263,6 @@ func fitWorkbuddyRequired(schema map[string]any) bool {
 	return true
 }
 
-// fitWorkbuddyEnum splits a mixed-type enum into typed branches, or pins the
-// single remaining type, so the gateway's single-type enum rule holds.
 func fitWorkbuddyEnum(schema map[string]any) bool {
 	raw, ok := schema["enum"]
 	if !ok {
@@ -340,7 +321,6 @@ func fitWorkbuddyEnum(schema map[string]any) bool {
 	return true
 }
 
-// workbuddyDeclaredTypes reads a schema's type declaration as a list.
 func workbuddyDeclaredTypes(t any) []string {
 	switch v := t.(type) {
 	case string:
@@ -358,8 +338,6 @@ func workbuddyDeclaredTypes(t any) []string {
 	}
 }
 
-// workbuddyGroupEnumByType buckets enum values by JSON type, folding
-// integer into number the way JSON Schema's numeric union reads.
 func workbuddyGroupEnumByType(values []any) map[string][]any {
 	groups := map[string][]any{}
 	for _, v := range values {
@@ -376,7 +354,6 @@ func workbuddyGroupEnumByType(values []any) map[string][]any {
 	return groups
 }
 
-// workbuddyValueType names the JSON type of a decoded value.
 func workbuddyValueType(v any) string {
 	switch value := v.(type) {
 	case nil:

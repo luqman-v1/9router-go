@@ -108,8 +108,6 @@ func fetchCodeBuddyIntlUsage(ctx context.Context, accessToken, apiKey string) us
 	return usageResult{plan: plan, quotas: quotas}
 }
 
-// ---------- kiro: codewhisperer getUsageLimits (3 attempts) ----------
-
 const (
 	kiroCwHost            = "https://codewhisperer.us-east-1.amazonaws.com"
 	kiroQHost             = "https://q.us-east-1.amazonaws.com"
@@ -325,12 +323,6 @@ func fetchKiroUsage(ctx context.Context, accessToken string, psd map[string]any)
 	return usageResult{message: "Unable to fetch Kiro usage right now.", quotas: map[string]any{}}
 }
 
-// kiroUsageToken mirrors resolveProviderAuthToken in internal/handlers/chat, which
-// picks the credential the chat path sends. Keeping the same precedence here is
-// what stops the quota tracker from sending an empty bearer for a connection whose
-// chat traffic works: a Kiro connection stores its credential in apiKey, and
-// passing only accessToken produced "Kiro quota API rejected the current token"
-// while chat succeeded with the very credential the quota read never looked at.
 func kiroUsageToken(accessToken, apiKey string, psd map[string]any) string {
 	authMethod, _ := psd["authMethod"].(string)
 	if authMethod == "api_key" && apiKey != "" {

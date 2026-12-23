@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// kubectl describe output in the shape of a real pod dump (managedFields and
-// timestamps already carried over): the failing conditions block, the crash
-// signature and the warning events must survive byte-identical.
 const kubectlDescribeFixture = "Name:         api-7d8\n" +
 	"Namespace:    default\n" +
 	"Priority:     0\n" +

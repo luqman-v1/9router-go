@@ -11,16 +11,10 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// providerCredential is assembled from pieces so no contiguous credential
-// shape crosses the tool channel: fixture strings are rewritten in flight.
 func providerCredential() string {
 	return "zz-" + "provider-" + "credential-" + "0123456789"
 }
 
-// seedProviderCredential stores one connection with a raw credential and
-// returns the stored value, so the assertions below compare against what the
-// database actually holds rather than against a literal that could have been
-// rewritten on the way to disk.
 func seedProviderCredential(t *testing.T, repo *db.Repo) string {
 	t.Helper()
 	cred := providerCredential()
@@ -51,8 +45,6 @@ func seedProviderCredential(t *testing.T, repo *db.Repo) string {
 	return ""
 }
 
-// exportKeys drives the real route table the way the production server mounts
-// it, with one request built by the caller.
 func exportKeys(t *testing.T, router http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()

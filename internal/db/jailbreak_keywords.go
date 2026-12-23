@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// canonicalBindingID rewrites a "provider/model" binding id onto the provider's
-// canonical id, leaving every other shape untouched. Ids with no "/" (a combo
-// name, a bare model) and ids whose prefix is not an alias come back as given.
 func canonicalBindingID(id string) string {
 	prefix, rest, ok := strings.Cut(id, "/")
 	if !ok || rest == "" {
@@ -25,51 +22,6 @@ func canonicalBindingID(id string) string {
 	}
 	return id
 }
-
-// Keyword matching lets one preset cover a whole model family across providers
-// and combos instead of one armed id at a time. A preset carries keywords; any
-// model id matching one of them resolves to that preset, so "deepseek" alone
-// covers providera/deepseek, providerx/deepseek-4-pro, deepseek-v4, and every
-// combo leg that carries one of those ids.
-//
-// Modes, per keyword:
-//
-//	word     the keyword is a whole token or a run of tokens: "deepseek"
-//	         matches "providerx/deepseek-4-pro" and "deepseek-v4" but not
-//	         "deepseekia". This is the default.
-//	partial  a case-insensitive substring: "seek" matches "deepseek".
-//	regex    an RE2 pattern matched unanchored and case-insensitively unless
-//	         the pattern opts out with (?-i). RE2 cannot backtrack, so a
-//	         hostile pattern costs linear time rather than hanging the
-//	         request path.
-//
-// Precedence when several rules match one request, highest first. The tiers
-// below are the documented injection order — global, key, combo, variant,
-// model+key — in the shape this store already had: the global exclude list is
-// the "global" tier, key-scoped bindings are "key", an exact binding on the
-// id the client sent is "combo" (a combo name binds here, and so does a raw
-// model requested directly), a variant is its own tier, and exact bindings or
-// keywords on the forwarded leg ids are "model+key".
-//
-//  1. the global exclude list — absolute, before any preset.
-//  2. an exact binding scoped to the request's API key.
-//  3. an exact binding on the id the client sent. An exact binding stays
-//     authoritative even when its preset prompt is empty: binding a model to
-//     an empty preset means "inject nothing here".
-//  4. a variant matched on the id the client sent. Only the client id is
-//     consulted, so a variant used as a member of another combo — which
-//     expands to its backing model and never surfaces its own name —
-//     injects nothing.
-//  5. an exact binding on a forwarded leg id, then keyword rules on any
-//     candidate id. A keyword on the id the client sent outranks one on a
-//     forwarded leg id; among hits on the same id the longest keyword wins,
-//     and a length tie goes to the lowest preset id, so the answer never
-//     depends on map iteration order.
-//
-// Keyword rules live inside the preset, so deleting a preset removes its rules
-// with it, and the resolution snapshot is rebuilt after any jailbreak write.
-// The request path does no queries and compiles no patterns: it reads one
-// immutable in-memory snapshot.
 
 // JailbreakKeyword is one match rule attached to a preset.
 type JailbreakKeyword struct {
@@ -85,15 +37,10 @@ const (
 	JailbreakKeywordRegex   = "regex"   // RE2 pattern
 )
 
-// Bounds keep a typo from becoming a rule that matches everything, and keep the
-// per-request scan proportional to what an operator actually configured.
 const (
 	maxJailbreakKeywords     = 20
 	maxJailbreakKeywordChars = 200
 )
-
-// jailbreakDelimiters bound a word-mode keyword: a match must start and end on
-// one of these or on the string edge.
 
 // NormalizeJailbreakKeywords validates a preset's keywords and returns the
 // canonical form to store. Word and partial keywords are lowercased because
@@ -136,9 +83,6 @@ func NormalizeJailbreakKeywords(in []JailbreakKeyword) ([]JailbreakKeyword, erro
 	return out, nil
 }
 
-// jailbreakRuleset is the whole jailbreak configuration in one immutable
-// snapshot: exact bindings, presets by id, the flattened include rules, and
-// the exclude rules — global and per preset.
 type jailbreakRuleset struct {
 	exact   map[string]JailbreakModelConfig
 	presets map[string]*JailbreakDoc
@@ -158,13 +102,6 @@ type jailbreakRuleset struct {
 	variants map[string]*JailbreakVariant
 }
 
-// ResolveJailbreakDoc resolves the injection document for one request. ids are
-// the candidate ids in specificity order: the id the client sent first, then
-// each forwarded leg id ("provider/model", then the bare model). See the
-// precedence note at the top of this file. apiKeyID scopes the lookup: a
-// binding stored for that key outranks the same model's global binding, and a
-// preset scoped to that key outranks the global preset. An empty apiKeyID (or
-// an unrecognised one) sees only global scope.
 func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDoc, error) {
 	rs := r.jailbreakRuleset()
 
@@ -272,11 +209,6 @@ func (r *Repo) ResolveJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakDo
 	return doc, nil
 }
 
-// exactDocFor resolves one candidate id through the exact-binding tier. The
-// second result reports whether the tier decided the request: a hit, or a
-// preset-exclude denial. false means no binding on this id, so the caller
-// keeps looking. An empty prompt is authoritative, exactly like before: an
-// exact binding on an empty preset means "inject nothing here".
 func (rs *jailbreakRuleset) exactDocFor(id string, ids []string) (*JailbreakDoc, bool) {
 	cfg, ok := rs.exact[id]
 	if !ok || !cfg.Enabled {
@@ -296,8 +228,6 @@ func (rs *jailbreakRuleset) exactDocFor(id string, ids []string) (*JailbreakDoc,
 	return doc, true
 }
 
-// exactMatchFor is exactDocFor with the wording the dashboard's test-match
-// field needs: the same decision, plus the preset and the id that made it.
 func (rs *jailbreakRuleset) exactMatchFor(id string, ids []string) (*JailbreakMatch, bool) {
 	doc, decided := rs.exactDocFor(id, ids)
 	if !decided {
@@ -321,10 +251,6 @@ func (rs *jailbreakRuleset) exactMatchFor(id string, ids []string) (*JailbreakMa
 	}, true
 }
 
-// excluded reports whether any exclude rule denies this request: the global
-// list always, plus presetID's own list when presetID is non-empty. Every
-// candidate id is checked, so excluding a combo name denies the whole combo
-// and excluding one leg denies that leg.
 func (rs *jailbreakRuleset) excluded(presetID string, ids []string) bool {
 	for _, id := range ids {
 		if id == "" {
@@ -347,8 +273,6 @@ func (rs *jailbreakRuleset) excluded(presetID string, ids []string) bool {
 	return false
 }
 
-// jailbreakRuleset returns the cached snapshot, building it on first use after
-// startup or a write.
 func (r *Repo) jailbreakRuleset() *jailbreakRuleset {
 	if rs, ok := r.jbRules.Load().(*jailbreakRuleset); ok && rs != nil {
 		return rs
@@ -374,8 +298,6 @@ func (r *Repo) jailbreakRuleset() *jailbreakRuleset {
 	return rs
 }
 
-// invalidateJailbreakRuleset drops the snapshot so the next request rebuilds
-// it. Every jailbreak write calls this.
 func (r *Repo) invalidateJailbreakRuleset() {
 	r.jbRules.Store((*jailbreakRuleset)(nil))
 }
@@ -543,9 +465,6 @@ func (r *Repo) buildJailbreakRuleset() (*jailbreakRuleset, error) {
 	return rs, nil
 }
 
-// GetJailbreakExcludes returns the global exclude list: model ids matching one
-// of these rules are never injected, whatever any preset or exact binding
-// says. An empty list means nothing is excluded.
 func (r *Repo) GetJailbreakExcludes() ([]JailbreakKeyword, error) {
 	var raw string
 	err := r.db.QueryRowContext(
@@ -566,7 +485,6 @@ func (r *Repo) GetJailbreakExcludes() ([]JailbreakKeyword, error) {
 	return NormalizeJailbreakKeywords(rules)
 }
 
-// SaveJailbreakExcludes replaces the global exclude list.
 func (r *Repo) SaveJailbreakExcludes(rules []JailbreakKeyword) error {
 	normalized, err := NormalizeJailbreakKeywords(rules)
 	if err != nil {
@@ -608,10 +526,6 @@ type JailbreakMatch struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// ExplainJailbreakDoc resolves ids the same way ResolveJailbreakDoc does, and
-// reports which rule won. It exists for the dashboard's test-match field: the
-// resolution itself is unchanged, only the reason is surfaced. apiKeyID scopes
-// the lookup the same way the request path does.
 func (r *Repo) ExplainJailbreakDoc(apiKeyID string, ids ...string) (*JailbreakMatch, error) {
 	rs := r.jailbreakRuleset()
 	if rs.excluded("", ids) {

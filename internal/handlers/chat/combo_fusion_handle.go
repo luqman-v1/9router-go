@@ -11,9 +11,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// ---- Fusion (parallel fan-out + judge synthesis) ----
-
-// fusionResult holds a single panel model's response.
 type fusionResult struct {
 	model string
 	body  []byte
@@ -35,8 +32,6 @@ var fusionDefaults = FusionTuning{
 	PanelHardTimeoutMs: 90000,
 }
 
-// handleFusion implements combo fusion: parallel model fan-out + judge synthesis.
-// Matches JS handleFusionChat in combo.js.
 func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, customJudgeModel string) {
 	cw := newCommittedResponseWriter(w)
 	cw.stream = isStream

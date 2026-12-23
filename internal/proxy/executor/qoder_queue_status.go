@@ -24,8 +24,6 @@ func qoderEnvelopeFirstFrame(payload []byte) (qoderEnvelope, bool) {
 	return envelope, true
 }
 
-// qoderQueueInfoFromEnvelope extracts the queue signal from an envelope body
-// (a JSON string inside the envelope's body field).
 func qoderQueueInfoFromEnvelope(body jsontext.Value) *qoderQueueInfo {
 	inner := qoderEnvelopeBody(body)
 	if inner == "" {
@@ -34,10 +32,6 @@ func qoderQueueInfoFromEnvelope(body jsontext.Value) *qoderQueueInfo {
 	return ParseQoderQueueInfo(inner)
 }
 
-// qoderPeekResult is the first frame of an inference response, read without
-// consuming the stream: a queued model announces itself there, and reading to
-// completion would lose the ability to hand the same response back when it
-// turns out to be a normal completion.
 type qoderPeekResult struct {
 	envelope qoderEnvelope
 	parsed   bool
@@ -77,8 +71,6 @@ func qoderPeekFirstFrame(r io.Reader) (qoderPeekResult, error) {
 	}
 }
 
-// qoderQueueStatusQuery carries the correlation ids the status poll needs;
-// qodercli correlates the poll with the original inference request.
 type qoderQueueStatusQuery struct {
 	ModelKey     string
 	QueueType    string
@@ -87,9 +79,6 @@ type qoderQueueStatusQuery struct {
 	SessionID    string
 }
 
-// qoderFetchQueueStatus polls the model-queue status endpoint. The bool is
-// false when the endpoint is missing, erroring, or answering an unknown
-// shape, which the caller treats as "fall back to timed replays".
 func qoderFetchQueueStatus(ctx context.Context, client *http.Client, chatTargetURL string, creds QoderCosyCreds, q qoderQueueStatusQuery) (*qoderQueueStatus, bool) {
 	base, err := url.Parse(chatTargetURL)
 	if err != nil || base.Scheme == "" || base.Host == "" {
@@ -179,9 +168,6 @@ func qoderQueueFinish(ctx context.Context, client *http.Client, chatTargetURL st
 	_, _ = io.Copy(io.Discard, resp.Body)
 }
 
-// qoderQueueReady reports whether a polled queue status means the model is
-// actually ready to serve. isQueued:false with serviceAvailable:false must NOT
-// be treated as ready — Qoder would just re-queue the request.
 func qoderQueueReady(st *qoderQueueStatus) bool {
 	if st == nil || st.IsQueued == nil || *st.IsQueued {
 		return false
@@ -248,8 +234,6 @@ func qoderQueueSays(st any) string {
 	return strings.Join(parts, ", ")
 }
 
-// qoderQueueBool renders a *bool as a printable string (or "" when nil),
-// so qoderQueueSays never formats a pointer address.
 func qoderQueueBool(p *bool) string {
 	if p == nil {
 		return ""
@@ -257,8 +241,6 @@ func qoderQueueBool(p *bool) string {
 	return strconv.FormatBool(*p)
 }
 
-// qoderQueueNumber renders a *float64 as a printable string (or "" when nil),
-// so qoderQueueSays never formats a pointer address.
 func qoderQueueNumber(p *float64) string {
 	if p == nil {
 		return ""

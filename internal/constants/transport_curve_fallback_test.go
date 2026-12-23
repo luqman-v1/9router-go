@@ -46,9 +46,6 @@ func TestNewTransportCurveEnvInvalidKeepsDefault(t *testing.T) {
 	}
 }
 
-// outboundCurvePreferences returns the curves the shared outbound transport
-// offers, or nil when it carries no TLS config at all (Go's hybrid-first
-// default is then in force).
 func outboundCurvePreferences(t *testing.T) []tls.CurveID {
 	t.Helper()
 	tr := DefaultHTTPTransportConfig.NewTransport()

@@ -8,9 +8,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// liveCooldown is a cooldown badge whose window is still open, which is the only
-// shape the clear path must leave alone: a lapsed cooldown reads as unknown and
-// is cleared.
 func liveCooldown(provider, model string) providers.ModelDeprecation {
 	return providers.ModelDeprecation{
 		Provider: provider, Model: model, Status: providers.DeprecationCooldown,

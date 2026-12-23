@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// closedProxyURL returns an http URL on a port nothing listens on, so a
-// probe through it is refused at dial time — the deterministic local
-// failure case for a proxy pool.
 func closedProxyURL(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -26,7 +23,6 @@ func closedProxyURL(t *testing.T) string {
 	return "http://" + addr
 }
 
-// testAllSnapshot reads GET /api/proxy-pools/test-all and decodes it.
 func testAllSnapshot(t *testing.T, router http.Handler) map[string]any {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/proxy-pools/test-all", nil)
@@ -42,7 +38,6 @@ func testAllSnapshot(t *testing.T, router http.Handler) map[string]any {
 	return out
 }
 
-// startTestAll clicks the bulk button and returns the recorder.
 func startTestAll(t *testing.T, router http.Handler) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/proxy-pools/test-all", nil)
@@ -51,8 +46,6 @@ func startTestAll(t *testing.T, router http.Handler) *httptest.ResponseRecorder 
 	return rec
 }
 
-// drainTestAll waits for the background run to release the slot, so a later
-// click in the same test starts a fresh run instead of reading 409.
 func drainTestAll(t *testing.T, router http.Handler) map[string]any {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

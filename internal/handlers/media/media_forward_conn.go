@@ -33,11 +33,6 @@ func preferredMediaConnID(r *http.Request, modelInfo *chat.ModelInfo) string {
 	return modelInfo.ConnectionID
 }
 
-// mediaForwardURL is the one URL builder for both the direct connection lane
-// and the combo lane. The gateway endpoint is a route, not a vendor path, and
-// a registry BaseURL ending in /v1 already carries that segment: appending it
-// again produced /v1/v1/audio/speech. A provider that publishes a dedicated
-// lane URL still wins unless the connection overrode its BaseURL.
 func mediaForwardURL(providerCfg *providers.ProviderConfig, connData *chat.ConnectionData, endpoint string) string {
 	baseURL := strings.TrimRight(providerCfg.BaseURL, "/")
 	if connData != nil && connData.BaseURL != "" {
@@ -436,8 +431,6 @@ func rewriteMultipartModelPart(body []byte, contentType, oldModel, newModel stri
 	return buf.Bytes(), nil
 }
 
-// isImageEndpoint reports whether the endpoint is one of the gateway's image
-// routes, in both the /v1-prefixed and bare spellings.
 func isImageEndpoint(endpoint string) bool {
 	switch endpoint {
 	case "/v1/images/generations", "/images/generations",

@@ -100,14 +100,10 @@ func (h *DashboardHandler) HandleValidateProviderNode(w http.ResponseWriter, r *
 	}
 }
 
-// writeNodeValidation writes a {valid, ...} validation outcome (HTTP 200 for
-// every completed probe, matching the shape the dashboard Check button renders).
 func writeNodeValidation(w http.ResponseWriter, payload map[string]any) {
 	handlerutil.WriteJSON(w, http.StatusOK, payload)
 }
 
-// validateOpenAICompatibleNode probes GET {base}/models, falling back to a
-// minimal chat request when the model endpoint is absent.
 func validateOpenAICompatibleNode(w http.ResponseWriter, ctx context.Context, baseURL, apiKey, modelID string) {
 	base := strings.TrimSuffix(baseURL, "/")
 	headers := map[string]string{"Authorization": "Bearer " + apiKey}
@@ -172,8 +168,6 @@ func validateOpenAICompatibleNode(w http.ResponseWriter, ctx context.Context, ba
 	writeNodeValidation(w, map[string]any{"valid": false, "error": validateNodeModelsStatusMessage(status)})
 }
 
-// validateAnthropicCompatibleNode probes GET {base}/models with x-api-key,
-// falling back to a chat request when the model endpoint is absent.
 func validateAnthropicCompatibleNode(w http.ResponseWriter, ctx context.Context, baseURL, apiKey, modelID string) {
 	base := strings.TrimSuffix(strings.TrimSpace(baseURL), "/messages")
 	headers := map[string]string{
@@ -224,8 +218,6 @@ func validateAnthropicCompatibleNode(w http.ResponseWriter, ctx context.Context,
 	writeNodeValidation(w, map[string]any{"valid": false, "error": validateNodeModelsStatusMessage(status)})
 }
 
-// validateCustomEmbeddingNode probes POST {base}/embeddings and reports the
-// embedding dimension on success.
 func validateCustomEmbeddingNode(w http.ResponseWriter, ctx context.Context, baseURL, apiKey, modelID string) {
 	base := strings.TrimSuffix(strings.TrimSpace(baseURL), "/")
 	if modelID == "" {
@@ -263,8 +255,6 @@ func validateCustomEmbeddingNode(w http.ResponseWriter, ctx context.Context, bas
 	writeNodeValidation(w, map[string]any{"valid": false, "error": msg, "method": "embeddings"})
 }
 
-// embeddingDimension extracts the vector length of the first embedding from a
-// successful /embeddings response, or 0 when the shape is unexpected.
 func embeddingDimension(body []byte) int {
 	var res struct {
 		Data []struct {
@@ -277,7 +267,6 @@ func embeddingDimension(body []byte) int {
 	return len(res.Data[0].Embedding)
 }
 
-// isValidHTTPURL reports whether v is an absolute http(s) URL with a host.
 func isValidHTTPURL(v string) bool {
 	parsed, err := url.Parse(v)
 	if err != nil || parsed.Host == "" {
@@ -294,11 +283,6 @@ func isValidHTTPURL(v string) bool {
 // client-controlled and must never decide whether a caller is local.
 var loopbackRequestHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
 
-// nodeRequestIsLocal reports whether the peer on the TCP connection is on a
-// loopback address (127.0.0.1 or ::1). It inspects r.RemoteAddr only;
-// client-supplied Host headers must never be trusted to determine locality,
-// because "Host: localhost" from a remote socket is trivial to send and would
-// otherwise disable every guard this function backs.
 func nodeRequestIsLocal(r *http.Request) bool {
 	remote, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -338,7 +322,6 @@ func validateNodeNetworkMessage(err error) string {
 	return "Network connection failed - check URL and network connectivity"
 }
 
-// validateNodeModelsStatusMessage maps a /models probe status to a message.
 func validateNodeModelsStatusMessage(status int) string {
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -353,7 +336,6 @@ func validateNodeModelsStatusMessage(status int) string {
 	}
 }
 
-// validateNodeChatStatusMessage maps a /chat/completions probe status to a message.
 func validateNodeChatStatusMessage(status int) string {
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:

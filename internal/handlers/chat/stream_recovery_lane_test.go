@@ -14,10 +14,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Lane-level pins for the #2713 wiring on the chat handler's own streaming
-// lane (non-executor providers). The executor lane is covered by
-// internal/proxy/executor/stream_recovery_test.go.
-
 func laneStreamServer(t *testing.T, hits *atomic.Int32, continuationBody *string, mu *sync.Mutex) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

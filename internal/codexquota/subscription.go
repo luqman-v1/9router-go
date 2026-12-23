@@ -26,12 +26,8 @@ type Subscription struct {
 	ExpiresAt time.Time
 }
 
-// HasExpiry reports whether the plan carries a known end date.
 func (s Subscription) HasExpiry() bool { return !s.ExpiresAt.IsZero() }
 
-// wireSubscription is the part of the accounts/check envelope this package
-// reads. Both spellings are accepted: the endpoint has returned the snake_case
-// form and, for some accounts, camelCase.
 type wireSubscription struct {
 	Accounts map[string]wireSubscriptionRecord `json:"accounts"`
 }
@@ -66,8 +62,6 @@ func ParseSubscription(body []byte, accountID string) (*Subscription, error) {
 	return parseSubscriptionAt(body, accountID, time.Now())
 }
 
-// parseSubscriptionAt is ParseSubscription with the clock injected so the
-// expired-entitlement rule is testable.
 func parseSubscriptionAt(body []byte, accountID string, now time.Time) (*Subscription, error) {
 	var wire wireSubscription
 	if err := json.Unmarshal(body, &wire); err != nil {
@@ -163,9 +157,6 @@ func parseSubscriptionAt(body []byte, accountID string, now time.Time) (*Subscri
 	return sub, nil
 }
 
-// normalizePlan folds the compact ids the endpoint returns into the tier names
-// the dashboard labels. "chatgptplusplan" and "chatgptplus" are the same seat as
-// "plus", and without this the badge draws the raw id.
 func normalizePlan(plan string) string {
 	lowered := strings.ToLower(strings.TrimSpace(plan))
 	compact := strings.Map(func(r rune) rune {
@@ -233,8 +224,6 @@ func FetchSubscription(ctx context.Context, client *http.Client, accessToken, ac
 	return ParseSubscription(body, accountID)
 }
 
-// firstNonEmpty returns the first value that is not blank after trimming, so a
-// record carrying both spellings of a field reads as one value.
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if s := strings.TrimSpace(v); s != "" {

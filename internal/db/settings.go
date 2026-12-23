@@ -112,7 +112,6 @@ const (
 
 const DefaultFirstTokenGraceMs = 5 * 60 * 1000
 
-// FirstTokenGrace resolves the effective grace period in milliseconds.
 func (c ComboStrategy) FirstTokenGrace() int {
 	if c.FirstTokenGraceMs == nil {
 		return DefaultFirstTokenGraceMs
@@ -511,19 +510,6 @@ func DefaultSettings() *SettingsData {
 	}
 }
 
-// GetSettings reads settings row id = 1 from SQLite settings table.
-//
-// The row is always read, so the answer is never stale. The parsed value is
-// reused when the row content is unchanged: the thinking pass reads the
-// providerThinking override on every request, and parsing the blob plus
-// rebuilding the maps is about half of the read (measured 94.5 µs and 53
-// allocations for the whole read, of which the point query is 47 µs).
-//
-// A read that fails is an error, not a row of defaults: a transient database
-// failure would otherwise silently turn the operator's settings off for the
-// length of the failure — the prompt compression back on, the reasoning
-// override gone — and nothing would say so. A row that does not exist yet is
-// not a failure: that is a fresh install.
 func (r *Repo) GetSettings() (*SettingsData, error) {
 	var rawData string
 	err := r.db.QueryRowContext(context.Background(), `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
@@ -544,10 +530,6 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	return cloneSettings(s), nil
 }
 
-// cloneSettings copies the settings struct so a caller that replaces a field
-// cannot poison the cached value. The maps are copied too: the cache holds
-// the one parsed row, and a caller that writes into a map it was handed would
-// otherwise change the answer every other reader sees.
 func cloneSettings(s *SettingsData) *SettingsData {
 	if s == nil {
 		return nil
@@ -601,10 +583,6 @@ type CavemanScope struct {
 	Level   string `json:"level,omitempty"`
 }
 
-// CavemanScoped resolves the effective Caveman switch and level for one key
-// and model. Precedence is model scope, then key scope, then the global
-// Caveman fields. A model scope key ending in "*" matches every model with
-// that prefix; the exact id always wins over a wildcard.
 func (s *SettingsData) CavemanScoped(keyID, model string) (enabled bool, level string) {
 	if s == nil {
 		return false, ""
@@ -643,10 +621,6 @@ func (s *SettingsData) keyScope(keyID string) CavemanScope {
 	return s.CavemanScopes["key:"+keyID]
 }
 
-// clonePerModelRateLimit deep-copies the per-model cap block. Every other map
-// in SettingsData is copied here, and this one is no exception: the cached
-// settings value is shared, and a caller that wrote into Overrides it was
-// handed would change the answer every other reader sees.
 func clonePerModelRateLimit(s *PerModelRateLimitSettings) *PerModelRateLimitSettings {
 	if s == nil {
 		return nil
@@ -698,8 +672,6 @@ type WebhookEventsConfig struct {
 	MaskCredentials *bool `json:"maskCredentials,omitempty"`
 }
 
-// MaskingEnabled reports whether credential masking is on; the zero value
-// (no stored maskCredentials member) means ON.
 func (e WebhookEventsConfig) MaskingEnabled() bool {
 	return e.MaskCredentials == nil || *e.MaskCredentials
 }
@@ -783,9 +755,6 @@ func cloneProviderThinking(m map[string]ProviderThinking) map[string]ProviderThi
 	return out
 }
 
-// settingsInt coerces a settings value to a non-negative int, treating a
-// missing or wrongly-typed entry as unset. The blob is hand-editable through
-// the backup import, so a string where a number belongs is a real input.
 func settingsInt(v any) int {
 	switch t := v.(type) {
 	case float64:
@@ -800,10 +769,6 @@ func settingsInt(v any) int {
 	return 0
 }
 
-// stringMap coerces a decoded JSON value into map[string]string, skipping
-// anything that is not a string. The settings blob is hand-editable through
-// the backup import, so a wrong type there is a real input, not a bug to
-// panic on.
 func stringMap(v any) map[string]string {
 	raw, ok := v.(map[string]any)
 	if !ok || len(raw) == 0 {

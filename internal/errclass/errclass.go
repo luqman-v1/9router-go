@@ -2,9 +2,6 @@ package errclass
 
 import "strings"
 
-// containsAny reports whether lower contains any of phrases. lower is
-// expected to already be lowercased; the phrase tables are stored lowercase
-// so no per-call allocation is spent normalising either side.
 func containsAny(lower string, phrases []string) bool {
 	for _, p := range phrases {
 		if strings.Contains(lower, p) {
@@ -14,12 +11,6 @@ func containsAny(lower string, phrases []string) bool {
 	return false
 }
 
-// contextWindowPhrases are lowercase substrings that reliably indicate the
-// prompt exceeds the model's context window: OpenAI (context_length_exceeded),
-// Anthropic, Gemini, Bedrock, llama.cpp, Cerebras, vLLM and HuggingFace each
-// word the condition differently, and the list has to cover all of them
-// because a misread here decides whether the chain advances to a larger model
-// or flips the request to a retryable failure.
 var contextWindowPhrases = []string{
 	"context_length_exceeded",
 	"context length exceeded",
@@ -44,18 +35,10 @@ var contextWindowPhrases = []string{
 	"input length and `max_tokens` exceed context limit",
 }
 
-// contextWindowExclusions prevent unrelated "too long" validation errors (for
-// example an oversized `user` field) from being classified as context
-// overflow. The generic positive phrases above would otherwise catch them.
 var contextWindowExclusions = []string{
 	"string_above_max_length",
 }
 
-// rateLimitNotContextPhrases are throttling messages that mention token counts
-// to name the limit ("Rate limit reached ... too many tokens per min"). A rate
-// limit is never a context overflow: the account is fine and a wait clears it,
-// while a real overflow needs a bigger model. Ordering the exclusion before
-// the positive match keeps the shared vocabulary from landing the wrong verdict.
 var rateLimitNotContextPhrases = []string{
 	"rate limit",
 	"rate_limit",
@@ -98,11 +81,6 @@ func LooksLikeContextWindow(body string) bool {
 	return false
 }
 
-// authPhrases are lowercase substrings providers use for credential failures
-// reported under a status other than 401/403. Cloudflare answers an invalid
-// token with HTTP 400 {"errors":[{"code":9106,"message":"Authentication
-// failed"}]}, and gateways frequently hide a 401 behind a 4xx wrapper, so the
-// status alone is not enough to name the credential dead.
 var authPhrases = []string{
 	"authentication failed",
 	"authentication error",
@@ -126,10 +104,6 @@ func LooksLikeAuthError(body string) bool {
 	return containsAny(strings.ToLower(body), authPhrases)
 }
 
-// contentFilterPhrases are lowercase substrings used by OpenAI, Azure,
-// Anthropic, Gemini and Bedrock when a safety system rejects a request. This
-// classification exists so the chain can advance to a provider with a
-// different policy instead of burning the same policy's refusal again.
 var contentFilterPhrases = []string{
 	"content_policy_violation",
 	"content_filter_policy",

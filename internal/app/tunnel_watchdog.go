@@ -8,11 +8,6 @@ import (
 	"9router/proxy/internal/tunnel"
 )
 
-// tunnelSettingFlag returns a gate that reads one boolean from the settings
-// row every time it is asked, so toggling a tunnel in the dashboard takes
-// effect on the watchdog's next tick without a gateway restart. A failed read
-// reports false: a supervisor that acts on a settings read it could not make
-// would restart tunnels against an unknown configuration.
 func tunnelSettingFlag(repo *db.Repo, key string) func() bool {
 	return func() bool {
 		raw, err := repo.GetSettingsRaw()

@@ -9,10 +9,6 @@ import (
 	"time"
 )
 
-// The non-streaming lane: one OpenAI response body in, one Claude Messages
-// body out. It has no session state, so it stands apart from the streaming
-// translator that follows it.
-
 // IsClaudeMessageBody reports whether the body is already an Anthropic
 // Messages response (`type:"message"`, `role:"assistant"`). A Chat Completions
 // body never carries that pair — its discriminator is `object:"chat.completion"`

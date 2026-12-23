@@ -13,12 +13,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// Trust-inbox quota-pressure producer tests (issue #2664). The axis-selection
-// logic is tested against a stub recorder; the end-to-end path drives the real
-// budgetCheck gate over a real repository, so a wiring regression fails here
-// rather than only in the browser.
-
-// stubPressureRecorder captures what the gate hands the inbox.
 type stubPressureRecorder struct {
 	calls []struct {
 		subject string
@@ -37,7 +31,6 @@ func (s *stubPressureRecorder) RecordQuotaPressure(_ context.Context, subject st
 	}{subject, used, cap, kind})
 }
 
-// SpendForKeySince satisfies budget.Reader; the stub never measures spend.
 func (s *stubPressureRecorder) SpendForKeySince(context.Context, string, string) (budget.Spend, error) {
 	return budget.Spend{}, nil
 }
@@ -80,7 +73,6 @@ func TestRecordQuotaTrustEventsPicksDominantAxis(t *testing.T) {
 	})
 }
 
-// trustInboxTestRepo opens a real schema over a throwaway SQLite file.
 func trustInboxTestRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	conn, err := db.OpenDatabase(filepath.Join(t.TempDir(), "trust-inbox.sqlite"))

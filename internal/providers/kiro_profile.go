@@ -9,9 +9,6 @@ const (
 	KiroDefaultProfileARNSocial    = "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK"
 )
 
-// kiroAccountBoundAuth lists auth methods whose profile is tied to one account
-// or token. The shared default ARN belongs to another account for these and
-// makes CodeWhisperer answer 403, so they never fall back to it.
 var kiroAccountBoundAuth = map[string]bool{
 	"api_key":      true,
 	"idc":          true,

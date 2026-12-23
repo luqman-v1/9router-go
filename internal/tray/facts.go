@@ -25,15 +25,10 @@ func Gather(port int) Facts {
 	return f
 }
 
-// daemonPID is the verified daemon PID, or 0. Exposed for the platform files.
 func daemonPID() int { return daemon.RunningPID() }
 
-// portFromConfig is the configured listen port, shared with daemonLocalURL.
 func portFromConfig() int { return config.LoadConfig().Port }
 
-// portBusy reports whether anything is listening, and attributes the listener
-// when the pid file explains it. A busy port with no verified daemon is exactly
-// the PortConflict case.
 func portBusy(port int) (bool, int) {
 	if !dialable(port) {
 		return false, 0
@@ -46,8 +41,6 @@ func portBusy(port int) (bool, int) {
 	return true, 0
 }
 
-// dialable is a TCP connect with a short budget: enough to know something is
-// listening on loopback, short enough not to stall the menu.
 func dialable(port int) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()

@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// countingPusher records the pushes it was asked to make.
 type countingPusher struct {
 	calls  atomic.Int32
 	status atomic.Value // string
@@ -242,7 +241,6 @@ func TestNilLoopIsInert(t *testing.T) {
 	loop.Run(context.Background())
 }
 
-// waitFor polls cond until it holds or the deadline passes.
 func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

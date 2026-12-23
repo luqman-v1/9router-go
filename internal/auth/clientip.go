@@ -33,7 +33,6 @@ func ParseCIDRList(raw string) []netip.Prefix {
 	return list
 }
 
-// defaultCloudflareCIDRStrings are the standard Cloudflare CIDR ranges.
 var defaultCloudflareCIDRStrings = []string{
 	"173.245.48.0/20",
 	"103.21.244.0/22",
@@ -59,7 +58,6 @@ var defaultCloudflareCIDRStrings = []string{
 	"2c0f:f248::/32",
 }
 
-// defaultTrustedCIDRStrings are the default loopback and private ranges.
 var defaultTrustedCIDRStrings = []string{
 	"127.0.0.0/8",
 	"10.0.0.0/8",
@@ -81,9 +79,6 @@ func parsePrefixList(cidrs []string) []netip.Prefix {
 	return res
 }
 
-// The constant lists are parsed once; LoginClientIP/ClientCountry sit on the
-// request hot path and used to re-parse them per call (issue #2837). The
-// returned slices are shared — callers must not mutate them.
 var (
 	cfCIDRsOnce        sync.Once
 	cfCIDRsParsed      []netip.Prefix
@@ -103,9 +98,6 @@ func DefaultTrustedProxies() []netip.Prefix {
 	return defaultTrustParsed
 }
 
-// trustedProxiesFor memoizes the last TRUSTED_PROXIES parse keyed by its raw
-// value: production sets the env once per process, so only a value change
-// (tests flipping env vars) re-parses.
 var (
 	trustedProxiesMu   sync.Mutex
 	trustedProxiesKey  string

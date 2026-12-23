@@ -16,10 +16,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Fetch seam: the leaderboard HTTP reads behind one function variable so
-// tests inject fixtures and never dial the network (api.wulong.dev and the
-// Hugging Face datasets-server are untestable in unit tests).
-
 // FetchLeaderboards resolves both configured leaderboards. The live
 // implementation reads the primary scraper API first and, only when it
 // yields no usable board, the official Hugging Face dataset — sources are
@@ -55,16 +51,12 @@ func usableBoards(boards ArenaLeaderboardMap) bool {
 	return false
 }
 
-// leaderboardHTTPClient is the pooled client both sources share; nothing in
-// a sync is latency-sensitive enough to justify per-request clients.
 var leaderboardHTTPClient = &http.Client{
 	Timeout: 30 * time.Second,
 }
 
-// wulongURL is the primary Arena leaderboard API (OmniRoute ARENA_ELO_API_BASE).
 const wulongURL = "https://api.wulong.dev/arena-ai-leaderboards/v1/leaderboard"
 
-// fetchCategories are the leaderboards the sync reads (FETCH_CATEGORIES).
 var fetchCategories = []string{"text", "code"}
 
 func fetchWulong(ctx context.Context) (ArenaLeaderboardMap, error) {
@@ -109,9 +101,6 @@ func fetchWulongCategory(ctx context.Context, category string) (ArenaLeaderboard
 	return board, nil
 }
 
-// HF dataset fallback (OmniRoute arenaEloHfSource.ts): the official
-// lmarena-ai/leaderboard-dataset through the datasets-server, mapped onto the
-// same shape the transform consumes ("overall" → text, "coding" → code).
 const (
 	hfFilterURL  = "https://datasets-server.huggingface.co/filter"
 	hfDataset    = "lmarena-ai/leaderboard-dataset"
@@ -119,7 +108,6 @@ const (
 	hfMaxPages   = 10
 )
 
-// hfCategoryMap: HF dataset category → leaderboard name.
 var hfCategoryMap = map[string]string{"overall": "text", "coding": "code"}
 
 type hfRow struct {
@@ -234,11 +222,6 @@ func lo0(s *string) string {
 	return *s
 }
 
-// slugifyArenaDisplayName turns an Arena display name into a model id
-// (OmniRoute slugifyArenaDisplayName): "Claude Opus 5.5 (High)" →
-// "claude-opus-5.5-high". A recognised effort word in the trailing
-// parentheses folds into the id; any other parenthetical (a harness
-// annotation) is dropped.
 func slugifyArenaDisplayName(displayName string) string {
 	name := strings.TrimSpace(displayName)
 	effort := ""
@@ -256,7 +239,6 @@ func slugifyArenaDisplayName(displayName string) string {
 	return base
 }
 
-// envInt reads an integer env var, falling back to def when unset or malformed.
 func envInt(name string, def int) int {
 	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -266,8 +248,6 @@ func envInt(name string, def int) int {
 	return def
 }
 
-// kvScope is the namespace the sync's own bookkeeping lives in: the failure
-// backoff stamp and the last error (OmniRoute's key_value["arena_elo"] rows).
 const kvScope = "model_intelligence"
 
 // backoffWindow is how long a failed sync suppresses retries: a quarter of
@@ -277,8 +257,6 @@ func backoffWindow() time.Duration {
 	return time.Duration(SyncIntervalMs()) * time.Millisecond / 4
 }
 
-// syncMu serialises sync passes: the periodic job and a manual POST can
-// never interleave (OmniRoute syncInProgress).
 var syncMu sync.Mutex
 
 // Sync runs one fetch → transform → refresh pass. All failures are

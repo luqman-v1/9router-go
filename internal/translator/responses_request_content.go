@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-// and any other part is forwarded untouched.
 func convertResponsesContent(raw jsontext.Value) (jsontext.Value, error) {
 	if len(raw) == 0 {
 		return raw, nil
@@ -56,8 +55,6 @@ func convertResponsesContent(raw jsontext.Value) (jsontext.Value, error) {
 	return out, nil
 }
 
-// responsesReasoningText reads the visible text of a reasoning item. Only the
-// summary counts: encrypted_content is continuity data, not displayable text.
 func responsesReasoningText(item ResponsesInputItem) string {
 	if len(item.Summary) > 0 {
 		if txt := joinNonEmptyText(item.Summary); txt != "" {
@@ -79,9 +76,6 @@ func responsesReasoningText(item ResponsesInputItem) string {
 	return ""
 }
 
-// toolCallArguments renders the argument payload for a Chat tool call. A custom
-// tool carries its freeform program in `input`, which is wrapped so the Chat
-// side still receives a JSON arguments string.
 func toolCallArguments(item ResponsesInputItem, itemType string) string {
 	if itemType != responsesItemCustomToolCall {
 		return item.Arguments
@@ -102,8 +96,6 @@ func toolCallArguments(item ResponsesInputItem, itemType string) string {
 	return string(item.Input)
 }
 
-// rawToJSONString renders a scalar-or-object field as a JSON string, leaving a
-// string value untouched.
 func rawToJSONString(raw jsontext.Value) any {
 	if len(raw) == 0 {
 		return ""

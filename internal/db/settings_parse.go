@@ -10,12 +10,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// parseSettings parses the settings row. The bool is false when the blob is
-// not readable.
-//
-// The row is one JSON blob with one section per feature, so the work is split
-// into one function per section: a single function with sixty conditionals
-// hides the field a section forgot to read.
 func parseSettings(rawData string) (*SettingsData, bool) {
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
@@ -51,10 +45,6 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	return s, true
 }
 
-// applyHooks reads the operator's pre-call and post-call hook lists
-// (issue #2715). A stored entry without a URL is dropped: it could only ever
-// fail its dial, and a hook that does nothing while sitting on the settings
-// page is a silent lie.
 func applyHooks(s *SettingsData, raw map[string]any) {
 	s.PreCallHooks = readHookList(raw["preCallHooks"])
 	s.PostCallHooks = readHookList(raw["postCallHooks"])
@@ -92,9 +82,6 @@ func readHookList(v any) []HookConfig {
 	return out
 }
 
-// applyStreamRecoverySettings reads the transparent stream-recovery switches
-// (issue #2713). Both are opt-in: the holdback costs TTFT, so a settings row
-// that never named them keeps them off.
 func applyStreamRecoverySettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["streamRecoveryEnabled"].(bool); ok {
 		s.StreamRecoveryEnabled = v
@@ -104,12 +91,6 @@ func applyStreamRecoverySettings(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyDefaultKeyBudgetSettings reads the copy-on-create budget pair
-// (issue #2724). The parse is the pair's only read path — the settings API
-// writes the raw JSON and a backup import can too — so the period vocabulary
-// is enforced here: a stored value outside daily|weekly|monthly|total reads as
-// absent, and the engine's monthly fallback never has to guess what a typo
-// meant.
 func applyDefaultKeyBudgetSettings(s *SettingsData, raw map[string]any) {
 	if n, ok := raw["defaultKeyBudgetMicros"].(float64); ok && n > 0 {
 		s.DefaultKeyBudgetMicros = int64(n)
@@ -122,10 +103,6 @@ func applyDefaultKeyBudgetSettings(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyWebhookSettings reads the outbound webhook notification block
-// (issues #2665, #2684). The events object merges member by member, so a
-// payload that names only one flag keeps the stored flags beside it; a
-// stored row that never named maskCredentials keeps the default (masking on).
 func applyWebhookSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["webhookEnabled"].(bool); ok {
 		s.WebhookEnabled = v
@@ -200,8 +177,6 @@ func applySystemPromptPresets(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// presetPairs reads a preset's example turns. An absent or empty list is a
-// preset with no pairs; a list with an incomplete pair is refused.
 func presetPairs(v any) ([]SystemPromptPair, bool) {
 	arr, ok := v.([]any)
 	if !ok || len(arr) == 0 {
@@ -223,11 +198,6 @@ func presetPairs(v any) ([]SystemPromptPair, bool) {
 	return pairs, true
 }
 
-// applyUserModelPricing reads the operator price overlay (OmniRoute
-// catalogUserPricing.ts pricing source `user`): provider -> model ->
-// {input, output, cached, cache_creation}, the four numeric fields the spec
-// prices. A row that carries none of them is dropped rather than stored as a
-// zero price that would silently cost every request on that model nothing.
 func applyUserModelPricing(s *SettingsData, raw map[string]any) {
 	up, ok := raw["userModelPricing"].(map[string]any)
 	if !ok {
@@ -276,8 +246,6 @@ func applyUserModelPricing(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyAutoBackup reads the daily snapshot knobs. The keep count is clamped
-// at use, not here, so the stored row stays what the operator wrote.
 func applyAutoBackup(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["autoBackupEnabled"].(bool); ok {
 		s.AutoBackupEnabled = v
@@ -287,9 +255,6 @@ func applyAutoBackup(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyPerModelRateLimit reads the per-model cap block. A value outside its
-// clamp is kept as given here and clamped at use, so the stored row stays what
-// the operator wrote instead of being silently rewritten on every read.
 func applyPerModelRateLimit(s *SettingsData, raw map[string]any) {
 	vm, ok := raw["perModelRateLimit"].(map[string]any)
 	if !ok {
@@ -328,9 +293,6 @@ func applyPerModelRateLimit(s *SettingsData, raw map[string]any) {
 	s.PerModelRateLimit = cfg
 }
 
-// applyCavemanScopes reads the per-key / per-model Caveman overrides. An
-// unset switch or level keeps inheriting the scope below it, so a scope that
-// names only one field is a valid partial override.
 func applyCavemanScopes(s *SettingsData, raw map[string]any) {
 	scopesRaw, ok := raw["cavemanScopes"].(map[string]any)
 	if !ok || len(scopesRaw) == 0 {
@@ -359,8 +321,6 @@ func applyCavemanScopes(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyTotalRequestTimeout reads the end-to-end request bound. A negative value
-// is stored as 0 (off) rather than as a request that may run for no time.
 func applyTotalRequestTimeout(s *SettingsData, raw map[string]any) {
 	if ms, ok := raw[TotalRequestTimeoutSetting].(float64); ok {
 		if ms < 0 {
@@ -376,8 +336,6 @@ func applySeatAttemptBudget(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyComboMemberAttemptCap reads the member attempt cap. A negative value is
-// stored as 0 (off) rather than as a member that may send nothing.
 func applyComboMemberAttemptCap(s *SettingsData, raw map[string]any) {
 	if cap, ok := raw["comboMemberAttemptCap"].(float64); ok {
 		if cap < 0 {
@@ -427,19 +385,12 @@ func applyRTKSettings(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyBudgetReservationSettings reads the in-flight reservation toggle
-// (issue #2720). Default on, so only a stored true disables it; the read is
-// per request, which is what makes an operator's flip take effect live.
 func applyBudgetReservationSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["budgetReservationDisabled"].(bool); ok {
 		s.BudgetReservationDisabled = v
 	}
 }
 
-// applyTagBudgetSettings parses the per-tag spend ceilings (#2716). A tag
-// key is stored normalized (trimmed, lowercased) to match the ledger column's
-// members; an entry that arms no ceiling is dropped so a typo reads as absent
-// rather than as a budget that never fires.
 func applyTagBudgetSettings(s *SettingsData, raw map[string]any) {
 	m, ok := raw["tagBudgets"].(map[string]any)
 	if !ok || len(m) == 0 {
@@ -472,11 +423,6 @@ func applyTagBudgetSettings(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyModelBudgetSettings parses the per-model spend ceilings (issue #2718).
-// An entry key names a model exactly or as a glob in the same spelling the
-// operator wrote — matching is case-insensitive at the gate, so the key is
-// only trimmed here. An entry that arms no ceiling is dropped so a typo reads
-// as absent rather than as a budget that never fires.
 func applyModelBudgetSettings(s *SettingsData, raw map[string]any) {
 	m, ok := raw["modelBudgets"].(map[string]any)
 	if !ok || len(m) == 0 {
@@ -674,10 +620,6 @@ func applyFallbackSettings(s *SettingsData, raw map[string]any) {
 	}
 }
 
-// applyCodexPlanOrder reads the two Codex plan-order keys. The tier list is
-// normalized on read as well as on write: the row is hand-editable through the
-// settings API, and an unknown label would rank nothing while still being
-// echoed back to the dashboard as if it were configured.
 func applyCodexPlanOrder(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["codexPlanOrderEnabled"].(bool); ok {
 		s.CodexPlanOrderEnabled = v

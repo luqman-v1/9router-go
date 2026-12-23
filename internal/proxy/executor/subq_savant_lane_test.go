@@ -14,13 +14,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// subqSavantToolHistory is the request shape that made the gate answer
-// 400 validation_error on `input/4/output`: a Chat Completions body whose
-// assistant turn called a tool and whose two `tool` messages carry the
-// results in content. The gate converts tool messages into
-// function_call_output items and rejects the missing/unsupported output, so
-// the model must be served on /responses, where the converter emits a plain
-// string output.
 const subqSavantToolHistory = `{
 	"model":"oc/subq-savant-1.4-free",
 	"stream":false,
@@ -36,8 +29,6 @@ const subqSavantToolHistory = `{
 	]
 }`
 
-// assertSubqSavantResponsesBody checks the wire body is Responses-shaped and
-// every tool result carries its text in output (the field the gate validates).
 func assertSubqSavantResponsesBody(t *testing.T, body []byte) {
 	t.Helper()
 	var parsed map[string]any
@@ -361,8 +352,6 @@ func TestForwardOpencode_DynamicResponsesOnlyModelUsesResponsesLane(t *testing.T
 	}
 }
 
-// chatWebSearchStream is one chat-completion SSE turn whose only tool call is
-// the gate's builtin websearch.
 func chatWebSearchStream() string {
 	return "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"call_web_1\",\"type\":\"function\",\"index\":0,\"function\":{\"name\":\"websearch\",\"arguments\":\"{\\\"query\\\":\\\"koko seto jozjiz\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"
 }

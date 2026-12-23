@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-// Per-provider spend budget (issue #2689), operator surface: the PUT accepts
-// the cost-budget fields with the same merge semantics as the counts, and the
-// GET carries the state the dispatch gate enforces so a dashboard that shows
-// "approaching" and a gateway that warns cannot disagree.
-
 type nodeCostBudgetView struct {
 	CostLimitMicros   int64  `json:"costLimitMicros"`
 	CostPeriod        string `json:"costPeriod"`

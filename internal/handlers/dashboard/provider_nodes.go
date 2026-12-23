@@ -42,7 +42,6 @@ type ProviderNodeResponse struct {
 	Limits *ProviderNodeLimitsResponse `json:"limits,omitempty"`
 }
 
-// HandleGetProviderNodes handles GET /api/provider-nodes.
 func (h *DashboardHandler) HandleGetProviderNodes(w http.ResponseWriter, r *http.Request) {
 	nodes, err := h.Repo.GetProviderNodes()
 	if err != nil {
@@ -124,7 +123,6 @@ func (h *DashboardHandler) HandleGetProviderNodes(w http.ResponseWriter, r *http
 	})
 }
 
-// HandleDeleteProviderNode handles DELETE /api/provider-nodes/{id}.
 func (h *DashboardHandler) HandleDeleteProviderNode(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -196,7 +194,6 @@ func (h *DashboardHandler) providerNodePrefixConflict(prefix, excludeID string) 
 	return ""
 }
 
-// providerNodeName is the label shown to the operator for a node.
 func providerNodeName(n *models.ProviderNode) string {
 	if n != nil && n.Name != nil && strings.TrimSpace(*n.Name) != "" {
 		return *n.Name

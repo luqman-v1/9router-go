@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-// S1–S3 from docs/specs/client-schema-matrix.md §8.4, run over every adapter.
-// Per-adapter tests live beside their adapter; these are the ones that would
-// catch a client added to the registry without the same care.
-
-// fixtureFor returns a config for the client that already holds a key this
-// package does not own, so S2 has something to check survives.
 func fixtureFor(id string) string {
 	switch id {
 	case "claude", "opencode", "droid", "crush", "kilo", "pi":

@@ -39,11 +39,6 @@ func (h *DashboardHandler) HandleGetConnectionModels(w http.ResponseWriter, r *h
 	})
 }
 
-// writeConnectionModels is HandleGetConnectionModels with the connection id
-// already resolved. The split exists because model sync (POST
-// /api/models/sync) needs the same discovery for a connection it selected
-// itself, and a second copy of this provider-by-provider chain would be free
-// to drift from the one the dashboard imports models with (#179).
 func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.Request, id string) {
 	// A 401 this handler writes is never the dashboard's own session expiry —
 	// the auth middleware answers that before this handler runs. It is an
@@ -713,9 +708,6 @@ func (m *modelsNotSessionError) WriteHeader(code int) {
 // Upstream: open-sse/services/clinepassModels.js (v0.5.91).
 const clineFreeTierEndpoint = "https://api.cline.bot/api/v1/ai/cline/recommended-models"
 
-// clineFreeTierModels returns the recommended-models feed's free[] tier, or nil
-// on any failure — the tier is additive, so a dead feed must not break the
-// catalogue the caller already has.
 func clineFreeTierModels(ctx context.Context) []any {
 	status, body, err := validateProbeDo(
 		ctx, http.MethodGet, clineFreeTierEndpoint,
@@ -747,9 +739,6 @@ func clineFreeTierModels(ctx context.Context) []any {
 	return out
 }
 
-// mergeClineFreeTier appends the free-tier entries the catalogue is missing.
-// First writer wins on a shared id, so anything the two sources agree on keeps
-// the catalogue's own entry.
 func mergeClineFreeTier(catalogue, free []any) []any {
 	if len(free) == 0 {
 		return catalogue
@@ -862,9 +851,6 @@ func fetchMiniMaxDashboardModels(ctx context.Context, token string) ([]any, stri
 	return out, ""
 }
 
-// fetchMiniMaxFeedItems reads one MiniMax feed into id/name maps. Any failure
-// — transport, non-200, malformed body — yields nil so the other feed (or the
-// static fallback) decides.
 func fetchMiniMaxFeedItems(ctx context.Context, url string, headers map[string]string) []map[string]any {
 	status, body, err := validateProbeDo(ctx, http.MethodGet, url, headers, nil)
 	if err != nil || status != http.StatusOK {

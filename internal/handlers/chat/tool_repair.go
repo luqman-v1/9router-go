@@ -55,7 +55,6 @@ func repairToolCallIDsInMap(body map[string]any) {
 	}
 }
 
-// repairToolCallIDsInJSON repairs missing tool_call_id directly on raw JSON body if it contains messages.
 func repairToolCallIDsInJSON(body []byte) []byte {
 	if !toolCallIDsNeedRepair(body) {
 		return body
@@ -73,16 +72,6 @@ func repairToolCallIDsInJSON(body []byte) []byte {
 	return body
 }
 
-// toolCallIDsNeedRepair reports whether the body's messages contain a repair the
-// map walk would perform: an assistant tool_call with an empty id, or a
-// role:"tool" message with no tool_call_id.
-//
-// It decodes only the fields the repair touches. The generic map[string]any
-// decode it replaces allocated 17.8KB and 311 objects for a twelve-turn request
-// whose tool calls all carry ids — answering one yes/no question before the
-// caller re-parses and re-serializes the body anyway (handleSingleModel builds
-// its own map from this body and marshals that), so the byte order this function
-// returns never reaches the wire, only the values do.
 func toolCallIDsNeedRepair(body []byte) bool {
 	var req struct {
 		Messages []struct {

@@ -15,10 +15,6 @@ import (
 	sqlite "modernc.org/sqlite"
 )
 
-// The global connection and its open error, guarded by dbMu. OpenDatabase has
-// no meaningful failure mode once the path is validated, so a bool would carry
-// no information the error does not. The engine is derived from the handle's
-// driver by CurrentEngine so it cannot go stale.
 var (
 	dbMu       sync.Mutex
 	dbInstance *sql.DB
@@ -34,10 +30,6 @@ const (
 	EnginePostgres Engine = "postgres"
 )
 
-// Connection pool defaults for PostgreSQL. Larger than SQLite's pool because
-// a PG backend shares buffers across connections instead of holding a private
-// page cache per conn (see sqliteCacheSizeKB). Overridable via env so operators
-// can tune for their workload without rebuilding.
 const (
 	pgDefaultMaxOpenConns = 50
 	pgDefaultMaxIdleConns = 10
@@ -51,10 +43,6 @@ const (
 	envDBMaxIdleConns     = "DB_MAX_IDLE_CONNS"
 )
 
-// detectEngine picks the driver from the DSN shape: a postgres:// or
-// postgresql:// prefix means PostgreSQL (driver "pgx"), anything else is a
-// SQLite file path. This is the only routing decision the gateway makes on
-// DSN inspection — provider/model routing never uses it.
 func detectEngine(dsn string) Engine {
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 		return EnginePostgres
@@ -62,10 +50,6 @@ func detectEngine(dsn string) Engine {
 	return EngineSQLite
 }
 
-// pgPoolConns reads the operator-tunable pool sizes from the environment,
-// falling back to the PRD §4.3 defaults when unset or unparseable. Values are
-// clamped to sane upper bounds so a typo like DB_MAX_CONNS=50000 on a small
-// box cannot exhaust file descriptors or PG's max_connections.
 func pgPoolConns() (maxOpen, maxIdle int) {
 	maxOpen, maxIdle = pgDefaultMaxOpenConns, pgDefaultMaxIdleConns
 	if v, err := strconv.Atoi(os.Getenv(envDBMaxOpenConns)); err == nil && v > 0 {
@@ -234,52 +218,10 @@ func CurrentEngine() Engine {
 	return engineOfHandle(dbInstance)
 }
 
-// sqliteMaxOpenConns is the connection pool size. It is what turns a
-// per-connection page cache into a process-wide one: SQLite applies cache_size
-// to each connection separately, so the memory ceiling is this times
-// sqliteCacheSizeKB.
 const sqliteMaxOpenConns = 4
 
-// sqliteCacheSizeKB caps SQLite's page cache per connection, in kibibytes
-// (a negative cache_size). The process-wide ceiling is this times
-// sqliteMaxOpenConns — 32 MB at 4 connections.
-//
-// The limit exists because of what this gateway deletes. requestDetails holds
-// ~20 KB of payload per row (MaxLoggedMessages x MaxMessageContentLen of
-// request text plus MaxResponseContentLen of response text), and the retention
-// loop deletes it in chunks. Measured against 40k such rows — half of them
-// past the retention window — the prune pass drove the process working set from
-// 44 MB to 161 MB, and it never came back down: the freed pages are handed to
-// the OS lazily, so a gateway that has pruned once keeps the high-water mark for
-// its lifetime. That memory is not the Go heap either (heapAlloc stayed at
-// 0.2 MB throughout); it is the page cache SQLite holds in C.
-//
-// At -2000 the same prune peaks at 17 MB, and the reads it serves do not
-// measurably suffer. Against a 400k-row usageHistory ledger, a 24h window fold
-// — what the dashboard polls every five seconds — cost 113 ms cold and 35 ms
-// warm at -64000, against 83 ms cold and 72 ms warm here: the cold path is
-// faster, because a 64 MB cache has to be filled before it is warm at all, and
-// the warm path gives up ~37 ms once per poll. Appends are unaffected (6.1 ms
-// vs 6.7 ms per 100-row transaction, inside the noise of a write path that is
-// dominated by waiting on the provider). The watermark seek the delta cache
-// leans on is a covering-index seek and stays at 0.0 ms either way.
-//
-// 8 MB per connection rather than SQLite's 2 MB default is deliberate headroom
-// for the window fold, which is the one read that benefits measurably from a
-// warm cache. It is still an eighth of what 64 MB per connection cost.
 const sqliteCacheSizeKB = -8000
 
-// sqliteDSN appends the per-connection PRAGMAs to path as driver query
-// parameters so modernc.org/sqlite applies them to every connection it opens.
-//
-// busy_timeout is critical in WAL mode: without it a pooled connection that
-// loses the write race returns SQLITE_BUSY immediately instead of waiting.
-// foreign_keys keeps integrity enforced on every connection; the schema
-// declares no FOREIGN KEY constraints today, so this only closes the gap where
-// 3 of 4 connections silently skipped enforcement.
-//
-// journal_mode is intentionally absent — it is a persistent file-header
-// property, so OpenDatabase sets it separately after opening.
 func sqliteDSN(path string) string {
 	pragmas := []string{
 		"busy_timeout(5000)",

@@ -43,8 +43,6 @@ type antigravityQueue struct {
 	waiting int
 }
 
-// errAntigravityQueueFull reports a call refused because the queue behind the
-// single slot is already at antigravityQueueDepth.
 var errAntigravityQueueFull = errors.New("antigravity connection queue is full")
 
 func acquireAntigravitySlot(ctx context.Context, connectionID string) (func(), error) {
@@ -152,10 +150,6 @@ func admitAntigravity(ctx context.Context, connectionID string) (release func(),
 	}, nil
 }
 
-// recordAntigravityOutcome charges the attempt's result to the per-connection
-// backoff and breaker. A 2xx resets everything (only a real successful response
-// releases the breaker — never a token refresh). 403/429 widen the backoff and
-// may open the breaker; a 403 TOS_VIOLATION bypasses both entirely (#996).
 func recordAntigravityOutcome(connectionID string, status int, body []byte) {
 	if connectionID == "" {
 		return
@@ -169,8 +163,6 @@ func recordAntigravityOutcome(connectionID string, status int, body []byte) {
 	}
 }
 
-// closeAntigravityState drops a connection's breaker/backoff state. Called on
-// connection delete and re-authentication so nothing leaks.
 func closeAntigravityState(connectionID string) {
 	if connectionID == "" {
 		return

@@ -67,7 +67,6 @@ func TestStreamPassesThroughProviderErrorEnvelope(t *testing.T) {
 	}
 }
 
-// sseDataLines extracts the payload of every "data:" frame in an SSE body.
 func sseDataLines(t *testing.T, body []byte) []string {
 	t.Helper()
 	var payloads []string

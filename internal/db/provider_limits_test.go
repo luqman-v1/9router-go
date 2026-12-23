@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// seedProviderNode inserts a custom provider node row so its limit columns have
-// a row to live on.
 func seedProviderNode(t *testing.T, repo *Repo, id, name string) {
 	t.Helper()
 	if _, err := repo.CreateProviderNode(id, "openai-compatible", name,
@@ -18,8 +16,6 @@ func seedProviderNode(t *testing.T, repo *Repo, id, name string) {
 	}
 }
 
-// providerNodeHasColumn reports whether providerNodes carries the column, probed
-// through pragma_table_info rather than by parsing a CREATE statement.
 func providerNodeHasColumn(t *testing.T, repo *Repo, column string) bool {
 	t.Helper()
 	var count int

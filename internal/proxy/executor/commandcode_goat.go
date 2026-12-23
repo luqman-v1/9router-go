@@ -14,27 +14,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// Command Code's documented Provider API (https://commandcode.ai/docs/provider)
-// is a different product surface from the `commandcode` provider beside it.
-// That entry speaks the CLI's internal /alpha/generate envelope with spoofed
-// CLI identity headers, because it predates the public API. This provider is
-// the documented one: standard OpenAI and Anthropic schemas, three lanes, no
-// identity spoofing, and the same key.
-//
-//	/provider/v1/chat/completions  OpenAI Chat Completions
-//	/provider/v1/responses         OpenAI Responses
-//	/provider/v1/messages          Anthropic Messages
-//
-// The lane is a property of the MODEL, not a preference: the live catalogue
-// publishes each id's routes in supported_endpoints, and
-// providers.commandcodeGoatModelFormats is that declaration. Sending a Claude
-// id to /chat/completions answers
-//
-//	400 {"code":"unsupported_model","message":"Model \"…\" must be called via
-//	/provider/v1/messages (Anthropic Messages shape)."}
-//
-// and the reverse is refused the same way, so routing follows the feed.
-
 const (
 	commandcodeGoatChatPath      = "/chat/completions"
 	commandcodeGoatResponsesPath = "/responses"
@@ -87,9 +66,6 @@ func commandcodeGoatModel(body []byte) string {
 	return stripOpenCodePrefix(reqObj.Model, "commandcode-goat", "cmc-goat")
 }
 
-// commandcodeGoatBaseURL resolves the https://api.commandcode.ai/provider/v1
-// prefix of the connection's base URL: the registry default, a connection
-// override, or whichever lane the saved URL already named.
 func commandcodeGoatBaseURL(cfg *providers.ProviderConfig) string {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	for _, lane := range []string{commandcodeGoatChatPath, commandcodeGoatResponsesPath, commandcodeGoatMessagesPath} {
@@ -125,9 +101,6 @@ func commandcodeGoatHeaders(req *Request) map[string]string {
 	return headers
 }
 
-// commandcodeGoatZDR reports whether the connection asked for zero data
-// retention. It is read from providerSpecificData so the opt-in travels with
-// the account rather than with the process.
 func commandcodeGoatZDR(connData map[string]any) bool {
 	if connData == nil {
 		return false
@@ -143,8 +116,6 @@ func commandcodeGoatZDR(connData map[string]any) bool {
 	return false
 }
 
-// forwardCommandcodeGoatChat serves /provider/v1/chat/completions: the plain
-// OpenAI lane, so an OpenAI client's body travels untouched.
 func forwardCommandcodeGoatChat(w http.ResponseWriter, req *Request, cleanModel string) error {
 	body := req.Body
 	if translator.IsResponsesClient(reqCtx(req)) {
@@ -178,10 +149,6 @@ func forwardCommandcodeGoatChat(w http.ResponseWriter, req *Request, cleanModel 
 	return jsonResponse(req.Ctx, w, resp.Body, req.TranslateResp, req.ResponseBuf)
 }
 
-// forwardCommandcodeGoatResponses serves /provider/v1/responses. The docs say a
-// Responses client's tool array passes through as sent, so a Responses caller
-// is relayed untouched; a Chat caller is converted, because the Responses
-// endpoint has no other entry point.
 func forwardCommandcodeGoatResponses(w http.ResponseWriter, req *Request, cleanModel string) error {
 	body := req.Body
 	if !translator.IsResponsesClient(reqCtx(req)) {
@@ -211,10 +178,6 @@ func forwardCommandcodeGoatResponses(w http.ResponseWriter, req *Request, cleanM
 	return handleCodexStream(w, req, resp.Body)
 }
 
-// forwardCommandcodeGoatMessages serves /provider/v1/messages. A /v1/messages
-// caller already speaks the wire (the handler keeps its body Claude-shaped for a
-// model that declares the Messages target, see executor.ServesMessagesEndpoint);
-// every other caller is converted.
 func forwardCommandcodeGoatMessages(w http.ResponseWriter, req *Request, cleanModel string) error {
 	body := req.Body
 	switch {
@@ -249,8 +212,6 @@ func forwardCommandcodeGoatMessages(w http.ResponseWriter, req *Request, cleanMo
 	return handleClaudeMessagesNonStream(w, req, resp.Body)
 }
 
-// validCommandcodeSessionID reports whether id satisfies Command Code's
-// CommandCode-Session-Id contract (1..256 printable ASCII, not "null"/"undefined").
 func validCommandcodeSessionID(id string) bool {
 	if id == "" || id == "null" || id == "undefined" || len(id) > 256 {
 		return false
@@ -260,7 +221,6 @@ func validCommandcodeSessionID(id string) bool {
 	}) < 0
 }
 
-// commandcodeGoatDial posts one already-shaped body to one lane.
 func commandcodeGoatDial(ctx context.Context, req *Request, url string, body []byte) (*http.Response, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
@@ -305,16 +265,6 @@ func commandcodeGoatDial(ctx context.Context, req *Request, url string, body []b
 	return resp, nil
 }
 
-// sanitizeCommandcodeGoatChatBody cleans up OpenAI chat request bodies before sending to
-// /provider/v1/chat/completions. The Command Code Provider API strictly validates message
-// content: null, missing, or empty content on user/system roles is rejected with HTTP 400
-// (tool messages accept ""), and foreign block types (like tool_result from mixed-combo
-// translation) must be serialized to plain text. The lane answers 400 to the
-// OpenAI reasoning_effort "none", and its own "off" is refused by every model
-// that cannot turn thinking off (muse-ember), so "none" is dropped and the
-// model runs at its default.
-// shortcut: the live catalog does not say which models accept "off"; send
-// "off" per model once it does.
 func sanitizeCommandcodeGoatChatBody(body []byte) []byte {
 	var reqMap map[string]any
 	if err := json.Unmarshal(body, &reqMap); err != nil {

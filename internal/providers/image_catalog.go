@@ -2,24 +2,6 @@ package providers
 
 import "strings"
 
-// Image model discovery for GET /v1/models/image.
-//
-// The listing used to answer one entry per image-capable PROVIDER, with the
-// provider id as the model id ("xai", "fal-ai"). That id is not addressable:
-// POST /v1/images/generations resolves "{provider}/{model}" and answers 400
-// "could not resolve model: xai" for the bare alias, so the discovery output
-// could not be fed back into the endpoint it was advertising. Publishing the
-// provider's actual image models costs one catalog read and makes the listing
-// round-trippable.
-//
-// Detection is by marker rather than an explicit allowlist on purpose: a new
-// image model from any provider is picked up without a second edit here. The
-// markers are ordered longest-first for readability only; matches are
-// substring, so there is no precedence to get wrong.
-
-// imageModelMarkers identify catalog entries that generate images rather than
-// chat text. Kept as markers rather than an explicit list so a new image model
-// from any provider is picked up without a second edit.
 var imageModelMarkers = []string{
 	"imagen", "image", "dall-e", "gpt-image", "flux", "stable-diffusion",
 	"stable-image", "sd3", "sd35", "seedance", "seedream", "recraft",

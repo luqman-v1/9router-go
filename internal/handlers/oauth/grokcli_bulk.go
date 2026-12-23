@@ -76,7 +76,6 @@ func (item *GrokCliImportItem) GetName() string {
 	return item.Name
 }
 
-// parseGrokCliBulkJSON parses flexible JSON inputs (array, wrapped object, or concatenated objects).
 func parseGrokCliBulkJSON(raw []byte) ([]map[string]any, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" {
@@ -129,7 +128,6 @@ func parseGrokCliBulkJSON(raw []byte) ([]map[string]any, error) {
 	return nil, fmt.Errorf("invalid JSON payload: must be object or array")
 }
 
-// extractEmailFromJWT attempts to decode unverified JWT claims to extract user email.
 func extractEmailFromJWT(token string) string {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 {
@@ -158,8 +156,6 @@ func extractEmailFromJWT(token string) string {
 	return ""
 }
 
-// HandleOAuthGrokCliBulkImport handles bulk Grok CLI OAuth account import.
-// POST /api/oauth/grok-cli/bulk-import
 func (h *OAuthHandler) HandleOAuthGrokCliBulkImport(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

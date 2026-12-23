@@ -10,11 +10,6 @@ import (
 	"time"
 )
 
-// GetApiKeys retrieves all client API keys ordered by createdAt DESC.
-//
-// The read goes through the shared apiKeyColumns/apiKeyScan pair so a new
-// governance column is added in exactly one place; a hand-copied SELECT here
-// is how a column silently stops being returned to the dashboard.
 func (r *Repo) GetApiKeys() ([]*models.APIKey, error) {
 	rows, err := r.db.QueryContext(context.Background(), r.apiKeyColumnsFor()+` FROM apiKeys ORDER BY createdAt DESC`)
 	if err != nil {
@@ -57,11 +52,6 @@ type CreateApiKeyParams struct {
 	BudgetPeriod *string
 }
 
-// CreateApiKeyWithLimits inserts a new client API key and writes its initial
-// ceilings atomically inside a single transaction.
-//
-// Writing the key and its ceilings in one transaction guarantees that a failure
-// while applying the limits never leaves behind an unbounded key in the database.
 func (r *Repo) CreateApiKeyWithLimits(ctx context.Context, p CreateApiKeyParams) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	var nameVal, machineVal any
@@ -129,12 +119,6 @@ func (r *Repo) CreateApiKeyWithLimits(ctx context.Context, p CreateApiKeyParams)
 	return nil
 }
 
-// resolveCreateKeyBudget returns the limitMicros/budgetPeriod pair a new key
-// is created with (issue #2724). An explicit create-request budget wins —
-// including explicit 0, the operator choosing "no budget" — and a request
-// that sets none copies the configured default, LiteLLM's
-// default_key_generate_params semantics: copy-on-create, so a later edit to
-// the default never touches keys that already exist.
 func (r *Repo) resolveCreateKeyBudget(p CreateApiKeyParams) (int64, string) {
 	if p.LimitMicros != nil {
 		return *p.LimitMicros, normalizeBudgetPeriod(p.BudgetPeriod)
@@ -142,9 +126,6 @@ func (r *Repo) resolveCreateKeyBudget(p CreateApiKeyParams) (int64, string) {
 	return r.defaultKeyBudget()
 }
 
-// defaultKeyBudget reads the copy-on-create budget pair (issue #2724). An
-// unreadable settings row yields no default: a failed settings read must not
-// block key creation, and "no default" is the pre-feature behaviour.
 func (r *Repo) defaultKeyBudget() (int64, string) {
 	s, err := r.GetSettings()
 	if err != nil || s == nil {
@@ -154,9 +135,6 @@ func (r *Repo) defaultKeyBudget() (int64, string) {
 	return s.DefaultKeyBudgetMicros, s.DefaultKeyBudgetPeriod
 }
 
-// normalizeBudgetPeriod unwraps the optional period, trimmed and lowercased so
-// the column carries one canonical spelling, the way SetApiKeyDefaultTag
-// normalizes its value.
 func normalizeBudgetPeriod(p *string) string {
 	if p == nil {
 		return ""
@@ -164,10 +142,6 @@ func normalizeBudgetPeriod(p *string) string {
 	return strings.ToLower(strings.TrimSpace(*p))
 }
 
-// applyCreateKeyBudget writes the copy-on-create budget inside the caller's
-// transaction (issue #2724): the ceiling and its window land with the key or
-// not at all. A zero micros writes nothing — 0 means "no budget", and the
-// columns' own defaults are exactly that.
 func applyCreateKeyBudget(ctx context.Context, tx *sql.Tx, id string, micros int64, period string) error {
 	if micros <= 0 {
 		return nil
@@ -181,7 +155,6 @@ func applyCreateKeyBudget(ctx context.Context, tx *sql.Tx, id string, micros int
 	return nil
 }
 
-// CreateApiKey inserts a new client API key with isActive set to 1.
 func (r *Repo) CreateApiKey(id, key, name, machineID string) error {
 	return r.CreateApiKeyWithLimits(context.Background(), CreateApiKeyParams{
 		ID:        id,
@@ -191,7 +164,6 @@ func (r *Repo) CreateApiKey(id, key, name, machineID string) error {
 	})
 }
 
-// DeleteApiKey deletes a client API key by its ID.
 func (r *Repo) DeleteApiKey(id string) error {
 	// Land any pending request count before the row disappears.
 	r.FlushApiKeyUsage(id)
@@ -202,7 +174,6 @@ func (r *Repo) DeleteApiKey(id string) error {
 	return nil
 }
 
-// SetApiKeyStatus updates the isActive status of a client API key.
 func (r *Repo) SetApiKeyStatus(id string, isActive bool) error {
 	// Land any pending request count before the status flips, so a key the
 	// dashboard disables still reports what it served.
@@ -214,17 +185,6 @@ func (r *Repo) SetApiKeyStatus(id string, isActive bool) error {
 	return nil
 }
 
-// RecordApiKeyUsage counts one served request against a key. The count is
-// accumulated in memory and flushed to apiKeys as a single delta at most once
-// per apiKeyUsageFlushInterval per key, so a burst of N requests costs one
-// UPDATE instead of N — SQLite serialises writes, and the auth middleware runs
-// on every request.
-//
-// The flush happens synchronously when the interval has elapsed, so a flushed
-// count is durable as before; only the timing of the dashboard-visible
-// usedCount/lastUsedAt moves (by at most the interval). A crash loses at most
-// one interval of counts — the same undercount a failed write already
-// produces. Best-effort: a failed flush only means the bookkeeping undercounts.
 func (r *Repo) RecordApiKeyUsage(keyID string) {
 	if keyID == "" {
 		return
@@ -256,8 +216,6 @@ func (r *Repo) RecordApiKeyUsage(keyID string) {
 	}
 }
 
-// FlushApiKeyUsage persists any pending count for one key now. Deactivate and
-// delete call it so the final count lands before the row changes state.
 func (r *Repo) FlushApiKeyUsage(keyID string) {
 	r.keyUsageMu.Lock()
 	d, ok := r.keyUsage[keyID]
@@ -274,8 +232,6 @@ func (r *Repo) FlushApiKeyUsage(keyID string) {
 	}
 }
 
-// FlushAllApiKeyUsage persists every pending count. Called on shutdown so a
-// clean stop loses nothing.
 func (r *Repo) FlushAllApiKeyUsage() {
 	r.keyUsageMu.Lock()
 	pending := r.keyUsage
@@ -291,8 +247,6 @@ func (r *Repo) FlushAllApiKeyUsage() {
 	}
 }
 
-// flushApiKeyUsage writes one accumulated delta. usedCount grows by the
-// delta, so coalescing never loses a count — it only batches the writes.
 func (r *Repo) flushApiKeyUsage(keyID string, count int, lastUsedAt string) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET lastUsedAt = ?, usedCount = COALESCE(usedCount, 0) + ? WHERE id = ?`,
@@ -304,15 +258,10 @@ func (r *Repo) flushApiKeyUsage(keyID string, count int, lastUsedAt string) erro
 	return nil
 }
 
-// SetApiKeyRateLimit updates rate limit columns for an API key.
 func (r *Repo) SetApiKeyRateLimit(keyID string, rpm, tpm, concurrency int) error {
 	return r.SetApiKeyRateWindows(keyID, rpm, tpm, 0, 0, concurrency)
 }
 
-// SetApiKeyRateWindows updates every request-rate column, including the hourly
-// and daily ceilings. It exists beside SetApiKeyRateLimit so a caller that only
-// knows about a minute cap keeps working, while the policy editor writes the
-// full set and cannot leave a cleared daily limit stale.
 func (r *Repo) SetApiKeyRateWindows(keyID string, rpm, tpm, rph, rpd, concurrency int) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET rateLimitRPM = ?, rateLimitTPM = ?, rateLimitRPH = ?, rateLimitRPD = ?, rateLimitConcurrency = ? WHERE id = ?`,
@@ -324,12 +273,6 @@ func (r *Repo) SetApiKeyRateWindows(keyID string, rpm, tpm, rph, rpd, concurrenc
 	return nil
 }
 
-// SetApiKeyBudget updates the cumulative token quota and the concurrency-queue
-// timeout for an API key (F-1b).
-//
-// Both are whole non-negative counts where 0 means "unset": a quota of 0 is
-// unlimited and a queue timeout of 0 falls back to the server default, exactly
-// as the dashboard's own columns read them.
 func (r *Repo) SetApiKeyBudget(keyID string, tokenQuota, queueTimeoutMs int) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET tokenQuota = ?, queueTimeoutMs = ? WHERE id = ?`,
@@ -341,13 +284,6 @@ func (r *Repo) SetApiKeyBudget(keyID string, tokenQuota, queueTimeoutMs int) err
 	return nil
 }
 
-// SetApiKeyPeriodBudget updates the per-period spend ceiling for an API key
-// (F-2): the cost and token limits, the window they are measured over, the
-// alert percentage and whether the ceiling refuses with 402 when reached.
-//
-// 0 and "" mean "not set" on every column, which leaves the key's plan (or no
-// budget) in charge — the same convention rateLimitRPM uses, so a dashboard
-// dialog that blanks a field disables that axis rather than setting it to zero.
 func (r *Repo) SetApiKeyPeriodBudget(keyID string, limitMicros, limitTokens int64, period string, alertPct int, hardCutoff bool) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET limitMicros = ?, limitTokens = ?, budgetPeriod = ?, alertPct = ?, hardCutoff = ? WHERE id = ?`,
@@ -359,10 +295,6 @@ func (r *Repo) SetApiKeyPeriodBudget(keyID string, limitMicros, limitTokens int6
 	return nil
 }
 
-// SetApiKeyDefaultTag sets the tag a key's requests inherit when they name
-// none of their own (#2716). Empty clears the inheritance. The value is
-// stored normalized (trimmed, lowercased) so the ledger write needs no
-// re-normalize and the column carries one canonical spelling.
 func (r *Repo) SetApiKeyDefaultTag(keyID, tag string) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET defaultTag = ? WHERE id = ?`,
@@ -374,14 +306,6 @@ func (r *Repo) SetApiKeyDefaultTag(keyID, tag string) error {
 	return nil
 }
 
-// SetApiKeySessionCaps sets the per-session budget and iteration caps for an
-// API key (issue #2721): what one agent session on this key may spend (USD
-// micros), how many LLM calls it may make, and whether a request that
-// carries no session id is refused outright (LiteLLM's require_trace_id).
-//
-// 0/false mean "not set", the same convention the period budget uses, so a
-// dashboard dialog that blanks a field disables that axis rather than
-// setting it to zero.
 func (r *Repo) SetApiKeySessionCaps(keyID string, maxBudgetPerSession int64, maxIterations int, requireSessionID bool) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET maxBudgetPerSession = ?, maxIterations = ?, requireSessionID = ? WHERE id = ?`,
@@ -393,16 +317,6 @@ func (r *Repo) SetApiKeySessionCaps(keyID string, maxBudgetPerSession int64, max
 	return nil
 }
 
-// SetApiKeyTempBudget sets the temporary budget top-up for an API key
-// (issue #2723, LiteLLM's temp_budget_increase / temp_budget_expiry): a
-// bounded one-off raise to the period cap while now < expiry. The base
-// limitMicros is never touched by this write.
-//
-// The write is a REPLACE, not an increment: re-sending a raise substitutes
-// the previous one, and 0/"" clears it — an increase can never stack. expiry
-// is stored verbatim RFC3339 (” = none); the RFC3339 shape is validated at
-// the dashboard boundary, so an unparseable value here means a hand-edited
-// database, and the budget engine treats an unparseable expiry as no raise.
 func (r *Repo) SetApiKeyTempBudget(keyID string, raiseMicros int64, expiry string) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET tempBudgetIncreaseMicros = ?, tempBudgetExpiry = ? WHERE id = ?`,
@@ -414,13 +328,6 @@ func (r *Repo) SetApiKeyTempBudget(keyID string, raiseMicros int64, expiry strin
 	return nil
 }
 
-// SetApiKeyContextLimit sets the largest context window one request from an
-// API key may use, in tokens.
-//
-// It is a whole non-negative count where 0 means "unset": the model's own
-// declared window applies. It bounds one request, where tokenQuota bounds what
-// the key may spend over its whole life — the two are separate axes and an
-// operator may want either without the other.
 func (r *Repo) SetApiKeyContextLimit(ctx context.Context, keyID string, contextLimit int) error {
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE apiKeys SET contextLimit = ? WHERE id = ?`,
@@ -455,7 +362,6 @@ func (r *Repo) GetApiKeyTokenUsage(rawKey string) (int, error) {
 	return r.tokenUsageSince(ctx, rawKey, mark)
 }
 
-// SetApiKeyExpiry sets expiresAt for an API key.
 func (r *Repo) SetApiKeyExpiry(keyID, expiresAt string) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET expiresAt = ? WHERE id = ?`,
@@ -467,7 +373,6 @@ func (r *Repo) SetApiKeyExpiry(keyID, expiresAt string) error {
 	return nil
 }
 
-// SetApiKeyMetadata sets metadata JSON for an API key.
 func (r *Repo) SetApiKeyMetadata(keyID, metadata string) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET metadata = ? WHERE id = ?`,
@@ -479,9 +384,6 @@ func (r *Repo) SetApiKeyMetadata(keyID, metadata string) error {
 	return nil
 }
 
-// SetApiKeyName renames an API key. The name is operator-facing only — it never
-// reaches the wire — so an empty value clears it and the UI falls back to the
-// masked display.
 func (r *Repo) SetApiKeyName(keyID, name string) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET name = ? WHERE id = ?`,
@@ -493,8 +395,6 @@ func (r *Repo) SetApiKeyName(keyID, name string) error {
 	return nil
 }
 
-// SetApiKeyNote stores the operator-facing note on a key (issue #2318). Like
-// the name it never reaches the wire; an empty value clears it.
 func (r *Repo) SetApiKeyNote(keyID, note string) error {
 	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET note = ? WHERE id = ?`,

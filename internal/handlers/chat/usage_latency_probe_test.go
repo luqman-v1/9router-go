@@ -1,15 +1,5 @@
 package chat
 
-// Latency probe for the synchronous usage-write tail that logUsage runs on
-// the response goroutine today. Each scenario replicates the exact write
-// sequence of a successful request (InsertUsageHistory + InsertRequestDetail
-// + upsertDailyUsage) against a SQLite file built with the production pragmas
-// (WAL, busy_timeout 5000, 4 pooled connections), and prints p50/p95/max.
-//
-// Run: go test ./internal/handlers/chat/ -run TestUsageWriteLatencyProbe -v
-// The numbers are informational, not a pass/fail contract; the assertions
-// only bound the obviously-broken cases so the probe cannot silently rot.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -39,7 +29,6 @@ func (p *latProbe) report(tb testing.TB, name string) {
 	tb.Logf("%-34s n=%-4d p50=%8s  p95=%8s  max=%8s", name, len(d), pct(0.50), pct(0.95), d[len(d)-1])
 }
 
-// usageWriteSequence replicates one successful request's synchronous tail.
 func usageWriteSequence(tb testing.TB, h *ChatHandler, detailKB int) {
 	h.Repo.InsertUsageHistory("openai-compatible-chat-probe", "gpt-probe", "conn-1", "sk-****abcd", "/v1/chat/completions",
 		12000, 3500, 0.021, "success", 15500, `{"provider":"x"}`, `{"prompt_tokens":12000,"completion_tokens":3500,"total_tokens":15500}`)
@@ -49,8 +38,6 @@ func usageWriteSequence(tb testing.TB, h *ChatHandler, detailKB int) {
 	h.upsertDailyUsage("openai-compatible-chat-probe", "gpt-probe", "/v1/chat/completions", "conn-1", "sk-****abcd", 12000, 3500, 800, 0.021)
 }
 
-// probeDetailJSON builds a requestDetails payload of roughly detailKB, matching
-// the ~20 KB row shape production writes (truncated messages + response text).
 func probeDetailJSON(detailKB int) string {
 	unit := fmt.Sprintf("%04096d", 1) // 4096 chars
 	payload := struct {
@@ -226,7 +213,6 @@ func TestUsageWriteLatencyProbe(t *testing.T) {
 	})
 }
 
-// seedUsageHistory bulk-inserts n ledger rows in one transaction.
 func seedUsageHistory(repo *db.Repo, n int) error {
 	tx, err := repo.RawDB().Begin()
 	if err != nil {

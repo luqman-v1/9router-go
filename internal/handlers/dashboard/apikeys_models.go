@@ -12,14 +12,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Per-API-key model access control (F-7) — dashboard surface.
-//
-// This file is a sibling of apikeys.go on purpose: the two are owned by
-// different slices and must not collide.
-
-// HandleGetApiKeyModels handles GET /api/keys/{id}/models.
-// Returns the key's allowlist patterns. An empty list means "no allowlist",
-// which the chat gate reads as allow-everything.
 func (h *DashboardHandler) HandleGetApiKeyModels(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -61,10 +53,6 @@ func (h *DashboardHandler) HandleGetApiKeyModels(w http.ResponseWriter, r *http.
 	})
 }
 
-// HandleSetApiKeyModels handles PUT /api/keys/{id}/models.
-// Replaces the allowlist in one transaction. Accepts either
-// {"models": ["a", "b"]} or a bare ["a", "b"] body. An empty list clears the
-// allowlist and restores the allow-everything default.
 func (h *DashboardHandler) HandleSetApiKeyModels(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -113,9 +101,6 @@ func (h *DashboardHandler) HandleSetApiKeyModels(w http.ResponseWriter, r *http.
 	})
 }
 
-// parseModelAllowlist accepts the wrapped and the bare array form. Entries are
-// trimmed and blanks dropped; the repository de-duplicates the rest against the
-// (api_key_id, model) primary key.
 func parseModelAllowlist(body []byte) ([]string, error) {
 	if len(body) == 0 {
 		return []string{}, nil
@@ -144,9 +129,6 @@ const (
 	maxAllowlistEntryLength = 256
 )
 
-// validateModelAllowlist rejects an oversized allowlist with a message naming
-// the limit, so the dashboard can show the operator what to fix rather than a
-// generic 400.
 func validateModelAllowlist(models []string) ([]string, error) {
 	if len(models) > maxAllowlistEntries {
 		return nil, fmt.Errorf("too many model patterns: %d, maximum is %d", len(models), maxAllowlistEntries)
@@ -159,8 +141,6 @@ func validateModelAllowlist(models []string) ([]string, error) {
 	return models, nil
 }
 
-// truncateForError keeps a rejected pattern readable in an error message
-// instead of echoing an arbitrarily long operator paste back at them.
 func truncateForError(s string) string {
 	const head = 32
 	if len(s) <= head {
@@ -169,8 +149,6 @@ func truncateForError(s string) string {
 	return s[:head] + "…"
 }
 
-// cleanModelPatterns trims entries and drops blanks, so a trailing comma or a
-// pasted newline cannot become an unmatchable pattern.
 func cleanModelPatterns(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, v := range in {

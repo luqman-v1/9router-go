@@ -641,8 +641,6 @@ func TestGetProxyPool_NotFound(t *testing.T) {
 	}
 }
 
-// --- usage tests ---
-
 func TestGetUsageDaily_Exists(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()

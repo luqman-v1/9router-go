@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"9router/proxy/internal/constants"
@@ -31,8 +32,6 @@ func forwardUpstream(ctx context.Context, httpClient *http.Client, cfg *provider
 	return internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
 }
 
-// wireModelFromBody reads the resolved model the wire body carries — the id
-// the usageHistory row will name. An unparseable body prices nothing.
 func wireModelFromBody(body []byte) string {
 	var m struct {
 		Model string `json:"model"`
@@ -157,10 +156,26 @@ func (h *ChatHandler) forwardRequest(
 	// the documented tradeoff the concurrency cap exists to enforce.
 	// Registered before the body closer below, it runs after it: the response
 	// is fully consumed before the slot frees.
+	var slotMu sync.Mutex
+	activeRelease := release
+	releaseActiveSlot := func() {
+		slotMu.Lock()
+		fn := activeRelease
+		activeRelease = nil
+		slotMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	}
+	setActiveSlot := func(fn func()) {
+		slotMu.Lock()
+		activeRelease = fn
+		slotMu.Unlock()
+	}
 	if isStream {
-		defer release()
+		defer releaseActiveSlot()
 	} else {
-		release()
+		releaseActiveSlot()
 	}
 
 	var bodyCloser io.Closer = resp.Body
@@ -211,6 +226,9 @@ func (h *ChatHandler) forwardRequest(
 				// rides the returned body's Close. A refusal (breaker open or
 				// semaphore full) gives the recovery up, exactly as any other
 				// reopen failure does.
+				// Release the truncated attempt's slot before re-admitting so
+				// MaxConcurrency == 1 streams do not self-deadlock on reopen.
+				releaseActiveSlot()
 				reopenRelease, allowed := h.resilienceAdmit(ctx, provider, cfg)
 				if !allowed {
 					return nil, fmt.Errorf("stream recovery reopen not admitted")
@@ -227,6 +245,7 @@ func (h *ChatHandler) forwardRequest(
 					reopenRelease()
 					return nil, fmt.Errorf("stream recovery reopen status %d", retry.StatusCode)
 				}
+				setActiveSlot(reopenRelease)
 				return releaseOnCloseBody{ReadCloser: retry.Body, release: reopenRelease}, nil
 			})
 			bodyCloser = relay

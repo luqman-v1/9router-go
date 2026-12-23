@@ -5,11 +5,6 @@ import (
 	"time"
 )
 
-// MatchesCron ports OmniRoute src/lib/jobs/cronMatch.ts: a dependency-free
-// 5-field matcher evaluated against local server time. The day-of-week field
-// follows the issue #2708 contract (Vixie): 0-7 with 0 and 7 both meaning
-// Sunday, a deliberate widening of OmniRoute's 0-6 field range.
-
 func mustTime(t *testing.T, expr string) time.Time {
 	t.Helper()
 	ts, err := time.ParseInLocation(time.DateTime, expr, time.Local)

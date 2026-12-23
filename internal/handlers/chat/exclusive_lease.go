@@ -53,12 +53,8 @@ const (
 	maxLeaseTTL     = 30 * time.Minute
 )
 
-// leaseOwnerPattern is the canonical owner-id shape the spec defines: a
-// client-generated id, never a secret.
 var leaseOwnerPattern = regexp.MustCompile(`^vlo_[A-Za-z0-9_-]{43}$`)
 
-// Lease end reasons from the spec. The reason rides on the record so a lease
-// that ended mid-session is legible in the logs.
 const (
 	leaseReasonCancelled  = "CLIENT_CANCELLED"
 	leaseReasonIneligible = "CONNECTION_INELIGIBLE"
@@ -67,7 +63,6 @@ const (
 	leaseReasonTTLExpired = "TTL_EXPIRED"
 )
 
-// Refusal codes the spec answers lease failures with.
 const (
 	leaseReasonCapUnavail  = "LEASE_CAPACITY_UNAVAILABLE"
 	leaseReasonRequired    = "LEASE_REQUIRED"
@@ -79,9 +74,6 @@ const (
 	leaseReasonNotAllowed  = "LEASE_CONNECTION_NOT_ALLOWED"
 )
 
-// exclusiveLease is one active holder record: the owner identity, the
-// connection it holds, the generation the claim was minted at and the TTL
-// deadline. Held in memory only.
 type exclusiveLease struct {
 	ownerID    string
 	apiKeyID   string
@@ -91,7 +83,6 @@ type exclusiveLease struct {
 	endReason  string
 }
 
-// exclusiveLeaseTracker is the process-wide lease table.
 type exclusiveLeaseTracker struct {
 	mu      sync.Mutex
 	byConn  map[string]*exclusiveLease
@@ -115,8 +106,6 @@ func resetExclusiveLeasesForTest() {
 	exclusiveLeases = newExclusiveLeaseTracker()
 }
 
-// pruneLocked drops expired leases. A lease past its TTL reads as absent, so
-// a crashed holder never wedges an account.
 func (t *exclusiveLeaseTracker) pruneLocked(now time.Time) {
 	for id, l := range t.byConn {
 		if !l.expiresAt.After(now) {
@@ -129,7 +118,6 @@ func (t *exclusiveLeaseTracker) pruneLocked(now time.Time) {
 	}
 }
 
-// holderOf returns the live lease on a connection, or nil.
 func (t *exclusiveLeaseTracker) holderOf(connID string) *exclusiveLease {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -137,7 +125,6 @@ func (t *exclusiveLeaseTracker) holderOf(connID string) *exclusiveLease {
 	return t.byConn[connID]
 }
 
-// activeFor returns the owner's live lease, or nil.
 func (t *exclusiveLeaseTracker) activeFor(ownerID string) *exclusiveLease {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -145,7 +132,6 @@ func (t *exclusiveLeaseTracker) activeFor(ownerID string) *exclusiveLease {
 	return t.byOwner[ownerID]
 }
 
-// generationForTest exposes the generation minted for an owner's lease.
 func exclusiveLeaseGenerationForTest(ownerID string) string {
 	l := exclusiveLeases.activeFor(ownerID)
 	if l == nil {
@@ -168,8 +154,6 @@ func leaseGenerationString(n int) string {
 	return string(buf[i:])
 }
 
-// retryAfterLocked is the earliest live expiry: the soonest any leased
-// account frees up. Caller holds the lock.
 func (t *exclusiveLeaseTracker) retryAfterLocked() string {
 	var soonest time.Time
 	for _, l := range t.byConn {
@@ -183,16 +167,12 @@ func (t *exclusiveLeaseTracker) retryAfterLocked() string {
 	return soonest.UTC().Format(time.RFC3339)
 }
 
-// claim result kinds, mirroring the spec's acquire outcomes.
 const (
 	leaseClaimAcquired = "ACQUIRED"
 	leaseClaimReused   = "REUSED"
 	leaseClaimBusy     = "CONNECTION_BUSY"
 )
 
-// claim binds (or re-binds) a connection to an owner for the lease TTL.
-// An owner already holding a different connection transitions: the old lease
-// ends (conndition-ineligible by default) and the new one takes its place.
 func (t *exclusiveLeaseTracker) claim(ownerID, apiKeyID, connID, reason string) (string, *exclusiveLease) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -225,10 +205,6 @@ func (t *exclusiveLeaseTracker) claim(ownerID, apiKeyID, connID, reason string) 
 	return leaseClaimAcquired, l
 }
 
-// end closes an owner's live lease only when its generation still matches, so
-// a request that already lost or never held the lease can never close the
-// newer one. Minted generations start at 1, so a release that captured no
-// generation (the request never claimed) matches nothing.
 func (t *exclusiveLeaseTracker) end(ownerID string, generation int, reason string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -255,9 +231,6 @@ func clampLeaseTTL(ttl time.Duration) time.Duration {
 	return ttl
 }
 
-// filterCandidates drops connections leased by anyone other than this
-// request's owner. The owner's own lease stays in the list so its pin (and
-// its failover fallback) can still see it.
 func (t *exclusiveLeaseTracker) filterCandidates(conns []*models.ProviderConnection, ownerID string) []*models.ProviderConnection {
 	if len(conns) == 0 {
 		return conns
@@ -280,9 +253,6 @@ func (t *exclusiveLeaseTracker) filterCandidates(conns []*models.ProviderConnect
 	return out
 }
 
-// exclusiveLeaseCtx is the request-scoped lease state: the parsed owner, the
-// key that presented it and the key's allowed connections. A nil value means
-// unmanaged traffic.
 type exclusiveLeaseCtx struct {
 	ownerID    string
 	apiKeyID   string
@@ -304,12 +274,6 @@ func exclusiveLeaseFromContext(ctx context.Context) *exclusiveLeaseCtx {
 	return l
 }
 
-// withExclusiveLeaseRequest reads the lease headers off a request and, when
-// the authenticated key belongs to the leasing class, puts the lease state on
-// the context. It returns a typed refusal (400/403) for a malformed owner id
-// or a scoped key configured without allowed connections; headers on an
-// unscoped key are ignored, which leaves the request unmanaged. The key is
-// the one the API-key middleware resolved for the request.
 func withExclusiveLeaseRequest(ctx context.Context, r *http.Request, key *models.APIKey) (context.Context, *upstreamError) {
 	if r == nil {
 		return ctx, nil
@@ -372,10 +336,6 @@ func keyID(key *models.APIKey) string {
 	return key.ID
 }
 
-// exclusiveLeaseKeyScope reads the lease class off a key's metadata blob:
-// the `lease:exclusive` scope plus the connection allowlist the lease may
-// bind. A malformed blob reads as unscoped (fail-closed to unmanaged), never
-// as a crash on the request path.
 func exclusiveLeaseKeyScope(key *models.APIKey) (bool, []string) {
 	if key == nil || key.Metadata == nil || strings.TrimSpace(*key.Metadata) == "" {
 		return false, nil
@@ -405,9 +365,6 @@ func exclusiveLeaseKeyScope(key *models.APIKey) (bool, []string) {
 	return true, allowed
 }
 
-// leaseRefusal builds the typed error a lease failure answers with. It is a
-// local refusal (the credential was never exercised), so failover must not
-// cool the account over it.
 func leaseRefusal(status int, code, message string) *upstreamError {
 	body, err := json.Marshal(map[string]any{
 		"error": map[string]any{
@@ -422,7 +379,6 @@ func leaseRefusal(status int, code, message string) *upstreamError {
 	return &upstreamError{StatusCode: status, Body: body, Local: true}
 }
 
-// leaseErrorWithRetry adds the Retry-After carrier a capacity refusal needs.
 func leaseErrorWithRetry(ue *upstreamError, retryAfter string) *upstreamError {
 	if retryAfter == "" {
 		return ue
@@ -446,8 +402,6 @@ func retryAfterSeconds(expiresAt string) string {
 	return leaseGenerationString(secs)
 }
 
-// writeLeaseRefusal answers an entry-point lease refusal with the contract's
-// status and code.
 func writeLeaseRefusal(w http.ResponseWriter, ue *upstreamError) {
 	handlerutil.WriteJSONErrorCode(w, ue.StatusCode, leaseCodeOf(ue), leaseMessageOf(ue))
 }
@@ -476,10 +430,6 @@ func leaseMessageOf(ue *upstreamError) string {
 	return "lease refused"
 }
 
-// applyExclusiveLeaseFence enforces the request-mode fence: an owner that
-// presents a generation must hold that lease, the presented generation must
-// match, and the pick is pinned to the leased connection unless the caller
-// pinned exactly it.
 func applyExclusiveLeaseFence(ctx context.Context, connectionID string) (string, *upstreamError) {
 	lease := exclusiveLeaseFromContext(ctx)
 	if lease == nil || lease.generation == 0 {
@@ -502,13 +452,10 @@ func applyExclusiveLeaseFence(ctx context.Context, connectionID string) (string,
 	return connectionID, nil
 }
 
-// leaseOwns reports whether a lease record belongs to the request's owner.
 func leaseOwns(lease *exclusiveLeaseCtx, holder *exclusiveLease) bool {
 	return lease != nil && holder != nil && lease.ownerID == holder.ownerID
 }
 
-// leaseOwnerOf returns the request's lease owner id, or "" for unmanaged
-// traffic (which must see every leased connection as occupied).
 func leaseOwnerOf(ctx context.Context) string {
 	if lease := exclusiveLeaseFromContext(ctx); lease != nil {
 		return lease.ownerID
@@ -516,8 +463,6 @@ func leaseOwnerOf(ctx context.Context) string {
 	return ""
 }
 
-// releaseExclusiveLeaseFromContext ends the request's lease. A client that
-// hung up ends it as a cancellation; anything else is an owner exit.
 func releaseExclusiveLeaseFromContext(ctx context.Context) {
 	lease := exclusiveLeaseFromContext(ctx)
 	if lease == nil {
@@ -530,9 +475,6 @@ func releaseExclusiveLeaseFromContext(ctx context.Context) {
 	exclusiveLeases.end(lease.ownerID, lease.generation, reason)
 }
 
-// claimForRequest records the pick under the request's lease. Request-mode
-// calls renew the fenced lease; acquire-mode calls claim the picked
-// connection, and a connection outside the key's allowlist is refused.
 func claimForRequest(lease *exclusiveLeaseCtx, connID string) *upstreamError {
 	if lease == nil || connID == "" {
 		return nil
@@ -574,11 +516,6 @@ func (t *exclusiveLeaseTracker) retryAfter() string {
 	return t.retryAfterLocked()
 }
 
-// invalidateLeaseForPinDrop ends an owner's lease when its pinned connection
-// turned out ineligible, so the fallback to another account does not leave a
-// stale lease pointing at an account this request just abandoned. The
-// picker's reason decides the end reason: a cooldown or quota verdict says
-// the account is unhealthy, anything else says the connection cannot serve.
 func invalidateLeaseForPinDrop(ctx context.Context, reason string) {
 	lease := exclusiveLeaseFromContext(ctx)
 	if lease == nil {
@@ -587,9 +524,6 @@ func invalidateLeaseForPinDrop(ctx context.Context, reason string) {
 	exclusiveLeases.end(lease.ownerID, lease.generation, leaseInvalidationReasonFor(reason))
 }
 
-// leaseInvalidationReasonFor maps the picker's ineligibility reason onto the
-// spec's end reasons: a cooldown or quota verdict says the account is
-// unhealthy; anything else says the connection itself cannot serve.
 func leaseInvalidationReasonFor(reason string) string {
 	switch {
 	case strings.HasPrefix(reason, "account cooldown"),

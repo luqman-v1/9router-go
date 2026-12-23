@@ -132,7 +132,6 @@ func TestOpenCodeBridgeDoneBoundary_StrictClientParsesStream(t *testing.T) {
 	}
 }
 
-// jsonString encodes s as a JSON string literal (with quotes).
 func jsonString(t *testing.T, s string) string {
 	t.Helper()
 	b, err := json.Marshal(s)
@@ -142,8 +141,6 @@ func jsonString(t *testing.T, s string) string {
 	return string(b)
 }
 
-// sseEvents splits an SSE body into event payloads exactly as the OpenAI SDK
-// does: lines accumulate until a blank line, data values join with \n.
 func sseEvents(t *testing.T, body []byte) []string {
 	t.Helper()
 	var events []string

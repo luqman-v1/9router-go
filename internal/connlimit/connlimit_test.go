@@ -279,7 +279,6 @@ func TestNoGoroutineLeak(t *testing.T) {
 	}
 }
 
-// failuresOf reads the unexported failure count (same-package test).
 func (l *Limiter) failuresOf(connID string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -292,7 +291,6 @@ func (l *Limiter) failuresOf(connID string) int {
 	return s.failures
 }
 
-// stateOf reads the unexported breaker state.
 func (l *Limiter) stateOf(connID string) breakerState {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -305,7 +303,6 @@ func (l *Limiter) stateOf(connID string) breakerState {
 	return s.breaker
 }
 
-// connCount reads the unexported registry size.
 func (l *Limiter) connCount() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()

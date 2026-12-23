@@ -14,13 +14,6 @@ import (
 	"9router/proxy/internal/resilience"
 )
 
-// Routing decision explain API (issue #2709, port of OmniRoute
-// src/app/api/routing/decisions/[requestId]/route.ts + routeExplain.ts): one
-// recorded request, answered from the factors the dispatch path stored with
-// its detail row. Weights and contributions are replayed verbatim — a
-// query-time recompute is the drift bug the issue forbids. Deliberate
-// divergences from OmniRoute are recorded in the changelog fragment.
-
 // RouteExplainFactor is one recorded routing factor as the wire carries it.
 type RouteExplainFactor struct {
 	Name         string  `json:"name"`
@@ -65,8 +58,6 @@ type RouteExplainResponse struct {
 	Resilience     any                    `json:"resilience,omitempty"`
 }
 
-// storedRouteDetail mirrors the keys the chat package stores in the
-// requestDetails row. json/v2 is case-sensitive, so the tags are the contract.
 type storedRouteDetail struct {
 	ID             string `json:"id"`
 	Provider       string `json:"provider"`
@@ -96,8 +87,6 @@ type storedRouteAttempt struct {
 	LatencyMs    int64  `json:"latencyMs"`
 }
 
-// HandleRouteDecision handles GET /api/routing/decisions/{requestId}.
-// Unknown (or retention-pruned) ids are a 404, not a server fault.
 func (h *DashboardHandler) HandleRouteDecision(w http.ResponseWriter, r *http.Request) {
 	// A model id may contain a "/", so chi hands the segment still
 	// percent-encoded (see HandleRequestDetail for the same read).
@@ -171,9 +160,6 @@ func (h *DashboardHandler) HandleRouteDecision(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// routeExplainResilience inspects the chosen target's live resilience state:
-// the provider's breakers (direct path and per-egress) and its account
-// cooldown gates. Nil when the resilience layer is not wired to this handler.
 func (h *DashboardHandler) routeExplainResilience(provider string) any {
 	if h == nil || h.Resilience == nil || provider == "" {
 		return nil
@@ -201,8 +187,6 @@ func (h *DashboardHandler) routeExplainResilience(provider string) any {
 	}
 }
 
-// factorsFromStoredRow rebuilds the baseline factors from the row's own
-// recorded values, with the same weight table the recorder uses.
 func factorsFromStoredRow(row storedRouteDetail) []RouteExplainFactor {
 	factors := make([]RouteExplainFactor, 0, 5)
 	if row.Combo != "" {

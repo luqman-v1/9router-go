@@ -19,9 +19,6 @@ func UnwrapClineEnvelope(body []byte) []byte {
 	return body
 }
 
-// extractContentParts splits a content value (string or array of parts) into
-// visible text and reasoning/thinking text. Mistral streams delta.content as an
-// array mixing thinking and text parts.
 func extractContentParts(content any) (string, string) {
 	var textParts, thinkParts []string
 	switch v := content.(type) {
@@ -73,8 +70,6 @@ func extractThinkingText(part map[string]any) string {
 	return ""
 }
 
-// deltaContentString returns the visible text of a delta content value, which may
-// be a string or an array of content parts (Mistral).
 func deltaContentString(content any) string {
 	text, _ := extractContentParts(content)
 	return text

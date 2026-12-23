@@ -16,8 +16,6 @@ func toolArgBufferAppend(bufs map[int]*strings.Builder, idx int, chunk string) *
 	return b
 }
 
-// toolArgBufferString reads the buffered arguments for idx, or "" when none
-// were written. The read is O(1) in the number of chunks.
 func toolArgBufferString(bufs map[int]*strings.Builder, idx int) string {
 	if b, ok := bufs[idx]; ok {
 		return b.String()

@@ -89,8 +89,6 @@ func (c *authcodeConfig) creds() (id, secret string) {
 	return id, secret
 }
 
-// HandleAuthCodeAuthorize returns the authorization URL.
-// GET /api/oauth/authcode/authorize?provider=gemini-cli|iflow&redirect_uri=...&state=...
 func (h *OAuthHandler) HandleAuthCodeAuthorize(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
 	cfg := authcodeLookup(provider)
@@ -156,8 +154,6 @@ func (h *OAuthHandler) HandleAuthCodeAuthorize(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// HandleAuthCodeExchange exchanges the code and stores the connection.
-// POST /api/oauth/authcode/exchange
 func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Provider    string `json:"provider"`

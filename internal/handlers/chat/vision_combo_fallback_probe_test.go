@@ -16,14 +16,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Setup for the "main combo has no vision model" experiment:
-//
-//   combo "main-combo"  -> ["deepseek/deepseek-chat"]   (text-only)
-//   capacityAdapter     -> {"vision": {"enabled": true, "models": ["ag/gemini-3.8-flash-high"]}}
-//
-// Question under test: does a request carrying an image get served by the
-// vision adapter model, or is it handed to the text-only model anyway?
-
 const visionProbeImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 type visionComboFixture struct {

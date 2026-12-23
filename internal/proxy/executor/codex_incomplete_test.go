@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// finishReasonOf pulls finish_reason out of the one chat chunk a terminal
-// Responses event converts to, so a test asserts on the wire value the client
-// reads rather than on internal state.
 func finishReasonOf(t *testing.T, out []string) string {
 	t.Helper()
 	if len(out) != 1 {
@@ -79,9 +76,6 @@ func TestProcessCodexEvent_IncompleteTerminalKeepsItsFinishReason(t *testing.T) 
 	}
 }
 
-// finishReasons collects every non-empty finish_reason a streamed Chat body
-// carries, in order, so a test can assert the turn's terminal without parsing
-// the whole SSE framing.
 func finishReasons(t *testing.T, body string) []string {
 	t.Helper()
 	var out []string

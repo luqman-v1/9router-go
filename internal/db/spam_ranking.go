@@ -7,21 +7,6 @@ import (
 	"time"
 )
 
-// Per-request spam capture (issue #2661, behaviour ported from 9router-pro
-// v0.5.109-pro.29). Every served /v1 request leaves one row naming the caller
-// (the real client IP under the same trust rules the blocklist enforces with),
-// the display-only country, the masked client key and how the request ended.
-// The spam ranking aggregates this table over a selectable window; retention
-// prunes it on the timer loop (usage_retention_loop.go).
-//
-// Masked keys only: callers must pass handlerutil.MaskAPIKey's output. A full
-// key never enters this table, so no reader can leak one.
-//
-// The capture is never a synchronous per-request INSERT: the success path
-// writes inside WriteUsageBundle's transaction and the failure path inside the
-// off-path usage writer, so the response goroutine pays neither a round-trip
-// nor a commit for it.
-
 // SpamRequestInsert is one capture row. Ts is unix micros, the audit_log
 // convention, so window comparisons stay integer-side on both engines.
 type SpamRequestInsert struct {
@@ -45,11 +30,6 @@ func InsertSpamRequestTx(ctx context.Context, tx *sql.Tx, s SpamRequestInsert) e
 	return nil
 }
 
-// InsertSpamRequest writes one capture row on its own. The failure path uses
-// it: LogFailure has no bundle transaction, and its insert already runs on the
-// off-path usage writer. Detached context, like the other retention/write
-// helpers here — the caller's request context is gone by the time the worker
-// runs the job.
 func (r *Repo) InsertSpamRequest(s SpamRequestInsert) error {
 	_, err := r.db.ExecContext(context.Background(), spamInsert, s.Ts, s.ClientIP, s.Country, s.MaskedKey, s.Status, s.StatusCode)
 	if err != nil {
@@ -138,16 +118,10 @@ const spamKeyAggregate = `SELECT masked_key,
 	ORDER BY requests DESC, errors DESC, rate429 DESC, last_seen DESC
 	LIMIT ?`
 
-// The per-IP key lists ride one extra pass over the window: which masked keys
-// each ranked IP used, highest volume first. Folded in Go and capped per IP,
-// so a reseller key shared across many IPs cannot blow the row up.
 const spamIPKeys = `SELECT client_ip, masked_key, COUNT(*) AS requests
 	FROM spam_requests WHERE ts >= ?
 	GROUP BY client_ip, masked_key`
 
-// GetSpamRanking aggregates the capture rows in the window. since <= 0 means
-// "all". Rows with no key group under the same local-no-key placeholder Pro's
-// aggregation uses.
 func (r *Repo) GetSpamRanking(ctx context.Context, since int64, limit int) (SpamRanking, error) {
 	out := SpamRanking{ByIP: []SpamIPRow{}, ByKey: []SpamKeyRow{}}
 	rows, err := r.db.QueryContext(ctx, spamIPAggregate, since, limit)
@@ -268,7 +242,6 @@ type SpamRecentRow struct {
 const spamRecentQuery = `SELECT ts, client_ip, country, masked_key, status, status_code
 	FROM spam_requests ORDER BY id DESC LIMIT ?`
 
-// GetRecentSpamLog returns the newest capture rows, newest first.
 func (r *Repo) GetRecentSpamLog(ctx context.Context, limit int) ([]SpamRecentRow, error) {
 	if limit <= 0 {
 		limit = 50
@@ -293,9 +266,6 @@ func (r *Repo) GetRecentSpamLog(ctx context.Context, limit int) ([]SpamRecentRow
 // selectable period (30d): rows older than that can never serve a read.
 const DefaultSpamRequestRetention = 35 * 24 * time.Hour
 
-// PruneSpamRequests removes capture rows older than cutoff and reports how
-// many. Chunked like the other retention deletes, so one pass never holds the
-// write lock for the length of a full-table delete.
 func (r *Repo) PruneSpamRequests(ctx context.Context, cutoff time.Time) (int64, error) {
 	if ctx == nil {
 		return 0, fmt.Errorf("spam prune: nil context")

@@ -9,17 +9,6 @@ import (
 	"9router/proxy/internal/handlers/chat"
 )
 
-// Claude plan tier.
-//
-// There is no expiry date to show: api.anthropic.com/api/oauth/profile reports
-// the tier the seat holds, not when it lapses, and the endpoint that does carry
-// billing state (claude.ai/api/organizations/{org}/subscription_details) is
-// cookie-only. cockpit-tools reads the same profile fields and likewise shows a
-// tier with no end date.
-//
-// claudeProfilePlan reads the tier off an oauth/profile body. organization_type
-// is the enum the OAuth profile publishes; rate_limit_tier refines a "Max" seat
-// to its multiplier. An unknown or absent value yields "" rather than a guess.
 func claudeProfilePlan(body []byte) string {
 	var resp struct {
 		Organization struct {
@@ -57,9 +46,6 @@ func claudeProfilePlan(body []byte) string {
 	return plan
 }
 
-// fetchClaudePlan reads the tier for a Claude OAuth token. Fail-open: a plan
-// badge is decoration, so a profile read that fails must not cost the caller
-// the quota rows that did load.
 func fetchClaudePlan(ctx context.Context, accessToken string) string {
 	status, _, body, err := usageDo(ctx, http.MethodGet, claudeProfileURL, map[string]string{
 		"Authorization":     "Bearer " + accessToken,

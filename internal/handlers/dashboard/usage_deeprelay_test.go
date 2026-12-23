@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// stubDeepRelayBalance repoints the wallet endpoint at a test server.
 func stubDeepRelayBalance(t *testing.T, url string) {
 	t.Helper()
 	previous := deeprelayBalanceURL
@@ -16,7 +15,6 @@ func stubDeepRelayBalance(t *testing.T, url string) {
 	t.Cleanup(func() { deeprelayBalanceURL = previous })
 }
 
-// stubDeepRelayUsage repoints the best-effort spend-history endpoint.
 func stubDeepRelayUsage(t *testing.T, url string) {
 	t.Helper()
 	previous := deeprelayUsageURL
@@ -24,8 +22,6 @@ func stubDeepRelayUsage(t *testing.T, url string) {
 	t.Cleanup(func() { deeprelayUsageURL = previous })
 }
 
-// deepRelayServer serves the wallet body plus the spend-history body. Both
-// endpoints are stubbed together so a test never reaches the real vendor.
 func deepRelayServer(t *testing.T, balanceBody, usageBody string, usageStatus int) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

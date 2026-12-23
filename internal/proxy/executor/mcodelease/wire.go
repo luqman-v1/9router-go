@@ -45,10 +45,6 @@ func encodeFrame(v any) ([]byte, error) {
 	return frame, nil
 }
 
-// sendRequest dials the broker, writes one frame and reads one frame back.
-// The dial is context-aware so a request cancelled by the client does not
-// wait out the timeout.
-
 func exchangeFrame(ctx context.Context, conn net.Conn, req leaseRequest, timeout time.Duration) (*leaseResponse, error) {
 	// The context governs the exchange whenever it carries a deadline: the
 	// ctx.Done() branch below closes the connection, and that close is what
@@ -110,10 +106,6 @@ func exchangeFrame(ctx context.Context, conn net.Conn, req leaseRequest, timeout
 	return &resp, nil
 }
 
-// readFullCtx reads exactly len(buf) bytes, abandoning the wait when the
-// context is done. A synchronous transport's Read is not interrupted by a
-// cancelled context, so the read runs on its own goroutine and closing the
-// conn is what releases it.
 func readFullCtx(ctx context.Context, conn net.Conn, buf []byte) error {
 	type result struct {
 		n   int
@@ -151,6 +143,3 @@ func assertOK(resp *leaseResponse) (*leaseResponse, error) {
 	}
 	return nil, leaseError(CodeInternalError, "")
 }
-
-// Status asks the broker whether the desktop app is installed, running and
-// signed in. It is read-only: it leases nothing.

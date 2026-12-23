@@ -24,7 +24,6 @@ var (
 	errCodexQuotaEmpty  = errors.New("codex_quota: wham usage returned no snapshot")
 )
 
-// shortConnID trims a connection id for log lines.
 func shortConnID(id string) string {
 	if len(id) > 8 {
 		return id[:8]
@@ -41,17 +40,6 @@ func parseFloatStrict(s string) (float64, bool) {
 	}
 	return f, true
 }
-
-// Codex quota-aware routing, mirroring the Antigravity shape in
-// antigravity_quota.go: a process-local per-connection cache consulted by the
-// connection pre-filters in connections.go so an exhausted account is skipped
-// before a request is spent on it.
-//
-// Codex quota is account-level, not per-model: one 5h and one 7d window covers
-// every model the account can serve. The cache is therefore keyed by connection
-// only, which is also what makes it a better fit than the per-connection
-// modelLock row for this provider — a model-keyed lock would free-route
-// gpt-6-sol while gpt-5.5-codex on the same account is equally dead.
 
 // CodexQuotaWindow is one cached window: percentage remaining and when it
 // resets. A zero ResetAt means "exhausted but we do not know until when".
@@ -87,9 +75,6 @@ var (
 	MinCodexQuotaRefreshInterval = 30 * time.Second
 )
 
-// codexQuotaExhausted reports whether a cached window means "do not route here
-// until reset". Same predicate as quotaEntryExhausted: zero remaining with a
-// reset still in the future.
 func (w CodexQuotaWindow) codexQuotaExhausted(now time.Time) bool {
 	return w.RemainingPercentage <= 0 && !w.ResetAt.IsZero() && w.ResetAt.After(now)
 }
@@ -150,8 +135,6 @@ func BlockCodexConnectionUntil(connectionID string, resetAt time.Time) {
 	log.Warn("codex_quota", "connection blocked until reset", "conn", shortConnID(connectionID), "resetAt", resetAt.Format(time.RFC3339))
 }
 
-// codexQuotaAccessToken finds the bearer RefreshCodexQuota needs on a row so a
-// probe can run from the picker, read the way the plan ranking reads it.
 func codexQuotaAccessToken(c *models.ProviderConnection) string {
 	data := connDataForRanking(c)
 	if data == nil {
@@ -163,19 +146,8 @@ func codexQuotaAccessToken(c *models.ProviderConnection) string {
 	return data.AccessToken
 }
 
-// codexProbeTimeout bounds the whole all-parked probe. Probe the parked rows
-// concurrently under one overall deadline (WithTimeout already caps at the
-// caller's remaining budget): N slow rows used to pay N sequential wham round
-// trips on the request thread; the fan-out costs one bounded window instead,
-// and the MinCodexQuotaRefreshInterval throttle keeps repeat requests free.
 const codexProbeTimeout = 4 * time.Second
 
-// probeCodexQuotaUnblocks re-reads wham/usage for parked rows and reports
-// whether any was released. The only other refresh trigger is a fresh 429 on
-// the row — which the filter exists to avoid spending — so without this an
-// out-of-band reset stays locked until the stale deadline. Throttled by
-// MinCodexQuotaRefreshInterval; a probe error leaves the block alone, so a
-// failing wham endpoint keeps today's behavior.
 func probeCodexQuotaUnblocks(ctx context.Context, conns []*models.ProviderConnection) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, codexProbeTimeout)
 	defer cancel()
@@ -205,15 +177,6 @@ func probeCodexQuotaUnblocks(ctx context.Context, conns []*models.ProviderConnec
 	return released.Load()
 }
 
-// filterCodexQuotaExhausted drops the Codex accounts whose cached window is
-// spent. The 429 failover rotates over the whole candidate list and the
-// least-recently-used pick stamps whichever row it reaches, so a parked
-// account consumed the rotation's stamp — and a resolver pass — for a request
-// it could never serve. When every candidate is parked the rows are re-probed
-// before the all-parked answer, so the fail-open path does not spend a real
-// request rediscovering the same 429. An empty result keeps the input: the
-// selector still refuses those rows one by one, so the all-parked case keeps
-// its existing error path instead of turning into "no available connections".
 func filterCodexQuotaExhausted(ctx context.Context, provider string, conns []*models.ProviderConnection) []*models.ProviderConnection {
 	if provider != "codex" {
 		return conns
@@ -312,7 +275,6 @@ func RefreshCodexQuota(ctx context.Context, client *http.Client, connectionID, a
 	return fresh, nil
 }
 
-// codexQuotaFromUsage converts a wham snapshot into the cached shape.
 func codexQuotaFromUsage(usage *codexquota.Usage) CodexConnectionQuota {
 	q := CodexConnectionQuota{Plan: usage.Plan, LimitLifted: usage.LimitReached != nil && !*usage.LimitReached}
 	if usage.Session != nil {

@@ -6,11 +6,6 @@ import (
 	"strings"
 )
 
-// The Claude content-block primitives: opening and closing thinking, text and
-// tool blocks, the terminal pair, and the DSML buffer split. Every translator
-// that emits Claude events composes these, so they sit together instead of
-// inside one of the callers.
-
 func stopThinkingBlock(state *StreamState, results *[]map[string]any) {
 	if !state.ThinkingBlockStarted {
 		return
@@ -34,7 +29,6 @@ func stopTextBlock(state *StreamState, results *[]map[string]any) {
 	state.TextBlockStarted = false
 }
 
-// claudeStopReason maps an OpenAI finish_reason to its Anthropic stop_reason.
 func claudeStopReason(finish string) string {
 	switch finish {
 	case "length":
@@ -91,7 +85,6 @@ func claudeFinalUsage(state *StreamState) map[string]any {
 	return finalUsage
 }
 
-// claudeTerminalEvents builds the terminal message_delta + message_stop pair.
 func claudeTerminalEvents(state *StreamState) []map[string]any {
 	return []map[string]any{
 		{
@@ -106,9 +99,6 @@ func claudeTerminalEvents(state *StreamState) []map[string]any {
 	}
 }
 
-// flushDeferredTerminal emits the terminal pair for a session that saw its
-// finish_reason but whose usage chunk never arrived before the stream ended.
-// It returns nil when there is nothing deferred.
 func flushDeferredTerminal(sessionKey string) []byte {
 	if sessionKey == "" {
 		return nil
@@ -127,10 +117,6 @@ func flushDeferredTerminal(sessionKey string) []byte {
 	return buf.Bytes()
 }
 
-// flushDSML appends any DeepSeek DSML tool calls accumulated in the stream's
-// content buffer as Claude tool_use blocks, and streams the cleaned prose as a
-// text block. Called once per stream: at the finish chunk and, if the finish
-// never arrived, from EnsureStreamClosed. Idempotent via DSMLBuffered.
 func flushDSML(state *StreamState, results *[]map[string]any) {
 	if !state.DSMLBuffered {
 		// Stream ended while DSMLBuffer held a deferred split-tag probe
@@ -207,8 +193,6 @@ func flushDSML(state *StreamState, results *[]map[string]any) {
 	state.DSMLBuffered = false
 }
 
-// streamText appends text_delta events for text, creating a text content block
-// on first use and stopping any in-progress thinking block first.
 func streamText(state *StreamState, results *[]map[string]any, text string) {
 	if text == "" {
 		return
@@ -232,11 +216,6 @@ func streamText(state *StreamState, results *[]map[string]any, text string) {
 	})
 }
 
-// dsmlStreamSplit splits buf into (safe-to-stream text, tail to hold back).
-// It holds back a trailing '<' that could begin a DSML tag in the next chunk
-// (split-tag boundary), since the tag is not decidable until the following
-// bytes arrive. Everything before the held-back tail cannot be the start of a
-// DSML tag and is safe to stream immediately.
 func dsmlStreamSplit(buf string) (stream, hold string) {
 	lt := strings.LastIndexByte(buf, '<')
 	if lt < 0 {

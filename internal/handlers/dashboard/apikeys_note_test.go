@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-// putKeyNote PUTs a partial update body against /api/keys/{id}.
 func putKeyNote(t *testing.T, router http.Handler, id string, body map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(body)

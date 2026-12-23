@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// postAutoDisable sends one POST /api/models/auto-disable and decodes the
-// result, failing the test on any non-200.
 func postAutoDisable(t *testing.T, router http.Handler, body map[string]any) autoDisableResult {
 	t.Helper()
 	raw, err := json.Marshal(body)
@@ -30,9 +28,6 @@ func postAutoDisable(t *testing.T, router http.Handler, body map[string]any) aut
 	return res
 }
 
-// disabledIDsFor reads one provider's stored disabled list straight from the
-// repo, so the assertions check what was written rather than what the handler
-// said it wrote.
 func disabledIDsFor(t *testing.T, repo interface {
 	GetKVScope(scope string) (map[string]string, error)
 }, provider string) []string {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,19 +25,12 @@ var CredentialFallbacks = map[string]string{
 	"clinepass":     "cline",
 }
 
-// errNoUsablePool is the routing verdict for "rotation is configured but every
-// active pool is excluded". It is not a client error: the attempt drops its
-// pool binding and goes direct, which is what lets the failover loop keep
-// going instead of turning the exhausted rotation into a hard failure.
 var errNoUsablePool = errors.New("no usable proxy pool")
 
-// GetBestConnection retrieves the highest-priority active connection for a provider.
-// When connectionID is non-empty, it fetches that specific connection directly.
 func (h *ChatHandler) GetBestConnection(provider string, connectionID string, excludeIDs []string, model string, excludePools ...map[string]bool) (*models.ProviderConnection, *ConnectionData, error) {
 	return h.getBestConnection(provider, connectionID, excludeIDs, model, excludePools...)
 }
 
-// GetBestConnectionWithContext is the context-aware variant of GetBestConnection.
 func (h *ChatHandler) GetBestConnectionWithContext(ctx context.Context, provider string, connectionID string, excludeIDs []string, model string, excludePools ...map[string]bool) (*models.ProviderConnection, *ConnectionData, error) {
 	return h.getBestConnectionWithContext(ctx, provider, connectionID, excludeIDs, model, excludePools...)
 }
@@ -45,10 +39,6 @@ func (h *ChatHandler) getBestConnection(provider string, connectionID string, ex
 	return h.getBestConnectionWithContext(context.Background(), provider, connectionID, excludeIDs, model, excludePools...)
 }
 
-// getBestConnectionWithContext runs the exclusive-lease fence around the
-// selection: a fenced request must hold the lease it presents and is pinned
-// to it, and the connection the selection settles on is claimed for the
-// lease's TTL before the request may use it.
 func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider string, connectionID string, excludeIDs []string, model string, excludePools ...map[string]bool) (*models.ProviderConnection, *ConnectionData, error) {
 	connectionID, leaseErr := applyExclusiveLeaseFence(ctx, connectionID)
 	if leaseErr != nil {
@@ -265,6 +255,7 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 		sessionID := handlerutil.GetSessionID(ctx)
 		conn = nil
 		var cooldownUntil time.Time
+		var rateLimitCooldownUntil time.Time
 		var inCooldown []*models.ProviderConnection
 		now := time.Now()
 
@@ -372,6 +363,11 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 					}
 				}
 				if !isProbe {
+					if until, locked := connectionModelLockUntil(c, provider, model); locked {
+						cooldownUntil = earliestNonZeroTime(cooldownUntil, until)
+						rateLimitCooldownUntil = earliestNonZeroTime(rateLimitCooldownUntil, until)
+						continue
+					}
 					if h.connectionModelBlocked(c, provider, model) {
 						continue
 					}
@@ -402,9 +398,8 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 								"provider", provider, "conn", c.ID, "parkedUntil", ride.UTC().Format(time.RFC3339))
 						} else {
 							inCooldown = append(inCooldown, c)
-							if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
-								cooldownUntil = until
-							}
+							cooldownUntil = earliestNonZeroTime(cooldownUntil, until)
+							rateLimitCooldownUntil = earliestNonZeroTime(rateLimitCooldownUntil, until)
 							continue
 						}
 					}
@@ -442,9 +437,11 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 			// Every candidate was in cooldown, so say when the first one comes
 			// back instead of a bare "all excluded" the caller cannot act on.
 			if !cooldownUntil.IsZero() {
-				return nil, nil, fmt.Errorf(
-					"no available connections for provider: %s (all in cooldown, earliest reset %s)",
-					provider, cooldownUntil.UTC().Format(time.RFC3339))
+				return nil, nil, &connectionsInCooldownError{
+					Provider:       provider,
+					ResetAt:        cooldownUntil,
+					RateLimitReset: rateLimitCooldownUntil,
+				}
 			}
 			return nil, nil, fmt.Errorf("no available connections for provider: %s (all excluded)", provider)
 		}
@@ -508,19 +505,96 @@ func (h *ChatHandler) selectConnection(ctx context.Context, provider string, con
 // (antigravity/codex) is lifted too — it is the same category of
 // wait-the-window-out for this account. The OAuth reauth park stays binding;
 // a dead grant answers 401 until re-logged.
-func (h *ChatHandler) connectionModelBlocked(c *models.ProviderConnection, provider, model string) bool {
-	if model == "" {
-		return false
+// connectionsInCooldownError reports that every candidate connection for a
+// provider is parked until at least ResetAt. Its Error string matches the
+// pre-existing plain error verbatim. RateLimitReset is non-zero when at
+// least one candidate was skipped for a rate-limit or per-model cooldown
+// (as opposed to an OAuth reauth or account-ban park).
+type connectionsInCooldownError struct {
+	Provider       string
+	ResetAt        time.Time
+	RateLimitReset time.Time
+}
+
+func (e *connectionsInCooldownError) Error() string {
+	return fmt.Sprintf(
+		"no available connections for provider: %s (all in cooldown, earliest reset %s)",
+		e.Provider, e.ResetAt.UTC().Format(time.RFC3339))
+}
+
+func earliestNonZeroTime(cur, candidate time.Time) time.Time {
+	if candidate.IsZero() {
+		return cur
 	}
-	if ignoresRateLimit(c) {
-		return false
+	if cur.IsZero() || candidate.Before(cur) {
+		return candidate
+	}
+	return cur
+}
+
+func cooldownUpstreamError(resetAt time.Time) *upstreamError {
+	ue := &upstreamError{
+		StatusCode: http.StatusTooManyRequests,
+		Body:       []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`),
+		Local:      true,
+	}
+	if wait := time.Until(resetAt); wait > 0 {
+		sec := max(ceilSeconds(wait), 1)
+		ue.Header = http.Header{"Retry-After": []string{strconv.Itoa(sec)}}
+	}
+	return ue
+}
+
+func recordComboConnPickError(err error, provider, model string, retry *passRetry, lastErr **upstreamError) {
+	if refusal, blocked := providerLimitRefusal(err); blocked {
+		log.Info("combo", "provider node unusable, next candidate",
+			"provider", provider, "model", model, "axis", refusal.Axis)
+		var refusedErr *upstreamError
+		if errors.As(err, &refusedErr) && refusedErr != nil {
+			*lastErr = refusedErr
+		}
+		return
+	}
+	var cooldownErr *connectionsInCooldownError
+	if errors.As(err, &cooldownErr) && !cooldownErr.RateLimitReset.IsZero() {
+		ue := cooldownUpstreamError(cooldownErr.RateLimitReset)
+		retry.note(ue)
+		if *lastErr == nil {
+			*lastErr = ue
+		}
+		return
+	}
+	var ue *upstreamError
+	if errors.As(err, &ue) && ue != nil {
+		retry.note(ue)
+		if *lastErr == nil {
+			*lastErr = ue
+		}
+	}
+}
+
+func connectionModelLockUntil(c *models.ProviderConnection, provider, model string) (time.Time, bool) {
+	if c == nil || model == "" || ignoresRateLimit(c) {
+		return time.Time{}, false
 	}
 	lockKey := canonicalLockModel(provider, model)
-	if db.ConnectionModelLockedData(c.Data, lockKey) {
+	if until, locked := db.ConnectionModelLockUntilData(c.Data, lockKey); locked {
+		return until, true
+	}
+	if lockKey != model {
+		if until, locked := db.ConnectionModelLockUntilData(c.Data, model); locked {
+			return until, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (h *ChatHandler) connectionModelBlocked(c *models.ProviderConnection, provider, model string) bool {
+	if _, locked := connectionModelLockUntil(c, provider, model); locked {
 		return true
 	}
-	if lockKey != model && db.ConnectionModelLockedData(c.Data, model) {
-		return true
+	if model == "" || ignoresRateLimit(c) {
+		return false
 	}
 	return quotaCacheBlocked(provider, c.ID, model)
 }
@@ -591,15 +665,6 @@ func (h *ChatHandler) pinnedConnectionIneligible(ctx context.Context, conn *mode
 	return false, ""
 }
 
-// quotaCacheBlocked reports whether a provider's in-memory quota cache says
-// this connection must not serve the request. Each provider keeps its own
-// cache, so this dispatches per provider and never crosses them (AGENTS.md
-// §3.A strict provider isolation).
-//
-// Antigravity quota is per model, so it needs the model. Codex quota is
-// account-level — one 5h and one 7d window covers every model the account can
-// serve — so an exhausted window blocks the whole connection, not one model
-// on it.
 func quotaCacheBlocked(provider, connectionID, model string) bool {
 	switch provider {
 	case "antigravity":

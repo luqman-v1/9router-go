@@ -14,10 +14,6 @@ import (
 	"9router/proxy/internal/proxy/oauth"
 )
 
-// The three regressions the merged PR #83 produced on a real account set:
-// a provider with no refresher (qoder), a revoked grant (grok-cli invalid_grant)
-// refreshing twice per request, and a dead grant nothing ever recorded.
-
 func TestIsRefreshGrantDead(t *testing.T) {
 	tests := []struct {
 		name string

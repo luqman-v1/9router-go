@@ -15,20 +15,6 @@ import (
 	"time"
 )
 
-// ID-token verification.
-//
-// An OIDC id_token is a JWS: header.claims.signature, RS256-signed by a key the
-// issuer publishes as a JWKS. Verifying it means checking the signature against
-// that key, then the claims that make the token mean what it says — issuer,
-// audience, expiry, and the nonce this flow generated.
-//
-// Only RS256 is implemented, because that is what every mainstream IdP
-// (Okta, Entra, Auth0, Keycloak, Google, Authentik) signs with. A provider
-// offering only ES256 would fail closed here rather than have its token
-// accepted unverified, which is the safe direction.
-
-// jwksCache keeps the discovery keys for a while: fetching them on every
-// callback would put the IdP in the login critical path twice.
 const jwksCacheTTL = 10 * time.Minute
 
 type jwksEntry struct {
@@ -41,7 +27,6 @@ var (
 	jwksCache = map[string]jwksEntry{}
 )
 
-// jwkSet is the JWKS document.
 type jwkSet struct {
 	Keys []struct {
 		Kty string `json:"kty"`
@@ -53,7 +38,6 @@ type jwkSet struct {
 	} `json:"keys"`
 }
 
-// oidcSigningKeys returns the issuer's RSA keys, cached.
 func oidcSigningKeys(ctx context.Context, jwksURI string) (map[string]*rsa.PublicKey, error) {
 	if jwksURI == "" {
 		return nil, fmt.Errorf("oidc: discovery has no jwks_uri")
@@ -114,7 +98,6 @@ func oidcSigningKeys(ctx context.Context, jwksURI string) (map[string]*rsa.Publi
 	return keys, nil
 }
 
-// decodeBigEndian turns the JWK exponent bytes into an int.
 func decodeBigEndian(b []byte) uint64 {
 	var n uint64
 	for _, c := range b {
@@ -123,8 +106,6 @@ func decodeBigEndian(b []byte) uint64 {
 	return n
 }
 
-// verifyOIDCIDToken validates the signature and the claims that matter, and
-// returns the claim set.
 func verifyOIDCIDToken(ctx context.Context, idToken, issuer, audience, jwksURI, nonce string) (map[string]any, error) {
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
@@ -225,7 +206,6 @@ func verifyOIDCIDToken(ctx context.Context, idToken, issuer, audience, jwksURI, 
 	return claims, nil
 }
 
-// audienceMatches accepts either a string or an array `aud`.
 func audienceMatches(raw any, want string) bool {
 	switch v := raw.(type) {
 	case string:
@@ -240,7 +220,6 @@ func audienceMatches(raw any, want string) bool {
 	return false
 }
 
-// numericClaim reads a JWT time claim, which JSON may deliver as a number.
 func numericClaim(v any) (int64, bool) {
 	switch n := v.(type) {
 	case float64:

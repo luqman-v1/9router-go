@@ -15,7 +15,6 @@ func grokCallID() string {
 	return "call_" + hex.EncodeToString(buf)
 }
 
-// grokOpenAIToolCall is one OpenAI tool_calls entry.
 type grokOpenAIToolCall struct {
 	ID       string                     `json:"id"`
 	Type     string                     `json:"type"`
@@ -27,8 +26,6 @@ type grokOpenAIToolCallFunction struct {
 	Arguments string `json:"arguments"`
 }
 
-// grokMapNativeToolCard maps a Grok native toolUsageCard onto a declared
-// client tool. Returns nil when nothing matches.
 func grokMapNativeToolCard(card map[string]any, cardID string, registry grokToolRegistry) *grokOpenAIToolCall {
 	if !registry.enabled || card == nil {
 		return nil
@@ -87,15 +84,12 @@ func grokMapNativeToolCard(card map[string]any, cardID string, registry grokTool
 	return nil
 }
 
-// ——— Markup fallback for arbitrary tools ———
-
 var (
 	grokToolCallOpen  = regexp.MustCompile(`<tool_call>`)
 	grokToolCallClose = regexp.MustCompile(`</tool_call>`)
 	grokMarkupOpenRE  = regexp.MustCompile(`<tool(?:_call)?$|<tool_call[^>]*$`)
 )
 
-// grokFindTagBlocks yields every <tool_call>…</tool_call> inner block.
 func grokFindTagBlocks(text string) []string {
 	var blocks []string
 	for {
@@ -117,7 +111,6 @@ func grokFindTagBlocks(text string) []string {
 	}
 }
 
-// grokNormalizeArbitraryArgs accepts an arguments object or a raw string.
 func grokNormalizeArbitraryArgs(value any) map[string]any {
 	switch typed := value.(type) {
 	case map[string]any:
@@ -132,8 +125,6 @@ func grokNormalizeArbitraryArgs(value any) map[string]any {
 	return map[string]any{}
 }
 
-// grokParseClientToolCallMarkup extracts <tool_call> blocks naming declared
-// tools; nil when the reply carries none.
 func grokParseClientToolCallMarkup(text string, registry grokToolRegistry) []grokOpenAIToolCall {
 	if !registry.enabled || !strings.Contains(text, "<tool_call>") {
 		return nil
@@ -173,8 +164,6 @@ func grokParseClientToolCallMarkup(text string, registry grokToolRegistry) []gro
 	return calls
 }
 
-// grokHasOpenToolCallMarkup reports whether a <tool_call> block may still be
-// streaming in — the flusher holds text back while this is true.
 func grokHasOpenToolCallMarkup(text string) bool {
 	if grokMarkupOpenRE.MatchString(text) {
 		return true

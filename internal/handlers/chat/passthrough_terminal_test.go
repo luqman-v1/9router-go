@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// abortAfterEventReader yields one SSE event and then fails the connection the
-// way a dying socket or a reset does — a non-EOF read error mid-stream.
 type abortAfterEventReader struct {
 	data string
 	done bool

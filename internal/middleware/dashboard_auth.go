@@ -37,9 +37,6 @@ const PasswordHeaderCarriesOwnAuth = "/api/settings/database"
 // request carrying it reach that verification.
 const DashboardPasswordHeader = "x-9r-password"
 
-// allowsPasswordHeader reports whether the password header should admit a
-// request past the gate. This is a path check, not a credential check: only the
-// handler that re-verifies the value can turn its presence into access.
 func allowsPasswordHeader(path string) bool {
 	return path == PasswordHeaderCarriesOwnAuth
 }
@@ -80,29 +77,6 @@ func IsAlwaysProtectedPath(path string) bool {
 	}
 }
 
-// storageMaintenancePaths are the destructive storage actions the dashboard
-// offers beside its storage numbers: prune the diagnostics, prune the billing
-// ledger, and compact the file.
-//
-// They sit on the always-protected list because they delete rows. But the
-// dashboard has to be able to run them, and an install that does not require a
-// login has no session to run them with — the SPA authenticates with nothing
-// at all in that mode, because there is nothing to authenticate against. A
-// gate that refuses every credential there leaves the operator with buttons
-// that cannot work: the storage card in the profile page reported "Unauthorized:
-// admin session or CLI token required" on every press, and the only way to
-// prune was a curl carrying the CLI token.
-//
-// So these three are the deliberate exception to the always-protected rule:
-// with login off, the dashboard operator is admitted. That is the same trust
-// the rest of the dashboard API already extends to an open install, where
-// anyone reaching it can delete every API key and every connection — the
-// storage card is not the sensitive surface. An install that does require a
-// login keeps the full gate: a session cookie or the CLI token, never a client
-// API key.
-//
-// The backup download is deliberately NOT in this set. It hands out the whole
-// database, keys included, so it stays behind the session or the CLI token.
 var storageMaintenancePaths = map[string]bool{
 	"/api/settings/database/prune":       true,
 	"/api/settings/database/prune-usage": true,
@@ -248,8 +222,6 @@ func RequireDashboardPage(repo *db.Repo) func(http.Handler) http.Handler {
 	}
 }
 
-// tunnelPageBlocked reports whether the navigation arrives via a
-// tunnel/tailscale hostname whose dashboard access is disabled.
 func tunnelPageBlocked(repo *db.Repo, r *http.Request) bool {
 	raw, err := repo.GetSettingsRaw()
 	if err != nil || raw == nil {

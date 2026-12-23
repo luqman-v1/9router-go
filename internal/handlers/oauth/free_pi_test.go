@@ -11,10 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// fakeFreePiAuth is a stand-in for api.freepi.ai's auth surface. It records
-// every path it was called with, which is how the consent gate is proven: a
-// declined login must not touch the server at all, not even to fetch a device
-// code.
 type fakeFreePiAuth struct {
 	srv *httptest.Server
 

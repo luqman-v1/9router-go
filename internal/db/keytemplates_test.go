@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// Issue #2707: key_templates storage. Names are unique case-insensitively
-// (OmniRoute KeyTemplateNameConflictError), the policy rides as an opaque JSON
-// document the handler validates, and source_key_id records a from-key
-// snapshot's origin ("": hand-written template).
-
 func newKeyTemplateRepo(t *testing.T) (*Repo, func()) {
 	t.Helper()
 	handle, cleanup := setupTestDB(t)

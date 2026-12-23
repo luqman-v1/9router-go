@@ -14,7 +14,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// pplxEvent is one decoded event of Perplexity's stream.
 type pplxEvent struct {
 	backendUUID string
 	delta       string
@@ -24,9 +23,6 @@ type pplxEvent struct {
 	answer      string
 }
 
-// readPplxEvents walks the JSON event stream and yields content as it arrives.
-// The stream is `data: {json}` frames separated by blank lines, terminated by
-// `event: end_of_stream` or a `[DONE]` payload.
 func readPplxEvents(r io.Reader, emit func(pplxEvent) bool) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -216,7 +212,6 @@ func readPplxEvents(r io.Reader, emit func(pplxEvent) bool) {
 	emit(pplxEvent{delta: "", answer: fullAnswer, backendUUID: backendUUID, done: true})
 }
 
-// streamPplxAsOpenAI re-emits Perplexity's events as OpenAI chat chunks.
 func streamPplxAsOpenAI(ctx context.Context, w http.ResponseWriter, body io.Reader, model string, parsed pplxParsed, req *Request) error {
 	flusher := proxy.WriteSSEHeaders(w)
 	id := "chatcmpl-pplx-" + randomUUID()[:12]
@@ -293,7 +288,6 @@ func streamPplxAsOpenAI(ctx context.Context, w http.ResponseWriter, body io.Read
 	return nil
 }
 
-// replayPplxAsOpenAI aggregates the stream into one chat.completion.
 func replayPplxAsOpenAI(ctx context.Context, w http.ResponseWriter, body io.Reader, model string, parsed pplxParsed) error {
 	var answer, backendUUID string
 	var thinking []string
@@ -354,7 +348,6 @@ func replayPplxAsOpenAI(ctx context.Context, w http.ResponseWriter, body io.Read
 	return err
 }
 
-// writeOpenAIError answers in the shape every OpenAI client understands.
 func writeOpenAIError(w http.ResponseWriter, status int, message string) {
 	raw, _ := json.Marshal(map[string]any{
 		"error": map[string]any{"message": message, "type": "upstream_error"},

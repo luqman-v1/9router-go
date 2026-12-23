@@ -113,6 +113,3 @@ func applyCodexCompact(cfg *providers.ProviderConfig, body []byte) (*providers.P
 	cloned.BaseURL = strings.TrimRight(cloned.BaseURL, "/") + "/compact"
 	return &cloned, out
 }
-
-// ForwardIflow forwards to iflow with HMAC-SHA256 signature.
-// Injects stream_options and generates HMAC headers before forwarding.

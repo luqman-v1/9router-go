@@ -13,12 +13,6 @@ import (
 	"9router/proxy/internal/modelintel"
 )
 
-// The manual sync trigger (issue #2678), driven with the leaderboard fetch
-// swapped for a fixture — no test dials api.wulong.dev. This file names the
-// modelintel package, so on a pristine base tree it fails to compile; the
-// behavioural red for the route itself lives in model_intelligence_test.go,
-// which names no new symbol and fails there with a 404.
-
 func TestIntelligenceSyncPostRunsAndStores(t *testing.T) {
 	prev := modelintel.FetchLeaderboards
 	modelintel.FetchLeaderboards = func(ctx context.Context) (modelintel.ArenaLeaderboardMap, error) {

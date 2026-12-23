@@ -9,7 +9,6 @@ import (
 	"9router/proxy/internal/constants"
 )
 
-// bypassResponse represents a fake response for bypassed requests.
 type bypassResponse struct {
 	ID      string `json:"id"`
 	Object  string `json:"object"`

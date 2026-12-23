@@ -43,13 +43,11 @@ func CertDir(baseDir string) string {
 	return filepath.Join(MITMDir(baseDir), certDirName)
 }
 
-// rootCAPaths returns paths to root CA files.
 func rootCAPaths(baseDir string) (certPath, keyPath string) {
 	d := MITMDir(baseDir)
 	return filepath.Join(d, caCertName), filepath.Join(d, caKeyName)
 }
 
-// ensureMITMDir creates MITM directory structure.
 func ensureMITMDir(baseDir string) error {
 	return os.MkdirAll(CertDir(baseDir), 0700)
 }
@@ -245,8 +243,6 @@ var (
 	leafLocks   = make(map[string]*sync.Mutex)
 )
 
-// validCertDomain rejects domain names that could escape the cert directory
-// (path traversal) — only DNS-safe characters are allowed.
 func validCertDomain(domain string) bool {
 	if domain == "" || len(domain) > 253 {
 		return false

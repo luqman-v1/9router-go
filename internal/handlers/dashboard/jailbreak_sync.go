@@ -45,17 +45,10 @@ import (
 // deepseek file do not collide. A file already following the convention keeps
 // its own name.
 
-// jailbreakSyncScope is the kv scope holding the operator's sync sources.
 const jailbreakSyncScope = "jailbreak_sync"
 
-// jailbreakSyncSourceKey is the kv key of the source list. The whole list is
-// one JSON document rather than one row per source: it is read and written as a
-// unit by the worker, and a list the operator can reorder is one value.
 const jailbreakSyncSourceKey = "sources"
 
-// Seeded on first read so a fresh install has a library worth looking at. The
-// operator can delete it, and deleting it changes nothing about the presets it
-// already wrote.
 func defaultJailbreakSyncSources() []JailbreakSyncSource {
 	return []JailbreakSyncSource{{
 		ID:      "jailbreaks-default",
@@ -109,9 +102,6 @@ type JailbreakSyncFile struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// jailbreakSyncStore is the persistence seam. Everything the worker needs from
-// the database is behind it, so a test drives the same code path with an
-// in-memory store and never opens SQLite.
 type jailbreakSyncStore interface {
 	// ListSources / SaveSources read and write the operator's subscriptions.
 	ListSources(ctx context.Context) ([]JailbreakSyncSource, error)
@@ -131,8 +121,6 @@ type jailbreakSyncStore interface {
 	FetchText(ctx context.Context, src JailbreakSyncSource, ref, path string) (string, error)
 }
 
-// jailbreakSync is the worker: one pass over every enabled source, guarded so
-// two passes never overlap.
 type jailbreakSync struct {
 	store  jailbreakSyncStore
 	client *http.Client
@@ -216,7 +204,6 @@ type JailbreakSyncOutcome struct {
 	Result JailbreakSyncResult `json:"result"`
 }
 
-// runOne syncs one source and folds the result back into the source record.
 func (s *jailbreakSync) runOne(ctx context.Context, src JailbreakSyncSource) JailbreakSyncOutcome {
 	result := JailbreakSyncResult{Files: make([]JailbreakSyncFile, 0)}
 	fail := func(err error) JailbreakSyncOutcome {
@@ -342,11 +329,6 @@ func (s *jailbreakSync) runOne(ctx context.Context, src JailbreakSyncSource) Jai
 	return JailbreakSyncOutcome{Source: src, Result: result}
 }
 
-// Start makes the worker periodic: a first pass shortly after boot, then one
-// every JailbreakSyncInterval. A failing pass is logged and retried on the next
-// tick, which is the same shape StartBackgroundCatalogSync uses for the model
-// catalog: a pass that fails tells the operator why on the next attempt rather
-// than silently stopping.
 func (s *jailbreakSync) Start(ctx context.Context) {
 	go func() {
 		// Wait for the gateway to finish booting before hitting GitHub: a pass

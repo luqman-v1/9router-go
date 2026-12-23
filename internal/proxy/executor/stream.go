@@ -15,8 +15,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// ---- Codex Responses API SSE → Chat SSE ----
-
 func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	// Hold the Responses handshake before any header is written, so a startup
 	// overload inside the HTTP 200 stream can fail over to another account

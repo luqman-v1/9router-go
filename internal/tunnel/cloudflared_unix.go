@@ -10,12 +10,6 @@ import (
 	"time"
 )
 
-// configureDetached puts cloudflared in its own session, so it survives the
-// dashboard exiting and is never signalled by a terminal the operator closed.
-//
-// Setsid is the unix equivalent of CREATE_NEW_PROCESS_GROUP: the child becomes
-// a session leader with no controlling terminal, which is what detaches it
-// from the shell that started the gateway.
 func configureDetached(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }

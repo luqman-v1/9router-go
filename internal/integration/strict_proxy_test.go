@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// addStrictPool stores a pool whose proxy refuses every tunnel, so a request
-// that reaches the provider anyway has left over the real IP.
 func addStrictPool(t *testing.T, env *Env, name string) string {
 	t.Helper()
 	proxySrv, _ := newCountingProxy(t)
@@ -67,11 +65,6 @@ func TestNonStrictPoolStillDegradesToDirect(t *testing.T) {
 	}
 }
 
-// stalledSSE answers with the answer and finish_reason and then holds the
-// connection open, without the usage trailer the terminal event waits on. It
-// releases on request context cancellation as well as on cleanup: a handler
-// that stays blocked makes httptest.Server.Close wait out its grace period on
-// every run.
 type stalledSSE struct {
 	release chan struct{}
 	once    sync.Once

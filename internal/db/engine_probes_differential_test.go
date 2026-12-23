@@ -12,18 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// The differential half of every test in this file runs the same assertion set
-// against a live PostgreSQL 16 named by TEST_PG_DSN, because these bugs are
-// invisible on SQLite: the schema probes and the per-engine SQL were written
-// for SQLite only, so CI with SQLite alone passed on every one of them.
-//
-// TEST_PG_DSN is unset in CI's SQLite jobs, so the PostgreSQL half skips there
-// and the SQLite half still runs. The pg-smoke workflow runs the same names
-// with the variable set.
-
-// pgProbeRepo opens the PostgreSQL database named by TEST_PG_DSN, applies the
-// production schema bootstrap to it, and returns a Repo over it. It skips the
-// test when the variable is unset.
 func pgProbeRepo(t *testing.T) *Repo {
 	t.Helper()
 	dsn := os.Getenv("TEST_PG_DSN")
@@ -41,9 +29,6 @@ func pgProbeRepo(t *testing.T) *Repo {
 	return NewRepo(db)
 }
 
-// pgProbeCleanup removes the rows a differential test wrote. The tests share
-// one live server, so every row carries the pgprobe- prefix and no statement
-// here is allowed to touch anything else.
 func pgProbeCleanup(t *testing.T, r *Repo, stmts ...string) {
 	t.Helper()
 	for _, stmt := range stmts {
@@ -71,10 +56,6 @@ func countWhere(t *testing.T, db *sql.DB, table, column, value string) int {
 	return n
 }
 
-// seedProbeKey writes one apiKeys row. isActive is left to its column
-// default: the column is INTEGER on SQLite and BOOLEAN on PostgreSQL, so a
-// single literal cannot bind to both engines (the dashboard's CreateApiKey
-// hard-codes 1 and is out of scope for this PR).
 func seedProbeKey(t *testing.T, r *Repo, id, key string) {
 	t.Helper()
 	mustExec(t, r.db,
@@ -440,8 +421,6 @@ func TestPruneUsageHistoryRunsOnBothEngines(t *testing.T) {
 	})
 }
 
-// seedPruneRow inserts one usageHistory row with an explicit id, the given
-// provider node and both client-key spellings.
 func seedPruneRow(t *testing.T, db *sql.DB, id int64, provider, clientKey, apiKey string, prompt, compl int, at time.Time) {
 	t.Helper()
 	ts := at.UTC().Format(time.RFC3339)

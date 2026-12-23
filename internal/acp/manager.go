@@ -42,11 +42,6 @@ func NewManager(opts ManagerOptions) *Manager {
 	return &Manager{sem: make(chan struct{}, max), maxWait: waiters, waitTime: wait}
 }
 
-// Acquire reserves a worker slot or fails fast when the bounded queue is full.
-// The returned function must be called exactly once to release the slot.
-//
-// label names the provider in the error, so the operator sees which lane
-// refused the work.
 func (m *Manager) Acquire(ctx context.Context, label string) (func(), error) {
 	m.mu.Lock()
 	if m.waiters >= m.maxWait {

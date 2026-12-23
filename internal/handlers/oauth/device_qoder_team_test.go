@@ -12,11 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Qoder Teams (qoder-team) is a third, strictly separate deployment: it signs
-// in on qoder.com.cn, talks to openapi/gateway.qoder.com.cn, and carries an
-// organization identity so a Teams account never collides with the operator's
-// personal qoder-cn row (AGENTS.md section 3.A).
-
 func qoderTeamPollBody() string {
 	return `{"token":"dt-team","refresh_token":"rt-team","expires_in":3600}`
 }

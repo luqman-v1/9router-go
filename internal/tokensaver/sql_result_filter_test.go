@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// psql session output in psql's documented table format (no psql install on
-// the capture host; disclosed): the table values and the error payload are the
-// data, the repeated command tags and the prompt echo are the noise.
 const psqlSessionFixture = "psql (18.0)\n" +
 	"Type \"help\" for help.\n" +
 	"\n" +
@@ -39,7 +36,6 @@ const psqlSessionFixture = "psql (18.0)\n" +
 	"                ^\n" +
 	"demo=> \n"
 
-// psql query failure: the error and its position marker are the payload.
 const psqlErrorFixture = "psql (18.0)\n" +
 	"Type \"help\" for help.\n" +
 	"\n" +
@@ -55,8 +51,6 @@ const psqlErrorFixture = "psql (18.0)\n" +
 	"                                                  ^\n" +
 	"demo=> \n"
 
-// mysql CLI session dump in the documented format (modeled; disclosed): the
-// welcome banner and the prompt echo are the noise.
 const mysqlSessionFixture = "Welcome to the MySQL monitor.  Commands end with ; or \\g.\n" +
 	"Your MySQL connection id is 12\n" +
 	"Server version: 8.0.36 Homebrew\n" +

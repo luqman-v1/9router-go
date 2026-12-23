@@ -7,21 +7,8 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// ChatGPT (SIWC) fixed-port loopback proxy on 127.0.0.1:1456.
-//
-// The authorize redirect must be the literal loopback URI
-// http://127.0.0.1:1456/auth/callback — OpenAI validates redirect_uri at the
-// authorize step and rejects a dashboard-derived callback — and the token
-// exchange needs the client_id ChatGPT issues in that redirect, so the
-// listener completes the exchange server-side, exactly like the Codex
-// listener on 1455. Two listeners, two ports: a login for one provider never
-// depends on the other's port being free.
 var chatgptLoopback = &codexProxy{port: chatgptFixedPort, sessions: map[string]*codexSession{}}
 
-// chatgptExchangeFn runs the SIWC exchange for a loopback callback. The
-// client id comes from the callback redirect; when it is absent (a raw JWT
-// paste path never registers a session, so only a genuine callback can land
-// here) the retained registration is the fallback.
 func (h *OAuthHandler) chatgptExchangeFn(state string) func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError) {
 	return func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, *exchangeError) {
 		clientID := sess.clientID
@@ -69,11 +56,6 @@ func (h *OAuthHandler) chatgptReauthorizeFn() func(sess *codexSession) (string, 
 	}
 }
 
-// HandleChatGptStartProxy starts the fixed-port loopback listener and
-// registers the pending login. The client_id OpenAI will issue is only known
-// once the callback arrives, so the registration here carries the verifier
-// and the nonce.
-// GET /api/oauth/chatgpt/start-proxy?app_port=&state=&code_verifier=&redirect_uri=&nonce=&name=
 func (h *OAuthHandler) HandleChatGptStartProxy(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	appPort := q.Get("app_port")
@@ -108,8 +90,6 @@ func (h *OAuthHandler) HandleChatGptStartProxy(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "serverSide": true, "port": chatgptFixedPort})
 }
 
-// HandleChatGptPollStatus reports how the pending login is progressing.
-// GET /api/oauth/chatgpt/poll-status?state=
 func (h *OAuthHandler) HandleChatGptPollStatus(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	if state == "" {
@@ -134,9 +114,6 @@ func (h *OAuthHandler) HandleChatGptPollStatus(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// HandleChatGptStopProxy tears the loopback listener down when the user
-// closes the OAuth modal before completing the login.
-// GET /api/oauth/chatgpt/stop-proxy
 func (h *OAuthHandler) HandleChatGptStopProxy(w http.ResponseWriter, r *http.Request) {
 	chatgptLoopback.stop()
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})

@@ -18,8 +18,6 @@ func fetchCodexUsage(ctx context.Context, accessToken string) usageResult {
 	return fetchCodexUsageFor(ctx, accessToken, "")
 }
 
-// fetchCodexUsageFor is fetchCodexUsage with the workspace id, so a token that
-// spans several organizations reports this account's own plan row.
 func fetchCodexUsageFor(ctx context.Context, accessToken, accountID string) usageResult {
 	if accessToken == "" {
 		return usageResult{message: "Codex access token not available. Please re-authorize the connection."}

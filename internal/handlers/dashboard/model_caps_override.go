@@ -11,15 +11,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// Per-model capability overrides (the "model editor").
-//
-// GET returns the stored sparse override plus the block detection currently
-// resolves, so the UI can show what Auto means for that model instead of
-// leaving the operator to guess. PUT takes {capsOverride: {...}}; an empty
-// object clears the row, which is why there is no DELETE route.
-
-// HandleGetModelCapsOverride handles
-// GET /api/providers/{id}/models/{model}/caps.
 func (h *DashboardHandler) HandleGetModelCapsOverride(w http.ResponseWriter, r *http.Request) {
 	provider := overrideProviderParam(r)
 	model := modelParam(r)
@@ -53,8 +44,6 @@ func (h *DashboardHandler) HandleGetModelCapsOverride(w http.ResponseWriter, r *
 	})
 }
 
-// HandleSaveModelCapsOverride handles
-// PUT /api/providers/{id}/models/{model}/caps with body {capsOverride: {...}}.
 func (h *DashboardHandler) HandleSaveModelCapsOverride(w http.ResponseWriter, r *http.Request) {
 	provider := overrideProviderParam(r)
 	model := modelParam(r)
@@ -124,9 +113,6 @@ func (h *DashboardHandler) HandleSaveModelCapsOverride(w http.ResponseWriter, r 
 	})
 }
 
-// modelParam reads and unescapes the {model} path segment. A model id carries
-// slashes and colons ("anthropic/claude-x:free"), so the segment arrives
-// percent-encoded from the dashboard.
 func modelParam(r *http.Request) string {
 	raw := getURLParam(r, "model")
 	if unescaped, err := url.PathUnescape(raw); err == nil && unescaped != "" {

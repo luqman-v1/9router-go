@@ -7,9 +7,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// fakeSortSource counts its reads so the cache's expiry is observed
-// rather than assumed: the whole point of the snapshot is that a burst
-// of steered requests folds the ring once per window, not once each.
 type fakeSortSource struct {
 	latencyCalls int
 	tpsCalls     int
@@ -29,9 +26,6 @@ func (f *fakeSortSource) GetModelTPSSince(_ context.Context, _ string) (map[stri
 	return f.tps, nil
 }
 
-// GetIntelligenceScores carries the synced model-intelligence index into
-// the snapshot (issue #2678); the cache test reads it as part of the same
-// fold. intelCalls lets a test observe the read like the other two.
 func (f *fakeSortSource) GetIntelligenceScores(_ context.Context, _ string) (map[string]float64, error) {
 	f.intelCalls++
 	return f.intel, nil

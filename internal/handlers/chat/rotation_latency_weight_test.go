@@ -7,9 +7,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// rotationFixture is one rotation pool: c1 is the least recently used, c3 the
-// most recently used incumbent, and c3's consecutive count sits at the sticky
-// limit, so the pick is the rotation choice rather than the sticky keep.
 func rotationFixture() []*models.ProviderConnection {
 	stamp := func(s string) *string { return &s }
 	count := func(n int) *int { return &n }

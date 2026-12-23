@@ -7,16 +7,8 @@ import (
 	"testing"
 )
 
-// boundaryRuns is how many identical calls each case makes. json/v2 does not
-// order map members by default, so a seam that marshals a map without
-// Deterministic(true) emits a different byte sequence within a couple of
-// calls; twenty makes the assertion reliable without slowing the suite.
 const boundaryRuns = 20
 
-// The two values a correct translator cannot hold constant across calls: the
-// nanosecond message id and the wall-clock `created` stamp. They are
-// normalized before comparison so the test measures member ordering, which is
-// the property under test, and nothing else.
 var (
 	chatcmplIDPattern   = regexp.MustCompile(`"id":"chatcmpl-\d+"`)
 	createdFieldPattern = regexp.MustCompile(`"created":\d+`)

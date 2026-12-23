@@ -36,10 +36,6 @@ func ChatResponseToResponses(body []byte) ([]byte, error) {
 	return out, nil
 }
 
-// syntheticChunk folds a whole Chat Completions answer into the one chunk shape
-// the streaming translator consumes. Only the first choice is kept: the
-// Responses API emits a single output stream, and a multi-choice Chat reply
-// has no faithful representation there.
 func syntheticChunk(chat *OpenAIResponse) *OpenAIChunk {
 	chunk := &OpenAIChunk{ID: chat.ID, Model: chat.Model, Usage: chat.Usage}
 	if len(chat.Choices) == 0 {
@@ -60,14 +56,6 @@ func syntheticChunk(chat *OpenAIResponse) *OpenAIChunk {
 	return chunk
 }
 
-// completedResponse picks the terminal Response object out of the replayed
-// events. A Chat body the translator rejected yields no such event, and the
-// caller is told rather than handed an empty success.
-//
-// response.incomplete is a terminal event too: a non-streaming Chat body whose
-// tool arguments do not parse is still an answer the client has to receive, and
-// the object carries the status and reason that say why. Returning nil here
-// would make the caller relay the raw Chat body to a Responses client.
 func completedResponse(events []ResponsesEvent) map[string]any {
 	for _, ev := range events {
 		if ev.Event != "response.completed" && ev.Event != "response.incomplete" {

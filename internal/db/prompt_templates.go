@@ -12,11 +12,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// promptTemplateTables is the Go-only table backing the prompt template
-// library (issue #2706): versioned templates addressed by slug, every save
-// creating a new content-hash version with the previous ones retained for
-// rollback. A table rather than a kv scope because reads happen by slug on
-// every template:// chat request and rows must keep per-version history.
 var promptTemplateTables = []tableDef{
 	{
 		name: "prompt_templates",
@@ -75,10 +70,6 @@ type PromptTemplateSummary struct {
 	TotalVersions int64  `json:"totalVersions"`
 }
 
-// SavePromptTemplate stores content under slug with version tracking: an
-// identical content hash returns the existing version untouched, a changed
-// content deactivates the previous active version and inserts the next one.
-// The active mark moves to the new row, older versions stay for rollback.
 func (r *Repo) SavePromptTemplate(ctx context.Context, slug, content string, variables []string, description *string) (*PromptTemplateRow, error) {
 	if slug == "" {
 		return nil, fmt.Errorf("save prompt template: slug is required")
@@ -161,23 +152,18 @@ func (r *Repo) SavePromptTemplate(ctx context.Context, slug, content string, var
 	}, nil
 }
 
-// GetActivePromptTemplate returns the slug's active version, or nil when the
-// slug is unknown.
 func (r *Repo) GetActivePromptTemplate(ctx context.Context, slug string) (*PromptTemplateRow, error) {
 	return r.queryPromptTemplate(ctx,
 		`SELECT id, slug, version, content, contentHash, variables, description, isActive, createdAt
 		 FROM prompt_templates WHERE slug = ? AND isActive = TRUE LIMIT 1`, slug)
 }
 
-// GetPromptTemplateVersion returns one retained version, or nil when absent.
 func (r *Repo) GetPromptTemplateVersion(ctx context.Context, slug string, version int64) (*PromptTemplateRow, error) {
 	return r.queryPromptTemplate(ctx,
 		`SELECT id, slug, version, content, contentHash, variables, description, isActive, createdAt
 		 FROM prompt_templates WHERE slug = ? AND version = ? LIMIT 1`, slug, version)
 }
 
-// ListPromptTemplateVersions returns every retained version of a slug,
-// newest first.
 func (r *Repo) ListPromptTemplateVersions(ctx context.Context, slug string) ([]PromptTemplateRow, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, slug, version, content, contentHash, variables, description, isActive, createdAt
@@ -201,7 +187,6 @@ func (r *Repo) ListPromptTemplateVersions(ctx context.Context, slug string) ([]P
 	return out, nil
 }
 
-// ListPromptTemplates returns one rollup row per slug, ordered by slug.
 func (r *Repo) ListPromptTemplates(ctx context.Context) ([]PromptTemplateSummary, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT slug,
@@ -229,9 +214,6 @@ func (r *Repo) ListPromptTemplates(ctx context.Context) ([]PromptTemplateSummary
 	return out, nil
 }
 
-// RollbackPromptTemplate makes version the slug's active one. The version
-// must exist; unknown versions error so a dashboard typo cannot silently
-// clear the active mark.
 func (r *Repo) RollbackPromptTemplate(ctx context.Context, slug string, version int64) (*PromptTemplateRow, error) {
 	target, err := r.GetPromptTemplateVersion(ctx, slug, version)
 	if err != nil {
@@ -271,9 +253,6 @@ func (r *Repo) queryPromptTemplate(ctx context.Context, query string, args ...an
 	return row, nil
 }
 
-// scanPromptTemplate reads one row. The variables column is a JSON array of
-// slot names (or null); an unparseable value reads as absent rather than
-// failing the whole library.
 func scanPromptTemplate(scanner interface{ Scan(dest ...any) error }) (*PromptTemplateRow, error) {
 	var (
 		row         PromptTemplateRow

@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/jsonfence"
 )
 
-// schemaBody is a request carrying response_format json_schema, the shape
-// CompileResponseSchemaFromBody probes.
 func schemaBody(schema string) []byte {
 	return []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":` + schema + `}}}`)
 }

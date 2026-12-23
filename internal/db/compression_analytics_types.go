@@ -119,16 +119,8 @@ type CompressionAnalyticsRecord struct {
 	RTKCategoryCounts string
 }
 
-// maxBreakdownGroups caps how many providers or models one breakdown returns.
-// A ledger that has seen thousands of model strings would otherwise produce a
-// response no table renders and no operator reads. What is dropped is the
-// smallest contributor, and the response reports how many were left out rather
-// than presenting a truncated list as the whole one.
 const maxBreakdownGroups = 50
 
-// dropCount reports how many groups a capped breakdown left out: the distinct
-// count minus the rows the LIMIT let through. A failed count returns 0 rather
-// than a negative number, because "we could not tell" must not read as more.
 func dropCount(total, kept int) int {
 	if total <= kept {
 		return 0

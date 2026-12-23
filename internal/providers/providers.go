@@ -139,8 +139,6 @@ type HeaderQuotaNames struct {
 	Reset     string `json:"reset,omitempty"`
 }
 
-// Enabled reports whether any header name is configured. This is the sole
-// opt-in for header-quota capture: no names, no capture.
 func (n HeaderQuotaNames) Enabled() bool {
 	return strings.TrimSpace(n.Limit) != "" || strings.TrimSpace(n.Used) != "" ||
 		strings.TrimSpace(n.Remaining) != "" || strings.TrimSpace(n.Reset) != ""
@@ -196,16 +194,12 @@ func BedrockModelFamily(providerID, model string) (ok bool, hint string) {
 	}
 }
 
-// IsGeminiNative returns true if provider uses Gemini-native format.
 func (p *ProviderConfig) IsGeminiNative() bool {
 	// Cloud Code Assist speaks the same Gemini envelope with a different
 	// wrapper, so it routes through the same native handler.
 	return p.Format == "gemini-native" || p.Format == "gemini-cli"
 }
 
-// IsGeminiOpenAICompat returns true if provider is Gemini behind an
-// OpenAI-compatible endpoint whose tool schema validation is as strict as the
-// native one (e.g. the "gemini" provider at /v1beta/openai/chat/completions).
 func (p *ProviderConfig) IsGeminiOpenAICompat() bool { return p.Format == "gemini-openai" }
 
 // WithStaticHeader returns cfg with one static header set, copying the config

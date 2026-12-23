@@ -12,10 +12,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// addMCodeConnection stores a minimax-code connection aimed at the fake
-// gateway. The base URL ends in /messages so getProviderConfig passes it
-// through untouched (it only completes a URL that names no route), which is
-// how the mavis endpoint is reached in a test.
 func addMCodeConnection(t *testing.T, env *Env, id string, up *Upstream) {
 	t.Helper()
 	priority := 1
@@ -32,8 +28,6 @@ func addMCodeConnection(t *testing.T, env *Env, id string, up *Upstream) {
 	}
 }
 
-// claudeMessagesResponseJSON is a well-formed Anthropic Messages reply, so a
-// passing case exercises the real translation path rather than an error path.
 const claudeMessagesResponseJSON = `{
   "id": "msg_integration",
   "type": "message",

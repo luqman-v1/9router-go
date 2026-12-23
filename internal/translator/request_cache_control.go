@@ -32,11 +32,6 @@ func PreservesOpenRouterAnthropicCacheControl(provider, wireModel string) bool {
 	return provider == "openrouter" && strings.HasPrefix(strings.ToLower(wireModel), "anthropic/")
 }
 
-// capOpenAICacheControlBlocks enforces Anthropic's hard limit of four
-// cache_control breakpoints on a translated request, keeping the last markers
-// the client sent. The markers live on the OpenAI content blocks the filter
-// preserves; a request that carried more than four would otherwise be answered
-// with a 400.
 func capOpenAICacheControlBlocks(req *OpenAIRequest) {
 	// Gather every marker in document order so "last" means what it does to
 	// the client: tools first, then the messages in order.
@@ -82,9 +77,6 @@ func capOpenAICacheControlBlocks(req *OpenAIRequest) {
 	}
 }
 
-// openAIMessageContentBlocks returns the message's content as a block slice so
-// the caller can edit the blocks in place. A message whose content is a plain
-// string has no blocks.
 func openAIMessageContentBlocks(msg *OpenAIMessage) []OpenAIContentBlock {
 	blocks, _ := msg.Content.([]OpenAIContentBlock)
 	return blocks
@@ -197,8 +189,6 @@ const (
 	ClaudeCacheTTL1h = "1h"
 )
 
-// claudeCacheAnchor builds the head-anchor marker for one TTL. An unknown or
-// empty TTL keeps the default 5-minute window.
 func claudeCacheAnchor(ttl string) map[string]any {
 	if ttl == ClaudeCacheTTL1h {
 		return map[string]any{"type": "ephemeral", "ttl": ClaudeCacheTTL1h}

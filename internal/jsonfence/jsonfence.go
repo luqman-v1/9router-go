@@ -1,22 +1,3 @@
-// Package jsonfence unwraps a ```json code fence from a model answer when the
-// client asked for machine-readable JSON.
-//
-// A model asked for JSON often answers with a fenced block anyway, because
-// that is how the same text is formatted for a human. The fence makes the body
-// unparseable for a client that expected `{...}`, so the wrapper is removed
-// before the answer reaches the client.
-//
-// Two conditions guard the strip, and both are load-bearing:
-//
-//   - The request must have asked for JSON. A text request keeps the fence the
-//     model produced: stripping it there would corrupt prose that opens with a
-//     code fence.
-//   - The fenced contents must parse as JSON. A body whose contents do not
-//     parse is left exactly as the model wrote it, so a prose answer that
-//     happens to start with a fence survives verbatim.
-//
-// An unclosed fence is left alone for the same reason: what follows it is a
-// half-open JSON string the client could not parse either way.
 package jsonfence
 
 import (
@@ -154,12 +135,6 @@ func ApplyContents(ctx context.Context, body []byte) []byte {
 	return out
 }
 
-// lastBacktickRun returns the start index and length of the last run of
-// backticks in s that is at least minLen long, or (-1, 0) when there is none.
-//
-// A closing delimiter must be at least as long as the opening one: a block
-// opened with four backticks is closed by four, and a three-backtick run
-// inside it is content, not the end of the block.
 func lastBacktickRun(s string, minLen int) (int, int) {
 	end, length := -1, 0
 	for i := 0; i < len(s); {

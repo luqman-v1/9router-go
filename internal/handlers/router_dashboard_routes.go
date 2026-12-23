@@ -514,6 +514,3 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	oauthH := oauth.NewOAuthHandler(repo)
 	mountOAuthRoutes(r, oauthH)
 }
-
-// SetupConsoleLogRoutes mounts operational log APIs behind a full dashboard
-// session or local CLI token. Client API keys are intentionally rejected.

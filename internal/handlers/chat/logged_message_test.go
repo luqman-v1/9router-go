@@ -56,8 +56,6 @@ func TestLoggedMessagesStayTypedThroughTheFastPath(t *testing.T) {
 	}
 }
 
-// benchLoggedMessages builds a request of n turns the way a real client sends
-// them.
 func benchLoggedMessages(n int) []translator.OpenAIMessage {
 	msgs := make([]translator.OpenAIMessage, 0, n)
 	const body = "Message: explain the difference between two concurrency models in about forty words please"

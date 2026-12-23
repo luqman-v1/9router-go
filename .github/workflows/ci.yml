@@ -55,7 +55,7 @@ jobs:
       # release must not redden this job without a commit here.
       - name: Cache lint tool binaries
         id: toolcache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/lint-tools
           key: lint-tools-govulncheck-1.9.0-actionlint-1.7.12-${{ runner.os }}
@@ -241,7 +241,13 @@ jobs:
             exit 0
           fi
 
-          if ! printf '%s\n' "${CHANGED}" | grep -qE '^\.changes/[^/]+\.md$'; then
+          # grep -q exits at the first match; with a changed-file list larger
+          # than the pipe buffer that SIGPIPEs the producer, and under
+          # pipefail the pipeline reports 141 — inverting the match into a
+          # false "no fragment" for any large PR. grep -c consumes the whole
+          # stream, so the count is SIGPIPE-safe.
+          FRAG_COUNT="$(printf '%s\n' "${CHANGED}" | grep -cE '^\.changes/[^/]+\.md$' || true)"
+          if [ "${FRAG_COUNT}" -eq 0 ]; then
             echo "::error::no changelog fragment in .changes/."
             echo "Add one named after this PR, containing the entry as it would"
             echo "appear under ## [Unreleased]:"
@@ -336,7 +342,7 @@ jobs:
       # drop is deliberate; this artifact is what makes that decision
       # reviewable.
       - name: Upload coverage profile
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-profile
           path: coverage.out
@@ -764,7 +770,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: Resolve pinned Go version from go.mod
         id: goversion

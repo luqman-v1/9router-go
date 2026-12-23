@@ -16,9 +16,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// bedrockEventStream builds the AWS EventStream body Bedrock's
-// invoke-with-response-stream returns: one frame per Anthropic event, each
-// payload base64-encoded under "bytes".
 func bedrockEventStream(t *testing.T, events ...string) []byte {
 	t.Helper()
 	var body []byte

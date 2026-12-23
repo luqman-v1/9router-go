@@ -49,8 +49,6 @@ func qoderTextOf(content any) string {
 	}
 }
 
-// qoderLastUserText returns the final user turn's text, which Qoder mirrors
-// into chat_context.originalContent and chat_context.text.
 func qoderLastUserText(messages []any) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg, ok := messages[i].(map[string]any)
@@ -132,12 +130,6 @@ func qoderTruncate(s string, n int) string {
 	return s[:n] + "..."
 }
 
-// qoderNormalizeContent shapes one message's content for Qoder.
-//
-// Text-only content is flattened to a plain string (Qoder's historical shape).
-// When images are present the content stays an array and image blocks are kept
-// as OpenAI-style image_url parts. The legacy top-level image_urls and
-// chat_context.imageUrls slots stay null: qodercli leaves them null too.
 func qoderNormalizeContent(content any) any {
 	switch value := content.(type) {
 	case string:
@@ -151,7 +143,6 @@ func qoderNormalizeContent(content any) any {
 	}
 }
 
-// qoderNormalizeBlocks is the multipart half of qoderNormalizeContent.
 func qoderNormalizeBlocks(content []any) any {
 	var blocks []any
 	var textParts []string
@@ -209,8 +200,6 @@ func qoderNormalizeBlocks(content []any) any {
 	return blocks
 }
 
-// qoderImageBlock is the one image shape Qoder accepts, in both OpenAI and
-// Claude form.
 func qoderImageBlock(url string) map[string]any {
 	return map[string]any{
 		"type":      qoderBlockImageURL,
@@ -218,8 +207,6 @@ func qoderImageBlock(url string) map[string]any {
 	}
 }
 
-// qoderImageURLOf reads an OpenAI image_url block's URL, tolerating both the
-// string and the {url:…} form.
 func qoderImageURLOf(block map[string]any) string {
 	if block["type"] != qoderBlockImageURL {
 		return ""
@@ -235,9 +222,6 @@ func qoderImageURLOf(block map[string]any) string {
 	return ""
 }
 
-// qoderClaudeImageURL converts a Claude {type:"image",source:{…}} block to an
-// OpenAI image_url URL. Claude base64 becomes a data URI; a plain URL is used
-// as-is.
 func qoderClaudeImageURL(block map[string]any) string {
 	if block["type"] != qoderBlockImage || block["source"] == nil {
 		return ""
@@ -259,7 +243,6 @@ func qoderClaudeImageURL(block map[string]any) string {
 	return ""
 }
 
-// qoderFileName picks a filename out of an OpenAI file block.
 func qoderFileName(block map[string]any) string {
 	file, ok := block["file"].(map[string]any)
 	if !ok {
@@ -273,14 +256,6 @@ func qoderFileName(block map[string]any) string {
 	return ""
 }
 
-// qoderModelKey is the model id Qoder knows the model by: the wire id with any
-// Qoder qualifier stripped, so `qd/qfmodel`, `qoder/qfmodel` and `qfmodel`
-// all resolve to the same key.
-//
-// The chat router normally hands the executor an already-resolved bare id, but
-// a client can send the aliased form and an unknown prefix must not be mistaken
-// for part of the model name — that would look up a model_config key the
-// catalogue has never heard of.
 func qoderModelKey(model string) string {
 	key := strings.TrimSpace(model)
 	if prefix, rest, found := strings.Cut(key, "/"); found {
@@ -352,10 +327,6 @@ func qoderNameAlone(text string) string {
 	})
 }
 
-// qoderNormalizedMessages extracts role:system and role:developer messages into
-// one combined systemText (so developer is never sent raw and prompt rewrites
-// run once before prepending a single leading role:system message) and flattens
-// multipart content, except image blocks.
 func qoderNormalizedMessages(messages []any) ([]any, string) {
 	if len(messages) == 0 {
 		return []any{}, ""
@@ -399,8 +370,6 @@ func qoderResolveMaxTokens(modelConfig map[string]any, body map[string]any) int 
 	return maxTokens
 }
 
-// qoderPositiveInt reads a decoded JSON number that must be a positive
-// integer, returning 0 for anything else (absent, null, string, negative).
 func qoderPositiveInt(v any) int {
 	value, ok := jsonNumber(v)
 	if !ok || value <= 0 {
@@ -409,35 +378,17 @@ func qoderPositiveInt(v any) int {
 	return int(value)
 }
 
-// qoderBuiltChat is the outcome of building the request body.
 type qoderBuiltChat struct {
 	QoderKey    string
 	Payload     map[string]any
 	ModelConfig map[string]any
 }
 
-// qoderChatModelConfig copies the catalog entry echoed as model_config, minus
-// its `source` field. Qoder routes the chat by that field: with the catalog's
-// source:"system" the request lands in the managed lane and answers
-// 10605/queueType=p3 whenever that lane is busy — measured live against a
-// free model (dfmodel) that the same payload with the field absent (or set to
-// "user") is served immediately. Everything else stays the catalog's, so
-// max_input_tokens, is_reasoning and context_config keep steering the request
-// exactly as they do for the IDE. The X-Model-Source header keeps reporting
-// the catalog's source.
+// qoderChatModelConfig returns the catalog entry echoed as model_config.
+// Dropping `source` used to dodge the managed queue lane, but Qoder now treats
+// a source-less model_config as a non-system model and silently falls back to
+// Qwen3-Max; keeping source:"system" routes dfmodel/jmodel/qmodel_latest to the
+// selected upstream model (probed 2026-12-20).
 func qoderChatModelConfig(modelConfig map[string]any) map[string]any {
-	if _, ok := modelConfig["source"]; !ok {
-		return modelConfig
-	}
-	withoutSource := make(map[string]any, len(modelConfig))
-	for k, v := range modelConfig {
-		if k == "source" {
-			continue
-		}
-		withoutSource[k] = v
-	}
-	return withoutSource
+	return modelConfig
 }
-
-// buildQoderChatRequestWithAttachments maps an OpenAI chat body onto the payload
-// Qoder expects, optionally rewriting inlined attachments and uploading them

@@ -250,8 +250,6 @@ func TestGetModelFormats_DynamicDeclarationWins(t *testing.T) {
 	}
 }
 
-// helpers for dynamic-format tests: cache state is process-wide, so each test
-// isolates it and restores the previous snapshot on cleanup.
 func providers_test_dynamic_reset(t *testing.T) {
 	dynamicFormatsMu.RLock()
 	prev := make(map[string]map[string]ModelFormats, len(dynamicFormats))

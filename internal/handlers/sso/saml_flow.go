@@ -20,25 +20,11 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// SAML 2.0 SP-initiated login.
-//
-// The settings panel could test a SAML configuration and serve SP metadata, but
-// the browser flows the login page links to — `/api/auth/saml/start` and
-// `/api/auth/saml/acs` — were never registered, so pressing "Sign in with SAML"
-// answered 404.
-//
-// The signature is verified with goxmldsig rather than by hand. XML Signature
-// Wrapping is the attack this flow exists to survive: an attacker who can move
-// the signed element around inside the document makes a validator read a
-// different assertion from the one that was signed. A hand-rolled verifier is
-// how that bug ships.
-
 const (
 	samlStateCookie = "saml_state"
 	samlFlowMaxAge  = 10 * 60
 )
 
-// samlSettings is the configuration the flow needs.
 type samlSettings struct {
 	EntryPoint string
 	Issuer     string
@@ -49,8 +35,6 @@ type samlSettings struct {
 	NameAttribute  string
 }
 
-// readSAMLSettings returns the configured SAML client, or false when the
-// install has not configured one.
 func (h *Handler) readSAMLSettings() (samlSettings, bool) {
 	raw, err := h.Repo.GetSettingsRaw()
 	if err != nil || raw == nil {
@@ -75,8 +59,6 @@ func (h *Handler) readSAMLSettings() (samlSettings, bool) {
 	return cfg, true
 }
 
-// HandleSAMLStart serves GET /api/auth/saml/start: build a signed AuthnRequest
-// and redirect to the IdP.
 func (h *Handler) HandleSAMLStart(w http.ResponseWriter, r *http.Request) {
 	cfg, ok := h.readSAMLSettings()
 	if !ok {
@@ -138,8 +120,6 @@ func (h *Handler) HandleSAMLStart(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target+sep+"SAMLRequest="+url.QueryEscape(encoded), http.StatusFound)
 }
 
-// HandleSAMLACS serves POST /api/auth/saml/acs: verify the assertion and open a
-// dashboard session.
 func (h *Handler) HandleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	storedRequestID, _ := readCookie(r, samlStateCookie)
 	http.SetCookie(w, &http.Cookie{
@@ -195,15 +175,12 @@ func (h *Handler) HandleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/dashboard", http.StatusFound)
 }
 
-// samlProfile is what the assertion says about the user.
 type samlProfile struct {
 	NameID string
 	Email  string
 	Name   string
 }
 
-// samlAssertionDoc is the subset of the assertion the flow reads after the
-// signature has already been verified against the document.
 type samlAssertionDoc struct {
 	XMLName xml.Name `xml:"Assertion"`
 	ID      string   `xml:"ID,attr"`
@@ -222,13 +199,6 @@ type samlAssertionDoc struct {
 	} `xml:"AttributeStatement"`
 }
 
-// verifySAMLAssertion validates the signature and reads the identity out of the
-// assertion.
-//
-// The order matters: the document is parsed and its signature verified before
-// any claim is read, and the verified element is the one the claims come from.
-// Reading a claim and then checking a signature would be the XML Signature
-// Wrapping bug in miniature.
 func verifySAMLAssertion(raw []byte, cfg samlSettings, acsURL, expectedRequestID string) (*samlProfile, error) {
 	cert, err := parseSAMLcert(cfg.Cert)
 	if err != nil {
@@ -333,7 +303,6 @@ func verifySAMLAssertion(raw []byte, cfg samlSettings, acsURL, expectedRequestID
 	return profile, nil
 }
 
-// findAssertion returns the assertion element from the validated tree.
 func findAssertion(el *etree.Element) *etree.Element {
 	if el == nil {
 		return nil
@@ -349,7 +318,6 @@ func findAssertion(el *etree.Element) *etree.Element {
 	return nil
 }
 
-// findInResponseTo reads the response's InResponseTo attribute.
 func findInResponseTo(el *etree.Element) string {
 	if el == nil {
 		return ""
@@ -365,7 +333,6 @@ func findInResponseTo(el *etree.Element) string {
 	return ""
 }
 
-// checkConditions enforces the validity window fail-closed.
 func checkConditions(assertion samlAssertionDoc) error {
 	now := time.Now().UTC()
 	if nbRaw := strings.TrimSpace(assertion.Conditions.NotBefore); nbRaw != "" {
@@ -391,14 +358,6 @@ func checkConditions(assertion samlAssertionDoc) error {
 	return nil
 }
 
-// checkAudience enforces the AudienceRestriction: an assertion minted for
-// another service must not open a session here.
-//
-// Fail-closed on a missing restriction. SAML Core (§2.5.1.4) says a service
-// provider that cannot confirm the audience should reject the assertion, and an
-// assertion with no `<Audience>` at all is the one shape an attacker controls
-// most cheaply — accepting it would mean the signature alone authorises a
-// session at every SP that shares the IdP's signing key.
 func checkAudience(assertionEl *etree.Element, acsURL string) error {
 	audiences := assertionEl.FindElements("//Audience")
 	if len(audiences) == 0 {
@@ -412,8 +371,6 @@ func checkAudience(assertionEl *etree.Element, acsURL string) error {
 	return fmt.Errorf("saml: audience does not include this service")
 }
 
-// parseSAMLcert accepts a PEM certificate, with or without the armour, and with
-// literal \n from a settings row pasted from JSON.
 func parseSAMLcert(raw string) (*x509.Certificate, error) {
 	text := strings.ReplaceAll(raw, `\n`, "\n")
 	if !strings.Contains(text, "BEGIN CERTIFICATE") {
@@ -431,7 +388,6 @@ func parseSAMLcert(raw string) (*x509.Certificate, error) {
 	return cert, nil
 }
 
-// splitN breaks a base64 body into 64-character lines.
 func splitN(s string, n int) []string {
 	var out []string
 	for len(s) > n {
@@ -444,8 +400,6 @@ func splitN(s string, n int) []string {
 	return out
 }
 
-// newFlateWriter wraps a string builder in a raw-deflate writer, which is what
-// the SAML redirect binding specifies.
 func newFlateWriter(w *strings.Builder) (*flate.Writer, error) {
 	return flate.NewWriter(w, flate.DefaultCompression)
 }

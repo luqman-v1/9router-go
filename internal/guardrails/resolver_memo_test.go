@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// countingStore counts ListGuardrailPolicies calls per scope so a test can
-// prove how many policy queries one request costs.
 type countingStore struct {
 	mu      sync.Mutex
 	calls   map[string]int

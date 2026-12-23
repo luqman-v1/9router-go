@@ -10,14 +10,6 @@ import (
 	"9router/proxy/internal/clientconfig"
 )
 
-// connectCommand is the `connect` subcommand: point the local CLI tools at a
-// 9router server. It logs in, reuses or creates an API key, reads the model
-// choices the operator already made on the server, and writes each selected
-// client's own config file.
-//
-// The command owns no behaviour — internal/clientconfig sequences the pieces
-// that already exist (URL validation, the redirect policy, the password prompt,
-// the nine adapters). What it owns is the flag table and the exit codes.
 func connectCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "connect",
@@ -33,8 +25,6 @@ func connectCommand() *cli.Command {
 	}
 }
 
-// connectUsage is the flag table `connect --help` prints. It is text rather
-// than a urfave flag set because the parse happens in internal/clientconfig.
 const connectUsage = `   --tools value          comma-separated client ids, or "all" (default: "claude")
    --save                 save the dashboard password to <data-dir>/connect.env (plain text, mode 600)
    --key-name value       API key to reuse or create (default: cli-<hostname>)
@@ -51,8 +41,6 @@ const connectUsage = `   --tools value          comma-separated client ids, or "
    --help, -h             show help
 `
 
-// connectArgv is the option list internal/clientconfig parses, in the order
-// the operator typed it.
 func connectArgv(cCtx *cli.Context) []string {
 	return cCtx.Args().Slice()
 }
@@ -89,7 +77,6 @@ func connectRun(cCtx *cli.Context) error {
 	return nil
 }
 
-// hasConnectFlag reports whether one of the boolean flags was typed.
 func hasConnectFlag(argv []string, name string) bool {
 	for _, a := range argv {
 		if a == "--"+name || (len(name) == 1 && a == "-"+name) {
@@ -99,7 +86,6 @@ func hasConnectFlag(argv []string, name string) bool {
 	return false
 }
 
-// connectFlagValue is the value of a value flag, or fallback when absent.
 func connectFlagValue(argv []string, name, fallback string) string {
 	for i, a := range argv {
 		if a != "--"+name || i+1 >= len(argv) {

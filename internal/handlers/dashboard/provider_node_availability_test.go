@@ -9,11 +9,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// The availability endpoint mirrors what the create/update handlers will
-// accept, so the dialog can show "available / taken" under the prefix and
-// suffix fields the way a username picker does. It is advisory: create still
-// checks again, because a value can be claimed between the check and the save.
-
 func postAvailability(t *testing.T, router http.Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/provider-nodes/availability", bytes.NewReader([]byte(body)))

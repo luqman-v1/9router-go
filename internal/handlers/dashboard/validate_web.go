@@ -132,8 +132,3 @@ func validatePerplexityWeb(ctx context.Context, apiKey string) validateOutcome {
 	}
 	return validateOutcome{valid: true, supported: true}
 }
-
-// The Qoder endpoint table, PAT check, and credential exchange now live in the
-// executor package (qoder_endpoints.go, qoder_catalog.go, qoder_credentials.go)
-// because chat needs them too: model_config comes from the same COSY-signed
-// model list. The dashboard and chat share one copy rather than drifting apart.

@@ -16,11 +16,6 @@ import (
 // "automatically on first success after a top-up").
 const billingHoldoutStatus = http.StatusPaymentRequired
 
-// connectionLastErrorStatus reads the HTTP status and timestamp of the error
-// last recorded on a connection — the blob LockConnectionRateLimit writes.
-// Mirrors the sibling release hook's reader (db.ConnectionErrorStatus, PR
-// #2342) locally so this file does not touch internal/db; dedupe once that PR
-// lands. A missing or malformed blob reports 0, which never matches.
 func connectionLastErrorStatus(rawData string) (int, time.Time) {
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
@@ -42,10 +37,6 @@ func connectionLastErrorStatus(rawData string) (int, time.Time) {
 	return int(status), at
 }
 
-// usageShowsBillingCapacity reports whether a usage read measured at least one
-// quota window and none of them is exhausted. That is the only shape that
-// proves the spent balance behind a 402 is gone: a payload of unlimited-only
-// windows measured nothing, and one exhausted window is still a spent balance.
 func usageShowsBillingCapacity(quotas map[string]any) bool {
 	measured := 0
 	for _, raw := range quotas {
@@ -73,20 +64,6 @@ func usageShowsBillingCapacity(quotas map[string]any) bool {
 	return measured > 0
 }
 
-// releaseBillingHoldoutOnUsage drops a connection's 402 hold-out when the
-// usage payload read for it shows the balance is available again — a top-up
-// made outside the gateway, or a billing cycle that rolled over. Without it
-// the account waits out the full stored window even though the provider would
-// serve it now.
-//
-// Only a 402 releases anything: a 429 window belongs to the sibling release
-// hook (releaseRateLimitLocksOnUsage), a credential strike is not disproved by
-// a quota read, and an OAuth park (oauthLockedUntil, reauth_required) is not
-// read or written here at all. Depleted, unlimited-only and errored payloads
-// change nothing.
-//
-// A 402 that lands while the usage read is in flight wins: the row is re-read
-// afterwards and a newer error timestamp cancels the release.
 func (h *DashboardHandler) releaseBillingHoldoutOnUsage(ctx context.Context, connID string, res usageResult, readStartedAt time.Time) {
 	if h.Repo == nil || connID == "" || res.message != "" || len(res.quotas) == 0 {
 		return

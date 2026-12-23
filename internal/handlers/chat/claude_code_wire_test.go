@@ -9,10 +9,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// awaitClaudeWireReadyFor is the same readiness wait the executor tests use,
-// so the gate is asserted with a built client rather than with a race against
-// the background build: a refusal that only holds because the client has not
-// landed yet would prove nothing.
 func awaitClaudeWireReadyFor(t *testing.T) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {

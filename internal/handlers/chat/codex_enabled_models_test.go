@@ -41,7 +41,6 @@ func codexConnData(id, dataKey string, enabled []string, baseURL string) string 
 	return string(d)
 }
 
-// seedCodexConn inserts a codex connection pinned to the given enabledModels.
 func seedCodexConn(t *testing.T, database *sql.DB, id, dataKey string, enabled []string, baseURL string) {
 	t.Helper()
 	if _, err := database.Exec(`INSERT INTO providerConnections
@@ -52,8 +51,6 @@ func seedCodexConn(t *testing.T, database *sql.DB, id, dataKey string, enabled [
 	}
 }
 
-// clearSeededConns drops the rows setupChatTestDB preloads so a test sees only
-// what it seeds itself.
 func clearSeededConns(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-1','conn-2')`); err != nil {

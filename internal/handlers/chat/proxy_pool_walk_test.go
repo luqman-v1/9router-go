@@ -16,8 +16,6 @@ import (
 	internalproxy "9router/proxy/internal/proxy"
 )
 
-// newWalkRepo builds a handler with one pool of the given URLs and a connection
-// bound to it — the shape a hundred-proxy round-robin pool actually has.
 func newWalkRepo(t *testing.T, poolID string, urls []string) (*ChatHandler, func()) {
 	t.Helper()
 
@@ -216,7 +214,6 @@ func TestProxyEgressIsDeadDistinguishesDeadSocketFromLiveProxy(t *testing.T) {
 	}
 }
 
-// closedPort returns host:port that nothing is listening on.
 func closedPort(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -230,8 +227,6 @@ func closedPort(t *testing.T) string {
 	return addr
 }
 
-// startMockSocks5Proxy starts a real RFC 1928 + RFC 1929 (user/pass) SOCKS5
-// server on loopback that redirects all tunnelled traffic to targetServerAddr.
 func startMockSocks5Proxy(t *testing.T, wantUser, wantPass, targetServerAddr string, hits *atomic.Int64) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -459,13 +454,6 @@ func TestWalkAcrossSeparateImportedPools_Until200OK(t *testing.T) {
 	}
 }
 
-// poolWalkProxyURLOf resolves the proxy a client dials, or "" when it dials
-// directly.
-//
-// Named apart from the identical helper in noproxy_dial_test.go on purpose: two
-// PRs adding the same package-level test helper is a build collision, because
-// nothing in `go build` sees it and nothing in either PR's own CI can see the
-// other. Whichever lands second renames.
 func poolWalkProxyURLOf(t *testing.T, client *http.Client) string {
 	t.Helper()
 	// The router's own discovery: it unwraps the transport wrappers this

@@ -15,8 +15,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// authTestEnv pins the JWT secret and data dir so session cookies are
-// deterministic and tests never touch the real ~/.9router.
 func authTestEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("JWT_SECRET", "dashboard-auth-test-secret")
@@ -433,7 +431,6 @@ func TestHandleAuthStatus_SSOFlagsAndIdentity(t *testing.T) {
 	}
 }
 
-// sessionCookieFrom returns the auth cookie a handler wrote, or nil.
 func sessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {

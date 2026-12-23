@@ -10,10 +10,6 @@ import (
 	"9router/proxy/internal/auth"
 )
 
-// anonymous by necessity. These tests pin the full HTTP path through the real
-// router: a fresh install sets a password and lands with a session, a
-// configured install refuses the POST, and GET reports the wizard's state.
-
 func TestSetupWizardFreshInstall(t *testing.T) {
 	auth.ResetLoginLimiter()
 	env := newEnv(t)
@@ -107,9 +103,6 @@ func TestSetupWizardRefusedWhenInitialPasswordSet(t *testing.T) {
 	}
 }
 
-// sessionCookie turns the Set-Cookie of a completed wizard into the Cookie
-// header the dashboard guards read. The setup POST signs the operator in, so
-// the mode gate is reachable exactly the way a real operator reaches it.
 func sessionCookie(t *testing.T, res *Result) string {
 	t.Helper()
 	for _, cookie := range res.Header.Values("Set-Cookie") {

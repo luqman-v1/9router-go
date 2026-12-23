@@ -43,16 +43,8 @@ func isDecoyTool(name string) bool {
 	return ccDecoySet[name]
 }
 
-// claudeToolSuffix is appended to client tool names by the cloak so the request
-// looks like a Claude Code session. It mirrors the chat-side constant; the
-// executor package cannot import chat without a cycle.
 const claudeToolSuffix = "_ide"
 
-// stripCloakSuffix recovers a tool name from a cloaked one when the map misses
-// it — the map is built per request, so a retry or a reconnect can lose it and
-// leave the client holding an unresolvable "<tool>_ide". Decoy names are
-// exempt: those are meant to reach the client unresolved so the caller can see
-// "tool unavailable" rather than a silent no-op.
 func stripCloakSuffix(name string) (string, bool) {
 	if !strings.HasSuffix(name, claudeToolSuffix) || isDecoyTool(name) {
 		return "", false
@@ -145,10 +137,6 @@ func NewClaudeStreamDecloaker(toolNameMap map[string]string) *ClaudeStreamDecloa
 	}
 }
 
-// extractEventType parses the top-level "type" field value from an SSE JSON
-// payload without allocating or unmarshaling the entire JSON object. Nested
-// "type" keys (e.g. inside content_block or delta objects) are ignored by
-// tracking brace depth.
 func extractEventType(payload string) string {
 	depth := 0
 	inStr := false
@@ -194,14 +182,6 @@ type SSEEvent struct {
 	Payload []byte // bare JSON payload, no "data:" prefix
 }
 
-// Events processes a single SSE chunk, restoring original tool names and
-// converting decoy tool calls into text blocks. Input may be a raw
-// "data: {...}" line or the bare JSON payload (ScanStream strips the prefix).
-// Returns the events to forward in order — the (possibly modified) original
-// plus, for a converted decoy tool_use start, a synthetic text_delta carrying
-// the "[Tool ... is unavailable]" notice. A suppressed decoy delta returns no
-// events. The [DONE] sentinel passes through as a bare payload, never with a
-// second "data:" prefix.
 func (d *ClaudeStreamDecloaker) Events(chunk []byte) []SSEEvent {
 	if d == nil || len(chunk) == 0 {
 		return []SSEEvent{{Payload: chunk}}
@@ -311,9 +291,6 @@ func (d *ClaudeStreamDecloaker) Events(chunk []byte) []SSEEvent {
 	return events
 }
 
-// mustJSONString marshals s as a JSON string; used for the synthetic decoy
-// text so quoting/escapes are always valid. Falls back to a sanitized literal
-// if marshal fails (it cannot for a plain Go string).
 func mustJSONString(s string) string {
 	out, err := json.Marshal(s)
 	if err != nil {

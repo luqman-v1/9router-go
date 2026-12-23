@@ -14,9 +14,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// shortWriter accepts only accept bytes per Write and then reports err.
-// Mutex-guarded like mockResponseWriter: the heartbeat goroutine writes it
-// while the test reads a snapshot.
 type shortWriter struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer

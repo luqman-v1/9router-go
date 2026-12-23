@@ -36,7 +36,6 @@ func InjectPromptPairs(body []byte, pairs []PromptPair, claudeNative bool) ([]by
 	return body, false
 }
 
-// pairTurn builds one example turn in the shape its lane speaks.
 type pairTurn func(role, text string) map[string]any
 
 func chatPairTurn(role, text string) map[string]any {
@@ -51,10 +50,6 @@ func responsesPairTurn(role, text string) map[string]any {
 	return map[string]any{"type": "message", "role": role, "content": []any{map[string]any{"type": block, "text": text}}}
 }
 
-// prependPairTurns writes the example turns after the lane's leading
-// system/developer turns and ahead of its original turns. Every refusal
-// hands the original body back untouched: the saver fails open, so a lane
-// that cannot take the pairs dispatches exactly as it arrived.
 func prependPairTurns(body []byte, req map[string]any, key string, pairs []PromptPair, turn pairTurn) ([]byte, bool) {
 	arr := toMessageArray(req[key])
 	if arr == nil {
@@ -90,9 +85,6 @@ func prependPairTurns(body []byte, req map[string]any, key string, pairs []Promp
 	return next, true
 }
 
-// pairsAlreadyPresent reports whether the original turns already open with
-// the example turns. They are shared by fallback attempts, so a second pass
-// must add nothing.
 func pairsAlreadyPresent(arr, prefix []any) bool {
 	if len(arr) < len(prefix) {
 		return false
@@ -112,8 +104,6 @@ func pairsAlreadyPresent(arr, prefix []any) bool {
 	return true
 }
 
-// pairTurnText flattens a turn's text: a lane carries it either as a string
-// content or as one content block.
 func pairTurnText(m map[string]any) string {
 	if s, ok := m["content"].(string); ok {
 		return s
@@ -129,8 +119,6 @@ func pairTurnText(m map[string]any) string {
 	return ""
 }
 
-// turnIsToolResult reports whether a turn leads with a tool result, which
-// cannot follow the example turns in any of the three formats.
 func turnIsToolResult(turn any) bool {
 	m, _ := turn.(map[string]any)
 	if role, _ := m["role"].(string); role == "tool" {

@@ -10,16 +10,8 @@ import (
 	"time"
 )
 
-// maxScanLineSize bounds one SSE line (a tool call or an inline image can be
-// megabytes), replacing the literal the Buffer call used to carry.
 const maxScanLineSize = 10 * 1024 * 1024
 
-// scanBufPool recycles the scanner's read buffer. Every relayed stream pays
-// one scanEvents call (a usage re-scan pays another), so allocating a fresh
-// 64KB buffer per call churns megabytes per second of stream traffic and runs
-// the GC every couple of dozen streams. A stream whose line exceeds 64KB
-// still grows past it up to the 10MB bound: the scanner swaps in its own
-// larger buffer and leaves the pooled one untouched.
 var scanBufPool = sync.Pool{New: func() any {
 	b := make([]byte, 64*1024)
 	return &b
@@ -98,11 +90,6 @@ func ScanStreamWithDeadline(ctx context.Context, r io.Reader, timeout time.Durat
 	})
 }
 
-// idleWatch bounds how long the scanner may wait for the next line of a stream.
-// bufio.Scanner blocks inside Read and takes no deadline, so the wait is
-// covered by closing the reader: everything an SSE stream is built from (http
-// body, io.Pipe, os.File) implements io.Closer, and a close unblocks the read
-// already in flight.
 type idleWatch struct {
 	ctx     context.Context
 	idle    time.Duration
@@ -110,7 +97,6 @@ type idleWatch struct {
 	expired atomic.Bool
 }
 
-// newIdleWatch returns a watcher, or nil when timeout <= 0 disables the bound.
 func newIdleWatch(ctx context.Context, idle time.Duration, pending func() bool) *idleWatch {
 	if idle <= 0 {
 		return nil
@@ -121,8 +107,6 @@ func newIdleWatch(ctx context.Context, idle time.Duration, pending func() bool) 
 	return &idleWatch{ctx: ctx, idle: idle, pending: pending}
 }
 
-// scan returns the next line, or false when the stream is over or the bound
-// elapsed.
 func (w *idleWatch) scan(scanner *bufio.Scanner, r io.Reader) bool {
 	if w.pending != nil && !w.pending() {
 		return scanner.Scan()
@@ -150,7 +134,6 @@ func (w *idleWatch) scan(scanner *bufio.Scanner, r io.Reader) bool {
 	return scanned
 }
 
-// scanEvents is the shared ScanStream body.
 func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 	scanner := bufio.NewScanner(r)
 	bufp := scanBufPool.Get().(*[]byte)
@@ -237,8 +220,6 @@ func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 	}
 }
 
-// sseFieldValue reads the value of a named SSE field line, stripping the
-// single optional leading space the spec allows after the colon.
 func sseFieldValue(line []byte, prefix string) string {
 	value := bytes.TrimPrefix(line, []byte(prefix))
 	if len(value) > 0 && value[0] == ' ' {

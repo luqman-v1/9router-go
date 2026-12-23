@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"9router/proxy/internal/providers"
 )
 
 // The chat request signs with sigPath "/api/v2/service/pro/sse/agent_chat_generation"
@@ -112,7 +114,8 @@ func TestBuildQoderCosyHeaders_RequestIDMatchesPayload(t *testing.T) {
 		t.Fatalf("decode COSY payload: %v", err)
 	}
 	var payload struct {
-		RequestID string `json:"requestId"`
+		RequestID   string `json:"requestId"`
+		CosyVersion string `json:"cosyVersion"`
 	}
 	if err := json.Unmarshal(payloadJSON, &payload); err != nil {
 		t.Fatalf("unmarshal COSY payload: %v", err)
@@ -123,12 +126,18 @@ func TestBuildQoderCosyHeaders_RequestIDMatchesPayload(t *testing.T) {
 	if got := headers["X-Request-Id"]; got != payload.RequestID {
 		t.Errorf("X-Request-Id = %q, payload requestId = %q", got, payload.RequestID)
 	}
+	if got := headers["Cosy-Version"]; got != providers.QoderCLIVersion() {
+		t.Errorf("Cosy-Version = %q, want %q", got, providers.QoderCLIVersion())
+	}
+	if payload.CosyVersion != providers.QoderCLIVersion() {
+		t.Errorf("payload cosyVersion = %q, want %q", payload.CosyVersion, providers.QoderCLIVersion())
+	}
 }
 
 func TestQoderApplyChatHeaders_UsesCLIUserAgent(t *testing.T) {
 	headers := map[string]string{}
 	qoderApplyChatHeaders(headers, qoderBuiltChat{QoderKey: "qfmodel"})
-	if got := headers["User-Agent"]; got != "qodercli/1.0.0" {
-		t.Errorf("User-Agent = %q, want qodercli/1.0.0", got)
+	if got := headers["User-Agent"]; got != "qodercli/1.2.1" {
+		t.Errorf("User-Agent = %q, want qodercli/1.2.1", got)
 	}
 }

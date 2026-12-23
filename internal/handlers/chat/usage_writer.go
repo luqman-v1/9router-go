@@ -8,31 +8,8 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// Off-path usage writes.
-//
-// logUsage used to run every SQLite write it needed — the usageHistory row,
-// the requestDetails row, the compression-analytics row, and the daily
-// aggregate read-modify-write — on the goroutine that had just finished
-// streaming the response. All of them share one WAL writer, so under load each
-// completion waited behind every other completion and behind the dashboard's
-// own writes; and the daily blob RMW alone costs ~21 ms once a busy day has
-// grown it past 400 KB, paid per request on a global mutex.
-//
-// None of that work changes what the client sees on the wire, so it runs on a
-// single background worker instead. Jobs keep FIFO order (row → detail → daily
-// aggregate, per request), which is the order the synchronous path used. The
-// queue is bounded: a gateway that cannot write usage rows as fast as requests
-// finish drops the surplus with a warning rather than pushing the delay back
-// onto responses — a usage ledger may lose a row under overload, but the
-// response path must not inherit the ledger's backlog.
-
-// usageWriteQueueDepth bounds the pending usage jobs. At the ~20 KB a
-// requestDetails payload can reach, a full queue is a few MB of retained
-// payloads at worst.
 const usageWriteQueueDepth = 256
 
-// usageWriteJob is one self-contained unit of usage persistence. It captures
-// the repo and the already-built payloads; the worker runs it verbatim.
 type usageWriteJob func()
 
 var (
@@ -57,9 +34,6 @@ func ensureUsageWorker() {
 	})
 }
 
-// enqueueUsageWrite persists one usage unit off the response goroutine. A full
-// queue drops the job: the warning carries the running total so an operator
-// can tell a one-off burst from a sustained backlog.
 func enqueueUsageWrite(job usageWriteJob) {
 	if job == nil {
 		return

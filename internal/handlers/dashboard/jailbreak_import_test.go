@@ -266,8 +266,6 @@ func TestJailbreakImportCandidate(t *testing.T) {
 	}
 }
 
-// fakeGithub serves the two endpoints the importer calls: the repository
-// metadata for the default branch, the recursive tree, and the raw files.
 type fakeGithub struct {
 	api  *httptest.Server
 	raw  *httptest.Server
@@ -583,17 +581,12 @@ func TestHandleImportJailbreak(t *testing.T) {
 	})
 }
 
-// setupTestRouterWithHandler mounts the real route table on a handler the
-// test built, so the import endpoint is exercised through the same wiring
-// production uses rather than by calling the method directly.
 func setupTestRouterWithHandler(h *DashboardHandler) chi.Router {
 	r := chi.NewRouter()
 	RegisterRoutes(r, h)
 	return r
 }
 
-// uploadRequest builds a multipart body the way the browser's FormData does,
-// so the endpoint is exercised through the same parser production uses.
 func uploadRequest(t *testing.T, field, filename, content string) (*http.Request, *multipart.Writer) {
 	t.Helper()
 	body := &bytes.Buffer{}

@@ -75,10 +75,6 @@ type ProviderNodeLimitsResponse struct {
 	BudgetResetAt     string `json:"budgetResetAt,omitempty"`
 }
 
-// providerNodeLimitsFrom assembles the response from values the caller already
-// holds, so a list read costs one query for the policies and one for the usage
-// rather than a read per node. spendState is the node's budget assessment: nil
-// when no cost ceiling is armed, which is what leaves budgetStatus absent.
 func (h *DashboardHandler) providerNodeLimitsFrom(nodeID string, limits db.ProviderLimits, used int, spendState *budget.Assessment) ProviderNodeLimitsResponse {
 	res := ProviderNodeLimitsResponse{
 		RPM:               limits.RPM,
@@ -107,10 +103,6 @@ func (h *DashboardHandler) providerNodeLimitsFrom(nodeID string, limits db.Provi
 	return res
 }
 
-// assessProviderBudget measures one node's window spend for the operator view.
-// A nil answer means the budget is unarmed — no ceiling, no state. A failed
-// spend read reports the error: the operator would rather see that the state
-// could not be read than a zero that reads as a fresh window.
 func (h *DashboardHandler) assessProviderBudget(ctx context.Context, nodeID string, limits db.ProviderLimits) (*budget.Assessment, error) {
 	if limits.CostLimitMicros <= 0 {
 		return nil, nil
@@ -127,7 +119,6 @@ func (h *DashboardHandler) assessProviderBudget(ctx context.Context, nodeID stri
 	return &state, nil
 }
 
-// providerNodeLimits reads one node's usage before assembling the response.
 func (h *DashboardHandler) providerNodeLimits(ctx context.Context, nodeID string, limits db.ProviderLimits) (ProviderNodeLimitsResponse, error) {
 	used, err := h.Repo.ProviderTokenUsage(ctx, nodeID)
 	if err != nil {
@@ -140,11 +131,6 @@ func (h *DashboardHandler) providerNodeLimits(ctx context.Context, nodeID string
 	return h.providerNodeLimitsFrom(nodeID, limits, used, state), nil
 }
 
-// HandleUpdateProviderNodeLimits handles PUT /api/provider-nodes/{id}/limits.
-//
-// The node must exist: a PUT to an id that names no row is a 404 rather than a
-// silent success, because the dashboard would otherwise report a policy saved
-// against a node the operator cannot find afterwards.
 func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -276,13 +262,6 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 	})
 }
 
-// normalizeContractExpiry validates the operator's timestamp and stores it in the
-// canonical shape the dispatch gate parses (RFC3339 UTC, or "" for no expiry).
-//
-// A date-only value is accepted because that is what a date input sends; storing
-// it verbatim would be a value Expired() cannot parse, and an unreadable timestamp
-// reads as "not expired", which is exactly the wrong answer for a date the
-// operator picked.
 func normalizeContractExpiry(raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
@@ -298,12 +277,6 @@ func normalizeContractExpiry(raw string) (string, error) {
 	return parsed.UTC().Format(time.RFC3339), nil
 }
 
-// HandleResetProviderNodeQuota handles POST /api/provider-nodes/{id}/quota/reset.
-//
-// The reset moves the node's measurement mark to the end of its history rather
-// than zeroing a counter, so the analytics reads behind it stay intact and no
-// request can slip its usage onto the wrong side of the boundary. The response
-// therefore reports usedTokens as zero while the history still holds the spend.
 func (h *DashboardHandler) HandleResetProviderNodeQuota(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {

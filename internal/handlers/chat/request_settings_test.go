@@ -15,11 +15,8 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// settingsRowReads counts how many times one request paid for the settings row.
 var settingsRowReads atomic.Int64
 
-// countingDriver wraps the sqlite driver and counts reads of the settings row,
-// so a test can assert what a request actually paid for.
 type countingDriver struct{ inner *sqlite.Driver }
 
 func (d *countingDriver) Open(name string) (driver.Conn, error) {
@@ -120,8 +117,6 @@ func TestSettingsForRequestSurvivesANilRepo(t *testing.T) {
 	}
 }
 
-// setupCountingChatTestDB builds the chat test schema on a database whose
-// driver counts settings row reads.
 func setupCountingChatTestDB(t *testing.T) (*sql.DB, func()) {
 	t.Helper()
 	tmp := t.TempDir() + "/counting.sqlite"

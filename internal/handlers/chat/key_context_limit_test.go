@@ -8,8 +8,6 @@ import (
 	"9router/proxy/internal/middleware"
 )
 
-// longRequest builds a conversation of turns alternating user and assistant,
-// each `width` characters wide.
 func longRequest(turns, width int, budget map[string]any) []byte {
 	msgs := make([]map[string]any, 0, turns)
 	for i := range turns {
@@ -27,7 +25,6 @@ func longRequest(turns, width int, budget map[string]any) []byte {
 	return out
 }
 
-// tokensOf measures a decoded body the way the ceiling measures it.
 func tokensOf(t *testing.T, body []byte) int {
 	t.Helper()
 	var req map[string]any
@@ -291,7 +288,6 @@ func TestContextLimitWithoutACeilingLeavesTheBodyAlone(t *testing.T) {
 	}
 }
 
-// middlewareTokens measures a decoded body with the limiter's own estimator.
 func middlewareTokens(req map[string]any) int {
 	return middleware.EstimatePromptTokensFromMap(req)
 }

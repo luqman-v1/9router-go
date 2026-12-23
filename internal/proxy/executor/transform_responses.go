@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-// buildResponsesBody transforms OpenAI Chat Completions body → Responses API body.
-// Returns (responsesBody, modelName, error).
 func buildResponsesBody(body []byte) ([]byte, string, error) {
 	// If the body is already in Responses API format (has input[]), normalize fields and return
 	var quickCheck struct {

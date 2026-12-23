@@ -6,12 +6,8 @@ import (
 	"strings"
 )
 
-// devserverMinStreamLines is the shortest stream the filter touches: dev-server
-// logs under this many lines pass through untouched.
 const devserverMinStreamLines = 100
 
-// devserverCollapseRunMin is the longest run of repeat request lines the filter
-// leaves verbatim: a run only collapses when it exceeds this many lines.
 const devserverCollapseRunMin = 50
 
 var (
@@ -32,9 +28,6 @@ type devserverRequest struct {
 	method, path string
 }
 
-// devserverRequestOf reports the (method, path) and status an access-log line
-// carries, and whether the line is a request line at all. Rails pair state
-// travels through rails; a generic request line invalidates a stale pair.
 func devserverRequestOf(line string, rails *devserverRequest) (devserverRequest, string, bool) {
 	if m := reRailsStarted.FindStringSubmatch(line); m != nil {
 		*rails = devserverRequest{m[1], m[2]}
@@ -53,22 +46,10 @@ func devserverRequestOf(line string, rails *devserverRequest) (devserverRequest,
 	return devserverRequest{strings.ToUpper(m[1]), m[2]}, m[3], true
 }
 
-// devserverStatusCollapsible reports whether a status code is a healthy
-// response whose repeats are noise. Every 4xx/5xx line is signal.
 func devserverStatusCollapsible(status string) bool {
 	return len(status) == 3 && status[0] >= '2' && status[0] <= '3'
 }
 
-// collapseDevserverRequests collapses repeat 2xx/3xx request lines from a
-// dev-server log. The first request line per (method, path) pair, every
-// 4xx/5xx line, and every non-request line (startup banners, errors,
-// tracebacks) pass through verbatim; a run of further repeat request lines
-// longer than devserverCollapseRunMin becomes one marker:
-//
-//	... (N more requests; last: GET /api/items 200 9ms)
-//
-// A stream under devserverMinStreamLines, or one with nothing to collapse, is
-// returned byte-identical.
 func collapseDevserverRequests(s string) (string, bool) {
 	lines := strings.Split(s, "\n")
 	if len(lines) < devserverMinStreamLines {

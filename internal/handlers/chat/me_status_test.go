@@ -14,7 +14,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// openMeTestRepo opens a schema-complete SQLite database in a temp dir.
 func openMeTestRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	_, repo, cleanup := setupFailClosedTestDB(t)
@@ -22,8 +21,6 @@ func openMeTestRepo(t *testing.T) *db.Repo {
 	return repo
 }
 
-// meSelfServiceKey is the fixture key the /v1/me handlers read from the
-// request context, plus the masked spelling its ledger rows carry.
 type meSelfServiceKey struct {
 	models.APIKey
 	raw    string
@@ -43,8 +40,6 @@ func newMeSelfServiceKey(t *testing.T, repo *db.Repo, id, raw string) *meSelfSer
 	}
 }
 
-// meRequest builds a request carrying key in the context the auth middleware
-// would have put there. A nil key is an unauthenticated request.
 func meRequest(key *models.APIKey, target string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	if key != nil {
@@ -97,33 +92,6 @@ func TestHandleMeStatusUnauthorized(t *testing.T) {
 	}
 }
 
-// meStatusSecondRow picks the instant the second usage row is seeded at.
-//
-// The row has to fall inside exactly one of the week and month windows, so
-// that the two windows can be told apart by the fixture.
-//
-// The old fixture always seeded weekStart-24h and always expected both rows
-// in thisMonth. That is only true when the current week starts on or after
-// the 1st of the month. In the first days of a month the week containing
-// today began in the PREVIOUS month, so weekStart-24h lands before thisMonth
-// too - and the test failed on every day from the 1st to the 6th of a month,
-// because the week containing the 1st reaches back into the previous month.
-//
-// Both windows are lower bounds (a row counts when its timestamp is at or
-// after the window's start), so:
-//
-//   - monthStart before weekStart: the days of this month that this week does
-//     not cover yet. A row there is inside thisMonth and outside thisWeek.
-//   - weekStart before monthStart: the days of the previous month that this
-//     week still covers. A row there is inside thisWeek and outside
-//     thisMonth.
-//   - the two coincide (the 1st is a Monday): the windows are the same set,
-//     so no row can separate them and the row goes before both.
-//
-// The row is always outside today as well: both window starts are at or
-// before today, and the seeded instant is at most one hour after one of
-// them, which is at most one hour into today - and the today window's own
-// row is seeded separately.
 func meStatusSecondRow(today, weekStart, monthStart time.Time) time.Time {
 	switch {
 	case monthStart.Before(weekStart):

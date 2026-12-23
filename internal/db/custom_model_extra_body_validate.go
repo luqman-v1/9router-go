@@ -53,7 +53,6 @@ var (
 	reasoningModes     = []string{"standard", "pro"}
 )
 
-// reasoningSubKeys lists the accepted members of the reasoning object.
 var reasoningSubKeys = []string{"effort", "max_tokens", "enabled", "exclude", "summary", "context", "mode"}
 
 // ErrExtraBodyKey marks an extraBody member that is not allowed or has a wrong value.
@@ -63,8 +62,6 @@ func extraBodyKeyErr(key, format string, args ...any) error {
 	return fmt.Errorf("%w: %q %s", ErrExtraBodyKey, key, fmt.Sprintf(format, args...))
 }
 
-// validateExtraBodyMembers checks every member against the allowlist and its
-// value type. Keys are visited in sorted order so the error is deterministic.
 func validateExtraBodyMembers(members map[string]jsontext.Value) error {
 	keys := make([]string, 0, len(members))
 	for k := range members {
@@ -208,8 +205,6 @@ func mapKeys(m map[string]any) func(yield func(string) bool) {
 	}
 }
 
-// validateReasoningConflict rejects reasoning.max_tokens combined with an
-// effort (reasoning.effort or reasoning_effort): OpenRouter answers 400.
 func validateReasoningConflict(members map[string]jsontext.Value) error {
 	var r map[string]jsontext.Value
 	if raw, ok := members["reasoning"]; !ok || json.Unmarshal(raw, &r) != nil || r == nil {

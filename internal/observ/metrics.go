@@ -1,9 +1,3 @@
-// Package observ exposes the gateway's Prometheus metrics.
-//
-// Every Metrics instance owns a private registry: the default global registry
-// is never touched, so two instances (parallel tests, an embedded second
-// gateway) cannot collide with each other or with collectors the host process
-// registered on its own.
 package observ
 
 import (
@@ -44,9 +38,6 @@ type Metrics struct {
 	GuardrailEval      *prometheus.HistogramVec
 }
 
-// latencyBuckets span a fast cached token (50ms) to a very slow streamed turn
-// (2min). TTFT stops at 30s: anything past that is a stuck socket, and the
-// +Inf bucket catches it without needing a bucket per minute.
 var (
 	latencyBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120}
 	ttftBuckets    = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 15, 30}
@@ -120,8 +111,6 @@ func New() *Metrics {
 	return m
 }
 
-// Registry exposes the private registry so a caller can register its own
-// collectors into it or gather from it in tests.
 func (m *Metrics) Registry() *prometheus.Registry { return m.reg }
 
 var defaultMetrics = New()
@@ -229,8 +218,6 @@ func ObserveRateLimitQueueWait(seconds float64) {
 	Default().ObserveRateLimitQueueWait(seconds)
 }
 
-// ObserveRateLimitQueueWait records how long a request waited for a free slot in
-// the per-key limiter, on this registry.
 func (m *Metrics) ObserveRateLimitQueueWait(seconds float64) {
 	m.ObserveRateLimitQueueWaitFor("api_key", seconds)
 }
@@ -245,7 +232,6 @@ func ObserveRateLimitQueueWaitFor(scope string, seconds float64) {
 	Default().ObserveRateLimitQueueWaitFor(scope, seconds)
 }
 
-// ObserveRateLimitQueueWaitFor is the per-registry implementation.
 func (m *Metrics) ObserveRateLimitQueueWaitFor(scope string, seconds float64) {
 	m.RateLimitQueue.WithLabelValues(Label(scope)).Observe(seconds)
 }

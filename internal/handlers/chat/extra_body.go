@@ -9,15 +9,8 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// extraBodySkipWarn keeps an unparseable client body from flooding the log:
-// the first one warns, the rest are debug lines.
 var extraBodySkipWarn sync.Once
 
-// applyCustomExtraBody merges the operator's extraBody for provider/model into
-// an outbound OpenAI Chat body. The operator wins on a shared top-level key and
-// every value (reasoning included) replaces the client's whole. Keys outside
-// the allowlist are dropped here too, because an imported or legacy row never
-// went through the save validation.
 func (h *ChatHandler) applyCustomExtraBody(body []byte, provider, model string) []byte {
 	if resolveProviderAlias(provider) != db.ExtraBodyProvider {
 		return body
@@ -34,7 +27,6 @@ func (h *ChatHandler) applyCustomExtraBody(body []byte, provider, model string) 
 	return out
 }
 
-// logExtraBodySkip records a skipped merge without any body content.
 func logExtraBodySkip(model string, err error) {
 	logged := false
 	extraBodySkipWarn.Do(func() {

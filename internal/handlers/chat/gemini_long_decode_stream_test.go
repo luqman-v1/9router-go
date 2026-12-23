@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// longDecodeSSEFrames are the SSE frames of one hop of a Hydrogen long-decode
-// answer: the first hop ends with finishReason CONTINUATION and a
-// continuationToken, the last hop answers STOP.
 var longDecodeSSEFrames = [][]string{
 	{
 		`{"candidates":[{"content":{"role":"model","parts":[{"text":"part1 "}],"index":0}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":1,"totalTokenCount":11}}`,
@@ -70,7 +67,6 @@ func (rec *longDecodeStreamRecorder) serve(w http.ResponseWriter, r *http.Reques
 	writeLongDecodeSSE(w, longDecodeSSEFrames[n])
 }
 
-// collectSSEFrames splits a client SSE body into its data payloads.
 func collectSSEFrames(body string) []string {
 	var frames []string
 	for _, line := range strings.Split(body, "\n") {
@@ -83,7 +79,6 @@ func collectSSEFrames(body string) []string {
 	return frames
 }
 
-// longDecodeStreamText joins the content deltas of the client's SSE frames.
 func longDecodeStreamText(frames []string) string {
 	var text strings.Builder
 	for _, frame := range frames {
@@ -104,7 +99,6 @@ func longDecodeStreamText(frames []string) string {
 	return text.String()
 }
 
-// longDecodeStreamFinishReasons collects the finish reasons the client saw.
 func longDecodeStreamFinishReasons(frames []string) []string {
 	var reasons []string
 	for _, frame := range frames {
@@ -125,7 +119,6 @@ func longDecodeStreamFinishReasons(frames []string) []string {
 	return reasons
 }
 
-// longDecodeStreamUsage returns the usage of the last frame that carries one.
 func longDecodeStreamUsage(frames []string) map[string]any {
 	var usage map[string]any
 	for _, frame := range frames {

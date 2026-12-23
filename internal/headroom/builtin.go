@@ -38,13 +38,6 @@ func NewBuiltinEngine() *BuiltinEngine {
 	return &BuiltinEngine{Config: tokensaver.DefaultRTKConfig()}
 }
 
-// builtinMemory is the process-level prefix-replay cache shared by every
-// BuiltinEngine. It is a package singleton on purpose: the gateway builds a
-// fresh client (and therefore a fresh engine) per request in its only
-// production call path (internal/handlers/chat/fallback.go), so a store owned by
-// an engine would be rebuilt empty every turn and never learn a prefix. Bound
-// at NewMemoryStore's defaults (500 sessions, 50 entries per session, 24h TTL)
-// under a mutex, so it cannot grow without bound on the small deployment target.
 var builtinMemory = NewMemoryStore(0, 0, 0)
 
 // BuiltinCompressResult is the engine's answer, in the shape the external proxy
@@ -64,30 +57,10 @@ type BuiltinCompressResult struct {
 	CcrHashes         []string `json:"ccr_hashes"`
 }
 
-// CompressMessages compresses messages in-process.
-//
-// messages is the same []any the external client would post. A nil Messages in
-// the result means nothing was safely compressible, which the caller treats as
-// fail-open.
 func (e *BuiltinEngine) CompressMessages(messages []any) (*BuiltinCompressResult, bool) {
 	return e.CompressMessagesWithSession("", messages)
 }
 
-// CompressMessagesWithSession is CompressMessages plus prefix replay: when
-// sessionID is non-empty, a compression decision made on an earlier turn's
-// leading messages is replayed instead of re-folding that already-seen history.
-//
-// The replay is safe because the RTK fold is per message and the engine does no
-// cross-message work (no deduplication, no semantic rewriting): a message's
-// folded form depends only on that message, never on its neighbours. So the
-// cached compression of a matching prefix is byte-identical to what a full
-// re-fold would produce, and splicing it onto a freshly compressed tail yields
-// exactly the full-compress result. The caller's validateMessagesPreserved gate
-// and byte-gain check still run on the spliced output, so a divergence fails
-// open rather than committing a wrong body.
-//
-// A empty sessionID (the native path, and any caller without a stable session
-// identity) skips the cache and compresses from scratch every time.
 func (e *BuiltinEngine) CompressMessagesWithSession(sessionID string, messages []any) (*BuiltinCompressResult, bool) {
 	if sessionID == "" || len(messages) == 0 {
 		return e.compressFromScratch(messages)
@@ -109,9 +82,6 @@ func (e *BuiltinEngine) CompressMessagesWithSession(sessionID string, messages [
 	return res, ok
 }
 
-// replayPrefix splices a cached prefix compression onto a freshly compressed
-// tail. The cached entry already holds the folded prefix messages, so only the
-// unseen tail runs through the RTK pipeline.
 func (e *BuiltinEngine) replayPrefix(entry *MemoryEntry, messages []any) (*BuiltinCompressResult, bool) {
 	if entry == nil || entry.Length <= 0 || entry.Length > len(messages) || len(entry.CompressedMessages) == 0 {
 		return nil, false
@@ -134,8 +104,6 @@ func (e *BuiltinEngine) replayPrefix(entry *MemoryEntry, messages []any) (*Built
 	return e.resultFromCompressed(messages, combined)
 }
 
-// compressFromScratch runs the RTK pipeline over the whole message list with no
-// cache consultation. It is CompressMessages' original body.
 func (e *BuiltinEngine) compressFromScratch(messages []any) (*BuiltinCompressResult, bool) {
 	if len(messages) == 0 {
 		return nil, false
@@ -191,10 +159,6 @@ func (e *BuiltinEngine) compressFromScratch(messages []any) (*BuiltinCompressRes
 	}
 }
 
-// resultFromCompressed builds the result for an already-folded message list,
-// applying the same token accounting compressFromScratch uses. It reports false
-// when the fold produced no saving, so a replay that bought nothing is treated
-// as "no compression" like any other.
 func (e *BuiltinEngine) resultFromCompressed(messages, compressed []any) (*BuiltinCompressResult, bool) {
 	before := messageListTokens(messages)
 	after := messageListTokens(compressed)
@@ -214,9 +178,6 @@ func (e *BuiltinEngine) resultFromCompressed(messages, compressed []any) (*Built
 	}, true
 }
 
-// messageListTokens estimates the prompt tokens of a message list using the
-// gateway-wide (len+3)/4 estimator over the same {"messages": ...} envelope
-// compressFromScratch marshals, so replay accounting matches a full fold.
 func messageListTokens(messages []any) int {
 	b, err := json.Marshal(map[string]any{"messages": messages}, json.Deterministic(true))
 	if err != nil {
@@ -225,9 +186,6 @@ func messageListTokens(messages []any) int {
 	return estimateBodyTokens(b)
 }
 
-// CompressText compresses one text leaf and reports whether it shrank. It is
-// the engine's single-leaf entry point, used by the native-tool-output path
-// where the leaves live outside the messages array.
 func (e *BuiltinEngine) CompressText(text string) (string, bool) {
 	if strings.TrimSpace(text) == "" {
 		return text, false
@@ -239,8 +197,6 @@ func (e *BuiltinEngine) CompressText(text string) (string, bool) {
 	return out.Text, true
 }
 
-// resolveConfig fills the fields tokensaver reads as "unset", so a partially
-// populated Config behaves like the default rather than like a stricter one.
 func (e *BuiltinEngine) resolveConfig() tokensaver.RTKConfig {
 	cfg := e.Config
 	if cfg.MaxLines <= 0 {
@@ -255,10 +211,6 @@ func (e *BuiltinEngine) resolveConfig() tokensaver.RTKConfig {
 	return cfg
 }
 
-// summarizeTransforms counts the text leaves that actually shrank, so
-// transforms_summary carries real information instead of a constant string.
-// The two walks are order-stable, so a leaf count mismatch is reported as a
-// generic summary rather than silently misaligned counts.
 func summarizeTransforms(srcMsgs, outMsgs []any) string {
 	var src, out []int
 	collectTextLeaves(srcMsgs, &src)
@@ -278,9 +230,6 @@ func summarizeTransforms(srcMsgs, outMsgs []any) string {
 	return fmt.Sprintf("%d tool-output block(s) folded by the in-process RTK pipeline", shrunk)
 }
 
-// collectTextLeaves records the length of every text leaf in the message list,
-// in a stable order, so the same walk over the source and the compressed
-// messages lines up index for index.
 func collectTextLeaves(messages []any, out *[]int) {
 	for _, raw := range messages {
 		m, ok := raw.(map[string]any)
@@ -305,16 +254,12 @@ func collectTextLeaves(messages []any, out *[]int) {
 	}
 }
 
-// appendLeaf appends the byte length of a text value. Non-string values are
-// skipped: the leaves the engine rewrites are plain text, and a number or an
-// object would desynchronize the two walks.
 func appendLeaf(out *[]int, v any) {
 	if s, ok := v.(string); ok {
 		*out = append(*out, len(s))
 	}
 }
 
-// estimateBodyTokens is the gateway's prompt-token estimator applied to a body.
 func estimateBodyTokens(b []byte) int {
 	return (len(b) + 3) / 4
 }

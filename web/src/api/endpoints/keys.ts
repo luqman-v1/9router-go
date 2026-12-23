@@ -157,7 +157,20 @@ const keysEndpoints = {
     ),
   getGuardrailLogs: (limit = 100) =>
     request<GuardrailLog[]>(`/api/guardrails/logs?limit=${encodeURIComponent(String(limit))}`),
-  getLoginLockouts: () => request<{ lockouts: LoginLockout[] }>('/api/security/lockouts'),
+  // Login lockouts (issue #2660) are always-protected server-side, so an open
+  // install with no session answers 401. Read it directly and degrade to an
+  // empty list — routing through request() would let that 401 reach the global
+  // unauthorized handler and bounce the operator off the Security tab.
+  getLoginLockouts: async (): Promise<{ lockouts: LoginLockout[] }> => {
+    try {
+      const res = await fetch('/api/security/lockouts')
+      if (res.ok) {
+        const data = await res.json()
+        return { lockouts: Array.isArray(data?.lockouts) ? data.lockouts : [] }
+      }
+    } catch {}
+    return { lockouts: [] }
+  },
   async unlockLoginLockout(ip: string) {
     return request<{ unlocked: string }>('/api/security/lockouts', {
       method: 'POST',

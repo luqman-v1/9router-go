@@ -27,8 +27,6 @@ func ProxyEnv(proxyURL string) []string {
 	}
 }
 
-// loopbackNoProxy merges the loopback hosts into an existing NO_PROXY value
-// without duplicating entries.
 func loopbackNoProxy(existing string) string {
 	parts := strings.Split(existing, ",")
 	seen := make(map[string]bool, len(parts)+3)

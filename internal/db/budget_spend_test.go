@@ -73,9 +73,6 @@ func TestSpendForKeySinceQueryPlan(t *testing.T) {
 	}
 }
 
-// windowedSpendQuery renders budgetSpendQuery the way SpendForKeySince builds
-// it, so the pin tests the exact statement the middleware runs rather than a
-// copy that could drift.
 func windowedSpendQuery(withFloor bool) string {
 	if withFloor {
 		return budgetSpendQuery + ` AND timestamp >= ?`

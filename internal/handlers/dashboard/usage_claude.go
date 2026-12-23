@@ -23,8 +23,6 @@ import (
 // answered {plan:"claude", quotas:{}} — "Account active. No quota limits
 // tracked." — without ever calling Anthropic.
 
-// claudeUsageURL is the OAuth usage endpoint. A var so tests can point it at an
-// httptest server.
 var claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
 
 const (
@@ -59,8 +57,6 @@ var (
 	claudeUsageState = map[string]*claudeUsageEntry{}
 )
 
-// claudeUsageKey hashes the token so the credential itself never sits in a map
-// key.
 func claudeUsageKey(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
@@ -289,8 +285,6 @@ func claudeUtilization(v any) *float64 {
 	return nil
 }
 
-// claudeWindowRow renders one window. The endpoint reports utilization as the
-// percent USED, so remaining is derived; total is 100 like the Codex rows.
 func claudeWindowRow(utilization *float64, resetsAt any) map[string]any {
 	if utilization == nil {
 		return nil

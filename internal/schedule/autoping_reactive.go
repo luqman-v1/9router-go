@@ -58,10 +58,8 @@ func newManualClock(t time.Time) *manualClock { return &manualClock{t: t} }
 func (c *manualClock) Now() time.Time         { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
 func (c *manualClock) Set(t time.Time)        { c.mu.Lock(); defer c.mu.Unlock(); c.t = t }
 
-// reactiveProviders are the providers carrying a reactive auto-ping contract.
 var reactiveProviders = []string{"claude", "codex"}
 
-// reactiveTick runs one reactive pass over every opted-in connection.
 func (s *Scheduler) reactiveTick(ctx context.Context) []error {
 	if s.Reactive == nil || s.Ping == nil {
 		return nil
@@ -95,8 +93,6 @@ func (s *Scheduler) reactiveTick(ctx context.Context) []error {
 	return errs
 }
 
-// pruneReactiveState drops markers for connections that are no longer opted in,
-// so a removed or disabled connection cannot grow the map for the process life.
 func (s *Scheduler) pruneReactiveState() {
 	keep := map[string]struct{}{}
 	for _, provider := range reactiveProviders {
@@ -231,7 +227,6 @@ func ShouldReactivePing(provider string, state ReactiveState, cachedReset, reset
 	return sPing(resetAt, state, now, false)
 }
 
-// sPing applies the provider's minimum interval and returns the decision.
 func sPing(resetAt string, state ReactiveState, now time.Time, minInterval bool) (bool, string) {
 	if minInterval && state.LastPingAt != "" &&
 		now.Sub(parseReactiveTime(state.LastPingAt)) < reactiveCodexMinInterval {
@@ -242,9 +237,6 @@ func sPing(resetAt string, state ReactiveState, now time.Time, minInterval bool)
 
 func parseReactiveTime(v string) time.Time { t, _ := time.Parse(time.RFC3339Nano, v); return t }
 
-// validReactiveTime reports whether v is a non-empty, parseable timestamp. An
-// unparseable deadline is never a window: it must not match a normalized key or
-// produce a negative drift that suppresses a real ping.
 func validReactiveTime(v string) bool {
 	if v == "" {
 		return false

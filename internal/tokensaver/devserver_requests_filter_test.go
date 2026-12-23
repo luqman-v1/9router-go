@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// A next-dev run: startup banner, first request per (method, path), a 500,
-// an error with its stack, and a hot-reload flood of 2xx repeats whose lines
-// differ (so the line-dedup stage cannot claim them first).
 func nextDevFixture() string {
 	var b strings.Builder
 	b.WriteString("> next dev --port 3000\n")

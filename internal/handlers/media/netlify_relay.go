@@ -134,10 +134,6 @@ const netlifyIndexHTML = `<!doctype html>
 <body><p>9Router relay function lives at <code>/.netlify/functions/relay</code>.</p></body></html>
 `
 
-// ─── Minimal stored (uncompressed) ZIP writer ───────────────────────────
-// No compression dependency needed: the relay bundle is ~1.5 KB. Stored
-// entries are plain CRC32 + headers, readable by any unzip tool.
-
 type netlifyZipEntry struct {
 	name string
 	data []byte
@@ -228,15 +224,12 @@ func buildStoredZip(files []netlifyZipEntry) []byte {
 	return buf.Bytes()
 }
 
-// buildRelayFunctionZip returns the single-file zip Netlify expects for a
-// `runtime=js` function upload, together with the SHA256 it must announce.
 func buildRelayFunctionZip() ([]byte, string) {
 	zip := buildStoredZip([]netlifyZipEntry{{name: netlifyFunctionName + ".js", data: []byte(netlifyRelayCode)}})
 	sum := sha256.Sum256(zip)
 	return zip, hex.EncodeToString(sum[:])
 }
 
-// buildIndexFile returns the site index.html content with its SHA1.
 func buildIndexFile() ([]byte, string) {
 	content := []byte(netlifyIndexHTML)
 	sum := sha1.Sum(content)
@@ -247,10 +240,6 @@ func buildRelayURL(siteURL string) string {
 	return strings.TrimSuffix(siteURL, "/") + netlifyFunctionPath
 }
 
-// ─── Digest-deploy HTTP plumbing ───────────────────────────────────────
-
-// netlifyError carries the HTTP status the dashboard should render, so a
-// helper can fail deep in the flow without writing a response itself.
 type netlifyError struct {
 	status  int
 	message string
@@ -262,8 +251,6 @@ func newNetlifyError(status int, message string) *netlifyError {
 	return &netlifyError{status: status, message: message}
 }
 
-// netlifyDo issues one authenticated request against the Netlify API.
-// contentType is empty for bodyless calls.
 func netlifyDo(ctx context.Context, client *http.Client, method, url, token, contentType string, body []byte) (int, []byte, error) {
 	var reader io.Reader
 	if body != nil {
@@ -290,8 +277,6 @@ func netlifyDo(ctx context.Context, client *http.Client, method, url, token, con
 	return resp.StatusCode, raw, nil
 }
 
-// readNetlifyError pulls the message out of a Netlify error payload, falling
-// back when the body is not the documented shape.
 func readNetlifyError(raw []byte, fallback string) string {
 	var e struct {
 		Message string `json:"message"`
@@ -368,8 +353,6 @@ func createNetlifySite(ctx context.Context, client *http.Client, token, siteName
 	return siteID, siteURL, nil
 }
 
-// netlifyDeploy is the announced-digest deploy plus the uploads Netlify asks
-// for. Uploads are skipped for SHAs already on the account.
 type netlifyDeploy struct {
 	id           string
 	required     []string
@@ -457,8 +440,6 @@ func uploadNetlifyAsset(ctx context.Context, client *http.Client, method, url, t
 	return nil
 }
 
-// uploadNetlifyDeployAssets pushes only the digests Netlify reported as
-// missing, which is how the digest API deduplicates an unchanged bundle.
 func uploadNetlifyDeployAssets(ctx context.Context, client *http.Client, token string, deploy *netlifyDeploy, indexContent []byte, indexSHA, relaySHA string, relayZip []byte) error {
 	base := netlifyAPI + "/deploys/" + deploy.id
 	if slices.Contains(deploy.required, indexSHA) {
@@ -477,8 +458,6 @@ func uploadNetlifyDeployAssets(ctx context.Context, client *http.Client, token s
 	return nil
 }
 
-// netlifyDeployRelay runs the whole digest-deploy flow and returns the relay
-// URL the gateway must call.
 func netlifyDeployRelay(ctx context.Context, client *http.Client, token, siteName string) (string, error) {
 	siteID, siteURL, err := createNetlifySite(ctx, client, token, siteName)
 	if err != nil {

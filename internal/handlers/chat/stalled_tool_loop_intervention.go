@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/resilience"
 )
 
-// CheckStalledToolLoopOpenAI logs a stalled tool loop and always returns false:
-// the turn is left to the model, and nothing is written to w.
 func (h *ChatHandler) CheckStalledToolLoopOpenAI(w http.ResponseWriter, messages []map[string]any, model string, isStream bool) bool {
 	i := resilience.InspectHistoryTurns(messages, resilience.DefaultStalledToolLoopThreshold)
 	if i == nil {
@@ -22,8 +20,6 @@ func (h *ChatHandler) CheckStalledToolLoopOpenAI(w http.ResponseWriter, messages
 	return false
 }
 
-// CheckStalledToolLoopClaude logs a stalled tool loop and always returns false:
-// the turn is left to the model, and nothing is written to w.
 func (h *ChatHandler) CheckStalledToolLoopClaude(w http.ResponseWriter, messages []map[string]any, model string, isStream bool) bool {
 	i := resilience.InspectHistoryTurns(messages, resilience.DefaultStalledToolLoopThreshold)
 	if i == nil {
@@ -33,7 +29,6 @@ func (h *ChatHandler) CheckStalledToolLoopClaude(w http.ResponseWriter, messages
 	return false
 }
 
-// writeStalledToolLoopOpenAI writes a safe intervention response to an OpenAI client (streaming or non-streaming).
 func writeStalledToolLoopOpenAI(w http.ResponseWriter, intervention *resilience.StalledLoopIntervention, model string, isStream bool) {
 	id := fmt.Sprintf("chatcmpl-stalled-loop-%d", time.Now().Unix())
 	created := time.Now().Unix()
@@ -129,7 +124,6 @@ func writeStalledToolLoopOpenAI(w http.ResponseWriter, intervention *resilience.
 	}
 }
 
-// writeStalledToolLoopClaude writes a safe intervention response to a Claude /v1/messages client (streaming or non-streaming).
 func writeStalledToolLoopClaude(w http.ResponseWriter, intervention *resilience.StalledLoopIntervention, model string, isStream bool) {
 	id := fmt.Sprintf("msg_stalled_loop_%d", time.Now().Unix())
 	msg := intervention.FormatAssistantIntervention()

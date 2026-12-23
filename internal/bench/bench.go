@@ -1,12 +1,3 @@
-// Package bench drives a fixed-size load profile against one URL and reports
-// throughput, latency percentiles and failures.
-//
-// It is what `9router-go bench` wraps. 9router-rust ships the same one-command
-// benchmark (`9router bench --concurrency 50 --requests 1000`), and this
-// gateway's performance claims (32k RPS, 42MB RSS) deserve an
-// operator-reproducible proof rather than a script in benchmark/. The script
-// harness still owns the deeper measurements (SSE TTFT against a real chat
-// payload); this package is the one-command number.
 package bench
 
 import (
@@ -143,8 +134,6 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	return res, nil
 }
 
-// one fires one request and reports its latency, response status (0 on a
-// transport error) and whether it completed.
 func one(ctx context.Context, client *http.Client, method string, cfg Config) (time.Duration, int, error) {
 	var body *strings.Reader
 	if cfg.Body != nil {

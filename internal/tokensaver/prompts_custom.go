@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// slot says which end of the system prompt a custom text block belongs to.
-// The prefix is the first thing the model reads; the suffix is its last word,
-// which is what makes it survive a turn of untrusted content.
 type slot int
 
 const (
@@ -32,8 +29,6 @@ func InjectSuffixSystemPrompt(body []byte, text string, claudeNative bool) ([]by
 	return injectCustomSlot(body, text, claudeNative, slotSuffix)
 }
 
-// injectCustomSlot dispatches on the body's own wire shape, so a caller that
-// does not know the protocol still injects into the right field.
 func injectCustomSlot(body []byte, text string, claudeNative bool, s slot) ([]byte, bool) {
 	if strings.TrimSpace(text) == "" {
 		return body, false
@@ -64,7 +59,6 @@ func injectCustomSlot(body []byte, text string, claudeNative bool, s slot) ([]by
 	return body, false
 }
 
-// joinCustom merges text into an existing system prompt string.
 func joinCustom(current, text string, s slot) (string, bool) {
 	if strings.Contains(current, text) {
 		return "", false
@@ -79,8 +73,6 @@ func joinCustom(current, text string, s slot) (string, bool) {
 	}
 }
 
-// injectClaudeSlot writes the Anthropic top-level "system" field. The API
-// rejects role:"system" inside messages[], so there is no array fallback here.
 func injectClaudeSlot(req map[string]any, text string, s slot) ([]byte, bool) {
 	switch sys := req["system"].(type) {
 	case string:
@@ -120,9 +112,6 @@ func claudeBlocksCarry(blocks []any, text string) bool {
 	return false
 }
 
-// injectChatSlot writes an OpenAI Chat Completions messages[] turn. A turn
-// whose content is a block array keeps that array and gets a separate system
-// message instead — overwriting it would drop the original instructions.
 func injectChatSlot(req map[string]any, arr []any, text string, s slot) ([]byte, bool) {
 	clone := make([]any, len(arr))
 	copy(clone, arr)
@@ -161,10 +150,6 @@ func injectChatSlot(req map[string]any, arr []any, text string, s slot) ([]byte,
 	return marshalBody(req)
 }
 
-// injectResponsesSlot writes the OpenAI Responses system prompt: the top-level
-// instructions string, or a system/developer item in input[] holding input_text
-// blocks. A bare string content is upgraded to a block array — Codex rejects it
-// as `input[0].content`.
 func injectResponsesSlot(req map[string]any, text string, s slot) ([]byte, bool) {
 	if instr, ok := req["instructions"].(string); ok {
 		merged, keep := joinCustom(instr, text, s)
@@ -216,8 +201,6 @@ func injectResponsesSlot(req map[string]any, text string, s slot) ([]byte, bool)
 	return marshalBody(req)
 }
 
-// prependResponsesPrompt adds the prompt as the first content block, accepting
-// either shape the item may already carry.
 func prependResponsesPrompt(content any, prompt string) any {
 	block := map[string]any{"type": "input_text", "text": prompt}
 	switch c := content.(type) {

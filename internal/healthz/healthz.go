@@ -1,10 +1,3 @@
-// Package healthz runs the local health surface: a background sweep that
-// polls the gateway's own local provider nodes, and the stall recorder that
-// keeps the public /health answer honest while the process is starving.
-//
-// Both are ports of OmniRoute's cited contract (src/lib/localHealthCheck.ts,
-// src/lib/healthzLag.ts) into their Go-native seams, per the OmniRoute
-// protocol in AGENTS.md §1: the contract is ported, the UI is not.
 package healthz
 
 import (
@@ -27,10 +20,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// ── Node model and store ──────────────────────────────────────────────
-
-// localNode is the subset of a providerNodes row the sweep needs: the URL to
-// probe and the spellings a connection or a model row can address it by.
 type localNode struct {
 	ID      string
 	Type    string
@@ -74,10 +63,6 @@ func prevStatus(id string) NodeStatus {
 	return nodeStats[id]
 }
 
-// ── Timing (OmniRoute localHealthCheck.ts constants) ──────────────────
-
-// probeBackoff stretches the sweep on consecutive failure and resets it on
-// success; the index is the worst node in the cache, not the last one.
 var probeBackoff = []time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second, 300 * time.Second}
 
 func nextProbeDelay(maxFailures int) time.Duration {
@@ -103,8 +88,6 @@ const (
 	EnvDisableNodeSweep = "9ROUTER_DISABLE_LOCAL_HEALTHCHECK"
 )
 
-// disableNodeSweep reports whether the env kill switch is set. The truthy set
-// matches OmniRoute's TRUE_ENV_VALUES.
 func disableNodeSweep() bool {
 	switch strings.ToLower(strings.TrimSpace(getenv(EnvDisableNodeSweep))) {
 	case "1", "true", "yes", "on":
@@ -113,11 +96,6 @@ func disableNodeSweep() bool {
 	return false
 }
 
-// ── Node selection ────────────────────────────────────────────────────
-
-// isLocalNodeURL reports whether a node's baseUrl addresses this machine.
-// OmniRoute's isLocalProviderNodeHost covers loopback and private-range
-// hosts; Go's net.IP names the same two classes.
 func isLocalNodeURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
@@ -133,19 +111,6 @@ func isLocalNodeURL(raw string) bool {
 	return false
 }
 
-// routableLocalNodes keeps only the local nodes normal request routing can
-// reach, so a defined-but-unused node is not probed for nothing.
-//
-// A node is routable when an active connection addresses it (by its id, its
-// prefix, or its type), when a visible model row does, or when its type is a
-// registry provider whose models the gateway always serves. The type and
-// prefix spellings are honoured only while unique: a generic address shared
-// by several nodes resolves to exactly one of them, matching
-// selectProviderNodeForConnection.
-//
-// testStatus and cooldowns are deliberately not consulted — a temporarily
-// unhealthy but still-active local node must keep being probed so its
-// recovery stays observable.
 func routableLocalNodes(nodes []localNode, activeProviders, modelProviders map[string]bool) []localNode {
 	var local []localNode
 	for _, n := range nodes {
@@ -181,14 +146,8 @@ func routableLocalNodes(nodes []localNode, activeProviders, modelProviders map[s
 	return out
 }
 
-// ── Probe ─────────────────────────────────────────────────────────────
-
-// nodeProbeClient is a package var so a test can aim the sweep at an
-// httptest server; production bounds every probe at nodeProbeTimeout.
 var nodeProbeClient = &http.Client{Timeout: nodeProbeTimeout}
 
-// checkNode probes one node's own model list. A 401 counts as healthy: the
-// server is up, it just wants a credential.
 func checkNode(ctx context.Context, node localNode, prev NodeStatus) NodeStatus {
 	target := strings.TrimRight(node.BaseURL, "/") + "/models"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -230,19 +189,12 @@ func failedNode(node localNode, prev NodeStatus, lastError string) NodeStatus {
 	}
 }
 
-// ── Sweep ─────────────────────────────────────────────────────────────
-
-// sweepSources supplies the sweep's three reads. Tests inject fakes so a
-// sweep runs without a database; nodeSources fills them from the repo.
 type sweepSources struct {
 	nodes           func() ([]localNode, error)
 	activeProviders func() (map[string]bool, error)
 	modelProviders  func() (map[string]bool, error)
 }
 
-// sweep runs one pass: select, probe in parallel, log transitions, prune
-// deleted nodes. A failed read is logged and the pass ends — the next one
-// retries, and the cache keeps serving the last known state.
 func sweep(ctx context.Context, src sweepSources) {
 	nodes, err := src.nodes()
 	if err != nil {
@@ -346,10 +298,6 @@ func StartNodeSweep(ctx context.Context, repo *db.Repo) {
 	}()
 }
 
-// nodeSources reads the sweep's inputs from the database. "Visible models"
-// means a custom model row or the static registry: a registry provider's
-// models are always served, so a node typed after one is routable with
-// nothing configured.
 func nodeSources(repo *db.Repo) sweepSources {
 	return sweepSources{
 		nodes: func() ([]localNode, error) {
@@ -409,8 +357,6 @@ func nodeSources(repo *db.Repo) sweepSources {
 	}
 }
 
-// getenv is a seam so tests can flip the kill switch without touching the
-// real environment.
 var getenv = os.Getenv
 
 // HandleNodeHealth serves GET /api/health/nodes: the monitoring surface the

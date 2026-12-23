@@ -6,14 +6,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// Model access groups (#2717) reach the gate through the same read every other
-// allowlist rides (effectiveAllowedModels -> GetAllowedModelsContext), so the
-// one-loader invariant holds without a second decision site. These tests pin
-// the behaviours the feature promises: members grant, editing the group
-// re-scopes every key without rewriting its allowlist rows, and a group that
-// resolves to nothing denies (fail-closed) rather than collapsing to
-// "allow all".
-
 func TestModelAccess_GroupGateEndToEnd(t *testing.T) {
 	_, repo, cleanup := setupFailClosedTestDB(t)
 	defer cleanup()

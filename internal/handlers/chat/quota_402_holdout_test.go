@@ -8,14 +8,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// The billing hold-out (issue #2330, operator behaviour proven in
-// 9router-pro v0.5.109-pro.33 — "Billing-exhausted 402 hold-out (XRouter
-// #57)"): an HTTP 402 from a topped-out provider holds the ACCOUNT out of
-// rotation on the long billing window, never the generic quota cooldown, and
-// the response's reset hint measures the hold when the response carries one.
-// A healthy usage read releases the hold early
-// (TestGetConnectionUsageReleases402Holdout in internal/handlers/dashboard).
-
 func Test402HoldoutUsesBillingWindowNotQuotaCooldown(t *testing.T) {
 	// base is the generic quota cooldown a 402 earns from the classifier
 	// today; the hold-out must not inherit it.

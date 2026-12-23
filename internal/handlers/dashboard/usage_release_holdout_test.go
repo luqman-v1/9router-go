@@ -12,23 +12,11 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// The 402 billing hold-out (issue #2330, operator behaviour proven in
-// 9router-pro v0.5.109-pro.33): a usage read that proves the balance is
-// available again releases the hold-out early — the account "returns
-// automatically on first success after a top-up". A read that does not prove
-// it leaves every lock exactly where it was, and the 429 lane stays with the
-// sibling release hook (releaseRateLimitLocksOnUsage).
-
-// billingQuotaPayload is a GLM quota read whose single window keeps
-// 100-usedPercent of its quota; GLM reports the used share.
 func billingQuotaPayload(usedPercent float64) string {
 	return fmt.Sprintf(`{"code":200,"msg":"ok","data":{"limits":[{"type":"TOKENS_LIMIT","percentage":%g,"nextResetTime":%d}],"level":"lite"},"success":true}`,
 		usedPercent, time.Now().UTC().Add(time.Hour).UnixMilli())
 }
 
-// seedHeldOutGLMConnection writes a connection the chat path parked after an
-// error: an account hold-out, a per-model lock and the error that caused
-// them. status 0 leaves lastError off the row entirely.
 func seedHeldOutGLMConnection(t *testing.T, repo *db.Repo, connID string, status int, model string) {
 	t.Helper()
 	now := time.Now().UTC()

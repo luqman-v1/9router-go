@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-// referenceNodeSpend sums a node's lifetime spend straight from the ledger, the
-// way ProviderTokenUsage did before the incremental base: from the node's reset
-// mark, plus the carried spend. It shares no code with the reader under test —
-// only the SQL — so a passing assertion means the cached read matches the
-// database's own answer.
 func referenceNodeSpend(t *testing.T, repo *Repo, nodeID string) int {
 	t.Helper()
 	var used int

@@ -10,9 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// newConnNamesTestRepo builds a real SQLite repo seeded with n named
-// connections, so GetProviderConnections exercises the same per-row hydration
-// the production read does.
 func newConnNamesTestRepo(t *testing.T, n int) (*db.Repo, []string) {
 	t.Helper()
 	database, err := db.OpenDatabase(filepath.Join(t.TempDir(), "conn-names.sqlite"))

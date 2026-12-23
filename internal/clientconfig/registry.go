@@ -6,14 +6,6 @@ import (
 	"strings"
 )
 
-// The nine clients `connect` targets, in the order
-// docs/specs/client-schema-matrix.md §1.1 lists them. The list is the source of
-// truth that `--tools` validates against, and `all` expands to it.
-//
-// Aliases come from the same place (connectTools.js:540-543): they exist
-// because users type both forms, and refusing one of them would be a needless
-// failure.
-
 var adapterFactories = []func() Adapter{
 	newClaudeAdapter,
 	newCodexAdapter,
@@ -26,7 +18,6 @@ var adapterFactories = []func() Adapter{
 	newOmpAdapter,
 }
 
-// adapterAliases maps every accepted spelling to its canonical id.
 var adapterAliases = map[string]string{
 	"claude":          "claude",
 	"claude-code":     "claude",
@@ -45,8 +36,6 @@ var adapterAliases = map[string]string{
 	"oh-my-pi":        "omp",
 }
 
-// registry is built once: the adapters are stateless values, so a shared map is
-// safe and keeps Resolve from allocating on every lookup.
 var registry = func() map[string]Adapter {
 	m := make(map[string]Adapter, len(adapterFactories))
 	for _, f := range adapterFactories {
@@ -107,7 +96,6 @@ func ResolveAll(names []string) ([]Adapter, error) {
 	return out, nil
 }
 
-// knownNames lists the canonical ids and aliases for an error message.
 func knownNames() []string {
 	out := make([]string, 0, len(adapterAliases))
 	for k := range adapterAliases {

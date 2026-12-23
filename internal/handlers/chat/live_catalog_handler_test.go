@@ -15,8 +15,6 @@ import (
 	"9router/proxy/internal/handlers/shared"
 )
 
-// resetLiveCatalog clears the process-wide cache and restores the real endpoints
-// so each case starts from a cold, production-shaped state.
 func resetLiveCatalog(t *testing.T) {
 	t.Helper()
 	prevKiro, prevGrok, prevAnthro, prevCodex := kiroCatalogBaseURL, grokCLICatalogURL, anthropicCatalogURL, codexCatalogURL
@@ -31,8 +29,6 @@ func resetLiveCatalog(t *testing.T) {
 	})
 }
 
-// seedLiveConn inserts one active provider connection and returns a handler
-// whose Repo points at the seeded database.
 func seedLiveConn(t *testing.T, id, provider, connData string, client *http.Client) *ChatHandler {
 	t.Helper()
 	database, cleanup := setupChatTestDB(t)
@@ -285,7 +281,6 @@ func TestRefreshLiveCatalogs_PersistsForRestart(t *testing.T) {
 	}
 }
 
-// modelsIDsFromBody decodes a /v1/models response body into model ids.
 func modelsIDsFromBody(body []byte) []string {
 	var resp struct {
 		Data []struct {

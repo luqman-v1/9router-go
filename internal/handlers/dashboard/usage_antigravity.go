@@ -30,11 +30,6 @@ func nestedMap(m map[string]any, key string) map[string]any {
 
 var antigravityDashboardBaseURL = "https://cloudcode-pa.googleapis.com"
 
-// antigravityDailyBaseURL serves the usage RPCs. Proven live: PROD
-// fetchAvailableModels reports optimistic frac=1.0 while DAILY (the host the
-// Next.js usage service uses) omits remainingFraction for exhausted models
-// with the real reset time. Dashboard calls must use DAILY; chat routing
-// intentionally stays on PROD and is untouched.
 var antigravityDailyBaseURL = "https://daily-cloudcode-pa.googleapis.com"
 
 const antigravityDashboardUA = providers.AntigravityCLIUserAgent
@@ -78,9 +73,6 @@ func antigravityDashboardHeaders(accessToken string) map[string]string {
 	}
 }
 
-// antigravityPaidTierLabels maps only the paid-tier ids verified from the
-// provider's own responses. g1-plus-tier is deliberately absent: no source
-// confirms it, and a wrong label is worse than the provider's own name.
 var antigravityPaidTierLabels = map[string]string{
 	"g1-pro-tier":        "Pro",
 	"g1-ultra-tier":      "Ultra",
@@ -111,8 +103,6 @@ type antigravitySubInfo struct {
 	currentTierID string
 }
 
-// fetchAntigravitySubInfo mirrors getAntigravitySubscriptionInfo: one loadCodeAssist
-// call reused for projectID + plan + tier detection.
 func fetchAntigravitySubInfo(ctx context.Context, accessToken string) antigravitySubInfo {
 	var sub antigravitySubInfo
 	status, data, err := usagePost(ctx, antigravityDashboardBaseURL+"/v1internal:loadCodeAssist", map[string]any{
@@ -137,10 +127,6 @@ func fetchAntigravitySubInfo(ctx context.Context, accessToken string) antigravit
 	return sub
 }
 
-// planLabel resolves the badge text. Precedence: a verified paid-tier id, the
-// provider's own paid-tier name, the current-tier name, and only then the
-// Free/Plus fallback for a free current id. The quota gate reads paidTierID and
-// is untouched by any of this.
 func (s antigravitySubInfo) planLabel(paidName, currentName string) (string, bool) {
 	if label, ok := antigravityPaidTierLabels[s.paidTierID]; ok {
 		return label, false
@@ -154,8 +140,6 @@ func (s antigravitySubInfo) planLabel(paidName, currentName string) (string, boo
 	return currentName, false
 }
 
-// isGenericTierName covers the provider's own tier name and an absent one: both
-// say nothing the Free/Plus fallback does not say better.
 func isGenericTierName(name string) bool {
 	return name == "" || name == antigravityGenericTierName
 }
@@ -291,8 +275,6 @@ func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID 
 	return usageResult{plan: plan, quotas: quotas, extra: extra}
 }
 
-// fetchAntigravityDashboardWeekly mirrors antigravity-weekly.js: DAILY
-// retrieveUserQuotaSummary, weekly-only buckets, first match per family wins.
 func fetchAntigravityDashboardWeekly(ctx context.Context, accessToken, projectID string) map[string]any {
 	reqBody := map[string]any{}
 	if projectID != "" {
@@ -414,8 +396,6 @@ func fetchAntigravityDashboardWeekly(ctx context.Context, accessToken, projectID
 	return result
 }
 
-// antigravityProjectID mirrors chat.extractProjectID (unexported there):
-// cloudaicompanionProject arrives as a string id or an {id} object.
 func antigravityProjectID(val any) string {
 	if s, ok := val.(string); ok {
 		return strings.TrimSpace(s)

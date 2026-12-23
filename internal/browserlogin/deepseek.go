@@ -1,25 +1,3 @@
-// Package browserlogin captures a DeepSeek web session from an isolated
-// browser.
-//
-// The problem it solves is the same one the Google flow solves, with a
-// difference: DeepSeek's credential is not a cookie.
-//
-// The site's API authenticates with a Bearer token, and the token is not
-// something the site will reissue on demand: it is minted by a real sign-in
-// and lives in localStorage under `userToken`. The WAF cookie
-// (`aws-waf-token`) is a second, separate thing — it is what the WAF reads
-// on the document path, and it is renewed only by a browser that runs the
-// WAF's own JavaScript challenge.
-//
-// So a credential for this provider is TWO values, and a refresh has to
-// produce both:
-//
-//   - the userToken, which the API authenticates with, and
-//   - the site's own cookies, which the WAF reads and which the router
-//     replays.
-//
-// A browser sign-in produces both in one step, which is what makes the
-// refresh a button instead of a DevTools ritual.
 package browserlogin
 
 import (
@@ -39,7 +17,6 @@ import (
 // established.
 const DeepSeekAppURL = "https://chat.deepseek.com/"
 
-// deepSeekHost is the domain the credential's cookies belong to.
 const deepSeekHost = "deepseek.com"
 
 // DeepSeekResult is what one DeepSeek sign-in produced.
@@ -62,14 +39,6 @@ type DeepSeekResult struct {
 // completed.
 var ErrNoDeepSeekSignIn = errors.New("the browser window was closed before the DeepSeek sign-in completed")
 
-// browserProfileRoot is where a throwaway profile is created.
-//
-// The default is the system's temporary directory, which every browser can
-// reach. A Flatpak browser cannot: the sandbox gives it a private /tmp, so a
-// profile the process created on the host is invisible to it, and the
-// browser silently falls back to its own default profile — the one the
-// operator's daily browsing uses, which is the opposite of throwaway. A
-// Flatpak browser does see the home directory, so the profile goes there.
 func browserProfileRoot(binary string) string {
 	if strings.Contains(binary, string(os.PathSeparator)+"flatpak"+string(os.PathSeparator)+"exports"+string(os.PathSeparator)) {
 		home, err := os.UserHomeDir()
@@ -161,17 +130,6 @@ func RunDeepSeek(ctx context.Context) (*DeepSeekResult, error) {
 	}
 }
 
-// readDeepSeekSession asks the running browser for its cookies and its
-// localStorage, and returns the credential if a sign-in has completed.
-//
-// The check for what counts as a sign-in is the site's own: the userToken
-// exists in localStorage only once the account is signed in. A page that is
-// still anonymous has no token, and an anonymous page is not a credential.
-//
-// The cookies are read at the same moment, because the two have to come
-// from the same browser: the WAF token in the cookie jar is tied to the
-// session that produced it, and a token from one browser with a cookie from
-// another is worse than either alone.
 func readDeepSeekSession(ctx context.Context, port int) (*DeepSeekResult, bool) {
 	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -196,7 +154,6 @@ func readDeepSeekSession(ctx context.Context, port int) (*DeepSeekResult, bool) 
 	}, true
 }
 
-// readDeepSeekCookies reads the site's own cookies out of the browser.
 func readDeepSeekCookies(ctx context.Context, webSocketURL string) (string, bool) {
 	reply, err := cdpCall(ctx, webSocketURL, `{"id":1,"method":"Network.getAllCookies"}`)
 	if err != nil {
@@ -239,18 +196,6 @@ func readDeepSeekCookies(ctx context.Context, webSocketURL string) (string, bool
 	return strings.Join(parts, "; "), true
 }
 
-// readDeepSeekUserToken reads the API credential out of the page's
-// localStorage.
-//
-// The value is read from the page the browser is on, so the page has to be
-// on the site — a sign-in redirects there, and the read is retried until it
-// answers.
-//
-// The site stores the token as a JSON OBJECT, not as a bare string: the
-// value in localStorage is `{"value":"…","__version":"0"}`. A page that is
-// not signed in holds `{"value":null,"__version":"0"}` — the object is
-// there, the credential in it is not. Both shapes are read, because the
-// bare-string shape is what a value copied out of DevTools looks like.
 func readDeepSeekUserToken(ctx context.Context, webSocketURL string) (string, bool) {
 	// The expression is JS SOURCE, not a JSON value: Runtime.evaluate
 	// evaluates what it is given as JavaScript. Marshalling it first would

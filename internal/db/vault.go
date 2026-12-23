@@ -1,16 +1,3 @@
-// Credential sealing (F-5).
-//
-// A connection's secrets live in two places at once: `data` holds the JSON
-// config the model resolver and dashboard read, and three sealed column pairs
-// hold the credentials under envelope encryption. Only the five whitelisted
-// fields below are ever sealed. Everything else — enabledModels, baseUrl,
-// assignedModel, cooldown bookkeeping — stays plaintext on purpose: the model
-// resolver walks providerConnections on every listing and must never depend on
-// a decrypt.
-//
-// The vault is optional. With no master key configured the Repo seals nothing
-// and every reader passes rows through untouched, so an existing install keeps
-// behaving exactly as before.
 package db
 
 import (
@@ -29,7 +16,6 @@ const (
 	SlotRefresh = "refresh"
 )
 
-// providerSpecificSecretFields lists secret fields stored inside the `providerSpecificData` JSON object.
 var providerSpecificSecretFields = []string{
 	"consoleApiKey",
 	"alibabaConsoleCookie",
@@ -61,19 +47,12 @@ var providerSpecificSecretFields = []string{
 	"firebaseIdToken",
 }
 
-// slotFields maps each sealed slot to the whitelisted data fields it holds.
-// The list is exhaustive on purpose: an unlisted field is config, not a
-// credential, and sealing one would make a hot read path depend on the master
-// key.
 var slotFields = map[string][]string{
 	SlotSecret:  {"apiKey", "clientSecret"},
 	SlotToken:   {"accessToken", "authToken"},
 	SlotRefresh: {"refreshToken"},
 }
 
-// slotColumns maps a slot to its (wrappedDEK, ciphertext) column pair. The
-// column names are literals rather than derived so a rename cannot silently
-// retarget an UPDATE at the wrong pair.
 var slotColumns = map[string][2]string{
 	SlotSecret:  {"secretWrappedDEK", "secretCiphertext"},
 	SlotToken:   {"tokenWrappedDEK", "tokenCiphertext"},
@@ -83,13 +62,10 @@ var slotColumns = map[string][2]string{
 // SealedSlots is the slot order every fixed-width sealed read and write uses.
 var SealedSlots = []string{SlotSecret, SlotToken, SlotRefresh}
 
-// sealedColumns is the fixed SELECT list every vault read needs, in slot order.
 const sealedColumns = `secretWrappedDEK, secretCiphertext, tokenWrappedDEK, tokenCiphertext, refreshWrappedDEK, refreshCiphertext`
 
-// SetVault attaches a vault to the Repo. A nil vault disables sealing.
 func (r *Repo) SetVault(v *vault.Vault) { r.vault.Store(v) }
 
-// Vault returns the attached vault, or nil when none is configured.
 func (r *Repo) Vault() *vault.Vault {
 	v, _ := r.vault.Load().(*vault.Vault)
 	if v == nil {
@@ -98,14 +74,11 @@ func (r *Repo) Vault() *vault.Vault {
 	return v
 }
 
-// sealingEnabled reports whether this Repo encrypts credentials.
 func (r *Repo) sealingEnabled() bool {
 	v := r.Vault()
 	return v != nil && v.Enabled()
 }
 
-// GetConnectionSealed reads one slot's sealed pair. ok is false when the row
-// is missing or the slot was never sealed.
 func (r *Repo) GetConnectionSealed(id, field string) (wrappedDEK, ciphertext string, ok bool, err error) {
 	cols, known := slotColumns[field]
 	if !known {
@@ -122,9 +95,6 @@ func (r *Repo) GetConnectionSealed(id, field string) (wrappedDEK, ciphertext str
 	return wrappedDEK, ciphertext, wrappedDEK != "" || ciphertext != "", nil
 }
 
-// SetConnectionSealed writes one slot's sealed pair with a single UPDATE. It
-// never reads the row first: two background writers race on this table, and a
-// read-modify-write here would let one clobber the other's column.
 func (r *Repo) SetConnectionSealed(ctx context.Context, id, field, wrappedDEK, ciphertext string) error {
 	cols, known := slotColumns[field]
 	if !known {
@@ -142,11 +112,6 @@ func (r *Repo) SetConnectionSealed(ctx context.Context, id, field, wrappedDEK, c
 	return nil
 }
 
-// SetConnectionWrappedDEK writes one slot's wrapped DEK and leaves the
-// ciphertext column untouched. A rewrap never changes the ciphertext, and a
-// pair-write here would clobber a ciphertext a concurrent re-seal wrote after
-// the rewrap's snapshot (#2953), so rewrapping must go through this narrow
-// update, never through SetConnectionSealed.
 func (r *Repo) SetConnectionWrappedDEK(ctx context.Context, id, field, wrappedDEK string) error {
 	cols, known := slotColumns[field]
 	if !known {
@@ -171,10 +136,6 @@ type ConnectionSealCandidate struct {
 	Data string
 }
 
-// ListConnectionsNeedingSeal returns connections holding a whitelisted secret
-// in `data` (either top-level or nested in providerSpecificData) that are not yet fully sealed
-// (i.e. missing secretCiphertext/tokenCiphertext/refreshCiphertext, or still holding plaintext nested secrets
-// even when top-level ciphertexts already exist).
 func (r *Repo) ListConnectionsNeedingSeal(ctx context.Context) ([]ConnectionSealCandidate, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id, data FROM providerConnections`)
 	if err != nil {
@@ -195,8 +156,6 @@ func (r *Repo) ListConnectionsNeedingSeal(ctx context.Context) ([]ConnectionSeal
 	return out, rows.Err()
 }
 
-// VaultCounts reports how many connections are sealed and how many still hold a
-// plaintext credential, for the dashboard status route.
 func (r *Repo) VaultCounts(ctx context.Context) (sealed, plaintext int, err error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT data, secretCiphertext, tokenCiphertext, refreshCiphertext FROM providerConnections`)
 	if err != nil {
@@ -235,10 +194,6 @@ func (r *Repo) VaultCounts(ctx context.Context) (sealed, plaintext int, err erro
 	return sealed, plaintext, nil
 }
 
-// RewrapConnectionDEKs re-wraps every stored DEK under newMasterKey, leaving
-// ciphertext untouched. Rows whose DEK cannot be unwrapped (wrong current key,
-// tampered) are skipped and named in failures, never rewritten: a rotation
-// must not destroy the rows it cannot read.
 func (r *Repo) RewrapConnectionDEKs(ctx context.Context, v *vault.Vault, newMasterKey []byte) (rewrapped int, failures []string, err error) {
 	if v == nil || !v.Enabled() {
 		return 0, nil, vault.ErrDisabled
@@ -286,8 +241,3 @@ func (r *Repo) RewrapConnectionDEKs(ctx context.Context, v *vault.Vault, newMast
 	}
 	return rewrapped, failures, nil
 }
-
-// sealConnectionData moves the whitelisted credentials out of a data payload
-// and into the sealed columns, returning the redacted payload to store. It
-// returns data unchanged when the vault is disabled or the payload is not a
-// JSON object, so every writer keeps one code path.

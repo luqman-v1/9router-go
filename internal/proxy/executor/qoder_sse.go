@@ -26,18 +26,14 @@ import (
 // how a working upstream turned into "200 without a completion" (HTTP 502).
 // This peels the envelope and re-emits the inner chunk as a plain SSE frame.
 
-// qoderSSEDone terminates a rewound stream.
 const qoderSSEDone = "data: [DONE]\n\n"
 
-// qoderEnvelope is one `data:` frame from Qoder.
 type qoderEnvelope struct {
 	Body            jsontext.Value `json:"body"`
 	StatusCodeValue int            `json:"statusCodeValue"`
 	StatusCode      string         `json:"statusCode"`
 }
 
-// qoderUsage is the normalized usage block the gateway's billing and token
-// accounting already understand.
 type qoderUsage struct {
 	PromptTokens            int `json:"prompt_tokens"`
 	CompletionTokens        int `json:"completion_tokens"`
@@ -49,12 +45,6 @@ type qoderUsage struct {
 	CompletionTokensDetails any `json:"completion_tokens_details,omitempty"`
 }
 
-// qoderCoalescer rewrites Qoder's frames into plain OpenAI SSE.
-//
-// Qoder sends an empty finish chunk and then a separate `choices: []` frame
-// carrying usage. Downstream clients read usage off the finish chunk and drop
-// `choices: []` entirely, so both are held and re-emitted as one terminal
-// chunk that carries `finish_reason` and `usage` together.
 type qoderCoalescer struct {
 	// model is stamped on emitted frames. Qoder reports "auto" regardless of
 	// which model served the turn, so the requested model is the honest label.
@@ -69,7 +59,6 @@ type qoderCoalescer struct {
 	out             io.Writer
 }
 
-// newQoderCoalescer starts a rewound stream writing to out.
 func newQoderCoalescer(out io.Writer, model string) *qoderCoalescer {
 	if model == "" {
 		model = "qoder"
@@ -131,9 +120,6 @@ func (c *qoderCoalescer) handleLine(line string) error {
 	return c.handleInner(inner)
 }
 
-// qoderEnvelopeBody recovers the inner payload as text. Qoder sends it as an
-// escaped JSON string inside the envelope; a body that is not a string is
-// passed through as raw JSON, which is the shape a future revision would send.
 func qoderEnvelopeBody(body jsontext.Value) string {
 	if len(body) == 0 {
 		return ""
@@ -145,8 +131,6 @@ func qoderEnvelopeBody(body jsontext.Value) string {
 	return asString
 }
 
-// qoderFinishReason reads the finish reason off a chunk, which Qoder places on
-// the delta rather than the choice.
 func qoderFinishReason(chunk map[string]any) string {
 	choices, _ := chunk["choices"].([]any)
 	if len(choices) > 0 {
@@ -167,8 +151,6 @@ func qoderFinishReason(chunk map[string]any) string {
 	return ""
 }
 
-// qoderHasValuableDelta reports whether a chunk carries anything a client
-// should see. Empty deltas are the frames the coalescer holds back.
 func qoderHasValuableDelta(chunk map[string]any) bool {
 	choices, _ := chunk["choices"].([]any)
 	if len(choices) == 0 {
@@ -197,7 +179,6 @@ func qoderHasValuableDelta(chunk map[string]any) bool {
 	return false
 }
 
-// handleInner processes one inner chunk body.
 func (c *qoderCoalescer) handleInner(inner string) error {
 	if inner == "[DONE]" {
 		return c.flush()
@@ -252,7 +233,6 @@ func (c *qoderCoalescer) handleInner(inner string) error {
 	return nil
 }
 
-// emitTerminal writes the combined finish+usage chunk.
 func (c *qoderCoalescer) emitTerminal() error {
 	if c.pendingFinish == "" && c.pendingUsage == nil {
 		return nil
@@ -276,7 +256,6 @@ func (c *qoderCoalescer) emitTerminal() error {
 	return c.emitChunk(chunk)
 }
 
-// flush writes whatever is pending, then the terminal [DONE].
 func (c *qoderCoalescer) flush() error {
 	if c.doneEmitted {
 		return nil
@@ -298,7 +277,6 @@ func (c *qoderCoalescer) emitDone() error {
 	return err
 }
 
-// emitChunk writes one JSON object as an SSE frame.
 func (c *qoderCoalescer) emitChunk(chunk map[string]any) error {
 	raw, err := json.Marshal(chunk)
 	if err != nil {
@@ -307,8 +285,6 @@ func (c *qoderCoalescer) emitChunk(chunk map[string]any) error {
 	return c.emitRaw(string(raw))
 }
 
-// emitRaw writes pre-serialized text as an SSE frame. Newlines are stripped
-// because they would terminate the frame early.
 func (c *qoderCoalescer) emitRaw(text string) error {
 	_, err := fmt.Fprintf(c.out, "data: %s\n\n", strings.NewReplacer("\r", "", "\n", "").Replace(text))
 	return err
@@ -353,7 +329,6 @@ func (c *qoderCoalescer) emitError(status int, inner string) error {
 	return c.emitDone()
 }
 
-// orDefault returns fallback when value is empty.
 func orDefault(value, fallback string) string {
 	if value == "" {
 		return fallback
@@ -399,8 +374,6 @@ func qoderIsBillingBlock(inner string) bool {
 	return qoderBillingLegacyRegex.MatchString(inner)
 }
 
-// qoderCanonicalUsage normalizes Qoder's usage block into the shape the
-// gateway's token accounting and the Claude translator already read.
 func qoderCanonicalUsage(raw any) *qoderUsage {
 	usage, ok := raw.(map[string]any)
 	if !ok || len(usage) == 0 {
@@ -461,7 +434,6 @@ func qoderCanonicalUsage(raw any) *qoderUsage {
 	return out
 }
 
-// qoderNumber returns the first key present as a number, else 0.
 func qoderNumber(values ...any) int {
 	for _, v := range values {
 		if n, ok := jsonNumber(v); ok && n > 0 {

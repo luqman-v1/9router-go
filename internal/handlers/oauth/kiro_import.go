@@ -274,8 +274,6 @@ func (h *OAuthHandler) HandleKiroAPIKey(w http.ResponseWriter, r *http.Request) 
 	h.saveKiroAPIKeyConnection(w, connID, name, email, dataMap)
 }
 
-// saveKiroAPIKeyConnection stores an api_key connection (authType differs
-// from the oauth default in saveSpecialConnection).
 func (h *OAuthHandler) saveKiroAPIKeyConnection(w http.ResponseWriter, connID, name, email string, dataMap map[string]any) {
 	dataBytes, err := json.Marshal(dataMap)
 	if err != nil {
@@ -305,7 +303,6 @@ func kiroSSOCacheDir() string {
 	return filepath.Join(home, ".aws", "sso", "cache")
 }
 
-// findKiroCachedRefreshToken scans the AWS SSO cache for a Kiro refresh token.
 func findKiroCachedRefreshToken() (string, map[string]any, string) {
 	entries, err := os.ReadDir(kiroSSOCacheDir())
 	if err != nil {
@@ -413,7 +410,6 @@ func normalizeKiroProfileArn(arn string) string {
 	return arn
 }
 
-// validateKiroAPIKey probes the Amazon Q model catalog with the key.
 func validateKiroAPIKey(ctx context.Context, apiKey, region string) error {
 	body, _ := json.Marshal(map[string]any{"origin": "AI_EDITOR"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://codewhisperer.us-east-1.amazonaws.com/", strings.NewReader(string(body)))

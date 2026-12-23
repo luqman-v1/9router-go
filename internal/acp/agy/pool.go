@@ -13,20 +13,12 @@ import (
 	"github.com/samber/lo"
 )
 
-// Warm-pool bounds. Every knob is an explicit cap (§4.G): a hard worker total
-// and an idle TTL so an unused account's agy process does not sit in RSS
-// forever. Concurrent turns on one account lease extra workers up to the
-// total; idle extras expire on the TTL.
 const (
 	poolMaxWorkers   = 4
 	poolIdleTTL      = 5 * time.Minute
 	poolHandshakeTTL = 30 * time.Second
 )
 
-// poolEntry is one pre-initialized agy worker plus the session it will serve
-// next. sid == "" means no prepared session (tool turns never pre-create one:
-// the MCP bridge URL is per-turn). All fields are guarded by Pool.mu except
-// while leased (inUse), when the lease holder owns client/dir exclusively.
 type poolEntry struct {
 	key         string // unique slot id
 	config      string // account dir + binary + permission mode + env
@@ -71,16 +63,11 @@ var defaultPool = NewPool(0, 0)
 // DefaultPool returns the process-wide warm pool.
 func DefaultPool() *Pool { return defaultPool }
 
-// poolEnabled reads the AGY_ACP_POOL kill switch ("0"/"false" disables).
 func poolEnabled() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("AGY_ACP_POOL")))
 	return v != "0" && v != "false" && v != "off"
 }
 
-// poolConfig identifies a reusable worker: same account dir, binary,
-// permission mode and environment. Credentials are compared separately
-// (credKey) so a rotated token pair replaces the worker instead of silently
-// reusing a stale one.
 func poolConfig(opts TurnOptions, bin string) string {
 	root, _ := lo.Coalesce(opts.AccountRoot, filepath.Join(os.TempDir(), "9router-agy-acp-default"))
 	return strings.Join([]string{root, bin, strings.ToLower(opts.PermissionMode), strings.Join(opts.ExtraEnv, "\x00")}, "\x00")
@@ -90,8 +77,6 @@ func credKey(c Credentials) string {
 	return c.AccessToken + "\x00" + c.RefreshToken
 }
 
-// lease is a checked-out worker. release must be called exactly once; it
-// discards the worker when dirty.
 type lease struct {
 	pool  *Pool
 	entry *poolEntry
@@ -99,8 +84,6 @@ type lease struct {
 	dirty bool   // error suspicion: never return this worker to the pool
 }
 
-// acquire returns a warm worker for opts, spawning one when none is idle.
-// The returned lease holds the entry exclusively until release.
 func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, canonical string) (*lease, error) {
 	root, _ := lo.Coalesce(opts.AccountRoot, filepath.Join(os.TempDir(), "9router-agy-acp-default"))
 	dir, err := NewAccountDir(root)
@@ -158,9 +141,6 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, canonical str
 	return &lease{pool: p, entry: e}, nil
 }
 
-// spawn starts the worker and performs initialize under a bounded context so
-// a hung binary cannot pin the slot forever. The worker process itself runs
-// under a background context: its lifetime belongs to the pool, not the turn.
 func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -197,8 +177,6 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 	return nil
 }
 
-// newSession creates a session on the leased worker. mcpServers must be an
-// array (agy rejects an object with -32602).
 func (l *lease) newSession(ctx context.Context, canonical string, mcpServers []any) (string, error) {
 	res, err := l.entry.client.Call(ctx, "session/new", map[string]any{
 		"mcpServers": mcpServers,
@@ -225,8 +203,6 @@ func (l *lease) newSession(ctx context.Context, canonical string, mcpServers []a
 	return session.SessionID, nil
 }
 
-// release returns a healthy worker to the pool and refills its prepared
-// session in the background. A dirty or dead lease is discarded instead.
 func (l *lease) release() {
 	p, e := l.pool, l.entry
 	if l.dirty || !e.alive() {
@@ -246,9 +222,6 @@ func (l *lease) release() {
 	}
 }
 
-// removeLocked kills a worker and clears its credential files. Caller holds
-// p.mu; Close/Clear block briefly on process teardown, which is acceptable at
-// this call rate (once per discarded turn at most).
 func (p *Pool) removeLocked(e *poolEntry) {
 	if p.entries[e.key] == e {
 		delete(p.entries, e.key)
@@ -259,10 +232,6 @@ func (p *Pool) removeLocked(e *poolEntry) {
 	_ = e.dir.Clear()
 }
 
-// refill pre-creates the next text-only session so the following turn skips
-// session/new entirely. gen guards against a stale refill landing on a slot
-// that has since been re-leased. Failures leave sid empty; the next turn then
-// creates its own session inline.
 func (p *Pool) refill(e *poolEntry, gen uint64) {
 	p.mu.Lock()
 	if e.inUse || e.gen != gen || !e.alive() || e.sid != "" {
@@ -325,7 +294,6 @@ func (e *poolEntry) alive() bool {
 	}
 }
 
-// sweepLocked drops dead and idle-expired entries. Caller holds p.mu.
 func (p *Pool) sweepLocked() {
 	now := time.Now()
 	for _, e := range p.entries {
@@ -338,7 +306,6 @@ func (p *Pool) sweepLocked() {
 	}
 }
 
-// evictOldestIdleLocked makes room for a new account when the pool is full.
 func (p *Pool) evictOldestIdleLocked() {
 	var oldest *poolEntry
 	for _, e := range p.entries {
@@ -354,7 +321,6 @@ func (p *Pool) evictOldestIdleLocked() {
 	}
 }
 
-// Close empties the pool. Used by tests and shutdown paths.
 func (p *Pool) Close() {
 	p.mu.Lock()
 	entries := p.entries
@@ -368,8 +334,6 @@ func (p *Pool) Close() {
 	}
 }
 
-// isolatedPoolDeferred returns a new isolated pool. The test must defer
-// p.Close() before its TempDir cleanup; defaultPool is restored on Cleanup.
 func isolatedPoolDeferred(t interface {
 	Cleanup(func())
 	Helper()

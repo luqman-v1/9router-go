@@ -10,9 +10,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// autoClawCreditsEnvPath overrides the snapshot location. It exists for tests
-// and for an operator whose collector writes somewhere else; the default is
-// the path ~/.ciel/bin/autoclaw-credits-snapshot.mjs writes.
 const autoClawCreditsEnvPath = "AUTOCLAW_SNAPSHOT"
 
 // AutoClawLedgerEntry is one row of the app's own credit ledger: a model call
@@ -33,9 +30,6 @@ type AutoClawCredits struct {
 	Source       string                `json:"source"`
 }
 
-// autoClawCreditsPath resolves the snapshot file. AUTOCLAW_SNAPSHOT wins so a
-// test or an unusual home can point elsewhere; otherwise it is the collector's
-// default under the operator's home.
 func autoClawCreditsPath() (string, error) {
 	if override := os.Getenv(autoClawCreditsEnvPath); override != "" {
 		return override, nil

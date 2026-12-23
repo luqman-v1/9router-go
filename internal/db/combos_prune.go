@@ -15,10 +15,6 @@ import (
 
 const pruneComboBatchSize = 200
 
-// PruneComboModels removes entries matching shouldDrop from every combo's models
-// list inside one transaction using batched UPDATE statements. Untouched combos
-// keep their exact row JSON and updatedAt untouched. Returns the number of
-// updated combos.
 func (r *Repo) PruneComboModels(ctx context.Context, shouldDrop func(entry string) bool) (int, error) {
 	if shouldDrop == nil {
 		return 0, nil
@@ -39,9 +35,6 @@ func (r *Repo) PruneComboModels(ctx context.Context, shouldDrop func(entry strin
 	return updated, nil
 }
 
-// pruneComboModelsTx scans combos.models once, drops entries matched by
-// shouldDrop while preserving raw element shapes (strings and weighted objects),
-// and applies updates in batched CASE/IN statements.
 func pruneComboModelsTx(ctx context.Context, tx *sql.Tx, shouldDrop func(entry string) bool) (int, error) {
 	if shouldDrop == nil {
 		return 0, nil
@@ -110,8 +103,6 @@ func pruneComboModelsTx(ctx context.Context, tx *sql.Tx, shouldDrop func(entry s
 	return len(updates), nil
 }
 
-// filterComboModelsJSON removes elements matched by shouldDrop while preserving
-// both plain-string and weighted-object elements verbatim.
 func filterComboModelsJSON(rawModels string, shouldDrop func(entry string) bool) (string, bool) {
 	if strings.TrimSpace(rawModels) == "" {
 		return rawModels, false
@@ -140,9 +131,6 @@ func filterComboModelsJSON(rawModels string, shouldDrop func(entry string) bool)
 	return string(encoded), true
 }
 
-// ProviderActiveStatus returns whether each provider that has stored rows in
-// providerConnections has at least one active (isActive = 1) connection.
-// Providers with zero connection rows are absent from the returned map.
 func (r *Repo) ProviderActiveStatus(ctx context.Context) (map[string]bool, error) {
 	// The flag is cast to INTEGER before MAX: SQLite's MAX aggregates the 0/1
 	// INTEGER column directly, while PostgreSQL has no max(boolean) aggregate
@@ -171,8 +159,6 @@ func (r *Repo) ProviderActiveStatus(ctx context.Context) (map[string]bool, error
 	return status, nil
 }
 
-// DeleteProviderConnectionWithCount atomically deletes a provider connection by id
-// and returns its provider name plus the count of remaining connections for that provider.
 func (r *Repo) DeleteProviderConnectionWithCount(ctx context.Context, id string) (provider string, remaining int, err error) {
 	if ctx == nil {
 		ctx = context.Background()

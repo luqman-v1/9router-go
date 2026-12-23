@@ -25,8 +25,6 @@ func errorsAsUpstream(err error, target **proxy.UpstreamError) bool {
 	return false
 }
 
-// cursorH2Server starts an HTTP/2-enabled TLS test server and points the
-// lane's client factory and endpoint at it.
 func cursorH2Server(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(handler)

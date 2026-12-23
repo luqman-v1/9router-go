@@ -20,8 +20,6 @@ import (
 // this file adds the degenerate-content verifier and composes both into the
 // single verdict the response gates consult.
 
-// The two reasons a finished 200 body reads as flaky, carried on
-// ZeroContentError.Reason so the combo loops log which half fired.
 const (
 	flakyReasonZeroContent = "zero-content"
 	flakyReasonDegenerate  = "degenerate-content"
@@ -85,9 +83,6 @@ func IsDegenerateResponse(body []byte) bool {
 	return false
 }
 
-// openAITextForDegeneracy returns the answer text of an OpenAI-shaped
-// choices array, and whether the turn is eligible for the degeneracy check
-// at all. A tool-call turn is ineligible: its content is empty by design.
 func openAITextForDegeneracy(choices jsontext.Value) (string, bool) {
 	t := bytes.TrimSpace(choices)
 	if len(t) == 0 || t[0] != '[' {
@@ -128,9 +123,6 @@ func openAITextForDegeneracy(choices jsontext.Value) (string, bool) {
 	return text, true
 }
 
-// claudeTextForDegeneracy returns the joined text blocks of an
-// Anthropic-shaped content array, and whether the turn is eligible. A
-// tool_use block makes it ineligible, same rule as the OpenAI shape.
 func claudeTextForDegeneracy(content jsontext.Value) (string, bool) {
 	t := bytes.TrimSpace(content)
 	if len(t) == 0 || t[0] != '[' {
@@ -160,8 +152,6 @@ func claudeTextForDegeneracy(content jsontext.Value) (string, bool) {
 	return strings.Join(parts, ""), true
 }
 
-// jsonStringText reads a JSON string value, tolerating the array-of-parts
-// shape some gateways use for multimodal content (the text parts joined).
 func jsonStringText(raw jsontext.Value) (string, bool) {
 	t := bytes.TrimSpace(raw)
 	if len(t) == 0 || bytes.Equal(t, []byte("null")) {
@@ -196,9 +186,6 @@ func jsonStringText(raw jsontext.Value) (string, bool) {
 	return "", false
 }
 
-// isDegenerateText reports whether text is a repetition loop: a single
-// rune repeated, or one unit of at most 64 runes repeated at least three
-// times to cover the whole (trimmed) text.
 func isDegenerateText(text string) bool {
 	s := strings.TrimSpace(text)
 	runes := []rune(s)

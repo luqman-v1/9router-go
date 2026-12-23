@@ -14,7 +14,6 @@ import (
 	"9router/proxy/internal/resilience"
 )
 
-// resilienceTestConfig is the minimal provider config the admit path reads.
 func resilienceTestConfig() *providers.ProviderConfig {
 	return &providers.ProviderConfig{
 		BaseURL:    "https://upstream.example/v1/chat/completions",
@@ -23,13 +22,6 @@ func resilienceTestConfig() *providers.ProviderConfig {
 	}
 }
 
-// newResilienceTestHandler builds a handler whose resilience layer is scoped to
-// this test alone.
-//
-// The breaker and semaphore registries are process-wide, so a test that does not
-// reset them can observe — and be refused by — state an earlier test left
-// behind. Resetting here and using a per-test provider name is what makes each
-// case independent of the others' ordering.
 func newResilienceTestHandler(t *testing.T) (*ChatHandler, string) {
 	t.Helper()
 	// A provider name unique to this test: the breaker registry is keyed by

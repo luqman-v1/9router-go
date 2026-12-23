@@ -37,7 +37,6 @@ const (
 	liveCatalogRefreshEvery = 24 * time.Hour
 )
 
-// persistedLiveCatalog is the KV record written by a successful refresh.
 type persistedLiveCatalog struct {
 	SyncedAt string `json:"syncedAt"`
 	// Provider records which provider the discovery ran for, so an edited
@@ -58,8 +57,6 @@ func liveCatalogCredentialFingerprint(conn *models.ProviderConnection, connData 
 	return hex.EncodeToString(sum[:8])
 }
 
-// hasLiveCatalogResolver reports whether a provider's connection would be
-// fetched by a refresh (the same set resolveLiveCatalog used to fetch).
 func hasLiveCatalogResolver(providerID string) bool {
 	if providerID == "kiro" || providerID == "grok-cli" || providers.ResolveAlias(providerID) == commandcodeCatalogProvider ||
 		providerID == "anthropic" || providerID == "claude" || providerID == "zed" ||
@@ -71,10 +68,6 @@ func hasLiveCatalogResolver(providerID string) bool {
 	return providers.ModelsListURL(providerID) != "" || providerHasModelsFetcher(providerID)
 }
 
-// RefreshLiveCatalogs fetches the live catalog for every active connection of
-// the given provider ("" = every provider that has a resolver), persists each
-// result to KV, and refreshes the in-memory cache. It returns the counts the
-// dashboard endpoint reports.
 func (h *ChatHandler) RefreshLiveCatalogs(ctx context.Context, providerFilter string) (refreshed, failed, skipped int, lastErr error) {
 	if h.Repo == nil {
 		return 0, 0, 0, nil
@@ -210,22 +203,14 @@ func (h *ChatHandler) fetchAndStoreLiveCatalog(ctx context.Context, conn *models
 	return discovered
 }
 
-// liveCatalogAuthFailure records, per connection, that the latest fetch saw
-// 401/403 — the only statuses the credential retry may react to. Fetchers set
-// it at their non-200 site; fetchAndStoreLiveCatalog reads and clears it around
-// each attempt, so an outage with a refresh token present no longer calls
-// forceRefreshOAuthToken once per connection per sweep.
 var liveCatalogAuthFailures sync.Map // conn id -> struct{}
 
-// noteLiveCatalogAuthFailure records an authentication rejection for connID.
 func noteAuthFailure(connID string, status int) {
 	if status == 401 || status == 403 {
 		liveCatalogAuthFailures.Store(connID, struct{}{})
 	}
 }
 
-// consumeAuthFailure reports whether the connection's latest fetch was
-// rejected as unauthenticated, clearing the flag either way.
 func consumeAuthFailure(connID string) bool {
 	_, ok := liveCatalogAuthFailures.LoadAndDelete(connID)
 	return ok
@@ -266,8 +251,6 @@ func liveModelIDs(models []LiveModel) []string {
 	return ids
 }
 
-// liveCatalogFetcher returns the discovery function for a provider connection,
-// or nil when the provider has no live resolver.
 func (h *ChatHandler) liveCatalogFetcher(conn *models.ProviderConnection, connData *shared.ConnectionData, providerID string) func(context.Context, string) []LiveModel {
 	switch {
 	case providerID == "kiro":
@@ -337,9 +320,6 @@ func (h *ChatHandler) liveCatalogFetcher(conn *models.ProviderConnection, connDa
 	}
 }
 
-// persistLiveCatalog writes the discovered list to the kv scope so a restart
-// does not lose it. Failures are logged, not fatal: the in-memory cache still
-// serves until the next refresh.
 func (h *ChatHandler) persistLiveCatalog(providerID, connID string, conn *models.ProviderConnection, connData *shared.ConnectionData, discovered []LiveModel) {
 	if h.Repo == nil || connID == "" {
 		return
@@ -361,14 +341,6 @@ func (h *ChatHandler) persistLiveCatalog(providerID, connID string, conn *models
 	liveCatalogKVSnapshotReset()
 }
 
-// loadPersistedLiveCatalog reads the KV record for a connection. Returns nil
-// when nothing has ever been refreshed for it, or when the record was written
-// for a different provider — a connection whose provider was edited must not
-// serve the previous provider's models until the next refresh.
-// liveCatalogKVSnapshot caches the last full scope read. Each cache miss on
-// the request path otherwise pays a full-scope SELECT — N connections listing
-// models on a cold boot issue N identical queries. Mutators (persist, KV
-// invalidate) reset it, so a dashboard write is never served stale.
 var liveCatalogKVSnap struct {
 	mu    sync.Mutex
 	valid bool

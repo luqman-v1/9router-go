@@ -7,14 +7,6 @@ import (
 	"strings"
 )
 
-// scanWindowChars is how much model text an outbound scanner keeps back before
-// deciding on it.
-//
-// A value is routinely split across two deltas — "billing@acme-" then
-// "corp.com" — so judging each frame alone would miss every address that landed
-// on a boundary. The window is the largest plausible single value: anything
-// longer is not one entity, and keeping more would mean re-scanning an
-// ever-growing buffer on every chunk.
 const scanWindowChars = 512
 
 // BlockedMessage is what the client is told when a response is cut by a
@@ -22,9 +14,6 @@ const scanWindowChars = 512
 // was found would confirm to a prober exactly which patterns this install runs.
 const BlockedMessage = "Response blocked by a configured guardrail policy"
 
-// sseDoneFrame closes every event stream the gateway writes. A stream cut by a
-// policy must end the way any other completed stream does, or strict clients
-// (Oh My Pi, the OpenAI SDKs) wait for a terminal frame that never comes.
 const sseDoneFrame = "data: [DONE]\n\n"
 
 // sseStopTerminal completes a turn that ended deliberately. A blocked turn did
@@ -32,13 +21,8 @@ const sseDoneFrame = "data: [DONE]\n\n"
 // the network_error frame used for an upstream death is not.
 const sseStopTerminal = `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
 
-// claudeBlockFrame is the Anthropic end-of-turn event a /v1/messages client
-// waits for.
 const claudeBlockFrame = `data: {"type":"message_stop"}` + "\n\n"
 
-// responsesBlockFrames ends a /v1/responses stream. response.failed is the
-// terminal event a Responses client raises on; without it the client waits for
-// a completion that will never come.
 const responsesBlockFrames = "event: response.failed\n" +
 	`data: {"type":"response.failed","response":{"id":"guardrail","status":"failed","error":{"code":"guardrail_blocked","message":"` + BlockedMessage + `"}}}` + "\n\n"
 
@@ -57,13 +41,6 @@ const (
 	FormatResponses
 )
 
-// pendingFrame is one complete event held back while its text may still grow.
-//
-// A frame with no judged text — a comment, a "[DONE]" sentinel, a usage-only
-// chunk — is queued too, with empty text. It is never masked, but it still has
-// to reach the client in the order it arrived, so it waits its turn in the same
-// queue rather than being written straight through: writing it early would put
-// it ahead of every model frame still sitting in the window.
 type pendingFrame struct {
 	// prefix is the event's non-data lines, kept so a masked payload can be
 	// written back into the same envelope.
@@ -133,16 +110,13 @@ func NewOutboundFor(w http.ResponseWriter, e *Engine, audit Audit, format Stream
 	return &Outbound{ResponseWriter: w, engine: e, audit: audit, format: format, maskAllow: allow}
 }
 
-// Blocked reports whether the response was cut short.
 func (o *Outbound) Blocked() bool { return o != nil && o.blocked }
 
-// WriteHeader records that the status line is spent.
 func (o *Outbound) WriteHeader(code int) {
 	o.committed = true
 	o.ResponseWriter.WriteHeader(code)
 }
 
-// Write filters complete SSE events and withholds a partial one.
 func (o *Outbound) Write(p []byte) (int, error) {
 	if o.blocked {
 		// Swallow: the client must not receive upstream content after a block.
@@ -163,9 +137,6 @@ func (o *Outbound) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush forwards to the underlying writer so SSE streaming is not broken by the
-// wrapper. Held text is deliberately not released: emitting it would defeat
-// the window. Close is what discharges it.
 func (o *Outbound) Flush() {
 	if o.blocked {
 		return
@@ -175,8 +146,6 @@ func (o *Outbound) Flush() {
 	}
 }
 
-// Close releases the held text and terminates a blocked stream, so the last
-// tokens are not lost and a cut turn does not hang the client.
 func (o *Outbound) Close() {
 	if !o.blocked {
 		// A trailing event with no blank line still belongs to the client; the
@@ -200,10 +169,6 @@ func (o *Outbound) Close() {
 	}
 }
 
-// checkStreamSchema judges the stream's accumulated model text against the
-// request's response_format json_schema (#2719). It runs once, after the last
-// frame, and only reports: the answer is already on the wire, so the audit row
-// is the whole verdict a stream can carry.
 func (o *Outbound) checkStreamSchema() {
 	if o.schema == nil || o.accText.Len() == 0 {
 		return
@@ -219,8 +184,6 @@ func (o *Outbound) checkStreamSchema() {
 	}
 }
 
-// handleEvent takes one complete event: relays it untouched, holds it into the
-// window, or releases settled frames.
 func (o *Outbound) handleEvent(event []byte) error {
 	prefix, _ := splitEvent(event)
 	frame := pendingFrame{prefix: prefix, raw: bytes.Clone(event)}
@@ -250,9 +213,6 @@ func (o *Outbound) handleEvent(event []byte) error {
 	return o.release(false)
 }
 
-// release writes the frames whose text can no longer change and keeps the rest
-// held. final is set on stream end, when nothing can arrive to extend the
-// window.
 func (o *Outbound) release(final bool) error {
 	if len(o.heldFrames) == 0 {
 		return nil
@@ -273,14 +233,6 @@ func (o *Outbound) release(final bool) error {
 	return nil
 }
 
-// writeFrames masks and writes frames[from:to] of the window, treating them as
-// one piece of text so a value that spans them is redacted once.
-//
-// When nothing in the window matched, every frame is relayed from its original
-// bytes. Re-encoding an untouched payload would be indistinguishable to a
-// client and visibly different to anyone reading a stream: Go maps do not keep
-// field order, so every clean frame of a filtered stream would come back with
-// its keys reshuffled.
 func (o *Outbound) writeFrames(from, to int) error {
 	if to <= from {
 		return nil
@@ -317,7 +269,6 @@ func (o *Outbound) writeFrames(from, to int) error {
 	return nil
 }
 
-// writeRawFrames relays frames exactly as they arrived.
 func (o *Outbound) writeRawFrames(window []pendingFrame) error {
 	for _, f := range window {
 		if err := o.writeFrame(f.raw); err != nil {
@@ -327,7 +278,6 @@ func (o *Outbound) writeRawFrames(window []pendingFrame) error {
 	return nil
 }
 
-// encodePayload re-encodes a decoded payload carrying one judged string.
 func encodePayload(payload map[string]any, text string) []byte {
 	setPayloadText(payload, []string{text})
 	encoded, err := json.Marshal(payload)
@@ -340,7 +290,6 @@ func encodePayload(payload map[string]any, text string) []byte {
 	return encoded
 }
 
-// windowText is the joined model text of a held window.
 func windowText(frames []pendingFrame) string {
 	var b strings.Builder
 	for _, f := range frames {
@@ -349,14 +298,10 @@ func windowText(frames []pendingFrame) string {
 	return b.String()
 }
 
-// flushHeld releases the window at end of stream, where nothing can extend it.
 func (o *Outbound) flushHeld() error {
 	return o.release(true)
 }
 
-// tailFrames is how many of the held frames cover the last scanWindowChars of
-// text. Those frames may still be part of a value that continues, so they stay
-// held; everything before them has settled.
 func tailFrames(held []pendingFrame) int {
 	keep := 0
 	budget := 0
@@ -370,8 +315,6 @@ func tailFrames(held []pendingFrame) int {
 	return keep
 }
 
-// block cuts the stream. Whatever is still held belongs to the same verdict and
-// must not be released afterwards.
 func (o *Outbound) block(decision *Decision) error {
 	o.blocked = true
 	o.heldFrames = nil
@@ -393,10 +336,6 @@ func (o *Outbound) block(decision *Decision) error {
 	return o.writeTerminalFrames()
 }
 
-// writeTerminalFrames closes a blocked stream in the wire format the client is
-// reading. An unterminated stream reads as a hung request to strict clients
-// (Oh My Pi, the OpenAI SDKs), so a policy that blocks has to end the turn as
-// deliberately as the gateway ends every other one.
 func (o *Outbound) writeTerminalFrames() error {
 	if o.terminated || !o.blocked {
 		return nil
@@ -415,7 +354,6 @@ func (o *Outbound) writeTerminalFrames() error {
 	}
 }
 
-// writeFrame writes one event to the client verbatim.
 func (o *Outbound) writeFrame(event []byte) error {
 	if len(event) == 0 {
 		return nil
@@ -429,8 +367,6 @@ func (o *Outbound) writeFrame(event []byte) error {
 	return nil
 }
 
-// scanText is the engine scan with the request's restore set applied, so a
-// masked value the provider echoes back reaches the agent unmasked (#2189).
 func (o *Outbound) scanText(text string) *Decision {
 	return o.engine.scanWith(text, o.maskAllow)
 }

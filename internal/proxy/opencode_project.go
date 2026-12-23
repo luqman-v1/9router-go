@@ -64,10 +64,6 @@ func directoryProjectID(dir string) string {
 	return fmt.Sprintf("%x", sum)
 }
 
-// gitProjectID mirrors the git branch of Project.resolve: walk up from dir to
-// the first .git marker, then prefer the cached `opencode` id file in the git
-// common directory, then the origin remote, then the directory hash of the
-// repository root. It returns "" when no .git marker exists at or above dir.
 func gitProjectID(dir string) string {
 	for {
 		marker := filepath.Join(dir, ".git")
@@ -95,9 +91,6 @@ func gitProjectID(dir string) string {
 	}
 }
 
-// cachedGitProjectID reads the id file Project.resolve caches in the git
-// common directory (a file named "opencode" holding the previously resolved
-// project id).
 func cachedGitProjectID(commonDir string) string {
 	raw, err := os.ReadFile(filepath.Join(commonDir, "opencode"))
 	if err != nil {
@@ -110,9 +103,6 @@ func cachedGitProjectID(commonDir string) string {
 	return value
 }
 
-// gitCommonDir resolves a .git file (linked worktree) to the git common
-// directory holding config. It falls back to the gitdir itself when the
-// commondir link cannot be read.
 func gitCommonDir(marker string) string {
 	raw, err := os.ReadFile(marker)
 	if err != nil {
@@ -141,7 +131,6 @@ func gitCommonDir(marker string) string {
 
 var remoteOriginRe = regexp.MustCompile(`(?m)^\[remote "origin"\][^\[]*?^\s*url\s*=\s*(.+)$`)
 
-// remoteOriginURL extracts the origin remote URL from git config text.
 func remoteOriginURL(configText string) string {
 	m := remoteOriginRe.FindStringSubmatch(configText)
 	if m == nil {
@@ -152,10 +141,6 @@ func remoteOriginURL(configText string) string {
 
 var scpLikeRemoteRe = regexp.MustCompile(`^([^@/:]+@)?([^/:]+):(.+)$`)
 
-// normalizeGitRemoteURL mirrors Project.resolve's url()/parts(): a URL yields
-// its hostname and path (file: URLs yield nothing), an scp-like ssh remote
-// yields host and path; the pair is joined lower-cased with the ".git" suffix
-// and trailing slashes stripped.
 func normalizeGitRemoteURL(raw string) string {
 	input := strings.TrimSpace(raw)
 	if input == "" {

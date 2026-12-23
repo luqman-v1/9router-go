@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// errNotMiniMaxCode is an ordinary failure, used to prove the refused-sign-in
-// wording is reserved for the refusal.
 var errNotMiniMaxCode = errors.New("account: HTTP 502")
 
 // The account API rejects a request whose `yy` signature does not match the

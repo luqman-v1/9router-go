@@ -12,9 +12,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// qoderFakeTransport stands in for the Qoder device endpoints: the token poll
-// plus the userinfo lookups on both the .sh and the .cn host. It lets the poll
-// handler run end-to-end without touching the network.
 type qoderFakeTransport struct {
 	pollBody     string
 	pollStatus   int

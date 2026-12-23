@@ -13,39 +13,15 @@ import (
 	"time"
 )
 
-// Open Design OpenDesign Cloud (open-design.ai) / AMR usage.
-//
-// Two planes on two hosts: quota reads come from https://amr-api.open-design.ai
-// (control) on the control key (`vela_ctrl_…`), never from the model plane.
-// A personal account has exactly one workspace; its id is read once per
-// control key and cached ~10 min, keyed by the control key (two connections can
-// belong to two accounts).
-//
-// Preflight payload:
-//   { codingPlan: { eligible, windows: [{ usedCredits, limitCredits,
-//     durationSeconds, resetsAt }] }, balanceUsd }
-// Summary payload: { membershipTier, balanceUsd, ... }
-//
-// Limit/used credits arrive as decimals that can exceed float64 exactness, so
-// all arithmetic is big.Rat.
-
 var openDesignControlHost = "https://amr-api.open-design.ai"
 
-// openDesignWorkspaceCache holds the per-control-key workspace read with a TTL.
-// Never keyed by provider alone: two connections can belong to two accounts.
 var openDesignWorkspaceMu sync.Mutex
 var openDesignWorkspaceCache = make(map[string]openDesignWorkspaceEntry)
 
 const openDesignWorkspaceTTL = 10 * time.Minute
 
-// openDesignWorkspaceMax bounds the cache: a control key is client-supplied, so
-// an unbounded map keyed by it would grow for as long as the gateway runs.
 const openDesignWorkspaceMax = 500
 
-// storeOpenDesignWorkspace inserts entry under controlKey, keeping the cache at
-// or below openDesignWorkspaceMax. Expired entries go first; then the oldest
-// insertion (map order is random, so "oldest" means the smallest at timestamp).
-// Caller holds openDesignWorkspaceMu.
 func storeOpenDesignWorkspace(controlKey string, entry openDesignWorkspaceEntry) {
 	if _, exists := openDesignWorkspaceCache[controlKey]; !exists && len(openDesignWorkspaceCache) >= openDesignWorkspaceMax {
 		now := time.Now()
@@ -72,16 +48,12 @@ func storeOpenDesignWorkspace(controlKey string, entry openDesignWorkspaceEntry)
 	openDesignWorkspaceCache[controlKey] = entry
 }
 
-// openDesignWorkspaceEntry is one cached workspace read, kept per control key.
 type openDesignWorkspaceEntry struct {
 	id     string
 	at     time.Time
 	expire time.Time
 }
 
-// fetchOpenDesignUsage fetches the Design Plan allowance windows + wallet
-// balance for an account's control key. Provider-specific failures surface as
-// messages inside the result (ok=true), matching the other dashboard fetchers.
 func fetchOpenDesignUsage(ctx context.Context, data map[string]any) usageResult {
 	_, apiKey, psd := usageCreds(data)
 	controlKey := controlKeyOfPsd(psd, apiKey)
@@ -215,8 +187,6 @@ func fetchOpenDesignUsage(ctx context.Context, data map[string]any) usageResult 
 	}
 }
 
-// controlKeyOfPsd returns the control key: the PSD controlKey wins, otherwise a
-// pasted credential that starts with `vela_ctrl_`.
 func controlKeyOfPsd(psd map[string]any, apiKey string) string {
 	if psd != nil {
 		if v, ok := psd["controlKey"].(string); ok && strings.TrimSpace(v) != "" {
@@ -290,15 +260,10 @@ func openDesignWorkspace(ctx context.Context, controlKey, pinned string) (string
 	return ids[0], nil
 }
 
-// workspaceMatches refuses an answer that names another workspace: the
-// endpoint accepts whatever id rides in the header, so a stale or mismatched
-// id would render another workspace's spend as this connection's own.
 func workspaceMatches(body map[string]any, workspaceID string) bool {
 	return strings.TrimSpace(usageStr(body["workspaceId"])) == workspaceID
 }
 
-// openDesignDecimal parses a decimal credit value with big.Rat so values that
-// exceed float64 exactness are not rounded away.
 func openDesignDecimal(v any) *big.Rat {
 	switch n := v.(type) {
 	case nil:
@@ -326,8 +291,6 @@ func openDesignDecimal(v any) *big.Rat {
 	}
 }
 
-// openDesignWindowName names a window span seconds: week → 7 days, day → days,
-// hour → hours, else minutes (rounded). Matches the vendor card's ordering.
 func openDesignWindowName(seconds any) string {
 	s := usageNum(seconds, math.NaN())
 	if math.IsNaN(s) || s <= 0 {

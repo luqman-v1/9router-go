@@ -20,8 +20,6 @@ import (
 // All functions are fail-open: they never panic, and always return a usable
 // fingerprint. The raw secret is never stored, logged, or sent.
 
-// codebuddyCLIVersion is the official CLI build this identity mimics.
-// Source: @tencent-ai/codebuddy-code product.json (CLI 2.133.1).
 const codebuddyCLIVersion = "2.133.1"
 
 type codebuddyBuildInfo struct {
@@ -29,15 +27,11 @@ type codebuddyBuildInfo struct {
 	Commit      string
 }
 
-// codebuddyBuild mirrors the ${PWD}/pluginStatus build fields of the official
-// client, kept in sync with the registry UA.
 var codebuddyBuild = codebuddyBuildInfo{
 	ReleaseDate: 1785400746436,
 	Commit:      "e9991e2be9dcafcce0fad23fc065dd91a7f3efed",
 }
 
-// codebuddyCredential contains the material identity is anchored to. Access
-// tokens rotate on refresh, so prefer the LONGEST-LIVED secret available.
 type codebuddyCredential struct {
 	APIKey       string // most stable
 	RefreshToken string
@@ -76,7 +70,6 @@ func codebuddyMD5Hex(input string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// hashToUUID derives a UUID-shaped string from a hex hash.
 func hashToUUID(hexStr string) string {
 	h := strings.ToLower(strings.Map(func(r rune) rune {
 		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') {
@@ -88,7 +81,6 @@ func hashToUUID(hexStr string) string {
 	return fmt.Sprintf("%s-%s-%s-%s-%s", b[0:8], b[8:12], b[12:16], b[16:20], b[20:32])
 }
 
-// lowerHex filters a string down to lowercase hex chars.
 func lowerHex(s string) string {
 	var sb strings.Builder
 	for _, r := range s {
@@ -99,39 +91,31 @@ func lowerHex(s string) string {
 	return sb.String()
 }
 
-// deriveQimei36 — Tencent QIMEI device fingerprint, 36 hex chars, stable per
-// credential.
 func deriveQimei36(c codebuddyCredential) string {
 	seed := "1|qimei36|" + c.seed()
 	return codebuddySHA256Hex(seed)[:36]
 }
 
-// deriveMachineID — stable machine UUID per credential.
 func deriveMachineID(c codebuddyCredential) string {
 	seed := "1|machineId|" + c.seed()
 	return hashToUUID(codebuddySHA256Hex(seed))
 }
 
-// deriveSessionID — per-session correlation UUID, stable per credential so a
-// long-running gateway behaves like one official-CLI session.
 func deriveSessionID(c codebuddyCredential) string {
 	seed := "1|sessionId|" + c.seed()
 	return hashToUUID(codebuddySHA256Hex(seed))
 }
 
-// deriveDeviceID — MD5(hostname-platform) equivalent, stable per credential.
 func deriveDeviceID(c codebuddyCredential) string {
 	seed := "1|deviceId|" + c.seed()
 	return codebuddyMD5Hex(seed)[:16]
 }
 
-// deriveHostID — SHA-256 host fingerprint equivalent, stable per credential.
 func deriveHostID(c codebuddyCredential) string {
 	seed := "1|hostId|" + c.seed()
 	return codebuddySHA256Hex(seed)[:32]
 }
 
-// codebuddyVCSInfo — consistent-but-fake git identity per credential.
 type codebuddyVCSInfo struct {
 	VCSRepo   string `json:"vcsRepo"`
 	VCSBranch string `json:"vcsBranchName"`
@@ -147,9 +131,6 @@ func deriveVCSInfo(c codebuddyCredential) codebuddyVCSInfo {
 	}
 }
 
-// codebuddyHardwareProfile — consistent-but-fake hardware profile per
-// credential, so a fleet of keys does not present one perfectly uniform
-// signature.
 type codebuddyHardwareProfile struct {
 	OS         string `json:"os"`
 	Arch       string `json:"arch"`
@@ -175,7 +156,6 @@ func deriveHardwareProfile(c codebuddyCredential) codebuddyHardwareProfile {
 	}
 }
 
-// codebuddyIdentity is the full stable identity for one credential.
 type codebuddyIdentity struct {
 	Qimei36    string                   `json:"qimei36"`
 	MachineID  string                   `json:"machineId"`
@@ -188,8 +168,6 @@ type codebuddyIdentity struct {
 	Build      codebuddyBuildInfo       `json:"build"`
 }
 
-// getCodebuddyIdentity aggregates the full stable identity. Always returns a
-// complete object (fail-open).
 func getCodebuddyIdentity(c codebuddyCredential) codebuddyIdentity {
 	// The individual derivations are all pure string ops that cannot fail; the
 	// only way to panic here would be a bug, so resolve directly.

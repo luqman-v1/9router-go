@@ -8,22 +8,39 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-// ---------- qoder: GET openapi quota/usage ----------
+	"9router/proxy/internal/proxy/executor"
+)
 
 func fetchQoderUsage(ctx context.Context, accessToken string) usageResult {
 	return fetchQoderUsageAt(ctx, accessToken, "https://openapi.qoder.sh/api/v2/quota/usage")
 }
 
-// fetchQoderUsageAt hits the provider's own openapi host, so Qoder and
-// Qoder CN each read their own quota instead of sharing one endpoint.
+var qoderQuotaJobTokenURL = func(usageURL string) string {
+	if strings.Contains(usageURL, "qoder.com.cn") {
+		return executor.QoderEndpointsFor("qoder-cn").JobTokenExchangeURL
+	}
+	return executor.QoderEndpointsFor("qoder").JobTokenExchangeURL
+}
+
 func fetchQoderUsageAt(ctx context.Context, accessToken, usageURL string) usageResult {
-	if strings.TrimSpace(accessToken) == "" {
+	token := strings.TrimSpace(accessToken)
+	if token == "" {
 		return usageResult{message: "Qoder usage unavailable: no access token", bare: true}
 	}
+	if executor.IsQoderPAT(token) {
+		do := func(innerCtx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
+			status, _, out, err := usageDo(innerCtx, method, rawURL, headers, body)
+			return status, out, err
+		}
+		jobToken, err := executor.ExchangeQoderJobToken(ctx, do, qoderQuotaJobTokenURL(usageURL), token)
+		if err != nil {
+			return usageResult{message: fmt.Sprintf("Qoder connected. Unable to fetch usage: %v", err), bare: true}
+		}
+		token = jobToken
+	}
 	status, _, out, err := usageGet(ctx, usageURL, map[string]string{
-		"Authorization": "Bearer " + strings.TrimSpace(accessToken),
+		"Authorization": "Bearer " + token,
 		"Accept":        "application/json",
 	})
 	if err != nil {
@@ -101,8 +118,6 @@ func fetchQoderUsageAt(ctx context.Context, accessToken, usageURL string) usageR
 	}
 	return usageResult{quotas: quotas, extra: extra}
 }
-
-// ---------- codebuddy-intl: POST billing meter ----------
 
 var codebuddyIntlHeaders = map[string]string{
 	"User-Agent":          "IDE/2.108.1 CodeBuddy/2.108.1",

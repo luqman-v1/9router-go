@@ -1,12 +1,3 @@
-// Package promptcache is a thread-safe, memory-bounded LRU cache for identical
-// prompt responses.
-//
-// Bounded in BYTES, not just in entries. The entry count alone is not a memory
-// bound: with a 512 KiB per-response cap, 1000 entries can hold 512 MB, and a
-// production deployment reached 194 MB of retained response bodies — 92% of the
-// process heap — while serving a 0.5% hit rate. The byte budget is what makes
-// the footprint predictable on the small host this gateway is expected to run
-// on.
 package promptcache
 
 import (
@@ -15,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"hash"
 	"sync"
 	"time"
 )
@@ -61,10 +53,6 @@ const DefaultMaxBytes int64 = 16 << 20 // 16 MiB
 // buffers responses reads this limit so the two cannot disagree.
 const DefaultMaxEntryBytes int64 = 512 << 10 // 512 KiB
 
-// sweepInterval bounds how often Set walks the list looking for expired
-// entries. Sweeping on every write would add a 1000-node walk to every request;
-// once a minute keeps an expired entry from lingering indefinitely on an idle
-// server without measuring on the hot path.
 const sweepInterval = time.Minute
 
 // Config configures the prompt cache.
@@ -124,8 +112,6 @@ func NewWithConfig(cfg Config) *Cache {
 	}
 }
 
-// MaxEntryBytes reports the largest response this cache will store. The writer
-// that buffers responses uses it as its own cap.
 func (c *Cache) MaxEntryBytes() int64 {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -151,10 +137,12 @@ func (c *Cache) maxEntryBytesLocked() int64 {
 // different hashes — for the SAME input about 15% of the time. Raw bytes
 // preserve the client's key order, which is stable for a given client.
 func HashRequest(model string, body, steer []byte, namespace string) (string, bool) {
-	var raw struct {
-		Messages jsontext.Value `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
+	st := hashStates.Get().(*hashState)
+	defer putHashState(st)
+	// Clear the reused capture buffer: a body without a messages field must not
+	// inherit the previous call's bytes, or an unhashable body would pass.
+	st.raw.Messages = st.raw.Messages[:0]
+	if err := json.Unmarshal(body, &st.raw); err != nil {
 		return "", false
 	}
 	// A request with no messages cannot be meaningfully cached, and hashing an
@@ -163,36 +151,76 @@ func HashRequest(model string, body, steer []byte, namespace string) (string, bo
 	// An absent field and an explicitly empty array are both rejected: jsontext
 	// preserves the raw bytes, so `[]` decodes to a two-byte value that a plain
 	// length check would accept.
-	if len(raw.Messages) == 0 || string(raw.Messages) == "[]" || string(raw.Messages) == "null" {
+	if len(st.raw.Messages) == 0 || string(st.raw.Messages) == "[]" || string(st.raw.Messages) == "null" {
 		return "", false
 	}
-	h := sha256.New()
-	h.Write([]byte(model))
-	h.Write([]byte{0})
+	h := st.h
+	h.Reset()
+	st.prefix = append(st.prefix[:0], model...)
+	st.prefix = append(st.prefix, 0)
+	h.Write(st.prefix)
 	h.Write(body)
-	h.Write([]byte{0})
+	h.Write(zeroSep)
 	// The provider-routing steer, only when present: two requests that differ
 	// only in it can be served by different providers, so one exact key would
 	// replay a provider's answer to the client that excluded it. A steer-less
 	// request adds no steer segment at all.
 	if len(steer) > 0 {
-		h.Write([]byte("steer"))
-		h.Write([]byte{0})
-		h.Write(steer)
-		h.Write([]byte{0})
+		st.prefix = append(st.prefix[:0], steerLabel...)
+		st.prefix = append(st.prefix, 0)
+		st.prefix = append(st.prefix, steer...)
+		st.prefix = append(st.prefix, 0)
+		h.Write(st.prefix)
 	}
 	// The X-9Router-Cache namespace, same rule: it segments entries per caller
 	// (#2825), and a namespace-less request adds no namespace segment.
 	if namespace != "" {
-		h.Write([]byte("namespace"))
-		h.Write([]byte{0})
-		h.Write([]byte(namespace))
-		h.Write([]byte{0})
+		st.prefix = append(st.prefix[:0], namespaceLabel...)
+		st.prefix = append(st.prefix, 0)
+		st.prefix = append(st.prefix, namespace...)
+		st.prefix = append(st.prefix, 0)
+		h.Write(st.prefix)
 	}
-	return hex.EncodeToString(h.Sum(nil)), true
+	return hex.EncodeToString(h.Sum(st.sum[:0])), true
 }
 
-// Get retrieves an unexpired entry by its hash key.
+const maxPooledScratchBytes = 256 << 10
+
+var (
+	// Segment labels shared by every call; written to the digest but never
+	// mutated, so one copy serves all concurrent callers.
+	zeroSep        = []byte{0}
+	steerLabel     = []byte("steer")
+	namespaceLabel = []byte("namespace")
+)
+
+type hashState struct {
+	raw struct {
+		Messages jsontext.Value `json:"messages"`
+	}
+	h      hash.Hash
+	prefix []byte
+	sum    [sha256.Size]byte
+}
+
+var hashStates = sync.Pool{New: func() any {
+	return &hashState{h: sha256.New()}
+}}
+
+func putHashState(st *hashState) {
+	// Release oversized buffers instead of parking them: a client-controlled
+	// prompt, model string or steer can grow these arbitrarily, and §4.G
+	// bounds what the pool retains. The parked state itself — the digest and
+	// two slice headers — is a few hundred bytes.
+	if cap(st.raw.Messages) > maxPooledScratchBytes {
+		st.raw.Messages = nil
+	}
+	if cap(st.prefix) > maxPooledScratchBytes {
+		st.prefix = nil
+	}
+	hashStates.Put(st)
+}
+
 func (c *Cache) Get(key string) (*Entry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -212,11 +240,6 @@ func (c *Cache) Get(key string) (*Entry, bool) {
 	return entry, true
 }
 
-// Set adds or updates an entry in the cache.
-//
-// A body larger than the per-entry cap is rejected rather than stored: one huge
-// response would otherwise evict every useful entry to make room for data that
-// is unlikely to repeat.
 func (c *Cache) Set(key string, model, contentType string, statusCode int, body []byte, isStream bool) {
 	if key == "" || len(body) == 0 {
 		return
@@ -260,8 +283,6 @@ func (c *Cache) Set(key string, model, contentType string, statusCode int, body 
 	c.enforceBudgetLocked()
 }
 
-// enforceBudgetLocked evicts least-recently-used entries until both the entry
-// count and the byte budget fit. Must be called with the lock held.
 func (c *Cache) enforceBudgetLocked() {
 	for c.evict.Len() > c.capacity || c.bytes > c.maxBytes {
 		// Guard against evicting past an empty list: the byte total can only
@@ -274,14 +295,6 @@ func (c *Cache) enforceBudgetLocked() {
 	}
 }
 
-// sweepExpiredLocked drops entries past their TTL by walking the whole list.
-//
-// A tail-first walk that stops at the first live entry strands expired entries
-// that a recent Get moved toward the front: Get refreshes recency but not
-// ExpiresAt, so expiry order and recency order disagree. The full walk keeps
-// the O(n) cost bounded by sweepInterval, so it still never runs per write.
-// Elements are collected first and removed after; list.Remove is safe to call
-// on elements captured during a Front/Next walk.
 func (c *Cache) sweepExpiredLocked(now time.Time) {
 	if now.Sub(c.lastSweep) < sweepInterval {
 		return
@@ -298,7 +311,6 @@ func (c *Cache) sweepExpiredLocked(now time.Time) {
 	}
 }
 
-// Clear flushes all entries from the cache.
 func (c *Cache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -307,16 +319,12 @@ func (c *Cache) Clear() {
 	c.bytes = 0
 }
 
-// Stats returns the current cache metrics.
 func (c *Cache) Stats() (len int, hits, misses uint64) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.evict.Len(), c.hits, c.misses
 }
 
-// StatsDetail returns the metrics the dashboard reports, including the byte
-// footprint. Without the byte count an operator cannot tell a cache holding a
-// few small entries from one holding the process's whole heap.
 func (c *Cache) StatsDetail() (entries int, bytes int64, maxBytes int64, hits, misses uint64) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

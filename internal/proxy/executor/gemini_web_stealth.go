@@ -17,25 +17,8 @@ import (
 	"github.com/bogdanfinn/tls-client/profiles"
 )
 
-// geminiWebRotateTimeout bounds one rotation call. The endpoint answers in
-// well under a second, so a longer wait means the call is not going to
-// happen.
 const geminiWebRotateTimeout = 20 * time.Second
 
-// geminiWebStealthClient is the TLS/HTTP2 stack this provider dials the site
-// with, instead of Go's net/http.
-//
-// Why not net/http: Go writes TLS ClientHello and HTTP/2 frames its own way, and
-// it sorts request headers alphabetically before sending them. Chrome does
-// neither. The site is a logged-in Google product with anti-bot measures in
-// front of it, so the request is made to look like the browser the site expects:
-// Chrome's TLS extension order and cipher suites (JA3/JA4), Chrome's HTTP/2
-// pseudo-header order, and Chrome's header order.
-//
-// This is pure Go — no cgo, and it cross-compiles to every target the release
-// pipeline builds. The earlier refusal of this dependency was wrong: it was
-// justified by a constraint ("CGO-free, no new Go dependency") that does not bar
-// a pure-Go TLS library, and that was asserted rather than tested.
 type geminiWebStealthClient struct {
 	client tls_client.HttpClient
 	// origin is the site this session belongs to. The session's cookies are
@@ -43,17 +26,8 @@ type geminiWebStealthClient struct {
 	origin string
 }
 
-// geminiWebTLSProfile is the Chrome build the fingerprint is taken from. It is
-// named once so the UA string and the TLS profile cannot drift apart.
 var geminiWebTLSProfile = profiles.Chrome_150_PSK
 
-// newGeminiWebStealthClient builds the client for one session.
-//
-// The transport handed in by the chat path already has the connection's proxy
-// pool resolved into it (handlers/chat/connections_proxy.go), so the proxy is
-// read back off it and given to the tls-client. Without that the operator's
-// egress assignment would silently not apply to this provider — the request
-// would leave from the host IP while the dashboard showed it as proxied.
 func newGeminiWebStealthClient(reference *http.Client, origin, credential string) (*geminiWebStealthClient, error) {
 	options := []tls_client.HttpClientOption{
 		// The client's own overall timeout stays disabled: this provider streams,
@@ -89,12 +63,6 @@ func newGeminiWebStealthClient(reference *http.Client, origin, credential string
 	return stack, nil
 }
 
-// geminiWebProxyFrom recovers the proxy a connection was assigned.
-//
-// The chat path resolves the pool into the transport before the executor runs, so
-// this reads it back rather than looking anything up: there is no second source
-// of truth to disagree with. An unproxied connection yields "" and the client
-// dials direct.
 func geminiWebProxyFrom(reference *http.Client) string {
 	if reference == nil {
 		return ""
@@ -109,19 +77,6 @@ func geminiWebProxyFrom(reference *http.Client) string {
 	return proxy.ProxyURLForTarget(reference, target)
 }
 
-// do issues one request through the stealth stack.
-//
-// The credential is seeded into the jar rather than written as a Cookie header,
-// and the header is stripped before the call. Both halves are needed: fhttp
-// inserts jar cookies with AddCookie, so a hand-written header is not replaced
-// but appended to — one name, two values, the stale one first. The site rotates
-// __Secure-1PSIDTS and treats a stale value as a cancelled session, so the
-// appended duplicate is what turns a signed-in session into an anonymous one
-// without any error to show for it.
-//
-// Seeding on every call keeps the jar's non-rotated entries in step with the
-// configured credential, and lets the rotated ones — which only the jar has —
-// survive.
 func (s *geminiWebStealthClient) do(ctx *fhttp.Request) (*fhttp.Response, error) {
 	// The Cookie header is left empty on purpose: the jar writes the cookie, and
 	// it holds whatever the site last issued. A header written here would be
@@ -130,7 +85,6 @@ func (s *geminiWebStealthClient) do(ctx *fhttp.Request) (*fhttp.Response, error)
 	return s.client.Do(ctx)
 }
 
-// seedCredential puts the configured credential into the jar for one host.
 func (s *geminiWebStealthClient) seedCredential(origin, credential string) {
 	if strings.TrimSpace(origin) == "" || strings.TrimSpace(credential) == "" {
 		return
@@ -156,14 +110,6 @@ func (s *geminiWebStealthClient) seedCredential(origin, credential string) {
 	}
 }
 
-// geminiWebSessionCookieNames are the Google session cookies the site's own
-// client carries to the content-push service.
-//
-// The reference bridge sends the whole header it holds
-// (azrinaldi/gemini-stealth-bridge internal/cookies/jar.go, EssentialNames),
-// and this is that list. A cookie outside it is not a session cookie, and
-// handing one to a second host is handing away something the user did not
-// mean to share.
 var geminiWebSessionCookieNames = map[string]bool{
 	"SID": true, "HSID": true, "SSID": true, "APISID": true, "SAPISID": true,
 	"__Secure-1PSID": true, "__Secure-1PAPISID": true,
@@ -173,13 +119,6 @@ var geminiWebSessionCookieNames = map[string]bool{
 	"NID": true, "AEC": true,
 }
 
-// geminiWebSessionCarryingCookies are the cookies a renewal has to move for
-// the session to have been renewed.
-//
-// The session is carried by the session id and its timestamp: a header
-// without them is answered as an anonymous visitor's. The other cookies the
-// site issues — `NID` above all — are refreshed on every answer, including a
-// refusal, so they say nothing about whether a renewal happened.
 var geminiWebSessionCarryingCookies = map[string]bool{
 	"__Secure-1PSID":   true,
 	"__Secure-1PSIDTS": true,
@@ -187,16 +126,6 @@ var geminiWebSessionCarryingCookies = map[string]bool{
 	"__Secure-3PSIDTS": true,
 }
 
-// shareCredentialTo copies the session's cookies to another host.
-//
-// The content-push service the image is uploaded to is a different host from
-// the site, and Google's own composer carries the session cookie across to
-// it. A jar is per-host, so the site's cookies are not there to be sent: an
-// upload made without them belongs to no session, and a signed-in account
-// whose upload is anonymous gets an attachment the model cannot resolve.
-//
-// The values are read back out of the jar rather than from the configured
-// credential, so a cookie the site has since rotated is the one that travels.
 func (s *geminiWebStealthClient) shareCredentialTo(target string) {
 	if s.origin == "" || strings.TrimSpace(target) == "" {
 		return
@@ -224,12 +153,6 @@ func (s *geminiWebStealthClient) shareCredentialTo(target string) {
 	s.client.SetCookies(destination, shared)
 }
 
-// postRotate issues the renewal request the site's own page makes.
-//
-// The endpoints are on accounts.google.com, so the request carries that
-// origin and refers to that page rather than to the site's — a request that
-// named gemini.google.com as its origin while posting to accounts.google.com
-// is not a request the site made.
 func (s *geminiWebStealthClient) postRotate(ctx context.Context, target, body string) (int, []*fhttp.Cookie, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, geminiWebRotateTimeout)
 	defer cancel()
@@ -254,10 +177,6 @@ func (s *geminiWebStealthClient) postRotate(ctx context.Context, target, body st
 	return response.StatusCode, response.Cookies(), nil
 }
 
-// getRotatePage reads the page the browser's rotation iframe loads.
-//
-// Its body carries the rotation id the renew request has to quote, and the
-// interval the site wants between renewals.
 func (s *geminiWebStealthClient) getRotatePage(ctx context.Context) (int, []*fhttp.Cookie, string, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, geminiWebRotateTimeout)
 	defer cancel()
@@ -293,12 +212,6 @@ func (s *geminiWebStealthClient) closeIdleConnections() {
 	s.client.CloseIdleConnections()
 }
 
-// geminiWebHeadersDisabled reports whether the stealth stack is turned off.
-//
-// A switch exists because the fingerprint is an assumption about the site's
-// defences, not a measured requirement: anonymous turns were served over plain
-// net/http. If the extra stack ever misbehaves, the provider can be returned to
-// the plain client without a code change.
 func geminiWebHeadersDisabled() bool {
 	return os.Getenv("GEMINI_WEB_PLAIN_HTTP") == "1"
 }

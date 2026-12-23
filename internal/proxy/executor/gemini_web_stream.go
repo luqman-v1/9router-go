@@ -15,12 +15,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// geminiWebEmitter writes a streaming answer.
-//
-// It owns three things a turn cannot express on its own: the delta arithmetic
-// (the site sends the answer *so far*, the client expects what is new), the
-// refusal to revise an answer already sent, and the heartbeat that keeps a
-// client's idle timeout from firing while the site is still thinking.
 type geminiWebEmitter struct {
 	req       *Request
 	hw        *proxy.HeartbeatWriter
@@ -81,11 +75,6 @@ func newGeminiWebEmitter(w http.ResponseWriter, req *Request, model string) *gem
 	return emitter
 }
 
-// open writes the SSE headers on the first frame the client will see.
-//
-// The status is not committed until there is something to say, so a turn that
-// fails before its first frame — an unknown model, a refused session — still has
-// the status the router needs to act on instead of a 200 that carries nothing.
 func (e *geminiWebEmitter) open() {
 	if e.opened {
 		return
@@ -94,14 +83,6 @@ func (e *geminiWebEmitter) open() {
 	e.flusher = proxy.WriteSSEHeaders(e.hw)
 }
 
-// emitContentDelta sends the part of the answer the client has not seen, and
-// mirrors it into the response buffer.
-//
-// The buffer is what the usage recorder and the request-details log read the
-// answer out of. A streaming path that skips it produces a request whose logged
-// body is empty and whose token estimate is zero, which looks like the model
-// answered nothing — so every streaming executor in this package writes it
-// (forward.go:140, gemini_handler.go:531, claude_messages.go:39).
 func (e *geminiWebEmitter) emitContentDelta(text string) error {
 	delta, sent, ok, err := geminiWebDelta(e.sentText, text)
 	if err != nil || !ok {
@@ -116,7 +97,6 @@ func (e *geminiWebEmitter) emitContentDelta(text string) error {
 	return e.writeChunk(map[string]any{"content": delta}, nil, nil)
 }
 
-// emitThinkingDelta sends the part of the reasoning the client has not seen.
 func (e *geminiWebEmitter) emitThinkingDelta(thoughts string) error {
 	delta, sent, ok, err := geminiWebDelta(e.sentThink, thoughts)
 	if err != nil || !ok {
@@ -126,13 +106,6 @@ func (e *geminiWebEmitter) emitThinkingDelta(thoughts string) error {
 	return e.writeChunk(map[string]any{"reasoning_content": delta}, nil, nil)
 }
 
-// geminiWebDelta computes what is new between what the client was already sent
-// and what the site now reports for the whole answer.
-//
-// Everything the site sends is the whole answer, so a value that is not an
-// extension of the previous one is the site revising an answer the client has
-// already rendered. That is refused: the alternative is a client whose first
-// half and second half disagree, with nothing to tell it which to keep.
 func geminiWebDelta(sent int, current string) (delta string, next int, changed bool, err error) {
 	if len(current) < sent {
 		return "", sent, false, errors.New(
@@ -200,7 +173,6 @@ func (e *geminiWebEmitter) writeChunk(delta map[string]any, finish any, usage ma
 	return nil
 }
 
-// writeResponsesFrame writes one Responses event to the client.
 func (e *geminiWebEmitter) writeResponsesFrame(frame []byte) error {
 	e.open()
 	if e.req.ResponseBuf != nil {
@@ -217,24 +189,14 @@ func (e *geminiWebEmitter) writeResponsesFrame(frame []byte) error {
 	return nil
 }
 
-// markTTFT records the first byte the client will see, once.
 func (e *geminiWebEmitter) markTTFT() {
 	markTTFT(e.req.TTFT, e.req.StartTime)
 }
 
-// finish closes a stream that was written as it went.
-//
-// The usage frame rides the last chunk, which is where OpenAI's own servers
-// put it: a client that asked for stream_options.include_usage reads the
-// counts from the final frame, and a client that did not simply ignores a
-// field it does not know.
 func (e *geminiWebEmitter) finish(usage map[string]any) error {
 	return e.finishWithReason("stop", usage)
 }
 
-// finishWithReason closes the stream with a specific finish reason. A turn
-// that ended in a tool call finishes with "tool_calls", which the Claude
-// translation turns into the "tool_use" stop reason.
 func (e *geminiWebEmitter) finishWithReason(reason string, usage map[string]any) error {
 	if !e.opened {
 		// An answer that was never emitted still has to be a well-formed stream.
@@ -297,11 +259,6 @@ func (e *geminiWebEmitter) abort(cause error) error {
 	return cause
 }
 
-// geminiWebWriteCompletion writes a whole answer as a chat.completion.
-//
-// The document goes through the shared response path, so a /v1/responses or
-// Claude client receives the shape it asked for, outbound guardrails still
-// apply, and the log buffer records the same text every other provider does.
 func geminiWebWriteCompletion(w http.ResponseWriter, req *Request, model string, turn *geminiWebTurn) error {
 	message := map[string]any{"role": "assistant", "content": turn.text}
 	if thinking := strings.TrimSpace(turn.thinking); thinking != "" {
@@ -310,12 +267,6 @@ func geminiWebWriteCompletion(w http.ResponseWriter, req *Request, model string,
 	return geminiWebWriteJSON(w, req, model, message, "stop", turn.usage())
 }
 
-// geminiWebWriteToolCalls writes a tool-calling turn.
-//
-// Tool calling is buffered on this provider — the site has no native tool
-// channel, so the calls are recovered from the answer's text once it is whole,
-// which is the same approach deepseek-web uses and the same parser does the
-// recovery.
 func geminiWebWriteToolCalls(w http.ResponseWriter, req *Request, model string, calls []deepSeekToolRequest, preamble string, usage map[string]any) error {
 	message := deepSeekToolCallMessage(calls, preamble)
 	if req.IsStream {
@@ -324,12 +275,6 @@ func geminiWebWriteToolCalls(w http.ResponseWriter, req *Request, model string, 
 	return geminiWebWriteJSON(w, req, model, message, deepSeekFinishReason(message), usage)
 }
 
-// geminiWebWriteStreamedToolCalls emits recovered calls as SSE. Each call travels
-// in its own frame with its `index`, which is what tells a client that two calls
-// are two calls; the arguments go out whole, because buffering them was the point.
-//
-// The frames go through the emitter, so a Claude or Responses client gets the
-// shape it asked for instead of the OpenAI chunks this provider produces.
 func geminiWebWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model string, calls []deepSeekToolRequest, preamble string, usage map[string]any) error {
 	emitter := newGeminiWebEmitter(w, req, model)
 	for i, call := range calls {
@@ -359,7 +304,6 @@ func geminiWebWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model 
 	return emitter.finishWithReason("tool_calls", usage)
 }
 
-// geminiWebWriteJSON writes one chat.completion through the shared response path.
 func geminiWebWriteJSON(w http.ResponseWriter, req *Request, model string, message map[string]any, finish string, usage map[string]any) error {
 	if usage == nil {
 		usage = map[string]any{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}

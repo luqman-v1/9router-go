@@ -13,10 +13,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// buildTranslationMultipart mirrors what an OpenAI SDK client sends to
-// /v1/audio/translations: a binary `file` part plus text fields. modelField is
-// omitted when empty, which is how a client relying on the gateway default
-// behaves.
 func buildTranslationMultipart(t *testing.T, filename string, audio []byte, modelField string) (*bytes.Buffer, string) {
 	t.Helper()
 	body := &bytes.Buffer{}

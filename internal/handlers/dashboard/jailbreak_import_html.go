@@ -4,10 +4,6 @@ import (
 	"strings"
 )
 
-// htmlToText reduces a page to its readable text: script, style and the whole
-// head are dropped, block boundaries become newlines, entities are decoded,
-// and runs of blank lines collapse. It is deliberately not a parser — it is
-// enough to turn a documentation URL into something usable as a prompt.
 func htmlToText(s string) string {
 	var b strings.Builder
 	skip := 0 // depth inside script/style
@@ -63,8 +59,6 @@ func htmlToText(s string) string {
 	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
-// parseHTMLTag extracts the lowercase tag name and closing/self-closing flags
-// from the inner text between '<' and '>'.
 func parseHTMLTag(raw string) (name string, closing, selfClosing bool) {
 	t := strings.TrimSpace(raw)
 	if t == "" || t[0] == '!' || t[0] == '?' {
@@ -95,9 +89,6 @@ func isBlockBreakTag(name string) bool {
 	}
 }
 
-// htmlUnescape decodes the entities a page is likely to carry. It is a small
-// table rather than a dependency, because the input is a prompt and not a
-// document that needs the full set.
 func htmlUnescape(s string) string {
 	repl := strings.NewReplacer(
 		"&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'",

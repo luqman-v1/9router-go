@@ -6,30 +6,12 @@ import (
 	"testing"
 )
 
-// A speech-synthesis model emits audio, and buildModalities in
-// internal/handlers/chat derives output_modalities from AudioOutput alone — so
-// a TTS model without that flag is published as text-only and never reaches the
-// audio lane, while its endpoint answers audio/wav.
-//
-// ⚠️ Every case here names its provider/model pair literally. An earlier version
-// of this file iterated ProviderModels and skipped pairs whose registry kind was
-// not "tts", which made it vacuous by construction: it could only ever check the
-// pairs the registry rule was guaranteed to reach, and it passed while
-// studio/gemini-3.8-flash-tts — the id the bug was reported against — still
-// resolved with audioOutput false.
-
-// ttsCase is a provider/model pair, with the reason it is in the list.
 type ttsCase struct {
 	provider string
 	model    string
 	why      string
 }
 
-// reportedTTSCases are the shapes the request path actually produces. The
-// gateway resolves capabilities through three of them: models_list.go:727 calls
-// GetCapabilitiesDetailForModel(providerID, modelID), :858 calls it with
-// (alias, modelID), and :934 with (prefix, cm.ID) for a custom node — so the
-// prefixed id, the bare id and the node id all have to work.
 var reportedTTSCases = []ttsCase{
 	{provider: "openai-compatible-chat-studio", model: "studio/gemini-3.8-flash-tts", why: "the reported case: custom node id + prefixed model"},
 	{provider: "studio", model: "gemini-3.8-flash-tts", why: "custom node resolved by prefix (models_list.go:934)"},
@@ -43,21 +25,11 @@ var reportedTTSCases = []ttsCase{
 	{provider: "gemini", model: "gemini-2.5-pro-preview-tts", why: "trailing -tts spelling"},
 }
 
-// nameOnlyTTSCases carry no registry classification on their provider, so only
-// the name signal can reach them. They are why the rule does not rely on the
-// registry alone.
 var nameOnlyTTSCases = []ttsCase{
 	{provider: "xiaomi-tokenplan", model: "mimo-v2-tts", why: "no kind declared on this provider"},
 	{provider: "xmtp", model: "mimo-v2-tts", why: "no kind declared on this provider"},
 }
 
-// architectureNamedTTSCases name their architecture or product line instead of
-// the modality. The name signal reaches them only because those families are
-// listed in ttsName explicitly; the registry kind agrees independently. A
-// mutation run confirms the registry source is not load-bearing for any pair
-// shipping today — it is kept as the authoritative fallback for a future id
-// whose name carries no signal at all, which is a real shape (a classified
-// model called "sonic-2" would have nothing for the regex to match).
 var architectureNamedTTSCases = []ttsCase{
 	{provider: "minimax", model: "speech-2.8-hd", why: "registry kind tts; no 'tts' in the id"},
 	{provider: "minimax", model: "speech-2.6-turbo", why: "registry kind tts; no 'tts' in the id"},

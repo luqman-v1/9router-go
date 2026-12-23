@@ -7,15 +7,6 @@ import (
 	"time"
 )
 
-// Model intelligence scores (issue #2678, port of OmniRoute
-// src/lib/db/modelIntelligence.ts): per-model task-fit rows from the synced
-// Arena ELO leaderboards (source='arena_elo') and from operator overrides
-// (source='user_override'). The resolution order is user_override >
-// arena_elo; a model with no row keeps whatever ordering the gateway already
-// produces. Query text is engine-neutral (§4.H): upserts ride
-// ON CONFLICT DO UPDATE, and the refresh prune cuts on synced_at rather than
-// OmniRoute's SQLite-only json_each membership list.
-
 // Intelligence sources this build writes. models_dev_tier (OmniRoute's third
 // source) is not ported; reads fold unknown sources last.
 const (
@@ -23,7 +14,6 @@ const (
 	IntelligenceSourceArenaElo = "arena_elo"
 )
 
-// intelligenceSourceRank orders the resolution: lower wins.
 func intelligenceSourceRank(source string) int {
 	switch source {
 	case IntelligenceSourceOverride:
@@ -71,18 +61,10 @@ type IntelligenceSourceHealth struct {
 	OldestExpiresAt *string `json:"oldestExpiresAt"`
 }
 
-// intelligenceSyncedAt is the stamp every refresh writes. RFC3339Nano so the
-// synced_at-cutoff prune is order-exact: lexicographic order on this shape is
-// chronological order, and a same-second re-refresh still cuts the rows it
-// replaced.
 func intelligenceSyncedAt() string {
 	return time.Now().UTC().Format(time.RFC3339Nano)
 }
 
-// ApplyIntelligenceRefresh atomically replaces one source's dataset: every
-// entry is upserted and every row of that source whose sync stamp predates
-// the refresh is pruned, in one transaction — a crash mid-refresh leaves the
-// previous dataset whole, and a fetch failure never reaches this function.
 func (r *Repo) ApplyIntelligenceRefresh(ctx context.Context, source string, entries []IntelligenceRefresh) (upserted, pruned int64, err error) {
 	if len(entries) == 0 {
 		// Nothing to write: a refresh that resolved to zero rows keeps the
@@ -134,8 +116,6 @@ func (r *Repo) ApplyIntelligenceRefresh(ctx context.Context, source string, entr
 	return upserted, pruned, nil
 }
 
-// SetUserFitnessOverrideEntry writes one override row (the highest layer of
-// the resolution order). Score is clamped to [0,1]; overrides never expire.
 func (r *Repo) SetUserFitnessOverrideEntry(ctx context.Context, model, category string, score float64) error {
 	if score < 0 {
 		score = 0
@@ -155,7 +135,6 @@ func (r *Repo) SetUserFitnessOverrideEntry(ctx context.Context, model, category 
 	return nil
 }
 
-// DeleteUserFitnessOverrideEntry removes one override row; false when absent.
 func (r *Repo) DeleteUserFitnessOverrideEntry(ctx context.Context, model, category string) (bool, error) {
 	res, err := r.db.ExecContext(ctx,
 		`DELETE FROM model_intelligence WHERE model = ? AND source = ? AND category = ?`,
@@ -171,8 +150,6 @@ func (r *Repo) DeleteUserFitnessOverrideEntry(ctx context.Context, model, catego
 	return n > 0, nil
 }
 
-// DeleteIntelligenceBySource clears a whole source (the DELETE
-// /api/intelligence/sync contract: deletable per source). Returns the count.
 func (r *Repo) DeleteIntelligenceBySource(ctx context.Context, source string) (int64, error) {
 	res, err := r.db.ExecContext(ctx, `DELETE FROM model_intelligence WHERE source = ?`, source)
 	if err != nil {
@@ -185,8 +162,6 @@ func (r *Repo) DeleteIntelligenceBySource(ctx context.Context, source string) (i
 	return n, nil
 }
 
-// ListIntelligence returns rows filtered by the given source and/or category
-// (either may be empty = no filter), newest sync first.
 func (r *Repo) ListIntelligence(ctx context.Context, source, category string) ([]ModelIntelligenceEntry, error) {
 	q := `SELECT model, vendor, category, rank, score, ci, votes, license, source, synced_at, expires_at
 		FROM model_intelligence WHERE 1=1`
@@ -203,10 +178,6 @@ func (r *Repo) ListIntelligence(ctx context.Context, source, category string) ([
 	return r.queryIntelligence(ctx, q, args...)
 }
 
-// GetIntelligenceScores resolves one category to model → score under the
-// precedence order (user_override > arena_elo), folding in Go so the query
-// stays a single indexed read usable at ordering time. Expired rows are
-// filtered here, so readers never see a stale score.
 func (r *Repo) GetIntelligenceScores(ctx context.Context, category string) (map[string]float64, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT model, source, score FROM model_intelligence
 		WHERE category = ? AND (expires_at IS NULL OR expires_at > ?)`,
@@ -258,7 +229,6 @@ func (r *Repo) queryIntelligence(ctx context.Context, q string, args ...any) ([]
 	return out, nil
 }
 
-// scanIntelligence scans one row into an entry using the shared column order.
 func scanIntelligence(row rowScanner) (ModelIntelligenceEntry, error) {
 	var (
 		e         ModelIntelligenceEntry
@@ -289,8 +259,6 @@ func scanIntelligence(row rowScanner) (ModelIntelligenceEntry, error) {
 	return e, nil
 }
 
-// GetLatestIntelligenceSync returns the newest synced_at for a source, or ""
-// when the source has no rows — the freshness guard's read.
 func (r *Repo) GetLatestIntelligenceSync(ctx context.Context, source string) (string, error) {
 	var latest sql.NullString
 	if err := r.db.QueryRowContext(ctx,
@@ -301,9 +269,6 @@ func (r *Repo) GetLatestIntelligenceSync(ctx context.Context, source string) (st
 	return latest.String, nil
 }
 
-// GetIntelligenceSourcesHealth aggregates every source's row count, newest
-// sync stamp and oldest live expiry. Sources with no rows answer zero
-// entries so callers never handle absence.
 func (r *Repo) GetIntelligenceSourcesHealth(ctx context.Context) (map[string]IntelligenceSourceHealth, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT source, COUNT(*), MAX(synced_at), MIN(expires_at)
 		FROM model_intelligence GROUP BY source`)

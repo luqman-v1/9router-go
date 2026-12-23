@@ -4,15 +4,6 @@ import (
 	"testing"
 )
 
-// The dual-engine leg of the agent-session aggregate (issue #2710): the same
-// bundle-driven assertions run against SQLite (this file's fixture) and, when
-// TEST_PG_DSN names a live PostgreSQL 16, against the PG schema bootstrap.
-// The upsert leans on ON CONFLICT ... DO UPDATE and scalar CASE, so the bugs
-// this guards against (a SQLite-only scalar like MIN(a,b), a boolean-bound
-// increment) only surface on PG.
-
-// assertAgentSessionsRun exercises the aggregate through WriteUsageBundle and
-// reads back what the transaction landed. Shared by both engines' legs.
 func assertAgentSessionsRun(t *testing.T, repo *Repo) {
 	t.Helper()
 

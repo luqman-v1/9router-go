@@ -4,7 +4,6 @@ import (
 	"testing"
 )
 
-// resetConnDataParseMemo empties the memo so a test measures a cold cache.
 func resetConnDataParseMemo(t *testing.T) {
 	t.Helper()
 	connDataParseMemo.mu.Lock()
@@ -12,8 +11,6 @@ func resetConnDataParseMemo(t *testing.T) {
 	connDataParseMemo.mu.Unlock()
 }
 
-// probeConnData is a realistic connection blob: an API-key connection with a
-// nested providerSpecificData the resolver hydrates from.
 const probeConnData = `{"apiKey":"sk-mock-key","baseUrl":"","priority":3,` +
 	`"providerSpecificData":{"baseUrl":"http://127.0.0.1:20199","proxyPoolId":"pool-1"},` +
 	`"rateLimitedUntil":"2026-12-04T00:00:00Z","oauthFailureCount":2}`

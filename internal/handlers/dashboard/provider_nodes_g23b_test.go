@@ -7,12 +7,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// The G23b spec (docs/superpowers/specs/2026-10-19-mmf-selfhosted-spec.md §7)
-// names two defects that a loopback caller could drive past the SSRF gate:
-// a metadata endpoint reached through the local-caller bypass, and the MMF
-// entry having no way to stay out of the provider pickers. Both are pinned
-// here because neither had a failing test before.
-
 // TestValidateProviderNode_LocalCallerStillBlockedFromCloudMetadata is the
 // bypass the spec's Step 2 closes. nodeRequestIsLocal short-circuits the whole
 // SSRF gate, so a browser on the same machine could point a node at the cloud

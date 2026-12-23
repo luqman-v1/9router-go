@@ -7,12 +7,8 @@ import (
 	"strings"
 )
 
-// defaultCoverageThreshold is the collapse threshold: file rows at or above it
-// are elided from a long coverage table (issue #2669). No knob ships for it.
 const defaultCoverageThreshold = 90
 
-// minCoverageRows is the min-save heuristic: a table with fewer file rows
-// than this passes through untouched.
 const minCoverageRows = 30
 
 var (
@@ -28,17 +24,11 @@ var (
 	reJestSep = regexp.MustCompile(`^[\s|:-]+$`)
 )
 
-// coverageRow is one file row of a coverage table: its line index and the
-// coverage percentage the row reports.
 type coverageRow struct {
 	idx int
 	pct float64
 }
 
-// applyCoverageStage runs the coverage-table collapse when the command-known
-// lane names a coverage command (pytest --cov / go test -cover / jest|vitest
-// --coverage) and the test-coverage filter is enabled. The output must be
-// strictly shorter — a stage that saves nothing changes nothing.
 func applyCoverageStage(s, command string, cfg RTKConfig) (string, bool) {
 	if commandGatedFilter("test-coverage", command, cfg) == nil {
 		return s, false
@@ -50,7 +40,6 @@ func applyCoverageStage(s, command string, cfg RTKConfig) (string, bool) {
 	return c, true
 }
 
-// applyHexdumpStage runs the hexdump run-collapse for xxd/hexdump/od output.
 func applyHexdumpStage(s, command string, cfg RTKConfig) (string, bool) {
 	if commandGatedFilter("hexdump", command, cfg) == nil {
 		return s, false
@@ -62,12 +51,6 @@ func applyHexdumpStage(s, command string, cfg RTKConfig) (string, bool) {
 	return c, true
 }
 
-// compressCoverageTables elides rows at or above the threshold from a long
-// coverage table, keeping the header, every under-threshold row and the
-// TOTAL/All files summary verbatim. `go test -cover` prints one
-// `coverage: XX.X% of statements` line per package — no table to parse — so
-// those one-liners are never touched. ok is false when the text carries no
-// collapsible table (the caller keeps the text unchanged).
 func compressCoverageTables(s string, threshold int) (string, bool) {
 	if threshold <= 0 {
 		threshold = defaultCoverageThreshold
@@ -146,9 +129,6 @@ func compressCoverageTables(s string, threshold int) (string, bool) {
 	return strings.Join(out, "\n"), true
 }
 
-// coverageRowIdx parses line j of a table. It returns (pct, true) for a file
-// row, (0, true) for a non-row line kept verbatim (summary row, blank), and
-// (0, false) when the table ends.
 func coverageRowIdx(dialect int, lines []string, j int) (float64, bool) {
 	l := lines[j]
 	if dialect == 1 {

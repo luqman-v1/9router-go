@@ -27,10 +27,8 @@ import (
 	"strings"
 )
 
-// ndjsonContentType is the media type Ollama's native stream arrives under.
 const ndjsonContentType = "application/x-ndjson"
 
-// ollamaFamily reports whether a provider speaks Ollama's native wire.
 func ollamaFamily(provider string) bool {
 	switch provider {
 	case "ollama", "ollama-local":

@@ -18,8 +18,6 @@ type fusionAnswer struct {
 	text  string
 }
 
-// flattenToolHistory converts tool turns to prose so panel models keep context
-// without emitting tool_calls. Matches JS flattenToolHistory in combo.js.
 func flattenToolHistory(msgs []any) []any {
 	out := make([]any, 0, len(msgs))
 	for _, m := range msgs {
@@ -64,11 +62,6 @@ func flattenToolHistory(msgs []any) []any {
 	return out
 }
 
-// stripToolsForNonToolModel drops tool definitions and converts tool turns to
-// prose. A tool-capable client can land on a provider/model that cannot emit
-// tool_calls (a combo fallback, for example); sending the raw tool history there
-// gets an HTTP 400 instead of an answer. The prose form keeps the retrieved
-// context in the prompt without advertising tools the model cannot call.
 func stripToolsForNonToolModel(body []byte) []byte {
 	var obj map[string]any
 	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
@@ -87,9 +80,6 @@ func stripToolsForNonToolModel(body []byte) []byte {
 	return out
 }
 
-// buildJudgePrompt builds the fusion judge system prompt from panel answers.
-// Sources are anonymized so the judge weighs substance, not model reputation.
-// Matches JS buildJudgePrompt in combo.js.
 func buildJudgePrompt(answers []fusionAnswer) string {
 	var panel strings.Builder
 	for i, a := range answers {
@@ -228,7 +218,6 @@ func (h *ChatHandler) makePanelCall(body []byte, entry, comboName string) func(c
 	}
 }
 
-// responseBuffer is a minimal http.ResponseWriter that captures output in memory.
 type responseBuffer struct {
 	header http.Header
 	body   bytes.Buffer
@@ -239,7 +228,6 @@ func (b *responseBuffer) Header() http.Header         { return b.header }
 func (b *responseBuffer) Write(p []byte) (int, error) { return b.body.Write(p) }
 func (b *responseBuffer) WriteHeader(code int)        { b.code = code }
 
-// extractPanelText extracts the content text from a chat completion JSON response.
 func extractPanelText(body []byte) string {
 	var resp struct {
 		Choices []struct {
@@ -257,8 +245,6 @@ func extractPanelText(body []byte) string {
 	return resp.Choices[0].Message.Content
 }
 
-// appendUserTurn appends a user message with the given content to the messages
-// or input array. Restores stream flag from original body.
 func appendUserTurn(body []byte, content string) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {

@@ -13,11 +13,6 @@ import (
 	"9router/proxy/internal/log"
 )
 
-// hooks collects the I/O seams a test needs to fail mid-operation.
-//
-// They live in a struct passed down the call, never in package variables: a
-// package-level seam races with t.Parallel() and leaks a stub into the next
-// test in the same package.
 type hooks struct {
 	write  func(f *os.File, p []byte) error
 	sync   func(f *os.File) error
@@ -126,16 +121,6 @@ func WriteFileAtomic(g guard, content []byte, h hooks) error {
 	return nil
 }
 
-// writeTemp fills the temp file and closes it, so the rename always moves a
-// file whose bytes are on disk rather than in a page cache.
-//
-// The handle is the one createTemp opened, never a fresh open by name. A
-// reopen addresses the name again, and a name in a directory someone else can
-// write is a name someone else can replace with a symlink between the create
-// and the second open — so the bytes would land wherever the link pointed. It
-// also reopened without O_TRUNC, which trusts that the file is still empty.
-// Keeping the descriptor removes the window and the trust together: the file
-// written and the file renamed are the same file object.
 func writeTemp(f *os.File, tempRel string, content []byte, perm os.FileMode, h hooks) error {
 	if err := h.write(f, content); err != nil {
 		_ = f.Close()
@@ -157,20 +142,6 @@ func writeTemp(f *os.File, tempRel string, content []byte, perm os.FileMode, h h
 	return nil
 }
 
-// createTemp makes an exclusively-created temp file next to the target.
-//
-// It must be in the target's directory, not os.TempDir: rename is atomic only
-// within one filesystem, and a cross-device rename either fails with EXDEV or
-// silently degrades to copy+unlink, which breaks the invariant. os.Root has no
-// CreateTemp, so the name is drawn here.
-//
-// The temp is chmodded owner-writable on the handle before it is closed, rather
-// than being created with the target's perm. OpenFile's perm argument is masked
-// by umask and that mask can include the owner write bit — under umask 0277 a
-// 0640 target creates the temp 0400 — so writeTemp's reopen for the write gets
-// EACCES and the write fails before it starts. Chmod on the handle is not
-// subject to umask. writeTemp applies the target's real mode once the bytes are
-// down, which is where the user's choice is honoured.
 func createTemp(r rootFS, relTarget string) (*os.File, string, error) {
 	dir := filepath.Dir(relTarget)
 	for i := 0; i < 16; i++ {
@@ -202,6 +173,4 @@ func createTemp(r rootFS, relTarget string) (*os.File, string, error) {
 	return nil, "", fmt.Errorf("%w: temp name exhausted in %s", ErrWriteFailed, dir)
 }
 
-// defaultNow is the production clock. Tests inject a fixed one through the
-// now parameter of writeExclusiveBackup and BackupAndWrite.
 func defaultNow() time.Time { return time.Now() }

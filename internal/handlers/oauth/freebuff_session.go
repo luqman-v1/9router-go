@@ -18,9 +18,6 @@ import (
 
 var freebuffAPIBaseURL = "https://www.codebuff.com"
 
-// freebuffSessionResponse builds a session status payload, carrying the account
-// it describes so the dashboard can name the connection instead of reporting a
-// status that belongs to whichever account happened to be first.
 func freebuffSessionResponse(conn *models.ProviderConnection, fields map[string]any) map[string]any {
 	resp := map[string]any{}
 	if conn != nil {
@@ -35,10 +32,6 @@ func freebuffSessionResponse(conn *models.ProviderConnection, fields map[string]
 	return resp
 }
 
-// freebuffConnectionToken reads the bearer token stored on a Freebuff
-// connection. Connections written by the device flow carry the same value under
-// `authToken`, `accessToken` and `apiKey`; manually imported ones may hold only
-// one of them.
 func freebuffConnectionToken(conn *models.ProviderConnection) string {
 	if conn == nil {
 		return ""
@@ -63,8 +56,6 @@ func freebuffConnectionToken(conn *models.ProviderConnection) string {
 	return data.APIKey
 }
 
-// freebuffConnection resolves the connection a dashboard Freebuff action
-// targets: by id when given, otherwise the first active Freebuff connection.
 func (h *OAuthHandler) freebuffConnection(connectionID string) (*models.ProviderConnection, error) {
 	if h.Repo == nil {
 		return nil, nil
@@ -83,8 +74,6 @@ func (h *OAuthHandler) freebuffConnection(connectionID string) (*models.Provider
 	return conns[0], nil
 }
 
-// HandleFreebuffSessionStatus returns current active Freebuff session status for a connection.
-// GET /api/oauth/freebuff/session
 func (h *OAuthHandler) HandleFreebuffSessionStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -169,7 +158,7 @@ func (h *OAuthHandler) HandleFreebuffSessionStatus(w http.ResponseWriter, r *htt
 				refused = "country_blocked"
 			}
 		}
-	updateConnectionFreebuffModel(r.Context(), h.Repo, conn, "")
+		updateConnectionFreebuffModel(r.Context(), h.Repo, conn, "")
 		handlerutil.WriteJSON(w, http.StatusOK, freebuffSessionResponse(conn, map[string]any{
 			"status": refused,
 		}))
@@ -293,7 +282,7 @@ func (h *OAuthHandler) HandleFreebuffSessionStatus(w http.ResponseWriter, r *htt
 	}
 	if status == "active" && currentModel != "" {
 		updateConnectionFreebuffModel(r.Context(), h.Repo, conn, currentModel)
-		} else if status == "none" || status == "unauthorized" || status == "banned" {
+	} else if status == "none" || status == "unauthorized" || status == "banned" {
 		updateConnectionFreebuffModel(r.Context(), h.Repo, conn, "")
 	}
 

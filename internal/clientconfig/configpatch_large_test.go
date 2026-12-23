@@ -69,8 +69,6 @@ func TestX5LargeFile(t *testing.T) {
 	}
 }
 
-// tailAfter returns the bytes following the last occurrence of marker, which is
-// the part of a sample that a splice must not touch.
 func tailAfter(src, marker string) string {
 	i := strings.LastIndex(src, marker)
 	if i < 0 {

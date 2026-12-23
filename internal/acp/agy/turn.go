@@ -79,10 +79,6 @@ func RunTurn(ctx context.Context, opts TurnOptions, model string, prompt []Promp
 	return runColdTurn(ctx, opts, bin, canonical, prompt, onEvent)
 }
 
-// runPooledTurn leases a warm worker, reuses its prepared session when the
-// turn is text-only and the model matches, and returns the worker on success.
-// Error paths discard the worker: a banner or half-finished prompt must never
-// poison the next turn on the same account.
 func runPooledTurn(ctx context.Context, opts TurnOptions, bin, canonical string, prompt []PromptBlock, onEvent func(TurnEvent)) error {
 	l, err := DefaultPool().acquire(ctx, opts, bin, canonical)
 	if err != nil {
@@ -119,8 +115,6 @@ func runPooledTurn(ctx context.Context, opts TurnOptions, bin, canonical string,
 	return nil
 }
 
-// runColdTurn is the original spawn-per-turn path, kept as the AGY_ACP_POOL=0
-// fallback and for callers that must not share worker state.
 func runColdTurn(ctx context.Context, opts TurnOptions, bin, canonical string, prompt []PromptBlock, onEvent func(TurnEvent)) error {
 	root := opts.AccountRoot
 	if root == "" {
@@ -191,10 +185,6 @@ func runColdTurn(ctx context.Context, opts TurnOptions, bin, canonical string, p
 	return streamPrompt(ctx, client, session.SessionID, prompt, bridge, onEvent)
 }
 
-// selectModel switches the session to the requested model. agy answers
-// -32602 "Unknown model ID" for a model the account does not offer; that is
-// a model the caller asked for and cannot get, so it must fail loudly
-// instead of silently serving the account default.
 func selectModel(ctx context.Context, client *Client, sessionID, model string) error {
 	if model == "" {
 		return nil
@@ -220,18 +210,10 @@ func selectModel(ctx context.Context, client *Client, sessionID, model string) e
 	return classifyError(err)
 }
 
-// errStatusOnly signals that agy ended a turn with only a deferred-status
-// line ("checking model/config in the background") and no answer.
 var errStatusOnly = errors.New("agy-acp: status-only turn")
 
-// nudgePrompt is sent on the same session when agy defers the answer. It is
-// short and explicit so a fresh agy process also understands it.
 const nudgePrompt = "Continue and finish the previous request now. Provide the actual answer in this turn; do not defer it to the background."
 
-// streamPrompt runs one prompt on a session. When agy ends the turn with only
-// a deferred-status line, it re-prompts on the same session with a nudge (up
-// to 2 times) instead of returning an empty success; if all attempts are
-// status-only it returns ErrStall so the router can fail over.
 func streamPrompt(ctx context.Context, client *Client, sid string, prompt []PromptBlock, bridge *MCPBridge, onEvent func(TurnEvent)) error {
 	for attempt := range 3 {
 		current := prompt
@@ -246,11 +228,6 @@ func streamPrompt(ctx context.Context, client *Client, sid string, prompt []Prom
 	return fmt.Errorf("%w: agent kept deferring the answer to the background", ErrStall)
 }
 
-// streamPrompt sends one prompt on an ACP session and pumps notifications to
-// onEvent until the turn ends. If agy only emits a "checking model/config in
-// the background" status line, it follows up on the same session with a nudge
-// (up to 2 times) asking for the answer now. That keeps the turn alive
-// instead of ending with a silent status message.
 func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []PromptBlock, bridge *MCPBridge, onEvent func(TurnEvent)) error {
 	promptParams := map[string]any{
 		"sessionId": sid,
@@ -458,8 +435,6 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 	}
 }
 
-// bridgeCalls returns the bridge's call channel, or nil when no bridge is
-// active. A nil channel blocks forever in select, which is the desired no-op.
 func bridgeCalls(b *MCPBridge) <-chan MCPCall {
 	if b == nil {
 		return nil

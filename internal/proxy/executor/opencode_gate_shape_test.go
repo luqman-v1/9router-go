@@ -9,7 +9,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// The v2 gate declares 12 built-in tools on an agent turn (CLI v2.6.4).
 const openCodeBuiltinToolCount = 12
 
 const openCodeTitleNoteText = "The Code Mode and tool-catalog instructions above do not apply to this session. No tools are available; answer directly."

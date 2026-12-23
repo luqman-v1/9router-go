@@ -21,14 +21,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// Video Bridge — the modality bridge broker from OmniRoute
-// (src/app/api/modality-bridge/video/extract/route.ts): one authenticated
-// internal loopback path that extracts subtitles (?subtitles=1), audio
-// (?mode=audio) or sampled frames (default / ?mode=frames) from an uploaded
-// video so a text-only model can serve a video request. The bridge is
-// best-effort: every failure is surfaced with its own status, never silently
-// degraded.
-
 const (
 	// VideoBridgeExtractPath is the single authenticated broker path.
 	VideoBridgeExtractPath = "/api/modality-bridge/video/extract"
@@ -45,13 +37,8 @@ const (
 	videoBridgeQueueMaxQueuedBytes = 100 << 20 // 100 MiB
 )
 
-// frameOnlyQueryKeys are the parameters only the frame path accepts; audio
-// mode refuses them.
 var frameOnlyQueryKeys = []string{"frames", "samplingPolicy", "start", "end"}
 
-// Broker token: a process-local secret minted once. Internal callers read it
-// through BuildVideoBridgeBrokerHeaders; the broker stamps it into subtitle
-// responses so a caller can prove the payload came from this process.
 var (
 	brokerTokenOnce sync.Once
 	brokerToken     string
@@ -82,9 +69,6 @@ func CurrentVideoBridgeBrokerFingerprint() string {
 	return currentBrokerToken()
 }
 
-// verifyVideoBridgeBrokerRequest admits only a loopback peer carrying the
-// process-local token — the same two checks the reference makes
-// (peer-locality header + timing-safe token compare).
 func verifyVideoBridgeBrokerRequest(r *http.Request) bool {
 	addr, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil || !addr.Addr().Unmap().IsLoopback() {
@@ -98,9 +82,6 @@ func verifyVideoBridgeBrokerRequest(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
-// videoBridgeBrokerTimeout is the wall clock the broker grants one extraction.
-// VIDEO_BRIDGE_TIMEOUT_MS overrides it for tests; the value is clamped to the
-// reference's [1s, 120s] window.
 func videoBridgeBrokerTimeout() time.Duration {
 	ms := int64(videoBridgeTimeoutMaxMs)
 	if raw := strings.TrimSpace(os.Getenv("VIDEO_BRIDGE_TIMEOUT_MS")); raw != "" {
@@ -117,8 +98,6 @@ func videoBridgeBrokerTimeout() time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }
 
-// Typed extraction failures the handler maps onto the reference's failure
-// taxonomy.
 var (
 	errVideoDurationExceeded   = errors.New("video bridge input exceeds the duration limit")
 	errVideoRuntimeUnavailable = errors.New("video extraction runtime is unavailable")
@@ -128,7 +107,6 @@ func makeVideoRuntimeUnavailableError(executable string) error {
 	return fmt.Errorf("%w: %s", errVideoRuntimeUnavailable, executable)
 }
 
-// Result shapes (JSON tags mirror the reference wire contract).
 type videoFrameResult struct {
 	DataURI          string  `json:"dataUri"`
 	TimestampSeconds float64 `json:"timestampSeconds"`
@@ -180,7 +158,6 @@ type videoSubtitleResult struct {
 	Streams         []videoSubtitleStream `json:"streams"`
 }
 
-// subtitleProbeResponse stamps the broker fingerprint onto the probe result.
 type subtitleProbeResponse struct {
 	videoSubtitleResult
 	Fingerprint string `json:"fingerprint"`
@@ -217,7 +194,6 @@ func writeBridgeInvalid(w http.ResponseWriter, status int, message string) {
 	handlerutil.WriteJSONErrorType(w, status, "invalid_request", "invalid_request", message)
 }
 
-// HandleVideoExtract serves POST /api/modality-bridge/video/extract.
 func (h *VideoBridgeHandler) HandleVideoExtract(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || r.URL.Path != VideoBridgeExtractPath {
 		writeBridgeInvalid(w, http.StatusNotFound, "Invalid Video Bridge broker request")
@@ -293,9 +269,6 @@ func (h *VideoBridgeHandler) audioOperation(ctx context.Context, input []byte) (
 	return h.extractAudio(ctx, input)
 }
 
-// runOperation is the shared body-validation → queue → error-mapping path all
-// three operations ride: declared-length pre-check, bounded read,
-// actual-size check, then one bounded slot on the extraction queue.
 func (h *VideoBridgeHandler) runOperation(w http.ResponseWriter, r *http.Request, timeout time.Duration, op func(ctx context.Context, input []byte) (any, error)) {
 	input, status, message := readValidatedVideoBrokerBody(r)
 	if status != 0 {
@@ -344,10 +317,6 @@ func (h *VideoBridgeHandler) runOperation(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// readValidatedVideoBrokerBody enforces the input byte budget the same way the
-// reference does: declared header first (413 before the body is read), bounded
-// read, then actual-size and declared-vs-actual checks. status 0 means the
-// body is valid.
 func readValidatedVideoBrokerBody(r *http.Request) (input []byte, status int, message string) {
 	tooLarge := func() ([]byte, int, string) {
 		return nil, http.StatusRequestEntityTooLarge, "Video Bridge input exceeds the byte limit"
@@ -380,10 +349,6 @@ func readValidatedVideoBrokerBody(r *http.Request) (input []byte, status int, me
 
 var frameCountRE = regexp.MustCompile(`^\d{1,2}$`)
 
-// parseFrameCount validates the whole frames-mode query: any key outside the
-// allowlist, a frames value outside 1..16 (one or two digits only), or a bad
-// sampling policy makes the whole parse fail, exactly like the reference's
-// null return.
 func parseFrameCount(q map[string][]string) (int, bool) {
 	allowed := map[string]bool{"mode": true, "frames": true, "samplingPolicy": true, "start": true, "end": true}
 	for key := range q {
@@ -419,8 +384,6 @@ func parseSamplingPolicy(q map[string][]string) string {
 	return "uniform"
 }
 
-// parseFocusWindow parses start/end seconds: present-but-invalid bounds fail
-// (ok=false); an empty value reads as unset.
 func parseFocusWindow(q map[string][]string) (*videoFocusBounds, bool) {
 	startRaw, hasStart := q["start"]
 	endRaw, hasEnd := q["end"]

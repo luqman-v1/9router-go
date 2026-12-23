@@ -1,17 +1,3 @@
-// Minimal Model Context Protocol (MCP) server for the headroom builtin engine.
-//
-// The protocol is JSON-RPC 2.0 over HTTP: a client POSTs one request object to
-// /mcp and reads back one response object. The surface this server exposes is
-// the headroom operations a MCP-capable client needs — compress a conversation
-// and read compression stats — as MCP tools, plus a headroom://stats resource
-// that mirrors the stats tool.
-//
-// The JSON-RPC envelope is hand-rolled rather than pulled from an SDK on
-// purpose: the gateway runs with no external dependencies, and MCP's wire
-// format is small enough that a focused implementation is easier to audit than
-// a dependency would be. Only the request/response and tool/resource surface
-// MCP actually uses is implemented; transports (stdio, SSE) and capabilities
-// negotiation beyond tools and resources are out of scope.
 package headroom
 
 import (
@@ -28,12 +14,8 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// mcpProtocolVersion is the protocol revision this server answers with. Clients
-// send their own version in the initialize params; this server does not
-// negotiate — it always reports the version it was built against.
 const mcpProtocolVersion = "2024-11-05"
 
-// JSON-RPC 2.0 error codes, the subset MCP uses.
 const (
 	mcpErrParse            = -32700 // Parse error
 	mcpErrInvalidReq       = -32600 // Invalid Request
@@ -68,7 +50,6 @@ type MCPResponse struct {
 	Error   *MCPError `json:"error,omitempty"`
 }
 
-// mcpTool is one tool definition in a tools/list result.
 type mcpTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
@@ -82,8 +63,6 @@ type MCPStats struct {
 	TokensSaved  int `json:"tokens_saved"`
 }
 
-// mcpStatsResult is the payload of both the headroom_stats tool and the
-// headroom://stats resource, so a client reading either sees the same numbers.
 type mcpStatsResult struct {
 	Protocol     string `json:"protocol"`
 	Compressions int    `json:"compressions"`
@@ -107,8 +86,6 @@ func NewMCPServer(engine *BuiltinEngine, repo *db.Repo) *MCPServer {
 	return &MCPServer{engine: engine, repo: repo, startedAt: time.Now()}
 }
 
-// mcpTools is the fixed tools/list answer; a tool added here appears on the
-// wire on the next process start.
 var mcpTools = []mcpTool{
 	{
 		Name: "headroom_compress",
@@ -136,15 +113,10 @@ var mcpTools = []mcpTool{
 	},
 }
 
-// mcpToolsList is the cached tools/list result, so the list is built once.
 var mcpToolsList = struct {
 	Tools []mcpTool `json:"tools"`
 }{Tools: mcpTools}
 
-// HandlePOST serves one JSON-RPC 2.0 request. It reads the body, dispatches on
-// the method, and writes exactly one response object. A body that does not
-// parse answers a parse error with a null ID; a tool or resource error is
-// reported as a JSON-RPC error rather than a crash (fail-open).
 func (s *MCPServer) HandlePOST(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		s.writeMCP(w, s.errorResponse(nil, mcpErrInvalidReq, "method not allowed"))
@@ -179,7 +151,6 @@ func (s *MCPServer) HandlePOST(w http.ResponseWriter, r *http.Request) {
 	s.writeMCP(w, MCPResponse{JSONRPC: "2.0", ID: req.ID, Result: result})
 }
 
-// writeMCP writes one JSON-RPC response object.
 func (s *MCPServer) writeMCP(w http.ResponseWriter, resp MCPResponse) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -190,9 +161,6 @@ func (s *MCPServer) writeMCP(w http.ResponseWriter, resp MCPResponse) {
 	}
 }
 
-// errorResponse builds an error envelope. A nil ID stays null, so a parse
-// error (where the ID was unreadable) still answers with the null ID JSON-RPC
-// requires.
 func (s *MCPServer) errorResponse(id any, code int, message string) MCPResponse {
 	return MCPResponse{
 		JSONRPC: "2.0",
@@ -201,7 +169,6 @@ func (s *MCPServer) errorResponse(id any, code int, message string) MCPResponse 
 	}
 }
 
-// mcpRPCError is a JSON-RPC error produced inside dispatch.
 type mcpRPCError struct {
 	Code    int
 	Message string
@@ -211,8 +178,6 @@ func rpcError(code int, format string, args ...any) *mcpRPCError {
 	return &mcpRPCError{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// dispatch routes a request to its method handler and returns the result the
-// envelope carries, or an RPC error.
 func (s *MCPServer) dispatch(ctx context.Context, req *MCPRequest) (any, *mcpRPCError) {
 	switch req.Method {
 	case "initialize":
@@ -246,27 +211,20 @@ func (s *MCPServer) dispatch(ctx context.Context, req *MCPRequest) (any, *mcpRPC
 	}
 }
 
-// mcpToolsCallParams is the arguments envelope of tools/call. The tool's own
-// arguments stay raw so each tool parses the shape it declares.
 type mcpToolsCallParams struct {
 	Name      string         `json:"name"`
 	Arguments jsontext.Value `json:"arguments"`
 }
 
-// mcpTextContent is one content block. MCP tools answer with a text content
-// block whose text is the JSON-encoded result.
 type mcpTextContent struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 }
 
-// mcpToolsCallResult is the tools/call result envelope: a list of content
-// blocks plus an optional structured answer.
 type mcpToolsCallResult struct {
 	Content []mcpTextContent `json:"content"`
 }
 
-// handleToolsCall dispatches a tools/call to the named headroom tool.
 func (s *MCPServer) handleToolsCall(ctx context.Context, rawParams jsontext.Value) (any, *mcpRPCError) {
 	var params mcpToolsCallParams
 	if len(rawParams) > 0 {
@@ -294,15 +252,11 @@ func (s *MCPServer) handleToolsCall(ctx context.Context, rawParams jsontext.Valu
 	}
 }
 
-// mcpCompressArgs are the headroom_compress tool arguments.
 type mcpCompressArgs struct {
 	SessionID string `json:"session_id"`
 	Messages  []any  `json:"messages"`
 }
 
-// toolCompress runs the builtin engine and returns an MCP text content block
-// carrying the compression result. Counters are updated only on a real
-// compression, so a no-op call does not inflate the numbers.
 func (s *MCPServer) toolCompress(args jsontext.Value) (any, *mcpRPCError) {
 	var a mcpCompressArgs
 	if len(args) > 0 {
@@ -347,7 +301,6 @@ func (s *MCPServer) toolCompress(args jsontext.Value) (any, *mcpRPCError) {
 	return mcpToolsCallResult{Content: []mcpTextContent{{Type: "text", Text: string(text)}}}, nil
 }
 
-// toolStats answers the headroom_stats tool.
 func (s *MCPServer) toolStats() (any, *mcpRPCError) {
 	snap := s.snapshot()
 	text, err := json.Marshal(snap, json.Deterministic(true))
@@ -357,7 +310,6 @@ func (s *MCPServer) toolStats() (any, *mcpRPCError) {
 	return mcpToolsCallResult{Content: []mcpTextContent{{Type: "text", Text: string(text)}}}, nil
 }
 
-// snapshot returns the current compression counters.
 func (s *MCPServer) snapshot() mcpStatsResult {
 	s.mu.Lock()
 	st := s.stats
@@ -369,8 +321,6 @@ func (s *MCPServer) snapshot() mcpStatsResult {
 	}
 }
 
-// handleResourcesRead serves resources/read. The only resource this server
-// exposes is headroom://stats.
 func (s *MCPServer) handleResourcesRead(ctx context.Context, rawParams jsontext.Value) (any, *mcpRPCError) {
 	var params struct {
 		URI string `json:"uri"`

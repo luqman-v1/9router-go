@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-// thoughtSignatureTables is the Go-only table backing the persistent thought
-// signature store (G26). It is a table rather than a kv scope because rows are
-// pruned by expiry and read by key on every tool turn; a kv scan would decode
-// every JSON value to answer either.
 var thoughtSignatureTables = []tableDef{
 	{
 		name: "thoughtSignatures",
@@ -51,7 +47,6 @@ type ThoughtSignatureRow struct {
 	ExpiresAt time.Time
 }
 
-// SaveThoughtSignature upserts one signature; the newest write wins.
 func (r *Repo) SaveThoughtSignature(ctx context.Context, key, signature, family string, expiresAt time.Time) error {
 	if key == "" || signature == "" {
 		return fmt.Errorf("save thought signature: key and signature are required")
@@ -69,7 +64,6 @@ func (r *Repo) SaveThoughtSignature(ctx context.Context, key, signature, family 
 	return nil
 }
 
-// GetThoughtSignature returns one unexpired row, or nil when absent or expired.
 func (r *Repo) GetThoughtSignature(ctx context.Context, key string) (*ThoughtSignatureRow, error) {
 	var (
 		row     ThoughtSignatureRow
@@ -94,8 +88,6 @@ func (r *Repo) GetThoughtSignature(ctx context.Context, key string) (*ThoughtSig
 	return &row, nil
 }
 
-// LoadThoughtSignatures returns up to limit unexpired rows, newest write first.
-// Used once at boot to hydrate the in-memory hot path.
 func (r *Repo) LoadThoughtSignatures(ctx context.Context, limit int) ([]ThoughtSignatureRow, error) {
 	if limit <= 0 {
 		limit = 2000
@@ -132,15 +124,6 @@ func (r *Repo) LoadThoughtSignatures(ctx context.Context, limit int) ([]ThoughtS
 	return out, nil
 }
 
-// TrimThoughtSignatures deletes the oldest rows beyond keep, and reports how
-// many went. Pruning by expiry alone leaves the table unbounded on a gateway
-// that keeps serving: a tool-heavy client writes rows faster than an hour-long
-// TTL retires them, so the disk tier needs a size ceiling as well as a clock.
-//
-// The order is (updatedAt, rowid): updatedAt is stored at second resolution, so
-// a burst writes many rows that share one timestamp and the tiebreak decides
-// which survive. Without it the order is whatever the scan produced, and the
-// trim can delete the rows written last.
 func (r *Repo) TrimThoughtSignatures(ctx context.Context, keep int) (int64, error) {
 	if keep < 0 {
 		keep = 0
@@ -163,7 +146,6 @@ func (r *Repo) TrimThoughtSignatures(ctx context.Context, keep int) (int64, erro
 	return n, nil
 }
 
-// PruneThoughtSignatures deletes expired rows and reports how many went.
 func (r *Repo) PruneThoughtSignatures(ctx context.Context, now time.Time) (int64, error) {
 	res, err := r.db.ExecContext(
 		ctx,

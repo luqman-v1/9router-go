@@ -8,9 +8,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// openTunnelTestRepo opens a database with the production schema. The shared
-// helper in handlers_wiring_test.go lives in package app_test, so this file
-// (package app, to reach the unexported wiring) keeps its own.
 func openTunnelTestRepo(t *testing.T) *db.Repo {
 	t.Helper()
 	conn, err := db.OpenDatabase(filepath.Join(t.TempDir(), "tunnel.sqlite"))

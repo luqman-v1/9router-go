@@ -155,8 +155,6 @@ func validHexID(s string, n int) bool {
 	return false
 }
 
-// toEntry maps an Event onto its stored form. The recorder fills the chain
-// fields later, in write.
 func toEntry(ev Event, tenantID string) Entry {
 	now := ev.Time
 	if now.IsZero() {

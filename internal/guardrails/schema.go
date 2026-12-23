@@ -13,12 +13,8 @@ import (
 	"9router/proxy/internal/jsonfence"
 )
 
-// schemaCtxKey carries the request's compiled response schema.
 type schemaCtxKey struct{}
 
-// maxSchemaFindings caps the violations one decision lists. A pathological
-// document can fail hundreds of rules; the audit row needs the shape of the
-// failure, not every leaf of it.
 const maxSchemaFindings = 10
 
 // ResponseSchema is the request's response_format.json_schema, compiled and
@@ -84,11 +80,6 @@ func ResponseSchemaFrom(ctx context.Context) *ResponseSchema {
 	return rs
 }
 
-// schemaActionFor resolves the action a schema verdict takes. Only a policy
-// that names the json_schema detector supplies its own action — and only
-// block is enforceable, since a schema verdict has nothing to mask. Every
-// other configuration flags: the check is armed by the request, so its
-// default must be the one that cannot break traffic.
 func schemaActionFor(e *Engine) Action {
 	if e != nil && e.runs("json_schema") && e.action == ActionBlock {
 		return ActionBlock
@@ -96,10 +87,6 @@ func schemaActionFor(e *Engine) Action {
 	return ActionLogOnly
 }
 
-// schemaDecision builds the decision for a set of schema violations. The
-// findings carry the locator of each failure — where it happened and which
-// rule — never the content that failed, because the audit log must not hold
-// the answer it judged.
 func schemaDecision(violations []string, action Action, summary string) *Decision {
 	shown := violations
 	if len(shown) > maxSchemaFindings {
@@ -116,8 +103,6 @@ func schemaDecision(violations []string, action Action, summary string) *Decisio
 	return &Decision{Detector: "json_schema", Action: action, Findings: findings, Reason: reason}
 }
 
-// reportSchemaDecision sends a schema verdict to the sink that applies: the
-// resolved policy when one exists, the request's own sink otherwise.
 func reportSchemaDecision(p *Policy, rs *ResponseSchema, d *Decision) {
 	if p != nil {
 		p.AuditDecision(d)
@@ -160,10 +145,6 @@ func (rs *ResponseSchema) checkBody(ctx context.Context, p *Policy, body []byte)
 	return schemaDecision(violations, action, "response does not match response_format json_schema")
 }
 
-// completionViolations validates every message content of a chat completion
-// against the schema, returning one locator per violation. A turn that
-// answered with a tool call carries no structured document, so its choice is
-// skipped rather than failed.
 func (rs *ResponseSchema) completionViolations(payload any) []string {
 	top, ok := payload.(map[string]any)
 	if !ok {
@@ -197,8 +178,6 @@ func (rs *ResponseSchema) completionViolations(payload any) []string {
 	return out
 }
 
-// contentViolations validates one answer document against the schema,
-// returning locators of the form "instanceLocation: keyword".
 func (rs *ResponseSchema) contentViolations(content string) []string {
 	var doc any
 	if err := json.Unmarshal([]byte(content), &doc); err != nil {
@@ -215,11 +194,6 @@ func (rs *ResponseSchema) contentViolations(content string) []string {
 	return leafLocators(ve)
 }
 
-// leafLocators flattens a validation-error tree into "instanceLocation:
-// keyword" locators. The keyword path names which rule failed and the
-// instance location names where; the message itself is deliberately left out,
-// because keyword messages may embed the offending value and the log must
-// never carry the content it judged.
 func leafLocators(ve *jsonschema.ValidationError) []string {
 	if len(ve.Causes) == 0 {
 		kw := strings.TrimPrefix(ve.KeywordLocation, "#")
@@ -236,14 +210,6 @@ func leafLocators(ve *jsonschema.ValidationError) []string {
 	return out
 }
 
-// checkStream judges a streamed answer once the stream has ended. The text is
-// the joined model text the outbound window already decoded — the same string
-// the buffered path would have validated as one message content.
-//
-// The verdict is audit-only by construction: a stream's bytes are on the wire
-// before the last frame lands, so no action here can take the answer back.
-// The row is the operator's signal; a policy that demands block records that
-// verdict honestly even though the wire could not be cut.
 func (rs *ResponseSchema) checkStream(content string, engine *Engine) *Decision {
 	if strings.TrimSpace(content) == "" {
 		// A turn that produced no text — tool calls, a keep-alive only

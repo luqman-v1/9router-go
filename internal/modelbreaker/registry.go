@@ -12,13 +12,6 @@ import (
 	"9router/proxy/internal/errclass"
 )
 
-// The registry is keyed on provider plus model, with both lowercased: the same
-// pair reaches this layer from a registered provider's connection, a custom
-// provider node, and the dashboard, and those three paths do not always agree
-// on case. A single mutex guards the map and each breaker locks itself, which
-// is the same shape internal/resilience/open-sse uses so the two layers stay
-// readable together.
-
 var (
 	registryMu sync.Mutex
 	registry   = map[string]*Breaker{}
@@ -92,10 +85,6 @@ func Classify(status int, body []byte) errclass.Classification {
 	return errclass.ClassifyDetail("", status, "", trimmed)
 }
 
-// codeFromRaw reads a numeric or numeric-string JSON code into out, reporting
-// whether it found one. Non-numeric code values (a provider's own code enum)
-// carry no status, so they leave out untouched and the status the caller passed
-// decides.
 func codeFromRaw(raw json.RawMessage, out *int) bool {
 	trimmed := strings.TrimSpace(string(raw))
 	if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -116,39 +105,11 @@ func codeFromRaw(raw json.RawMessage, out *int) bool {
 	return false
 }
 
-// Bound on the registry. AGENTS.md §4.G requires bounding everything that
-// grows, and this map is keyed on a model id that originates in the request
-// body, so an unauthenticated client can create a permanent entry per distinct
-// model string. Two independent bounds, because either alone has a hole:
-//
-//   - maxEntries caps the count, so a flood of distinct ids cannot grow the map
-//     without limit;
-//   - evictIdleFor removes entries that have not failed for a whole retention
-//     window, so an entry whose owner stopped calling the model leaves on its
-//     own and the cap only ever bites during an actual flood.
-//
-// Eviction is lossy on purpose: a breaker holds no durable state, and the next
-// BreakerFor recreates the pair from its first cooldown cycle. The worst case
-// is one model waiting 60 seconds longer than it otherwise would — never a
-// wrong admission decision, because Allow() reads the entry that exists now.
-//
-// The cap check lives in BreakerFor rather than in a background sweeper: a
-// package-level goroutine would need a lifecycle the request path does not have,
-// and this map only grows on the request path, so bounding it there means the
-// size is checked exactly when it could have grown.
 const (
 	maxEntries   = 4096
 	evictIdleFor = 30 * time.Minute
 )
 
-// evictLocked brings the registry back within bounds. The caller must hold
-// registryMu.
-//
-// Order matters and both rules run on every call: idle entries go first, then
-// the oldest of what is left until the cap is met. Dropping only the oldest
-// would leave an idle entry parked until a flood finally reached it, and
-// dropping only the idle ones would let a flood of *recently-failing* distinct
-// ids grow the map past the cap forever. A cap that cannot shed an entry that
 func evictLocked() {
 	// The idle pass runs on every call, independent of the cap: a pair nobody
 	// has failed for a whole retention window must leave even when the registry

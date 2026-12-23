@@ -13,10 +13,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// geminiStream replays a live Gemini-native SSE body as OpenAI chunks.
-// Served from here by ForwardOpencodeGo's gemini route; the antigravity path
-// streams through the chat handler instead (forwardGeminiNativeRequest),
-// which unwraps the {"response": ...} envelope per frame.
 func geminiStream(w http.ResponseWriter, upstream io.Reader, ctx context.Context, req *Request) error {
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
 	defer hw.Close()

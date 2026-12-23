@@ -9,8 +9,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// newMemoKey creates an api key row and returns the key object the access gate
-// reads policy for, so the tests exercise the real loader rather than a stub.
 func newMemoKey(t *testing.T, h *ChatHandler, id string) *models.APIKey {
 	t.Helper()
 	if err := h.Repo.CreateApiKey(id, "probe-"+id, "probe "+id, ""); err != nil {

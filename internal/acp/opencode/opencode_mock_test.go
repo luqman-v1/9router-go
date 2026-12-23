@@ -30,7 +30,6 @@ func newToolMock(t *testing.T) string {
 	return srv.URL
 }
 
-// requestHasTools reports whether the request offers any tool to the model.
 func requestHasTools(r *http.Request) bool {
 	var body struct {
 		Tools []json.RawMessage `json:"tools"`
@@ -41,7 +40,6 @@ func requestHasTools(r *http.Request) bool {
 	return len(body.Tools) > 0
 }
 
-// writeChunk writes one OpenAI chat completion chunk as an SSE frame.
 func writeChunk(w http.ResponseWriter, delta, finish string) {
 	frame := `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock","choices":[{"index":0,"delta":` +
 		delta + `,"finish_reason":"` + finish + `"}]}`

@@ -19,9 +19,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// buildFakeOpenCode writes a tiny ACP-speaking Go binary used as the
-// OpenCode CLI. It answers the handshake the real CLI uses:
-// initialize -> session/new -> session/set_config_option -> session/prompt.
 func buildFakeOpenCode(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

@@ -12,30 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// Ledger retention.
-//
-// usageHistory is the billing ledger: the `all` usage period reads it, the
-// analytics sections scan it, and a per-key tokenQuota is measured from it. That
-// last reader is what makes trimming the ledger non-trivial. Spend is *derived*
-// from rows rather than kept as a counter (the property that makes it
-// impossible to drift or double-count — see quota_reset.go), so deleting an old
-// row silently refunds whatever that row cost: an exhausted key quietly becomes
-// unexhausted.
-//
-// The carryover closes that hole without giving up the derivation. Before a
-// range of rows is deleted, the tokens those rows contributed to each key's
-// budget are summed into usageLedgerCarryover, and tokenUsageSince adds that
-// term back. One number per key, written only when rows it accounts for
-// disappear — and exactly one reader learns about it, instead of every ledger
-// consumer having to filter synthetic rows out of the ledger itself.
-//
-// Only tokens used to be carried, not cost. Nothing billed from `cost` when
-// this file was written (it was telemetry; see the budget notes in
-// docs/keirouter-port-plan.md), but the per-period USD budgets now read cost
-// out of this table (budget_spend.go), so the carryover grew a cost column:
-// deleting a row's cost without carrying it would refund an exhausted
-// hardCutoff key or node.
-
 // LedgerPruneResult reports what one ledger prune removed.
 type LedgerPruneResult struct {
 	// Rows is how many usageHistory rows were deleted.
@@ -48,7 +24,6 @@ type LedgerPruneResult struct {
 	Cutoff string `json:"cutoff"`
 }
 
-// ledgerRow is one doomed usageHistory row, reduced to what the carryover needs.
 type ledgerRow struct {
 	rowid      int64
 	clientKey  string
@@ -58,19 +33,11 @@ type ledgerRow struct {
 	costMicros int64
 }
 
-// ledgerWatchedKey is one apiKeys row a carryover can be attributed to.
 type ledgerWatchedKey struct {
 	id   string
 	mark int64
 }
 
-// ledgerWatchIndex indexes the watched keys by the two spellings a ledger row
-// can carry, so folding a chunk is a map lookup per row rather than a scan of
-// the key list. providers maps each watched providerNodes id to its own reset
-// mark: usageHistory.provider holds the node id verbatim for a custom provider,
-// so that dimension needs one exact match and no spelled-form index. A nil map
-// means the dimension was never loaded, which is how a partial fixture without a
-// providerNodes table still prunes.
 type ledgerWatchIndex struct {
 	keys      []ledgerWatchedKey
 	byMask    map[string][]int
@@ -78,14 +45,6 @@ type ledgerWatchIndex struct {
 	providers map[string]int64
 }
 
-// PruneUsageHistory deletes usageHistory rows older than retention, carrying the
-// per-key token spend of the deleted rows into usageLedgerCarryover first.
-//
-// Each chunk is folded and deleted in one transaction, so a crash between two
-// chunks can never leave a deleted row whose spend was not carried (which would
-// refund a key) or a carried row that still exists (which would charge it
-// twice). The transaction is bounded by retentionChunkSize, so the write lock is
-// never held for the length of a full-table delete.
 func (r *Repo) PruneUsageHistory(ctx context.Context, retention time.Duration) (LedgerPruneResult, error) {
 	var result LedgerPruneResult
 	if r == nil || r.db == nil {
@@ -147,9 +106,6 @@ func (r *Repo) PruneUsageHistory(ctx context.Context, retention time.Duration) (
 	return result, nil
 }
 
-// CountExpiredUsageHistory reports how many rows a ledger prune would remove,
-// without removing anything. It backs the dashboard's dry run, which is how an
-// operator sees the size of the deletion before agreeing to it.
 func (r *Repo) CountExpiredUsageHistory(ctx context.Context, retention time.Duration) (int, string, error) {
 	if r == nil || r.db == nil {
 		return 0, "", fmt.Errorf("count expired usageHistory: nil repo")
@@ -167,25 +123,10 @@ func (r *Repo) CountExpiredUsageHistory(ctx context.Context, retention time.Dura
 	return rows, cutoff, nil
 }
 
-// ledgerCutoff is the exclusive upper bound of the retained window.
-//
-// Truncated to the second because that is the precision this build writes
-// (RFC3339), so the bound compares against a stored timestamp without inventing
-// sub-second ordering the column does not have. A row stamped inside the cutoff
-// second may land on either side of it; a window measured in days cannot notice.
 func ledgerCutoff(retention time.Duration) string {
 	return time.Now().UTC().Add(-retention).Truncate(time.Second).Format(time.RFC3339)
 }
 
-// ledgerWatchedKeys loads the keys and the providers a carryover can be
-// attributed to, indexed by the spellings tokenUsageSince matches on.
-//
-// Every key is watched, not only the ones carrying a tokenQuota today: a
-// carryover for a key with no budget is never read, but it is also never wrong,
-// and it means an operator who sets a quota tomorrow is measured against spend
-// that already happened instead of against a ledger with a hole in it. The same
-// reasoning watches every provider node, whose tokenQuota needs provider
-// carryover for exactly the same reason.
 func (r *Repo) ledgerWatchedKeys(ctx context.Context) (*ledgerWatchIndex, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, COALESCE(key, ''), COALESCE(`+quotaResetColumn+`, 0) FROM apiKeys`)
@@ -226,12 +167,6 @@ func (r *Repo) ledgerWatchedKeys(ctx context.Context) (*ledgerWatchIndex, error)
 	return index, nil
 }
 
-// loadProviderMarks fills the index's provider dimension.
-//
-// providerNodes is probed rather than assumed: a fixture that builds only part
-// of the schema still gets a working prune, with the dimension left nil, instead
-// of failing on a table it never asked for. Both the refresh and the fold read a
-// nil map as "nothing to carry".
 func (r *Repo) loadProviderMarks(ctx context.Context, index *ledgerWatchIndex) error {
 	exists, err := tableExistsOnDB(r.db, "providerNodes")
 	if err != nil {
@@ -282,13 +217,6 @@ func (w *ledgerWatchIndex) add(id, rawKey string, mark int64) {
 	w.byRaw[rawKey] = append(w.byRaw[rawKey], i)
 }
 
-// refreshMarks re-reads every watched key's and provider's reset mark through
-// the caller's transaction, so the marks a chunk is folded against are the ones
-// current at the instant the carryover commits.
-//
-// It only updates the marks in place; both watched lists are left alone, because
-// a key or node created after the prune started cannot own a row this pass is
-// deleting (that row predates its first request).
 func (w *ledgerWatchIndex) refreshMarks(ctx context.Context, tx *sql.Tx) error {
 	if err := w.refreshKeyMarks(ctx, tx); err != nil {
 		return err
@@ -296,7 +224,6 @@ func (w *ledgerWatchIndex) refreshMarks(ctx context.Context, tx *sql.Tx) error {
 	return w.refreshProviderMarks(ctx, tx)
 }
 
-// refreshKeyMarks refreshes the client-key half of the index.
 func (w *ledgerWatchIndex) refreshKeyMarks(ctx context.Context, tx *sql.Tx) error {
 	if len(w.keys) == 0 {
 		return nil
@@ -327,8 +254,6 @@ func (w *ledgerWatchIndex) refreshKeyMarks(ctx context.Context, tx *sql.Tx) erro
 	return nil
 }
 
-// refreshProviderMarks refreshes the provider half, for the reset that lands
-// mid-prune and would otherwise bank spend a provider quota had just forgiven.
 func (w *ledgerWatchIndex) refreshProviderMarks(ctx context.Context, tx *sql.Tx) error {
 	if w.providers == nil {
 		return nil
@@ -360,29 +285,16 @@ func (w *ledgerWatchIndex) refreshProviderMarks(ctx context.Context, tx *sql.Tx)
 	return nil
 }
 
-// ledgerCarry is what one folded chunk contributes to the two carryover tables:
-// tokens and cost micros per client key for usageLedgerCarryover, and the same
-// per custom provider node for providerLedgerCarryover.
 type ledgerCarry struct {
 	keys      map[string]ledgerCarryAmount
 	providers map[string]ledgerCarryAmount
 }
 
-// ledgerCarryAmount is one dimension's carried spend: the prompt+completion
-// tokens the per-key and per-provider token budgets read, and the integer
-// micros the per-period USD budgets read (budget_spend.go).
 type ledgerCarryAmount struct {
 	tokens     int64
 	costMicros int64
 }
 
-// total is every token this chunk carried, summed over both dimensions: the
-// per-key carryover and the per-provider-node carryover. It is a sum of two
-// ledgers, not a count of distinct tokens — a row that belongs to a watched key
-// *and* a watched node is carried into both tables and counted twice here, which
-// is correct for the question the number answers (how much spend this prune
-// stopped refunding) and wrong for "how many tokens were deleted". `Rows` is the
-// deletion figure.
 func (c ledgerCarry) total() int64 {
 	var sum int64
 	for _, amount := range c.keys {
@@ -421,7 +333,6 @@ func (w *ledgerWatchIndex) fold(chunk []ledgerRow) ledgerCarry {
 	return carried
 }
 
-// foldKeys is the client-key half of fold.
 func (w *ledgerWatchIndex) foldKeys(chunk []ledgerRow) map[string]ledgerCarryAmount {
 	if len(w.keys) == 0 {
 		return nil
@@ -455,11 +366,6 @@ func (w *ledgerWatchIndex) foldKeys(chunk []ledgerRow) map[string]ledgerCarryAmo
 	return carried
 }
 
-// foldProviders is the custom-provider half of fold.
-//
-// The match is exact: usageHistory.provider carries the providerNodes id the
-// request resolved to, so a row belongs to at most one node and a node's spend
-// survives a prune only if its own mark says the rows still counted.
 func (w *ledgerWatchIndex) foldProviders(chunk []ledgerRow) map[string]ledgerCarryAmount {
 	if len(w.providers) == 0 {
 		return nil
@@ -484,15 +390,6 @@ func (w *ledgerWatchIndex) foldProviders(chunk []ledgerRow) map[string]ledgerCar
 	return carried
 }
 
-// readLedgerChunk reads the next chunk of doomed rows in rowid order.
-//
-// Ordered by rowid rather than by timestamp so the cursor advances monotonically
-// and the whole prune is one sequential pass, however many chunks it takes. The
-// token columns are CAST because a row whose INTEGER-affinity column holds
-// non-numeric text (an import, or a hand-edited database) would otherwise fail
-// the scan and block retention forever on every pass. Cost folds into integer
-// micros with the same CAST(ROUND(...)) shape the budget reader sums
-// (budget_spend.go), so the carryover and the live rows convert identically.
 func (r *Repo) readLedgerChunk(ctx context.Context, cursor int64, cutoff string) ([]ledgerRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, COALESCE(clientKey, ''), COALESCE(apiKey, ''), COALESCE(provider, ''),
@@ -521,12 +418,6 @@ func (r *Repo) readLedgerChunk(ctx context.Context, cursor int64, cutoff string)
 	return chunk, nil
 }
 
-// deleteLedgerChunkStmt is the bounded delete for one chunk, per engine. The
-// rowids travel as a JSON array so the delete never touches a row that was
-// not folded, but the engines disagree on what json_each yields: SQLite
-// returns the element as text, while PostgreSQL's returns it as json, which
-// cannot be CAST to an integer (cannot cast type json to integer, 42846).
-// PostgreSQL reads the array with jsonb_array_elements_text instead.
 func (r *Repo) deleteLedgerChunkStmt() string {
 	if engineOf(r.db) == EnginePostgres {
 		return `DELETE FROM usageHistory WHERE id IN (SELECT CAST(value AS BIGINT) FROM jsonb_array_elements_text(?::jsonb))`
@@ -534,17 +425,6 @@ func (r *Repo) deleteLedgerChunkStmt() string {
 	return `DELETE FROM usageHistory WHERE id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`
 }
 
-// deleteLedgerChunk carries the chunk's spend and deletes the chunk, in one
-// transaction. The rowids travel as a JSON array so the delete is bounded by the
-// rows that were folded: only rows whose spend was carried are removed.
-//
-// The reset marks are re-read inside this transaction rather than reused from
-// PruneUsageHistory's up-front snapshot. A reset that commits mid-prune raises a
-// key's mark past the doomed rows and clears its carryover; folding against the
-// older mark would re-bank spend that reset had just forgiven, and the key would
-// be charged for it again. Reading the marks here — in the same transaction that
-// writes the carryover and deletes the rows — makes "which mark decided what to
-// carry" and "which rows are gone" the same instant.
 func (r *Repo) deleteLedgerChunk(ctx context.Context, chunk []ledgerRow, watched *ledgerWatchIndex) (ledgerCarry, error) {
 	rowids := make([]int64, 0, len(chunk))
 	for _, row := range chunk {
@@ -596,9 +476,6 @@ func (r *Repo) deleteLedgerChunk(ctx context.Context, chunk []ledgerRow, watched
 	return carried, nil
 }
 
-// sortedKeyIDs orders the carryover writes so a prune produces the same
-// statement sequence every run. It serves both tables: the key and the provider
-// dimension are each a map from row id to the amount that row carried.
 func sortedKeyIDs(carried map[string]ledgerCarryAmount) []string {
 	ids := make([]string, 0, len(carried))
 	for id := range carried {

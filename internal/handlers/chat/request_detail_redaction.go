@@ -11,29 +11,8 @@ import (
 	"9router/proxy/internal/guardrails"
 )
 
-// storedSecretEngine masks credential-shaped strings in a request-detail
-// payload before the payload reaches the database.
-//
-// The Recent Requests tab stores the whole conversation verbatim, so a
-// credential a client pasted — a provider key in a prompt, a forwarded
-// Authorization header, a client_secret in a config snippet — is written to
-// disk and outlives every retention window. The debt register's DATA-01 names
-// this: retention bounds how long a secret lives, not whether it is written at
-// all. The engine is stateless, so one instance is shared.
-//
-// It is deliberately not the operator's outbound guardrail policy. That policy
-// decides what may leave the gateway; this one decides what the gateway keeps
-// about itself, so it is always on and not configurable.
 var storedSecretEngine = guardrails.NewEngine([]string{"secrets"}, guardrails.ActionMask)
 
-// redactStoredSecrets masks credential-shaped strings and compacts oversized
-// inline images in a request-detail payload before it reaches the database.
-//
-// Compaction runs after the mask so a credential is still masked before its
-// bytes are dropped. It runs unconditionally: a payload with no secret shape
-// can still hold an oversized image, and the reference must replace it inside
-// the shared message budget — otherwise the per-message truncation cuts it to
-// a corrupt fragment before redaction ever sees it.
 func redactStoredSecrets(payload map[string]any) map[string]any {
 	if len(payload) == 0 {
 		return payload
@@ -67,13 +46,6 @@ func redactStoredSecrets(payload map[string]any) map[string]any {
 	return masked
 }
 
-// marshalForSecretGate renders the payload for the secret-shape gate with its
-// already-masked apiKey field removed. MaskAPIKey keeps a stored key's first 8
-// runes, so the row's own `sk-…` masked key carries a gate literal and fires
-// the gate on every logged request that has any connection key — the walk then
-// runs over a payload that holds no credential to find nothing. The masked key
-// cannot hold an unmasked secret, so the gate runs without it; the walk below
-// still receives the full payload bytes and still masks a real pasted key.
 func marshalForSecretGate(payload map[string]any) []byte {
 	key, ok := payload["apiKey"].(string)
 	if !ok || key == "" {
@@ -95,9 +67,6 @@ func marshalForSecretGate(payload map[string]any) []byte {
 	return out
 }
 
-// dataImageURL matches an inline "data:image/<mime>;base64,<payload>" URL.
-// The mime is restricted to the token characters a real image subtype uses, so
-// a non-image data URL never matches and keeps its ordinary truncation.
 var dataImageURL = regexp.MustCompile(`^data:(image/[-\w.+/]+);base64,([\s\S]*)$`)
 
 // compactOversizedImages replaces oversized inline image data URLs with a

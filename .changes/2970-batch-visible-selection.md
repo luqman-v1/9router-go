@@ -1,4 +1,0 @@
-### Fixed batch actions reaching rows hidden by the active filter
-
-- The keys table and CombosView let a selection outlive the filter active when it was made, so Enable/Pause/Delete could act on rows the operator could not see. The keys table now intersects the selection with the visible list at batch time (`visibleSelection` beside `tableActions.ts`, the `getVisibleProxyPoolSelection` contract from proxypools), and CombosView derives `selectedCombos` from `filteredCombos` instead of `llmCombos`. The raw selection is kept, so clearing the filter restores it; the batch bar and header checkbox report the same intersection.
-- Verified RED→GREEN via the `visibleSelection` tests in `components/keys/tableActions.test.ts`; `bun run check:svelte` stayed at 0 errors and `bun test src scripts` passed 1293/1293.

@@ -80,8 +80,6 @@ func TestLiveE2E_ModelsFeedWindow(t *testing.T) {
 	})
 }
 
-// assertLiveWindow resolves the provider's real feed and asserts the model's
-// declared window comes back authoritative and equal to wantCW.
 func assertLiveWindow(t *testing.T, h *ChatHandler, conn *models.ProviderConnection, connData *shared.ConnectionData, providerID, model string, wantCW int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

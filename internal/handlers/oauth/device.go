@@ -40,15 +40,6 @@ func deviceCanonical(p string) string {
 
 var awsRegionPattern = regexp.MustCompile(`^[a-z]{2}-[a-z]+-\d{1,2}$`)
 
-// deviceClient is the HTTP client every device-code exchange uses.
-//
-// It wraps the environment transport in proxy.FallbackTransport for the same
-// reason the chat path does (internal/proxy/fallback_transport.go): a sandbox
-// or corporate HTTP(S)_PROXY refuses the CONNECT tunnel to provider hosts with
-// 403 Forbidden, and Go renders that as `Get "https://…": Forbidden` — a
-// transport error, not a status. A bare &http.Client{} has no direct-connection
-// retry, so a Qoder login could open the login page and then fail every poll
-// with exactly that message, leaving the modal stuck on "waiting".
 var deviceClient = &http.Client{
 	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
 	Timeout:   15 * time.Second,
@@ -73,8 +64,6 @@ func strVal(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// HandleDeviceStart begins a device-code flow.
-// POST /api/oauth/device/start {"provider","region?","startUrl?","authMethod?"}
 func (h *OAuthHandler) HandleDeviceStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Provider   string `json:"provider"`
@@ -136,8 +125,6 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 	}
 }
 
-// HandleDevicePoll polls once; frontend repeats until authorized.
-// POST /api/oauth/device/poll {"provider","device_code","session"?}
 func (h *OAuthHandler) HandleDevicePoll(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Provider   string         `json:"provider"`

@@ -29,8 +29,6 @@ type CodexStreamState struct {
 	Usage             *translator.OpenAIUsage
 }
 
-// Responses output indexes include non-tool items (e.g. reasoning), so they
-// must be mapped to chat tool indexes rather than used directly.
 func (state *CodexStreamState) toolIndexForOutput(event map[string]any) (int, bool) {
 	outputIndex, ok := jsonNumber(event["output_index"])
 	if !ok {
@@ -508,11 +506,6 @@ func ProcessCodexEvent(data string, state *CodexStreamState, responseID string, 
 	return nil
 }
 
-// codexUsageMap converts the Responses-shaped usage carried by a
-// response.completed event into the Chat Completions usage block that the
-// downstream translators and usage accounting read. Cache reads and reasoning
-// tokens are carried over verbatim: both are billed at their own rate, so
-// losing either under-counts the turn.
 func codexUsageMap(resp map[string]any) map[string]any {
 	usage, ok := resp["usage"].(map[string]any)
 	if !ok {

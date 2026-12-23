@@ -11,8 +11,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// comboSeatLeaf is the /v1/models entry shape these tests read: the top-level
-// token limits are pointers because a combo may legitimately omit them.
 type comboSeatLeaf struct {
 	ID                  string `json:"id"`
 	OwnedBy             string `json:"owned_by"`
@@ -20,7 +18,6 @@ type comboSeatLeaf struct {
 	MaxCompletionTokens *int   `json:"max_completion_tokens"`
 }
 
-// comboModelsResponse reads the advertised entries of one /v1/models call.
 func comboModelsResponse(t *testing.T, h *ChatHandler) []comboSeatLeaf {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -37,8 +34,6 @@ func comboModelsResponse(t *testing.T, h *ChatHandler) []comboSeatLeaf {
 	return resp.Data
 }
 
-// comboEntry returns the advertised entry for a combo id, failing when the
-// handler dropped it.
 func comboEntry(t *testing.T, entries []comboSeatLeaf, id string) comboSeatLeaf {
 	t.Helper()
 	for _, entry := range entries {
@@ -50,7 +45,6 @@ func comboEntry(t *testing.T, entries []comboSeatLeaf, id string) comboSeatLeaf 
 	return comboSeatLeaf{}
 }
 
-// wantLimit asserts a limit is published with the exact value.
 func wantLimit(t *testing.T, field string, got *int, want int) {
 	t.Helper()
 	if got == nil {
@@ -62,8 +56,6 @@ func wantLimit(t *testing.T, field string, got *int, want int) {
 	}
 }
 
-// wantAbsent asserts a limit is not published at all — an unknown limit has to
-// be omitted, not filled in with a guess the client would then trust.
 func wantAbsent(t *testing.T, field string, got *int) {
 	t.Helper()
 	if got != nil {

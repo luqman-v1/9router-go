@@ -63,11 +63,6 @@ func validateQoder(ctx context.Context, provider, apiKey string, psd map[string]
 	return validateOutcome{valid: true, supported: true}
 }
 
-// qoderProbeDoer adapts the dashboard's probe seam to the Qoder transport
-// interface, so chat and the dashboard share one implementation of the
-// credential exchange and the model-list fetch while keeping their own
-// transports (the probe honours a connection's proxy-bound client and is
-// stubbed in tests).
 func qoderProbeDoer(ctx context.Context) executor.QoderDoer {
 	return func(innerCtx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 		return validateProbeDo(innerCtx, method, rawURL, headers, body)

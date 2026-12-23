@@ -34,8 +34,6 @@ func insertDeepseekConn(t *testing.T, database *sql.DB, id string, priority int,
 	}
 }
 
-// dropSeededConn removes the shared conn-1 the harness seeds, so each test
-// controls the whole candidate set and the priority order is unambiguous.
 func dropSeededConn(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id = 'conn-1'`); err != nil {

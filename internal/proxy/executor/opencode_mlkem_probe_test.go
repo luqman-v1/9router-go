@@ -71,8 +71,6 @@ func TestBunSpec_MLKEMKeyShareIsMaterialized(t *testing.T) {
 	}
 }
 
-// nopConn is the minimum net.Conn BuildHandshakeState needs: it never reads or
-// writes, because the ClientHello is built before any byte leaves.
 type nopConn struct{}
 
 func (nopConn) Read([]byte) (int, error)         { return 0, nil }

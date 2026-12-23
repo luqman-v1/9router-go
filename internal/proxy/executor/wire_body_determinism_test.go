@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// wireBodyRuns is how many identical calls each case makes. json/v2 randomizes
-// map member order unless Deterministic(true) is asked for, so a seam that
-// marshals a map without the option produces a different byte sequence within
-// a couple of calls; twenty makes the assertion reliable without slowing the
-// suite.
 const wireBodyRuns = 20
 
 // TestWireBodiesAreDeterministic pins the map-to-bytes request seams the

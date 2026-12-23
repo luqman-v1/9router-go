@@ -100,10 +100,6 @@ func ApplySafeCleanup(body []byte) ([]byte, bool) {
 	return out, true
 }
 
-// safeCleanupSkipsMessage reports whether a message is out of the pass's
-// reach: tool results (and the legacy function role, and the Responses
-// function_call_output item) carry output the model was asked for, and a fold
-// or drop there is a semantic change, not cleanup.
 func safeCleanupSkipsMessage(msg map[string]any) bool {
 	switch role, _ := msg["role"].(string); role {
 	case "tool", "function":
@@ -112,9 +108,6 @@ func safeCleanupSkipsMessage(msg map[string]any) bool {
 	return msg["type"] == "function_call_output"
 }
 
-// foldMessageText merges blank-line runs and strips trailing spaces/tabs
-// outside fenced code blocks. Inside a fence every line passes verbatim, so
-// the block — delimiters included — is byte-identical to the input.
 func foldMessageText(s string) string {
 	if s == "" {
 		return s
@@ -154,7 +147,7 @@ func foldMessageText(s string) string {
 		}
 		trimmed := stripTrailingSpaceTabs(line)
 		if trimmed == "" || trimmed == "\r" {
-			// A blank line: outside a fence a run of them collapses to one.
+
 			if !lastBlank {
 				writeLine("")
 				lastBlank = true
@@ -170,11 +163,6 @@ func foldMessageText(s string) string {
 	return b.String()
 }
 
-// isFenceDelimiter reports whether a line opens or closes a fenced code
-// block: up to three leading spaces (CommonMark's fence indent), then ```
-// or ~~~. A line indented deeper is code content, so a ``` buried past three
-// spaces never closes a fence — the fold then skips to the real close, which
-// under-folds rather than rewrites code.
 func isFenceDelimiter(line string) bool {
 	line = strings.TrimRight(line, "\r")
 	i := 0
@@ -185,8 +173,6 @@ func isFenceDelimiter(line string) bool {
 	return strings.HasPrefix(rest, "```") || strings.HasPrefix(rest, "~~~")
 }
 
-// stripTrailingSpaceTabs removes the trailing run of spaces and tabs from one
-// line, keeping a trailing \r (CRLF content keeps its carriage return).
 func stripTrailingSpaceTabs(line string) string {
 	cut := len(line)
 	hadCR := cut > 0 && line[cut-1] == '\r'
@@ -202,10 +188,6 @@ func stripTrailingSpaceTabs(line string) string {
 	return line[:cut]
 }
 
-// dedupSystemMessages drops every later system/developer message whose
-// normalized text repeats an earlier one's key and returns the surviving
-// items. Non-string content and other roles pass untouched; the walk is in
-// conversation order, so the same body always loses the same messages.
 func dedupSystemMessages(items []map[string]any) ([]map[string]any, bool) {
 	seen := make(map[string]struct{})
 	kept := items[:0]
@@ -225,9 +207,6 @@ func dedupSystemMessages(items []map[string]any) ([]map[string]any, bool) {
 	return kept, changed
 }
 
-// dedupKey normalizes a message's text for the seen-set: trimmed, then cut to
-// the first SafeCleanupDedupKeyRunes runes (rune-safe, so a multibyte prompt
-// is never split mid-sequence).
 func dedupKey(s string) string {
 	s = strings.TrimSpace(s)
 	runes := []rune(s)

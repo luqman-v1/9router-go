@@ -9,8 +9,6 @@ import (
 	json "9router/proxy/internal/fastjson"
 )
 
-// benchRepairBody builds a realistic twelve-turn OpenAI chat request whose tool
-// calls carry their ids, the way a conforming client sends them.
 func benchRepairBody(turns int) []byte {
 	var b strings.Builder
 	b.WriteString(`{"model":"gpt-5.3-codex","stream":true,"max_tokens":2048,`)
@@ -83,9 +81,6 @@ func BenchmarkRepairGatedBrokenBody(b *testing.B) {
 	}
 }
 
-// repairTheOldWay is the two-step the JSON repair performed before the gate:
-// decode the whole body into a map, walk it, re-marshal. The equivalence tests
-// below compare the gated path against it.
 func repairTheOldWay(body []byte) []byte {
 	var m map[string]any
 	if err := jsonv2.Unmarshal(body, &m); err != nil {

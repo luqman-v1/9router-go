@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// commandcodeFrame builds one NDJSON frame the way the provider sends it.
 func commandcodeFrame(data string) string { return "data: " + data + "\n" }
 
 // TestHandleCommandcodeStream_FrameSizeBounds pins both sides of the CommandCode

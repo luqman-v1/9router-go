@@ -14,14 +14,8 @@ import (
 	"9router/proxy/internal/thinking"
 )
 
-// comboIndex is the per-request combo catalogue shared by appendCombos and the
-// seat walk. Reading one combo used to be a DB round trip, so a single combo
-// listing issued several of them (one per seat, plus a settings read inside
-// each) and a cyclic definition turned that into an unbounded query loop.
 type comboIndex map[string][]string
 
-// loadComboIndex reads every combo's seat list once. Rows whose models column
-// is not a JSON array contribute no entry: they carry no seats to publish.
 func loadComboIndex(combos []*models.Combo) comboIndex {
 	index := make(comboIndex, len(combos))
 	for _, combo := range combos {
@@ -125,9 +119,6 @@ func resolveComboContextWindow(mode string, custom, minWindow, maxWindow int) in
 	return minWindow
 }
 
-// comboStrategyFor returns the stored strategy row for a combo, or the zero
-// value when settings were not loaded or the combo has no row. The zero row's
-// unset ContextWindowMode is "min", so callers get the default mode.
 func comboStrategyFor(settings *db.SettingsData, comboName string) db.ComboStrategy {
 	if settings == nil || comboName == "" {
 		return db.ComboStrategy{}
@@ -174,9 +165,6 @@ func (h *ChatHandler) comboSeatWindowRange(index comboIndex, seats []string, vis
 	return minWindow, maxWindow, maxOutput
 }
 
-// foldWindowRange widens the observed window range with one candidate and
-// narrows max output to the smallest positive value. Zero means "unknown", so
-// it never becomes a bound and never suppresses a value another seat knows.
 func foldWindowRange(minWindow, maxWindow, maxOutput, candidateWindow, candidateMax int) (int, int, int) {
 	if candidateWindow > 0 {
 		if minWindow == 0 || candidateWindow < minWindow {
@@ -197,9 +185,6 @@ func foldWindowRange(minWindow, maxWindow, maxOutput, candidateWindow, candidate
 // prefix, so it needs its own bucket instead of borrowing a provider's.
 const CombosModelBucket = "combos"
 
-// publishedLLMCombo reports whether /v1/models (the LLM list) publishes this
-// combo. No kind, or an explicit "llm" kind, means an LLM combo;
-// webSearch/webFetch combos only appear under /v1/models/web.
 func publishedLLMCombo(combo *models.Combo) bool {
 	if combo == nil || combo.Name == "" {
 		return false
@@ -342,10 +327,6 @@ func (h *ChatHandler) aggregateComboCapabilities(combo *models.Combo, connMap ..
 	return &merged, true
 }
 
-// liveCapabilityLeaf returns the live capability block describing a combo
-// seat, when a live catalog resolver publishes one for it. The connection for
-// the seat's provider is resolved first because the live catalogs are
-// per-connection (kiro: whoami + model list, grok-cli: /models).
 func (h *ChatHandler) liveCapabilityLeaf(seat string, connMap ...map[string]*ModelInfo) (LiveModel, bool) {
 	if h.Repo == nil {
 		return LiveModel{}, false

@@ -1,20 +1,3 @@
-// Package browserlogin captures a Google session from an isolated browser.
-//
-// The problem it solves: Google rotates the session timestamp cookie
-// (`__Secure-1PSIDTS`) every few minutes, and the session is bound to that
-// cookie's current value. A credential copied out of a browser that is still
-// running is therefore a race — the browser keeps rotating the same session
-// the router is using, and the two cancel each other out, which signs the
-// account out.
-//
-// The fix is a browser of its own. A throwaway profile signs in once, the
-// cookies are read out of it, and the profile is deleted along with the
-// browser. Nothing is left running that could rotate the session, so the
-// router's own renewal is the only one.
-//
-// Reference: azrinaldi/gemini-stealth-bridge internal/cookies/isolated_login.go
-// — the browser discovery, the disposable profile, the DevTools protocol call
-// and the sign-in detection are that project's shape.
 package browserlogin
 
 import (
@@ -34,13 +17,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// resolveDisplayEnv returns the environment a browser launch needs, with the
-// user session's display filled in when the process environment lacks one.
-//
-// A gateway started by a service manager (systemd, a supervisor) often has
-// no DISPLAY or WAYLAND_DISPLAY even when the machine is a desktop with a
-// live session. The session socket is discoverable, and a browser handed it
-// can open a real window the operator can sign in to.
 func resolveDisplayEnv() []string {
 	env := os.Environ()
 	if runtime.GOOS != "linux" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" {
@@ -62,12 +38,6 @@ func resolveDisplayEnv() []string {
 	return env
 }
 
-// envNamesDisplay reports whether an environment can open a window: it names
-// a display with a non-empty value. This is what the launch gate decides on,
-// not os.Getenv — a gateway started by a service manager has neither variable
-// set, yet resolveDisplayEnv can still discover the session's socket, and
-// refusing the launch before that discovery runs is what made the browser
-// refuse to open on a desktop with a live session.
 func envNamesDisplay(env []string) bool {
 	for _, entry := range env {
 		if entry == "DISPLAY=" || entry == "WAYLAND_DISPLAY=" {
@@ -84,8 +54,6 @@ func envNamesDisplay(env []string) bool {
 // established.
 const GeminiAppURL = "https://gemini.google.com/app"
 
-// pollInterval is how often the browser is asked whether the sign-in has
-// completed.
 const pollInterval = 1200 * time.Millisecond
 
 // ErrNoBrowser means no browser this flow can drive is installed.
@@ -121,7 +89,6 @@ func FindBrowser() string {
 	return ""
 }
 
-// browserNames are the executables to look for on the PATH.
 func browserNames() []string {
 	if runtime.GOOS == "windows" {
 		return []string{"chrome", "msedge", "brave", "chromium"}
@@ -132,7 +99,6 @@ func browserNames() []string {
 	}
 }
 
-// platformBrowserPaths are the places the browsers live on each platform.
 func platformBrowserPaths() []string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -251,7 +217,6 @@ func Run(ctx context.Context) (*Result, error) {
 	}
 }
 
-// freePort reserves a port for the browser's debugging interface.
 func freePort() (int, error) {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -264,13 +229,6 @@ func freePort() (int, error) {
 	return port, nil
 }
 
-// readSession asks the running browser for its cookies and returns the Google
-// session among them.
-//
-// The check for what counts as a session is the site's own: a session is
-// established when the timestamp cookie and the session id are both there.
-// Anything less is an anonymous page, and an anonymous page is not a
-// credential.
 func readSession(ctx context.Context, port int) (*Result, bool) {
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -315,14 +273,6 @@ func readSession(ctx context.Context, port int) (*Result, bool) {
 	return &Result{CookieHeader: strings.Join(parts, "; "), UserAgent: userAgent}, true
 }
 
-// browserEndpoint reads the browser's debugging endpoint.
-//
-// The browser may have a page open on the site already or not, so the page
-// list is consulted first and the browser's own endpoint is the fallback.
-//
-// sitePrefix narrows the page list to a page on the site the caller is
-// signing in to: a page on another site cannot answer for it, and the
-// browser endpoint cannot evaluate a script in a page's context at all.
 func browserEndpoint(ctx context.Context, port int, sitePrefix string) (userAgent, webSocketURL string) {
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 
@@ -374,7 +324,6 @@ func browserEndpoint(ctx context.Context, port int, sitePrefix string) (userAgen
 	return version.UserAgent, version.WebSocketDebuggerURL
 }
 
-// cdpCall sends one DevTools protocol command and reads its answer.
 func cdpCall(ctx context.Context, webSocketURL, payload string) ([]byte, error) {
 	dialer := websocket.Dialer{HandshakeTimeout: 2 * time.Second}
 	conn, response, err := dialer.DialContext(ctx, webSocketURL, nil)

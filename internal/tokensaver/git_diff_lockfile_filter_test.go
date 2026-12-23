@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// A mixed diff: one lockfile hunk with 200 body lines, one source file whose
-// hunks are the signal the model actually needs.
 func lockfileDiffFixture() string {
 	var b strings.Builder
 	b.WriteString("diff --git a/package-lock.json b/package-lock.json\n")

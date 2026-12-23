@@ -41,18 +41,12 @@ const (
 	musePendingMintMaxTries = 3
 )
 
-// musePendingMint remembers a Meta account token whose device code has
-// already been consumed but whose Model API key mint has not finished. The
-// device code is one-shot: once exchanged it can never be used again, so a
-// failed mint must not force the user through the browser flow again. The
-// next poll reuses the remembered token and retries only the mint.
 type musePendingMint struct {
 	accountToken string
 	mintTries    int
 	createdAt    time.Time
 }
 
-// musePendingMints maps device_code -> musePendingMint.
 var musePendingMints sync.Map
 
 func musePendingMintGet(code string) (musePendingMint, bool) {
@@ -74,8 +68,6 @@ func musePendingMintGet(code string) (musePendingMint, bool) {
 // so they surface to the user immediately.
 var errMuseMintTransient = errors.New("transient mint failure")
 
-// museHeaders are the two headers both Meta endpoints want; without
-// x-api-version the device-code and key endpoints reject the request.
 func museHeaders(extra map[string]string) map[string]string {
 	headers := make(map[string]string, len(extra)+2)
 	headers["Accept"] = "application/json"
@@ -86,7 +78,6 @@ func museHeaders(extra map[string]string) map[string]string {
 	return headers
 }
 
-// museStart asks Meta for a device code.
 func museStart(ctx context.Context) (map[string]any, error) {
 	form := url.Values{"client_id": {museClientID}}
 	data, status, err := postForm(ctx, museDeviceCodeURL, form, museHeaders(map[string]string{
@@ -111,9 +102,6 @@ func museStart(ctx context.Context) (map[string]any, error) {
 	return data, nil
 }
 
-// musePoll trades the approved device code for a Model API key. Meta answers
-// authorization_pending while the user is still in the browser, which the
-// shared poll loop turns back into a "pending" state for the modal.
 func musePoll(ctx context.Context, code string) (deviceTokens, error) {
 	var t deviceTokens
 
@@ -202,9 +190,6 @@ func musePoll(ctx context.Context, code string) (deviceTokens, error) {
 	return t, nil
 }
 
-// museAccountEmail resolves the connection email: prefer the mint response,
-// fall back to the Meta account token's JWT claims. The minted API key
-// itself is not a JWT, so extractEmailFromJWT on it would never work.
 func museAccountEmail(ctx context.Context, key map[string]any, accountToken string) string {
 	if email := strings.ToLower(strings.TrimSpace(strVal(key, "user_email"))); email != "" {
 		return email
@@ -254,8 +239,6 @@ func museMintKey(ctx context.Context, accessToken string) (map[string]any, error
 	return data, nil
 }
 
-// museKeyErrorText renders Meta's error envelope (title + detail, plus the
-// action URL that fixes it) rather than a bare status code.
 func museKeyErrorText(data map[string]any) string {
 	title, detail, action := strVal(data, "title"), strVal(data, "detail"), museActionURL(data)
 	if title == "" && detail == "" {
@@ -268,8 +251,6 @@ func museKeyErrorText(data map[string]any) string {
 	return msg + action
 }
 
-// museActionURL returns the fix-it link Meta attaches to a payment or
-// subscription problem, prefixed so it reads as a message tail.
 func museActionURL(data map[string]any) string {
 	u := strVal(data, "action_url", "require_payment_action_url")
 	if u == "" {

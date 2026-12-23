@@ -6,12 +6,8 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// cliPlaceholderKey is the fake key old clients sent when they could not read
-// the stored one back. It was never a real credential and must never be
-// written into a client config.
 const cliPlaceholderKey = "sk_9router"
 
-// strAny reads the string a config value decodes to, "" otherwise.
 func strAny(v any) string {
 	s, _ := v.(string)
 	return s

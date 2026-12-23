@@ -47,8 +47,6 @@ var codexToolImageModels = map[string]bool{
 	"gpt-image-2.6-sunburst": true,
 }
 
-// codexImageRequest is the OpenAI image shape a caller posts, plus the
-// reference images the Responses content array carries.
 type codexImageRequest struct {
 	Prompt       string   `json:"prompt"`
 	Model        string   `json:"model"`
@@ -86,9 +84,6 @@ type codexImageUsage struct {
 	Reported map[string]any `json:"-"`
 }
 
-// handleCodexImage serves a Codex image generation request through the
-// Responses API, rotating accounts in the same shape as the Antigravity image
-// lane.
 func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	if handlerutil.GetServiceKind(r.Context()) == "" {
 		r = r.WithContext(handlerutil.WithServiceKind(r.Context(), "image"))
@@ -247,18 +242,11 @@ func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-// codexImageToolModel returns the image-generation tool id a Responses call
-// carries for the given request model, or "" when the model answers the
-// Responses call directly (a *-image virtual model).
 func codexImageToolModel(model string) string {
 	_, _, toolModel := codexImageModels(model)
 	return toolModel
 }
 
-// tryCodexNativeEditConn performs one native Images edits attempt. The native
-// endpoint answers a plain JSON body, so there is no stream to parse and no
-// gpt-6-sol fallback: the request carries the image-model id the endpoint
-// expects and the model is fixed for the turn.
 func (h *MediaHandler) tryCodexNativeEditConn(w http.ResponseWriter, r *http.Request, req *codexImageRequest, model, targetURL string, providerCfg *providers.ProviderConfig, apiKey string, client *http.Client, cleanModel string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	payload, err := codexNativeEditBody(model, req)
 	if err != nil {
@@ -314,8 +302,6 @@ func (h *MediaHandler) codexImageUpstreamError(r *http.Request, status int, body
 	return fmt.Errorf("codex image failed with status %d: %s", status, text)
 }
 
-// finishCodexImageConn marks the account used and records the recent request
-// the dashboard shows.
 func (h *MediaHandler) finishCodexImageConn(conn *models.ProviderConnection, cleanModel string) {
 	if h.Repo != nil && conn != nil {
 		h.Repo.UpdateConnectionLastUsed(conn.ID)
@@ -360,8 +346,6 @@ func (h *MediaHandler) recordCodexImageUsage(usage *codexImageUsage, cleanModel 
 	}
 }
 
-// maskMediaAPIKey hides everything but the tail of a key before it reaches the
-// usage table.
 func maskMediaAPIKey(key string) string {
 	if len(key) <= 8 {
 		return key

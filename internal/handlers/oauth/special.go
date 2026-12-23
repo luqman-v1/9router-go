@@ -22,12 +22,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// ---------- cursor: import + auto-import from local state.vscdb ----------
-
 var cursorUUIDPattern = regexp.MustCompile(`^[a-f0-9-]{32,}$`)
 
-// HandleCursorImport validates pasted Cursor token + machine ID and stores it.
-// POST /api/oauth/cursor/import
 func (h *OAuthHandler) HandleCursorImport(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		AccessToken  string `json:"accessToken"`
@@ -112,9 +108,6 @@ func (h *OAuthHandler) HandleCursorImport(w http.ResponseWriter, r *http.Request
 	h.saveSpecialConnection(w, "cursor", connID, name, email, dataMap, nil)
 }
 
-// cursorDpopJWKJSON normalizes an imported DPoP key to the JSON string the
-// connection stores (refreshers receive providerSpecificData flattened to
-// strings), validating it is a P-256 private JWK.
 func cursorDpopJWKJSON(raw any) (string, error) {
 	if raw == nil {
 		return "", nil
@@ -147,8 +140,6 @@ func cursorDpopJWKJSON(raw any) (string, error) {
 	return string(encoded), nil
 }
 
-// HandleCursorAutoImport reads the local Cursor IDE state.vscdb (server host only).
-// GET /api/oauth/cursor/auto-import
 func (h *OAuthHandler) HandleCursorAutoImport(w http.ResponseWriter, r *http.Request) {
 	token, machineID, refreshToken, dpopKey, err := readCursorStateDB()
 	if err != nil {
@@ -291,16 +282,12 @@ func readCursorStateDB() (token, machineID, refreshToken, dpopKey string, err er
 	return "", "", "", "", fmt.Errorf("%s (is Cursor IDE installed and logged in on this host?)", lastErr)
 }
 
-// ---------- kimchi: browser-token flow ----------
-
 var (
 	kimchiAppBase  = "https://app.kimchi.dev"
 	kimchiValidate = "https://api.cast.ai/v1/llm/openai/supported-providers"
 	kimchiUserInfo = "https://app.kimchi.dev/api/v1/me"
 )
 
-// HandleKimchiAuthorize returns the kimchi.dev cli-auth URL.
-// GET /api/oauth/kimchi/authorize
 func (h *OAuthHandler) HandleKimchiAuthorize(w http.ResponseWriter, r *http.Request) {
 	redirectURI := callbackRedirectURI(r)
 	state := r.URL.Query().Get("state")
@@ -315,8 +302,6 @@ func (h *OAuthHandler) HandleKimchiAuthorize(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// HandleKimchiExchange validates the pasted browser token and stores it.
-// POST /api/oauth/kimchi/exchange
 func (h *OAuthHandler) HandleKimchiExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code string `json:"code"`
@@ -387,10 +372,6 @@ func (h *OAuthHandler) HandleKimchiExchange(w http.ResponseWriter, r *http.Reque
 	h.saveSpecialConnection(w, "kimchi", connID, name, email, dataMap, nil)
 }
 
-// ---------- gitlab PAT ----------
-
-// HandleGitlabPAT verifies a Personal Access Token and stores it.
-// POST /api/oauth/gitlab/pat
 func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token   string `json:"token"`
@@ -457,16 +438,12 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 	h.saveSpecialConnection(w, "gitlab", connID, name, email, dataMap, nil)
 }
 
-// ---------- iflow cookie ----------
-
 var iflowCookieHeaders = map[string]string{
 	"Accept": "application/json, text/plain, */*", "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 	"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
 	"Connection": "keep-alive",
 }
 
-// HandleIflowCookie exchanges a platform.iflow.cn BXAuth cookie for an API key.
-// POST /api/oauth/iflow/cookie
 func (h *OAuthHandler) HandleIflowCookie(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Cookie string `json:"cookie"`
@@ -568,7 +545,6 @@ func (h *OAuthHandler) HandleIflowCookie(w http.ResponseWriter, r *http.Request)
 	h.saveSpecialConnection(w, "iflow", connID, name, email, dataMap, nil)
 }
 
-// saveSpecialConnection upserts an oauth-family connection and writes the standard response.
 func (h *OAuthHandler) saveSpecialConnection(w http.ResponseWriter, provider, connID, name, email string, dataMap map[string]any, _ map[string]any) {
 	dataBytes, err := json.Marshal(dataMap)
 	if err != nil {

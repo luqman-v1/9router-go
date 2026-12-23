@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// Credential expiration registry (issue #2679), the Go port of OmniRoute's
-// src/domain/providerExpiration.ts: per-connection expiry tracking so an
-// OAuth token, subscription or credit balance that is about to lapse surfaces
-// on the dashboard before traffic starts failing with 401/402.
-
 // Expiry types: what kind of credential carries the tracked expiry.
 const (
 	ExpiryTypeOAuthToken    = "oauth_token"
@@ -82,11 +77,6 @@ type ConnectionExpiryUpdate struct {
 	StampCheck bool
 }
 
-// UpdateConnectionExpiry writes the registry columns of one connection. The
-// registry is metadata about the credential, not rotation state, so it does
-// not bump updatedAt: the connection must not jump the rotation order
-// (connectionSortOrder tie-breaks on updatedAt) because an operator annotated
-// it, and MergeReconnectOAuthData's guarded writes key on other columns.
 func (r *Repo) UpdateConnectionExpiry(ctx context.Context, id string, u ConnectionExpiryUpdate) error {
 	var sets []string
 	var args []any
@@ -139,9 +129,6 @@ type ConnectionExpiryRow struct {
 	Note        *string
 }
 
-// ListConnectionExpirations reads the registry for every connection. The
-// expiry status is derived at read time (time has moved since the write), so
-// the row carries the stored fields only.
 func (r *Repo) ListConnectionExpirations(ctx context.Context) ([]ConnectionExpiryRow, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, provider, name, expiresAt, expiryType, alertDays, lastChecked, note

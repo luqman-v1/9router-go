@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// Real `pnpm test` (jest runner) output captured on the dev host. The jest
-// family claims npm/jest invocations by command; without `pnpm test` in its
-// command list the output fell through to the generic test path and the
-// failure block was not compacted.
 const npmTestPnpmFixture = `$ jest
 FAIL __tests__/sum.test.js
   ● adds failing numbers

@@ -81,7 +81,6 @@ func TestSettingsSharedForRequestIsFreshPerRequest(t *testing.T) {
 	}
 }
 
-// openSharedReaderTestRepo opens the house test database with a settings table.
 func openSharedReaderTestRepo(t *testing.T) *Repo {
 	t.Helper()
 	database, cleanup := setupTestDB(t)

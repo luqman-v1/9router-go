@@ -69,10 +69,6 @@ func NewViperWithFile(configFile string) *viper.Viper {
 	return v
 }
 
-// syncEnvFromViper populates environment variables that Go's runtime or
-// standard library (such as net/http's ProxyFromEnvironment) reads directly
-// from os.Getenv rather than from Viper. Values already present in the OS
-// environment take precedence.
 func syncEnvFromViper(v *viper.Viper) {
 	if v == nil {
 		return
@@ -151,9 +147,6 @@ func ResolveDataDir() string {
 	return ".9router"
 }
 
-// dataDirFromEnvFile reads DATA_DIR out of the .env next to the binary or in
-// the working directory. Viper owns the file format, so this reuses it rather
-// than hand-parsing KEY=VALUE and drifting from what the server accepted.
 func dataDirFromEnvFile() string {
 	for _, path := range envFileCandidates() {
 		if _, err := os.Stat(path); err != nil {
@@ -172,9 +165,6 @@ func dataDirFromEnvFile() string {
 	return ""
 }
 
-// envFileCandidates lists the .env locations the server itself reads: the one
-// in the working directory, then the one beside the executable so a daemon
-// started from another directory still finds the same config its CLI reports on.
 func envFileCandidates() []string {
 	candidates := []string{".env"}
 	if exe, err := os.Executable(); err == nil {

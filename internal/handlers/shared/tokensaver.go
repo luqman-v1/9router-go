@@ -119,28 +119,24 @@ func NewTokenSaverConfig(rtk, caveman, ponytail bool) *TokenSaverConfig {
 	}
 }
 
-// RTKEnabled reports whether RTK input compression is on.
 func (c *TokenSaverConfig) RTKEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.rtkEnabled
 }
 
-// SetRTK toggles RTK input compression.
 func (c *TokenSaverConfig) SetRTK(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.rtkEnabled = v
 }
 
-// CavemanEnabled reports whether Caveman terse output style is on.
 func (c *TokenSaverConfig) CavemanEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.cavemanEnabled
 }
 
-// CavemanLevel returns the active Caveman level, defaulting to "full".
 func (c *TokenSaverConfig) CavemanLevel() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -150,7 +146,6 @@ func (c *TokenSaverConfig) CavemanLevel() string {
 	return c.cavemanLevel
 }
 
-// SetCaveman toggles Caveman style and optionally sets its level.
 func (c *TokenSaverConfig) SetCaveman(v bool, level ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -160,18 +155,11 @@ func (c *TokenSaverConfig) SetCaveman(v bool, level ...string) {
 	}
 }
 
-// cavemanScopeSetting is one scoped override of the Caveman switch (nil =
-// inherit) and level ("" = inherit).
 type cavemanScopeSetting struct {
 	enabled *bool
 	level   string
 }
 
-// CavemanScoped reports the effective Caveman switch and level for one key and
-// model. Each field falls back through model scope, key scope, then the global
-// Caveman fields, so a scoped level with no scoped switch keeps the switch of
-// the scope below it. Model scopes are exact ids or a trailing-"*" prefix
-// pattern, longest match first.
 func (c *TokenSaverConfig) CavemanScoped(keyID, model string) (enabled bool, level string) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -213,9 +201,6 @@ func (c *TokenSaverConfig) keyScope(keyID string) cavemanScopeSetting {
 	return c.cavemanScoped["key:"+keyID]
 }
 
-// resolveCavemanScopes copies settings.cavemanScopes into the runtime map,
-// lower-cased so a model id typed in any case resolves. A scope that names
-// neither field is dropped: it would override nothing.
 func resolveCavemanScopes(s *db.SettingsData) map[string]cavemanScopeSetting {
 	if s == nil || len(s.CavemanScopes) == 0 {
 		return nil
@@ -234,14 +219,12 @@ func resolveCavemanScopes(s *db.SettingsData) map[string]cavemanScopeSetting {
 	return out
 }
 
-// PonytailEnabled reports whether Ponytail lazy dev code style is on.
 func (c *TokenSaverConfig) PonytailEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.ponytailEnabled
 }
 
-// PonytailLevel returns the active Ponytail level, defaulting to "full".
 func (c *TokenSaverConfig) PonytailLevel() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -251,7 +234,6 @@ func (c *TokenSaverConfig) PonytailLevel() string {
 	return c.ponytailLevel
 }
 
-// SetPonytail toggles Ponytail style and optionally sets its level.
 func (c *TokenSaverConfig) SetPonytail(v bool, level ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -261,14 +243,12 @@ func (c *TokenSaverConfig) SetPonytail(v bool, level ...string) {
 	}
 }
 
-// ADHDEnabled reports whether ADHD action-first output style is on.
 func (c *TokenSaverConfig) ADHDEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.adhdEnabled
 }
 
-// ADHDLevel returns the active ADHD level, defaulting to "full".
 func (c *TokenSaverConfig) ADHDLevel() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -278,7 +258,6 @@ func (c *TokenSaverConfig) ADHDLevel() string {
 	return c.adhdLevel
 }
 
-// SetADHD toggles ADHD style and optionally sets its level.
 func (c *TokenSaverConfig) SetADHD(v bool, level ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -288,28 +267,24 @@ func (c *TokenSaverConfig) SetADHD(v bool, level ...string) {
 	}
 }
 
-// SystemPromptEnabled reports whether global system prompt injection is on.
 func (c *TokenSaverConfig) SystemPromptEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.systemPromptEnabled
 }
 
-// SystemPromptPrefix returns the text that must lead the system prompt.
 func (c *TokenSaverConfig) SystemPromptPrefix() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.systemPromptPrefix
 }
 
-// SystemPromptSuffix returns the text that must end the system prompt.
 func (c *TokenSaverConfig) SystemPromptSuffix() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.systemPromptSuffix
 }
 
-// SetSystemPrompt updates both slots atomically.
 func (c *TokenSaverConfig) SetSystemPrompt(enabled bool, prefix, suffix string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -318,9 +293,6 @@ func (c *TokenSaverConfig) SetSystemPrompt(enabled bool, prefix, suffix string) 
 	c.systemPromptSuffix = suffix
 }
 
-// ActiveSystemPromptPairs returns the example turns of the active custom
-// prompt preset, or nil when no preset is active: a legacy single prompt
-// injects no pairs, exactly as before.
 func (c *TokenSaverConfig) ActiveSystemPromptPairs() []tokensaver.PromptPair {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -341,28 +313,24 @@ func (c *TokenSaverConfig) ActiveSystemPromptPairs() []tokensaver.PromptPair {
 	return pairs
 }
 
-// InjectionGuardEnabled reports whether the prompt-injection detector is on.
 func (c *TokenSaverConfig) InjectionGuardEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.injectionGuardEnabled
 }
 
-// SetInjectionGuard toggles the prompt-injection detector.
 func (c *TokenSaverConfig) SetInjectionGuard(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.injectionGuardEnabled = v
 }
 
-// SemanticCacheEnabled reports whether prompt/response caching is active.
 func (c *TokenSaverConfig) SemanticCacheEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.semanticCacheEnabled
 }
 
-// SemanticCacheTTL returns cached response lifetime in minutes.
 func (c *TokenSaverConfig) SemanticCacheTTL() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -372,7 +340,6 @@ func (c *TokenSaverConfig) SemanticCacheTTL() int {
 	return c.semanticCacheTTL
 }
 
-// SemanticCacheMaxEntries returns max entries capacity.
 func (c *TokenSaverConfig) SemanticCacheMaxEntries() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -382,21 +349,18 @@ func (c *TokenSaverConfig) SemanticCacheMaxEntries() int {
 	return c.semanticCacheMaxEntries
 }
 
-// SetSemanticCache toggles the prompt/response cache.
 func (c *TokenSaverConfig) SetSemanticCache(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.semanticCacheEnabled = v
 }
 
-// Snapshot returns all current values.
 func (c *TokenSaverConfig) Snapshot() (rtk, caveman, ponytail bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.rtkEnabled, c.cavemanEnabled, c.ponytailEnabled
 }
 
-// RTKConfig returns the current RTKConfig snapshot.
 func (c *TokenSaverConfig) RTKConfig() tokensaver.RTKConfig {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -420,14 +384,12 @@ func (c *TokenSaverConfig) RTKConfig() tokensaver.RTKConfig {
 	}
 }
 
-// CavemanAutoClarity reports whether auto-clarity bypass is enabled.
 func (c *TokenSaverConfig) CavemanAutoClarity() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.cavemanAutoClarity
 }
 
-// CavemanLanguage returns the target language for Caveman prompts.
 func (c *TokenSaverConfig) CavemanLanguage() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -437,21 +399,18 @@ func (c *TokenSaverConfig) CavemanLanguage() string {
 	return c.cavemanLanguage
 }
 
-// CavemanInputMode reports whether input prompt pre-compression is enabled.
 func (c *TokenSaverConfig) CavemanInputMode() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.cavemanInputMode
 }
 
-// CavemanPreserveKeywords returns custom keywords that should not be stripped.
 func (c *TokenSaverConfig) CavemanPreserveKeywords() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.cavemanPreserveKeywords
 }
 
-// UpdateFromSettings updates TokenSaverConfig fields from a database SettingsData struct.
 func (c *TokenSaverConfig) UpdateFromSettings(s *db.SettingsData) {
 	if s == nil {
 		return
@@ -543,82 +502,66 @@ func (c *TokenSaverConfig) UpdateFromSettings(s *db.SettingsData) {
 	}
 }
 
-// ReaAllowEnabled reports whether REA allow mode is on.
 func (c *TokenSaverConfig) ReaAllowEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.reaAllowEnabled
 }
 
-// SetReaAllow toggles REA allow mode.
 func (c *TokenSaverConfig) SetReaAllow(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reaAllowEnabled = v
 }
 
-// DedupEnabled reports whether cross-turn tool-output deduplication is on.
 func (c *TokenSaverConfig) DedupEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.toolDedupEnabled
 }
 
-// SetDedup toggles cross-turn tool-output deduplication.
 func (c *TokenSaverConfig) SetDedup(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.toolDedupEnabled = v
 }
 
-// CompactEnabled reports whether context compaction by model budget is on.
 func (c *TokenSaverConfig) CompactEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.compactEnabled
 }
 
-// SetCompact toggles context compaction by model budget.
 func (c *TokenSaverConfig) SetCompact(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.compactEnabled = v
 }
 
-// SafeCleanupEnabled reports whether the lossless whitespace fold and
-// duplicate-system-message cleanup is on.
 func (c *TokenSaverConfig) SafeCleanupEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.safeCleanupEnabled
 }
 
-// SetSafeCleanup toggles the safe deterministic cleanup stage.
 func (c *TokenSaverConfig) SetSafeCleanup(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.safeCleanupEnabled = v
 }
 
-// PromptCacheEnabled reports whether the exact-match response cache is armed.
-// It is deliberately independent of SemanticCacheEnabled: an operator who
-// wants byte-identical answers replayed without a provider call should not
-// have to accept similarity matching to get it.
 func (c *TokenSaverConfig) PromptCacheEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.promptCacheEnabled
 }
 
-// SetPromptCache toggles the exact-match response cache.
 func (c *TokenSaverConfig) SetPromptCache(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.promptCacheEnabled = v
 }
 
-// ClaudeCacheTTL returns the head-anchor prompt-cache window for Claude
-// requests. An unknown or unset value reads as "5m" (the default marker).
 func (c *TokenSaverConfig) ClaudeCacheTTL() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -628,31 +571,24 @@ func (c *TokenSaverConfig) ClaudeCacheTTL() string {
 	return translator.ClaudeCacheTTL5m
 }
 
-// HeadroomEnabled reports whether in-flight compression is switched on.
 func (c *TokenSaverConfig) HeadroomEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.headroomEnabled
 }
 
-// HeadroomEndpoint returns the proxy URL and deadline to use for one request.
-// A zero deadline means the caller should fall back to the client's default.
 func (c *TokenSaverConfig) HeadroomEndpoint() (string, int) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.headroomURL, c.headroomTimeoutMs
 }
 
-// HeadroomEngineName returns the selected compression engine, normalized. The
-// built-in engine is returned for an empty or unrecognized value, so a caller
-// never has to know what a settings row left the field as.
 func (c *TokenSaverConfig) HeadroomEngineName() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return headroom.NormalizeEngine(c.headroomEngine)
 }
 
-// SetAll sets all flags atomically.
 func (c *TokenSaverConfig) SetAll(rtk, caveman, ponytail bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

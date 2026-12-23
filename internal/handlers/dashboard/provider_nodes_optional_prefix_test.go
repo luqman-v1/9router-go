@@ -7,23 +7,6 @@ import (
 	"testing"
 )
 
-// The dashboard lets an operator skip the prefix on an anthropic/openai
-// compatible node, and fills it for them rather than leaving it blank: a blank
-// prefix would publish the node's models under its own id — 31 to 59
-// characters in front of every model id — which is the length problem the
-// optional field exists to avoid.
-//
-// The fill runs once, on write, and is stored like any other prefix. It is
-// never re-derived on read: a prefix that changed under a stored combo would
-// orphan every "<prefix>/<model>" that names this node.
-//
-// custom-embedding keeps the requirement — its catalog is addressed as
-// `<prefix>/<model>` everywhere and a blank prefix would make two embedding
-// nodes indistinguishable.
-
-// shortEnoughForAModelID is the property this fill exists for. The two
-// fallbacks it replaces are far longer: a generated uuid tail is 36
-// characters, and the composed node id is 31 to 59.
 func shortEnoughForAModelID(t *testing.T, prefix string) {
 	t.Helper()
 	if len(prefix) > maxDerivedPrefixLength {

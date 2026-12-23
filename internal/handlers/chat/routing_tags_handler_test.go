@@ -10,11 +10,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Tag-based connection routing end to end (issue #2677). This file only
-// names pre-existing symbols, so on a base tree it compiles and the first
-// test fails behaviourally: the priority-0 untagged connection serves the
-// tagged request because the base selection never reads metadata.tags.
-
 func TestChatCompletionsRoutingTagsPickTaggedConnection(t *testing.T) {
 	euUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -698,10 +698,6 @@ func TestGeminiClientInlineTextAttachmentSizeBoundary(t *testing.T) {
 	}
 }
 
-// renderChatBlocks flattens a message's content into one "kind:value" string
-// per block, in order, so a table can name the exact sequence the parts must
-// produce: a plain-string content is a single text block, the way a
-// text-only message has always travelled.
 func renderChatBlocks(t *testing.T, content any) []string {
 	t.Helper()
 	switch v := content.(type) {

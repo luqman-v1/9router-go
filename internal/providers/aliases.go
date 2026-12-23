@@ -237,8 +237,6 @@ func GetProviderAlias(providerID string) string {
 	return providerID
 }
 
-// reservedPrefixesOnce memoizes the set: both maps are package-level literals
-// that never change after init, and callers are on the request path.
 var reservedPrefixesOnce = sync.OnceValue(func() map[string]struct{} {
 	reserved := make(map[string]struct{}, len(KnownProviders)+len(ProviderAliasMap))
 	for id := range KnownProviders {

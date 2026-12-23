@@ -130,7 +130,6 @@ func InjectSystemPrompt(body []byte, prompt string) ([]byte, bool) {
 		return body, false
 	}
 
-	// OpenAI Responses API: top-level instructions string field
 	if instructions, ok := req["instructions"].(string); ok {
 		if hasPrompt(instructions, prompt) {
 			return body, false
@@ -201,11 +200,10 @@ func hasPrompt(haystack, prompt string) bool {
 // instructions themselves — which is a silent loss of context, not a format
 // conversion (upstream open-sse/rtk/systemInject.js:138-150 does the same).
 func injectChatSystemPrompt(req map[string]any, arr []any, prompt string) ([]byte, bool) {
-	// Clone to avoid mutating original
+
 	clone := make([]any, len(arr))
 	copy(clone, arr)
 
-	// Find existing system or developer role message
 	for i, m := range clone {
 		msg, ok := m.(map[string]any)
 		if !ok {
@@ -239,7 +237,6 @@ func injectChatSystemPrompt(req map[string]any, arr []any, prompt string) ([]byt
 		return marshalBody(req)
 	}
 
-	// No system message: insert at position 0
 	newMsg := map[string]any{"role": "system", "content": prompt}
 	req["messages"] = append([]any{newMsg}, clone...)
 	return marshalBody(req)
@@ -296,8 +293,6 @@ func injectResponsesSystemPrompt(req map[string]any, arr []any, prompt string) (
 	return marshalBody(req)
 }
 
-// newResponsesSystemItem builds the system turn used when the conversation
-// carries none yet.
 func newResponsesSystemItem(prompt string) map[string]any {
 	return map[string]any{
 		"type":    "message",
@@ -306,16 +301,11 @@ func newResponsesSystemItem(prompt string) map[string]any {
 	}
 }
 
-// responsesItemType reads an item's `type`. A missing type means a bare Chat
-// turn, which this injector must never adopt: it has no item contract, and
-// rewriting it is what produced the 400 in issue #307.
 func responsesItemType(item map[string]any) string {
 	t, _ := item["type"].(string)
 	return t
 }
 
-// responsesContentHasPrompt reports whether an item's content already carries
-// the prompt, whether it is a plain string or a block array.
 func responsesContentHasPrompt(content any, prompt string) bool {
 	if s, ok := content.(string); ok {
 		return hasPrompt(s, prompt)
@@ -336,9 +326,6 @@ func responsesContentHasPrompt(content any, prompt string) bool {
 	return false
 }
 
-// appendResponsesPrompt adds the prompt to a message item's content, accepting
-// either shape the item may already carry and always leaving a block array
-// behind — a bare string is what Codex rejects as `input[0].content`.
 func appendResponsesPrompt(item map[string]any, prompt string) map[string]any {
 	block := map[string]any{"type": "input_text", "text": prompt}
 	switch content := item["content"].(type) {
@@ -355,8 +342,6 @@ func appendResponsesPrompt(item map[string]any, prompt string) map[string]any {
 	return item
 }
 
-// claudeCodeIdentityPrefix opens every Claude Code identity line, in both the
-// CLI and the Agent SDK spelling.
 const claudeCodeIdentityPrefix = "You are Claude Code"
 
 // InjectSystemPromptClaude adds a system prompt to a Claude Messages-format
@@ -430,7 +415,6 @@ func InjectSystemPromptClaude(body []byte, prompt string) ([]byte, bool) {
 	return out, true
 }
 
-// toMessageArray extracts []any from a JSON value that might be an array.
 func toMessageArray(v any) []any {
 	if v == nil {
 		return nil

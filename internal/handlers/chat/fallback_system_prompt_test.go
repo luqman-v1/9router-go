@@ -93,8 +93,6 @@ func TestApplyTokenSavers_SystemPromptEmptySlots(t *testing.T) {
 	}
 }
 
-// firstSystemText flattens whichever system-prompt shape was written, so the
-// assertions do not depend on key order.
 func firstSystemText(t *testing.T, body []byte, claudeNative bool) string {
 	t.Helper()
 	var req map[string]any

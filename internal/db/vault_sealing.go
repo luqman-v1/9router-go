@@ -98,8 +98,6 @@ func (r *Repo) sealConnectionData(ctx context.Context, id, data string) (string,
 	return string(redacted), nil
 }
 
-// mergeExistingSecretSlot copies previously sealed SlotSecret keys into dst
-// only when dst does not already supply a replacement value.
 func (r *Repo) mergeExistingSecretSlot(id string, dst map[string]any) {
 	secretWrapped, secretCt, _, _ := r.GetConnectionSealed(id, SlotSecret)
 	if secretWrapped == "" || secretCt == "" {
@@ -120,11 +118,6 @@ func (r *Repo) mergeExistingSecretSlot(id string, dst map[string]any) {
 	}
 }
 
-// openConnectionData re-injects the sealed credentials into a data payload. A
-// slot that fails to decrypt is left sealed and logged, and the payload is
-// still returned with whatever did open — one bad row must never take the other
-// connections down with it, and the row keeps its ciphertext for a later retry
-// once the right key is back.
 func (r *Repo) openConnectionData(id, data string, sealed [6]string) string {
 	v := r.Vault()
 	if v == nil {
@@ -177,8 +170,6 @@ func (r *Repo) openConnectionData(id, data string, sealed [6]string) string {
 	return string(merged)
 }
 
-// connSecretFields returns the whitelisted credential names present in a data
-// payload with a non-empty string value (including nested providerSpecificData secret fields).
 func connSecretFields(data string) []string {
 	fields, ok := decodeObject(data)
 	if !ok {
@@ -202,7 +193,6 @@ func connSecretFields(data string) []string {
 	return found
 }
 
-// takeSlotFields reports the non-empty string credentials for one slot.
 func takeSlotFields(fields map[string]any, slot string) (payload map[string]any, taken bool) {
 	for name, value := range fields {
 		s, isString := value.(string)
@@ -217,9 +207,6 @@ func takeSlotFields(fields map[string]any, slot string) (payload map[string]any,
 	return payload, payload != nil
 }
 
-// decodeObject parses a JSON object payload. Anything else (empty, a scalar, a
-// list, malformed) returns ok=false so the caller leaves the row alone rather
-// than mangling a shape it does not understand.
 func decodeObject(raw string) (map[string]any, bool) {
 	if raw == "" {
 		return nil, false
@@ -231,12 +218,6 @@ func decodeObject(raw string) (map[string]any, bool) {
 	return fields, true
 }
 
-// hydrate re-injects sealed credentials into a connection's data payload.
-//
-// It costs one extra SELECT per row and only when the vault is enabled; a
-// plaintext install reads exactly as before. The sealed columns may be absent
-// on a database built by an older fixture, which is why a failed query
-// degrades to "no sealed credentials" instead of failing the read.
 func (r *Repo) hydrate(conn *models.ProviderConnection) {
 	if conn == nil || !r.sealingEnabled() {
 		return
@@ -244,7 +225,6 @@ func (r *Repo) hydrate(conn *models.ProviderConnection) {
 	conn.Data = r.openConnectionData(conn.ID, conn.Data, r.sealedPairFor(conn.ID))
 }
 
-// sealedPairFor reads all three sealed column pairs for one row.
 func (r *Repo) sealedPairFor(id string) (sealed [6]string) {
 	row := r.db.QueryRowContext(context.Background(), `SELECT `+sealedColumns+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
 	if err := row.Scan(&sealed[0], &sealed[1], &sealed[2], &sealed[3], &sealed[4], &sealed[5]); err != nil {
@@ -253,23 +233,12 @@ func (r *Repo) sealedPairFor(id string) (sealed [6]string) {
 	return sealed
 }
 
-// sealOnWrite moves any plaintext credential in data into the sealed columns
-// and returns the payload to store. Writers call it once the row exists, so a
-// create is insert-then-seal and an update is seal-then-write. A vault-less
-// install gets data back unchanged and issues no statement at all.
 func (r *Repo) sealOnWrite(ctx context.Context, id, data string) (string, error) {
 	return r.sealConnectionData(ctx, id, data)
 }
 
-// sealedColumnsUpdate is the fixed SET list that writes every sealed column pair
-// in one statement, in slot order. A writer that seals prepares all three pairs
-// up front so the row's sealed state can be persisted in the same guarded
-// UPDATE as the JSON payload it belongs to.
 const sealedColumnsUpdate = `secretWrappedDEK = ?, secretCiphertext = ?, tokenWrappedDEK = ?, tokenCiphertext = ?, refreshWrappedDEK = ?, refreshCiphertext = ?`
 
-// rawConnectionSnapshot reads a row's stored data and sealed column pairs
-// without hydrating, so a caller can pin the exact on-disk state a guarded
-// UPDATE was prepared against. A missing row returns an error.
 func (r *Repo) rawConnectionSnapshot(ctx context.Context, id string) (data string, sealed [6]string, err error) {
 	row := r.db.QueryRowContext(ctx, `SELECT data, `+sealedColumns+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
 	if err = row.Scan(&data, &sealed[0], &sealed[1], &sealed[2], &sealed[3], &sealed[4], &sealed[5]); err != nil {
@@ -278,20 +247,11 @@ func (r *Repo) rawConnectionSnapshot(ctx context.Context, id string) (data strin
 	return data, sealed, nil
 }
 
-// preparedSeal is the write-free result of sealing a payload: the redacted JSON
-// to store in data and the three sealed column pairs to store alongside it.
-// prepareSeal performs no database writes, so a caller can revalidate the row
-// and persist the result in one guarded statement.
 type preparedSeal struct {
 	data       string
 	sealedPair [6]string
 }
 
-// prepareSeal seals the whitelisted credentials in data without writing
-// anything. It returns the redacted JSON and the sealed column values a
-// persist step must store together. A vault-less install returns data unchanged
-// with the row's current sealed pair, so persisting it writes the columns back
-// as they were read.
 func (r *Repo) prepareSeal(id, data string) (preparedSeal, error) {
 	out := preparedSeal{data: data}
 	out.sealedPair = r.sealedPairFor(id)
@@ -372,7 +332,6 @@ func (r *Repo) prepareSeal(id, data string) (preparedSeal, error) {
 	return out, nil
 }
 
-// setSealedPairSlot writes one slot's sealed pair into the fixed-width array.
 func (r *Repo) setSealedPairSlot(pair *[6]string, slot, wrapped, ciphertext string) {
 	cols, known := slotColumns[slot]
 	if !known {

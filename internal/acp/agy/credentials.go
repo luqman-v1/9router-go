@@ -42,8 +42,6 @@ func NewAccountDir(root string) (*AccountDir, error) {
 	return &AccountDir{Root: abs}, nil
 }
 
-// WriteCredentials atomically writes agy's file-backed OAuth credential. The
-// payload shape matches agy 1.5.9's FileTokenStorage (sidkang/agy-acp reference).
 func (d *AccountDir) WriteCredentials(creds Credentials) error {
 	if creds.AccessToken == "" || creds.RefreshToken == "" {
 		return fmt.Errorf("incomplete credentials: access and refresh tokens are required")
@@ -89,8 +87,6 @@ func (d *AccountDir) WriteCredentials(creds Credentials) error {
 	return nil
 }
 
-// Clear removes credential material from the account dir once a turn ends.
-// The directory itself is kept so repeated spawns can reuse the layout.
 func (d *AccountDir) Clear() error {
 	appDataDir := filepath.Join(d.Root, ".gemini", "antigravity-cli")
 	for _, p := range []string{

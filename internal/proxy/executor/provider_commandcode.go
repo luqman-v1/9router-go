@@ -327,5 +327,3 @@ func forwardCommandcodeOnce(ctx context.Context, w http.ResponseWriter, req *Req
 	}
 	return handleCommandcodeStream(w, req, resp.Body, model)
 }
-
-// ForwardOpencode handles requests for opencode (free tier).

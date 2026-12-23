@@ -19,9 +19,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// fakeFreePiAds stands in for the ad network: it serves a creative, records the
-// pixel fetch, and counts impression posts. Every count here backs an assertion
-// that the gateway did NOT fabricate a view.
 type fakeFreePiAds struct {
 	srv *httptest.Server
 
@@ -86,8 +83,6 @@ func (f *fakeFreePiAds) counts() (pixel, impression int32) {
 	return atomic.LoadInt32(&f.pixelHits), atomic.LoadInt32(&f.impressionHits)
 }
 
-// adsTestEnv is a dashboard handler wired to a real in-memory database holding
-// one free-pi connection pointing at the fake ad network.
 type adsTestEnv struct {
 	handler *DashboardHandler
 	connID  string
@@ -122,12 +117,10 @@ func newAdsTestEnv(t *testing.T, ads *fakeFreePiAds, mutate func(*atomic.Bool)) 
 	return &adsTestEnv{handler: NewDashboardHandler(repo, nil), connID: "conn-ads"}
 }
 
-// freePiAdResponse mirrors the GET /api/free-pi/ad envelope.
 type freePiAdResponse struct {
 	Ad *freePiAd `json:"ad"`
 }
 
-// decodeJSONInto unmarshals a response body, failing the test on malformed JSON.
 func decodeJSONInto(t *testing.T, raw []byte, into any) {
 	t.Helper()
 	if err := json.Unmarshal(raw, into); err != nil {
@@ -135,7 +128,6 @@ func decodeJSONInto(t *testing.T, raw []byte, into any) {
 	}
 }
 
-// jsonBody encodes a request payload for httptest.
 func jsonBody(payload map[string]any) io.Reader {
 	raw, _ := json.Marshal(payload)
 	return bytes.NewReader(raw)
@@ -283,8 +275,6 @@ func TestFreePiAd_UnknownConnectionIs404(t *testing.T) {
 	}
 }
 
-// --- allowlist ------------------------------------------------------------
-
 // TestFreePiAdURLAllowed pins the SSRF guard. imp_url is upstream-supplied and we
 // fetch it server-side, so anything off the allowlisted hosts must be refused —
 // including an allowlisted name worn as a suffix by a lookalike domain.
@@ -338,8 +328,6 @@ func TestFreePiReportImpression_RefusesForeignPixel(t *testing.T) {
 		t.Errorf("impressions = %d, want 0 — an unmeasurable view must not be claimed", impression)
 	}
 }
-
-// --- pending table --------------------------------------------------------
 
 func TestFreePiPendingAdsAreBounded(t *testing.T) {
 	freePiResetAdsForTest()
@@ -417,8 +405,6 @@ func TestFreePiAdsTolerateAnEmptySessionID(t *testing.T) {
 		t.Fatalf("freePiFetchAd with no session id: %v", err)
 	}
 }
-
-// --- background prefetch ---------------------------------------------------
 
 // TestFreePiPrefetchWarmsTheCacheAndReports pins the zero-click decision: the
 // pass fetches a creative, stores it warm, and fires the impression
@@ -522,9 +508,6 @@ func TestHandleGetFreePiAdServesTheWarmCreative(t *testing.T) {
 	}
 }
 
-// countingConnectionReader wraps a repo and counts the calls the prefetch makes,
-// so a regression back to one read per row fails a test instead of passing
-// silently (AGENTS.md §4.A).
 type countingConnectionReader struct {
 	providerConnectionReader
 	byIDCalls int32

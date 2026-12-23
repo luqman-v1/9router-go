@@ -143,7 +143,7 @@ func compileRegexSafe(pat string) *regexp.Regexp {
 	// generic filter. Upstream anchors with /m precisely so it does not.
 	re, err := regexp.Compile("(?im)" + pat)
 	if err != nil {
-		// Fallback without prefix
+
 		re, err = regexp.Compile(pat)
 		if err != nil {
 			return nil
@@ -227,7 +227,6 @@ func LoadFilters() []*RTKFilter {
 			loadedFilters = append(loadedFilters, f)
 		}
 
-		// Sort by Priority descending, then ID ascending
 		sort.Slice(loadedFilters, func(i, j int) bool {
 			if loadedFilters[i].Priority != loadedFilters[j].Priority {
 				return loadedFilters[i].Priority > loadedFilters[j].Priority
@@ -257,13 +256,13 @@ func GetFilterCatalog(cfg RTKConfig) []FilterInfo {
 
 // IsFilterEnabled checks if a filter is enabled according to category settings and filter ID overrides.
 func IsFilterEnabled(f *RTKFilter, cfg RTKConfig) bool {
-	// 1. Check explicit per-filter override if present
+
 	if cfg.Filters != nil {
 		if enabled, exists := cfg.Filters[f.ID]; exists {
 			return enabled
 		}
 	}
-	// 2. Fall back to category enabled status
+
 	return isCatEnabled(cfg, f.Category)
 }
 
@@ -281,17 +280,8 @@ func IsFilterEnabled(f *RTKFilter, cfg RTKConfig) bool {
 // Detection is therefore done on the payload itself: anything that parses as
 // JSON is passed through untouched.
 
-// reStructuredJSON matches a complete JSON document spanning the whole input.
 var reStructuredJSON = regexp.MustCompile(`\A\s*[[{][\s\S]*[\]}]\s*\z`)
 
-// isStructuredOutput reports whether text is a single JSON document, i.e. the
-// kind of payload a line-based filter would corrupt.
-//
-// The check stays deliberately permissive. This gate exists so a body v2 would
-// reject still reaches the model intact rather than being filtered line by
-// line, so duplicate names and invalid UTF-8 must not fail it; IsValid rejects both
-// by default. AllowDuplicateNames and AllowInvalidUTF8 restore what a lenient
-// reader accepts, leaving only genuine syntax errors to reject the payload.
 func isStructuredOutput(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if !reStructuredJSON.MatchString(trimmed) {
@@ -300,20 +290,8 @@ func isStructuredOutput(text string) bool {
 	return jsontext.Value(trimmed).IsValid(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 }
 
-// reHTTPStatusLine matches the status line of a curl-style exchange dump.
 var reHTTPStatusLine = regexp.MustCompile(`(?m)^HTTP/\d(?:\.\d)? \d{3}`)
 
-// isHTTPExchangeJSON reports whether text is an HTTP exchange (a status line
-// and headers) whose body is a JSON document.
-//
-// The structured-output gate above only fires when the whole payload is one
-// JSON document, so a curl dump — headers plus a JSON body — falls through to
-// the curl filter, whose include patterns keep the status line and the lines
-// starting with `{` or `<`. Every other body line is a data line, so a
-// pretty-printed JSON body is cut down to its opening brace and the model gets
-// a payload that no longer parses. The same rationale as isStructuredOutput
-// applies to the body half of an exchange, so it is detected on the body:
-// anything after the first blank line that parses as JSON passes through.
 func isHTTPExchangeJSON(text string) bool {
 	if !reHTTPStatusLine.MatchString(text) {
 		return false
@@ -331,11 +309,6 @@ func isHTTPExchangeJSON(text string) bool {
 
 var reBlankLineSeparator = regexp.MustCompile(`\r?\n\r?\n`)
 
-// commandGatedFilter returns the loaded filter with the given id when the
-// command-known lane names its commands and the filter is enabled — the gate
-// a JSON filter file provides for a Go-side stage. An empty command never
-// gates: these stages are command-scoped, so content alone (a Read of a
-// saved report) stays intact.
 func commandGatedFilter(id, command string, cfg RTKConfig) *RTKFilter {
 	if strings.TrimSpace(command) == "" {
 		return nil
@@ -417,7 +390,6 @@ func MatchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
 		return nil
 	}
 
-	// Phase 1: Try command matching if command is provided
 	if trimmedCmd != "" {
 		for _, f := range filters {
 			if !IsFilterEnabled(f, cfg) {
@@ -446,7 +418,7 @@ func MatchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
 		if !IsFilterEnabled(f, cfg) {
 			continue
 		}
-		// Skip generic-output in first pass so specific filters match first
+
 		if f.ID == "generic-output" {
 			continue
 		}
@@ -460,7 +432,6 @@ func MatchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
 		}
 	}
 
-	// Fall back to generic-output if enabled
 	for _, f := range filters {
 		if f.ID == "generic-output" && IsFilterEnabled(f, cfg) {
 			return f
@@ -480,7 +451,6 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 		curr = reAnsi.ReplaceAllString(curr, "")
 	}
 
-	// matchOutput check
 	if len(f.MatchOutputs) > 0 {
 		for _, mo := range f.MatchOutputs {
 			if mo.Pattern.MatchString(curr) {
@@ -497,7 +467,6 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 	origLineCount := len(rawLines)
 	lines := rawLines
 
-	// 1. Drop patterns
 	if len(f.DropPatterns) > 0 {
 		filtered := make([]string, 0, len(lines))
 		for _, line := range lines {
@@ -515,7 +484,6 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 		lines = filtered
 	}
 
-	// 2. Include patterns (severity lines bypass drop if includePatterns specified)
 	if len(f.IncludePatterns) > 0 {
 		kept := make([]string, 0, len(lines))
 		for _, line := range lines {
@@ -539,7 +507,6 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 		}
 	}
 
-	// 3. Collapse patterns (collapse duplicates matching collapse patterns)
 	if len(f.CollapsePatterns) > 0 {
 		seen := make(map[string]bool)
 		collapsed := make([]string, 0, len(lines))
@@ -563,7 +530,6 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 		lines = collapsed
 	}
 
-	// 4. Per-filter deduplicate
 	if f.Deduplicate {
 		joined := strings.Join(lines, "\n")
 		if deduped, did := DeduplicateLines(joined); did {
@@ -572,7 +538,6 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 		}
 	}
 
-	// 5. Line truncation (smart truncation using filter's maxLines or config maxLines)
 	effMaxLines := f.MaxLines
 	if effMaxLines <= 0 || (maxLinesLimit > 0 && maxLinesLimit < effMaxLines) {
 		effMaxLines = maxLinesLimit

@@ -110,13 +110,6 @@ func SSECopyFormat(w http.ResponseWriter, upstream io.Reader, flusher http.Flush
 	}
 }
 
-// sseCopier forwards raw SSE bytes while tracking line boundaries. It exists
-// because the previous blind passthrough had two defects: it honored [DONE]
-// as a raw substring (so "[DONE]" inside content cut the stream early), and
-// it forwarded a bare [DONE] with no terminal frame, which strict clients
-// (Oh My Pi) reject with "stream closed before a finish_reason was received".
-// Line tracking honors the sentinel only as a real event line, so a terminal
-// frame can be injected ahead of it.
 type sseCopier struct {
 	w           http.ResponseWriter
 	flusher     http.Flusher
@@ -162,8 +155,6 @@ type sseCopier struct {
 	format SSEClientFormat
 }
 
-// feed observes a raw read, forwards complete lines, and holds back the
-// trailing unterminated fragment for the next read.
 func (c *sseCopier) feed(chunk []byte) error {
 	c.observe(chunk)
 	data := chunk
@@ -187,9 +178,6 @@ func (c *sseCopier) feed(chunk []byte) error {
 	return c.hold(data)
 }
 
-// hold retains an unterminated line fragment. Over-long fragments stream
-// their head through: a real sentinel line is short, so an over-long
-// fragment is mid-line content by construction.
 func (c *sseCopier) hold(frag []byte) error {
 	if len(frag) == 0 {
 		return nil
@@ -204,15 +192,6 @@ func (c *sseCopier) hold(frag []byte) error {
 	return nil
 }
 
-// writeEvents forwards lines that all end with '\n'. The first real [DONE]
-// sentinel line ends the stream: when no terminal frame preceded it, a
-// `finish_reason: "stop"` frame is injected first. Bytes after the sentinel
-// are dropped — nothing valid follows [DONE].
-//
-// Provider-injected error lines are swallowed, not relayed, so a dead
-// downstream never masquerades as content. Forwarding stays line-at-a-time:
-// segStart only ever trails already-written bytes, so the first content byte
-// is flushed exactly as fast as before (no holdback).
 func (c *sseCopier) writeEvents(complete []byte) error {
 	start, segStart := 0, 0
 	for start < len(complete) {
@@ -251,10 +230,6 @@ func (c *sseCopier) writeEvents(complete []byte) error {
 	return c.writeRaw(complete[segStart:])
 }
 
-// patchLine repairs one complete data line (including its terminator): the
-// configured patchers rewrite the payload first (e.g. the reasoning-alias
-// lift), then the tool-call id fill runs on the result. Returns the rebuilt
-// line when anything changed.
 func (c *sseCopier) patchLine(line []byte) ([]byte, bool) {
 	trimmed := bytes.TrimLeft(line, " \t")
 	if !bytes.HasPrefix(trimmed, []byte("data:")) {
@@ -370,10 +345,6 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 	return true
 }
 
-// inbandFailure converts a recorded provider error into the turn failure the
-// fallback layer locks on — but only when the stream carried no completion.
-// A nil return keeps every healthy stream (and every completed turn) exactly
-// as successful as before.
 func (c *sseCopier) inbandFailure() error {
 	if c.seenInbandError && !c.hasTerminal {
 		return UpstreamFailure(c.inbandCode, c.inbandMsg)
@@ -487,8 +458,6 @@ func (c *sseCopier) abort(cause error) {
 	c.hasDone = true
 }
 
-// observe records terminal tokens from raw bytes, including tokens split
-// across two reads via the rolling tail window.
 func (c *sseCopier) observe(chunk []byte) {
 	if !c.sawToolCall && sseCarriesToolCall(chunk) {
 		c.sawToolCall = true
@@ -530,8 +499,6 @@ func (c *sseCopier) observe(chunk []byte) {
 	c.tailLen += len(chunk)
 }
 
-// writeRaw writes bytes and flushes, tracking trailing newlines for event
-// separation.
 func (c *sseCopier) writeRaw(p []byte) error {
 	if len(p) == 0 {
 		return nil
@@ -546,8 +513,6 @@ func (c *sseCopier) writeRaw(p []byte) error {
 	return nil
 }
 
-// ensureBlank emits the newlines needed so the next frame starts a fresh SSE
-// event instead of merging with the prior line.
 func (c *sseCopier) ensureBlank() error {
 	switch c.trailingNL {
 	case 0:
@@ -579,7 +544,3 @@ func (c *sseCopier) noteWritten(p []byte) {
 	}
 	c.trailingNL = trail
 }
-
-// ssePayloadIsDone reports whether a single SSE line is the [DONE] sentinel:
-// either a bare "[DONE]" line or a `data:` line whose payload is "[DONE]".
-// A "[DONE]" substring inside JSON content is not a sentinel.

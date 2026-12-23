@@ -56,8 +56,6 @@ func cursorAgentMCPCallFrame(callID, name string) []byte {
 	return cursorWrapFrame(pbLenField(cursorServerExec, exec))
 }
 
-// cursorReadConnectFrame reads one envelope frame off the client's request
-// body stream (the duplex direction).
 func cursorReadConnectFrame(t *testing.T, br *bufio.Reader) (flags byte, payload []byte) {
 	t.Helper()
 	hdr := make([]byte, 5)

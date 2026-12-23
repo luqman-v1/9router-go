@@ -54,9 +54,6 @@ func (r *qwencloudLaneRecorder) reset() {
 	r.path, r.authz, r.apiKeyHead, r.version, r.body = "", "", "", "", nil
 }
 
-// seedQwenCloudConn stores one QwenCloud connection, the shape a real Token
-// Plan key has: no baseUrl of its own, so every lane URL belongs to the
-// provider's registry host.
 func seedQwenCloudConn(t *testing.T, h *ChatHandler) *ConnectionData {
 	t.Helper()
 	keyData := map[string]any{"apiKey": "sk-sp-qwencloud"}
@@ -75,8 +72,6 @@ func seedQwenCloudConn(t *testing.T, h *ChatHandler) *ConnectionData {
 	return connData
 }
 
-// withQwenCloudRegistryHost points the registry's three qwencloud endpoints at
-// rec's test server and restores them afterwards.
 func withQwenCloudRegistryHost(t *testing.T, rec *qwencloudLaneRecorder) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(rec.handler))

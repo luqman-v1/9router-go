@@ -246,7 +246,6 @@ func fragsMatch(p *patternCapability, lower string) bool {
 	return true
 }
 
-// matchPattern checks if a string matches a glob pattern (only supports * as wildcard)
 func matchPattern(pattern, s string) bool {
 	matched, err := path.Match(strings.ToLower(pattern), strings.ToLower(s))
 	if err != nil {

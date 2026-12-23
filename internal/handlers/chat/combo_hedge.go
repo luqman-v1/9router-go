@@ -24,20 +24,12 @@ var comboHedgeDelay = 15 * time.Second
 // ends it in the background.
 const comboHedgeDrain = 5 * time.Second
 
-// The slots a raced request can occupy. The undecided state is what leaves the
-// gate transparent for a member that never races.
 const (
 	comboHedgeUndecided = -1
 	comboHedgePrimary   = 0
 	comboHedgeHedge     = 1
 )
 
-// comboHedgeArms reports whether the delayed hedge may run for a member:
-// streaming, a next member exists in this pass, and the hedge window fits
-// inside the member's first-response budget. That budget is what bounds the
-// loser, and Pro arms the race on exactly this condition (combo.js useHedge:
-// hedgeDelayMs > 0 && hedgeDelayMs < attemptBudgetMs && a next member
-// exists).
 func comboHedgeArms(isStream bool, i, members int, budget time.Duration) bool {
 	return isStream && i+1 < members && budget > 0 && comboHedgeDelay < budget
 }
@@ -76,15 +68,11 @@ func newComboHedgeRace(base http.ResponseWriter, cancelPrimary context.CancelFun
 	}
 }
 
-// comboHedgeMember is one raced member's view of the gate. Each member writes
-// through its own face, so the gate can tell the winner from the loser.
 type comboHedgeMember struct {
 	race   *comboHedgeRace
 	member int
 }
 
-// memberHeader hands each raced member its own header map, the same shape
-// comboResponseTimeout uses for its candidates.
 func (r *comboHedgeRace) memberHeader(member int) http.Header {
 	if member == comboHedgeHedge {
 		return r.hedgeHeader
@@ -92,8 +80,6 @@ func (r *comboHedgeRace) memberHeader(member int) http.Header {
 	return r.primaryHeader
 }
 
-// copyHeadersLocked relays the winning member's headers into the base response
-// before the first byte is written; r.mu must be held.
 func (r *comboHedgeRace) copyHeadersLocked(member int) {
 	base := r.base.Header()
 	for key, values := range r.memberHeader(member) {
@@ -160,19 +146,14 @@ func (r *comboHedgeRace) cancelOther(member int) {
 	}
 }
 
-// primaryWriter is the face the member already in flight writes through.
 func (r *comboHedgeRace) primaryWriter() http.ResponseWriter {
 	return comboHedgeMember{race: r, member: comboHedgePrimary}
 }
 
-// hedgeWriter is the face the hedged member writes through.
 func (r *comboHedgeRace) hedgeWriter() http.ResponseWriter {
 	return comboHedgeMember{race: r, member: comboHedgeHedge}
 }
 
-// arm starts the hedge: it waits out the delay, then runs the next member
-// under its own budget. A member that answers first cancels this one before
-// its request is even sent.
 func (r *comboHedgeRace) arm(parent context.Context, budget time.Duration, run func(context.Context)) {
 	r.mu.Lock()
 	if r.armed {
@@ -205,13 +186,6 @@ func (r *comboHedgeRace) hedge(ctx context.Context, budget time.Duration, run fu
 	run(budgetCtx)
 }
 
-// settle ends the race from the candidate's side and reports whether the next
-// member was actually spent, so the caller can skip it instead of sending the
-// same request twice. A hedge still inside its delay window has sent nothing,
-// so it is cancelled at once and the entry advances as usual — Pro's
-// raceWithHedge returns the same way once every started member has settled.
-// One that did start is waited for, because it may still answer the client,
-// and its own budget bounds that wait.
 func (r *comboHedgeRace) settle() bool {
 	r.mu.Lock()
 	launched, started := r.launched, r.started
@@ -230,8 +204,6 @@ func (r *comboHedgeRace) settle() bool {
 	}
 }
 
-// stop is the deferred counterpart of settle for the paths that leave the
-// entry early: whatever the race still runs is cancelled and waited for.
 func (r *comboHedgeRace) stop() {
 	r.mu.Lock()
 	launched := r.launched
@@ -246,9 +218,6 @@ func (r *comboHedgeRace) stop() {
 	}
 }
 
-// abort ends a race that must not run: a custom JSON node is a business call
-// whose operation may not be repeated, so a second member may never be sent
-// beside it.
 func (r *comboHedgeRace) abort() {
 	r.cancelHedgeFn()
 	r.mu.Lock()
@@ -265,9 +234,6 @@ func (r *comboHedgeRace) isArmed() bool {
 	return r.armed
 }
 
-// wonByHedge reports that the hedged member answered first: the client
-// already has its stream, so this candidate's output is discarded and nothing
-// it did may cool an account — it never served a byte.
 func (r *comboHedgeRace) wonByHedge() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

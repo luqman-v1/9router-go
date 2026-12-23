@@ -12,14 +12,6 @@ import (
 	"9router/proxy/internal/handlerutil"
 )
 
-// Variants: one prompt attached to a custom name backed by exactly one
-// provider/model. The name answers through a generated single-member combo of
-// the same name, so a request for the variant injects its prompt while the raw
-// model id never does. There is no UI: these are the API surface the issue
-// specifies, and the dashboard keeps the Svelte combos and prompt screens it
-// already has.
-
-// HandleCreateVariant handles POST /api/variants.
 func (h *DashboardHandler) HandleCreateVariant(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -75,10 +67,6 @@ func (h *DashboardHandler) HandleCreateVariant(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "name": name})
 }
 
-// HandleUpdateVariant handles PUT /api/variants/{name}. Every field is
-// optional: a rename moves the name (and the combo it answers to), a new
-// backing rewrites the combo's single member, a new prompt replaces the
-// injected text. The combo stays in sync inside the same transaction.
 func (h *DashboardHandler) HandleUpdateVariant(w http.ResponseWriter, r *http.Request) {
 	current := strings.TrimSpace(getURLParam(r, "name"))
 	if current == "" {
@@ -137,8 +125,6 @@ func (h *DashboardHandler) HandleUpdateVariant(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "name": newName})
 }
 
-// HandleDeleteVariant handles DELETE /api/variants/{name}. The generated
-// combo goes with it.
 func (h *DashboardHandler) HandleDeleteVariant(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(getURLParam(r, "name"))
 	if name == "" {

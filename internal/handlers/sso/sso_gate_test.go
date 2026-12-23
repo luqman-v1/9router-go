@@ -10,9 +10,6 @@ import (
 	"testing"
 )
 
-// wantFingerprint mirrors the gate's hash independently: SHA-256 over the
-// normalized field values joined by newlines, so the test proves the
-// recorded value rather than re-deriving it from the code under test.
 func wantFingerprint(parts ...string) string {
 	normalized := make([]string, 0, len(parts))
 	for _, part := range parts {
@@ -22,9 +19,6 @@ func wantFingerprint(parts ...string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// newFakeOIDCProvider serves a discovery document and a token endpoint that
-// rejects the fake authorization code with invalid_grant, which is how the
-// probe reads "the client secret was accepted".
 func newFakeOIDCProvider(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()

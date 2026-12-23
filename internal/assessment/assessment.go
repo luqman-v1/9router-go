@@ -1,15 +1,3 @@
-// Package assessment implements the connection assessment engine (issue
-// #2683, OmniRoute src/domain/assessment): it probes provider/model pairs
-// through the chat lane, categorizes what each model is good at, and
-// self-heals routing state from measured verdicts so the dashboard shows
-// health the gateway measured rather than what the catalog promises.
-//
-// The package is deliberately engine-only: it owns the probe contract
-// (levels, budgets, verdict classification, percentiles) and delegates the
-// transport to a ProbeDispatch the caller wires to the chat lane, and
-// persistence to a Store the caller wires to the database. Nothing here
-// runs on the request hot path — a run is started by the dashboard's
-// assess endpoint or a future scheduler.
 package assessment
 
 import (
@@ -139,7 +127,6 @@ func DefaultConfig() Config {
 	}
 }
 
-// Timeout bounds one probe as a time.Duration, with the default applied.
 func (c Config) Timeout() time.Duration {
 	if c.ProbeTimeoutMs <= 0 {
 		return 30 * time.Second
@@ -147,7 +134,6 @@ func (c Config) Timeout() time.Duration {
 	return time.Duration(c.ProbeTimeoutMs) * time.Millisecond
 }
 
-// Interval is the pacing gap between probes, with the default applied.
 func (c Config) Interval() time.Duration {
 	if c.ProbeIntervalMs < 0 {
 		return 0
@@ -224,8 +210,6 @@ type Store interface {
 	UpsertAssessment(ctx context.Context, a ModelAssessment) error
 }
 
-// probeBody builds one probe's chat-completions body. Deterministic so a
-// repeated probe reuses the same bytes end to end.
 func probeBody(model string, level ProbeLevel) string {
 	payload := map[string]any{
 		"model":      model,
@@ -306,8 +290,6 @@ func truncateErr(s string) string {
 	return s
 }
 
-// percentile returns the p-th percentile of values, ceil-indexed the way the
-// OmniRoute assessor reads it, 0 for no values.
 func percentile(values []int64, p int) int64 {
 	if len(values) == 0 {
 		return 0

@@ -9,9 +9,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// seedOrderedConnections inserts connections in the given order. Each row gets
-// priority i+1 unless the priorities map overrides it; a nil override value
-// leaves the row NULL, which is how legacy/imported rows look.
 func seedOrderedConnections(t *testing.T, repo *Repo, provider string, seedOrder []string, priorities map[string]*int) {
 	t.Helper()
 	for i, id := range seedOrder {
@@ -31,8 +28,6 @@ func seedOrderedConnections(t *testing.T, repo *Repo, provider string, seedOrder
 	}
 }
 
-// rankedPool reads the pool back and asserts it carries a distinct contiguous
-// 1..N sequence — the invariant that makes a tied pair recoverable.
 func rankedPool(t *testing.T, repo *Repo, provider string) ([]string, map[string]int) {
 	t.Helper()
 	conns, err := repo.GetProviderConnections(provider, false)
@@ -254,5 +249,49 @@ func TestUpdateConnectionData_LeavesOtherColumnsAlone(t *testing.T) {
 	}
 	if got.Data != `{"apiKey":"sk-new"}` {
 		t.Errorf("data = %q, want the refreshed payload", got.Data)
+	}
+}
+
+func TestReorderProviderConnectionsBetween_SwapsAcrossHiddenRows(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	// Pool order a,b,c,d; the visible Active tab shows [a, c, d] because b is
+	// hidden on the Error tab. Clicking a's down chevron must swap with c,
+	// not walk a past b.
+	seedOrderedConnections(t, repo, "reorder-test", []string{"a", "b", "c", "d"}, nil)
+
+	if err := repo.ReorderProviderConnectionsBetween("reorder-test", "a", "c"); err != nil {
+		t.Fatalf("ReorderProviderConnectionsBetween() error = %v", err)
+	}
+
+	order, _ := rankedPool(t, repo, "reorder-test")
+	want := []string{"c", "b", "a", "d"}
+	if !slices.Equal(order, want) {
+		t.Errorf("pool order = %v, want %v", order, want)
+	}
+}
+
+func TestReorderProviderConnectionsBetween_RejectsUnknownPeer(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	seedOrderedConnections(t, repo, "provider-a", []string{"a", "b"}, nil)
+	seedOrderedConnections(t, repo, "provider-b", []string{"x"}, nil)
+
+	if err := repo.ReorderProviderConnectionsBetween("provider-a", "a", "x"); err == nil {
+		t.Error("target from another provider: expected an error, got nil")
+	}
+	if err := repo.ReorderProviderConnectionsBetween("provider-a", "a", "ghost"); err == nil {
+		t.Error("unknown target: expected an error, got nil")
+	}
+	if err := repo.ReorderProviderConnectionsBetween("provider-a", "a", "a"); err == nil {
+		t.Error("target equals source: expected an error, got nil")
+	}
+
+	// A rejected swap must leave the pool untouched.
+	order, _ := rankedPool(t, repo, "provider-a")
+	if !slices.Equal(order, []string{"a", "b"}) {
+		t.Errorf("pool order = %v, want [a b] (rejected swaps must not move rows)", order)
 	}
 }

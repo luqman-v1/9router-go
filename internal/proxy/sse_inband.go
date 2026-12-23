@@ -69,11 +69,6 @@ func InbandErrorFailure(line []byte) error {
 	return UpstreamFailure(errorEnvelopeStatus(bytes.TrimSpace(env.Error)), msg)
 }
 
-// preOutputQuotaCodes are the structured billing codes that make a 200
-// stream's first frame credential-scoped: the account's budget is spent,
-// which is no verdict on the model or the request, so the combo can
-// rotate to the next account (issue #1774). "insufficient_points" is
-// AutoClaw's spelling of the same verdict (its points buckets).
 var preOutputQuotaCodes = []string{"insufficient_quota", "credit_balance_exhausted", "insufficient_points"}
 
 // ErrStreamingPreOutputQuota reports a 200 stream whose first frame was a
@@ -134,8 +129,6 @@ func InbandBillingQuotaCode(line []byte) string {
 	return ""
 }
 
-// jsonStringValue reads a JSON string member; any other shape (a number,
-// an object) reads as "".
 func jsonStringValue(raw jsontext.Value) string {
 	var s string
 	if err := json.Unmarshal(raw, &s, handlerutil.UpstreamBody); err != nil {
@@ -144,10 +137,6 @@ func jsonStringValue(raw jsontext.Value) string {
 	return s
 }
 
-// isEventErrorLine reports a standalone `event: error` label line. The label
-// carries no payload itself; the following data line holds the error object
-// DetectInbandSSEError reads. Swallowing the label alongside its data line
-// keeps the client from seeing a dangling event with no data.
 func isEventErrorLine(line []byte) bool {
 	rest, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("event:"))
 	if !ok {
@@ -156,10 +145,6 @@ func isEventErrorLine(line []byte) bool {
 	return string(bytes.TrimSpace(rest)) == "error"
 }
 
-// inbandPayload extracts the JSON document from one SSE line, or nil when
-// the line cannot carry an error event. The `"error"` substring check is a
-// cheap prefilter only; the JSON parse in parseInbandError is authoritative,
-// so content that merely mentions the word error never matches.
 func inbandPayload(line []byte) []byte {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 || trimmed[0] == ':' {
@@ -184,7 +169,6 @@ func inbandPayload(line []byte) []byte {
 	return payload
 }
 
-// inbandEnvelope reads only the fields that decide failure.
 type inbandEnvelope struct {
 	Error jsontext.Value `json:"error"`
 	// Responses-API lanes (Codex) report a failed turn as `response.failed`
@@ -198,9 +182,6 @@ type inbandEnvelope struct {
 	Type jsontext.Value `json:"type"`
 }
 
-// inbandErrorObject reads the failure detail out of an error object. Code
-// and Status stay raw: providers disagree on the key and on number-vs-string,
-// and httpStatusFromJSON normalizes both.
 type inbandErrorObject struct {
 	Message string         `json:"message"`
 	Type    string         `json:"type"`
@@ -208,9 +189,6 @@ type inbandErrorObject struct {
 	Status  jsontext.Value `json:"status"`
 }
 
-// parseInbandError classifies the payload inbandPayload extracted. Any
-// present non-null `error` value fails the turn, even one whose shape is
-// unknown — no successful stream ever carries an `error` key.
 func parseInbandError(payload []byte) (int, string, bool) {
 	var env inbandEnvelope
 	if err := json.Unmarshal(payload, &env, handlerutil.UpstreamBody); err != nil {
@@ -258,9 +236,6 @@ func parseInbandError(payload []byte) (int, string, bool) {
 	return inbandStatusCode(obj.Code, obj.Status), inbandMessage(msg), true
 }
 
-// responsesNestedError returns the raw `error` member of a Responses-API
-// envelope's `response` object, or nil. `{"response":null}` and a response
-// without an error both read as "no failure".
 func responsesNestedError(raw jsontext.Value) jsontext.Value {
 	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
@@ -274,8 +249,6 @@ func responsesNestedError(raw jsontext.Value) jsontext.Value {
 	return bytes.TrimSpace(resp.Error)
 }
 
-// inbandMessage words the gateway error, keeping the provider text for
-// diagnosis and classification.
 func inbandMessage(providerMsg string) string {
 	if strings.TrimSpace(providerMsg) == "" {
 		return InbandStreamErrorMessage
@@ -295,8 +268,6 @@ func inbandStatusCode(candidates ...jsontext.Value) int {
 	return defaultInbandErrorStatus
 }
 
-// httpStatusFromJSON reads an HTTP status from a JSON number or numeric
-// string. Anything outside 400-599 is not a usable error status here.
 func httpStatusFromJSON(raw []byte) int {
 	if len(raw) == 0 {
 		return 0

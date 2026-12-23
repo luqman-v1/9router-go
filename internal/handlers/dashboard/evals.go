@@ -19,31 +19,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// Eval runner (issue #2682): golden-set suites of prompt/expected-output cases
-// executed against configured models, with exact | contains | regex | custom
-// match strategies. A case is dispatched as an ordinary chat completion
-// through the engine's own handler (the playground path), so routing, fallback
-// and usage accounting stay the production paths. A failing case never aborts
-// the suite: it is graded failed with its error recorded, and the run
-// continues.
-
-// evalDefaultCaseModel is the model a case is sent to when it names none and
-// the run targets "suite defaults" (OmniRoute's EVAL_DEFAULT_CASE_MODEL).
 const evalDefaultCaseModel = "gpt-4o"
 
-// evalMaxRegexPattern bounds a regex expectation before compilation. Go's RE2
-// is linear-time (the safe-regex catastrophic-backtracking guard has no Go
-// counterpart to port), so the remaining guards are the size cap and compile
-// rejection of patterns RE2 cannot express (backreferences, lookarounds).
 const evalMaxRegexPattern = 512
 
-// evalMaxActualSnippet caps the echoed model output in a verdict, matching
-// OmniRoute's 240-character actualSnippet.
 const evalMaxActualSnippet = 240
 
-// evaluateEvalCase grades one case's actual output against its expectation.
-// A strategy that cannot be executed grades failed with an error verdict, never
-// a silent pass.
 func evaluateEvalCase(c db.EvalCase, output string) db.EvalCaseResult {
 	start := time.Now()
 	res := db.EvalCaseResult{CaseID: c.ID, CaseName: c.Name}
@@ -82,9 +63,6 @@ func evaluateEvalCase(c db.EvalCase, output string) db.EvalCaseResult {
 	return res
 }
 
-// evalCaptureWriter buffers one synthetic chat turn so the run can grade the
-// body instead of forwarding it. The chat lane type-asserts http.Flusher with
-// an ok-check, so the minimal writer is enough for a stream:false turn.
 type evalCaptureWriter struct {
 	header http.Header
 	status int
@@ -106,8 +84,6 @@ func (w *evalCaptureWriter) Write(p []byte) (int, error) {
 	return w.body.Write(p)
 }
 
-// evalSuiteView is one suite as the API returns it: the suite plus its case
-// count (the dashboard listing never re-counts).
 type evalSuiteView struct {
 	db.EvalSuite
 	CaseCount int `json:"caseCount"`
@@ -117,8 +93,6 @@ func newEvalSuiteView(s *db.EvalSuite) evalSuiteView {
 	return evalSuiteView{EvalSuite: *s, CaseCount: len(s.Cases)}
 }
 
-// HandleGetEvals handles GET /api/evals: every builtin suite, every persisted
-// custom suite, and the most recent runs.
 func (h *DashboardHandler) HandleGetEvals(w http.ResponseWriter, r *http.Request) {
 	suites := make([]evalSuiteView, 0, 8)
 	for _, s := range builtinEvalSuites() {
@@ -144,7 +118,6 @@ func (h *DashboardHandler) HandleGetEvals(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// HandleGetEvalSuite handles GET /api/evals/suites/{id}.
 func (h *DashboardHandler) HandleGetEvalSuite(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if s := getBuiltinEvalSuite(id); s != nil {
@@ -163,8 +136,6 @@ func (h *DashboardHandler) HandleGetEvalSuite(w http.ResponseWriter, r *http.Req
 	handlerutil.WriteJSON(w, http.StatusOK, newEvalSuiteView(s))
 }
 
-// HandleSaveEvalSuite handles POST /api/evals/suites. A custom suite may never
-// shadow a builtin id, and the case contract is enforced by the db layer.
 func (h *DashboardHandler) HandleSaveEvalSuite(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID          string        `json:"id"`
@@ -189,7 +160,6 @@ func (h *DashboardHandler) HandleSaveEvalSuite(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, newEvalSuiteView(saved))
 }
 
-// HandleDeleteEvalSuite handles DELETE /api/evals/suites/{id}.
 func (h *DashboardHandler) HandleDeleteEvalSuite(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if getBuiltinEvalSuite(id) != nil {
@@ -208,7 +178,6 @@ func (h *DashboardHandler) HandleDeleteEvalSuite(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
-// evalRunSummary is the aggregate block of a run response.
 type evalRunSummary struct {
 	Total    int `json:"total"`
 	Passed   int `json:"passed"`
@@ -216,15 +185,11 @@ type evalRunSummary struct {
 	PassRate int `json:"passRate"`
 }
 
-// evalRunResponse is the POST /api/evals/run response: the persisted run plus
-// its summary block.
 type evalRunResponse struct {
 	*db.EvalRun
 	Summary evalRunSummary `json:"summary"`
 }
 
-// HandleRunEvalSuite handles POST /api/evals/run. The body is
-// {suiteId, target?: {type: suite-default|model|combo, id?}, apiKeyId?}.
 func (h *DashboardHandler) HandleRunEvalSuite(w http.ResponseWriter, r *http.Request) {
 	if h.ChatH == nil {
 		handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "chat engine unavailable")
@@ -370,9 +335,6 @@ func (h *DashboardHandler) HandleRunEvalSuite(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// executeEvalCase sends one case as a chat completion through the engine's own
-// handler and returns the model's text output, the wall time, and a non-empty
-// error string when the turn did not produce a gradable answer.
 func (h *DashboardHandler) executeEvalCase(r *http.Request, c db.EvalCase, targetType, targetID string, key *models.APIKey) (m struct {
 	output   string
 	duration int64
@@ -440,9 +402,6 @@ func (h *DashboardHandler) executeEvalCase(r *http.Request, c db.EvalCase, targe
 	return m
 }
 
-// evalExtractChatOutput pulls the assistant text out of a chat-completions
-// response body: choices[0].message.content as a string, or as an array of
-// content parts joined by newline.
 func evalExtractChatOutput(body []byte) string {
 	var payload struct {
 		Choices []struct {
@@ -472,8 +431,6 @@ func evalExtractChatOutput(body []byte) string {
 	}
 }
 
-// evalExtractErrorMessage reads an error body the way the dashboard does:
-// error.message, then message, then a bare HTTP status.
 func evalExtractErrorMessage(body string, status int) string {
 	var payload struct {
 		Error *struct {

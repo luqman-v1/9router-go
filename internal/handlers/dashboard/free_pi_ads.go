@@ -56,15 +56,11 @@ const (
 	freePiAdsTimeout = 8 * time.Second
 )
 
-// freePiAdClient is the HTTP client for the ad endpoints. Same proxy-aware
-// transport as the quota reader, for the same reason: a sandbox or corporate
-// proxy otherwise turns every call into an opaque transport error.
 var freePiAdClient = &http.Client{
 	Transport: proxy.NewFallbackTransport(http.DefaultTransport),
 	Timeout:   freePiAdsTimeout,
 }
 
-// freePiCreative is the renderable part of an ad.
 type freePiCreative struct {
 	Title    string `json:"title,omitempty"`
 	Body     string `json:"body,omitempty"`
@@ -72,8 +68,6 @@ type freePiCreative struct {
 	ImageURL string `json:"imageUrl,omitempty"`
 }
 
-// freePiAd is one ad as served by GET /ads/next?slot=banner. Only AdID and
-// ClickToken are needed to report the impression; the rest is for rendering.
 type freePiAd struct {
 	AdID string `json:"adId"`
 	// ClickToken is deliberately not serialised: the impression is reported
@@ -87,8 +81,6 @@ type freePiAd struct {
 	FetchedAt  time.Time      `json:"-"`
 }
 
-// freePiOriginFromBase maps a connection's base URL to the API root, so a
-// relayed or stubbed endpoint serves its own ads rather than reaching production.
 func freePiOriginFromBase(baseURL string) string {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	for _, suffix := range []string{"/v1/chat/completions", "/chat/completions", "/v1"} {
@@ -102,11 +94,6 @@ func freePiOriginFromBase(baseURL string) string {
 	return base
 }
 
-// freePiAdURLValidator is the guard applied to an ad's tracking pixel before it
-// is fetched. A var so a test can point the pixel at a local server without
-// weakening the rule: production always runs freePiAdURLAllowed, whose behaviour
-// is pinned exhaustively by TestFreePiAdURLAllowed, and
-// TestFreePiReportImpression_RefusesForeignPixel proves the guard is consulted.
 var freePiAdURLValidator = freePiAdURLAllowed
 
 // freePiAdURLAllowed reports whether an ad's tracking pixel may be fetched.
@@ -268,7 +255,6 @@ func freePiReportImpression(ctx context.Context, token, baseURL, sessionID strin
 	return nil
 }
 
-// freePiFirePixel sends the Gravity impression pixel.
 func freePiFirePixel(ctx context.Context, impURL string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, impURL, nil)
 	if err != nil {

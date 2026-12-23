@@ -348,9 +348,6 @@ var creditMessageOnlyProviders = map[string]bool{
 	"bai":         true,
 }
 
-// creditMessageOnlyProvider reports whether provider is allowed to earn a quota
-// verdict on a 400 from its message alone. An openai-compatible node qualifies
-// by prefix only — never by substring, so "my-openai-compatible-clone" does not.
 func creditMessageOnlyProvider(provider string) bool {
 	if provider == "" {
 		return false
@@ -367,9 +364,6 @@ func creditMessageOnlyProvider(provider string) bool {
 	return false
 }
 
-// classifyErrorWithQuotaGate is the rule loop, with the 400 quota reading
-// already decided: when quotaOn400 is false the Quota rules are skipped for
-// this status and the loop can only answer with a non-quota rule.
 func classifyErrorWithQuotaGate(statusCode int, errorText string, backoffLevel int, provider string, quotaOn400 bool) ErrorClassification {
 	if provider != "" {
 		provider = ResolveAlias(provider)
@@ -404,9 +398,6 @@ func classifyErrorWithQuotaGate(statusCode int, errorText string, backoffLevel i
 	}
 }
 
-// matchRules walks one rule table and returns the first rule that matches.
-// A rule's text wins over its status, and the first matching rule in the
-// table wins over every later one.
 func matchRules(rules []ErrorRule, lowerError string, statusCode, backoffLevel int, quotaOn400 bool) (ErrorClassification, bool) {
 	for _, rule := range rules {
 		// Text-based match (substring, case-insensitive)

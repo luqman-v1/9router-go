@@ -357,8 +357,6 @@ func TestSemanticCache_InvalidateByModelAndPrefix(t *testing.T) {
 	}
 }
 
-// entriesSpyStore counts Entries() calls; the body-cloning path a dashboard
-// listing must not take.
 type entriesSpyStore struct {
 	*LRUStore
 	entriesCalls int

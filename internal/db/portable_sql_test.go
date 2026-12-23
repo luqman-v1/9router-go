@@ -90,7 +90,6 @@ func TestPortableSQL(t *testing.T) {
 	}
 }
 
-// findRepoRoot walks up from the current directory until it finds go.mod.
 func findRepoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()

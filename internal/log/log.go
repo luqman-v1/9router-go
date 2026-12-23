@@ -1,14 +1,3 @@
-// Package log provides a structured logger with levels and context tracing for the 9router proxy.
-//
-// Usage:
-//
-//	log.Info("combo", "Model failed", "provider", provider, "model", model)
-//	log.InfoCtx(ctx, "chat", "Processing request", "model", model)
-//	log.Warn("auth", "Invalid key", "key", log.MaskSecret(key))
-//	log.Error("stream", "Connection error", "err", err)
-//
-// Levels are controlled via LOG_LEVEL env var: debug, info (default), warn, error.
-// Format is controlled via LOG_FORMAT env var: text (default), json.
 package log
 
 import (
@@ -24,14 +13,6 @@ import (
 	"time"
 )
 
-// Console log capture: an in-process ring buffer plus live subscribers, so the
-// dashboard can stream server log output. Mirrors the Next translator
-// console-logs contract (buffer + SSE with init/line/lines/clear events).
-//
-// Each entry carries the level and arrival time the emitter already knew. The
-// dashboard used to re-parse rendered text to guess a level and fell back to
-// green for anything it did not recognise, which is why untagged output all
-// read as the same success green.
 const (
 	consoleMaxLines = 200
 	consoleBufSize  = 256
@@ -48,9 +29,6 @@ type ConsoleEntry struct {
 	Line  string
 }
 
-// MarshalJSON emits the compact {time,level,line} shape the dashboard reads.
-// Hand-rolled because encoding/json/v2 on a time.Time would marshal the whole
-// struct's exported shape instead of the wire contract.
 func (e ConsoleEntry) MarshalJSON() ([]byte, error) {
 	b := make([]byte, 0, len(e.Line)+64)
 	b = append(b, `{"time":`...)
@@ -70,10 +48,8 @@ type consoleEvent struct {
 	entry ConsoleEntry
 }
 
-// Kind returns the event kind ("line" or "clear").
 func (e consoleEvent) Kind() string { return e.kind }
 
-// Entry returns the captured line for "line" events.
 func (e consoleEvent) Entry() ConsoleEntry { return e.entry }
 
 var (
@@ -83,11 +59,8 @@ var (
 	consoleNext int
 )
 
-// ansiSGR matches ANSI SGR escape sequences emitted when logging to a terminal.
 var ansiSGR = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
-// stripANSI removes ANSI color codes so terminal escape sequences do not leak
-// into the dashboard console viewer. Mirrors the Next consoleLogBuffer.
 func stripANSI(line string) string {
 	if !strings.Contains(line, "\x1b[") {
 		return line
@@ -95,9 +68,6 @@ func stripANSI(line string) string {
 	return ansiSGR.ReplaceAllString(line, "")
 }
 
-// captureConsole appends a formatted line to the ring buffer and fans it out
-// to live subscribers without blocking the logger. The level comes from the
-// emitter, so the dashboard never has to infer it from rendered text.
 func captureConsole(l Level, raw string) {
 	entry := ConsoleEntry{Time: time.Now(), Level: l, Line: stripANSI(raw)}
 	consoleMu.Lock()
@@ -204,8 +174,6 @@ var (
 	colorEnabled bool
 )
 
-// String returns the canonical lowercase level name ("debug", "info", "warn",
-// "error"). The console wire contract and LevelString share one vocabulary.
 func (l Level) String() string {
 	for name, lv := range levelNames {
 		if lv == l {

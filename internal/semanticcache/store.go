@@ -54,8 +54,6 @@ func NewLRUStore(maxEntries int, ttl time.Duration) *LRUStore {
 	}
 }
 
-// Get returns the cached entry for key, or false if missing or expired.
-// Clones ResponseBody to prevent data races across goroutines.
 func (s *LRUStore) Get(_ context.Context, key string) (Entry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,7 +75,6 @@ func (s *LRUStore) Get(_ context.Context, key string) (Entry, bool) {
 	return clone, true
 }
 
-// Put adds or updates an entry for key, evicting the least recently used if full.
 func (s *LRUStore) Put(_ context.Context, key string, e Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,7 +102,6 @@ func (s *LRUStore) Put(_ context.Context, key string, e Entry) error {
 	return nil
 }
 
-// Delete removes an entry by key.
 func (s *LRUStore) Delete(_ context.Context, key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -118,7 +114,6 @@ func (s *LRUStore) Delete(_ context.Context, key string) bool {
 	return true
 }
 
-// RecordHit increments hit counter and tokens saved for a key.
 func (s *LRUStore) RecordHit(_ context.Context, key string, tokensSaved int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -130,7 +125,6 @@ func (s *LRUStore) RecordHit(_ context.Context, key string, tokensSaved int64) {
 	}
 }
 
-// Entries returns active (non-expired) entries in the store.
 func (s *LRUStore) Entries() []Entry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -149,12 +143,6 @@ func (s *LRUStore) Entries() []Entry {
 	return res
 }
 
-// EntryMetas returns active (non-expired) entries without cloning ResponseBody.
-//
-// The returned entries alias the stored bodies, which are immutable after Put
-// (Put clones on write; Get clones out; RecordHit only touches counters), so
-// sharing them is race-free. A listing over the store's limits (1000 entries ×
-// 512 KiB) otherwise transiently clones up to ~512 MB under the lock.
 func (s *LRUStore) EntryMetas() []Entry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -171,7 +159,6 @@ func (s *LRUStore) EntryMetas() []Entry {
 	return res
 }
 
-// InvalidateByModel removes all entries matching the given model name.
 func (s *LRUStore) InvalidateByModel(_ context.Context, model string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -191,9 +178,6 @@ func (s *LRUStore) InvalidateByModel(_ context.Context, model string) int {
 	return count
 }
 
-// InvalidateByModelAndPrefix removes all entries matching the given model name,
-// compared case-insensitively, whose key starts with keyPrefix. An empty model
-// matches every model; an empty prefix matches every key.
 func (s *LRUStore) InvalidateByModelAndPrefix(_ context.Context, model, keyPrefix string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -218,7 +202,6 @@ func (s *LRUStore) InvalidateByModelAndPrefix(_ context.Context, model, keyPrefi
 	return count
 }
 
-// InvalidateOlderThan removes entries stored longer than duration d ago.
 func (s *LRUStore) InvalidateOlderThan(_ context.Context, d time.Duration) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -252,14 +235,12 @@ func (s *LRUStore) removeOldest() {
 	}
 }
 
-// Len returns the current number of cached entries.
 func (s *LRUStore) Len() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.items)
 }
 
-// Clear flushes all cached entries.
 func (s *LRUStore) Clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

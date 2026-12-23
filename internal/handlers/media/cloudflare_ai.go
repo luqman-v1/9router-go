@@ -29,8 +29,6 @@ import (
 	"9router/proxy/internal/providers"
 )
 
-// cloudflareMultipartModels are the FLUX.2 ids that reject JSON and require a
-// multipart/form-data body (even when no reference image is supplied).
 var cloudflareMultipartModels = map[string]bool{
 	"@cf/black-forest-labs/flux-2-dev":      true,
 	"@cf/black-forest-labs/flux-2-klein-4b": true,
@@ -65,8 +63,6 @@ type cloudflareUpstreamResp struct {
 	body        []byte
 }
 
-// isCloudflareImageModel reports whether info resolves to the cloudflare-ai
-// provider on an image endpoint.
 func isCloudflareImageModel(info *chat.ModelInfo) bool {
 	if info == nil {
 		return false
@@ -148,10 +144,6 @@ func writeCloudflareRawResponse(w http.ResponseWriter, resp *cloudflareUpstreamR
 	_, _ = w.Write(resp.body)
 }
 
-// handleCloudflareImage serves /v1/images/generations (and /images/edits) for
-// cloudflare-ai/cf, posting to /ai/run/<model> with the model-appropriate body
-// shape, rotating across active connections on quota/retryable refusals, and
-// returning a normalized OpenAI images response.
 func (h *MediaHandler) handleCloudflareImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
 	var req struct {
 		Prompt    string   `json:"prompt"`
@@ -356,7 +348,6 @@ func (h *MediaHandler) sendCloudflareImageAttempt(ctx context.Context, modelInfo
 	}, nil
 }
 
-// pickImage returns the first non-empty image string from the options.
 func pickImage(image string, images []string) string {
 	if strings.TrimSpace(image) != "" {
 		return strings.TrimSpace(image)
@@ -466,14 +457,6 @@ func buildCloudflareMultipart(prompt string, width, height int, reference, mask 
 	return buf.Bytes(), mw.FormDataContentType(), nil
 }
 
-// normalizeCloudflareImageResponse converts Cloudflare's /ai/run/<model> response
-// to the OpenAI images shape {created, data:[{b64_json}|{url}]}.
-//
-// Cloudflare can return:
-//   - raw binary image (Content-Type: image/png) from some models
-//   - JSON {result:{image:"<b64>"}} (the standard run endpoint shape)
-//   - JSON {result:{data:[{b64_json}]}}  (nested data array)
-//   - JSON {result:"<url>"}              (already a URL)
 func normalizeCloudflareImageResponse(raw []byte) ([]byte, error) {
 	// Already in the OpenAI images shape {created, data:[...]}? Pass through.
 	var top map[string]any
@@ -551,8 +534,6 @@ func normalizeCloudflareImageResponse(raw []byte) ([]byte, error) {
 	return openAIImageFromBinary(raw)
 }
 
-// openAIImageFromBinary treats raw bytes as a PNG image and returns a
-// normalized OpenAI images response wrapping it as b64_json.
 func openAIImageFromBinary(data []byte) ([]byte, error) {
 	b64 := base64.StdEncoding.EncodeToString(data)
 	return json.Marshal(map[string]any{
@@ -561,12 +542,6 @@ func openAIImageFromBinary(data []byte) ([]byte, error) {
 	})
 }
 
-// resolveImageInput downloads a reference image URL and returns it as a
-// base64-encoded string. It uses r.Context(), requires a 200 response, and
-// fetches through the vision bridge's connect-time guarded client, which
-// refuses private/loopback/metadata addresses regardless of
-// ALLOW_PRIVATE_NETWORKING and re-checks every redirect hop (DNS rebinding /
-// redirect SSRF, OmniRoute #20475).
 func (h *MediaHandler) resolveImageInput(ctx context.Context, imageURL string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
 	if err != nil {

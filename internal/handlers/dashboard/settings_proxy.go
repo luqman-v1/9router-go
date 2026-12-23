@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// HandleProxyTest handles POST /api/settings/proxy-test: HEAD a test URL
-// through the candidate proxy and report reachability + latency.
 func (h *DashboardHandler) HandleProxyTest(w http.ResponseWriter, r *http.Request) {
 	reqBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {

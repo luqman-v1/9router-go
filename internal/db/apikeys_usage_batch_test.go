@@ -183,9 +183,6 @@ func TestGetApiKeyTokenUsageForKeysEmptyAndNil(t *testing.T) {
 	}
 }
 
-// openLegacyQuotaDB builds the apiKeys/usageHistory pair as it existed before
-// the resettable token budget (#365): every column the shared key reader
-// selects, but no quotaResetId, and no EnsureCoreSchema pass to add it.
 func openLegacyQuotaDB(t *testing.T) *Repo {
 	t.Helper()
 	conn, err := OpenDatabase(t.TempDir() + "/legacy.sqlite")

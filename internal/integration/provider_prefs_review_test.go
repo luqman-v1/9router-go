@@ -11,9 +11,6 @@ import (
 	"9router/proxy/internal/handlers"
 )
 
-// buildSemanticCacheOn arms both cache layers for one Env: the harness
-// default pins every saver off, and these cases only mean anything with the
-// semantic lookup and the exact-prompt hash running.
 func buildSemanticCacheOn(repo *db.Repo) *handlers.TokenSaverConfig {
 	ts := defaultTokenSaver(repo)
 	ts.SetSemanticCache(true)

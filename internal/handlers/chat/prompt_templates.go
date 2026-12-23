@@ -51,7 +51,6 @@ func promptTemplateTruthy(v string) bool {
 	return false
 }
 
-// promptTemplatesEnabled reads the live switch: env wins, settings fill in.
 func (h *ChatHandler) promptTemplatesEnabled() bool {
 	if v := os.Getenv(promptTemplatesEnv); v != "" {
 		return promptTemplateTruthy(v)
@@ -69,10 +68,6 @@ func (h *ChatHandler) promptTemplatesEnabled() bool {
 	return settings.PromptTemplatesEnabled
 }
 
-// expandChatTemplates rewrites every template:// message of the request body.
-// The returned ok=false carries a 400 message for the caller to write as an
-// invalid_template error. A body with no template:// anywhere — and a disabled
-// switch — comes back byte-identical.
 func (h *ChatHandler) expandChatTemplates(body []byte) ([]byte, bool, string) {
 	if !bytes.Contains(body, []byte(templateMarker)) {
 		return body, true, ""
@@ -174,10 +169,6 @@ func (h *ChatHandler) expandChatTemplates(body []byte) ([]byte, bool, string) {
 	return out, true, ""
 }
 
-// expandTemplateSlots fills every {{var}} slot in one pass. Inserted values
-// are never re-scanned: ReplaceAllStringFunc inserts the parameter bytes as
-// data, so a value that itself looks like a slot stays literal. Returns the
-// sorted names of slots no parameter filled.
 func expandTemplateSlots(template string, params map[string]string) (string, []string) {
 	var missing []string
 	seen := map[string]bool{}
@@ -196,8 +187,6 @@ func expandTemplateSlots(template string, params map[string]string) (string, []s
 	return out, missing
 }
 
-// lookupPromptTemplate reads the slug's active template content; an empty
-// string means the slug is unknown.
 func (h *ChatHandler) lookupPromptTemplate(slug string) (string, error) {
 	if h.Repo == nil {
 		return "", nil
@@ -212,9 +201,6 @@ func (h *ChatHandler) lookupPromptTemplate(slug string) (string, error) {
 	return row.Content, nil
 }
 
-// expandChatTemplatesOr400 is the entry-point glue: a no-op unless a template
-// ref is present and the switch is on, and a written 400 when expansion
-// refuses. Reports whether the request may continue.
 func (h *ChatHandler) expandChatTemplatesOr400(w http.ResponseWriter, body []byte) ([]byte, bool) {
 	out, ok, errMsg := h.expandChatTemplates(body)
 	if ok {

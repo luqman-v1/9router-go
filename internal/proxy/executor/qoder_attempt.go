@@ -10,17 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 )
 
-// qoderPayloadString reads a string field off the chat payload.
 func qoderPayloadString(payload map[string]any, key string) string {
 	s, _ := payload[key].(string)
 	return s
 }
 
-// qoderSleep waits ms, aborting early when the client hangs up so a long
-// queue wait does not outlive the request.
 func qoderSleep(ctx context.Context, ms int) error {
 	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
 	defer timer.Stop()
@@ -32,8 +30,6 @@ func qoderSleep(ctx context.Context, ms int) error {
 	}
 }
 
-// qoderEndpoint is the request's configured chat endpoint, falling back to the
-// intl default when no provider config reached the executor.
 func qoderEndpoint(req *Request) string {
 	if req != nil && req.Config != nil && strings.TrimSpace(req.Config.BaseURL) != "" {
 		return strings.TrimSpace(req.Config.BaseURL)
@@ -41,14 +37,6 @@ func qoderEndpoint(req *Request) string {
 	return ""
 }
 
-// qoderRegionForEndpoint derives the deployment from the endpoint host.
-//
-// The executor is registered for both qoder and qoder-cn, and the two must
-// never be routed to each other's host (AGENTS.md section 3.A). The host is
-// what actually decides: qoder-cn's gateway is gateway.qoder.com.cn, and a
-// connection-level baseUrl override names its own host too. An override on
-// either host is treated as a local test target and stays intl, which is
-// harmless — only the endpoint and the model list host follow from it.
 func qoderRegionForEndpoint(endpoint string) QoderRegion {
 	if strings.Contains(endpoint, "qoder.com.cn") {
 		return QoderRegionCN
@@ -56,8 +44,6 @@ func qoderRegionForEndpoint(endpoint string) QoderRegion {
 	return QoderRegionIntl
 }
 
-// qoderChatURL is the COSY-signed inference endpoint plus the Encode flag the
-// server needs in order to decode the body we just obfuscated.
 func qoderChatURL(endpoint string, region QoderRegion, token string) string {
 	if endpoint == "" {
 		endpoint = "https://" + qoderInferenceHost(region, token) + "/algo" + QoderChatSigPath
@@ -65,9 +51,6 @@ func qoderChatURL(endpoint string, region QoderRegion, token string) string {
 	return endpoint + "?FetchKeys=llm_model_result&AgentId=agent_common&Encode=1"
 }
 
-// qoderInferenceHost picks the chat host for a token kind. Job tokens (jt-…)
-// are rejected by api3 with "Login expired" 403; the official qodercli serves
-// them from api2. Qoder CN has no such split — one gateway serves every kind.
 func qoderInferenceHost(region QoderRegion, token string) string {
 	if region == QoderRegionCN {
 		return "gateway.qoder.com.cn"
@@ -98,10 +81,22 @@ func qoderRejectMissingIdentity(creds QoderCosyCreds) error {
 	return nil
 }
 
-// qoderResolveCredential trades a Personal Access Token for a short-lived job
-// token. A PAT cannot sign COSY requests, so chat must exchange it before
-// either the model list or the POST will work. Device (dt-…) and job (jt-…)
-// tokens pass through unchanged.
+func qoderPrepareCredential(ctx context.Context, creds QoderCosyCreds, do QoderDoer, region QoderRegion) (QoderCosyCreds, error) {
+	if !IsQoderPAT(creds.AuthToken) {
+		if err := qoderRejectMissingIdentity(creds); err != nil {
+			return creds, err
+		}
+	}
+	creds, err := qoderResolveCredential(ctx, do, creds, region)
+	if err != nil {
+		return creds, err
+	}
+	if err := qoderRejectMissingIdentity(creds); err != nil {
+		return creds, err
+	}
+	return creds, nil
+}
+
 func qoderResolveCredential(ctx context.Context, do QoderDoer, creds QoderCosyCreds, region QoderRegion) (QoderCosyCreds, error) {
 	if !IsQoderPAT(creds.AuthToken) {
 		return creds, nil
@@ -121,8 +116,6 @@ func qoderResolveCredential(ctx context.Context, do QoderDoer, creds QoderCosyCr
 	return creds, nil
 }
 
-// qoderHTTPDoer is the transport chat uses: the connection's proxy-bound
-// client, through the shared retry/proxy-pool path.
 func qoderHTTPDoer(client *http.Client) QoderDoer {
 	if client == nil {
 		client = http.DefaultClient
@@ -143,9 +136,6 @@ func qoderHTTPDoer(client *http.Client) QoderDoer {
 	}
 }
 
-// qoderBuildRequest resolves model_config and maps the client's OpenAI body
-// onto Qoder's payload. Splitting the model key out first keeps the error
-// message naming the model when the catalogue cannot answer.
 func qoderBuildRequest(ctx context.Context, do QoderDoer, req *Request, creds QoderCosyCreds, region QoderRegion) (qoderBuiltChat, error) {
 	modelKey, err := qoderRequestModelKey(req.Body)
 	if err != nil {
@@ -158,8 +148,6 @@ func qoderBuildRequest(ctx context.Context, do QoderDoer, req *Request, creds Qo
 	return buildQoderChatRequestWithAttachments(ctx, req.Body, modelConfig, creds, time.Now().UnixMilli(), region, req.Client, nil)
 }
 
-// qoderRequestModelKey reads the wire model id and reduces it to the key Qoder
-// knows the model by.
 func qoderRequestModelKey(body []byte) (string, error) {
 	var request map[string]any
 	if err := json.Unmarshal(body, &request); err != nil {
@@ -172,21 +160,16 @@ func qoderRequestModelKey(body []byte) (string, error) {
 	return "", fmt.Errorf("qoder: request carries no model")
 }
 
-// qoderApplyChatHeaders adds the non-COSY headers Qoder expects. Accept
-// matters because the endpoint only ever streams; identity encoding matters
-// because gzip makes the CDN re-validate the signature.
 func qoderApplyChatHeaders(headers map[string]string, built qoderBuiltChat) {
 	headers["Content-Type"] = "application/json"
 	headers["Accept"] = "text/event-stream"
 	headers["Cache-Control"] = "no-cache"
-	headers["User-Agent"] = "qodercli/1.0.0"
+	headers["User-Agent"] = providers.QoderUserAgent()
 	headers["X-Model-Key"] = built.QoderKey
 	headers["X-Model-Source"] = qoderModelSource(built)
 	headers["Accept-Encoding"] = "identity"
 }
 
-// qoderModelSource is the catalogue entry's `source`, defaulting to "system"
-// the way the IDE does when the account published none.
 func qoderModelSource(built qoderBuiltChat) string {
 	if source, ok := built.ModelConfig["source"].(string); ok && source != "" {
 		return source

@@ -17,11 +17,6 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// Per-session budget and iteration caps (#2721, LiteLLM's
-// max_budget_per_session / max_iterations). The db-level tests pin the
-// columns; these pin the gate's verdicts and the wiring that charges the
-// settled cost from logUsage.
-
 func sessionGateCtx(ctx context.Context, key *models.APIKey, sessionID string) context.Context {
 	ctx = db.WithRequestSettings(ctx)
 	if key != nil {

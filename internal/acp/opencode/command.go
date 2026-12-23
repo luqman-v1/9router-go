@@ -12,8 +12,6 @@ import (
 	"9router/proxy/internal/acp"
 )
 
-// resolveBinary finds the opencode executable. An explicit path wins, then
-// OPENCODE_PATH, then the PATH.
 func resolveBinary(binary string) (string, error) {
 	if binary == "" {
 		binary = os.Getenv("OPENCODE_PATH")
@@ -31,8 +29,6 @@ func resolveBinary(binary string) (string, error) {
 	return p, nil
 }
 
-// buildCommand builds the CLI invocation. The child runs on the caller's
-// context, so a cancelled turn takes the process with it.
 func buildCommand(ctx context.Context, bin, home string, opts TurnOptions) *exec.Cmd {
 	workDir := opts.WorkDir
 	if workDir == "" {

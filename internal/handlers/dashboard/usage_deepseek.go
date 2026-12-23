@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// ---------- deepseek: GET /user/balance ----------
-
 func fetchDeepseekUsage(ctx context.Context, apiKey string) usageResult {
 	if strings.TrimSpace(apiKey) == "" {
 		return usageResult{message: "DeepSeek API key not available. Add a key to view usage."}
@@ -76,11 +74,6 @@ func fetchDeepseekUsage(ctx context.Context, apiKey string) usageResult {
 	return usageResult{plan: plan, quotas: quotas}
 }
 
-// ---------- deeprelay: GET /v1/billing/balance ----------
-
-// deeprelayBalanceURL is the wallet endpoint. It reports the organization's
-// remaining credit in both cents and dollars; the dashboard renders it as a
-// credit balance, not a percentage, because there is no spend cap to divide by.
 var deeprelayBalanceURL = "https://api.deeprelay.ai/v1/billing/balance"
 
 // deeprelayUsageURL is the best-effort spend history (upstream
@@ -221,10 +214,6 @@ func firstNonEmptyAny(vals ...any) any {
 	return nil
 }
 
-// ---------- synthetic: request quota on GET /v2/quotas ----------
-
-// syntheticQuotasURL is the quota endpoint; the call itself does not count
-// against the quota.
 var syntheticQuotasURL = "https://api.synthetic.new/v2/quotas"
 
 // fetchSyntheticUsage ports upstream open-sse/services/usage/synthetic.js:
@@ -276,9 +265,6 @@ func fetchSyntheticUsage(ctx context.Context, apiKey string) usageResult {
 	return usageResult{plan: "Synthetic", quotas: quotas}
 }
 
-// syntheticCountRow maps one absolute request bucket ({limit, requests,
-// renewsAt}) to a dashboard row. A missing bucket or a non-positive limit
-// yields no row.
 func syntheticCountRow(bucket map[string]any, name string) map[string]any {
 	if bucket == nil {
 		return nil
@@ -302,10 +288,6 @@ func syntheticCountRow(bucket map[string]any, name string) map[string]any {
 	}
 }
 
-// syntheticWeeklyRow maps planWeeklyLimit ({percentRemaining, nextRegenAt})
-// to a 0-100 bar: the vendor reports how much is left, so the complement is
-// used. A missing percentage means the plan carries no weekly window (e.g.
-// pay-as-you-go keys) — skip the row rather than fabricating 100%.
 func syntheticWeeklyRow(weekly map[string]any) map[string]any {
 	if weekly == nil {
 		return nil

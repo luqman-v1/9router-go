@@ -12,8 +12,6 @@ import (
 // the level set is a function of the model's capabilities, refined by a
 // model-name pattern table and by whether thinking can be switched off.
 
-// Shared level sets (deduped), verified against provider docs and the wire in
-// thinkingUnified.applyFormat.
 var (
 	levelBase    = []string{"none", "low", "medium", "high"}                     // qwen, step, hunyuan, gemini-budget
 	levelOnOff   = []string{"none", "thinking"}                                  // zai (binary), minimax (adaptive)
@@ -31,28 +29,20 @@ var (
 	levelClaudeNoXHigh = []string{"none", "low", "medium", "high", "max"}
 )
 
-// openaiMaxEffortModel matches GPT-5.6 / GPT-6 ids on OpenAI-compatible
-// nodes, which accept the "max" effort (unlike the built-in openai lane).
 var openaiMaxEffortModel = regexp.MustCompile(`(?i)(?:^|/)gpt-(?:5\.6|6)(?:[.-]|$)`)
 
-// isOpenAICompatibleNode reports whether provider is an OpenAI-compatible
-// custom node (prefix "openai-compatible-").
 func isOpenAICompatibleNode(provider string) bool {
 	return strings.HasPrefix(provider, "openai-compatible-")
 }
 
-// codexGPT56Levels is the shared set for the GPT-5.6 Codex family.
 func codexGPT56Levels() []string {
 	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 }
 
-// codexGPT56UltraLevels is the GPT-5.6 sol/terra set, which adds "ultra".
 func codexGPT56UltraLevels() []string {
 	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 }
 
-// formatLevels maps the wire thinking format to its selectable levels and is the
-// source of truth for the picker's options (thinkingLevels.js:19).
 var formatLevels = map[string][]string{
 	"openai":          levelOpenAI,
 	"claude-adaptive": levelBudgetX,
@@ -76,16 +66,12 @@ var formatLevels = map[string][]string{
 	"nous":             levelBase,
 }
 
-// thinkingPattern is a model-name override, more precise than the format
-// default. An empty Provider applies to every provider.
 type thinkingPattern struct {
 	Provider string
 	Pattern  string
 	Levels   []string
 }
 
-// patternThinking is ordered; the first match wins
-// (thinkingLevels.js:38).
 var patternThinking = []thinkingPattern{
 	// Gemini Omni accepts only HIGH and LOW — AI Studio answers 400 "protocol
 	// error 3: 'medium' is not a supported thinking level for this model.
@@ -218,9 +204,6 @@ var codexModelThinkingLevels = map[string][]string{
 	"gpt-6.3-astra[1m]": {"low", "medium", "high", "xhigh", "max"},
 }
 
-// codexModelLevels returns the registry-declared levels for a Codex model, with
-// any trailing "(level)" override stripped first — the suffix is a 9router
-// request override, not part of the model id.
 func codexModelLevels(provider, model string) []string {
 	if provider != "codex" {
 		return nil
@@ -278,7 +261,6 @@ func GetThinkingLevels(provider, model string) []string {
 	return append([]string(nil), levels...)
 }
 
-// withoutLevel returns levels without the given level.
 func withoutLevel(levels []string, drop string) []string {
 	out := make([]string, 0, len(levels))
 	for _, l := range levels {

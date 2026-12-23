@@ -9,7 +9,6 @@ import (
 	"github.com/samber/lo"
 )
 
-// accessObject is the `access` field the Node dashboard reads and writes.
 type accessObject struct {
 	Restricted bool     `json:"restricted"`
 	Allow      []string `json:"allow"`
@@ -26,8 +25,6 @@ type keyRowWithAccess struct {
 	Access accessObject `json:"access"`
 }
 
-// newKeyForAccess mints a key and returns its id, reusing the harness helper
-// that already knows the POST /api/keys contract.
 func newKeyForAccess(t *testing.T, env *Env, name string) string {
 	t.Helper()
 	id, _ := createKey(t, env, name)
@@ -68,8 +65,6 @@ func putAccess(t *testing.T, env *Env, id string, access map[string]any) {
 	}
 }
 
-// putAccessExpect is putAccess for the cases that must be REFUSED: it returns
-// the status so the caller can pin the refusal instead of failing the test.
 func putAccessExpect(t *testing.T, env *Env, id string, access map[string]any) int {
 	t.Helper()
 	return env.Put(t, "/api/keys/"+id, map[string]any{"access": access}).Status

@@ -10,11 +10,6 @@ import (
 	json "encoding/json/v2"
 )
 
-// The tests here pin the three bounds a review measured against the store: the
-// row ceiling only existed on the hourly ticker, the memory tier was unbounded
-// on the read-through path, and both read-through and hydrate copied the
-// seven-day disk expiry into a tier whose contract is one hour.
-
 // TestThoughtSignatureStore_BoundsRowsAtWriteTime pins the row ceiling where
 // the rows are written. A budget of 10 000 enforced only by an hourly ticker
 // let a burst reach 27 190 rows (3.7 MB) and stay there until the next tick,
@@ -254,8 +249,6 @@ func TestGeminiThoughtSignature_CrossConversationIsolation(t *testing.T) {
 	}
 }
 
-// replayedSignature runs the same translation the gateway does for one request
-// and returns the thought signature attached to the replayed function call.
 func replayedSignature(t *testing.T, toolCallID, sessionID string) string {
 	t.Helper()
 	body := `{"model":"gemini-test","messages":[{"role":"assistant","content":"","tool_calls":[

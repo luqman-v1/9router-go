@@ -120,12 +120,6 @@ func TestConfigModule(t *testing.T) {
 	}
 }
 
-// resetProcessGlobals drops the two package-level states a DatabaseModule boot
-// leaves behind. Without this the whole file is order-dependent under
-// `go test -shuffle`: whichever test boots first owns the one global
-// connection, every later boot reuses it, and the fx Stop that closes it makes
-// all of them fail — a shuffle failure that has nothing to do with the code
-// under test.
 func resetProcessGlobals(t *testing.T) {
 	t.Helper()
 	db.ResetGlobalDatabaseForTest(t)

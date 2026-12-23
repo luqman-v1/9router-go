@@ -2,10 +2,6 @@ package handlerutil
 
 import "context"
 
-// internalToolContextKey marks a request the gateway made for itself: a
-// tool call executed on behalf of a model (the hosted-web loop), not a client
-// request. Only in-process code can set it; no inbound header is ever read
-// into this value, so a client cannot claim it.
 type internalToolContextKey struct{}
 
 var internalToolKeyVal = internalToolContextKey{}

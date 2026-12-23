@@ -250,7 +250,6 @@ func (s *traeTextState) join() string {
 	return b.String()
 }
 
-// traeFlattenQuery joins messages into the JSON-encoded query Trae expects.
 func traeFlattenQuery(messages []jsontext.Value) string {
 	var parts []string
 	for _, m := range messages {
@@ -292,9 +291,6 @@ func traeFlattenQuery(messages []jsontext.Value) string {
 	return string(q)
 }
 
-// resolveTraeMode maps the OpenAI model field to a SOLO session mode:
-// work / auto-work / solo-work select the fast auto lane; empty/auto select the
-// model picker with auto strategy; anything else pins a specific model.
 func resolveTraeMode(model string) (mode, strategy, modelName string) {
 	m := strings.ToLower(strings.TrimSpace(model))
 	switch m {
@@ -351,7 +347,6 @@ func traeHeaders(token string, stream bool) map[string]string {
 	}
 }
 
-// traeCreateSession POSTs the first turn and returns the session/message ids.
 func traeCreateSession(ctx context.Context, client *http.Client, baseURL string, headers map[string]string, body map[string]any) (string, string, error) {
 	b, err := json.Marshal(body)
 	if err != nil {

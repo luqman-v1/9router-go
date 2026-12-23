@@ -72,6 +72,10 @@ func setupEmbeddingsTestDB(t *testing.T) (*sql.DB, func()) {
 			value TEXT NOT NULL,
 			PRIMARY KEY (scope, key)
 		)`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			id INTEGER PRIMARY KEY,
+			data TEXT NOT NULL
+		)`,
 	}
 
 	for _, query := range schemas {
@@ -600,7 +604,6 @@ func seedCopilotConn(t *testing.T, database *sql.DB, baseURL string) {
 	}
 }
 
-// repoCreateConnection inserts a provider connection row.
 func repoCreateConnection(t *testing.T, database *sql.DB, id, provider string, data []byte) error {
 	_, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES
 		(?, ?, 'apikey', ?, 1, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`, id, provider, provider+" test", string(data))

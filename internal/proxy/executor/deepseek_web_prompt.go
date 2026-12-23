@@ -8,21 +8,8 @@ import (
 	"strings"
 )
 
-// deepSeekDefaultMaxPromptChars bounds the rendered prompt, matching the
-// sibling client's maxPromptChars default.
-//
-// This is an account-protection bound, not a model one: the sibling client's
-// maintainer accounts were rate-limited on the days their conversations grew
-// past ~290k tokens, because a transcript no human types at that density is
-// read as volume, and volume is what the account-level enforcement measures.
-// A browser user hits it by starting a new chat; a gateway hits the same
-// reset through the session store, whose tail logic cannot treat a clamped
-// prompt as an extension of the previous one and therefore opens a fresh
-// session — the same outcome, arrived at honestly.
 const deepSeekDefaultMaxPromptChars = 400_000
 
-// deepSeekMaxPromptChars reads the per-connection bound. Zero disables it;
-// the default is the account-protection value above.
 func deepSeekMaxPromptChars(connData map[string]any) int {
 	if connData == nil {
 		return deepSeekDefaultMaxPromptChars
@@ -44,14 +31,6 @@ func deepSeekMaxPromptChars(connData map[string]any) int {
 	return deepSeekDefaultMaxPromptChars
 }
 
-// deepSeekClampPrompt keeps the last limit characters of the prompt, cut at a
-// paragraph boundary when one falls early in the dropped head, so the recent
-// turns survive whole rather than as a severed half-sentence.
-//
-// The cut is deterministic for a given prompt, which is all the session
-// store's tail logic needs: a clamped prompt either still extends what was
-// sent or it does not, and a prompt that no longer extends it starts a fresh
-// session, exactly as a diverged one does.
 func deepSeekClampPrompt(prompt string, limit int) string {
 	if limit <= 0 || len(prompt) <= limit {
 		return prompt
@@ -63,9 +42,6 @@ func deepSeekClampPrompt(prompt string, limit int) string {
 	return head
 }
 
-// deepSeekMessage is the inbound OpenAI message shape. Content and tool_calls
-// stay raw JSON so a field this prompt builder does not read costs no
-// intermediate allocation on a long agent transcript.
 type deepSeekMessage struct {
 	Role       string         `json:"role"`
 	Content    jsontext.Value `json:"content"`
@@ -74,7 +50,6 @@ type deepSeekMessage struct {
 	Name       string         `json:"name"`
 }
 
-// deepSeekTurnLine is one rendered line of the replayed conversation.
 type deepSeekTurnLine struct {
 	role string
 	text string
@@ -92,10 +67,6 @@ type deepSeekTurnLine struct {
 // reaches the model.
 const deepSeekDefaultAutoHistoryWindow = 20
 
-// deepSeekMessageText extracts the plain text of one message. This format has
-// no image or attachment slot, so only text parts survive; non-text parts are
-// dropped rather than serialized as JSON the model would have to be told to
-// ignore.
 func deepSeekMessageText(content jsontext.Value) string {
 	var asString string
 	if err := json.Unmarshal(content, &asString); err == nil {
@@ -119,26 +90,6 @@ func deepSeekMessageText(content jsontext.Value) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// deepSeekMessagesToPrompt renders an OpenAI conversation as the single prompt
-// string the web API accepts.
-//
-// System prompts lead, the conversation is replayed as a role-tagged transcript
-// when it is genuinely multi-turn, and a single-turn request collapses to just
-// its user message. Tool results have no native slot in this format, so they are
-// folded into the transcript as labelled text: without that the model never sees
-// what its tool returned, and either re-calls it forever or claims it has no
-// information.
-//
-// historyWindow bounds the replayed turns. Zero means auto: a genuinely
-// multi-turn conversation replays up to deepSeekDefaultAutoHistoryWindow turns,
-// while a single-turn one sends only its user message, so an ordinary chat turn
-// is not inflated by a transcript it does not need.
-//
-// transcript forces the role-tagged form even for a single-turn conversation.
-// Session persistence needs it: the rendering of one conversation has to have
-// the same shape from turn to turn, or each turn's prompt is a different
-// document and none can be expressed as an extension of the previous one. The
-// plain path leaves it off, which keeps its prompt byte-for-byte what it was.
 func deepSeekMessagesToPrompt(messages []deepSeekMessage, historyWindow int, transcript bool) string {
 	if len(messages) == 0 {
 		return ""
@@ -225,8 +176,6 @@ func deepSeekStripImages(text string) string {
 	return deepSeekMarkdownImage.ReplaceAllString(text, "")
 }
 
-// deepSeekRenderTranscript renders replayed turns with the role labels the web
-// model was trained on.
 func deepSeekRenderTranscript(turns []deepSeekTurnLine) string {
 	lines := make([]string, 0, len(turns))
 	for _, turn := range turns {
@@ -242,7 +191,6 @@ func deepSeekRenderTranscript(turns []deepSeekTurnLine) string {
 	return strings.Join(lines, "\n\n")
 }
 
-// deepSeekToolCall is one entry of an assistant turn's tool_calls array.
 type deepSeekToolCall struct {
 	ID       string `json:"id"`
 	Function struct {
@@ -251,9 +199,6 @@ type deepSeekToolCall struct {
 	} `json:"function"`
 }
 
-// deepSeekCollectToolNames maps each tool_call id to the function it invoked, so
-// a later `tool` turn can be labelled with the name the model itself chose
-// rather than a generic one.
 func deepSeekCollectToolNames(toolCalls jsontext.Value, into map[string]string) {
 	if len(toolCalls) == 0 {
 		return
@@ -287,11 +232,6 @@ type deepSeekRequestEnvelope struct {
 	WebSearch       bool                 `json:"web_search"`
 }
 
-// deepSeekThinkingFlag accepts both encodings of the `thinking` request
-// field: a plain bool (`"thinking": true`) and the anthropic-style object
-// the thinking pass injects (`{"type":"enabled","budget_tokens":10000}` /
-// `{"type":"disabled"}`). An object enables thinking unless its type is
-// "disabled".
 type deepSeekThinkingFlag bool
 
 func (f *deepSeekThinkingFlag) UnmarshalJSON(data []byte) error {
@@ -345,13 +285,6 @@ func resolveDeepSeekModelOptions(model string, body deepSeekRequestEnvelope) dee
 	return options
 }
 
-// deepSeekRenderToolCalls renders an assistant turn's tool_calls for the
-// transcript.
-//
-// The web API has no field for tool calls, so the only way the model can know it
-// already made a call is to read it back as text. Rendering it is what stops an
-// agent loop from repeating the same call every turn: without the line, the
-// replay shows a result with no cause and the model infers it never called.
 func deepSeekRenderToolCalls(toolCalls jsontext.Value) string {
 	if len(toolCalls) == 0 {
 		return ""
@@ -377,20 +310,6 @@ func deepSeekRenderToolCalls(toolCalls jsontext.Value) string {
 	return strings.Join(lines, "\n")
 }
 
-// deepSeekAppendAssistant records an assistant turn, repairing one that the
-// extractor let through as text.
-//
-// When the model answers with a tool call the gateway recognises, the call is
-// returned to the client and the transcript reads it back as a `[called …]`
-// line. But when the extractor cannot recognise the call — an answer built out of
-// invoke/parameter elements is one that can happen — the text is passed through
-// as content, and the client sends it back in the next request. Replaying it
-// verbatim teaches the model that markup is how this conversation calls tools:
-// it sees its own unparsed call in the transcript and repeats it, every turn,
-// with the round always one step behind what the client actually executed.
-//
-// So a recognised call is rendered from tool_calls, and any leftover text is
-// dropped as the scaffolding it is. Text carrying no markup is kept as before.
 func deepSeekAppendAssistant(conversation []deepSeekTurnLine, text string, toolCalls jsontext.Value) []deepSeekTurnLine {
 	call := deepSeekRenderToolCalls(toolCalls)
 
@@ -421,7 +340,6 @@ func deepSeekAppendAssistant(conversation []deepSeekTurnLine, text string, toolC
 	return conversation
 }
 
-// deepSeekDsmlStripped removes a DSML block if the text carries one.
 func deepSeekDsmlStripped(text string) string {
 	if !deepSeekHasDSML(text) {
 		return text
@@ -429,11 +347,6 @@ func deepSeekDsmlStripped(text string) string {
 	return deepSeekStripDSML(text)
 }
 
-// deepSeekFindToolCallObjects returns every JSON object in the text that really
-// is a tool call, so the transcript can drop them.
-//
-// The test is the object's shape, not the answer's: a fragment that happens to
-// be JSON but declares no tool stays where it is.
 func deepSeekFindToolCallObjects(text string) []string {
 	var objects []string
 	for _, obj := range deepSeekFindJSONObjects(text) {
@@ -453,13 +366,10 @@ func deepSeekFindToolCallObjects(text string) []string {
 	return objects
 }
 
-// deepSeekRemoveObject deletes the first occurrence of an object from the text.
 func deepSeekRemoveObject(text, obj string) string {
 	return strings.TrimSpace(strings.Replace(text, obj, "", 1))
 }
 
-// deepSeekMarkupCallSummary describes an assistant turn that was nothing but
-// markup, so the transcript shows a call rather than an empty assistant turn.
 func deepSeekMarkupCallSummary(text string) string {
 	names := make([]string, 0, 2)
 	for _, invoke := range deepSeekDSMLInvokes(text) {

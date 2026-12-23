@@ -30,7 +30,6 @@ const (
 	claudeCompactRestoreKey = "_9routerCompactRestore"
 )
 
-// claudeCompactState is what the settings file holds today.
 type claudeCompactState struct {
 	customHeaders string
 	hints         string
@@ -48,9 +47,6 @@ type claudeCompactState struct {
 	hasRestore           bool
 }
 
-// claudeReadState reads the compact-relevant members of the settings file. A
-// missing, unreadable or unparseable file answers the zero state, which every
-// caller below reads as "nothing to preserve and nothing to undo".
 func claudeReadState(file TargetFile) claudeCompactState {
 	var st claudeCompactState
 	p, root, b, err := claudeParse(file)
@@ -82,8 +78,6 @@ func claudeReadState(file TargetFile) claudeCompactState {
 	return st
 }
 
-// claudeParse parses the settings file through the same guard the write path
-// uses.
 func claudeParse(file TargetFile) (*jsonParser, *jsonNode, []byte, error) {
 	g, err := resolveGuard(file.Dir, relFromDir(file.Dir, file.Path))
 	if err != nil {
@@ -100,7 +94,6 @@ func claudeParse(file TargetFile) (*jsonParser, *jsonNode, []byte, error) {
 	return p, root, b, nil
 }
 
-// claudeStringMember reads one string member of an object node.
 func claudeStringMember(p *jsonParser, b []byte, obj *jsonNode, key string) (string, bool) {
 	m := findJSONMember(obj, key)
 	if m == nil || m.val == nil || m.val.kind != jString || m.val.tok >= len(p.toks) {
@@ -117,7 +110,6 @@ func claudeStringMember(p *jsonParser, b []byte, obj *jsonNode, key string) (str
 	return str, true
 }
 
-// claudeBoolMember reads one boolean member of an object node.
 func claudeBoolMember(p *jsonParser, b []byte, obj *jsonNode, key string) (bool, bool) {
 	m := findJSONMember(obj, key)
 	if m == nil || m.val == nil || m.val.kind != jScalar || m.val.tok >= len(p.toks) {
@@ -182,9 +174,6 @@ func claudeCompactApplyEdits(file TargetFile, model string) []Edit {
 	return edits
 }
 
-// claudeCompactRestoreJSON renders the restore record for the values this
-// apply displaces, omitting the ones the file does not hold — an absent value
-// is recorded as "delete on restore", not as the empty string.
 func claudeCompactRestoreJSON(st claudeCompactState) string {
 	parts := make([]string, 0, 2)
 	if st.hintsSet {

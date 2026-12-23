@@ -13,8 +13,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// compressionSummary is the sanitized shape GET /api/analytics/compression
-// returns. Only the fields this suite asserts on are declared.
 type compressionSummary struct {
 	TotalRequests int64 `json:"totalRequests"`
 	ByMode        map[string]struct {
@@ -25,8 +23,6 @@ type compressionSummary struct {
 	} `json:"byProvider"`
 }
 
-// seedCompressionRun writes one compression run the way the live pipeline does,
-// so the dashboard endpoints have something to aggregate.
 func seedCompressionRun(t *testing.T, env *Env, provider, mode string, tokensSaved, original int) {
 	t.Helper()
 	rec := db.CompressionAnalyticsRecord{

@@ -29,8 +29,6 @@ const (
 	ucBrowserUA    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
 )
 
-// ucImageModel is one image catalog entry; Aspects empty means any ratio,
-// Resolutions non-empty pins the `resolution` field.
 type ucImageModel struct {
 	Name        string
 	Upstream    string
@@ -38,7 +36,6 @@ type ucImageModel struct {
 	Resolutions []string
 }
 
-// ucVideoModel is one video catalog entry; T2V/I2V gate the input image.
 type ucVideoModel struct {
 	Name        string
 	T2V, I2V    bool
@@ -48,7 +45,6 @@ type ucVideoModel struct {
 	Seconds     []int
 }
 
-// ucAspectDims maps an aspect ratio to the pixel size /v2/image-gen accepts.
 var ucAspectDims = map[string][2]string{
 	"1:1":  {"1024", "1024"},
 	"16:9": {"1024", "576"},
@@ -62,8 +58,6 @@ var ucAspectDims = map[string][2]string{
 	"21:9": {"1344", "576"},
 }
 
-// ucImageCatalog mirrors UC_IMAGE_MODELS: ids are the model_version values
-// /v2/image-gen accepts.
 var ucImageCatalog = map[string]ucImageModel{
 	"seedream-v4.5":             {Name: "Seedream v4.5", Aspects: []string{"1:1", "16:9", "9:16", "4:3", "3:4"}},
 	"seedream-v5":               {Name: "Seedream v5", Aspects: []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"}},
@@ -90,8 +84,6 @@ var ucImageCatalog = map[string]ucImageModel{
 	"z-image-turbo":             {Name: "Z Image Turbo"},
 }
 
-// ucVideoCatalog mirrors UC_VIDEO_MODELS: ids are the model values
-// /image_to_video accepts.
 var ucVideoCatalog = map[string]ucVideoModel{
 	"default":                      {Name: "Standard", T2V: true, I2V: true, Aspects: []string{"auto", "16:9", "9:16", "1:1"}, Resolutions: []string{"480p", "720p"}, Seconds: []int{5, 8}},
 	"turbo":                        {Name: "Turbo", T2V: true, I2V: true, Aspects: []string{"auto", "16:9", "9:16", "1:1"}, Resolutions: []string{"480p", "720p"}, Seconds: []int{5, 8}},
@@ -126,7 +118,6 @@ var ucVideoCatalog = map[string]ucVideoModel{
 	"wan/v2.2-a14b":                {Name: "Wan v2.2-a14b", T2V: true, I2V: true},
 }
 
-// ucMediaError carries the HTTP status the caller must answer with.
 type ucMediaError struct {
 	status  int
 	message string
@@ -138,7 +129,6 @@ func ucFail(status int, format string, args ...any) *ucMediaError {
 	return &ucMediaError{status: status, message: fmt.Sprintf(format, args...)}
 }
 
-// ucCookieJar is a parsed Cookie header.
 type ucCookieJar map[string]string
 
 func parseUcCookieJar(header string) ucCookieJar {
@@ -164,8 +154,6 @@ func (j ucCookieJar) header() string {
 	return strings.Join(parts, "; ")
 }
 
-// ucDecodeJWT reads the payload claims without verifying the signature; the
-// token was minted by Clerk this same request (or is the durable client JWT).
 func ucDecodeJWT(token string) map[string]any {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -186,8 +174,6 @@ func ucDecodeJWT(token string) map[string]any {
 	return claims
 }
 
-// The persona endpoints are fixed HTTPS origins in production; they are vars
-// so the test suite can aim them at fakes.
 var (
 	ucHTTPClient   = &http.Client{Timeout: 60 * time.Second}
 	ucClerkFAPI    = "https://clerk.uncensored.com"
@@ -197,17 +183,12 @@ var (
 	ucPollInterval = 5 * time.Second
 )
 
-// ucSession is a minted Clerk session.
 type ucSession struct {
 	jwt           string
 	uid           string
 	rotatedClient string
 }
 
-// ucAspectFor resolves the size parameter to an aspect ratio and pixel size,
-// honouring the model's allowed ratios (empty = any). A WxH size picks the
-// closest allowed ratio; anything unrecognised falls back to the first
-// allowed ratio (or 1:1).
 func ucAspectFor(size string, allowed []string) map[string]any {
 	allowedSet := map[string]bool{}
 	for _, a := range allowed {

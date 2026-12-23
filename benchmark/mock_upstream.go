@@ -12,11 +12,6 @@ import (
 	"time"
 )
 
-// mockWantsStream reads the requested mode from the JSON request body. The
-// query string and Accept header alone were not enough: a gateway that
-// streams because the body says so would still be measured as JSON, and the
-// benchmark would report a latency for a response shape the client never
-// asked for.
 func mockWantsStream(w http.ResponseWriter, r *http.Request) (bool, error) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	var body struct {
@@ -32,25 +27,17 @@ func mockWantsStream(w http.ResponseWriter, r *http.Request) (bool, error) {
 	return body.Stream || r.URL.Query().Get("stream") == "true" || r.Header.Get("Accept") == "text/event-stream", nil
 }
 
-// mockFeatures are the request features the mock answers differently. The
-// benchmark matrix needs a tool-call turn, a reasoning turn and a plain turn
-// to travel the same wire, so the mock has to reflect what was asked for
-// instead of always returning the same completion.
 type mockFeatures struct {
 	HasTools  bool
 	Reasoning bool
 	Model     string
 }
 
-// detectMockFeatures reads the request body once and reports which answer
-// shape the turn asks for. A body it cannot parse is not an error here: the
-// mock answers with the plain shape, and a malformed request is the gateway's
-// problem to report, not the mock's.
 func detectMockFeatures(body []byte) mockFeatures {
 	var req struct {
-		Model           string `json:"model"`
-		Tools           []any  `json:"tools"`
-		ReasoningEffort string `json:"reasoning_effort"`
+		Model            string `json:"model"`
+		Tools            []any  `json:"tools"`
+		ReasoningEffort  string `json:"reasoning_effort"`
 		IncludeReasoning bool   `json:"include_reasoning"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -64,8 +51,6 @@ func detectMockFeatures(body []byte) mockFeatures {
 	return f
 }
 
-// writeSSE writes one SSE frame. The event name is omitted when empty, which
-// is how the OpenAI chat wire carries its frames.
 func writeSSE(w http.ResponseWriter, flusher http.Flusher, event, data string) {
 	if event != "" {
 		fmt.Fprintf(w, "event: %s\n", event)
@@ -154,7 +139,7 @@ func main() {
 			return
 		}
 		var body struct {
-			Stream bool `json:"stream"`
+			Stream bool  `json:"stream"`
 			Tools  []any `json:"tools"`
 		}
 		if err := json.Unmarshal(raw, &body); err != nil {

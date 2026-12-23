@@ -11,14 +11,6 @@ import (
 	"9router/proxy/internal/models"
 )
 
-// Self-service status and session reads: GET /v1/me/status and
-// GET /v1/me/sessions (OmniRoute@v3.8.54,
-// src/app/api/v1/me/{status,sessions}/route.ts).
-//
-// Both answer about the key that authenticated the request and nothing else:
-// the ledger is read through the same three-way attribution the token quota
-// uses, so one key can never see another key's rows.
-
 // meAuthKey resolves the authenticated key, or nil when the caller is
 // unauthenticated. An empty id is the env-key case upstream answers 401 for.
 func meAuthKey(r *http.Request) *models.APIKey {
@@ -29,8 +21,6 @@ func meAuthKey(r *http.Request) *models.APIKey {
 	return key
 }
 
-// meInt renders a nullable integer limit: 0/absent means "not set", which is
-// what the key row stores for an unlimited axis.
 func meInt(v *int) int {
 	if v == nil {
 		return 0
@@ -38,9 +28,6 @@ func meInt(v *int) int {
 	return *v
 }
 
-// meLimits is the key's configured ceilings, resolved from the row. The plan's
-// values are already merged into these columns at write time, so the row is
-// the whole answer.
 type meLimits struct {
 	RateLimitRPM         int    `json:"rateLimitRPM"`
 	RateLimitRPH         int    `json:"rateLimitRPH"`
@@ -73,7 +60,6 @@ func meLimitsOf(key *models.APIKey) meLimits {
 	}
 }
 
-// meKeyStatus is the key half of the status payload.
 type meKeyStatus struct {
 	ID         string  `json:"id"`
 	Name       *string `json:"name,omitempty"`
@@ -84,8 +70,6 @@ type meKeyStatus struct {
 	UsedCount  *int    `json:"usedCount,omitempty"`
 }
 
-// meStatusResponse is the /v1/me/status payload: the key, its limits, its
-// model allowlist and one usage aggregate per window.
 type meStatusResponse struct {
 	Key           meKeyStatus                     `json:"key"`
 	Limits        meLimits                        `json:"limits"`
@@ -93,9 +77,6 @@ type meStatusResponse struct {
 	Usage         map[string]db.UsageWindowTotals `json:"usage"`
 }
 
-// HandleMeStatus answers GET /v1/me/status: the authenticated key's identity,
-// its configured limits, its model allowlist and its spend in the UTC day,
-// UTC ISO week, UTC month and lifetime windows.
 func (h *ChatHandler) HandleMeStatus(w http.ResponseWriter, r *http.Request) {
 	key := meAuthKey(r)
 	if key == nil {
@@ -153,10 +134,8 @@ func (h *ChatHandler) HandleMeStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// meSessionsDefaultLimit is the page size an unparameterised request gets.
 const meSessionsDefaultLimit = 50
 
-// meSessionsResponse is the /v1/me/sessions payload.
 type meSessionsResponse struct {
 	Sessions []db.SelfServiceSessionRow `json:"sessions"`
 	Total    int                        `json:"total"`
@@ -164,8 +143,6 @@ type meSessionsResponse struct {
 	Offset   int                        `json:"offset"`
 }
 
-// parseMeSessionsQuery validates the query string. Every failure is a 400: a
-// client that typo'd a sort key must learn, not get a silently different page.
 func parseMeSessionsQuery(q map[string][]string) (db.SelfServiceSessionQuery, string) {
 	get := func(name string) string {
 		values := q[name]
@@ -239,8 +216,6 @@ func parseMeSessionsQuery(q map[string][]string) (db.SelfServiceSessionQuery, st
 	return out, ""
 }
 
-// HandleMeSessions answers GET /v1/me/sessions: one page of the authenticated
-// key's (provider, model, endpoint) groups, newest first by default.
 func (h *ChatHandler) HandleMeSessions(w http.ResponseWriter, r *http.Request) {
 	key := meAuthKey(r)
 	if key == nil {

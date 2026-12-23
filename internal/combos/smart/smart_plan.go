@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-// plan is one reconcile pass over a combo.
 type plan struct {
 	models   []string
 	rules    []Rule
@@ -218,18 +217,11 @@ func buildPlan(models []string, rules []Rule, candidates []Candidate) (*plan, er
 	return p, nil
 }
 
-// compiled is a rule with its regex already built, so a reconcile compiles
-// each pattern once instead of once per candidate.
 type compiled struct {
 	rule Rule
 	re   *regexp.Regexp
 }
 
-// sortAutoPicked orders the members a rule matched. With any scored
-// candidate present the order is: scored members by score descending, then
-// unscored members alphabetically; with none, plain alphabetical — the
-// pre-intelligence behavior, byte for byte. Ties inside a group keep the
-// alphabetical order, so the cut under MaxMembers stays deterministic.
 func sortAutoPicked(ids []string, candidates []Candidate) {
 	scored := false
 	scores := make(map[string]float64, len(candidates))
@@ -279,12 +271,6 @@ func compileAll(rules []Rule) ([]compiled, error) {
 	return out, nil
 }
 
-// matches reports whether the rule's pattern selects the candidate. Every
-// spelling the candidate carries is tried, so "deepseek*" and "kenari/deepseek*"
-// both reach "kenari/deepseek-v4", and a pattern written with the provider id
-// ("deepseek/*") or a node id ("node-cutad/deepseek*") reaches the same model
-// the alias spelling reaches. The AltID is guarded because an empty one is not
-// a spelling: a keyword would otherwise contain-match everything.
 func (c compiled) matches(cand Candidate) bool {
 	switch c.rule.Mode {
 	case ModeRegex:
@@ -450,7 +436,6 @@ func cloneRule(r Rule) Rule {
 	return out
 }
 
-// cleanIDs trims, drops blanks and dedupes while keeping first-seen order.
 func cleanIDs(ids []string) []string {
 	if len(ids) == 0 {
 		return nil

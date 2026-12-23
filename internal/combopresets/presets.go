@@ -29,14 +29,11 @@ const (
 // bare, so a name carrying "/" or a space could never be reached.
 var validNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
 
-// claudeDefaultModel is one CLI_TOOLS.claude.defaultModels entry: the alias the
-// client sends and the prefixed model a combo of that name should route to.
 type claudeDefaultModel struct {
 	Alias        string
 	DefaultValue string
 }
 
-// claudeDefaultModels mirrors src/shared/constants/cliTools.js:99-104.
 var claudeDefaultModels = []claudeDefaultModel{
 	{Alias: "fable", DefaultValue: "cc/claude-fable-5"},
 	{Alias: "opus", DefaultValue: "cc/claude-opus-5"},
@@ -44,13 +41,8 @@ var claudeDefaultModels = []claudeDefaultModel{
 	{Alias: "haiku", DefaultValue: "cc/claude-haiku-4-5-20251001"},
 }
 
-// claudeModelAliases mirrors CLI_TOOLS.claude.modelAliases. Only the names that
-// also appear in claudeExtraAliasTargets become presets; the rest are already
-// covered by claudeDefaultModels.
 var claudeModelAliases = []string{"default", "sonnet", "opus", "fable", "haiku", "opusplan"}
 
-// claudeExtraAliasTargets are the Claude Code aliases defaultModels does not
-// list, with the model each one should route to (comboPresets.js:17-20).
 var claudeExtraAliasTargets = map[string]string{
 	"default":  "cc/claude-sonnet-5",
 	"opusplan": "cc/claude-opus-5",
@@ -72,13 +64,10 @@ func IsValidSource(source string) bool {
 	return source == "cursor" || source == "claude"
 }
 
-// isValidName mirrors isValidComboPresetName.
 func isValidName(name string) bool {
 	return name != "" && validNamePattern.MatchString(name)
 }
 
-// pushItem appends an item unless the name is invalid, already taken, or the
-// model list is empty. taken is mutated only when the item is kept.
 func pushItem(out []Item, name string, models []string, taken map[string]bool) []Item {
 	if !isValidName(name) || taken[name] || len(models) == 0 {
 		return out
@@ -87,7 +76,6 @@ func pushItem(out []Item, name string, models []string, taken map[string]bool) [
 	return append(out, Item{Name: name, Models: models})
 }
 
-// itemsFromModels turns a registry model list into `<alias>/<id>` presets.
 func itemsFromModels(out []Item, modelIDs []string, providerAlias string, taken map[string]bool) []Item {
 	for _, id := range modelIDs {
 		if id == "" {
@@ -98,8 +86,6 @@ func itemsFromModels(out []Item, modelIDs []string, providerAlias string, taken 
 	return out
 }
 
-// buildClaudeItems is buildClaudePresetItems: registry `cc` first, then the
-// CLI default aliases, then the remaining aliases with an explicit target.
 func buildClaudeItems() []Item {
 	taken := make(map[string]bool, len(providers.GetProviderModels(ClaudeAlias))+len(claudeDefaultModels)+len(claudeExtraAliasTargets))
 	out := itemsFromModels(nil, providers.GetProviderModels(ClaudeAlias), ClaudeAlias, taken)
@@ -124,8 +110,6 @@ func buildClaudeItems() []Item {
 	return out
 }
 
-// buildCursorItems prefers a live catalog (already-resolved model ids) and
-// falls back to the static `cu` registry row when there is none.
 func buildCursorItems(liveModels []string) []Item {
 	taken := make(map[string]bool, len(liveModels))
 	if len(liveModels) > 0 {

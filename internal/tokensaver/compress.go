@@ -55,21 +55,6 @@ func isProtectedTool(name string) bool {
 	return protectedTools[strings.ToLower(strings.TrimSpace(name))]
 }
 
-// isErrorToolResult reports whether a tool result carries an error.
-//
-// The structured flags cover the Anthropic shape, where the error is a field
-// on the tool_result block. The OpenAI Chat Completions shape has no such
-// field: `{"role":"tool","tool_call_id":…,"content":"…"}` carries the failure
-// in the content text, so the only way to see it is to read the text.
-//
-// The markers are the ones the repo's own RTK filters already treat as an
-// error output (`internal/tokensaver/filters/generic-output.json` matches
-// "Error:", "Exception:" and "Traceback (most recent call last):"), so the
-// rule stays in one place. Matching is anchored at the start of the content:
-// a result that merely mentions the word somewhere in the middle is not an
-// error, and the cost of a false positive is only that the result is left
-// uncompressed, while a false negative rewrites the very text the agent
-// needed.
 func isErrorToolResult(m map[string]any) bool {
 	if m == nil {
 		return false
@@ -95,17 +80,12 @@ func isErrorToolResult(m map[string]any) bool {
 	return false
 }
 
-// errorToolContentMarkers are the prefixes that open an error output. They
-// mirror the match patterns of the generic-output RTK filter.
 var errorToolContentMarkers = []string{
 	"Error:",
 	"Exception:",
 	"Traceback (most recent call last):",
 }
 
-// hasErrorToolContent reports whether a tool result's content opens with one
-// of the error markers. The OpenAI tool shape has no error flag, so this is
-// the only signal it has.
 func hasErrorToolContent(content any) bool {
 	text, ok := content.(string)
 	if !ok {
@@ -120,14 +100,6 @@ func hasErrorToolContent(content any) bool {
 	return false
 }
 
-// buildToolCallMap indexes every tool call in the conversation by the id its
-// result will reference, and records the command it ran.
-//
-// The name is what the protected-tool skip list matches. The command is what
-// identifies the output: a filter's rules are written for the output of one
-// command, so the command is what decides which filter may apply to it.
-// Without it the only signal left is the content, and content matches text
-// that merely mentions what the filter keys on.
 func buildToolCallMap(items []map[string]any) (map[string]string, map[string]string) {
 	toolMap := make(map[string]string)
 	cmdMap := make(map[string]string)
@@ -187,12 +159,6 @@ func buildToolCallMap(items []map[string]any) (map[string]string, map[string]str
 	return toolMap, cmdMap
 }
 
-// commandFromToolArgs reads the command out of a tool call's arguments.
-//
-// The arguments arrive in three shapes: a JSON string (the Chat Completions
-// and Responses shapes), a decoded object (the Claude tool_use shape), or
-// absent. The keys are the ones the translator's own bash-argument
-// sanitiser accepts, so the same spellings resolve here.
 func commandFromToolArgs(args any) string {
 	switch a := args.(type) {
 	case string:
@@ -236,26 +202,11 @@ func CompressMessages(body []byte) ([]byte, bool) {
 	return CompressMessagesWithConfig(body, DefaultRTKConfig())
 }
 
-// rtkGateLiterals are the fixed bytes every compressible shape carries: a
-// message with role "tool", a Claude tool_result block, or a Responses
-// function_call_output item. A body whose wire bytes contain none of them
-// has nothing this stage can compress — the walk below would decode the
-// body twice, build the tool-call map, and return (body, false) — so the
-// caller's exact bytes are returned with changed=false without that work.
-//
-// A body carrying any backslash byte is never gated off: JSON \uXXXX escapes
-// decode to bytes the raw body does not contain (a "tool" value spelled
-// "tool" must still take the walk), and an escaped spelling always
-// carries a backslash. The same rule the thinking-wire gates apply.
 var rtkGateLiterals = [][]byte{
-	[]byte("tool"),                 // role "tool" messages and Claude tool_result blocks
-	[]byte("function_call_output"), // Responses tool output items
+	[]byte("tool"),
+	[]byte("function_call_output"),
 }
 
-// bodyMentionsToolOutput reports whether body may carry a tool output this
-// stage compresses. It never reports false on a body with a compressible
-// shape; it may report true on a body without one (a request describing
-// tools in a "tools" array carries the "tool" bytes and walks).
 func bodyMentionsToolOutput(body []byte) bool {
 	if bytes.IndexByte(body, '\\') >= 0 {
 		return true
@@ -281,7 +232,6 @@ func compressToolText(text, command, toolName string, cfg RTKConfig) string {
 	return CompressTextWithCommand(text, "", cfg)
 }
 
-// compressToolTextDetailed is compressToolText with the metrics of the run.
 func compressToolTextDetailed(text, command, toolName string, cfg RTKConfig) RTKCompressResult {
 	if command != "" {
 		return CompressTextDetailedWithCommand(text, command, cfg)
@@ -346,7 +296,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig, stats ...*RTKCategor
 				continue
 			}
 			if isProtectedTool(name) {
-				// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 				continue
 			}
 			if output, ok := msg["output"].(string); ok && len(output) > MinCompressSize {
@@ -385,7 +335,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig, stats ...*RTKCategor
 				continue
 			}
 			if isProtectedTool(name) {
-				// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 				continue
 			}
 			if content, ok := msg["content"].(string); ok && len(content) > MinCompressSize {
@@ -433,7 +383,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig, stats ...*RTKCategor
 					continue
 				}
 				if isProtectedTool(name) {
-					// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+
 					continue
 				}
 

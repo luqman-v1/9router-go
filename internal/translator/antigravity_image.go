@@ -76,9 +76,6 @@ func MoveSystemInstructionToContents(body []byte) ([]byte, bool) {
 	return out, true
 }
 
-// geminiSystemInstructionWorthMoving reports whether a raw system-instruction
-// member carries at least one part, so an absent, null or empty member leaves
-// the request alone.
 func geminiSystemInstructionWorthMoving(raw jsontext.Value) bool {
 	if len(raw) == 0 || raw.Kind() == jsontext.KindNull {
 		return false
@@ -90,8 +87,6 @@ func geminiSystemInstructionWorthMoving(raw jsontext.Value) bool {
 	return len(sys.Parts) > 0
 }
 
-// decodeGeminiContents decodes a raw contents member, treating an absent or
-// non-array member as no contents.
 func decodeGeminiContents(raw jsontext.Value) []GeminiContent {
 	if len(raw) == 0 || raw.Kind() != '[' {
 		return nil
@@ -103,8 +98,6 @@ func decodeGeminiContents(raw jsontext.Value) []GeminiContent {
 	return contents
 }
 
-// foldGeminiSystemInstruction prepends sysParts to contents[0] as a user-role
-// turn, or creates that turn when contents is empty.
 func foldGeminiSystemInstruction(sysParts []GeminiPart, contents []GeminiContent) []GeminiContent {
 	if len(contents) == 0 {
 		return []GeminiContent{{Role: "user", Parts: sysParts}}
@@ -122,7 +115,6 @@ func IsAntigravityImageModel(model string) bool {
 	return strings.Contains(m, "image") || strings.Contains(m, "imagen")
 }
 
-// gcd computes greatest common divisor for resolution reduction.
 func gcd(a, b int) int {
 	for b != 0 {
 		a, b = b, a%b

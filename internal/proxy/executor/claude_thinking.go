@@ -20,9 +20,6 @@ import (
 // Mirrors upstream open-sse/translator/concerns/thinkingUnified.js
 // captureThinking/openAIThinkingDisplay.
 
-// applyClaudeThinkingDisplay folds an OpenAI-shaped client's reasoning intent
-// into the Claude `thinking` object. A body that already carries an explicit
-// display wins, and a client that asked for no reasoning is left alone.
 func applyClaudeThinkingDisplay(reqMap map[string]any) {
 	thinking, _ := reqMap["thinking"].(map[string]any)
 	if thinking != nil {
@@ -101,8 +98,6 @@ func SanitizeClaudeThinkingBody(body []byte) []byte {
 	return out
 }
 
-// openAIThinkingDisplay reports the Claude display value an OpenAI-shaped body
-// is asking for, or "" when it is not asking for reasoning at all.
 func openAIThinkingDisplay(reqMap map[string]any) string {
 	// Responses API: reasoning.summary is the explicit request for reasoning text.
 	if reasoning, ok := reqMap["reasoning"].(map[string]any); ok {
@@ -151,11 +146,8 @@ var claudeLevelBudget = map[string]int{
 	"max":     128000,
 }
 
-// claudeMinThinkingBudget is the smallest budget_tokens Anthropic accepts.
 const claudeMinThinkingBudget = 1024
 
-// openAIReasoningEffort returns the lower-cased effort an OpenAI-shaped body
-// asks for: reasoning_effort (Chat Completions) or reasoning.effort (Responses).
 func openAIReasoningEffort(reqMap map[string]any) string {
 	if effort, ok := reqMap["reasoning_effort"].(string); ok && effort != "" {
 		return strings.ToLower(effort)

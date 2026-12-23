@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// reactiveObservation is the test's stand-in for the adapter's cached reading.
 type reactiveObservation struct {
 	remaining    float64
 	resetAt      string
@@ -24,8 +23,6 @@ type reactiveFixture struct {
 	sched  *Scheduler
 }
 
-// fakeReactiveDeps mirrors the production adapter's use of the shared decision
-// function, so the scheduler tests exercise the same contract the adapter does.
 type fakeReactiveDeps struct {
 	now          func() time.Time
 	observations map[string]reactiveObservation

@@ -14,19 +14,6 @@ import (
 	"9router/proxy/internal/db"
 )
 
-// Issue #2707: named API-key policy templates. An operator snapshots an
-// existing key's policy into a named template (OmniRoute key-templates port),
-// previews what the policy normalizes to, and creates templates from a policy
-// body or from a live key. Contract under test:
-//
-//	GET  /api/key-templates          → { templates, unreadable }
-//	POST /api/key-templates          → { template, warnings }
-//	POST /api/key-templates/preview  → { policy, warnings, issues }
-//
-// Duplicate names conflict (409 TEMPLATE_NAME_CONFLICT), warnings that require
-// acknowledgement gate the from-key create (409 ACKNOWLEDGEMENT_REQUIRED), and
-// stale/invalid policy references come back as structured issues, not 500s.
-
 func keytplRequest(t *testing.T, router http.Handler, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var reader io.Reader
@@ -44,8 +31,6 @@ func keytplRequest(t *testing.T, router http.Handler, method, path string, body 
 	return rec
 }
 
-// keytplPolicy is a valid template policy body: one field past zero on each
-// axis so a snapshot/echo assertion can tell the value travelled.
 func keytplPolicy() map[string]any {
 	return map[string]any{
 		"schemaVersion":  1,

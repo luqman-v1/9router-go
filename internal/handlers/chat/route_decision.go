@@ -20,12 +20,6 @@ type RouteDecisionFactor struct {
 	Contribution float64 `json:"contribution"`
 }
 
-// recordRouteDecision captures the combo dispatch's routing decision — the
-// strategy that ordered the candidates and the final order — onto the
-// request's recorder. Call it after every ordering stage has run, so the
-// recorded order is the one the fallback loop actually walks. A System One
-// decision carried on the context adds its own factor with the recorded
-// confidence.
 func recordRouteDecision(ctx context.Context, comboName, strategy string, candidates, ordered []string) {
 	rec := FallbackAttemptRecorderFrom(ctx)
 	if rec == nil {
@@ -54,7 +48,6 @@ func recordRouteDecision(ctx context.Context, comboName, strategy string, candid
 	}
 }
 
-// recordDirectRouteDecision records a direct (non-combo) dispatch's target.
 func recordDirectRouteDecision(ctx context.Context, provider, model string) {
 	rec := FallbackAttemptRecorderFrom(ctx)
 	if rec == nil {
@@ -69,8 +62,6 @@ func recordDirectRouteDecision(ctx context.Context, provider, model string) {
 	})
 }
 
-// recordSmartRouteFactor turns a System One routing state into a factor whose
-// contribution is the confidence the router itself recorded.
 func recordSmartRouteFactor(rec *FallbackAttemptRecorder, state *smartRouteState) {
 	value := fmt.Sprintf("%s via %s", state.activeModel, state.via)
 	contribution := 0.0
@@ -87,11 +78,6 @@ func recordSmartRouteFactor(rec *FallbackAttemptRecorder, state *smartRouteState
 	})
 }
 
-// RouteDecision returns the request's recorded routing factors: the
-// dispatch-time decisions, then the outcome factors built from the request's
-// own recorded values (target, status, latency, cache, failover trail). Every
-// number is recorded here, once, beside the row — the explain endpoint never
-// recomputes any of it.
 func (r *FallbackAttemptRecorder) RouteDecision(info *UsageLogInfo, status string, statusCode int, latencyMs int64) []RouteDecisionFactor {
 	if r == nil {
 		return nil

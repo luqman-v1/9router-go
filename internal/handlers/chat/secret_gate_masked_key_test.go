@@ -9,9 +9,6 @@ import (
 	"9router/proxy/internal/guardrails"
 )
 
-// detailPayloadFixture builds the request-detail payload shape logUsage
-// stores, with the fields a plain successful request carries. The apiKey
-// field is the gateway's own masked connection key.
 func detailPayloadFixture(maskedKey string, messages []any) map[string]any {
 	return map[string]any{
 		"id":             "1-mock/mock-model",
@@ -30,9 +27,6 @@ func detailPayloadFixture(maskedKey string, messages []any) map[string]any {
 	}
 }
 
-// allocBytesPerCall reports the bytes one call of fn allocates in the steady
-// state: the pool-warming runs are discarded and a GC is forced before the
-// measurement window so nothing already-garbage is counted.
 func allocBytesPerCall(t *testing.T, warmup, runs int, fn func()) float64 {
 	t.Helper()
 	for range warmup {

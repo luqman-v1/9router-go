@@ -37,8 +37,6 @@ type ModelVisibilityProvider struct {
 	Models    []ModelVisibilityEntry `json:"models"`
 }
 
-// inventoryGroup accumulates the facts about one provider while the inventory
-// is assembled, before the model set is materialised.
 type inventoryGroup struct {
 	id        string
 	prefix    string
@@ -55,20 +53,6 @@ type inventoryGroup struct {
 	live    map[string]bool
 }
 
-// ModelInventory lists, per provider, the chat models /v1/models can publish
-// plus every id already parked in disabledModels, each with its current state.
-//
-// It exists so the Models page can answer "what would /v1/models serve, and
-// what did I switch off?" without re-deriving the catalog in the browser. The
-// provider set is deliberately the configured one — providers with a
-// connection row, the noAuth providers that publish without one, and any
-// provider that owns custom models — because a model on a provider the
-// operator never connected cannot appear in /v1/models, and listing the whole
-// registry would offer toggles that change nothing.
-//
-// Disabled ids are added even when the catalog no longer carries them: a model
-// switched off earlier (or a live-catalog model the static snapshot predates)
-// must stay visible, or there would be no way to switch it back on.
 func (h *ChatHandler) ModelInventory() []ModelVisibilityProvider {
 	disabled := h.disabledModelIndex()
 	groups := make(map[string]*inventoryGroup)
@@ -164,10 +148,6 @@ func (h *ChatHandler) ModelInventory() []ModelVisibilityProvider {
 	return out
 }
 
-// inventoryComboModels lists the combo names /v1/models publishes as a
-// synthetic group. A combo is a row an operator can switch off like a model,
-// so it belongs on the page; the write still goes through the same
-// disabledModels store, under the CombosModelBucket bucket.
 func (h *ChatHandler) inventoryComboModels(disabled map[string]map[string]bool) []ModelVisibilityEntry {
 	if h.Repo == nil {
 		return nil
@@ -190,9 +170,6 @@ func (h *ChatHandler) inventoryComboModels(disabled map[string]map[string]bool) 
 	return out
 }
 
-// inventoryConnectionModels resolves the model set a provider's representative
-// connection publishes: an explicit enabledModels pin replaces the catalog, and
-// otherwise the live catalog cache is merged in. Both maps hold bare ids.
 func (h *ChatHandler) inventoryConnectionModels(key string, group *inventoryGroup) (pinned, live map[string]bool) {
 	if group == nil || group.rep == nil {
 		return nil, nil
@@ -221,9 +198,6 @@ func (h *ChatHandler) inventoryConnectionModels(key string, group *inventoryGrou
 	return nil, live
 }
 
-// inventoryModels materialises one provider's model set: its registry catalog,
-// its custom rows, the ids a connection pinned, the live-catalog ids already
-// cached, and anything already disabled.
 func inventoryModels(key string, group *inventoryGroup, disabled map[string]map[string]bool) []ModelVisibilityEntry {
 	entries := make(map[string]*ModelVisibilityEntry)
 	add := func(id, name string, custom bool) {
@@ -288,9 +262,6 @@ func inventoryModels(key string, group *inventoryGroup, disabled map[string]map[
 	return out
 }
 
-// inventoryDisabledIDs unions the stored ids filed under every spelling of the
-// provider. disabledModelIndex keys the stored alias plus the canonical id and
-// published prefix, so a list written under any one of them is still found.
 func inventoryDisabledIDs(disabled map[string]map[string]bool, names ...string) []string {
 	seen := make(map[string]bool)
 	var out []string
@@ -306,11 +277,6 @@ func inventoryDisabledIDs(disabled map[string]map[string]bool, names ...string) 
 	return out
 }
 
-// cachedLiveModelIDs returns the ids in the live catalog cache for a
-// connection, without triggering a fetch. The dashboard must stay a read; a
-// cold or expired entry falls back to the static catalog. Discovery is
-// refill-only via the refresh sweep (POST /api/models/live-catalog/refresh
-// and the daily background pass), never on this read path.
 func (h *ChatHandler) cachedLiveModelIDs(conn *models.ProviderConnection, providerID string) []string {
 	if conn == nil || conn.Data == "" {
 		return nil
@@ -339,10 +305,6 @@ func (h *ChatHandler) cachedLiveModelIDs(conn *models.ProviderConnection, provid
 	return ids
 }
 
-// inventoryProviderKey resolves the storage alias the dashboard writes
-// disabledModels under, plus the canonical id, the published model prefix, and
-// the display label. A provider the registry does not know (a compatible node)
-// is its own key and prefix.
 func inventoryProviderKey(provID string) (key, id, prefix, label string) {
 	meta, ok := providers.GetProviderMeta(provID)
 	if !ok {

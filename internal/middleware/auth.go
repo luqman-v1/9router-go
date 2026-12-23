@@ -106,9 +106,6 @@ func resolveApiKey(ctx context.Context, repo *db.Repo, lookup, plaintext string)
 	return apiKey, nil
 }
 
-// verifyApiKey checks the secret against the row. A row written before issue
-// #199 carries an argon2id verifier and is confirmed with it; every other row
-// was matched on the plaintext column itself, so there is nothing left to check.
 func verifyApiKey(plaintext string, apiKey *models.APIKey) bool {
 	if apiKey.KeyHash == nil || *apiKey.KeyHash == "" {
 		return true

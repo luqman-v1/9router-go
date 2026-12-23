@@ -631,8 +631,6 @@ func TestGetSettings_ObservabilityAndRetention(t *testing.T) {
 	}
 }
 
-// newSettingsRepoForBudgetTest inserts one settings document and returns the
-// repo to read it back, for the parser-bound tests.
 func newSettingsRepoForBudgetTest(t *testing.T, settingsJSON string) *Repo {
 	t.Helper()
 	database, cleanup := setupTestDB(t)

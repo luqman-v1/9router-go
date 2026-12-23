@@ -18,10 +18,6 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// countProxyPoolBindings counts, per pool, what still points at it. A pool is
-// in use by a connection that pins it, by a provider strategy that pins it, or
-// by any provider rotating across the active pools — the last case covers every
-// pool rotation would pick, so none of them can be deleted underneath it.
 func (h *DashboardHandler) countProxyPoolBindings() map[string]int {
 	boundCounts := make(map[string]int)
 	conns, _ := h.Repo.GetProviderConnections("", false)
@@ -76,9 +72,6 @@ func (h *DashboardHandler) countProxyPoolBindings() map[string]int {
 	return boundCounts
 }
 
-// isPoolRotationStrategy mirrors the accepted pool-rotation values in the chat
-// package. Kept as a literal list rather than shared so the dashboard does not
-// import the handler it serves.
 func isPoolRotationStrategy(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "round-robin", "roundrobin", "random":
@@ -87,7 +80,6 @@ func isPoolRotationStrategy(s string) bool {
 	return false
 }
 
-// HandleGetProxyPools handles GET /api/proxy-pools.
 func (h *DashboardHandler) HandleGetProxyPools(w http.ResponseWriter, r *http.Request) {
 	includeUsage := r.URL.Query().Get("includeUsage") == "true"
 	pools, err := h.Repo.ListProxyPools()
@@ -111,7 +103,6 @@ func (h *DashboardHandler) HandleGetProxyPools(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// HandleCreateProxyPool handles POST /api/proxy-pools.
 func (h *DashboardHandler) HandleCreateProxyPool(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -141,7 +132,6 @@ func (h *DashboardHandler) HandleCreateProxyPool(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, created)
 }
 
-// HandleUpdateProxyPool handles PUT /api/proxy-pools/{id}.
 func (h *DashboardHandler) HandleUpdateProxyPool(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -215,7 +205,6 @@ func (h *DashboardHandler) HandleDeleteProxyPool(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-// HandleTestProxyPool handles POST /api/proxy-pools/{id}/test.
 func (h *DashboardHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	if id == "" {
@@ -238,8 +227,6 @@ func (h *DashboardHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSON(w, http.StatusOK, body)
 }
 
-// probeViaProxy runs one GET through the proxy and reports the round-trip
-// latency of that single attempt.
 func probeViaProxy(ctx context.Context, client *http.Client, probeURL string) (ok bool, latencyMs int64, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
 	if err != nil {
@@ -260,8 +247,6 @@ func probeViaProxy(ctx context.Context, client *http.Client, probeURL string) (o
 	return true, time.Since(start).Milliseconds(), nil
 }
 
-// probeFailureMessage prefers the fallback error, then the primary one, so a
-// single reachable failure still explains itself.
 func probeFailureMessage(primary, secondary error) string {
 	if secondary != nil {
 		return secondary.Error()
@@ -272,8 +257,6 @@ func probeFailureMessage(primary, secondary error) string {
 	return ""
 }
 
-// primaryProbeURL and secondaryProbeURL fall back to the package defaults so a
-// handler built as a bare struct literal still probes real endpoints.
 func (h *DashboardHandler) primaryProbeURL() string {
 	if h.PrimaryProbeURL == "" {
 		return DefaultPrimaryProbeURL
@@ -288,15 +271,6 @@ func (h *DashboardHandler) secondaryProbeURL() string {
 	return h.SecondaryProbeURL
 }
 
-// poolProbeTransport returns the transport the pool test endpoint probes
-// through, or a message for the operator when the URL cannot be dialled.
-//
-// It goes through proxy.NewSafeTransportForProxy rather than building its own
-// http.Transport: the shared constructor validates the scheme and applies the
-// SSRF dialer's proxy exemption, so a pool this reports as healthy is one
-// requests can actually dial. A hand-built transport accepted any scheme
-// url.Parse accepted and could report "passed" for a pool the request path
-// would refuse.
 func poolProbeTransport(targetURL string) (*http.Transport, string) {
 	parsed, err := url.Parse(targetURL)
 	if err != nil {

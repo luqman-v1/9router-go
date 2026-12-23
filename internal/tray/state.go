@@ -96,18 +96,14 @@ func Resolve(f Facts, port int) Snapshot {
 // ErrUnknown is returned by actions attempted in a state that withholds them.
 var ErrUnknown = errors.New("gateway state unknown; refusing to act")
 
-// CanStart reports whether the Start item should be offered and acted on.
 func (s Snapshot) CanStart() bool {
 	return s.State == StateStopped
 }
 
-// CanStop reports whether the Stop item should be offered at all. Whether it
-// will succeed is DecideStop's question, not this one.
 func (s Snapshot) CanStop() bool {
 	return s.State == StateRunning && s.PID > 0
 }
 
-// Title is the first, disabled menu row.
 func (s Snapshot) Title() string {
 	switch s.State {
 	case StateRunning:

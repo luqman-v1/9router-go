@@ -7,7 +7,6 @@ import (
 	"9router/proxy/internal/proxy/executor"
 )
 
-// joinDecoakEvents renders processed SSE events back to wire form.
 func joinDecoakEvents(events []executor.SSEEvent) string {
 	var b strings.Builder
 	for _, ev := range events {

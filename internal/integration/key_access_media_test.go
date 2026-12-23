@@ -7,25 +7,12 @@ import (
 	"testing"
 )
 
-// A key restricted to a model must be refused on every inference endpoint, not
-// only on chat. These routes all sit behind middleware.RequireApiKey, so before
-// the gate was extended they authenticated the restricted key and then served
-// it unconditionally — the allowlist was a chat-only concept in practice.
-//
-// Each case asserts the status the CLIENT sees. A 400 ("no such model") would
-// mean the request was refused for the wrong reason, so the test also pins the
-// body to the access denial.
-
-// mediaEndpoint is one engine route that takes a model and previously had no gate.
 type mediaEndpoint struct {
 	name string
 	path string
 	body map[string]any
 }
 
-// mediaEndpoints covers the ten entrypoints the media lane owns. Images, TTS,
-// STT, video, search, scrape and fetch all funnel through forwardMediaRequest;
-// embeddings and systemone dispatch on their own.
 var mediaEndpoints = []mediaEndpoint{
 	{name: "embeddings", path: "/v1/embeddings", body: map[string]any{"model": "denied-model", "input": "hi"}},
 	{name: "images", path: "/v1/images/generations", body: map[string]any{"model": "denied-model", "prompt": "a cat"}},
@@ -39,8 +26,6 @@ var mediaEndpoints = []mediaEndpoint{
 	{name: "scrape", path: "/v1/scrape", body: map[string]any{"model": "denied-model", "url": "https://example.com"}},
 }
 
-// restrictTestKey narrows the suite's key to an allowlist that matches nothing
-// the media endpoints ask for, so any request they serve is a policy escape.
 func restrictTestKey(t *testing.T, env *Env, patterns ...string) {
 	t.Helper()
 	body := map[string]any{"models": patterns}

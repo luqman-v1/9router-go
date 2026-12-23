@@ -43,7 +43,6 @@ type Intent struct {
 	IncludeThoughts *bool
 }
 
-// Clone returns a copy, safe for writers that clamp without mutating input.
 func (in *Intent) Clone() *Intent {
 	if in == nil {
 		return nil
@@ -142,7 +141,6 @@ func CaptureThinking(body map[string]any) *Intent {
 	return cfg
 }
 
-// openAIThinkingDisplay ports openAIThinkingDisplay.
 func openAIThinkingDisplay(body map[string]any) string {
 	if r, ok := body["reasoning"].(map[string]any); ok {
 		if s, ok := r["summary"].(string); ok && s != "" && s != "none" {
@@ -178,11 +176,6 @@ func geminiThinkingConfigs(body map[string]any) []map[string]any {
 	return out
 }
 
-// effortString maps none|off → none, auto → auto, else level (trimmed and
-// lowercased). The trim matters: a value the client padded with spaces is
-// still that level, and the package's own helpers (KnownEffort, ToLevel)
-// trim, so an untrimmed value here would be "known" in one place and
-// unknown in another.
 func effortString(s string) *Intent {
 	e := strings.ToLower(strings.TrimSpace(s))
 	switch e {
@@ -231,9 +224,6 @@ func numberField(v any) (int, bool) {
 	return 0, false
 }
 
-// maxTokenCount is the ceiling a token count is accepted under. It is far
-// above any real model budget and below the point where a float64 stops
-// converting to an int exactly.
 const maxTokenCount = 1 << 30
 
 func isFinite(f float64) bool {

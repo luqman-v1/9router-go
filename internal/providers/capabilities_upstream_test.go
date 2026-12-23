@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// capabilitiesOf returns the resolved capability flags, after the cache reset
-// each subtest needs.
 func capabilitiesOf(t *testing.T, provider, model string) Capabilities {
 	t.Helper()
 	InvalidateCapabilitiesCache()

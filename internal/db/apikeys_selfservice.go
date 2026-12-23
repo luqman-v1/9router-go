@@ -29,21 +29,13 @@ type UsageWindowTotals struct {
 	CostUSD          float64 `json:"costUsd"`
 }
 
-// selfServiceAttribution is the key-matching predicate every statement here
-// shares. The placeholders are filled by selfServiceArgs in the same order.
 const selfServiceAttribution = `(clientKey = ? OR apiKey = ? OR apiKey = ?)`
 
-// selfServiceArgs returns the three attribution bindings for a raw key.
 func selfServiceArgs(rawKey string) []any {
 	masked := handlerutil.MaskAPIKey(rawKey)
 	return []any{masked, rawKey, masked}
 }
 
-// GetApiKeyUsageWindow sums one key's requests, tokens and cost recorded at or
-// after sinceISO. An empty sinceISO reads the key's whole history, which is
-// what the lifetime window asks for.
-//
-// A key with no history is zero spend, not an error: that is a fresh key.
 func (r *Repo) GetApiKeyUsageWindow(ctx context.Context, apiKeyID, plaintextKey, sinceISO string) (UsageWindowTotals, error) {
 	if r == nil || r.db == nil || plaintextKey == "" {
 		return UsageWindowTotals{}, nil
@@ -69,9 +61,6 @@ FROM usageHistory WHERE ` + selfServiceAttribution
 	return out, nil
 }
 
-// GetApiKeyUsageWindows sums one key's requests, tokens and cost across four
-// windows (dayStart, weekStart, monthStart, and lifetime when an arg is "")
-// in a single database read using SUM(CASE WHEN ...) aggregates (AGENTS.md §4.A).
 func (r *Repo) GetApiKeyUsageWindows(ctx context.Context, apiKeyID, plaintextKey, dayStart, weekStart, monthStart string) (today, thisWeek, thisMonth, lifetime UsageWindowTotals, err error) {
 	if r == nil || r.db == nil || plaintextKey == "" {
 		return UsageWindowTotals{}, UsageWindowTotals{}, UsageWindowTotals{}, UsageWindowTotals{}, nil
@@ -154,11 +143,6 @@ var selfServiceSessionSort = map[string]string{
 	"cost":      "SUM(COALESCE(cost, 0.0))",
 }
 
-// GetApiKeySessions returns one page of a key's session groups plus the total
-// group count before pagination.
-//
-// Grouping is by (provider, model, endpoint): usageHistory records no session
-// id, so the triple is the finest identity the ledger carries.
 func (r *Repo) GetApiKeySessions(ctx context.Context, apiKeyID, plaintextKey string, q SelfServiceSessionQuery) ([]SelfServiceSessionRow, int, error) {
 	if r == nil || r.db == nil || plaintextKey == "" {
 		return []SelfServiceSessionRow{}, 0, nil

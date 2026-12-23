@@ -21,8 +21,6 @@ func NewStreamWriter(w io.Writer) *StreamWriter {
 	}
 }
 
-// WriteChunk writes a formatted SSE data chunk: "data: <data>\n\n"
-// and flushes the writer if it supports flushing.
 func (sw *StreamWriter) WriteChunk(data []byte) (int, error) {
 	n, err := fmt.Fprintf(sw.w, "data: %s\n\n", data)
 	if err != nil {

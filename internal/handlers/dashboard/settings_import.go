@@ -52,9 +52,6 @@ func headerLimitWarnings(payload map[string]any) []any {
 	return warnings
 }
 
-// importReport summarizes what a payload carried, counting what was actually
-// accepted rather than what was present: a malformed row is skipped by the
-// import loops and must not inflate the count.
 func importReport(payload map[string]any) map[string]any {
 	report := map[string]any{}
 	accesses := map[string]int{}
@@ -88,8 +85,6 @@ func importReport(payload map[string]any) map[string]any {
 	return report
 }
 
-// writeKVPayload restores kv rows for one scope. keyed scopes store a map of
-// key → value; customModels stores a list keyed by providerAlias|id|type.
 func writeKVPayload(ctx context.Context, tx *sql.Tx, scope string, value any, keyed bool) error {
 	if keyed {
 		m, ok := value.(map[string]any)
@@ -134,7 +129,6 @@ func writeKVPayload(ctx context.Context, tx *sql.Tx, scope string, value any, ke
 	return nil
 }
 
-// loadKVScopes fills the kv-derived export sections.
 func loadKVScopes(db queryer, out *databaseExport) error {
 	rows, err := db.Query(`SELECT scope, key, value FROM kv`)
 	if err != nil {
@@ -161,8 +155,6 @@ func loadKVScopes(db queryer, out *databaseExport) error {
 	return rows.Err()
 }
 
-// selectRows runs a query and returns every row as a column → value map, with
-// SQLite BLOB values surfaced as strings (they hold JSON columns).
 func selectRows(db queryer, query string) ([]map[string]any, error) {
 	rows, err := db.Query(query)
 	if err != nil {
@@ -198,8 +190,6 @@ func selectRows(db queryer, query string) ([]map[string]any, error) {
 	return out, rows.Err()
 }
 
-// mergeDataColumn spreads the JSON `data` blob into the row, keeping the
-// explicit columns on top — the same shape Next exports per table.
 func mergeDataColumn(row map[string]any, keepColumns ...string) {
 	merged := map[string]any{}
 	if raw, ok := row["data"].(string); ok && raw != "" {
@@ -220,8 +210,6 @@ func mergeDataColumn(row map[string]any, keepColumns ...string) {
 	}
 }
 
-// restData serializes the entry minus the named columns back into the `data`
-// JSON blob, mirroring Next's importDb.
 func restData(m map[string]any, omit ...string) string {
 	skip := make(map[string]bool, len(omit))
 	for _, col := range omit {
@@ -241,7 +229,6 @@ func restData(m map[string]any, omit ...string) string {
 	return string(b)
 }
 
-// parseJSONValue decodes a JSON string, returning fallback on failure.
 func parseJSONValue(value any, fallback any) any {
 	s, ok := value.(string)
 	if !ok {
@@ -254,7 +241,6 @@ func parseJSONValue(value any, fallback any) any {
 	return out
 }
 
-// normalizeBool converts SQLite 0/1 integers to JSON booleans on export.
 func normalizeBool(row map[string]any, key string) {
 	switch v := row[key].(type) {
 	case int64:
@@ -266,11 +252,6 @@ func normalizeBool(row map[string]any, key string) {
 	}
 }
 
-// boolToInt converts a backup value back to 0/1 for columns every engine
-// declares INTEGER (apiKeys.hardCutoff). A JSON bool reads as itself; the
-// pre-normalizeBool 0/1 integer spelling reads as itself too — boolToInt(0) used
-// to answer 1, which silently enabled a disabled row on restore. A missing or
-// non-numeric field keeps the historical default of 1.
 func boolToInt(v any) int {
 	switch x := v.(type) {
 	case bool:
@@ -297,16 +278,6 @@ func boolToInt(v any) int {
 	return 1
 }
 
-// boolValue reads a backup value as a Go bool for the columns PostgreSQL
-// declares BOOLEAN (providerConnections.isActive, proxyPools.isActive,
-// apiKeys.isActive): binding an int there fails with SQLSTATE 42804, while the
-// Go bool stores as 1 on SQLite and TRUE on PostgreSQL.
-//
-// A JSON boolean reads as itself. A SQLite 0/1 integer reads as 0 != true —
-// the spelling backups written before normalizeBool (and the Node-era exporter)
-// used — so a disabled row restores disabled instead of silently enabling
-// itself. A missing or non-numeric field keeps boolToInt's default of true,
-// unchanged from the pre-#2091 behaviour.
 func boolValue(v any) bool {
 	switch x := v.(type) {
 	case bool:
@@ -321,8 +292,6 @@ func boolValue(v any) bool {
 	return true
 }
 
-// stringDefault returns v when it is a non-empty string, otherwise fallback
-// (nil stays nil so nullable columns round-trip).
 func stringDefault(v any, fallback any) any {
 	if s, ok := v.(string); ok && s != "" {
 		return s
@@ -330,16 +299,10 @@ func stringDefault(v any, fallback any) any {
 	return fallback
 }
 
-// nowISO returns a UTC RFC3339 timestamp for rows missing one.
 func nowISO() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// accessShape maps a Go allowlist to the Node access object.
-//
-// An empty list is unrestricted and gets one deny-all sentinel row, so a
-// restricted key that allows nothing cannot be mistaken for a key with no
-// restriction at all.
 func accessShape(models []string) map[string]any {
 	if len(models) == 0 {
 		return map[string]any{"restricted": false, "allow": []any{}}
@@ -354,14 +317,6 @@ func accessShape(models []string) map[string]any {
 	return map[string]any{"restricted": true, "allow": allow}
 }
 
-// importAllowlist resolves one backed-up api key to the model patterns to
-// restore, following the G05 mapping rules.
-//
-// A Node backup carries access{restricted,allow} and a Go backup carries
-// allowedModels. `access` wins when present: a restricted-empty key has an
-// empty allow list, which is indistinguishable from "no restriction" if only
-// the empty list is looked at — so the restricted flag has to be read, and it
-// has to be read before the empty list is treated as unrestricted.
 func importAllowlist(k map[string]any) []string {
 	if access, ok := k["access"].(map[string]any); ok {
 		restricted, _ := access["restricted"].(bool)
@@ -381,7 +336,6 @@ func importAllowlist(k map[string]any) []string {
 	return models
 }
 
-// stringList coerces a JSON array to a string slice, dropping empty entries.
 func stringList(v any) []string {
 	items, ok := v.([]any)
 	if !ok {
@@ -396,11 +350,6 @@ func stringList(v any) []string {
 	return out
 }
 
-// intDefault coerces a backup value to a whole non-negative count, returning
-// fallback for anything else. JSON has one number type (float64), so a
-// hand-edited or older backup can arrive as a float, a string, or nothing at
-// all; an unparseable limit restores as its fallback (0 = unlimited) rather
-// than failing the whole restore over one column.
 func intDefault(v any, fallback int) int {
 	switch t := v.(type) {
 	case float64:

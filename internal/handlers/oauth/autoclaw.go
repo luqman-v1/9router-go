@@ -17,14 +17,8 @@ import (
 	"9router/proxy/internal/proxy"
 )
 
-// AutoClaw's desktop client signs every model request with a client-side
-// app key (KNc.appKey in main.cjs, build 2.6.1). It is a client identifier,
-// not an account credential: the value is captured from the installed bundle
-// and is required for the MD5 envelope x-auth-sign. It replaces the old
-// operator-pasted third field so an OAuth login alone is enough.
 const autoclawOAuthAppKey = "38d2391985e2369a5fb8227d8e6cd5e5"
 
-// autoclawSign computes the client's MD5 envelope: md5(appID&ts&appKey).
 func autoclawSign(ts string) string {
 	sum := md5.Sum([]byte("100003&" + ts + "&" + autoclawOAuthAppKey))
 	return hex.EncodeToString(sum[:])
@@ -34,21 +28,12 @@ func autoclawSign(ts string) string {
 // upstream as ali_captcha_verify_param; the dashboard obtains it the same way.
 const autoclawCaptchaChallengeCode = 630014
 
-// AutoClaw answers oauth-url without a captcha proof with code 631002 and a
 const autoclawCaptchaGateCode = 631002
 
-// The config endpoint tells the dashboard whether a challenge is required and
-// which Aliyun scene to instantiate. The desktop client calls it before every
-// authorize attempt; proof can be silent (risk-based V3), so the UI must not
-// assume a visible slider.
 const autoclawCaptchaConfigPath = "/userapi/overseasv1/oauth-captcha-config"
 
 var autoclawOAuthOrigin = "https://autoglm-api.autoglm.ai"
 
-// autoclawOAuthPost mirrors the desktop client's identity_gateway calls:
-//
-//	POST /userapi/overseasv1/zai-oauth-url   {navigate_uri, source_id, device_id}
-//	POST /userapi/overseasv1/zai-oauth-login {code, state, navigate_uri, source_id, device_id}
 func autoclawOAuthPost(ctx context.Context, path string, body map[string]any) (map[string]any, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -104,10 +89,6 @@ func autoclawOAuthPost(ctx context.Context, path string, body map[string]any) (m
 	return out, nil
 }
 
-// autoclawUserEmail fetches the account email after OAuth login. The login
-// response carries only user_id; the desktop client reads the email from
-// /userapi/v1/user-profile. A failure is not fatal: the connection still
-// works, just labelled with the user id.
 func autoclawUserEmail(ctx context.Context, deviceID, accessToken string) string {
 	raw, err := json.Marshal(map[string]any{"source_id": "autoclaw", "device_id": deviceID})
 	if err != nil {
@@ -165,10 +146,6 @@ func (h *OAuthHandler) HandleAutoclawCaptchaConfig(w http.ResponseWriter, r *htt
 	})
 }
 
-// HandleAutoclawAuthorize begins the Z.ai OAuth flow. The dashboard runs the
-// same Aliyun captcha SDK as the desktop client and sends the resulting proof
-// as ?captcha_proof=; the gateway forwards it as ali_captcha_verify_param.
-// GET /api/oauth/autoclaw/authorize?redirect_uri=...&state=...
 func (h *OAuthHandler) HandleAutoclawAuthorize(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	if state == "" {
@@ -216,10 +193,6 @@ func (h *OAuthHandler) HandleAutoclawAuthorize(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// HandleAutoclawExchange exchanges the callback code and stores one
-// OAuth-backed connection. No API key field is involved: the executor reads
-// refresh_token from the credential and signs with the constant app key.
-// POST /api/oauth/autoclaw/exchange
 func (h *OAuthHandler) HandleAutoclawExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code        string `json:"code"`

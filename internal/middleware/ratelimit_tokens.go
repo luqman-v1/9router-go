@@ -5,17 +5,6 @@ import (
 	"strings"
 )
 
-// estimatePromptTokens counts the input tokens a request is about to send.
-//
-// TPM cannot be enforced after the fact: the budget has to be decided before the
-// request leaves. This is an estimate, not a tokenizer — it walks the decoded
-// payload and counts characters the way the gateway's existing Anthropic
-// estimator does (four characters per token), because a real tokenizer per vendor
-// would mean shipping model vocabularies and guessing which one applies.
-//
-// It is deliberately generous: over-counting rejects a request that would have
-// fit, while under-counting lets a caller blow through the budget they were
-// given. Biasing high is the safe direction for a limit.
 func estimatePromptTokens(body []byte) int {
 	if len(body) == 0 {
 		return 0
@@ -77,8 +66,6 @@ func EstimatePromptTokensFromMap(payload map[string]any) int {
 	return tokens
 }
 
-// valueChars counts the character length of a decoded JSON value, recursing into
-// objects and arrays so nested tool schemas are not free.
 func valueChars(v any) int {
 	switch t := v.(type) {
 	case string:
@@ -103,9 +90,6 @@ func valueChars(v any) int {
 	}
 }
 
-// stringify is a minimal fallback for the rare decoded type the switch above
-// does not name. It is intentionally not the general case: every JSON number,
-// string, bool and null is already handled above.
 func stringify(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {

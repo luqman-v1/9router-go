@@ -75,14 +75,11 @@ func ParseConfig(value any) Config {
 	return out
 }
 
-// hasKey reports whether a key is present, so an explicit null is told apart
-// from an absent key.
 func hasKey(obj map[string]any, key string) bool {
 	_, ok := obj[key]
 	return ok
 }
 
-// scheduleInput decodes one stored schedule entry.
 func scheduleInput(entry map[string]any) *Input {
 	in := &Input{}
 	if on, ok := entry["enabled"].(bool); ok {
@@ -173,11 +170,6 @@ func MergeConfig(stored, payload any) (map[string]any, error) {
 	return merged.toMap(), nil
 }
 
-// applyConnections writes one connections half into the merged value.
-//
-// A wrong value type is refused rather than dropped: a client that sent
-// "true" as a string meant to switch an account on, and reading it as "off"
-// would silently undo the operator's action.
 func applyConnections(merged *Config, conns map[string]any) error {
 	for id, value := range conns {
 		on, ok := value.(bool)
@@ -191,8 +183,6 @@ func applyConnections(merged *Config, conns map[string]any) error {
 	return nil
 }
 
-// straySwitches collects the top-level booleans of a mixed payload — the flat
-// form's switches sitting beside the two named halves.
 func straySwitches(obj map[string]any) map[string]any {
 	out := map[string]any{}
 	for id, value := range obj {
@@ -206,7 +196,6 @@ func straySwitches(obj map[string]any) map[string]any {
 	return out
 }
 
-// toMap renders the canonical stored shape.
 func (c Config) toMap() map[string]any {
 	connections := make(map[string]any, len(c.Connections))
 	for id, on := range c.Connections {
