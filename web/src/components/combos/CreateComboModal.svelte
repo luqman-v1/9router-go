@@ -9,9 +9,16 @@
     Plus,
     X
   } from 'lucide-svelte'
-  import type { Combo, ComboRulesPreview, SmartRule } from '../../api/client'
+  import type { Combo, ComboRulesPreview, ModelCaps, SmartRule } from '../../api/client'
   import { api } from '../../api/client'
   import { getModelCaps } from '../../lib/models'
+  import {
+    applyComboModelThinking,
+    canEditComboThinking,
+    comboThinkingLevels,
+    hasComboModelTier,
+    parseComboModelThinking,
+  } from './comboThinking'
   import Button from '../../lib/ui/Button.svelte'
   import Input from '../../lib/ui/Input.svelte'
   import Modal from '../../lib/ui/Modal.svelte'
@@ -181,6 +188,57 @@
   let sortKey = $state<ComboSortKey>('manual')
   let sortNote = $state('')
   let modelMeta = $state<ModelMetaMap | null>(null)
+  type CapsState =
+    | { status: 'loading' }
+    | { status: 'error' }
+    | { status: 'ready'; caps: Record<string, ModelCaps> }
+  let thinkingCaps = $state<Record<string, CapsState>>({})
+
+  function modelParts(model: string): { provider: string; id: string } | null {
+    const base = parseComboModelThinking(model).base
+    const slash = base.indexOf('/')
+    return slash > 0 ? { provider: base.slice(0, slash), id: base.slice(slash + 1) } : null
+  }
+
+  async function loadThinkingCaps(provider: string) {
+    thinkingCaps[provider] = { status: 'loading' }
+    try {
+      const result = await api.getModelCaps(provider)
+      thinkingCaps[provider] = { status: 'ready', caps: result.caps }
+    } catch {
+      thinkingCaps[provider] = { status: 'error' }
+    }
+  }
+
+  $effect(() => {
+    if (!isOpen) return
+    for (const model of models) {
+      const parts = modelParts(model)
+      if (parts && !(parts.provider in thinkingCaps)) void loadThinkingCaps(parts.provider)
+    }
+  })
+
+  function capsForModel(model: string): ModelCaps | undefined {
+    const parts = modelParts(model)
+    if (!parts) return undefined
+    const state = thinkingCaps[parts.provider]
+    return state?.status === 'ready' ? state.caps[parts.id] : undefined
+  }
+
+  function capsStatus(model: string): 'loading' | 'error' | 'unavailable' | 'ready' {
+    const parts = modelParts(model)
+    if (!parts) return 'unavailable'
+    const state = thinkingCaps[parts.provider]
+    if (!state || state.status === 'loading') return 'loading'
+    if (state.status === 'error') return 'error'
+    return state.caps[parts.id] ? 'ready' : 'unavailable'
+  }
+
+  function updateThinking(idx: number, model: string, level: string) {
+    const updated = [...models]
+    updated[idx] = applyComboModelThinking(model, level)
+    onUpdateModels(updated)
+  }
 
   // Draft model testing state
   let isTestingDraft = $state(false)
@@ -704,8 +762,12 @@
         <div class="flex flex-col gap-1 max-h-[55vh] overflow-y-auto sm:max-h-[350px]">
           {#each models as model, idx}
             {@const caps = getModelCaps(model)}
+            {@const levels = comboThinkingLevels(capsForModel(model)?.thinkingLevels)}
+            {@const parsedThinking = parseComboModelThinking(model)}
+            {@const status = capsStatus(model)}
+            {@const parts = modelParts(model)}
             <div
-              class="group flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 transition-colors {draggedIdx === idx ? 'opacity-40 bg-brand-500/10' : dragOverIdx === idx ? 'border-2 border-brand-500 bg-brand-500/5' : 'bg-black/[0.02] hover:bg-black/[0.04] dark:bg-white/[0.02] dark:hover:bg-white/[0.04]'}"
+              class="group flex min-w-0 flex-wrap items-center gap-1.5 rounded-md px-2 py-1 transition-colors {draggedIdx === idx ? 'opacity-40 bg-brand-500/10' : dragOverIdx === idx ? 'border-2 border-brand-500 bg-brand-500/5' : 'bg-black/[0.02] hover:bg-black/[0.04] dark:bg-white/[0.02] dark:hover:bg-white/[0.04]'}"
               draggable="true"
               ondragstart={(e) => handleDragStart(e, idx)}
               ondragover={(e) => handleDragOver(e, idx)}
@@ -724,13 +786,13 @@
                     if (e.key === 'Enter') commitEdit(idx)
                     if (e.key === 'Escape') editingIdx = null
                   }}
-                  class="min-w-0 flex-1 rounded border border-brand-500/40 bg-white px-1.5 py-0.5 font-mono text-xs text-text-main outline-none dark:bg-black/20"
+                  class="min-w-0 flex-1 basis-[65%] rounded border border-brand-500/40 bg-surface px-1.5 py-0.5 font-mono text-xs text-text-main outline-none"
                 />
               {:else}
                 {@const res = draftTestResults[model]}
                 {@const isModelActive = isTestingDraft && draftActiveModel === model}
                 <div
-                  class="min-w-0 flex-1 cursor-text truncate rounded px-1.5 py-0.5 font-mono text-xs text-text-main hover:bg-black/5 dark:hover:bg-white/5"
+                  class="min-w-0 flex-1 basis-[65%] cursor-text rounded px-1.5 py-0.5 font-mono text-xs text-text-main hover:bg-surface-3"
                   onclick={() => startEdit(idx, model)}
                   onkeydown={(e) => e.key === 'Enter' && startEdit(idx, model)}
                   role="textbox"
@@ -738,7 +800,7 @@
                   title="Click to edit"
                 >
                   <code
-                    class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res ? (res.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium' : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium') : 'border-transparent bg-transparent text-text-main'}"
+                    class="inline-flex max-w-full min-w-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res ? (res.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium' : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium') : 'border-transparent bg-transparent text-text-main'}"
                     title={res ? (res.ok ? `Alive · ${res.latencyMs}ms` : `Dead · ${res.error || 'Failed'}`) : isModelActive ? 'Testing...' : 'Click to edit'}
                   >
                     {#if isModelActive}
@@ -748,7 +810,7 @@
                         {res.ok ? 'check_circle' : 'cancel'}
                       </span>
                     {/if}
-                    <span>{model}</span>
+                    <span class="min-w-0 [overflow-wrap:anywhere]">{model}</span>
                     {#if res?.ok}
                       <span class="text-[10px] opacity-75 font-sans font-normal">{res.latencyMs}ms</span>
                     {/if}
@@ -760,10 +822,37 @@
                   <Eye class="w-3 h-3 text-blue-500" />
                 </span>
               {/if}
-              {#if caps.reasoning}
+              {#if caps.reasoning || levels.length > 0}
                 <span class="inline-flex shrink-0" title="Reasoning — Supports reasoning / thinking">
                   <Brain class="w-3 h-3 text-amber-500" />
                 </span>
+              {/if}
+              {#if status === 'error' && parts}
+                <button type="button" onclick={() => loadThinkingCaps(parts.provider)} class="shrink-0 text-[10px] text-brand-500 underline" aria-label="Retry thinking capabilities for {model}">Retry thinking capabilities</button>
+              {:else if status === 'unavailable'}
+                <span class="shrink-0 text-[10px] text-text-muted" title="This model is absent from the provider capability catalog">Thinking capabilities unavailable</span>
+              {:else if status === 'loading'}
+                <span class="shrink-0 text-[10px] text-text-muted">Loading thinking capabilities…</span>
+              {:else if levels.length > 0 && canEditComboThinking(model)}
+                <select
+                  aria-label="Thinking level for {model}"
+                  value={parsedThinking.level}
+                  onchange={(e) => updateThinking(idx, model, e.currentTarget.value)}
+                  class="max-w-full rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-text-main focus:border-brand-500 focus:outline-none cursor-pointer"
+                >
+                  {#if hasComboModelTier(model)}
+                    <option value="">Tier only (client thinking not inherited)</option>
+                  {:else}
+                    <option value="">Thinking: Inherit</option>
+                  {/if}
+                  <option value="auto">Thinking: Auto</option>
+                  {#if parsedThinking.level && parsedThinking.level !== 'auto' && !levels.includes(parsedThinking.level)}
+                    <option value={parsedThinking.level} disabled>Current: {parsedThinking.level}</option>
+                  {/if}
+                  {#each levels as level (level)}
+                    <option value={level}>Thinking: {level}</option>
+                  {/each}
+                </select>
               {/if}
               <div class="flex shrink-0 items-center gap-0.5">
                 <button
