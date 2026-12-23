@@ -76,7 +76,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add wiki/team.md
           git commit -m "wiki: refresh the contributors roster"
-          git push
+          if ! git push; then
+            echo "::warning::could not push wiki/team.md to the protected main branch; the deployed roster is still current"
+          fi
 
       - name: Generate site
         run: go run ./tools/sitegen -out _site
