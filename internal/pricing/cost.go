@@ -62,7 +62,6 @@ var (
 	KnownFreeModels = []string{"big-pickle"}
 )
 
-// zeroPricing is what a free-namespace model costs.
 var zeroPricing = ModelPricing{}
 
 // IsFreeModel reports whether a model id sits in a namespace or is a known model billed at zero.
@@ -123,9 +122,7 @@ func GetPricingForModel(provider, model string) (ModelPricing, bool) {
 // the provider table, the synced catalog, the free namespace, the canonical
 // table, and the pattern table, in that order.
 func resolvePricingExact(provider, model string) (ModelPricing, bool) {
-	// The operator's price layer wins over every other source, the synced
-	// catalog included (OmniRoute catalogUserPricing.ts: source `user`
-	// beats models.dev / LiteLLM / defaults, and GET /v1/models reports it).
+
 	if p, ok := LookupUserPricing(provider, model); ok {
 		return p, true
 	}
@@ -222,8 +219,7 @@ func matchPricingPattern(pattern, model string) bool {
 		}
 		model = model[star:]
 	}
-	// Everything after the first star: either more segments, or the trailing
-	// one, which is a suffix.
+
 	seg := pattern[star:]
 	for {
 		next := strings.IndexByte(seg[1:], '*')

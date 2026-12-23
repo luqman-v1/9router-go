@@ -154,7 +154,7 @@ func foldMessageText(s string) string {
 		}
 		trimmed := stripTrailingSpaceTabs(line)
 		if trimmed == "" || trimmed == "\r" {
-			// A blank line: outside a fence a run of them collapses to one.
+
 			if !lastBlank {
 				writeLine("")
 				lastBlank = true

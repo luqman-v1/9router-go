@@ -73,7 +73,6 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 		threshold = int(float64(opts.ModelContextWindow) * ratio)
 	}
 
-	// If no budget limit could be resolved or token estimate is below threshold, leave untouched.
 	if threshold <= 0 || result.EstimatedBefore <= threshold {
 		return body, result
 	}
@@ -103,11 +102,6 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 		return body, result
 	}
 
-	// Identify turn boundaries: count conversation turns from the end.
-	// We preserve:
-	// 1. System messages / instructions (role == "system" or developer instructions).
-	// 2. The initial task objective (first user message).
-	// 3. The most recent N conversation turns at the tail.
 	cutoffIndex := computeCompactionCutoff(items, preserveTurns)
 	if cutoffIndex <= 0 {
 		return body, result
@@ -116,29 +110,24 @@ func CompactContextByBudget(body []byte, opts CompactContextOptions) ([]byte, Co
 	compactedCount := 0
 	totalCompactedBytes := 0
 
-	// Walk items before cutoffIndex. Skip index 0 if it is the initial user turn.
 	firstUserSeen := false
 	for i := 0; i < cutoffIndex; i++ {
 		msg := items[i]
 		role, _ := msg["role"].(string)
 
-		// Never touch system instructions.
 		if role == "system" || role == "developer" {
 			continue
 		}
 
-		// Never touch the initial user prompt / task objective.
 		if role == "user" && !firstUserSeen {
 			firstUserSeen = true
 			continue
 		}
 
-		// Check for error tool results — errors contain vital failure feedback.
 		if isErrorToolResult(msg) {
 			continue
 		}
 
-		// Compact tool outputs in this item
 		c, b := compactMessageToolOutputs(msg)
 		if c > 0 {
 			compactedCount += c
@@ -185,8 +174,6 @@ func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 		return 0
 	}
 
-	// Count turns backwards from the end.
-	// A turn boundary is marked by an assistant or user message.
 	turnsFound := 0
 	cutoff := n
 
@@ -195,7 +182,6 @@ func computeCompactionCutoff(items []map[string]any, preserveTurns int) int {
 		role, _ := msg["role"].(string)
 		msgType, _ := msg["type"].(string)
 
-		// An assistant response or user message represents a turn boundary
 		if role == "assistant" || role == "user" || msgType == "message" {
 			turnsFound++
 			cutoff = i
@@ -363,18 +349,16 @@ func compactMessageToolOutputs(msg map[string]any) (int, int) {
 	return compacted, compactedBytes
 }
 
-// formatCompactedSummary creates a structured truncated summary retaining leading/trailing context.
 func formatCompactedSummary(text string) string {
 	originalBytes := len(text)
 	lines := strings.Split(text, "\n")
 	lineCount := len(lines)
 
-	// Keep a short preview of head and tail if lines exist
 	headPreviewLines := 3
 	tailPreviewLines := 2
 
 	if lineCount <= headPreviewLines+tailPreviewLines {
-		// Short line count but large bytes (e.g., minified JSON or single long line)
+
 		headChars := 80
 		tailChars := 40
 		// Measure rune count rather than originalBytes before slicing head/tail,

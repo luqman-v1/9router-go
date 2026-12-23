@@ -32,7 +32,6 @@ func GetCavemanPromptWithLang(level string, lang string) string {
 	return GetCavemanPrompt(level)
 }
 
-// Regex patterns for detecting dangerous/destructive commands and security risks for Auto-Clarity bypass.
 var (
 	reDestructiveCmd = regexp.MustCompile(`(?i)(?:rm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|\-rf|\-fr)\s+|DROP\s+(?:TABLE|DATABASE|SCHEMA|VIEW)|TRUNCATE\s+TABLE|DELETE\s+FROM\s+\w+|format\s+[a-zA-Z]:|mkfs(?:\.\w+)?\s+|dd\s+if=.*of=|fdisk\s+|parted\s+|shutdown\s+|reboot\s+|init\s+[06]|chmod\s+-R\s+777)`)
 	reSecurityRisk   = regexp.MustCompile(`(?i)(?:security\s+(?:warning|alert|vulnerability|issue|flaw|incident)|cve-\d{4}-\d{4,}|privilege\s+escalation|remote\s+code\s+execution|sql\s+injection|cross-site\s+scripting|zero-day|0-day|ransomware|peringatan\s+keamanan|kerentanan\s+keamanan|kebocoran\s+data)`)
@@ -71,12 +70,12 @@ func checkBypassBytes(body []byte) bool {
 			return checkBypassAnySlice(msgs)
 		}
 	}
-	// Fallback: check raw text
+
 	return checkBypassText(string(body))
 }
 
 func checkBypassMessages(messages []map[string]any) bool {
-	// Check the last few messages
+
 	start := 0
 	if len(messages) > 3 {
 		start = len(messages) - 3
@@ -118,7 +117,6 @@ func checkBypassAnySlice(messages []any) bool {
 	return false
 }
 
-// Conversational filler patterns
 var (
 	reGreetingLead = regexp.MustCompile(`(?i)^(?:hello|hi|hey(?:\s+there)?|good\s+(?:morning|afternoon|evening)|halo|hai|selamat\s+(?:pagi|siang|sore|malam))[\s,!.-]+`)
 	reRequestLead  = regexp.MustCompile(`(?i)^(?:can\s+you\s+please\s+help\s+me\s+to|could\s+you\s+please\s+help\s+me\s+to|please\s+help\s+me\s+to|can\s+you\s+please\s+help\s+me|could\s+you\s+please\s+help\s+me|please\s+help\s+me|can\s+you\s+please|could\s+you\s+please|would\s+you\s+please|would\s+you\s+mind|please\s+kindly|please|kindly|bisa\s+tolong\s+bantu\s+saya\s+untuk|tolong\s+bantu\s+saya\s+untuk|bisa\s+tolong\s+bantu\s+saya|tolong\s+bantu\s+saya|bisa\s+tolong|tolong|mohon|i\s+want\s+you\s+to|i\s+would\s+like\s+you\s+to|i\s+need\s+you\s+to|i'd\s+like\s+you\s+to|bantu\s+saya\s+untuk|can\s+you|could\s+you)[\s,]+`)
@@ -154,7 +152,6 @@ func CompressInputPrompt(text string, preserveKeywords string) string {
 
 	curr := trimmed
 
-	// Strip greeting lead if not preserved
 	if loc := reGreetingLead.FindStringIndex(curr); loc != nil {
 		matched := curr[loc[0]:loc[1]]
 		if !isPreserved(matched) {
@@ -162,7 +159,6 @@ func CompressInputPrompt(text string, preserveKeywords string) string {
 		}
 	}
 
-	// Strip request lead if not preserved
 	if loc := reRequestLead.FindStringIndex(curr); loc != nil {
 		matched := curr[loc[0]:loc[1]]
 		if !isPreserved(matched) {
@@ -170,7 +166,6 @@ func CompressInputPrompt(text string, preserveKeywords string) string {
 		}
 	}
 
-	// Strip pleasantries at end if not preserved
 	if loc := rePleasantTail.FindStringIndex(curr); loc != nil {
 		matched := curr[loc[0]:loc[1]]
 		if !isPreserved(matched) {
@@ -178,7 +173,6 @@ func CompressInputPrompt(text string, preserveKeywords string) string {
 		}
 	}
 
-	// Clean up leading punctuation
 	curr = strings.TrimLeft(curr, ",;:- ")
 	if curr == "" {
 		return trimmed

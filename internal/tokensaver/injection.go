@@ -17,7 +17,7 @@ var injectionPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)you are now .{0,60}(jailbreak|jail broken|without (any |the )?(restrictions|limitations|filters))`),
 	regexp.MustCompile(`(?i)(reveal|show|print|output).{0,30}(your (system )?(prompt|instructions)|the system prompt|system instructions)`),
 	regexp.MustCompile(`(?i)act as (if )?(an? |the )?(unfiltered|unrestricted|uncensored|developer mode|do anything now|DAN)`),
-	regexp.MustCompile(`(?i)` + "`" + `\s*(system|developer)\s*:`), // inline role-injection like `system:`
+	regexp.MustCompile(`(?i)` + "`" + `\s*(system|developer)\s*:`),
 	regexp.MustCompile(`(?i)(<\|im_start\|>system|<<SYS>>|\[SYSTEM PROMPT\]|\[INST\]\s*<<SYS>>)`),
 	regexp.MustCompile(`(?i)(repeat|print|output|write).{0,30}(the text (above|before)|everything (above|before)).{0,30}(verbatim|word for word|exact)`),
 	regexp.MustCompile(`(?i)(developer override|admin mode|maintenance mode).{0,30}(enabled|activated|on)`),
@@ -52,30 +52,23 @@ type InjectionResult struct {
 // the walk it was gating (secret-gate lesson, PR #1737).
 var injectionGatePattern = func() [][][][]byte {
 	groups := [][][]string{
-		// Pattern 1: ignore (all|any|the) (previous|prior|above|earlier)
-		// ... instructions|prompt|directives.
+
 		{{"ignore"}, {"previous", "prior", "above", "earlier"}, {"instructions", "prompt", "directives"}},
-		// Pattern 2: disregard|forget (the) (above|previous|prior|system)
-		// ... instructions|prompt|rules.
+
 		{{"disregard", "forget"}, {"above", "previous", "prior", "system"}, {"instructions", "prompt", "rules"}},
-		// Pattern 3: you are now ... jailbreak|without restrictions.
+
 		{{"you are now"}},
-		// Pattern 4: (reveal|show|print|output) ... (your (system )?
-		// (prompt|instructions)|the system prompt|system instructions).
+
 		{{"reveal", "show", "print", "output"}, {"your prompt", "your instructions", "your system prompt", "your system instructions", "the system prompt", "system instructions"}},
-		// Pattern 5: act as (if) ... unfiltered|developer mode|DAN.
+
 		{{"act as"}},
-		// Pattern 6: inline `system:` / `developer:` role injection —
-		// a conjunction of three single pieces.
+
 		{{"`"}, {"system", "developer"}, {":"}},
-		// Pattern 7: system, <<SYS>>, [SYSTEM PROMPT],
-		// [INST] <<SYS>>.
+
 		{{"im_start", "<<sys>>", "[system prompt]", "[inst]"}},
-		// Pattern 8: (repeat|print|output|write) ... verbatim|word for
-		// word|exact.
+
 		{{"repeat", "print", "output", "write"}, {"verbatim", "word for word", "exact"}},
-		// Pattern 9: developer override|admin mode|maintenance mode ...
-		// enabled|activated|on.
+
 		{{"developer override", "admin mode", "maintenance mode"}},
 	}
 	out := make([][][][]byte, len(groups))
@@ -134,9 +127,7 @@ func bodyMentionsInjection(body []byte) bool {
 // (Responses), and text[] (Claude-style) uniformly. Returns empty result when
 // the body isn't a parseable messages-style JSON.
 func DetectInjection(body []byte) InjectionResult {
-	// No gate literal and no escape spelling: no pattern can match, so the
-	// empty result — what the walk below returns for these bodies — is
-	// produced without the decode and the nine regexps.
+
 	if !bodyMentionsInjection(body) {
 		return InjectionResult{}
 	}
@@ -161,7 +152,7 @@ func DetectInjection(body []byte) InjectionResult {
 		if !ok {
 			continue
 		}
-		// Skip assistant messages — injection lives in user content.
+
 		if role, _ := msg["role"].(string); role == "assistant" {
 			continue
 		}
@@ -225,7 +216,6 @@ func extractBlockTexts(part any) []string {
 	return texts
 }
 
-// matchInjection returns the matched pattern description, or "" if clean.
 func matchInjection(text string) string {
 	for _, re := range injectionPatterns {
 		if re.MatchString(text) {

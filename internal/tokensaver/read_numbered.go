@@ -57,9 +57,6 @@ const (
 // READ_NUMBERED_LINE_RE.
 var reReadNumberedLine = regexp.MustCompile(`^\s*\d+\|`)
 
-// isLineNumberedDump reports whether s has the shape of a line-numbered file
-// dump: at least ReadNumberedMinLines lines, and at least
-// ReadNumberedMinHitRatio of the sampled leading lines look like "  N|content".
 func isLineNumberedDump(s string) bool {
 	lines := strings.Split(s, "\n")
 	if len(lines) < ReadNumberedMinLines {
