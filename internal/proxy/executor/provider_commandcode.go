@@ -255,8 +255,16 @@ func ForwardCommandcode(w http.ResponseWriter, req *Request) error {
 		ThreadID string `json:"threadId"`
 	}
 	_ = json.Unmarshal(reqBody, &envelope)
+	// Clients without a threadId must not send an empty Session-Id (review
+	// #3018); mirror the goat lane's deterministic-UUID fallback.
+	threadID := envelope.ThreadID
+	if !validCommandcodeSessionID(threadID) {
+		if rawKey := commandcodeSessionKey(reqBody, "", req.ConnectionID); rawKey != "" {
+			threadID = commandcodeSessionUUID(rawKey)
+		}
+	}
 	for attempt := 0; ; attempt++ {
-		err = forwardCommandcodeOnce(ctx, w, req, reqBody, envelope.ThreadID, oreq.Model)
+		err = forwardCommandcodeOnce(ctx, w, req, reqBody, threadID, oreq.Model)
 		if attempt >= commandcodeMaxRetries || !isCommandcodeRetryable(err) {
 			return err
 		}

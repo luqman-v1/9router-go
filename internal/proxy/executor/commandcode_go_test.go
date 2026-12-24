@@ -13,7 +13,7 @@ import (
 )
 
 // TestForwardCommandCodeGo_CLIWire pins the Command Code Go lane: the CLI
-// /v1/generate endpoint, the bearer studio key, the 1.100.1 CLI identity
+// /v1/generate endpoint, the bearer studio key, the 1.96.2 CLI identity
 // headers, and the registry's static headers layered on top. The reference is
 // cmdcode2api (internal/app/cc.go).
 func TestForwardCommandCodeGo_CLIWire(t *testing.T) {
@@ -49,7 +49,7 @@ func TestForwardCommandCodeGo_CLIWire(t *testing.T) {
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{
-			"x-command-code-version": "1.100.1",
+			"x-command-code-version": "1.96.2",
 			"x-cli-environment":      "production",
 		},
 	}

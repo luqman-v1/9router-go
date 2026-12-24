@@ -178,6 +178,12 @@ func TestForwardCommandcodeRequest_Success(t *testing.T) {
 		if r.Header.Get("x-session-id") == "" {
 			t.Errorf("expected x-session-id header")
 		}
+		// alpha lane parity (review #3018): the Session-Id header must
+		// accompany x-session-id on every forward.
+		if r.Header.Get("CommandCode-Session-Id") != r.Header.Get("x-session-id") {
+			t.Errorf("expected CommandCode-Session-Id to mirror x-session-id, got %q vs %q",
+				r.Header.Get("CommandCode-Session-Id"), r.Header.Get("x-session-id"))
+		}
 		if r.Header.Get("User-Agent") != "cli" {
 			t.Errorf("expected User-Agent header 'cli', got %q", r.Header.Get("User-Agent"))
 		}

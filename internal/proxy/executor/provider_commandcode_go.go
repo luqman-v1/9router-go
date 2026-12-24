@@ -16,8 +16,7 @@ import (
 // ForwardCommandCodeGo serves the Command Code Go provider: the OAuth sign-in
 // at commandcode.ai/studio issues an API key (user_...), and the CLI's own
 // /v1/generate lane is dialled with the CLI identity headers of
-// command-code@1.100.1 (the current npm-published CLI build; the
-// against). The request envelope, NDJSON→SSE translation and retry policy are
+// command-code@1.100.1 (the current npm-published CLI build). The request envelope, NDJSON→SSE translation and retry policy are
 // shared with the `commandcode` executor, because both lanes speak the same
 // Command Code wire; only the endpoint and the CLI version differ. The
 // per-provider split stays in this file so neither lane's headers leak into
@@ -47,8 +46,16 @@ func ForwardCommandCodeGo(w http.ResponseWriter, req *Request) error {
 		ThreadID string `json:"threadId"`
 	}
 	_ = json.Unmarshal(reqBody, &envelope)
+	// Clients without a threadId must not send an empty Session-Id (review
+	// #3018); mirror the goat lane's deterministic-UUID fallback.
+	threadID := envelope.ThreadID
+	if !validCommandcodeSessionID(threadID) {
+		if rawKey := commandcodeSessionKey(reqBody, "", req.ConnectionID); rawKey != "" {
+			threadID = commandcodeSessionUUID(rawKey)
+		}
+	}
 	for attempt := 0; ; attempt++ {
-		err = forwardCommandCodeGoOnce(ctx, w, req, reqBody, envelope.ThreadID, oreq.Model)
+		err = forwardCommandCodeGoOnce(ctx, w, req, reqBody, threadID, oreq.Model)
 		if attempt >= commandcodeMaxRetries || !isCommandcodeRetryable(err) {
 			return err
 		}
