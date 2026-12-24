@@ -29,6 +29,12 @@ func TestSidehopProvider_Registry(t *testing.T) {
 	if meta.Website != "https://sidehop.com" {
 		t.Errorf("sidehop Website = %q, want https://sidehop.com", meta.Website)
 	}
+	if meta.ModelsFetcher == nil || meta.ModelsFetcher.URL != "https://api.sidehop.com/v1/models" {
+		t.Errorf("sidehop modelsFetcher = %+v, want https://api.sidehop.com/v1/models", meta.ModelsFetcher)
+	}
+	if !meta.PassthroughModels {
+		t.Error("sidehop must accept passthrough model ids")
+	}
 	if len(meta.ServiceKinds) == 0 {
 		t.Error("sidehop must publish at least one service kind")
 	}
@@ -50,6 +56,12 @@ func TestSidehopProvider_Models(t *testing.T) {
 		if !found {
 			t.Errorf("GetProviderModels(\"sidehop\") is missing %q: %v", want, models)
 		}
+	}
+}
+
+func TestSidehopProvider_LiveCatalog(t *testing.T) {
+	if got := ModelsListURL("sidehop"); got != "https://api.sidehop.com/v1/models" {
+		t.Errorf("ModelsListURL(\"sidehop\") = %q, want https://api.sidehop.com/v1/models", got)
 	}
 }
 
