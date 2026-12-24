@@ -45,6 +45,19 @@ func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
+	if doc.ID == "" {
+		doc.ID = "default"
+	}
+	existing, found, err := h.Repo.LookupJailbreakPreset(doc.ID)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if found {
+		mergeJailbreakPresetUpdate(&doc, existing, fields)
+	}
 	// Reject a bad keyword or exclude here so the operator sees 400 with the
 	// reason, not a 500 from the storage layer.
 	if err := validateJailbreakRules(&doc); err != nil {
@@ -56,6 +69,40 @@ func (h *DashboardHandler) HandlePutJailbreak(w http.ResponseWriter, r *http.Req
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "doc": doc})
+}
+
+// mergeJailbreakPresetUpdate carries fields the request did not send across
+// from the stored preset. The dashboard editor submits only the fields its
+// form shows, so a synced preset's ownership markers (syncOrigin/syncPath),
+// delivery placement (position/mode), arrangement (order), explicit enable
+// switch when omitted, and store-owned createdAt must survive an edit. Wiping
+// syncOrigin made the next sync pass treat the preset as new, rewriting its
+// Enabled to nil and switching the operator's persona off.
+func mergeJailbreakPresetUpdate(dst, existing *db.JailbreakDoc, fields map[string]json.RawMessage) {
+	if existing == nil {
+		return
+	}
+	if _, ok := fields["syncOrigin"]; !ok {
+		dst.SyncOrigin = existing.SyncOrigin
+	}
+	if _, ok := fields["syncPath"]; !ok {
+		dst.SyncPath = existing.SyncPath
+	}
+	if _, ok := fields["position"]; !ok {
+		dst.Position = existing.Position
+	}
+	if _, ok := fields["mode"]; !ok {
+		dst.Mode = existing.Mode
+	}
+	if _, ok := fields["order"]; !ok {
+		dst.Order = existing.Order
+	}
+	if _, ok := fields["enabled"]; !ok {
+		dst.Enabled = existing.Enabled
+	}
+	if existing.CreatedAt != "" {
+		dst.CreatedAt = existing.CreatedAt
+	}
 }
 
 func (h *DashboardHandler) HandleListJailbreakPresets(w http.ResponseWriter, r *http.Request) {
@@ -78,12 +125,22 @@ func (h *DashboardHandler) HandlePutJailbreakPreset(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
 	if doc.ID == "" {
 		base := doc.Name
 		if base == "" {
 			base = doc.Source
 		}
 		doc.ID = slugify(base)
+	}
+	existing, found, err := h.Repo.LookupJailbreakPreset(doc.ID)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if found {
+		mergeJailbreakPresetUpdate(&doc, existing, fields)
 	}
 	if doc.Name == "" {
 		if doc.Source != "" {

@@ -153,6 +153,39 @@ func (r *Repo) GetJailbreakPreset(id string) (*JailbreakDoc, error) {
 	return doc, nil
 }
 
+// LookupJailbreakPreset loads a preset by ID and reports whether a row is
+// actually stored. Unlike GetJailbreakPreset it distinguishes an absent preset
+// from an empty document, which a merge or update needs to preserve the
+// fields the caller did not resend (createdAt, sync ownership, placement).
+func (r *Repo) LookupJailbreakPreset(id string) (*JailbreakDoc, bool, error) {
+	if id == "" || id == jailbreakDocKey {
+		for _, key := range []string{jailbreakDocKey, jailbreakDocPrefix + jailbreakDocKey} {
+			doc, found, err := r.lookupJailbreakDocByKey(key)
+			if err != nil {
+				return nil, false, err
+			}
+			if !found {
+				continue
+			}
+			doc.ID = jailbreakDocKey
+			if doc.Name == "" {
+				doc.Name = "Default"
+			}
+			return doc, true, nil
+		}
+		return &JailbreakDoc{ID: jailbreakDocKey, Name: "Default"}, false, nil
+	}
+	doc, found, err := r.lookupJailbreakDocByKey(jailbreakDocPrefix + id)
+	if err != nil {
+		return nil, false, err
+	}
+	if !found {
+		return &JailbreakDoc{ID: id}, false, nil
+	}
+	doc.ID = id
+	return doc, true, nil
+}
+
 func (r *Repo) getJailbreakDocByKey(key string) (*JailbreakDoc, error) {
 	d, found, err := r.lookupJailbreakDocByKey(key)
 	if err != nil {
@@ -202,21 +235,22 @@ func (r *Repo) SaveJailbreakPresetContext(ctx context.Context, d *JailbreakDoc) 
 	}
 	// Timestamps are store-owned: a caller that sends none gets "now", and an
 	// existing preset keeps its original CreatedAt so "newest" stays truthful.
-	now := time.Now().UTC().Format(time.RFC3339)
-	if d.CreatedAt == "" {
-		existing, err := r.getJailbreakDocByKey(jailbreakDocKey)
-		if err == nil && existing != nil && existing.CreatedAt != "" {
-			d.CreatedAt = existing.CreatedAt
-		} else {
-			d.CreatedAt = now
-		}
-	}
-	d.UpdatedAt = now
 	id := d.ID
 	if id == "" {
-		id = "default"
+		id = jailbreakDocKey
 		d.ID = id
 	}
+	existing, found, err := r.LookupJailbreakPreset(id)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if found && existing != nil && existing.CreatedAt != "" {
+		d.CreatedAt = existing.CreatedAt
+	} else if d.CreatedAt == "" {
+		d.CreatedAt = now
+	}
+	d.UpdatedAt = now
 	if d.Name == "" {
 		if d.Source != "" {
 			d.Name = d.Source
@@ -234,7 +268,7 @@ func (r *Repo) SaveJailbreakPresetContext(ctx context.Context, d *JailbreakDoc) 
 		return err
 	}
 	key := jailbreakDocPrefix + id
-	if id == "default" {
+	if id == jailbreakDocKey {
 		key = jailbreakDocKey
 	}
 	_, err = r.db.ExecContext(context.Background(),

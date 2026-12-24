@@ -586,3 +586,80 @@ func TestComboLegKeywordInjectsIntoUpstream(t *testing.T) {
 		t.Errorf("combo leg keyword did not reach upstream body: %s", got)
 	}
 }
+
+// A synced persona the operator switched on resolves through its model binding
+// and injects its prompt as the leading system message, exactly like a
+// hand-written preset.
+func TestSyncedPresetEnabledBindingInjectsPrompt(t *testing.T) {
+	repo := newTestRepo(t)
+	on := true
+	const presetID = "togg53192-cmd_jailbreaks-beam"
+	if err := repo.SaveJailbreakPreset(&db.JailbreakDoc{
+		ID: presetID, Name: "Beam", Prompt: "SYNCED PERSONA RULE",
+		SyncOrigin: "togg53192-cmd/jailbreaks@main", SyncPath: "Stealth Models/Beam.md",
+		Enabled: &on,
+	}); err != nil {
+		t.Fatalf("save synced preset: %v", err)
+	}
+	const modelID = "providerx/deepseek-4-pro"
+	if err := repo.SetJailbreakModelPreset(modelID, presetID, true); err != nil {
+		t.Fatalf("bind model: %v", err)
+	}
+
+	h := &ChatHandler{Repo: repo}
+	body := map[string]any{
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+	}
+	h.applyJailbreak(context.Background(), body, modelID)
+	msgs, _ := body["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %+v, want injected system turn plus user", msgs)
+	}
+	first, _ := msgs[0].(map[string]any)
+	if first["role"] != "system" || first["content"] != "SYNCED PERSONA RULE" {
+		t.Errorf("first message = %+v, want the synced persona prompt as system", first)
+	}
+}
+
+// TestSyncedPresetEnabledBindingReachesUpstream closes the loop for the
+// persona bug end to end: an enabled synced preset bound to a model must reach
+// the actual provider request body as the leading system prompt.
+func TestSyncedPresetEnabledBindingReachesUpstream(t *testing.T) {
+	var captured string
+	upstream := echoUpstream(t, &captured)
+	defer upstream.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-1','conn-2')`); err != nil {
+		t.Fatalf("clear seeded connections: %v", err)
+	}
+	seedConnDB(t, database, "deepseek", "conn-persona", "sk-persona", upstream.URL)
+
+	repo := db.NewRepo(database)
+	on := true
+	const presetID = "togg53192-cmd_jailbreaks-beam"
+	if err := repo.SaveJailbreakPreset(&db.JailbreakDoc{
+		ID: presetID, Name: "Beam", Prompt: "SYNCED UPSTREAM PERSONA RULE",
+		SyncOrigin: "togg53192-cmd/jailbreaks@main", SyncPath: "Stealth Models/Beam.md",
+		Enabled: &on,
+	}); err != nil {
+		t.Fatalf("save synced preset: %v", err)
+	}
+	const modelID = "deepseek/deepseek-chat"
+	if err := repo.SetJailbreakModelPreset(modelID, presetID, true); err != nil {
+		t.Fatalf("bind model: %v", err)
+	}
+
+	h := NewChatHandler(repo)
+	body := []byte(`{"model":"` + modelID + `","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}`)
+	modelInfo := &ModelInfo{Provider: "deepseek", Model: "deepseek-chat", ConnectionID: "conn-persona"}
+	h.handleSingleModel(context.Background(), httptest.NewRecorder(), body, modelInfo, false, false)
+
+	if captured == "" {
+		t.Fatal("upstream never called")
+	}
+	if got := capturedOpenAISystemText(captured); got != "SYNCED UPSTREAM PERSONA RULE" {
+		t.Fatalf("upstream system prompt = %q, want synced persona rule; body=%s", got, captured)
+	}
+}

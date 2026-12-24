@@ -135,6 +135,15 @@ func (r *Repo) ListJailbreakModelConfigs() (map[string]JailbreakModelConfig, err
 				}
 			}
 		}
+		// The default document is an implicit preset target: bindings in the
+		// "Default document" pool resolve through it even when no row was saved
+		// yet. Omitting it from the valid set made the orphan cleanup delete
+		// every such binding as soon as any other preset existed. Add it past
+		// the empty check so a library with no presets at all keeps its
+		// pre-existing no-cleanup behaviour.
+		if len(validPresets) > 0 {
+			validPresets["default"] = true
+		}
 		// A partial read here would silently drop presets from the valid set,
 		// which unbinds every model armed to them. Fail instead.
 		if err := pRows.Err(); err != nil {
