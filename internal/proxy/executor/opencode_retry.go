@@ -245,9 +245,11 @@ var (
 //     overloaded. Please try again later." once it is busy, and the official CLI
 //     retries that rather than surfacing it. Only that wording is retried, so a
 //     quota 429 (FreeUsageLimitError) is reported without delay.
-//   - A spent session. The free tier accounts its quota per upstream session,
-//     and the official CLI recovers a spent session the same way it starts
-//     every conversation: with a freshly minted session id and a fresh budget.
+//   - A spent session. The free tier accounts its quota per upstream session
+//     and per x-opencode-project, and the official CLI recovers a spent
+//     session the same way it starts every conversation: with a freshly
+//     minted session id, a fresh project (see RotateOpenCodeProjectForSession),
+//     and a fresh budget.
 //     Every router-minted stable session carries a rotation hook, including a
 //     brand-new one: a first request that answers 429 is replayed once on a
 //     fresh session instead of being reported with no recovery. Only a
@@ -296,13 +298,14 @@ func forwardOpenCodeRotating(ctx context.Context, send, sendDirect func() (*http
 				log.Info("opencode", "free session rotation recovered the request", "attempt", attempt)
 				return replayResp, nil
 			}
-			// A fresh session was refused too. Upstream accounts the free
-			// allowance per egress as well as per session, so name which one
-			// this is: "session" invites another rotation that cannot help,
-			// "egress" tells the operator to wait for the reset or change IP.
+			// A fresh session on a fresh project was refused too. Upstream
+			// accounts the free allowance per egress as well as per session
+			// and project, so name which one this is: "session" invites
+			// another rotation that cannot help, "egress" tells the operator
+			// to wait for the reset or change IP.
 			var replayUE *proxy.UpstreamError
 			if errors.As(replayErr, &replayUE) && isOpencodeUsageLimit(replayUE) {
-				log.Warn("opencode", "free egress quota exhausted; a fresh session was also refused",
+				log.Warn("opencode", "free egress quota exhausted; a fresh session and project were also refused",
 					"class", "egress_quota", "status", replayUE.StatusCode, "attempt", attempt)
 			} else {
 				log.Warn("opencode", "free session rotation replay failed",

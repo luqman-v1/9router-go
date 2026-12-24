@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"crypto/rand"
 	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"os"
@@ -164,4 +166,82 @@ func normalizeGitRemoteURL(raw string) string {
 		return ""
 	}
 	return strings.ToLower(host) + "/" + path
+}
+
+// Rotated projects: the gate accounts free quota per x-opencode-project as
+// well as per session (see OpenCodeProjectID). Measured live 2026-12-24: with
+// the installation project spent, every free model answered 429 even after a
+// fresh session, while the same request shape on a fresh project id (a fresh
+// data directory) answered 200 on the same egress. Session rotation therefore
+// registers a fresh project for the fresh session here, and
+// BuildOpenCodeHeaders prefers it over the installation project until the
+// session is retired. A project the caller pinned explicitly still wins.
+var (
+	openCodeRotatedMu       sync.Mutex
+	openCodeRotatedProjects = make(map[string]string)
+	openCodeRotatedOrder    []string
+)
+
+const openCodeRotatedProjectLimit = 1024
+
+// OpenCodeProjectForSession returns the rotated project registered for the
+// session id (in the translated form it travels on the wire), or "" when the
+// session has no rotation registered.
+func OpenCodeProjectForSession(session string) string {
+	key := strings.TrimSpace(session)
+	if key == "" {
+		return ""
+	}
+	openCodeRotatedMu.Lock()
+	defer openCodeRotatedMu.Unlock()
+	return openCodeRotatedProjects[TranslateOpenCodeSessionID(key, "")]
+}
+
+// RotateOpenCodeProjectForSession mints a fresh project for freshSession,
+// drops any project registered for failedSession, and returns the fresh
+// project's id. Re-rotating onto a session that already has one keeps it, so
+// a lost rotation race does not burn a second bucket.
+func RotateOpenCodeProjectForSession(failedSession, freshSession string) string {
+	freshKey := TranslateOpenCodeSessionID(strings.TrimSpace(freshSession), "")
+	failedKey := TranslateOpenCodeSessionID(strings.TrimSpace(failedSession), "")
+
+	openCodeRotatedMu.Lock()
+	defer openCodeRotatedMu.Unlock()
+	removeRotatedProjectOrder(failedKey)
+	delete(openCodeRotatedProjects, failedKey)
+	if project, ok := openCodeRotatedProjects[freshKey]; ok {
+		return project
+	}
+	var raw [20]byte
+	_, _ = rand.Read(raw[:])
+	project := hex.EncodeToString(raw[:])
+	openCodeRotatedProjects[freshKey] = project
+	openCodeRotatedOrder = append(openCodeRotatedOrder, freshKey)
+	for len(openCodeRotatedOrder) > openCodeRotatedProjectLimit {
+		oldest := openCodeRotatedOrder[0]
+		openCodeRotatedOrder = openCodeRotatedOrder[1:]
+		delete(openCodeRotatedProjects, oldest)
+	}
+	return project
+}
+
+func removeRotatedProjectOrder(key string) {
+	out := openCodeRotatedOrder[:0]
+	for _, k := range openCodeRotatedOrder {
+		if k != key {
+			out = append(out, k)
+		}
+	}
+	openCodeRotatedOrder = out
+}
+
+// hasRawOpenCodeProject reports whether the caller pinned x-opencode-project
+// explicitly; a pin wins over both the installation and rotated projects.
+func hasRawOpenCodeProject(rawHeaders map[string]string) bool {
+	for k, v := range rawHeaders {
+		if strings.EqualFold(k, "x-opencode-project") && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }

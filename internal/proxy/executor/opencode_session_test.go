@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 )
 
@@ -164,5 +165,71 @@ func TestForwardOpenCodeRotating_FreshSessionStopsAfterOneReplay(t *testing.T) {
 	}
 	if attempts != 2 || rotations != 1 {
 		t.Errorf("expected exactly one replay and one rotation, got attempts=%d rotations=%d", attempts, rotations)
+	}
+}
+
+// The gate accounts free quota per x-opencode-project as well as per session:
+// when the installation project bucket is spent, a fresh session alone is
+// refused again (measured live 2026-12-24: a fresh DATA_DIR — a fresh project
+// id — answered 200 on the same egress and request shape that the spent
+// installation project answered 429 for every free model). Rotation must
+// therefore move the session AND the project, and the new project must stick
+// to the fresh session for later requests instead of reverting to the spent
+// installation project on the next turn.
+func TestRotateOpencodeStableSessionRotatesProject(t *testing.T) {
+	const key = "rotate-project-test"
+	baseProject := proxy.OpenCodeProjectID()
+	first := proxy.StableOpenCodeSessionID(key)
+	if got := proxy.BuildOpenCodeHeaders(nil, first, true)["x-opencode-project"]; got != baseProject {
+		t.Fatalf("setup: fresh stable session must start on the installation project, got %q want %q", got, baseProject)
+	}
+
+	var installed string
+	rotate := rotateOpencodeStableSession(key, first, func(session string) { installed = session })
+	if rotate == nil {
+		t.Fatal("expected a rotation hook for a stable-session request")
+	}
+	rotate()
+
+	rotated := proxy.BuildOpenCodeHeaders(nil, installed, true)["x-opencode-project"]
+	if rotated == "" || rotated == baseProject {
+		t.Errorf("rotation must move the request off the spent installation project %q, got %q", baseProject, rotated)
+	}
+	if again := proxy.BuildOpenCodeHeaders(nil, installed, true)["x-opencode-project"]; again != rotated {
+		t.Errorf("the rotated project must stick to the fresh session: first %q, later %q", rotated, again)
+	}
+
+	// A racing second rotation with the stale id reinstalls the current
+	// session; it must keep the project that session already rotated to.
+	rotate2 := rotateOpencodeStableSession(key, first, func(session string) { installed = session })
+	rotate2()
+	if got := proxy.BuildOpenCodeHeaders(nil, installed, true)["x-opencode-project"]; got != rotated {
+		t.Errorf("a lost rotation race must keep the rotated project %q, got %q", rotated, got)
+	}
+}
+
+// zenHeaders rebuilds headers on rotation from the config copy whose
+// StaticHeaders still hold the previous build (including the spent project).
+// The stale copy must not resurrect the old project over the rotated one.
+func TestZenHeadersRotatedProjectSurvivesStaleStaticHeaders(t *testing.T) {
+	const key = "rotate-project-zen-test"
+	first := proxy.StableOpenCodeSessionID(key)
+	stale := proxy.OpenCodeProjectID()
+	cfg := &providers.ProviderConfig{StaticHeaders: proxy.BuildOpenCodeHeaders(nil, first, true)}
+
+	var installed string
+	rotate := rotateOpencodeStableSession(key, first, func(session string) { installed = session })
+	if rotate == nil {
+		t.Fatal("expected a rotation hook for a stable-session request")
+	}
+	rotate()
+
+	want := proxy.BuildOpenCodeHeaders(nil, installed, true)["x-opencode-project"]
+	got := zenHeaders(cfg, installed, true, true)["x-opencode-project"]
+	if got == stale {
+		t.Errorf("zenHeaders resurrected the spent installation project %q over the rotated one", stale)
+	}
+	if got != want {
+		t.Errorf("zenHeaders project = %q, want the rotated project %q", got, want)
 	}
 }

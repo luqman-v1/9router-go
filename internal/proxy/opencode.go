@@ -390,5 +390,13 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 			}
 		}
 	}
+	// A session whose project rotated after a spent-bucket 429 keeps its
+	// fresh project; an explicit caller pin (handled in the loop above)
+	// still wins over both.
+	if !hasRawOpenCodeProject(rawHeaders) {
+		if project := OpenCodeProjectForSession(res["x-opencode-session"]); project != "" {
+			res["x-opencode-project"] = project
+		}
+	}
 	return res
 }
