@@ -387,9 +387,7 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 	// Stale session check (428 waiting_room_required, 409 session_superseded, 410 session_expired)
 	if resp.StatusCode == 428 || resp.StatusCode == 409 || resp.StatusCode == 410 {
 		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		if err := resp.Body.Close(); err != nil {
-			log.Warn("freebuff", "stale response body close failed", "error", err)
-		}
+		resp.Body.Close()
 
 		var errData struct {
 			Status             string `json:"status"`
