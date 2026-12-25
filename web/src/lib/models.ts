@@ -25,6 +25,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "totu-ai": "totu-ai",
   "nodecode": "nodecode",
   "atlara": "atlara",
+  "scrokroad": "scrokroad",
   "tokenharbor": "tokenharbor",
   "alicode": "alicode",
   "alicode-intl": "alicode-intl",
@@ -1804,6 +1805,20 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "GLM-5.3",
       "name": "GLM 5.3"
+    }
+  ],
+  "scrokroad": [
+    {
+      "id": "deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash"
+    },
+    {
+      "id": "glm-5.3-flash-uncensored",
+      "name": "GLM-5.3 Flash Uncensored"
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "name": "Kimi K3.1 Pro"
     }
   ],
   "totu-ai": [

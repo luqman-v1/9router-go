@@ -1308,6 +1308,12 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Scrokroad - OpenAI-compatible API for open-weight models (https://scrokroad.com/docs).
+	"scrokroad": {
+		BaseURL:    "https://api.scrokroad.com/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"trae": {
 		BaseURL:    "https://core-normal.trae.ai/api/remote/v1",
 		AuthHeader: "Authorization",
