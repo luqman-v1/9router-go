@@ -1,5 +1,117 @@
 # Changelog
 
+## [v1.9.21-exp.1] - 2026-12-25
+
+### Prompt-cache HashRequest scratch pooling
+
+- `HashRequest` allocated 5 times per call (a decode target whose `jsontext.Value` copies the whole messages array, a fresh sha256 digest, and per-segment byte slices). It now takes that scratch from a `sync.Pool`: 2 allocs, 128 B/op steady-state, and the messages bytes are never copied at all.
+- Before/after (n=5, taskset 4 cores): small 1.61ms->1.31ms (-18.6%, non-overlapping), typical 5.34ms->3.39ms (-36.4%, non-overlapping), long 129.7ms->77.1ms (-40.5%, non-overlapping). Long-context bodies hash at ~920 MB/s.
+- Client-controlled buffers (model, steer, namespace, prompt) are released on return when they exceed 256 KiB, so the pool cannot retain unbounded memory (§4.G).
+- Parity: 33-case corpus (ok/key pairs) byte-identical before/after, including empty/null/whitespace/duplicate-key/invalid-UTF-8 shapes; `go test -race ./internal/promptcache/` clean.
+
+### Fixed
+
+- `9router-go.exe` and `9router-go-tray.exe` now carry the 9Router logo, so Explorer, the Start menu and shortcuts no longer show the blank Windows default icon.
+
+### Added
+
+- Document connection-pinned <connection>/<model> combo members in wiki/combos.md and add a per-provider account selector to the combo model picker so active accounts can be pinned by ID (#3063).
+- Combo cards show a connection-pinned member by its account name (`Work/deepseek-chat`) instead of the raw connection ID (#3063).
+
+### Fixed
+
+- Keep healthy connections available for sibling combo models on model-scoped errors (including subscription/balance 402 rejections), instead of excluding the connection for the entire combo pass.
+
+### Fixed
+
+- OpenCode free tier no longer stays down with `429 FreeUsageLimitError` once the installation `x-opencode-project` bucket is spent. Measured live on 2026-12-24: every free model answered 429 (including after the existing fresh-session replay), while the same request shape on a fresh project id answered 200 on the same egress — the gate accounts quota per project as well as per session. The spent-session rotation now registers a fresh project for the fresh session and replays on it; the rotated project sticks to that session for later requests, a caller-pinned project still wins, and keyed lanes are untouched.
+- Verified with regression tests that fail on base and pass after the fix: `TestRotateOpencodeStableSessionRotatesProject` and `TestZenHeadersRotatedProjectSurvivesStaleStaticHeaders` (unit), `TestOpenCodeFreeProjectRotatesOnUsageLimit` (integration, real router against a fake gate that refuses the first attempt and records `x-opencode-project` per attempt), plus a host-built binary answering a live `muse-ember-1.1-free` probe with 200.
+
+### fix(dashboard): Security tab opens on installs with login disabled
+
+Closes #3061.
+
+- The `/api/security/lockouts` read was the last always-protected dashboard fetch still routed through the global `request()` helper. On an install with dashboard login disabled it answers `401` (there is no admin session), and that 401 bounced the operator off the **Security** tab to **Endpoint & Key**.
+- The read now degrades to an empty list — the same treatment the TOTP status read already gets (#2663) — so the Security tab loads and only the lockouts card renders empty.
+
+### Command palette omits hidden sidebar entries
+
+- The Ctrl+K palette built its nav rows from the static `NAV_GROUPS`, so entries the operator hid — Plans and Persona by default, plus anything hidden in Settings › Sidebar — were still offered. Selecting one navigated to the tab, which rendered for a frame and was then bounced back to Endpoint & Key by the hidden-tab guard: a phantom destination.
+- The palette now takes the same `hiddenNav` the sidebar reads and skips hidden entries through `isNavHidden`, so hiding a media accordion also drops its children. A hidden entry is never presented as a destination.
+
+### Repo-wide comment sweep: restating comments removed, contracts kept
+
+- go/parser-based sweep over all non-testdata Go files: ~29.3K restating/narration comment lines removed across 1,853 files, code bytes untouched (AST-position removal).
+- Keep-list: license/SPDX headers, upstream provenance, build/lint directives (go:build, go:embed, nolint), exported-symbol docs, and trailing same-line comments (positionally bound to their statement — dropping one silently removes a lint suppression or field doc).
+- The printer drops pre-package comment blocks, so build tags are restored mechanically on the 206 conditional-compilation files; go build ./... proves every platform guard intact.
+- Fixes a latent CI gate bug while here: the changelog-fragment check's grep -q SIGPIPEs its producer under set -o pipefail once the changed-file list exceeds the pipe buffer, false-failing any large PR that carries a valid fragment; switched to a SIGPIPE-safe grep -c count.
+
+### 🧹(tokensaver,pricing): remove restating comments, keep contracts
+
+- Comment-Sicko-style decomment round over `internal/tokensaver` and `internal/pricing` (28 non-test Go files). A go/parser-based lever removed comments, then every hunk was hand-adjudicated against a keep-list: license/SPDX headers, upstream provenance (decolua, OmniRoute, open-sse/, commit SHAs, PR/issue numbers, parity notes), directives (`go:embed`, `go:generate`, `go:build`, `nolint`), and doc comments on exported symbols were kept; only restatement, banners and narration were deleted.
+- 117 standalone comment lines deleted (87 of 382 comment blocks; 3 more trailing comments on code lines). 1144 comment lines kept, including every comment carrying a vendor/protocol constraint: Anthropic rejecting `role:"system"` inside `messages[]`, Codex rejecting bare-string `input[0].content`, Bedrock's vendor-prefixed inference-profile ids, the JSON `\uXXXX` escape rule behind the gate literals, UTF-8 rune-boundary cuts before `json.Marshal`, CRLF-vs-carriage-return-redraw handling, and the multibyte panic guard in the compaction preview.
+- No code bytes changed: the diff only removes comments (and the blank lines that replaced them). Verified with `gofmt -s -l`, `go build ./...`, `go vet ./internal/tokensaver/ ./internal/pricing/`, `go test -count=1` on both packages (ok), and the golangci-lint ratchet on the merge-base diff (0 issues).
+
+### Tokensaver filter upgrades: docker-build and docker-logs coverage
+
+- `docker-build`: `match.commands` now names the `docker buildx build` form explicitly (legacy `docker build` kept), and buildx `WARN:`/`WARNING:` lint lines are kept by `includePatterns` (the old `WARN\s*\[` pattern missed the buildx `WARN:` spelling, so dockerfile-lint warnings were silently dropped from buildx output).
+- `docker-logs`: `match.commands` now covers the hyphenated v1 `docker-compose logs` binary and the `docker compose -f <project-file> logs` spelling; both routed to generic-output before. The `-f`/`--follow` log-flag spellings stay covered by the anchored prefix match.
+- Inline tests extended in both files: 3 new `docker buildx build` cases (matched routing, lint warning + image summary survival, solve-error survival) and 5 `docker compose logs` cases (plain, `-f`, `--follow`, `-f <file>`, hyphenated v1). The pre-existing docker-logs inline test carried a regex literal (`docker (?:compose )?logs`) as its `command`, which the real command matcher never matches; it now uses a real command string.
+- `preserve.errorPatterns` untouched in both files; errors keep bypassing drops.
+- Catalog count unchanged at 69 (no files added or removed).
+
+Verified: all 69 `filters/*.json` parse; `go test -count=1 ./internal/tokensaver/ ./internal/handlers/dashboard/ -run 'Filter|TokenSaver'` green; `golangci-lint run --new-from-rev` on the touched packages reports 0 issues. Fails-on-base evidence: `docker-compose logs -f` and `docker compose -f docker-compose.yml logs` matched no filter on `origin/main`, and no base include pattern kept a `#2 WARN: InvalidDefaultArgInFrom: ...` line; after the change all of them route to and survive their filters (proven by running every inline test through `MatchFilter` + `ApplyRTKFilter`).
+
+### fix(nvidia,pricing): inject force_nonempty_content for Nemotron 3.5 Lightning and update DeepSeek V4 Pro pricing
+
+Ports upstream `decolua/9router@1e690018`:
+
+- The nvidia executor now sets `chat_template_kwargs.force_nonempty_content` for
+  `nvidia/nemotron-3.5-lightning-30b-a3b` (upstream
+  `transport.quirks.forceNonEmptyContentModels`), preserving any kwargs the
+  caller already sent and leaving every other model byte-identical.
+- The canonical `deepseek-v4-pro` pricing row moves to the off-peak rates:
+  $0.66 in / $1.98 out / $0.022 cached per 1M tokens.
+
+### Fixed
+
+- Create the settings table in setupEmbeddingsTestDB so media combo tests pass after CreateCombo began persisting combo strategy via settings (#2985 follow-up).
+
+### Fixed
+
+- Release the truncated stream's resilience account slot before re-admitting a stream-recovery reopen so MaxConcurrency: 1 streams do not self-deadlock on recovery (#2995 + #3000 follow-up).
+
+### fix(chat): return 429 with Retry-After when combo connections are in cooldown or model-locked
+
+- Track active rate-limit and per-model lock cooldown reset timestamps inside getBestConnectionWithContext via a typed connectionsInCooldownError (keeping the pre-existing error message verbatim and excluding OAuth reauth and account-ban parks).
+- Surface connectionsInCooldownError and in-loop connectionModelLockUntil skips as HTTP 429 with a Retry-After reset timestamp in both /v1/chat/completions (combo_fallback_chat.go) and /v1/messages (combo_fallback_messages.go) instead of leaving lastErr == nil (which skipped allbackCombos and returned HTTP 502 "all combo models failed: no valid entries").
+- Add ConnectionModelLockUntilData in internal/db/accounts.go and regression tests in combo_cooldown_status_test.go covering both client lanes across account cooldowns, canonical per-model locks, allbackCombos, empty-entry 502 preservation, and OAuth reauth parks.
+
+### fix(commandcode): re-apply CLI identity bump to command-code@1.100.1 and CommandCode-Session-Id on the alpha lane
+
+- Re-applies the intended diff of #2992, whose merge only carried the changelog fragment (the "ci: re-run" commit on the branch reverted the code changes back to 1.96.1).
+- The alpha lane (`provider_commandcode.go`), the generate lane (`provider_commandcode_go.go`) and the `providers_known.go` registry StaticHeaders now identify as `command-code@1.100.1` (the current npm-published CLI build, verified live).
+- The alpha lane also sends `CommandCode-Session-Id: <threadId>` alongside `x-session-id` — the same header the goat lane already sends; requests without it are rejected.
+
+### Added
+- Select per-model thinking overrides in combo editing using the gateway's reported model capabilities, while preserving service tiers and unsupported suffixes.
+
+### Fixed
+- Report an untrimmable request's effective input budget with conventional `prompt is too long` wording, accounting for reserved output tokens.
+
+### Fixed
+- Prevented the GitHub CLI RTK filter from selecting ordinary text containing words ending in `x`, while retaining support for indented and ANSI-colored failure markers.
+
+### fix(qoder): PAT auth and quota, model routing, and queue wait
+
+Closes #2801.
+
+- Resolve PAT credentials before checking for a missing user ID so the job-token exchange can recover the account identity. Non-PAT credentials still require a stored user ID.
+- Exchange PATs for job tokens before reading dashboard quota, rather than showing an expired-auth error for a valid PAT.
+- Preserve the catalog's `model_config.source` so Qoder honors the selected model instead of silently routing to Qwen3-Max.
+- Follow the published `@qoder-ai/qodercli` version, with a bundled fallback and a `QODER_CLI_VERSION` pin.
+- Lower the default model-queue wait budget from 600s to 120s. When another queue wait will not fit, return a retryable 503. `QODER_MODEL_QUEUE_MAX_WAIT_MS` still overrides the default.
+
 ## [v1.9.20-exp.10] - 2026-12-23
 
 ### Docker Compose token-saver filter
