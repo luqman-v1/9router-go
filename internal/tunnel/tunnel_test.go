@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -1051,13 +1052,26 @@ func TestIsCloudflareIP(t *testing.T) {
 // TestDiagnoseHostnameRejectsUnresolvable pins that a name with no DNS record
 // is reported as such rather than surfacing later as a health-check timeout.
 func TestDiagnoseHostnameRejectsUnresolvable(t *testing.T) {
-	// .invalid is reserved by RFC 2606 and never resolves.
+	// Some resolvers (VPNs, ad blockers) give even reserved names like .invalid
+	// an address, so the lookup is stubbed.
+	orig := lookupHost
+	t.Cleanup(func() { lookupHost = orig })
+	lookups := 0
+	lookupHost = func(_ context.Context, _ *net.Resolver, hostname string) ([]string, error) {
+		lookups++
+		return nil, &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
+	}
+
 	got := diagnoseHostname(context.Background(), "https://no-such-host.invalid")
 	if got == "" {
 		t.Fatal("diagnoseHostname accepted a hostname that cannot resolve")
 	}
 	if !strings.Contains(got, "does not resolve") {
 		t.Errorf("diagnoseHostname = %q, want a DNS finding", got)
+	}
+	// Every public server, then the system resolver.
+	if want := len(publicDNSServers) + 1; lookups != want {
+		t.Errorf("lookups = %d, want %d", lookups, want)
 	}
 }
 
