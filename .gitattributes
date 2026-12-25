@@ -47,6 +47,7 @@
 # `default.pgo` is the reason `.pgo` is named: it is a gzip-compressed PGO
 # profile, not a Go source file, so a text rule on the extension corrupts it.
 *.pgo binary
+*.syso binary
 *.png binary
 *.jpg binary
 *.jpeg binary

@@ -30,6 +30,11 @@ import (
 	"9router/proxy/internal/tray"
 )
 
+// Windows shows the icon linked from rsrc_windows_amd64.syso. Regenerate it when
+// the logo changes.
+//
+//go:generate go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --manifest none --icon ../../web/public/icons/icon-512.png
+
 func main() {
 	app := &cli.App{
 		Name:  "9router-tray",

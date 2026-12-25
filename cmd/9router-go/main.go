@@ -22,6 +22,11 @@ import (
 	"9router/proxy/internal/updater"
 )
 
+// Windows shows the icon linked from rsrc_windows_amd64.syso. Regenerate it when
+// the logo changes.
+//
+//go:generate go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --manifest none --icon ../../web/public/icons/icon-512.png
+
 func binaryName() string {
 	if base := filepath.Base(os.Args[0]); strings.HasPrefix(base, "opencode-go") {
 		return "opencode-go"
