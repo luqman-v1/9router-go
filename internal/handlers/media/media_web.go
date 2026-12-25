@@ -116,6 +116,12 @@ func (h *MediaHandler) HandleWebFetch(w http.ResponseWriter, r *http.Request) {
 	h.forwardMediaRequest(w, r, body, h.defaultWebFetchModel(), "/v1/web/fetch")
 }
 
+// lookupTargetIP is net.DefaultResolver.LookupIP, indirect so a test can supply
+// answers without depending on the host's DNS.
+var lookupTargetIP = func(ctx context.Context, host string) ([]net.IP, error) {
+	return net.DefaultResolver.LookupIP(ctx, "ip", host)
+}
+
 func targetPrivate(ctx context.Context, host string) bool {
 	if host == "" {
 		return true
@@ -126,7 +132,7 @@ func targetPrivate(ctx context.Context, host string) bool {
 	if ip := net.ParseIP(host); ip != nil {
 		return proxy.IsPrivateIP(ip)
 	}
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	ips, err := lookupTargetIP(ctx, host)
 	if err != nil {
 		// Unresolvable is not this check's call to make: let the dispatch
 		// produce the transport error, which names the real problem.
