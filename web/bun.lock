@@ -19,7 +19,7 @@
         "@types/node": "^26.5.1",
         "autoprefixer": "^10.6.0",
         "lucide-svelte": "^1.0.1",
-        "material-symbols": "^0.47.5",
+        "material-symbols": "^0.51.0",
         "oxlint": "^1.98.0",
         "playwright": "^1.66.1",
         "postcss": "^8.5.28",
@@ -247,7 +247,7 @@
 
     "marked": ["marked@18.0.14", "", { "bin": { "marked": "bin/marked.js" } }, "sha512-mBHK6FBHuBAlhgRe88w9F0O1AbwwXJUcQibUbC/QcdTbVGAD7aWza+xt3N6oT/jCZx3/OMeS+8rnuiHZcQ9s7A=="],
 
-    "material-symbols": ["material-symbols@0.47.6", "", {}, "sha512-+W09H5h13mk/+xyVAQoZPWCubIQU20QRzNlyc1Bt9gaFqWnO+P6NnexfNH2D2EXvB4kAn8A7BMhEJ8qBCNvRkQ=="],
+    "material-symbols": ["material-symbols@0.51.0", "", {}, "sha512-zGDrLDNIZchjZVDHelmwJlqDLQgHH4Pff7h448fiBxJwSFvsVk7fmCJlREVNYlXKYH10FKvNDd0uH7ES+cCzHg=="],
 
     "mri": ["mri@1.2.0", "", {}, "sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA=="],
 
