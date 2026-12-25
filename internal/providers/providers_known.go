@@ -1308,6 +1308,11 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	"sidehop": {
+		BaseURL:    "https://api.sidehop.com/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	// MartLLM - OpenAI-compatible API, one key for many model makers (https://martllm.com).
 	// Like openrouter and venice it takes OpenAI-style reasoning_effort for
 	// every model, so thinking never switches to a vendor's native field.
