@@ -168,6 +168,31 @@ model is then left out of that combo for a grace period — default 5 minutes,
 inside its grace period, the full chain is used. The pause is in-memory and
 resets on restart.
 
+## Connection-pinned members
+
+Normally a combo member is written `<provider>/<model>` (for example
+`cc/claude-sonnet-4-6`), and the provider's connection routing strategy picks
+the account automatically. To pin a member to one specific account (for example,
+accounts with separate weekly reset windows), write the member as two segments
+split on the **first** slash:
+
+- **By connection ID (recommended)**: `<connection-uuid>/<model>` (for example
+  `c8fe1f1e-ea9d-4423-ab04-afea3601a092/claude-sonnet-4-6`). Stable across
+  connection renames and always unique.
+- **By connection name**: `<connection-name>/<model>` (matched
+  case-insensitively with spaces normalized to `-`). Pinning by name assumes the
+  name is unique across all active connections.
+
+Do not include a provider prefix after the connection segment: everything after
+the first `/` is sent upstream as the model ID, so `<connection>/<provider>/<model>`
+will fail upstream as an unknown model. Pinning requires `isActive = TRUE` on the
+connection (a disabled connection makes the member unresolvable; a cooled-down or
+quota-spent connection falls back to the provider's connection strategy).
+
+In the Dashboard combo editor's **Add Model** modal, pick an account from the
+provider header dropdown (`Any account` by default) to add ID-pinned
+`<uuid>/<model>` members without copying UUIDs by hand.
+
 ## Where it lives
 
 - `internal/handlers/chat/combo.go` — dispatch, failover, and the two combo loops
